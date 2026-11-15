@@ -2,9 +2,14 @@
 orchestrator helper makes. Mirrors the actor rule of the real ledger (HUMAN_ACTORS)."""
 import json
 import os
+import subprocess
+import time
 
 HUMAN_ACTORS = ("human", "orchestrator")
 MIN_REASON = 8          # beacon's: a one-word reason is not a reason
+# a subset of beacon's DEFAULT_CONFIG keys: set_config refuses any other
+CONFIG_KEYS = ("verify_timeout", "problem_approval", "permission_mode", "soft_forced", "hard_forced",
+               "max_lighthouse_calls", "max_decider_calls", "max_classifier_calls", "max_followup_calls")
 
 
 class LedgerError(Exception):
@@ -17,8 +22,11 @@ def load(run):
 
 
 def save(run, data):
-    with open(os.path.join(run, "ledger.db"), "w") as fh:
+    """Atomic, like beacon's sqlite transactions: a helper killed mid-write never leaves half a ledger."""
+    path = os.path.join(run, "ledger.db")
+    with open(path + ".tmp", "w") as fh:
         json.dump(data, fh)
+    os.replace(path + ".tmp", path)
 
 
 def create(run, titles, config=None):
@@ -26,6 +34,13 @@ def create(run, titles, config=None):
     save(run, {"problems": [{"id": f"P{i}", "title": t, "status": "todo", "candidate": None, "verify_cmd": None,
                              "rationale": "", "source": "human"} for i, t in enumerate(titles, 1)],
                "questions": [], "events": [], "nodes": [], "config": dict(config or {})})
+
+
+def _slow(var):
+    """FAKE_ADD_SLEEP: seconds the call takes before it touches the ledger (a quick op that hangs on a locked
+    ledger)."""
+    if os.environ.get(var):
+        time.sleep(float(os.environ[var]))
 
 
 class Ledger:
@@ -94,6 +109,9 @@ class Ledger:
         return {}
 
     def add_node(self, parent, title, rationale="", kind=None, actor="worker"):
+        if os.environ.get("FAKE_ADD_CRASH"):
+            raise RuntimeError("fake helper crash")
+        _slow("FAKE_ADD_SLEEP")
         nid = f"{parent}.S{len(self.data['nodes']) + 1}"
         self.data["nodes"].append({"id": nid, "parent": parent, "title": title, "source": actor, "status": "todo"})
         self._save(actor, "add_node")
@@ -129,10 +147,27 @@ class Ledger:
         return {"id": nid, "to": status}
 
     def propose_done(self, pid, candidate, evidence_ids, summary="", actor="worker"):
+        """Real beacon's order: the candidate is recorded pending_verification first, then the verify command runs
+        (FAKE_PROPOSE_SLEEP: a real child `/bin/sh -c 'sleep N'`, as beacon's shellrun starts it, in the helper's
+        process group; FAKE_CHILD_PIDFILE gets its pid), then the verifier settles it."""
         if not evidence_ids:
             raise LedgerError("propose_done needs evidence ids")
         p = self.problem(pid)
+        if p["status"] in ("done", "abandoned"):
+            raise LedgerError(f"{pid} is already {p['status']}")
         p["candidate"] = candidate
+        p["status"] = "pending_verification"
+        self._save(actor, "propose_done")
+        if os.environ.get("FAKE_PROPOSE_SLEEP"):
+            secs = f"{float(os.environ['FAKE_PROPOSE_SLEEP']):g}"
+            pidfile = os.environ.get("FAKE_CHILD_PIDFILE")
+            # the shell (pid written here) and its own child `sleep` (pid written by the shell): both must die
+            script = 'sleep "$1" & echo $! >> "$2"; wait' if pidfile else 'sleep "$1"; :'
+            child = subprocess.Popen(["/bin/sh", "-c", script, "sh", secs, pidfile or ""])
+            if pidfile:
+                with open(pidfile, "a") as fh:
+                    fh.write(f"{child.pid}\n")
+            child.wait()
         ok = os.environ.get("FAKE_VERIFY") == "pass"
         p["status"] = "done" if ok else "pending_verification"
         self._save(actor, "propose_done")
@@ -140,6 +175,20 @@ class Ledger:
 
     def config(self):
         return dict({"problem_approval": "auto"}, **(self.data.get("config") or {}))
+
+    def _meta_get(self, key, default=None):
+        """beacon's: the stored meta value (for "config": only what was set, without the defaults)."""
+        return self.data.get(key, default)
+
+    def set_config(self, key, value, actor="human"):
+        """Like beacon's: only known keys, problem_approval checked; stored in the run's config."""
+        if key not in CONFIG_KEYS:
+            raise LedgerError(f"unknown config key {key!r}")
+        if key == "problem_approval" and value not in ("auto", "human"):
+            raise LedgerError("problem_approval must be one of ('auto', 'human')")
+        self.data.setdefault("config", {})[key] = value
+        self._save(actor, "config")
+        return {"key": key, "value": value}
 
     def propose_problem(self, title, rationale="", evidence_ids=(), actor="worker"):
         """Like beacon's: todo at once under problem_approval=auto, "proposed" (waiting) under human."""

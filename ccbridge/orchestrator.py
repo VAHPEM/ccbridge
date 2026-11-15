@@ -94,18 +94,23 @@ def fail_job(job, error, **extra):
 NO_MODEL_SETS = ("max_lighthouse_calls=0", "max_decider_calls=0", "max_classifier_calls=0", "max_followup_calls=0")
 # A problem the worker proposes waits for the orchestrator (`ccbridge accept|reject`) before it is worked on.
 APPROVAL_SETS = ("problem_approval=human",)
+# A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
+# tool call, so beacon's default verify_timeout (100 s, under Claude Code's 2-minute tool limit) is too short for
+# one that runs a test suite. Tasks keep beacon's default. The user's own --set verify_timeout=... wins.
+PLAN_SETS = ("verify_timeout=600",)
 # beacon's MIN_REASON: a rejected proposal needs a reason at least this long (checked before calling beacon).
 MIN_REASON = 8
 # Gate endings that mean "stalled": the lighthouse's moment, which is the orchestrator's now.
 STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")
 
 
-def init_steps(bpy, run, checklist, workdir, title, mode, sets):
+def init_steps(bpy, run, checklist, workdir, title, mode, sets, defaults=()):
     cmd = [bpy, "-m", "beacon", "init", run, "--checklist", checklist, "--workdir", workdir, "--title", title]
     if mode:
         cmd += ["--set", f"permission_mode={mode}"]
     given = {kv.partition("=")[0] for kv in sets or []}
-    for kv in [s for s in NO_MODEL_SETS + APPROVAL_SETS if s.partition("=")[0] not in given] + list(sets or []):
+    ours = NO_MODEL_SETS + APPROVAL_SETS + tuple(defaults)
+    for kv in [s for s in ours if s.partition("=")[0] not in given] + list(sets or []):
         cmd += ["--set", kv]
     return cmd
 
@@ -256,9 +261,14 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     lines = [f"plan {t.id} created"]
     if existing:
         lines.append(f"adopted the beacon run {run}")
+        try:
+            lines += adopt_config(bpy, bhome, run, t, sets)
+        except OrchestratorError as e:
+            t.update(status="failed_to_start", error=str(e)[-800:])
+            raise
     else:
         t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets)
+        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets, defaults=PLAN_SETS)
         p = subprocess.run(cmd, cwd=workdir, env=dict(os.environ, PYTHONPATH=bhome), capture_output=True, text=True,
                            timeout=180)
         if p.returncode != 0:
@@ -281,9 +291,66 @@ def ledger_op(cfg, t, op, **args):
     refuse_inside_worker()
     bhome, bpy = beacon_paths(cfg)
     try:
-        return ledgerio.call(bpy, bhome, t.data.get("beacon_run"), op, **args)
+        return ledgerio.call(bpy, bhome, t.data.get("beacon_run"), op, task=t.id, **args)
     except ledgerio.LedgerOpError as e:
-        raise OrchestratorError(f"{op} refused: {e}")
+        msg = str(e)   # a timeout or a helper failure names the op itself; beacon's refusals do not
+        raise OrchestratorError(msg if msg.startswith("ledger op '") else f"{op} refused: {msg}")
+
+
+def _pairs(sets):
+    out = []
+    for kv in sets or ():
+        k, sep, v = kv.partition("=")
+        if not sep or not k.strip():
+            raise OrchestratorError(f"expected KEY=VALUE, got {kv!r}")
+        out.append((k.strip(), v))
+    return out
+
+
+def adopt_config(bpy, bhome, run, t, sets):
+    """An adopted run (`plan new --run`): the user's --set values go to the run (beacon's set_config, actor
+    orchestrator); the plan's default verify_timeout only when the run has none of its own. -> report lines."""
+    pairs = _pairs(sets)
+    given = {k for k, _ in pairs}
+    try:
+        have = (ledgerio.call(bpy, bhome, run, "config", task=t.id) or {}).get("set")
+    except ledgerio.LedgerOpError as e:
+        raise OrchestratorError(f"could not read the adopted run's config: {e}")
+    defaults = [tuple(kv.split("=", 1)) for kv in PLAN_SETS
+                if kv.partition("=")[0] not in given and kv.partition("=")[0] not in (have or {})]
+    if have is None:        # this beacon cannot tell its own settings from its defaults: leave it alone
+        defaults = []
+    todo = pairs + defaults
+    if not todo:
+        return [f"run config kept: verify_timeout {(have or {}).get('verify_timeout', 'beacon default')}"]
+    try:
+        ledgerio.call(bpy, bhome, run, "set_config", task=t.id, pairs=todo)
+    except ledgerio.LedgerOpError as e:
+        raise OrchestratorError(f"could not set the adopted run's config: {e}")
+    why = " + ".join((["the user's --set"] if pairs else [])
+                     + (["the plan default (the run had no verify_timeout)"] if defaults else []))
+    t.log_decision("config", run, ", ".join(f"{k}={v}" for k, v in todo), f"plan new --run: {why}")
+    return ([f"run config set: {', '.join(f'{k}={v}' for k, v in pairs)} (your --set)"] if pairs else []) + \
+           ([f"run config set: {', '.join(f'{k}={v}' for k, v in defaults)} (plan default: the run had none)"]
+            if defaults else [])
+
+
+def run_config(cfg, t, sets=(), why=""):
+    """`ccbridge config <task> [KEY=VALUE ...]`: no pairs = the run's config; pairs = beacon's set_config as
+    orchestrator (beacon validates), logged in decisions.md. -> (effective config, keys set)."""
+    pairs = _pairs(sets)
+    if not t.data.get("beacon_run"):
+        raise OrchestratorError(f"task {t.id} has no beacon run yet")
+    if not pairs:
+        bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
+        try:
+            r = ledgerio.call(bpy, bhome, t.data["beacon_run"], "config", task=t.id) or {}
+        except ledgerio.LedgerOpError as e:
+            raise OrchestratorError(f"config refused: {e}")
+        return r.get("config") or {}, []
+    r = ledger_op(cfg, t, "set_config", pairs=pairs) or {}
+    t.log_decision("config", t.id, ", ".join(f"{k}={v}" for k, v in pairs), why or "")
+    return r.get("config") or {}, [k for k, _ in pairs]
 
 
 NOTE_SEP = "\n\n"   # between the notes of several `task continue --note` that reach the same next job

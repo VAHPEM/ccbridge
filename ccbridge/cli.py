@@ -602,7 +602,25 @@ def _tick_baseline(cfg):
             for i in items}
 
 
+def cmd_run_config(args, task, pairs):
+    """`ccbridge config <task> [KEY=VALUE ...]`: the beacon run's config (a task's or a plan's)."""
+    cfg = config.load()
+    t = tasks.resolve(task)
+    eff, keys = orchestrator.run_config(cfg, t, pairs, why=args.why or "")
+    if keys:
+        print(f"set {', '.join(f'{k}={eff.get(k)!r}' for k in keys)} on {t.id}'s run (actor orchestrator)")
+    print(f"# beacon run {t.data.get('beacon_run')} ({t.id})")
+    print(json.dumps(eff, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
 def cmd_config(args):
+    if args.pairs and "=" not in args.pairs[0]:     # a task id first: that task's beacon run, not ccbridge's file
+        if args.init:
+            raise UsageError("--init is for ccbridge's own config file, not a task's run")
+        return cmd_run_config(args, args.pairs[0], args.pairs[1:])
+    if args.why:
+        raise UsageError("--why goes with `ccbridge config <task> KEY=VALUE`")
     if args.init:
         if config.path().exists():
             print(f"{config.path()} already exists")
@@ -920,9 +938,13 @@ def build_parser():
     p.add_argument("-n", type=int, default=15)
     p.set_defaults(fn=cmd_list)
 
-    p = sub.add_parser("config", help="show / create / change ~/.ccbridge/config.json")
+    p = sub.add_parser("config", help="show / create / change ~/.ccbridge/config.json; with a task first, show / "
+                                      "change that task's (or plan's) beacon run config (e.g. verify_timeout=900)")
     p.add_argument("--init", action="store_true", help="write the file with the defaults if it is missing")
-    p.add_argument("pairs", nargs="*", metavar="KEY=VALUE", help="JSON values (true, 3, [\"a\"]) or plain strings")
+    p.add_argument("--why", help="with a task: why the run's config changes (logged in decisions.md)")
+    p.add_argument("pairs", nargs="*", metavar="[TASK] KEY=VALUE",
+                   help="ccbridge's file: JSON values (true, 3, [\"a\"]) or plain strings; a task's run: beacon's "
+                        "keys and values, checked by beacon")
     p.set_defaults(fn=cmd_config)
 
     sub.add_parser("doctor", help="check claude, login, paths, beacon").set_defaults(fn=cmd_doctor)

@@ -127,6 +127,29 @@ ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, 
   local files.
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
+- **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,
+  inside beacon's `propose_done`. beacon's default `verify_timeout` (100 s) keeps a worker's
+  `propose_done` under Claude Code's 2-minute tool limit; a plan's verify runs from the orchestrator's
+  shell, so `plan new` sets `verify_timeout=600` unless you `--set verify_timeout=<seconds>` yourself.
+  Tasks keep beacon's default. `plan new --run R` (adopting an existing run) applies your `--set`
+  values to that run (beacon's `set_config`, actor `orchestrator`, logged in `decisions.md`) and the
+  600 s default only when the run has no `verify_timeout` of its own; it prints what it applied.
+- **A run's config later: `ccbridge config TASK [KEY=VALUE ...]`.** With a task or plan id first,
+  `config` shows that run's beacon config, or changes it (`ccbridge config PLAN verify_timeout=900
+  --why "the suites take 12 minutes"`): beacon's `set_config` as `orchestrator`, beacon checks the
+  keys and values and its refusals are shown, the change is logged in `decisions.md`. Refused inside
+  a worker.
+- **Ledger op timeouts.** Each ledger op runs in a helper under beacon's python. A `propose` may take
+  the run's `verify_timeout` + 60 s (it waits for the verify command); every other op 90 s. A timeout
+  says which op it was and how long it was allowed. The helper runs in its own process group, and a
+  timeout (or Ctrl-C) kills the whole group, so beacon's verify command does not keep running
+  orphaned. For a `propose` (also under a limit you forced) it says that the verify command may still
+  have been running and that the problem is probably left `pending_verification` (beacon records the
+  candidate before it runs the verify): look at it (`ccbridge board`, the graph), then either check it
+  yourself and `ccbridge verify TASK P<n> --accept|--reject R --why ...`, or raise the limit with
+  `ccbridge config TASK verify_timeout=<seconds>` and propose again (beacon accepts a new propose while
+  the problem is pending). Tests can change both limits with `CCBRIDGE_LEDGER_TIMEOUT` /
+  `CCBRIDGE_LEDGER_VERIFY_MARGIN` (seconds).
 
 ## Single jobs (no beacon)
 
@@ -140,7 +163,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
-| `plan new --checklist F [--workdir D] [--run R]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
+| `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -149,7 +172,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
-| `config [--init] [KEY=VALUE ...]` / `doctor` | settings / checks |
+| `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
 Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
 

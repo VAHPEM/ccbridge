@@ -7,6 +7,7 @@ stays stdlib-only and uses beacon's rules unchanged. Every write is made as acto
 """
 import json
 import os
+import signal
 import subprocess
 
 HELPER = r'''
@@ -17,7 +18,24 @@ L = Ledger.open(a["run"])
 rows = lambda rs: [dict(r) for r in rs]
 try:
     op = a["op"]
-    if op == "state":
+    if op == "config":   # the effective config and what the run set itself (beacon's defaults left out)
+        stored = L._meta_get("config", {}) if hasattr(L, "_meta_get") else None
+        out = {"config": dict(L.config()), "set": dict(stored or {}) if stored is not None else None}
+    elif op == "set_config":
+        def coerce(v):  # the coercion of beacon's own config command (beacon/cli.py _coerce)
+            low = v.strip().lower()
+            if low in ("true", "false"):
+                return low == "true"
+            for f in (int, float):
+                try:
+                    return f(v)
+                except ValueError:
+                    pass
+            return v
+        for k, v in a["pairs"]:
+            L.set_config(k, coerce(v), actor="orchestrator")
+        out = {"config": dict(L.config()), "set": [k for k, _ in a["pairs"]]}
+    elif op == "state":
         probs = rows(L.problems())
         out = {"questions": rows(L.questions("open")), "problems": probs,
                "pending": [p for p in probs if p["status"] == "pending_verification"],
@@ -53,7 +71,7 @@ try:
     else:
         raise LedgerError("unknown op " + str(op))
     graph = None
-    if op not in ("state",):
+    if op not in ("state", "config", "set_config"):
         try:  # keep <run>/graph.html current: the page reloads itself while "live" is ticked
             from beacon.board import write_board
             graph = write_board(L)
@@ -71,25 +89,140 @@ class LedgerOpError(Exception):
     pass
 
 
-def call(beacon_python, beacon_home, run, op, **args):
-    if not run or not os.path.exists(os.path.join(run, "ledger.db")):
-        raise LedgerOpError(f"no beacon run at {run}")
+# How long one helper call may take. Ops that only read or write the ledger are quick: SHORT_TIMEOUT.
+# `propose` runs beacon's propose_done, which runs the problem's verify command synchronously inside the
+# helper (bounded by the run's `verify_timeout`): it gets that verify_timeout + VERIFY_MARGIN.
+# Both are injectable (tests) through CCBRIDGE_LEDGER_TIMEOUT / CCBRIDGE_LEDGER_VERIFY_MARGIN (seconds).
+SHORT_TIMEOUT = 90
+VERIFY_MARGIN = 60
+BEACON_VERIFY_TIMEOUT = 100      # beacon's default `verify_timeout` (beacon/ledger.py DEFAULTS)
+VERIFY_OPS = ("propose",)        # ops whose beacon call runs a verify command
+
+
+def _seconds(env, default):
+    try:
+        v = float(os.environ.get(env) or default)
+    except ValueError:
+        return float(default)
+    return v if v > 0 else float(default)
+
+
+def short_timeout():
+    return _seconds("CCBRIDGE_LEDGER_TIMEOUT", SHORT_TIMEOUT)
+
+
+def verify_margin():
+    return _seconds("CCBRIDGE_LEDGER_VERIFY_MARGIN", VERIFY_MARGIN)
+
+
+def run_verify_timeout(beacon_python, beacon_home, run):
+    """The run's `verify_timeout` in seconds (beacon's default when unset or unreadable)."""
+    try:
+        cfg = (_run(beacon_python, beacon_home, run, "config", {}, short_timeout()) or {}).get("config") or {}
+        v = float(cfg.get("verify_timeout"))
+    except (LedgerOpError, TypeError, ValueError):
+        return float(BEACON_VERIFY_TIMEOUT)
+    return v if v > 0 else float(BEACON_VERIFY_TIMEOUT)
+
+
+def op_timeout(beacon_python, beacon_home, run, op):
+    """-> (timeout in seconds, the run's verify_timeout, or None for an op that runs no verify command)."""
+    if op in VERIFY_OPS:
+        vt = run_verify_timeout(beacon_python, beacon_home, run)
+        return vt + verify_margin(), vt
+    return short_timeout(), None
+
+
+def _fmt(sec):
+    return f"{sec:g} s"
+
+
+def timeout_message(op, args, timeout, vt, task=None):
+    """What a timed-out op says: the op, the limit and what to do. For a propose (it runs the problem's verify
+    command, also under a limit the caller forced) that the verify may still have been running, and that the
+    candidate is probably left pending_verification (beacon records it before it runs the verify)."""
+    if op in VERIFY_OPS:
+        prob = args.get("problem") or "P<n>"
+        tk = task or "<task>"
+        limit = (f"{_fmt(timeout)} (the run's verify_timeout {_fmt(vt)} + {_fmt(timeout - vt)} margin)"
+                 if vt is not None else f"{_fmt(timeout)} (a limit set by the caller)")
+        return (f"ledger op '{op}' timed out after {limit}: beacon's verify command for {prob} may still have been "
+                f"running when the helper was stopped (a verify still running then is killed with the helper's "
+                f"whole process group). beacon records the candidate before it runs the verify, so {prob} is probably left "
+                f"pending_verification: look at it (`ccbridge board`, the graph). Then either check the candidate "
+                f"yourself and decide it with `ccbridge verify {tk} {prob} --accept --why ...` (or "
+                f"`--reject REASON --why ...`), or give the run a larger verify_timeout with "
+                f"`ccbridge config {tk} verify_timeout=<seconds>` (or make the verify command faster) and propose "
+                f"again: beacon accepts a new propose while the problem is pending_verification.")
+    return (f"ledger op '{op}' timed out after {_fmt(timeout)}: beacon's helper did not finish (a locked ledger?). "
+            f"The write may or may not have been made: look at the ledger (`ccbridge board`, the graph) before "
+            f"retrying.")
+
+
+def _kill_group(p):
+    """Kill the helper's whole process group and reap the helper. beacon's verify child (a shell running the
+    verify command) shares that group; killing only the helper would leave it running, re-parented to pid 1."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:                  # the group is already gone (or not ours): at least the helper itself
+        try:
+            p.kill()
+        except OSError:
+            pass
+    try:
+        p.communicate(timeout=5)     # reap; the pipes reach EOF once every process holding them is gone
+    except (subprocess.TimeoutExpired, OSError, ValueError):
+        for fh in (p.stdout, p.stderr):
+            try:
+                if fh:
+                    fh.close()
+            except OSError:
+                pass
+        p.wait()
+
+
+def _run(beacon_python, beacon_home, run, op, args, timeout, vt=None, task=None):
     env = dict(os.environ)
     env["PYTHONPATH"] = beacon_home
     payload = json.dumps(dict(args, op=op, run=run))
     try:
-        p = subprocess.run([beacon_python, "-c", HELPER, payload], capture_output=True, text=True,
-                           timeout=90, env=env, cwd=run)
+        # its own session, so its own process group: a timeout kills the helper and everything it started
+        p = subprocess.Popen([beacon_python, "-c", HELPER, payload], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=run,
+                             start_new_session=True)
     except (OSError, subprocess.SubprocessError) as e:
-        raise LedgerOpError(f"could not run beacon's python: {e}")
-    line = (p.stdout.strip().splitlines() or [""])[-1]
+        raise LedgerOpError(f"ledger op '{op}' could not start beacon's python {beacon_python!r}: {e}. Check "
+                            f"beacon_python / beacon_home (`ccbridge config`, `ccbridge doctor`).")
+    try:
+        stdout, stderr = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_group(p)
+        raise LedgerOpError(timeout_message(op, args, timeout, vt, task))
+    except BaseException:            # Ctrl-C or anything else: never leave the helper's group running
+        _kill_group(p)
+        raise
+    line = (stdout.strip().splitlines() or [""])[-1]
     try:
         res = json.loads(line)
     except ValueError:
-        raise LedgerOpError(f"beacon helper failed (exit {p.returncode}): {(p.stderr or p.stdout).strip()[-800:]}")
+        out = (stderr or stdout).strip()[-800:] or "no output"
+        raise LedgerOpError(f"ledger op '{op}': beacon's helper failed (exit {p.returncode}): {out}. The write may "
+                            f"or may not have been made: look at the ledger (`ccbridge board`, the graph) and run "
+                            f"`ccbridge doctor` before retrying.")
     if not res.get("ok"):
         raise LedgerOpError(res.get("error") or "refused")
     return res.get("result")
+
+
+def call(beacon_python, beacon_home, run, op, timeout=None, task=None, **args):
+    """Run one ledger op as `orchestrator`. timeout: seconds; by default derived from the op (op_timeout).
+    task: the ccbridge task id, named in a timeout's advice."""
+    if not run or not os.path.exists(os.path.join(run, "ledger.db")):
+        raise LedgerOpError(f"no beacon run at {run}")
+    vt = None
+    if timeout is None:
+        timeout, vt = op_timeout(beacon_python, beacon_home, run, op)
+    return _run(beacon_python, beacon_home, run, op, args, timeout, vt, task)
 
 
 def state(beacon_python, beacon_home, run):

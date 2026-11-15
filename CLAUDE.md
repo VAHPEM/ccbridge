@@ -7,25 +7,31 @@ the code.
 ## Map
 | file | role |
 |---|---|
-| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), plans (`plan new/start/add/evidence/close/propose`), `graph`, the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `cleanup`, `config`, `doctor`, hidden `_runner` and `_window` |
-| `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init with `NO_MODEL_SETS` / setup-project / watch; relinks a worktree), `continue_task`, `finish_task` (merge precheck, teardown, commit, merge), `abandon_task` (teardown), `create_plan` / `write_graph`, `board` / `attention` (`STALL_WHYS`) / `tick`, `refuse_inside_worker` |
+| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), plans (`plan new/start/add/evidence/close/propose`), `graph`, the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`, `reject`, `pick`, `reopen`, `lead`), `board`, `tick` / `_tick_baseline` (what needed the orchestrator before the tick began, snapshot before the first round, does not end `--wait`; only new `signals` do), job readers, `cleanup`, `config`, `doctor`, hidden `_runner` and `_window` |
+| `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init with `NO_MODEL_SETS` + `APPROVAL_SETS` / setup-project / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job), `continue_task` (`--note` -> `pending_note`, kept once across a refused start), `finish_task` (merge precheck unless `--no-commit`, teardown, `_kept_worktree` for `--no-commit` (keeps or removes a clean worktree + branch), `dedupe_trailers` / `with_trailers` (into the message's trailer block), commit, merge), `abandon_task` (teardown), `create_plan` / `write_graph`, `board` / `board_items` / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` / `tick_items`, `problems_text` / `review_problem` (`MIN_REASON`), `refuse_inside_worker` |
 | `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job |
-| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, every op but `state` rewrites `graph.html`; `ensure_server` / `graph_url` (local graph server) |
-| `ccbridge/worktree.py` | git: worktree create, `link` (symlinks of untracked essentials), commit as Ve, `can_merge` / merge into the base branch, remove |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, `state` (incl. `proposed`), `accept_problem` (beacon's `Ledger.accept_problem`), every op but `state` rewrites `graph.html`; `ensure_server` / `graph_url` (local graph server) |
+| `ccbridge/worktree.py` | git: worktree create, `link` (symlinks of untracked essentials), commit as Ve, `can_merge` / merge into the base branch, remove, `own_commits` / `remove_clean` (`--no-commit`) |
 | `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O, `spawn_runner`, `resolve()`, liveness (`pid_alive(pid, expect=job id)`), `active_job_in(cwd)`, `stop()` |
 | `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH and the `API_KEYS` |
 | `ccbridge/stream.py` | stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_report()` |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window (`window_script`: view, then `_window close`) |
 | `ccbridge/windows.py` | closing Terminal windows: auto-close at the end of a job's view (`close_job_window` → detached `close_if_idle`), `cleanup` (helper window running `scan`); every AppleScript goes through `osascript()` (the test seam) |
-| `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract + spec) |
+| `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract incl. when and how to `propose_problem` + spec + the orchestrator's note under `NOTE_HEADING`) |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json` (`save`), `CCBRIDGE_*` env |
-| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger, setup/teardown, scenarios), `test_ccbridge.py`, `test_tasks.py`, `test_windows.py` (fake Terminal) |
+| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger incl. `config`, `propose_problem` / `accept_problem` / `proposed`; setup/teardown; scenarios incl. `propose`), `test_ccbridge.py`, `test_tasks.py`, `test_review.py` (problem review, approval, contract, continue note, trailers, tick, `--no-commit`), `test_windows.py` (fake Terminal) |
 
 ## Invariants (do not break)
 - **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
   own python (`ledgerio`, `beacon -m …`), never imported.
 - **The orchestrator acts as `orchestrator`, never as `human`.** Every write to a ledger goes through
   `ledgerio` with that actor, and every orchestrator decision is logged in the task's `decisions.md`.
+- **Problems a worker proposes wait for the orchestrator.** Tasks are initialised with
+  `problem_approval=human` unless the user's own `--set problem_approval=...` says otherwise; the contract
+  tells the worker to `propose_problem` (title, rationale, evidence) for a missing done criterion and to
+  keep working meanwhile. Only `ccbridge accept|reject` (beacon's `accept_problem`, actor `orchestrator`,
+  logged in `decisions.md`) decides one; a rejection's reason is checked against `MIN_REASON` before
+  beacon is called.
 - **The worker cannot reach the orchestrator's commands**: `refuse_inside_worker()` (BEACON_RUN,
   BEACON_WATCHDOG, CLAUDECODE) guards every command that writes or starts something.
 - **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree.
@@ -46,6 +52,10 @@ the code.
 - **No model API from ccbridge's side**: tasks get beacon's model budgets at 0 unless the user sets
   them, and the worker's environment carries no API key. The orchestrator plays beacon's
   lighthouse / decider / classifier.
+- **`task finish --no-commit` creates no commit and no merge**, in either mode, and discards nothing: a
+  worktree task keeps its worktree and branch when they hold work (an uncommitted change, tracked or
+  untracked, links excluded, or a commit of the branch's own); a clean one is removed with its branch
+  (`worktree.remove_clean`: `git worktree remove` without `--force` re-checks it is clean).
 - **A refused finish changes nothing**: every check that can refuse (`can_merge`, `dirty_at_start`)
   runs before teardown, unlinking or committing.
 - **Only ccbridge's own Terminal windows are closed**, and only when their job no longer runs: recognised

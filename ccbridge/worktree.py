@@ -132,3 +132,30 @@ def remove(repo, wt_path, branch):
     if git(["branch", "-d", branch], repo, check=False).returncode == 0:
         out.append(f"deleted branch {branch}")
     return out
+
+
+def own_commits(repo, branch, base):
+    """Commits on `branch` not reachable from `base` (the commit the worktree started from). -> int, or None
+    when it cannot be told (then the caller keeps the branch)."""
+    if not base:
+        return None
+    p = git(["rev-list", "--count", f"{base}..{branch}"], repo, check=False)
+    try:
+        return int(p.stdout.strip()) if p.returncode == 0 else None
+    except ValueError:
+        return None
+
+
+def remove_clean(repo, wt_path, branch):
+    """Remove a worktree that holds nothing uncommitted and delete its branch. `git worktree remove` without
+    --force re-checks that it is clean (refuses on any tracked or untracked change), so work that appeared
+    since the caller looked is never lost. -> output lines, or None when git refused (both kept)."""
+    if git(["worktree", "remove", str(wt_path)], repo, check=False).returncode != 0:
+        return None
+    out = [f"removed worktree {wt_path}"]
+    # The caller checked the branch has no commits of its own: its tip is already in the base commit.
+    if git(["branch", "-D", branch], repo, check=False).returncode == 0:
+        out.append(f"deleted branch {branch}")
+    else:
+        out.append(f"branch {branch} kept (git refused to delete it)")
+    return out

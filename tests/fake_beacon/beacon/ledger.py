@@ -4,6 +4,7 @@ import json
 import os
 
 HUMAN_ACTORS = ("human", "orchestrator")
+MIN_REASON = 8          # beacon's: a one-word reason is not a reason
 
 
 class LedgerError(Exception):
@@ -20,10 +21,11 @@ def save(run, data):
         json.dump(data, fh)
 
 
-def create(run, titles):
+def create(run, titles, config=None):
     os.makedirs(run, exist_ok=True)
-    save(run, {"problems": [{"id": f"P{i}", "title": t, "status": "todo", "candidate": None, "verify_cmd": None}
-                            for i, t in enumerate(titles, 1)], "questions": [], "events": [], "nodes": []})
+    save(run, {"problems": [{"id": f"P{i}", "title": t, "status": "todo", "candidate": None, "verify_cmd": None,
+                             "rationale": "", "source": "human"} for i, t in enumerate(titles, 1)],
+               "questions": [], "events": [], "nodes": [], "config": dict(config or {})})
 
 
 class Ledger:
@@ -135,6 +137,35 @@ class Ledger:
         p["status"] = "done" if ok else "pending_verification"
         self._save(actor, "propose_done")
         return {"status": p["status"], "verified": True if ok else None, "detail": "fake verify" if ok else ""}
+
+    def config(self):
+        return dict({"problem_approval": "auto"}, **(self.data.get("config") or {}))
+
+    def propose_problem(self, title, rationale="", evidence_ids=(), actor="worker"):
+        """Like beacon's: todo at once under problem_approval=auto, "proposed" (waiting) under human."""
+        title, rationale = (title or "").strip(), (rationale or "").strip()
+        if len(title) < 8 or len(rationale) < MIN_REASON:
+            raise LedgerError("a proposed problem needs a title and a rationale")
+        if any(p["title"].lower() == title.lower() for p in self.data["problems"]):
+            raise LedgerError("already that problem")
+        status = "todo" if self.config().get("problem_approval") == "auto" else "proposed"
+        pid = f"P{len(self.data['problems']) + 1}"
+        self.data["problems"].append({"id": pid, "title": title, "status": status, "candidate": None,
+                                      "verify_cmd": None, "rationale": rationale, "source": actor})
+        self._save(actor, "propose_problem")
+        return {"id": pid, "title": title, "status": status, "evidence": list(evidence_ids or [])}
+
+    def accept_problem(self, problem_id, accept=True, note="", actor="human"):
+        if actor not in HUMAN_ACTORS:
+            raise LedgerError("only the human accepts or rejects a proposed problem")
+        p = self.problem(problem_id)
+        if p["status"] != "proposed":
+            raise LedgerError(f"{problem_id} is not a proposed problem (problem, {p['status']})")
+        if not accept and len((note or "").strip()) < MIN_REASON:
+            raise LedgerError("say why it is rejected")
+        p.update(status="todo" if accept else "abandoned", reason=note or ("accepted by the human" if accept else ""))
+        self._save(actor, "accept_problem" if accept else "reject_problem")
+        return {"id": problem_id, "accepted": accept, "note": note}
 
     def close(self):
         pass

@@ -21,11 +21,14 @@ try:
         probs = rows(L.problems())
         out = {"questions": rows(L.questions("open")), "problems": probs,
                "pending": [p for p in probs if p["status"] == "pending_verification"],
+               "proposed": [p for p in probs if p["status"] == "proposed"],
                "integrity": list(L.verify_integrity())}
     elif op == "answer":
         out = L.answer(int(a["qid"]), a["text"], actor="orchestrator")
     elif op == "verify":
         out = L.verify(a["problem"], bool(a["accept"]), a["note"], actor="orchestrator")
+    elif op == "accept_problem":
+        out = L.accept_problem(a["problem"], accept=bool(a["accept"]), note=a.get("note") or "", actor="orchestrator")
     elif op == "pick":
         out = L.pick(a["node"], actor="orchestrator")
     elif op == "reopen":

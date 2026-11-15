@@ -430,6 +430,29 @@ def cmd_verify(args):
     return 0
 
 
+def cmd_problems(args):
+    cfg = config.load()
+    ts = [tasks.resolve(args.task)] if args.task else [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL]
+    if not ts:
+        print("no open tasks")
+    for t in ts:
+        try:
+            print(orchestrator.problems_text(cfg, t))
+        except Exception as e:  # noqa: BLE001
+            print(f"task {t.id}: ledger not readable ({e})")
+    return 0
+
+
+def cmd_review_problem(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    accept = args.review == "accept"
+    orchestrator.review_problem(cfg, t, args.problem, accept, args.why)
+    print(f"{args.problem} {'accepted: it is part of the run' if accept else 'rejected'} in {t.id}"
+          + (f"; `ccbridge task continue {t.id}` if the worker has stopped" if accept and t.status() != "running" else ""))
+    return 0
+
+
 def cmd_pick(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -540,27 +563,43 @@ def cmd_board(args):
 
 def cmd_tick(args):
     """Start queued tasks, then wait (up to --wait) until something needs the orchestrator.
-    Exit 0 = something needs you or nothing is running; 3 = still running, nothing needs you yet."""
+    Exit 0 = something new needs you or nothing is running; 3 = still running, nothing new needs you yet.
+    What already needed the orchestrator before the tick began (a task waiting for `task finish`, an undecided
+    proposed problem, an open question or candidate, a job that had ended) does not end the wait while another
+    job runs: it is listed, but only a change since the tick began (a job needing the orchestrator or ending,
+    a new question, candidate or proposed problem) or the timeout returns."""
     orchestrator.refuse_inside_worker()     # tick starts queued tasks: the orchestrator's call
     cfg = config.load()
     window = not getattr(args, "no_window", False)
     deadline = time.time() + float(args.wait or 0)
+    old = _tick_baseline(cfg)
     while True:
         # Look at the jobs BEFORE building the board: if nothing ran then, the board is final. A job that
         # ends while the board is built is caught by the next round instead of leaving a stale "running".
         was_running = bool(jobs.active_jobs())
-        text, needs = orchestrator.tick(cfg, window=window)
-        if needs or not was_running:
+        text, items = orchestrator.tick_items(cfg, window=window)
+        fresh = [i for i in items if set(i.get("signals") or ()) - old.get(i["id"], set())]
+        if fresh or not was_running:
             print(text)
             return 0
         if time.time() >= deadline:
             if not jobs.active_jobs():          # it ended just now: show the board as it is now
-                text, needs = orchestrator.tick(cfg, window=window)
+                text, _ = orchestrator.tick_items(cfg, window=window)
                 print(text)
                 return 0
             print(text)
             return EXIT_RUNNING
         time.sleep(max(0.2, min(float(args.interval), deadline - time.time())))
+
+
+def _tick_baseline(cfg):
+    """{task id: signals} of what needed the orchestrator before this tick (read-only: starts nothing).
+    The state of a task whose job ran when the snapshot began is never old: if that job ended while the
+    snapshot was built, the change happened during the tick."""
+    ran = {j.meta.get("task") for j in jobs.active_jobs()}
+    _, items = orchestrator.board_items(cfg)
+    return {i["id"]: {s for s in i.get("signals") or () if not (i["id"] in ran and s.startswith("state:"))}
+            for i in items}
 
 
 def cmd_config(args):
@@ -722,7 +761,9 @@ def build_parser():
     p.add_argument("--message")
     p.add_argument("--message-file")
     p.add_argument("--trailer", action="append", help="extra commit trailer line")
-    p.add_argument("--no-commit", action="store_true", help="checkout mode: leave the changes uncommitted")
+    p.add_argument("--no-commit", action="store_true", help="create no commit (no merge either): the changes stay uncommitted in the checkout, "
+                   "or in the worktree, which is kept with its branch (removed with it when nothing is uncommitted and "
+                   "the branch has no commits of its own)")
     p.add_argument("--force", action="store_true", help="finish although problems are not done")
     p.set_defaults(fn=cmd_task_finish)
     p = tsub.add_parser("abandon")
@@ -752,6 +793,18 @@ def build_parser():
     p.add_argument("--note")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("problems", help="problems the workers proposed, waiting for accept / reject (all open tasks "
+                                        "by default)")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_problems)
+    for name, hlp in (("accept", "accept a proposed problem as the orchestrator: it becomes part of the run"),
+                      ("reject", "reject a proposed problem as the orchestrator (--why: at least "
+                                 f"{orchestrator.MIN_REASON} characters)")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("task")
+        p.add_argument("problem")
+        p.add_argument("--why", required=True, help="why (spec section, Ve's answer, evidence)")
+        p.set_defaults(fn=cmd_review_problem, review=name)
     p = sub.add_parser("pick", help="choose which open node goes next")
     p.add_argument("task")
     p.add_argument("node")

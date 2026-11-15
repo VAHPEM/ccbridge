@@ -43,14 +43,27 @@ log) answers the run's questions and verifies candidates that have no verify com
   and merges your work.
 - Measure before you conclude; say which targets you actually ran. Re-read new code for bugs before
   proposing a problem as done.
+- You may add problems to the checklist yourself, and you should: when you find a done criterion the
+  checklist lacks (a bug you found, a requirement the spec implies, a target nobody tests), propose it
+  with beacon's propose_problem (title, rationale: why it is a problem of its own and how you found
+  it, evidence_ids: what shows it). The proposal waits for the orchestrator to accept or reject it, so
+  do not work on it yet: keep working on the other problems meanwhile. A sub-step of an existing
+  problem is a solution or an approach (add_node), never a new problem.
 
 # Task specification
 {spec}
 """
 
+NOTE_HEADING = "# Note from the orchestrator for this session"
 
-def beacon_prompt(task_id, spec, limit=16000):
+
+def beacon_prompt(task_id, spec, limit=16000, note=""):
+    """The contract + spec appended to a task session; `note` (from `task continue --note`) goes last."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
-    return BEACON_CONTRACT.format(task_id=task_id, spec=spec)
+    out = BEACON_CONTRACT.format(task_id=task_id, spec=spec)
+    note = (note or "").strip()
+    if note:
+        out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"
+    return out

@@ -4,6 +4,7 @@ answer / verify through the ledger, finish (teardown, commit, merge), and the bo
 orchestrator what needs it."""
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -91,6 +92,10 @@ def fail_job(job, error, **extra):
 # beacon makes no model calls in a ccbridge run: the orchestrator is its lighthouse, decider and classifier.
 # (beacon's own defaults are 0 too since labhand 2026-11-15; set explicitly for older copies.)
 NO_MODEL_SETS = ("max_lighthouse_calls=0", "max_decider_calls=0", "max_classifier_calls=0", "max_followup_calls=0")
+# A problem the worker proposes waits for the orchestrator (`ccbridge accept|reject`) before it is worked on.
+APPROVAL_SETS = ("problem_approval=human",)
+# beacon's MIN_REASON: a rejected proposal needs a reason at least this long (checked before calling beacon).
+MIN_REASON = 8
 # Gate endings that mean "stalled": the lighthouse's moment, which is the orchestrator's now.
 STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")
 
@@ -100,7 +105,7 @@ def init_steps(bpy, run, checklist, workdir, title, mode, sets):
     if mode:
         cmd += ["--set", f"permission_mode={mode}"]
     given = {kv.partition("=")[0] for kv in sets or []}
-    for kv in [s for s in NO_MODEL_SETS if s.partition("=")[0] not in given] + list(sets or []):
+    for kv in [s for s in NO_MODEL_SETS + APPROVAL_SETS if s.partition("=")[0] not in given] + list(sets or []):
         cmd += ["--set", kv]
     return cmd
 
@@ -205,7 +210,8 @@ def start_task(t, cfg, window=True):
     job = jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                        permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id)
     t.add_job(job)
-    append = beacon_prompt(t.id, t.read("spec.md"))
+    note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
+    append = beacon_prompt(t.id, t.read("spec.md"), note=note)
     job.p("append_prompt.txt").write_text(append, encoding="utf-8")
     steps = []
     if not os.path.exists(os.path.join(run, "ledger.db")):
@@ -225,7 +231,7 @@ def start_task(t, cfg, window=True):
         t.update(graph_url=url)
     job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
     pid = jobs.spawn_runner(job)
-    t.update(status="active")
+    t.update(status="active", pending_note=None)
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}")
     if url:
         out.append(f"graph {url}")
@@ -280,6 +286,9 @@ def ledger_op(cfg, t, op, **args):
         raise OrchestratorError(f"{op} refused: {e}")
 
 
+NOTE_SEP = "\n\n"   # between the notes of several `task continue --note` that reach the same next job
+
+
 def continue_task(t, cfg, note=None, window=True):
     refuse_inside_worker()
     st = t.status()
@@ -294,6 +303,10 @@ def continue_task(t, cfg, note=None, window=True):
     if s is not None:
         workable = [p for p in s["problems"] if p["status"] in WORKER_OPEN]
         blocked = [p for p in s["problems"] if p["status"] == "blocked"]
+        proposed = [p["id"] for p in s.get("proposed") or []]
+        if not workable and not blocked and proposed:
+            raise OrchestratorError(f"nothing left for the worker but the proposed problem(s) {', '.join(proposed)}: "
+                                    "`ccbridge problems` then `ccbridge accept|reject` first")
         if not workable and blocked and s["questions"]:
             ids = ", ".join(f"#{q['id']}" for q in s["questions"])
             raise OrchestratorError(f"every open problem waits on a question: answer {ids} first")
@@ -302,11 +315,61 @@ def continue_task(t, cfg, note=None, window=True):
             raise OrchestratorError("nothing left for the worker" + (f"; verify {', '.join(pend)} first" if pend
                                                                     else "; check the work and `ccbridge task finish`"))
     if note:
-        t.note(note)
+        # the next session gets it in its appended system prompt (also when it starts later from the queue).
+        # A retry after a refused start already left it pending: keep it once.
+        prev, note = t.data.get("pending_note") or "", note.strip()
+        if note and (NOTE_SEP + note + NOTE_SEP) not in (NOTE_SEP + prev + NOTE_SEP):
+            t.note(note)
+            t.update(pending_note=(prev + NOTE_SEP + note) if prev else note)
     if len(jobs.active_jobs()) >= cfg["max_parallel"]:
         t.update(status="queued")
         return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
     return start_task(t, cfg, window=window)
+
+
+TRAILER_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*:(.*)$")
+
+
+def _trailer_key(line):
+    """A line's identity as a trailer: key case-insensitive, `Key:value` = `key :  value`; other lines by
+    their words."""
+    m = TRAILER_RE.match(line.strip())
+    if m:
+        return m.group(1).casefold() + ": " + " ".join(m.group(2).split()).casefold()
+    return " ".join(line.split()).casefold()
+
+
+def dedupe_trailers(trailers, message=""):
+    """The trailers not already in `message` (as a whole line, ignoring case and spacing), each once."""
+    seen = {_trailer_key(ln) for ln in (message or "").splitlines() if ln.strip()}
+    out = []
+    for tr in trailers:
+        k = _trailer_key(tr)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(tr.strip())
+    return out
+
+
+def _ends_in_trailer_block(message):
+    """True when the message's last paragraph (not its subject) is a trailer block: every line `Key: value`
+    or an indented continuation, the first one a `Key: value`."""
+    paras = [p for p in re.split(r"\n[ \t]*\n", message.strip("\n")) if p.strip()]
+    if len(paras) < 2:
+        return False
+    lines = paras[-1].splitlines()
+    return bool(TRAILER_RE.match(lines[0])) and all(TRAILER_RE.match(ln) or ln[:1] in (" ", "\t") for ln in lines)
+
+
+def with_trailers(message, trailers):
+    """`message` plus the trailers it does not already hold; appended to its trailer block when it ends in one
+    (a blank line before them would orphan that block), else as a new paragraph."""
+    extra = dedupe_trailers(trailers, message)
+    if not extra:
+        return message
+    body = message.rstrip()
+    sep = "\n" if _ends_in_trailer_block(body) else "\n\n"
+    return body + sep + "\n".join(extra) + "\n"
 
 
 def _default_message(t, s, trailers):
@@ -366,13 +429,11 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned")]
         if left:
             raise OrchestratorError("problems not done: " + ", ".join(left) + " (verify them, or --force)")
-    trailers = list(cfg.get("commit_trailers") or []) + list(trailers or [])
-    msg = message or _default_message(t, s, trailers)
-    if message and trailers:
-        msg = message.rstrip("\n") + "\n\n" + "\n".join(trailers) + "\n"
+    trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
+    msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
     # Check what can refuse the merge before touching anything: a refusal then leaves the task as it was
     # (wiring, links, uncommitted work), ready for `task continue` or another `task finish`.
-    if d.get("worktree") and d.get("base_branch"):
+    if commit and d.get("worktree") and d.get("base_branch"):
         ok, why = worktree.can_merge(d["repo"], d["base_branch"])
         if not ok:
             t.update(finish_error=why)
@@ -380,7 +441,12 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
     out = teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     result = {"commit": None, "merged": False}
-    if d.get("worktree"):
+    if d.get("worktree") and not commit:
+        # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
+        # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
+        worktree.unlink_links(wd, d.get("linked"))
+        out += _kept_worktree(d)
+    elif d.get("worktree"):
         worktree.unlink_links(wd, d.get("linked"))
         result["commit"] = worktree.commit_all(wd, msg, ident)
         out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
@@ -413,6 +479,30 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
     return out
 
 
+def _kept_worktree(d):
+    """--no-commit on a worktree task: nothing is committed or merged. With nothing to lose (no uncommitted
+    change, tracked or untracked, once the links are gone, and no commit of the branch's own) the worktree
+    is removed and the branch deleted; otherwise both are kept for Ve. -> output lines."""
+    wd, branch, repo = d["workdir"], d["branch"], d["repo"]
+    if not os.path.isdir(wd):
+        return [f"--no-commit: nothing committed or merged; worktree {wd} is gone, branch {branch} kept"]
+    dirty = worktree.status_lines(wd)
+    own = worktree.own_commits(repo, branch, d.get("base_commit") or d.get("base_branch"))
+    if not dirty and own == 0:
+        removed = worktree.remove_clean(repo, wd, branch)
+        if removed is not None:
+            return [f"--no-commit: nothing committed or merged; nothing uncommitted and no commits of its own, so "
+                    + (", ".join(removed) or f"worktree {wd} and branch {branch} removed")]
+    base = d.get("base_branch")
+    ahead = ""
+    if base:
+        p = worktree.git(["rev-list", "--count", f"{base}..{branch}"], wd, check=False)
+        if p.returncode == 0 and p.stdout.strip() not in ("", "0"):
+            ahead = f", {p.stdout.strip()} commit(s) not in {base}"
+    return [f"--no-commit: nothing committed or merged; worktree {wd} and branch {branch} kept for Ve "
+            f"({len(dirty)} uncommitted change(s){ahead})"]
+
+
 def abandon_task(t, cfg, why):
     refuse_inside_worker()
     if t.status() == "running":
@@ -443,11 +533,12 @@ def task_view(cfg, t):
     v = {"id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
-         "questions": [], "pending": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
+         "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
         try:
             s = ledger_state(cfg, t)
-            v.update(questions=s["questions"], pending=s["pending"], problems=s["problems"])
+            v.update(questions=s["questions"], pending=s["pending"], problems=s["problems"],
+                     proposed=s.get("proposed") or [p for p in s["problems"] if p["status"] == "proposed"])
         except ledgerio.LedgerOpError as e:
             v["error"] = str(e)
         v["ctx"] = _ctx(d["beacon_run"])
@@ -469,6 +560,10 @@ def attention(v):
         parts.append(f"{n_q} open question(s): `ccbridge questions {v['id']}` then `ccbridge answer`")
     if n_p:
         parts.append(f"{n_p} candidate(s) to verify: `ccbridge verify {v['id']} P<n> --accept|--reject`")
+    if v.get("proposed"):
+        ids = ", ".join(p["id"] for p in v["proposed"])
+        parts.append(f"{len(v['proposed'])} proposed problem(s) to review ({ids}): `ccbridge problems {v['id']}` then "
+                     f"`ccbridge accept|reject {v['id']} P<n> --why ...`")
     probs = v["problems"]
     if st == "plan":
         if probs and all(p["status"] in ("done", "abandoned") for p in probs):
@@ -489,24 +584,54 @@ def attention(v):
     return "; ".join(parts) or None
 
 
+def waits_for_finish(v):
+    """All problems settled and nothing else open: the task only waits for the orchestrator's `task finish`."""
+    if v["questions"] or v["pending"] or v.get("proposed") or v["error"]:
+        return False
+    if v["status"] == "review":
+        return True
+    return v["status"] == "plan" and bool(v["problems"]) and all(p["status"] in ("done", "abandoned")
+                                                                 for p in v["problems"])
+
+
+def signals(v):
+    """What makes this task need the orchestrator, as tokens that stay the same while nothing changes: each
+    question, candidate and proposed problem by id, and the task's state (status, job, error) unless it runs."""
+    out = {f"q:{q['id']}" for q in v["questions"]}
+    out |= {f"v:{p['id']}" for p in v["pending"]}
+    out |= {f"p:{p['id']}" for p in v.get("proposed") or []}
+    if v["status"] != "running":
+        out.add(f"state:{v['status']}:{v['job']}:{v['error'] or ''}")
+    return sorted(out)
+
+
 def board(cfg, include_done=3):
+    text, items = board_items(cfg, include_done)
+    return text, bool(items)
+
+
+def board_items(cfg, include_done=3):
+    """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator])."""
     ts = tasks.all_tasks()
     live = [t for t in ts if t.status() not in tasks.FINAL]
     done = [t for t in ts if t.status() in tasks.FINAL][-include_done:] if include_done else []
     act = jobs.active_jobs()
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
-    todo = []
+    todo, items = [], []
     for t in live:
         v = task_view(cfg, t)
         probs = v["problems"]
         n_done = sum(1 for p in probs if p["status"] == "done")
         lines.append(f"  {v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
-                     f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])}"
+                     f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
+                     f"p{len(v['proposed'])}"
                      + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
                      + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else ""))
         a = attention(v)
         if a:
             todo.append(f"  {v['id']}: {a}")
+            items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
+                          "signals": signals(v)})
     for t in done:
         lines.append(f"  {t.id:<34} {t.status():<18} {os.path.basename(t.data.get('repo') or '')} · "
                      f"finished {t.data.get('finished', '')}")
@@ -515,11 +640,17 @@ def board(cfg, include_done=3):
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
-    return "\n".join(lines), bool(todo)
+    return "\n".join(lines), items
 
 
 def tick(cfg, window=True):
-    """Start queued tasks while slots are free, then return the board."""
+    """Start queued tasks while slots are free, then return (board text, needs)."""
+    text, items = tick_items(cfg, window)
+    return text, bool(items)
+
+
+def tick_items(cfg, window=True):
+    """Start queued tasks while slots are free, then return (board text, board items)."""
     started = []
     for t in tasks.all_tasks():
         if t.status() != "queued":
@@ -531,8 +662,8 @@ def tick(cfg, window=True):
             started.append(f"started queued task {t.id} (job {job.id})")
         except OrchestratorError as e:
             started.append(f"could not start {t.id}: {e}")
-    text, needs = board(cfg)
-    return ("\n".join(started) + "\n\n" if started else "") + text, needs
+    text, items = board_items(cfg)
+    return ("\n".join(started) + "\n\n" if started else "") + text, items
 
 
 def questions_text(cfg, t):
@@ -540,6 +671,8 @@ def questions_text(cfg, t):
     out = [f"task {t.id} · {t.data.get('title')}"]
     if not s["questions"] and not s["pending"]:
         out.append("  no open questions, nothing to verify")
+    if s.get("proposed"):
+        out.append(f"  {len(s['proposed'])} proposed problem(s) to review: `ccbridge problems {t.id}`")
     for q in s["questions"]:
         opts = json.loads(q.get("options") or "[]") if isinstance(q.get("options"), str) else (q.get("options") or [])
         out.append(f"  #{q['id']} [{q['kind']}] on {q.get('node_id') or '-'}: {q['question']}"
@@ -548,3 +681,44 @@ def questions_text(cfg, t):
         out.append(f"  {p['id']} pending verification: {p['title']}\n    candidate: {p.get('candidate')}"
                    + (f"\n    verify: {p['verify_cmd']}" if p.get("verify_cmd") else ""))
     return "\n".join(out)
+
+
+def problems_text(cfg, t):
+    """The problems the worker proposed, waiting for `ccbridge accept|reject`."""
+    s = ledger_state(cfg, t)
+    prop = s.get("proposed") or [p for p in s["problems"] if p["status"] == "proposed"]
+    out = [f"task {t.id} · {t.data.get('title')}"]
+    if not prop:
+        out.append("  no proposed problems")
+    for p in prop:
+        out.append(f"  {p['id']} proposed by {p.get('source') or 'the worker'}: {p['title']}\n"
+                   f"    rationale: {stream.one_line(p.get('rationale') or '(none given)', 1200)}")
+    if prop:
+        out.append(f"  decide: `ccbridge accept {t.id} P<n> --why ...` (it becomes part of the run) or "
+                   f"`ccbridge reject {t.id} P<n> --why ...` (at least {MIN_REASON} characters)")
+    return "\n".join(out)
+
+
+def review_problem(cfg, t, problem, accept, why):
+    """Accept or reject a problem the worker proposed, through beacon's accept_problem as `orchestrator`;
+    logged in decisions.md. -> beacon's result."""
+    refuse_inside_worker()
+    why = (why or "").strip()
+    if not why:
+        raise OrchestratorError("--why must say why (spec section, Ve's answer, evidence)")
+    if not accept and len(why) < MIN_REASON:
+        raise OrchestratorError(f"a rejection needs a reason of at least {MIN_REASON} characters (beacon's MIN_REASON); "
+                                f"--why {why!r} is too short: say why the problem is out of scope or not a problem")
+    try:
+        s = ledger_state(cfg, t)
+    except ledgerio.LedgerOpError as e:
+        raise OrchestratorError(f"task {t.id}: ledger not readable ({e})")
+    p = next((p for p in s["problems"] if p["id"] == problem), None)
+    if p is None:
+        raise OrchestratorError(f"task {t.id} has no problem {problem}")
+    if p["status"] != "proposed":
+        raise OrchestratorError(f"{problem} is not a proposed problem (it is {p['status']})")
+    r = ledger_op(cfg, t, "accept_problem", problem=problem, accept=accept, note=why)
+    t.log_decision("accept problem" if accept else "reject problem", problem,
+                   f"{p['title']}\nRationale: {stream.one_line(p.get('rationale') or '', 1200)}", why)
+    return r

@@ -34,7 +34,10 @@ ccbridge tick --wait 170          # start queued tasks; return when something ne
 ccbridge questions [TASK]         # open questions + candidates waiting for verification
 ccbridge answer TASK 3 "use the arm64 build" --why "spec: Ve chose arm64"
 ccbridge verify TASK P2 --accept --why "re-ran check.sh myself"     # or --reject REASON
-ccbridge task continue TASK       # relaunch the run after answering
+ccbridge problems [TASK]          # problems the worker proposed, with their rationale
+ccbridge accept TASK P4 --why "spec: the parser is in scope"        # it becomes part of the run
+ccbridge reject TASK P5 --why "out of scope: the spec covers the CLI only"
+ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge board                    # every task and job, and what needs the orchestrator
 ```
@@ -42,8 +45,21 @@ ccbridge board                    # every task and job, and what needs the orche
 - **Dossier.** `spec.md` holds the request, Ve's answers to the upfront questions, scope and done
   criteria. It is appended to every worker session's system prompt (`beacon watch --extra
   --append-system-prompt`), with a short contract: decide alone where possible, `ask(need_info)`
-  only for what cannot be found, never commit or push. `decisions.md` records every answer and
-  verification with its reason; `progress.md` the orchestrator's notes.
+  only for what cannot be found, never commit or push, and **propose problems the checklist lacks**
+  (below). `decisions.md` records every answer, verification and problem review with its reason;
+  `progress.md` the orchestrator's notes.
+- **Problems the worker proposes.** A checklist needs at least two problems (probe / smoke tasks
+  aside), and the worker may add more: the contract tells it that when it finds a done criterion the
+  checklist lacks (a bug it found, a requirement the spec implies, an untested target) it proposes it
+  with beacon's `propose_problem` (title, rationale, evidence), keeps working on the other problems
+  meanwhile, and never turns a sub-step of an existing problem into a problem (that is an `add_node`).
+  Tasks start with `problem_approval=human`, so a proposal waits as `proposed` until the orchestrator
+  reviews it: `ccbridge problems` lists them with their rationale, `accept` makes one part of the run,
+  `reject` turns it down (`--why` of at least 8 characters, beacon's `MIN_REASON`, checked before
+  beacon is called). Both go through beacon's `accept_problem` as actor `orchestrator` and are logged in
+  `decisions.md`. `board` counts them (`p`), they are listed under NEEDS YOU, `tick --wait` returns when
+  a new one appears (one already undecided when the tick began is listed, not woken on), and `task continue` / `task finish` refuse while only proposed problems are left.
+  `--set problem_approval=auto` of your own opens them at once instead.
 - **The orchestrator's answers** go into beacon's ledger as actor `orchestrator` (beacon's
   `HUMAN_ACTORS`): allowed what the human may do, recorded under its own name in the hash chain.
   The orchestrator's commands refuse to run when `BEACON_RUN`, `BEACON_WATCHDOG` or `CLAUDECODE` is
@@ -57,16 +73,35 @@ ccbridge board                    # every task and job, and what needs the orche
   with no tracked changes); if not, it refuses and changes nothing, so the task can be continued or
   finished again. Then it removes the beacon wiring the task added (never wiring that was there
   before) and beacon's `*.beacon-bak` backups, commits with `git_name`/`git_email` and
-  `commit_trailers`, and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
+  `commit_trailers` (plus `--trailer`; a trailer the message already holds as a line, ignoring case
+  and spacing, also `Key:value` without a space, is not added again; new ones go into the message's own
+  trailer block when it ends in one, else into a new last paragraph), and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
   (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
   changes that were already in the checkout when the task started are never swept into the task's
-  commit (the task's changes are then left uncommitted). Nothing is ever pushed.
+  commit (the task's changes are then left uncommitted). `--no-commit` never creates a commit in either
+  mode, not even a merge commit: in the checkout the changes stay uncommitted; a worktree task is not
+  merged and its symlinked links are removed; when nothing is left to lose (no uncommitted change,
+  tracked or untracked, and no commit of the branch's own, as after a read-only review) the worktree
+  is removed and the branch deleted, otherwise both are kept for Ve (the output says which, with the
+  count of uncommitted changes and commits not yet in the base branch). Nothing is ever pushed.
 - **Continue / abandon.** `task continue` re-creates the worktree's symlinks if they are gone.
+  `--note TEXT` is written to `progress.md` and appended to the next session's system prompt under
+  "# Note from the orchestrator for this session". It is part of the next job's appended prompt, so
+  every session of that job gets it (beacon may rotate sessions within a job, and a rotated session
+  still needs it); jobs after that do not. A queued task gets it when `tick` starts it; retrying
+  `task continue --note` with the same note after a refused start keeps it once.
   `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
   branch stay for inspection.
 - **Parallel and queue.** At most `max_parallel` jobs run; further tasks wait as `queued` and `tick`
   starts them. `board` shows each task's problems done, open questions (`q`), candidates to verify
-  (`v`), the job, and the worker's context size (`ctx`, from the latest session's token usage).
+  (`v`), proposed problems to review (`p`), the job, and the worker's context size (`ctx`, from the
+  latest session's token usage).
+- **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
+  seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
+  `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
+  listed but does not end the wait while another job runs: the tick returns when a job needs the
+  orchestrator or ends during the tick, or a new question, candidate or proposed problem appears. The
+  snapshot is taken before the first round, so nothing that changes during the tick counts as old.
 
 ## Plans and graphs (every run starts here)
 
@@ -109,7 +144,8 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
-| `board` / `tick [--wait S]` | overview / start queued tasks and wait until something needs you (exit 3 = still running) |
+| `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
+| `board` / `tick [--wait S]` | overview / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
@@ -136,6 +172,10 @@ Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `graph_port` | `8765` | the local graph server |
 
+beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
+budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`
+and `problem_approval` = `human` (a worker's proposed problem waits for `ccbridge accept|reject`).
+
 Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_MODE`, `CCBRIDGE_MODEL`,
 `CCBRIDGE_BEACON_HOME`, `CCBRIDGE_BEACON_PYTHON`, `CCBRIDGE_BEACON_RUNS`, `CCBRIDGE_WORKTREES_DIR`,
 `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`.
@@ -153,6 +193,9 @@ ccbridge doctor
   mid-session answers need e61d63d, and an orchestrator lead resetting a stall needs 7ba8487.
 - beacon itself defaults its model budgets to 0 since labhand ed1d7bb; ccbridge sets them to 0 for
   every task anyway (a `--set max_…_calls=N` of your own wins).
+- Every task (and plan) is initialised with `problem_approval=human` next to the zero budgets; a
+  `--set problem_approval=auto` of your own wins. Needs a beacon with `propose_problem` /
+  `accept_problem` and the `proposed` status.
 - **beacon-frozen** holds a copy of `beacon/` *and* `labhand/` (beacon's VM tools import labhand). Refresh
   both while no job runs: `rsync -a --exclude __pycache__ ~/labhand/beacon/ ~/beacon-frozen/beacon/` and
   the same for `labhand/`; `~/beacon-frozen/.env` and `.ssh_keys` are symlinks to `~/labhand`'s, so the

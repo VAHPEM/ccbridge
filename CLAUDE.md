@@ -1,38 +1,48 @@
 # CLAUDE.md — ccbridge
 
 Bridge from an orchestrator (a Claude session in the Claude app, "Cowork") to Claude Code on Ve's
-Mac. Read README.md for the user-facing picture; this file is the map for changing the code.
+Mac, through beacon. Read README.md for the user-facing picture; this file is the map for changing
+the code.
 
 ## Map
 | file | role |
 |---|---|
-| `ccbridge/cli.py` | argparse front end; creates jobs (`run`, `resume`, `beacon`), reads them back (`wait`, `status`, `digest`, `result`, `tail`, `view`, `list`), `stop`, `doctor`, hidden `_runner` |
-| `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O, `resolve()`, liveness (`pid_alive(pid, expect=job id)`), `stop()` |
-| `ccbridge/runner.py` | the detached runner: builds the `claude -p` / `beacon watch` command, runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH |
-| `ccbridge/stream.py` | stream-json parsing: `render()` (one event -> lines), `summarize()`, `parse_report()` |
-| `ccbridge/digest.py` | `status_line`, `digest` (claude / beacon) |
-| `ccbridge/view.py` | live viewer for the Terminal window, `open_window()` (`.command` + `open -a Terminal`) |
-| `ccbridge/contract.py` | the report contract appended to every session's system prompt |
-| `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `tests/` | `fake_claude.py`, `fake_beacon/`, `test_ccbridge.py` (end to end through the CLI) |
+| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `config`, `doctor`, hidden `_runner` |
+| `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init / setup-project / watch), `continue_task`, `finish_task` (teardown, commit, merge), `board` / `attention` / `tick`, `refuse_inside_worker` |
+| `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator` |
+| `ccbridge/worktree.py` | git: worktree create (+ symlinks of untracked essentials), commit as Ve, merge into the base branch, remove |
+| `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O, `spawn_runner`, `resolve()`, liveness (`pid_alive(pid, expect=job id)`), `active_job_in(cwd)`, `stop()` |
+| `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH |
+| `ccbridge/stream.py` | stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_report()` |
+| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window |
+| `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract + spec) |
+| `ccbridge/config.py` | defaults, `~/.ccbridge/config.json` (`save`), `CCBRIDGE_*` env |
+| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger, setup/teardown, scenarios), `test_ccbridge.py`, `test_tasks.py` |
 
 ## Invariants (do not break)
-- **Standard library only.** It runs under the Mac's plain `python3`.
-- **Single writer per file.** `meta.json`: the CLI at creation, then only the runner. `runner.pid`:
-  the CLI. `child.pid`: the runner. `stop.requested`: `stop`. Writes are atomic (`write_json`).
-- **Detached for real.** Runner and child each get `start_new_session=True`, `stdin=DEVNULL`,
-  output to files: nothing may hold the caller's pipes (Desktop Commander waits on them).
-- **Every job records an end.** The runner writes `result.json` + final status even when it fails;
-  a runner that vanished is reported as `lost` (pid gone or reused: `expect=job id`).
-- **Never `--bare`** (no subscription login, no project hooks = no beacon). Never add a permissive
-  mode by default: `auto` is the default, anything else is the user's explicit choice.
-- **Stop = SIGINT first** (Claude Code ends its turn cleanly; beacon watch writes its report).
+- **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
+  own python (`ledgerio`, `beacon -m …`), never imported.
+- **The orchestrator acts as `orchestrator`, never as `human`.** Every write to a ledger goes through
+  `ledgerio` with that actor, and every orchestrator decision is logged in the task's `decisions.md`.
+- **The worker cannot reach the orchestrator's commands**: `refuse_inside_worker()` (BEACON_RUN,
+  BEACON_WATCHDOG, CLAUDECODE) guards every command that writes or starts something.
+- **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree.
+- **Ve's changes are never swept into a task commit**: worktree when the checkout is not clean,
+  `dirty_at_start` in checkout mode; symlinked links are removed before committing; merges abort on
+  conflict or a dirty checkout. Nothing is pushed.
+- **Teardown only removes wiring this task added** (`wired` and not `pre_wired`) and only the
+  `*.beacon-bak` files that were not there before (`bak_before`).
+- **Single writer per file** (job: CLI at creation then the runner; `runner.pid` CLI; `child.pid`
+  runner). Writes are atomic (`write_json`). Detached for real: `start_new_session`, no inherited pipes.
+- **Never `--bare`** (no subscription login, no project hooks = no beacon). `auto` is the default
+  permission mode; anything else is Ve's explicit choice.
 
 ## Test
-`python3 -m pytest tests -q` (~25 s, fake claude/beacon, no network). After changing the stream
-parsing, also run one real job (`ccbridge run --cwd <scratch> --prompt "..." --wait 170`) and read
-its `digest`: Claude Code's stream-json gains fields between versions. Say which targets you ran
-(macOS arm64 and/or Linux); never infer an untested one.
+`python3 -m pytest tests -q` (~40 s, fake claude/beacon, needs git). After changing stream parsing,
+the ledger helper or the beacon wiring, also run one real task on a scratch repo
+(`ccbridge task new …`, `tick --wait 170`, answer, finish) and read the digest. Say which targets
+you ran (macOS arm64 and/or Linux); never infer an untested one.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.

@@ -1,0 +1,465 @@
+# -*- coding: utf-8 -*-
+"""Tasks under beacon, driven by the orchestrator: create (with a worktree when needed), start, continue,
+answer / verify through the ledger, finish (teardown, commit, merge), and the board / tick that tell the
+orchestrator what needs it."""
+import json
+import os
+import subprocess
+import time
+
+from . import config, digest, jobs, ledgerio, stream, tasks, view, worktree
+from .contract import beacon_prompt
+from .runner import beacon_command, beacon_env, display_command, notify
+
+# Files beacon's setup-project changes; its backups sit next to them as <file>.beacon-bak.
+WIRED_FILES = ("CLAUDE.md", ".mcp.json", ".claude/settings.local.json", ".claude/settings.json", ".claude/beacon")
+WORKER_OPEN = ("todo", "in_progress")
+
+
+class OrchestratorError(Exception):
+    pass
+
+
+def refuse_inside_worker():
+    """The orchestrator's commands act for Ve; a Claude Code session (the worker) must not reach them."""
+    for var in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE"):
+        if os.environ.get(var):
+            raise OrchestratorError(f"refused: {var} is set, so this runs inside a Claude Code session; the "
+                                    "orchestrator's commands (answer, verify, task finish, ...) are not for the worker")
+
+
+def beacon_paths(cfg):
+    bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
+    if not os.path.isfile(os.path.join(bhome, "beacon", "__init__.py")):
+        raise OrchestratorError(f"no beacon package in {bhome} (config key beacon_home)")
+    if not (os.path.isfile(bpy) and os.access(bpy, os.X_OK)):
+        raise OrchestratorError(f"beacon python {bpy} is not executable (config key beacon_python)")
+    return bhome, bpy
+
+
+def inside(child, parent):
+    try:
+        return os.path.commonpath([os.path.realpath(child), os.path.realpath(parent)]) == os.path.realpath(parent)
+    except ValueError:
+        return False
+
+
+def identity(cfg):
+    return {"name": cfg.get("git_name") or "", "email": cfg.get("git_email") or ""}
+
+
+def is_wired(path):
+    try:
+        with open(os.path.join(path, ".mcp.json"), encoding="utf-8") as fh:
+            if '"beacon"' in fh.read():
+                return True
+    except OSError:
+        pass
+    return os.path.exists(os.path.join(path, ".claude", "beacon"))
+
+
+def backups_in(path):
+    return sorted(f + ".beacon-bak" for f in WIRED_FILES if os.path.exists(os.path.join(path, f + ".beacon-bak")))
+
+
+def run_steps(job, steps, env, cwd):
+    """Run beacon's synchronous steps (init, setup-project); log them; raise on the first failure."""
+    out = []
+    with open(job.p("setup.log"), "a", encoding="utf-8") as log:
+        for cmd in steps:
+            name = cmd[3]
+            log.write("$ " + " ".join(cmd) + "\n")
+            try:
+                p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
+            except (OSError, subprocess.SubprocessError) as e:
+                fail_job(job, f"beacon {name} failed: {e}")
+                raise OrchestratorError(f"beacon {name} failed: {e}")
+            log.write(p.stdout + p.stderr + f"[exit {p.returncode}]\n")
+            out.append(f"$ beacon {name} … exit {p.returncode}" + (("\n  " + p.stdout.strip().replace("\n", "\n  ")[:3000])
+                                                                   if p.stdout.strip() else ""))
+            if p.returncode != 0:
+                fail_job(job, f"beacon {name} exited {p.returncode}", output=(p.stdout + p.stderr)[-3000:])
+                raise OrchestratorError(f"beacon {name} exited {p.returncode}: {(p.stderr or p.stdout).strip()[-800:]}")
+    return out
+
+
+def fail_job(job, error, **extra):
+    jobs.write_json(job.p("result.json"), dict({"status": "failed", "error": error}, **extra))
+    job.update(status="failed", ended=jobs.now_iso(), ended_ts=time.time())
+
+
+def init_steps(bpy, run, checklist, workdir, title, mode, sets):
+    cmd = [bpy, "-m", "beacon", "init", run, "--checklist", checklist, "--workdir", workdir, "--title", title]
+    if mode:
+        cmd += ["--set", f"permission_mode={mode}"]
+    for kv in sets or []:
+        cmd += ["--set", kv]
+    return cmd
+
+
+def setup_step(bpy, project, allow_labhand):
+    cmd = [bpy, "-m", "beacon", "setup-project", project, "--python", bpy, "--mcp-python", bpy]
+    return cmd + (["--allow-labhand"] if allow_labhand else [])
+
+
+# --- tasks ---------------------------------------------------------------------------------------
+def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
+                mode=None, sets=(), allow_labhand=False, window=True):
+    """-> (task, list of lines describing what happened)."""
+    refuse_inside_worker()
+    bhome, _ = beacon_paths(cfg)
+    repo = config.expand(repo)
+    if not os.path.isdir(repo):
+        raise OrchestratorError(f"--repo {repo} is not a directory")
+    if not checklist_text.strip():
+        raise OrchestratorError("the checklist is empty")
+    is_git = worktree.is_repo(repo)
+    top = worktree.toplevel(repo) if is_git else repo
+    if inside(bhome, top):
+        raise OrchestratorError(f"the repo contains the beacon copy that would supervise it ({bhome}); point "
+                                "beacon_home / beacon_python at a frozen copy outside it")
+    can_wt = is_git and worktree.has_commits(top)
+    use_wt, why = False, ""
+    if worktree_mode == "yes":
+        if not can_wt:
+            raise OrchestratorError("--worktree yes needs a git repository with at least one commit")
+        use_wt, why = True, "asked for"
+    elif worktree_mode == "auto" and can_wt:
+        others = tasks.open_tasks_on(top)
+        if others:
+            use_wt, why = True, f"task {others[-1].id} is open on the same repo"
+        elif jobs.active_job_in(top):
+            use_wt, why = True, f"job {jobs.active_job_in(top).id} runs in the checkout"
+        elif worktree.status_lines(top):
+            use_wt, why = True, "the checkout has uncommitted or untracked changes"
+    if not use_wt and jobs.active_job_in(top):
+        raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
+    mode = mode if mode is not None else cfg["permission_mode"]
+    t = tasks.new_task(title, repo=top, mode="beacon", permission_mode=mode, model=model or cfg["model"],
+                       sets=list(sets or []), allow_labhand=allow_labhand)
+    t.p("spec.md").write_text(spec_text, encoding="utf-8")
+    t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
+    lines = [f"task {t.id} created"]
+    fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
+              "worktree_reason": why}
+    if use_wt:
+        wt = os.path.join(config.expand(cfg["worktrees_dir"]), t.id)
+        branch = f"ccbridge/{t.id}"
+        try:
+            base_branch, base_commit, linked = worktree.create(top, wt, branch, list(cfg["worktree_links"]) + list(links))
+        except worktree.GitError as e:
+            t.update(status="failed_to_start", error=str(e))
+            raise OrchestratorError(f"could not create the worktree: {e}")
+        fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
+        lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})"
+                     + (f"; linked {', '.join(linked)}" if linked else ""))
+    else:
+        # what was already changed in the checkout is Ve's, never part of the task's commit
+        fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "",
+                      base_commit=worktree.head(top) if can_wt else "",
+                      dirty_at_start=worktree.status_lines(top) if is_git else [])
+        lines.append(f"works in the checkout {top}")
+    fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]))
+    t.update(**fields)
+    if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+        t.update(status="queued")
+        lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
+        return t, lines
+    _job, more = start_task(t, cfg, window=window)
+    return t, lines + more
+
+
+def start_task(t, cfg, window=True):
+    """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch."""
+    bhome, bpy = beacon_paths(cfg)
+    d = t.data
+    wd, run = d["workdir"], d["beacon_run"]
+    busy = jobs.active_job_in(wd)
+    if busy:
+        raise OrchestratorError(f"job {busy.id} already runs in {wd}")
+    job = jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
+                       permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id)
+    t.add_job(job)
+    append = beacon_prompt(t.id, t.read("spec.md"))
+    job.p("append_prompt.txt").write_text(append, encoding="utf-8")
+    steps = []
+    if not os.path.exists(os.path.join(run, "ledger.db")):
+        steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
+                                d.get("sets")))
+    if not d.get("pre_wired") and not d.get("wired"):
+        steps.append(setup_step(bpy, wd, d.get("allow_labhand")))
+    try:
+        out = run_steps(job, steps, beacon_env(job.meta), wd)
+    except OrchestratorError:
+        t.update(status="active")
+        raise
+    if any(s[3] == "setup-project" for s in steps):
+        t.update(wired=True)
+    job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
+    pid = jobs.spawn_runner(job)
+    t.update(status="active")
+    out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}")
+    if cfg.get("window") and window:
+        ok, why = view.open_window(job)
+        out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
+    return job, out
+
+
+def ledger_state(cfg, t):
+    d = t.data
+    bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
+    return ledgerio.state(bpy, bhome, d.get("beacon_run"))
+
+
+def ledger_op(cfg, t, op, **args):
+    refuse_inside_worker()
+    bhome, bpy = beacon_paths(cfg)
+    try:
+        return ledgerio.call(bpy, bhome, t.data.get("beacon_run"), op, **args)
+    except ledgerio.LedgerOpError as e:
+        raise OrchestratorError(f"{op} refused: {e}")
+
+
+def continue_task(t, cfg, note=None, window=True):
+    refuse_inside_worker()
+    st = t.status()
+    if st == "running":
+        raise OrchestratorError(f"task {t.id} is running")
+    if st in tasks.FINAL:
+        raise OrchestratorError(f"task {t.id} is {st}")
+    try:
+        s = ledger_state(cfg, t)
+    except ledgerio.LedgerOpError:
+        s = None
+    if s is not None:
+        workable = [p for p in s["problems"] if p["status"] in WORKER_OPEN]
+        blocked = [p for p in s["problems"] if p["status"] == "blocked"]
+        if not workable and blocked and s["questions"]:
+            ids = ", ".join(f"#{q['id']}" for q in s["questions"])
+            raise OrchestratorError(f"every open problem waits on a question: answer {ids} first")
+        if not workable and not blocked:
+            pend = [p["id"] for p in s["pending"]]
+            raise OrchestratorError("nothing left for the worker" + (f"; verify {', '.join(pend)} first" if pend
+                                                                    else "; check the work and `ccbridge task finish`"))
+    if note:
+        t.note(note)
+    if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+        t.update(status="queued")
+        return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
+    return start_task(t, cfg, window=window)
+
+
+def _default_message(t, s, trailers):
+    lines = [t.data["title"][:72], ""]
+    for p in (s or {}).get("problems", []):
+        cand = stream.one_line(p.get("candidate") or "", 160)
+        lines.append(f"- {p['id']} {stream.one_line(p['title'], 90)}: {p['status']}" + (f" ({cand})" if cand else ""))
+    lines += ["", f"ccbridge task {t.id}; beacon run {t.data.get('beacon_run')}."]
+    if trailers:
+        lines += [""] + list(trailers)
+    return "\n".join(lines) + "\n"
+
+
+def teardown(cfg, t):
+    """Remove beacon's wiring that this task added (never wiring that was there before), and the
+    backups beacon made of the project's files. -> list of what changed."""
+    d = t.data
+    if not d.get("wired") or d.get("pre_wired"):
+        return []
+    bhome, bpy = beacon_paths(cfg)
+    wd = d["workdir"]
+    code = ("import json, sys\nfrom beacon.project import teardown_project\n"
+            "print(json.dumps(teardown_project(sys.argv[1], dry_run=False)))")
+    p = subprocess.run([bpy, "-c", code, wd], capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, PYTHONPATH=bhome), cwd=wd)
+    if p.returncode != 0:
+        raise OrchestratorError(f"beacon teardown failed: {(p.stderr or p.stdout).strip()[-800:]}")
+    try:
+        changes = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        changes = [p.stdout.strip()[-500:]]
+    for bak in backups_in(wd):
+        if bak not in (d.get("bak_before") or []):
+            os.remove(os.path.join(wd, bak))
+            changes.append(f"removed {bak}")
+    claude_dir = os.path.join(wd, ".claude")
+    if os.path.isdir(claude_dir) and not os.listdir(claude_dir):
+        os.rmdir(claude_dir)
+    t.update(wired=False)
+    return changes
+
+
+def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
+    """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task."""
+    refuse_inside_worker()
+    st = t.status()
+    if st == "running":
+        raise OrchestratorError(f"task {t.id} is running; stop it or wait")
+    if st in tasks.FINAL:
+        raise OrchestratorError(f"task {t.id} is already {st}")
+    d = t.data
+    try:
+        s = ledger_state(cfg, t)
+    except ledgerio.LedgerOpError:
+        s = None
+    if s is not None and not force:
+        left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned")]
+        if left:
+            raise OrchestratorError("problems not done: " + ", ".join(left) + " (verify them, or --force)")
+    trailers = list(cfg.get("commit_trailers") or []) + list(trailers or [])
+    msg = message or _default_message(t, s, trailers)
+    if message and trailers:
+        msg = message.rstrip("\n") + "\n\n" + "\n".join(trailers) + "\n"
+    out = teardown(cfg, t)
+    wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
+    result = {"commit": None, "merged": False}
+    if d.get("worktree"):
+        worktree.unlink_links(wd, d.get("linked"))
+        result["commit"] = worktree.commit_all(wd, msg, ident)
+        out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
+        if not d.get("base_branch"):
+            out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
+        else:
+            ok, detail = worktree.merge_into(repo, d["branch"], d["base_branch"],
+                                             f"Merge ccbridge task {t.id}: {d['title'][:60]}\n\n" + "\n".join(trailers),
+                                             ident)
+            out.append(detail)
+            if not ok:
+                t.update(finish_error=detail)
+                t.note(f"finish: merge not done: {detail}. Branch {d['branch']} and worktree {wd} kept.")
+                raise OrchestratorError(f"merge not done: {detail}. The work is committed on {d['branch']} "
+                                        f"(worktree {wd} kept); resolve, then run `task finish` again")
+            result["merged"] = True
+            out += worktree.remove(repo, wd, d["branch"])
+    elif commit and worktree.is_repo(repo):
+        if d.get("dirty_at_start"):
+            out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
+                       "the task's changes are left uncommitted so Ve's are not swept into its commit")
+        else:
+            result["commit"] = worktree.commit_all(repo, msg, ident)
+            out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
+    t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
+    t.note("finished:\n" + "\n".join(out))
+    notify(cfg, "ccbridge: task done", d["title"])
+    return out
+
+
+def abandon_task(t, cfg, why):
+    refuse_inside_worker()
+    if t.status() == "running":
+        jobs.stop(t.last_job)
+    t.update(status="abandoned", abandoned_why=why, finished=jobs.now_iso())
+    t.note(f"abandoned: {why}")
+    return [f"task {t.id} abandoned (worktree / branch / wiring left in place for inspection)"]
+
+
+# --- board / tick --------------------------------------------------------------------------------
+def _ctx(run):
+    f = digest._latest_session_file(run) if run else None
+    if not f:
+        return 0
+    return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
+
+
+def task_view(cfg, t):
+    d, st = t.data, t.status()
+    j = t.last_job
+    v = {"id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
+         "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
+         "questions": [], "pending": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
+    if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
+        try:
+            s = ledger_state(cfg, t)
+            v.update(questions=s["questions"], pending=s["pending"], problems=s["problems"])
+        except ledgerio.LedgerOpError as e:
+            v["error"] = str(e)
+        v["ctx"] = _ctx(d["beacon_run"])
+    return v
+
+
+def attention(v):
+    """What the orchestrator has to do for this task, or None."""
+    n_q, n_p = len(v["questions"]), len(v["pending"])
+    st = v["status"]
+    if st == "queued":
+        return "waiting for a free slot (tick starts it)"
+    if st == "failed_to_start":
+        return f"failed to start: {v['error']}"
+    if v["error"] and st not in tasks.FINAL:
+        return f"error: {v['error']}"
+    parts = []
+    if n_q:
+        parts.append(f"{n_q} open question(s): `ccbridge questions {v['id']}` then `ccbridge answer`")
+    if n_p:
+        parts.append(f"{n_p} candidate(s) to verify: `ccbridge verify {v['id']} P<n> --accept|--reject`")
+    if st == "review":
+        parts.append("all problems settled: check the work yourself, then `ccbridge task finish " + v["id"] + "`")
+    elif st == "needs_orchestrator":
+        why = v["why"] or v["job_status"]
+        if not parts:
+            parts.append(f"job ended ({why}): read `ccbridge digest {v['job']}`, then `task continue` or finish")
+        else:
+            parts.append(f"job ended ({why}); `ccbridge task continue {v['id']}` after answering")
+    return "; ".join(parts) or None
+
+
+def board(cfg, include_done=3):
+    ts = tasks.all_tasks()
+    live = [t for t in ts if t.status() not in tasks.FINAL]
+    done = [t for t in ts if t.status() in tasks.FINAL][-include_done:] if include_done else []
+    act = jobs.active_jobs()
+    lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
+    todo = []
+    for t in live:
+        v = task_view(cfg, t)
+        probs = v["problems"]
+        n_done = sum(1 for p in probs if p["status"] == "done")
+        lines.append(f"  {v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
+                     f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])}"
+                     + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
+                     + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else ""))
+        a = attention(v)
+        if a:
+            todo.append(f"  {v['id']}: {a}")
+    for t in done:
+        lines.append(f"  {t.id:<34} {t.status():<18} {os.path.basename(t.data.get('repo') or '')} · "
+                     f"finished {t.data.get('finished', '')}")
+    other = [j for j in act if not j.meta.get("task")]
+    for j in other:
+        lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
+    lines.append("")
+    lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
+    return "\n".join(lines), bool(todo)
+
+
+def tick(cfg, window=True):
+    """Start queued tasks while slots are free, then return the board."""
+    started = []
+    for t in tasks.all_tasks():
+        if t.status() != "queued":
+            continue
+        if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+            break
+        try:
+            job, _ = start_task(t, cfg, window=window)
+            started.append(f"started queued task {t.id} (job {job.id})")
+        except OrchestratorError as e:
+            started.append(f"could not start {t.id}: {e}")
+    text, needs = board(cfg)
+    return ("\n".join(started) + "\n\n" if started else "") + text, needs
+
+
+def questions_text(cfg, t):
+    s = ledger_state(cfg, t)
+    out = [f"task {t.id} · {t.data.get('title')}"]
+    if not s["questions"] and not s["pending"]:
+        out.append("  no open questions, nothing to verify")
+    for q in s["questions"]:
+        opts = json.loads(q.get("options") or "[]") if isinstance(q.get("options"), str) else (q.get("options") or [])
+        out.append(f"  #{q['id']} [{q['kind']}] on {q.get('node_id') or '-'}: {q['question']}"
+                   + (f"  options: {opts}" if opts else ""))
+    for p in s["pending"]:
+        out.append(f"  {p['id']} pending verification: {p['title']}\n    candidate: {p.get('candidate')}"
+                   + (f"\n    verify: {p['verify_cmd']}" if p.get("verify_cmd") else ""))
+    return "\n".join(out)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ccbridge command line. Exit codes: 0 ok, 1 error, 2 usage, 3 job still running (wait)."""
+"""ccbridge command line. Exit codes: 0 ok, 1 error, 2 usage, 3 still running / nothing needs you yet."""
 import argparse
 import json
 import os
@@ -10,7 +10,8 @@ import time
 import uuid
 from pathlib import Path
 
-from . import __version__, config, digest, jobs, view
+from . import __version__, config, digest, jobs, orchestrator, tasks, view
+from .orchestrator import OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 
 EXIT_RUNNING = 3
@@ -34,16 +35,20 @@ def _executable(path):
     return bool(path) and os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+def read_text_arg(value, what):
+    if value == "-":
+        return sys.stdin.read()
+    try:
+        return Path(config.expand(value)).read_text(encoding="utf-8")
+    except OSError as e:
+        raise UsageError(f"cannot read the {what}: {e}")
+
+
 def read_brief(args):
     if getattr(args, "prompt", None):
         return args.prompt
-    if args.brief == "-":
-        return sys.stdin.read()
     if args.brief:
-        try:
-            return Path(config.expand(args.brief)).read_text(encoding="utf-8")
-        except OSError as e:
-            raise UsageError(f"cannot read the brief: {e}")
+        return read_text_arg(args.brief, "brief")
     raise UsageError("give the task with --brief FILE (or - for stdin) or --prompt TEXT")
 
 
@@ -61,18 +66,6 @@ def check_mode(mode):
     return mode
 
 
-def spawn_runner(job):
-    env = dict(os.environ)
-    root = str(config.repo_root())
-    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
-    with open(job.p("runner.log"), "ab") as log:
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], cwd=str(job.dir),
-                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
-                             start_new_session=True, close_fds=True)
-    job.p("runner.pid").write_text(f"{p.pid}\n")
-    return p.pid
-
-
 def wait_for(job, timeout, interval=3.0):
     deadline = time.time() + max(0.0, timeout)
     while job.status() in jobs.ACTIVE and time.time() < deadline:
@@ -81,7 +74,12 @@ def wait_for(job, timeout, interval=3.0):
 
 
 def launch(job, cfg, args):
-    pid = spawn_runner(job)
+    busy = jobs.active_job_in(job.meta["cwd"], exclude=job.id)
+    if busy:
+        orchestrator.fail_job(job, f"job {busy.id} already runs in {job.meta['cwd']}")
+        raise UsageError(f"job {busy.id} already runs in {job.meta['cwd']} (one job per working tree; "
+                         "use `ccbridge task new --worktree yes` for parallel work in one repo)")
+    pid = jobs.spawn_runner(job)
     m = job.meta
     print(f"job {job.id} started (runner pid {pid})")
     print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"
@@ -98,12 +96,7 @@ def launch(job, cfg, args):
     return 0
 
 
-def fail_job(job, error, **extra):
-    jobs.write_json(job.p("result.json"), dict({"status": "failed", "error": error}, **extra))
-    job.update(status="failed", ended=jobs.now_iso(), ended_ts=time.time())
-
-
-# --- commands -----------------------------------------------------------------------------------
+# --- single jobs --------------------------------------------------------------------------------
 def cmd_run(args):
     cfg = config.load()
     cwd = config.expand(args.cwd)
@@ -114,7 +107,7 @@ def cmd_run(args):
         raise UsageError("the brief is empty")
     claude = find_claude(cfg)
     if not _executable(claude):
-        raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in ~/.ccbridge/config.json")
+        raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     job = jobs.new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
                        permission_mode=mode, model=args.model or cfg["model"], session_id=str(uuid.uuid4()),
@@ -130,7 +123,7 @@ def cmd_resume(args):
     parent = jobs.resolve(args.job)
     pm = parent.meta
     if pm.get("kind") != "claude":
-        raise UsageError("a beacon job continues with `ccbridge beacon --run <run> --cwd <project>`")
+        raise UsageError("a beacon job continues with `ccbridge task continue <task>` (or `beacon --run`)")
     if parent.status() in jobs.ACTIVE:
         raise UsageError(f"job {parent.id} is still {parent.status()}: wait for it or stop it first")
     sid = (parent.result or {}).get("session_id") or pm.get("session_id")
@@ -155,25 +148,17 @@ def cmd_resume(args):
     return launch(job, cfg, args)
 
 
-def _inside(child, parent):
-    try:
-        Path(child).resolve().relative_to(Path(parent).resolve())
-        return True
-    except ValueError:
-        return False
-
-
 def cmd_beacon(args):
+    """A bare beacon job (no task dossier). Tasks (`ccbridge task new`) are the normal path."""
     cfg = config.load()
     project = config.expand(args.cwd)
     if not os.path.isdir(project):
         raise UsageError(f"--cwd {project} is not a directory")
-    bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
-    if not os.path.isfile(os.path.join(bhome, "beacon", "__init__.py")):
-        raise UsageError(f"no beacon package in {bhome} (config key beacon_home)")
-    if not _executable(bpy):
-        raise UsageError(f"beacon python {bpy} is not executable (config key beacon_python)")
-    if _inside(bhome, project):
+    try:
+        bhome, bpy = orchestrator.beacon_paths(cfg)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
+    if orchestrator.inside(bhome, project):
         raise UsageError("the project contains the beacon copy that would supervise it; run beacon from a frozen "
                          "copy outside the project (see beacon/README.md, 'Running beacon on a repo that "
                          "contains beacon') and point beacon_home / beacon_python at it")
@@ -182,49 +167,24 @@ def cmd_beacon(args):
     existing = bool(run) and os.path.exists(os.path.join(run, "ledger.db"))
     if not existing and not args.checklist:
         raise UsageError("a new beacon run needs --checklist FILE (or --run an existing run)")
-    checklist_text = ""
-    if args.checklist:
-        try:
-            checklist_text = Path(config.expand(args.checklist)).read_text(encoding="utf-8")
-        except OSError as e:
-            raise UsageError(f"cannot read the checklist: {e}")
+    checklist_text = read_text_arg(args.checklist, "checklist") if args.checklist else ""
     title = args.title or title_of(checklist_text, os.path.basename(project))
     job = jobs.new_job(title, "beacon", cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                        permission_mode=mode, model=args.model or cfg["model"], session_id=None)
     if not run:
         run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
         job.update(beacon_run=run)
-    env = beacon_env(job.meta)
     steps = []
     if not existing:
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-        cmd = [bpy, "-m", "beacon", "init", run, "--checklist", str(job.p("checklist.md")), "--workdir", project,
-               "--title", title]
-        if mode:
-            cmd += ["--set", f"permission_mode={mode}"]
-        for kv in args.set or []:
-            cmd += ["--set", kv]
-        steps.append(cmd)
+        steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set))
     if not args.no_setup:
-        cmd = [bpy, "-m", "beacon", "setup-project", project, "--python", bpy, "--mcp-python", bpy]
-        if args.allow_labhand:
-            cmd.append("--allow-labhand")
-        steps.append(cmd)
-    with open(job.p("setup.log"), "a", encoding="utf-8") as log:
-        for cmd in steps:
-            log.write("$ " + " ".join(cmd) + "\n")
-            try:
-                p = subprocess.run(cmd, cwd=project, env=env, capture_output=True, text=True, timeout=180)
-            except (OSError, subprocess.SubprocessError) as e:
-                fail_job(job, f"{cmd[3]} failed: {e}")
-                raise UsageError(f"beacon {cmd[3]} failed: {e}")
-            log.write(p.stdout + p.stderr + f"[exit {p.returncode}]\n")
-            print(f"$ beacon {cmd[3]} …  exit {p.returncode}")
-            if p.stdout.strip():
-                print("  " + p.stdout.strip().replace("\n", "\n  ")[:3000])
-            if p.returncode != 0:
-                fail_job(job, f"beacon {cmd[3]} exited {p.returncode}", output=(p.stdout + p.stderr)[-3000:])
-                raise UsageError(f"beacon {cmd[3]} exited {p.returncode}: {(p.stderr or p.stdout).strip()[-800:]}")
+        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand))
+    try:
+        for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
+            print(line)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
     job.update(command=beacon_command(job.meta))
     return launch(job, cfg, args)
 
@@ -246,8 +206,7 @@ def cmd_wait(args):
 
 
 def cmd_digest(args):
-    job = jobs.resolve(args.job)
-    print(digest.digest(job, full=args.full, max_chars=args.max_chars))
+    print(digest.digest(jobs.resolve(args.job), full=args.full, max_chars=args.max_chars))
     return 0
 
 
@@ -307,7 +266,228 @@ def cmd_list(args):
         m, r = j.meta, j.result or {}
         print(f"{j.id:<50} {j.status():<11} {m.get('kind', '?'):<6} {digest.fmt_dur(j.elapsed()):>7} "
               f"{digest.fmt_cost(r.get('cost_usd')) if r.get('cost_usd') is not None else '':>7}  "
-              f"{os.path.basename(m.get('cwd') or '')}")
+              f"{m.get('task') or os.path.basename(m.get('cwd') or '')}")
+    return 0
+
+
+# --- tasks --------------------------------------------------------------------------------------
+def cmd_task_new(args):
+    cfg = config.load()
+    spec = read_text_arg(args.spec, "spec")
+    checklist = read_text_arg(args.checklist, "checklist")
+    title = args.title or title_of(spec, "task")
+    t, lines = orchestrator.create_task(
+        cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
+        model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
+        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window)
+    print("\n".join(lines))
+    print(f"  dossier {t.dir}")
+    if args.wait:
+        return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
+    return 0
+
+
+def cmd_task_list(args):
+    ts = tasks.all_tasks()
+    if not args.all:
+        ts = [t for t in ts if t.status() not in tasks.FINAL] + [t for t in ts if t.status() in tasks.FINAL][-3:]
+    if not ts:
+        print("no tasks")
+    for t in ts:
+        d = t.data
+        print(f"{t.id:<36} {t.status():<18} {os.path.basename(d.get('repo') or '')}"
+              f"{' (wt)' if d.get('worktree') else ''} · {len(d.get('jobs') or [])} job(s) · {d.get('title')}")
+    return 0
+
+
+def _tail(text, n):
+    lines = text.rstrip("\n").splitlines()
+    return "\n".join(lines[-n:])
+
+
+def cmd_task_show(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    d = t.data
+    print(f"TASK {t.id} · {t.status()} · {d.get('title')}")
+    print(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
+          + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
+             if d.get("worktree") else ""))
+    print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
+          + (" (was wired before)" if d.get("pre_wired") else ""))
+    for j in t.jobs:
+        r = j.result or {}
+        print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else ""))
+    print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
+    print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
+    print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
+    if t.status() not in tasks.FINAL:
+        try:
+            print("\n" + orchestrator.questions_text(cfg, t))
+        except Exception as e:  # noqa: BLE001 - the run may not exist yet
+            print(f"\n(ledger not readable: {e})")
+        a = orchestrator.attention(orchestrator.task_view(cfg, t))
+        print("\nNEEDS YOU: " + (a or "nothing"))
+    return 0
+
+
+def cmd_task_continue(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window)
+    print("\n".join(lines))
+    return 0
+
+
+def cmd_task_finish(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    msg = read_text_arg(args.message_file, "message") if args.message_file else args.message
+    for line in orchestrator.finish_task(t, cfg, commit=not args.no_commit, message=msg, trailers=args.trailer,
+                                         force=args.force):
+        print(line)
+    print(f"task {t.id} done")
+    return 0
+
+
+def cmd_task_abandon(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.abandon_task(t, cfg, args.why)))
+    return 0
+
+
+def cmd_task_note(args):
+    orchestrator.refuse_inside_worker()
+    t = tasks.resolve(args.task)
+    t.note(args.text)
+    print(f"noted in {t.p('progress.md')}")
+    return 0
+
+
+# --- the orchestrator's answers -------------------------------------------------------------------
+def cmd_questions(args):
+    cfg = config.load()
+    ts = [tasks.resolve(args.task)] if args.task else [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL]
+    if not ts:
+        print("no open tasks")
+    for t in ts:
+        try:
+            print(orchestrator.questions_text(cfg, t))
+        except Exception as e:  # noqa: BLE001
+            print(f"task {t.id}: ledger not readable ({e})")
+    return 0
+
+
+def cmd_answer(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    s = orchestrator.ledger_state(cfg, t)
+    q = next((q for q in s["questions"] if int(q["id"]) == args.qid), None)
+    if q is None:
+        raise UsageError(f"question #{args.qid} is not open in task {t.id}")
+    r = orchestrator.ledger_op(cfg, t, "answer", qid=args.qid, text=args.text)
+    t.log_decision(f"answer #{args.qid}", q.get("node_id") or "", f"Q ({q['kind']}): {q['question']}\nA: {args.text}",
+                   args.why)
+    print(f"answered #{args.qid} in {t.id}" + (f"; reopened {', '.join(r.get('reopened') or [])}"
+                                               if isinstance(r, dict) and r.get("reopened") else ""))
+    return 0
+
+
+def cmd_verify(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    accept = args.reject is None
+    note = args.note or ("verified by the orchestrator" if accept else args.reject)
+    orchestrator.ledger_op(cfg, t, "verify", problem=args.problem, accept=accept, note=note)
+    t.log_decision("verify" if accept else "reject", args.problem, note, args.why)
+    print(f"{args.problem} {'accepted' if accept else 'rejected'} in {t.id}")
+    return 0
+
+
+def cmd_pick(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    orchestrator.ledger_op(cfg, t, "pick", node=args.node)
+    t.log_decision("pick", args.node, f"{args.node} goes next", args.why)
+    print(f"{args.node} picked in {t.id}")
+    return 0
+
+
+def cmd_reopen(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    orchestrator.ledger_op(cfg, t, "reopen", node=args.node, note=args.note or "")
+    t.log_decision("reopen", args.node, args.note or "", args.why)
+    print(f"{args.node} reopened in {t.id}")
+    return 0
+
+
+def cmd_lead(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    nid = orchestrator.ledger_op(cfg, t, "add", parent=args.parent, title=args.title, rationale=args.rationale or "",
+                                 kind=args.kind or "")
+    if args.pick:
+        orchestrator.ledger_op(cfg, t, "pick", node=nid)
+    t.log_decision("lead", nid, f"{args.title}" + (f"\n{args.rationale}" if args.rationale else ""), args.why)
+    print(f"added {nid} under {args.parent} in {t.id}" + (" and picked it" if args.pick else ""))
+    return 0
+
+
+def cmd_board(args):
+    text, _ = orchestrator.board(config.load(), include_done=args.done)
+    print(text)
+    return 0
+
+
+def cmd_tick(args):
+    """Start queued tasks, then wait (up to --wait) until something needs the orchestrator.
+    Exit 0 = something needs you or nothing is running; 3 = still running, nothing needs you yet."""
+    orchestrator.refuse_inside_worker()     # tick starts queued tasks: the orchestrator's call
+    cfg = config.load()
+    window = not getattr(args, "no_window", False)
+    deadline = time.time() + float(args.wait or 0)
+    while True:
+        # Look at the jobs BEFORE building the board: if nothing ran then, the board is final. A job that
+        # ends while the board is built is caught by the next round instead of leaving a stale "running".
+        was_running = bool(jobs.active_jobs())
+        text, needs = orchestrator.tick(cfg, window=window)
+        if needs or not was_running:
+            print(text)
+            return 0
+        if time.time() >= deadline:
+            if not jobs.active_jobs():          # it ended just now: show the board as it is now
+                text, needs = orchestrator.tick(cfg, window=window)
+                print(text)
+                return 0
+            print(text)
+            return EXIT_RUNNING
+        time.sleep(max(0.2, min(float(args.interval), deadline - time.time())))
+
+
+def cmd_config(args):
+    if args.init:
+        if config.path().exists():
+            print(f"{config.path()} already exists")
+        else:
+            config.save({})
+            print(f"wrote {config.path()} with the defaults")
+    if args.pairs:
+        updates = {}
+        for kv in args.pairs:
+            k, sep, v = kv.partition("=")
+            if not sep or k not in config.DEFAULTS:
+                raise UsageError(f"KEY=VALUE with KEY one of: {', '.join(config.DEFAULTS)}")
+            try:
+                updates[k] = json.loads(v)
+            except ValueError:
+                updates[k] = v
+        config.save(updates)
+        print(f"updated {config.path()}: {', '.join(updates)}")
+    cfg = config.load()
+    print(f"# {config.path()}" + ("" if config.path().exists() else " (not created: defaults; `ccbridge config --init`)"))
+    print(json.dumps(cfg, indent=2, ensure_ascii=False))
     return 0
 
 
@@ -320,6 +500,8 @@ def cmd_doctor(args):
         print(f"{level:<4} {what}" + (f": {detail}" if detail else ""))
 
     row("OK", "ccbridge", f"{__version__} at {config.repo_root()} · python {sys.version.split()[0]}")
+    row("OK" if config.path().exists() else "INFO", "config", str(config.path())
+        + ("" if config.path().exists() else " (not created; defaults apply; `ccbridge config --init`)"))
     claude = find_claude(cfg)
     if _executable(claude):
         try:
@@ -339,26 +521,28 @@ def cmd_doctor(args):
     if os.environ.get("ANTHROPIC_API_KEY"):
         row("WARN", "ANTHROPIC_API_KEY is set", "Claude Code will bill the API instead of the subscription")
     row("OK", "permission mode", cfg["permission_mode"] or "Claude Code default")
-    home = config.home()
+    row("OK", "parallel jobs", f"at most {cfg['max_parallel']}")
     try:
         config.jobs_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
         row("OK", "jobs dir", str(config.jobs_dir()))
     except OSError as e:
-        row("FAIL", "jobs dir", f"{home}: {e}")
+        row("FAIL", "jobs dir", str(e))
     if sys.platform == "darwin":
         row("OK" if shutil.which("open") else "WARN", "Terminal windows", "open -a Terminal <job>/view.command")
-    bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
-    if os.path.isfile(os.path.join(bhome, "beacon", "__init__.py")):
-        row("OK", "beacon home", bhome)
-    else:
-        row("WARN", "beacon home", f"no beacon package in {bhome} (only `ccbridge beacon` needs it)")
-    if _executable(bpy):
-        p = subprocess.run([bpy, "-c", "import mcp; print('mcp ok')"], capture_output=True, text=True, timeout=60)
-        row("OK" if p.returncode == 0 else "WARN", "beacon python", f"{bpy} · {(p.stdout or p.stderr).strip()[:120]}")
-    else:
-        row("WARN", "beacon python", f"{bpy} not executable")
+    try:
+        bhome, bpy = orchestrator.beacon_paths(cfg)
+        p = subprocess.run([bpy, "-c", "import mcp, beacon.ledger as l; print('mcp ok; orchestrator actor:', "
+                                       "'orchestrator' in getattr(l, 'HUMAN_ACTORS', ()))"],
+                           capture_output=True, text=True, timeout=60, env=dict(os.environ, PYTHONPATH=bhome))
+        out = (p.stdout or p.stderr).strip()[:160]
+        row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
+    except OrchestratorError as e:
+        row("WARN", "beacon", str(e))
+    if not cfg.get("git_name") or not cfg.get("git_email"):
+        row("INFO", "git identity", "git_name / git_email not set: task commits use git's own config")
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
-        row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back to heuristics")
+        row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
+                                     "the orchestrator answers what reaches it")
     return 1 if "FAIL" in rows else 0
 
 
@@ -380,7 +564,7 @@ def build_parser():
         p.add_argument("--no-window", action="store_true")
         p.add_argument("--wait", type=float, metavar="SECONDS", help="block up to SECONDS for the job to end")
 
-    p = sub.add_parser("run", help="start Claude Code on a brief")
+    p = sub.add_parser("run", help="start Claude Code on a brief (no beacon)")
     p.add_argument("--cwd", required=True, help="the project directory Claude Code works in")
     p.add_argument("--add-dir", action="append", help="another directory Claude Code may use")
     task_args(p)
@@ -391,7 +575,7 @@ def build_parser():
     task_args(p)
     p.set_defaults(fn=cmd_resume)
 
-    p = sub.add_parser("beacon", help="run Claude Code under a beacon run (beacon watch)")
+    p = sub.add_parser("beacon", help="a bare beacon job without a task dossier")
     p.add_argument("--cwd", required=True, help="the worker project directory")
     p.add_argument("--checklist", help="checklist file for a new run")
     p.add_argument("--run", help="run directory (default: <beacon_runs>/<job id>); an existing run continues")
@@ -404,6 +588,102 @@ def build_parser():
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)
+
+    # tasks
+    tp = sub.add_parser("task", help="tasks: a request from Ve, its dossier, its beacon run")
+    tsub = tp.add_subparsers(dest="task_cmd", required=True)
+    p = tsub.add_parser("new", help="create a task and start it under beacon (or queue it)")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--spec", required=True, help="spec.md: request, Ve's answers, scope, done criteria (- = stdin)")
+    p.add_argument("--checklist", required=True, help="beacon checklist")
+    p.add_argument("--title")
+    p.add_argument("--worktree", choices=("auto", "yes", "no"), default="auto",
+                   help="auto: a worktree when another task is open on the repo or the checkout is not clean")
+    p.add_argument("--link", action="append", help="another untracked path the worktree gets as a symlink")
+    p.add_argument("--model")
+    p.add_argument("--permission-mode")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
+    p.add_argument("--allow-labhand", action="store_true")
+    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
+    p.set_defaults(fn=cmd_task_new)
+    p = tsub.add_parser("list")
+    p.add_argument("--all", action="store_true")
+    p.set_defaults(fn=cmd_task_list)
+    p = tsub.add_parser("show")
+    p.add_argument("task", nargs="?")
+    p.add_argument("--tail", type=int, default=25)
+    p.add_argument("--spec-lines", type=int, default=40)
+    p.set_defaults(fn=cmd_task_show)
+    p = tsub.add_parser("continue", help="relaunch the task's beacon run after answering")
+    p.add_argument("task")
+    p.add_argument("--note")
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_task_continue)
+    p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
+    p.add_argument("task")
+    p.add_argument("--message")
+    p.add_argument("--message-file")
+    p.add_argument("--trailer", action="append", help="extra commit trailer line")
+    p.add_argument("--no-commit", action="store_true", help="checkout mode: leave the changes uncommitted")
+    p.add_argument("--force", action="store_true", help="finish although problems are not done")
+    p.set_defaults(fn=cmd_task_finish)
+    p = tsub.add_parser("abandon")
+    p.add_argument("task")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_task_abandon)
+    p = tsub.add_parser("note", help="append to the task's progress.md")
+    p.add_argument("task")
+    p.add_argument("text")
+    p.set_defaults(fn=cmd_task_note)
+
+    p = sub.add_parser("questions", help="open questions and candidates to verify (all open tasks by default)")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_questions)
+    p = sub.add_parser("answer", help="answer a run's question as the orchestrator")
+    p.add_argument("task")
+    p.add_argument("qid", type=int)
+    p.add_argument("text")
+    p.add_argument("--why", required=True, help="why this answer (spec section, Ve's answer, evidence)")
+    p.set_defaults(fn=cmd_answer)
+    p = sub.add_parser("verify", help="accept or reject a candidate as the orchestrator")
+    p.add_argument("task")
+    p.add_argument("problem")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--accept", action="store_true")
+    g.add_argument("--reject", metavar="REASON")
+    p.add_argument("--note")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("pick", help="choose which open node goes next")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_pick)
+    p = sub.add_parser("reopen")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("--note")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_reopen)
+    p = sub.add_parser("lead", help="add a solution / approach of the orchestrator's own")
+    p.add_argument("task")
+    p.add_argument("parent")
+    p.add_argument("title")
+    p.add_argument("--rationale")
+    p.add_argument("--kind", choices=("solution", "approach"))
+    p.add_argument("--pick", action="store_true")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_lead)
+
+    p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
+    p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
+    p.set_defaults(fn=cmd_board)
+    p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
+    p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    p.add_argument("--interval", type=float, default=15)
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_tick)
 
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
                           ("result", cmd_result, "result.json of a finished job"),
@@ -440,6 +720,11 @@ def build_parser():
     p.add_argument("-n", type=int, default=15)
     p.set_defaults(fn=cmd_list)
 
+    p = sub.add_parser("config", help="show / create / change ~/.ccbridge/config.json")
+    p.add_argument("--init", action="store_true", help="write the file with the defaults if it is missing")
+    p.add_argument("pairs", nargs="*", metavar="KEY=VALUE", help="JSON values (true, 3, [\"a\"]) or plain strings")
+    p.set_defaults(fn=cmd_config)
+
     sub.add_parser("doctor", help="check claude, login, paths, beacon").set_defaults(fn=cmd_doctor)
 
     p = sub.add_parser("_runner", help=argparse.SUPPRESS)
@@ -453,7 +738,7 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         return args.fn(args) or 0
-    except UsageError as e:
+    except (UsageError, OrchestratorError) as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2
     except LookupError as e:

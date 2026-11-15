@@ -171,12 +171,39 @@ def new_job(title, kind, **meta):
     raise RuntimeError("could not allocate a job directory")
 
 
+def spawn_runner(job):
+    """Start the detached runner for `job` (new session, no inherited pipes); records runner.pid."""
+    import sys
+    env = dict(os.environ)
+    root = str(config.repo_root())
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    with open(job.p("runner.log"), "ab") as log:
+        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], cwd=str(job.dir),
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
+                             start_new_session=True, close_fds=True)
+    job.p("runner.pid").write_text(f"{p.pid}\n")
+    return p.pid
+
+
 def all_jobs():
     root = config.jobs_dir()
     if not root.is_dir():
         return []
     return sorted((Job(d) for d in root.iterdir() if d.is_dir() and (d / "meta.json").exists()),
                   key=lambda j: j.id)
+
+
+def active_jobs():
+    return [j for j in all_jobs() if j.status() in ACTIVE]
+
+
+def active_job_in(cwd, exclude=None):
+    """The running job whose working directory is `cwd` (one job per working tree), or None."""
+    want = os.path.realpath(cwd)
+    for j in active_jobs():
+        if j.id != exclude and os.path.realpath(j.meta.get("cwd") or "") == want:
+            return j
+    return None
 
 
 def resolve(ref=None):

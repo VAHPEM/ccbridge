@@ -1,0 +1,234 @@
+# -*- coding: utf-8 -*-
+"""Tasks end to end against the fake beacon: questions answered by the orchestrator, verification,
+worktrees for a second task on the same repo, the queue, finish (teardown, commit, merge)."""
+import json
+import os
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ccbridge import ROOT, Base  # noqa: E402
+
+from ccbridge import jobs, tasks  # noqa: E402
+
+
+def git(*args, cwd):
+    return subprocess.run(["git", "-c", "user.name=Setup", "-c", "user.email=setup@example.invalid", *args],
+                          cwd=str(cwd), capture_output=True, text=True, check=True).stdout
+
+
+class TaskBase(Base):
+    def setUp(self):
+        super().setUp()
+        self.env.update(CCBRIDGE_WORKTREES_DIR=str(self.tmp / "wt"))
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        git("init", "-q", "-b", "main", cwd=self.repo)
+        (self.repo / "README.md").write_text("hello\n")
+        (self.repo / ".gitignore").write_text(".env\n")
+        git("add", "-A", cwd=self.repo)
+        git("commit", "-q", "-m", "init", cwd=self.repo)
+        self.cc("config", "git_name=Tester", "git_email=tester@example.invalid",
+                'commit_trailers=["Co-Authored-By: Claude <noreply@anthropic.com>"]')
+        self.spec = self.tmp / "spec.md"
+        self.spec.write_text("# Make work.txt\nGoal: the worker writes work.txt.\nVe answered: name = Ada.\n")
+        self.ck = self.tmp / "ck.md"
+        self.ck.write_text("# Make work.txt\n- [ ] P1 write work.txt\n")
+
+    def new_task(self, repo=None, extra_env=None, *more):
+        out = self.cc("task", "new", "--repo", str(repo or self.repo), "--spec", str(self.spec),
+                      "--checklist", str(self.ck), *more, extra_env=extra_env).stdout
+        return tasks.resolve(), out
+
+    def tick(self, wait=30, extra_env=None):
+        return self.cc("tick", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
+
+    def ledger(self, t):
+        return json.loads((Path(t.data["beacon_run"]) / "ledger.db").read_text())
+
+
+class TestTaskFlow(TaskBase):
+    def test_question_answer_continue_finish_in_checkout(self):
+        env = {"FAKE_BEACON_SCENARIO": "ask"}
+        t, out = self.new_task(extra_env=env)
+        self.assertIn("works in the checkout", out)
+        p = self.tick(extra_env=env)
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("NEEDS YOU", p.stdout)
+        self.assertIn("1 open question", p.stdout)
+        self.assertIn("ctx 42k", p.stdout)
+        q = self.cc("questions", t.id).stdout
+        self.assertIn("#1 [need_info] on P1: Which name?", q)
+        self.cc("answer", t.id, "1", "Ada", "--why", "spec: Ve answered name = Ada")
+        led = self.ledger(t)
+        self.assertEqual(led["events"][-1]["actor"], "orchestrator")
+        dec = t.read("decisions.md")
+        self.assertIn("Q (need_info): Which name?", dec)
+        self.assertIn("A: Ada", dec)
+        self.assertIn("Why: spec: Ve answered name = Ada", dec)
+        self.cc("task", "continue", t.id, extra_env=env)
+        p = self.tick(extra_env=env)
+        self.assertIn("all problems settled", p.stdout)
+        self.assertEqual(t.status(), "review")
+        self.assertTrue((self.repo / ".mcp.json").exists())          # beacon wired the checkout
+        out = self.cc("task", "finish", t.id).stdout
+        self.assertIn("committed", out)
+        self.assertEqual(t.status(), "done")
+        self.assertFalse((self.repo / ".mcp.json").exists())         # wiring removed
+        self.assertFalse(list(self.repo.glob("*.beacon-bak")))       # and beacon's backups
+        self.assertNotIn("beacon worker rules", (self.repo / "CLAUDE.md").read_text()
+                         if (self.repo / "CLAUDE.md").exists() else "")
+        log = git("log", "-1", "--format=%an <%ae>%n%B", cwd=self.repo)
+        self.assertIn("Tester <tester@example.invalid>", log)
+        self.assertIn("Make work.txt", log)
+        self.assertIn("P1 write work.txt: done", log)
+        self.assertIn("Co-Authored-By: Claude <noreply@anthropic.com>", log)
+        self.assertIn("with Ada", git("show", "HEAD:work.txt", cwd=self.repo))
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo).strip(), "")
+
+    def test_append_prompt_carries_the_spec(self):
+        extra = self.tmp / "extra.txt"
+        t, _ = self.new_task(extra_env={"FAKE_BEACON_EXTRA_LOG": str(extra)})
+        self.tick()
+        text = extra.read_text()
+        self.assertIn(f"task {t.id}", text)
+        self.assertIn("# Task specification", text)
+        self.assertIn("Ve answered: name = Ada.", text)
+
+    def test_verification_reject_then_accept(self):
+        env = {"FAKE_BEACON_SCENARIO": "pending"}
+        t, _ = self.new_task(extra_env=env)
+        p = self.tick(extra_env=env)
+        self.assertIn("1 candidate(s) to verify", p.stdout)
+        self.assertIn("candidate: the answer is 42", self.cc("questions", t.id).stdout)
+        self.cc("verify", t.id, "P1", "--reject", "wrong format", "--why", "spec wants a sentence")
+        self.assertEqual(self.ledger(t)["problems"][0]["status"], "in_progress")
+        self.cc("task", "continue", t.id, extra_env=env)
+        self.tick(extra_env=env)
+        self.cc("verify", t.id, "P1", "--accept", "--why", "checked it myself")
+        self.assertEqual(self.ledger(t)["problems"][0]["status"], "done")
+        self.assertIn("reject P1", t.read("decisions.md"))
+        p = self.cc("task", "continue", t.id, check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("nothing left for the worker", p.stderr)
+        self.cc("task", "finish", t.id)
+        self.assertEqual(t.status(), "done")
+
+    def test_continue_refused_until_the_question_is_answered(self):
+        env = {"FAKE_BEACON_SCENARIO": "ask"}
+        t, _ = self.new_task(extra_env=env)
+        self.tick(extra_env=env)
+        p = self.cc("task", "continue", t.id, check=False, extra_env=env)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("answer #1 first", p.stderr)
+
+    def test_dirty_checkout_changes_are_never_committed_with_the_task(self):
+        (self.repo / "mine.txt").write_text("Ve's own work in progress\n")
+        t, out = self.new_task(None, None, "--worktree", "no")
+        self.assertIn("works in the checkout", out)
+        self.tick()
+        out = self.cc("task", "finish", t.id).stdout
+        self.assertIn("left uncommitted", out)
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=self.repo).strip(), "1")
+        self.assertTrue((self.repo / "mine.txt").exists())
+
+    def test_finish_refuses_open_problems(self):
+        t, _ = self.new_task(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
+        self.tick(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
+        p = self.cc("task", "finish", t.id, check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("problems not done: P1 blocked", p.stderr)
+
+
+class TestParallel(TaskBase):
+    def test_second_task_on_same_repo_gets_a_worktree_and_merges(self):
+        (self.repo / ".env").write_text("SECRET=1\n")
+        a, _ = self.new_task()
+        self.tick()
+        self.assertEqual(a.status(), "review")
+        b, out = self.new_task(extra_env={"FAKE_BEACON_FILE": "b.txt"})
+        self.assertIn("worktree", out)
+        self.assertIn(f"task {a.id} is open on the same repo", out)
+        wt = Path(b.data["workdir"])
+        self.assertTrue(wt.is_dir() and wt != self.repo)
+        self.assertTrue((wt / ".env").is_symlink())
+        self.assertEqual(b.data["branch"], f"ccbridge/{b.id}")
+        self.tick()
+        self.assertTrue((wt / "b.txt").exists())
+        self.assertFalse((self.repo / "b.txt").exists())          # isolated until the merge
+        self.cc("task", "finish", a.id)
+        out = self.cc("task", "finish", b.id).stdout
+        self.assertIn("merged", out)
+        self.assertTrue((self.repo / "b.txt").exists())
+        self.assertFalse(wt.exists())
+        files = git("ls-tree", "-r", "--name-only", "HEAD", cwd=self.repo).split()
+        self.assertIn("b.txt", files)
+        self.assertIn("work.txt", files)
+        self.assertNotIn(".env", files)
+        self.assertNotIn(".mcp.json", files)
+        self.assertNotIn(f"ccbridge/{b.id}", git("branch", cwd=self.repo))
+
+    def test_merge_refused_on_dirty_checkout_keeps_branch(self):
+        a, _ = self.new_task()
+        self.tick()
+        b, _ = self.new_task(extra_env={"FAKE_BEACON_FILE": "b.txt"})
+        self.tick()
+        (self.repo / "README.md").write_text("Ve is editing\n")
+        p = self.cc("task", "finish", b.id, check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("uncommitted change", p.stderr)
+        self.assertIn(f"ccbridge/{b.id}", git("branch", cwd=self.repo))
+        self.assertNotEqual(b.status(), "done")
+
+    def test_queue_when_slots_are_full(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        env = {"CCBRIDGE_MAX_PARALLEL": "1"}
+        a, _ = self.new_task(extra_env=dict(env, FAKE_BEACON_SLEEP="3"))
+        b, out = self.new_task(repo=other, extra_env=env)
+        self.assertIn("queued", out)
+        self.assertEqual(b.status(), "queued")
+        deadline = time.time() + 30
+        while b.status() == "queued" and time.time() < deadline:
+            self.cc("tick", check=False, extra_env=env)
+            time.sleep(0.5)
+        self.assertIn(b.status(), ("running", "review"))
+        self.tick(extra_env=env)
+        self.assertEqual(a.status(), "review")
+
+
+class TestGuards(TaskBase):
+    def test_orchestrator_commands_refused_inside_a_worker(self):
+        t, _ = self.new_task(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
+        self.tick(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
+        for var in ("BEACON_RUN", "CLAUDECODE"):
+            p = self.cc("answer", t.id, "1", "x", "--why", "y", check=False, extra_env={var: "1"})
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("refused", p.stderr)
+
+    def test_config_init_and_set(self):
+        cfgp = self.home / "config.json"
+        self.assertTrue(cfgp.exists())            # written by setUp's `config git_name=...`
+        data = json.loads(cfgp.read_text())
+        self.assertEqual(data["git_name"], "Tester")
+        self.assertEqual(data["max_parallel"], 3)
+        self.cc("config", "max_parallel=2")
+        self.assertEqual(json.loads(cfgp.read_text())["max_parallel"], 2)
+        p = self.cc("config", "nope=1", check=False)
+        self.assertEqual(p.returncode, 2)
+
+    def test_one_job_per_working_tree(self):
+        self.cc("run", "--cwd", str(self.repo), "--prompt", "long SLEEP30")
+        p = self.cc("run", "--cwd", str(self.repo), "--prompt", "again", check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("one job per working tree", p.stderr)
+        p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
+                    "--worktree", "no", check=False)
+        self.assertEqual(p.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

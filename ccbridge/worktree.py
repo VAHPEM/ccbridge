@@ -1,0 +1,120 @@
+# -*- coding: utf-8 -*-
+"""Git helpers: worktrees for tasks that need isolation, and committing / merging a finished task."""
+import os
+import subprocess
+from pathlib import Path
+
+
+class GitError(Exception):
+    pass
+
+
+def git(args, cwd, check=True, identity=None):
+    p = subprocess.run(["git", *_identity_args(identity), *args], cwd=str(cwd), capture_output=True, text=True,
+                       timeout=300)
+    if check and p.returncode != 0:
+        raise GitError(f"git {' '.join(args)}: {(p.stderr or p.stdout).strip()[-800:]}")
+    return p
+
+
+def is_repo(path):
+    p = subprocess.run(["git", "rev-parse", "--is-inside-work-tree"], cwd=str(path), capture_output=True, text=True)
+    return p.returncode == 0 and p.stdout.strip() == "true"
+
+
+def toplevel(path):
+    return git(["rev-parse", "--show-toplevel"], path).stdout.strip()
+
+
+def has_commits(path):
+    return git(["rev-parse", "--verify", "-q", "HEAD"], path, check=False).returncode == 0
+
+
+def status_lines(path, untracked=True):
+    args = ["status", "--porcelain"] + ([] if untracked else ["--untracked-files=no"])
+    return [ln for ln in git(args, path).stdout.splitlines() if ln.strip()]
+
+
+def current_branch(path):
+    p = git(["symbolic-ref", "--short", "-q", "HEAD"], path, check=False)
+    return p.stdout.strip() if p.returncode == 0 else ""
+
+
+def head(path):
+    return git(["rev-parse", "HEAD"], path).stdout.strip()
+
+
+def tracked(path, name):
+    return bool(git(["ls-files", "--", name], path).stdout.strip())
+
+
+def create(repo, wt_path, branch, links):
+    """`git worktree add -b branch wt_path HEAD`, then symlink the untracked `links` that exist in the
+    main checkout (secrets, virtualenvs). -> (base_branch, base_commit, linked names)."""
+    base_branch, base_commit = current_branch(repo), head(repo)
+    Path(wt_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    git(["worktree", "add", "-b", branch, str(wt_path), "HEAD"], repo)
+    linked = []
+    for name in links:
+        src, dst = os.path.join(repo, name), os.path.join(wt_path, name)
+        if os.path.lexists(src) and not os.path.lexists(dst) and not tracked(repo, name):
+            os.symlink(src, dst)
+            linked.append(name)
+    return base_branch, base_commit, linked
+
+
+def unlink_links(wt_path, linked):
+    for name in linked or []:
+        p = os.path.join(wt_path, name)
+        if os.path.islink(p):
+            os.unlink(p)
+
+
+def commit_all(path, message, identity=None):
+    """Stage everything (respecting .gitignore) and commit. -> sha, or None when nothing changed."""
+    git(["add", "-A"], path)
+    if git(["diff", "--cached", "--quiet"], path, check=False).returncode == 0:
+        return None
+    p = subprocess.run(["git", *_identity_args(identity), "commit", "-q", "-F", "-"], cwd=str(path), input=message,
+                       capture_output=True, text=True, timeout=300)
+    if p.returncode != 0:
+        raise GitError(f"git commit: {(p.stderr or p.stdout).strip()[-800:]}")
+    return head(path)
+
+
+def _identity_args(identity):
+    out = []
+    if (identity or {}).get("name"):
+        out += ["-c", f"user.name={identity['name']}"]
+    if (identity or {}).get("email"):
+        out += ["-c", f"user.email={identity['email']}"]
+    return out
+
+
+def merge_into(repo, branch, base_branch, message, identity=None):
+    """Merge `branch` into the main checkout, which must be on `base_branch` with no tracked changes.
+    Fast-forward when possible, else a merge commit; a conflict is aborted. -> (ok, detail)."""
+    cur = current_branch(repo)
+    if cur != base_branch:
+        return False, f"the checkout is on {cur or 'a detached HEAD'}, not {base_branch}"
+    dirty = status_lines(repo, untracked=False)
+    if dirty:
+        return False, f"the checkout has {len(dirty)} uncommitted change(s): " + "; ".join(dirty[:5])
+    if git(["merge", "--ff-only", "-q", branch], repo, check=False).returncode == 0:
+        return True, f"fast-forwarded {base_branch} to {branch}"
+    p = subprocess.run(["git", *_identity_args(identity), "merge", "--no-ff", "-q", "-m", message, branch],
+                       cwd=str(repo), capture_output=True, text=True, timeout=300)
+    if p.returncode != 0:
+        git(["merge", "--abort"], repo, check=False)
+        return False, "merge conflict, aborted: " + (p.stdout + p.stderr).strip()[-800:]
+    return True, f"merged {branch} into {base_branch} (merge commit)"
+
+
+def remove(repo, wt_path, branch):
+    out = []
+    if os.path.exists(wt_path):
+        git(["worktree", "remove", "--force", str(wt_path)], repo)
+        out.append(f"removed worktree {wt_path}")
+    if git(["branch", "-d", branch], repo, check=False).returncode == 0:
+        out.append(f"deleted branch {branch}")
+    return out

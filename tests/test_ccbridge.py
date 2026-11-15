@@ -35,7 +35,10 @@ class Base(unittest.TestCase):
                         CCBRIDGE_BEACON_HOME=str(TESTS / "fake_beacon"), CCBRIDGE_BEACON_PYTHON=sys.executable,
                         CCBRIDGE_BEACON_RUNS=str(self.tmp / "runs"), FAKE_BEACON_LOG=str(self.beacon_log),
                         PYTHONPATH=str(ROOT))
-        self.env.pop("CCBRIDGE_PERMISSION_MODE", None)
+        # the tests play the orchestrator, even when they run inside a Claude Code session
+        for var in ("CCBRIDGE_PERMISSION_MODE", "CLAUDECODE", "BEACON_RUN", "BEACON_WATCHDOG",
+                    "CCBRIDGE_MAX_PARALLEL", "CCBRIDGE_WORKTREES_DIR"):
+            self.env.pop(var, None)
         os.environ["CCBRIDGE_HOME"] = str(self.home)   # for in-process jobs.* calls
 
     def tearDown(self):
@@ -198,7 +201,8 @@ class TestBeacon(Base):
     def test_beacon_existing_run_skips_init(self):
         run = self.tmp / "runs" / "existing"
         run.mkdir(parents=True)
-        (run / "ledger.db").write_text("")
+        (run / "ledger.db").write_text(json.dumps({"problems": [{"id": "P1", "title": "x", "status": "todo"}],
+                                                   "questions": [], "events": [], "nodes": []}))
         self.cc("beacon", "--cwd", str(self.project), "--run", str(run), "--no-setup", "--wait", "30")
         calls = [json.loads(x) for x in self.beacon_log.read_text().splitlines()]
         self.assertEqual([c[0] for c in calls], ["watch"])

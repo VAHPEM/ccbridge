@@ -7,12 +7,19 @@ from pathlib import Path
 DEFAULTS = {
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "model": "",                        # "" = Claude Code's default model
-    "window": True,                     # open a Terminal window that follows the job
-    "notify": True,                     # macOS notification when a job ends
+    "window": True,                     # open a Terminal window that follows each job
+    "notify": True,                     # macOS notification when a job or a task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
     "beacon_home": "~/beacon-frozen",   # directory containing the beacon package to run
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
-    "beacon_runs": "~/beacon-runs",     # where `ccbridge beacon` creates runs by default
+    "beacon_runs": "~/beacon-runs",     # where beacon runs are created
+    "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
+    "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
+    # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
+    "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
+    "git_name": "",                     # commit identity for task commits ("" = git's own config)
+    "git_email": "",
+    "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
 }
 
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
@@ -24,6 +31,7 @@ _ENV = {
     "CCBRIDGE_BEACON_HOME": "beacon_home",
     "CCBRIDGE_BEACON_PYTHON": "beacon_python",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs",
+    "CCBRIDGE_WORKTREES_DIR": "worktrees_dir",
 }
 
 
@@ -31,8 +39,16 @@ def home() -> Path:
     return Path(os.environ.get("CCBRIDGE_HOME") or "~/.ccbridge").expanduser()
 
 
+def path() -> Path:
+    return home() / "config.json"
+
+
 def jobs_dir() -> Path:
     return home() / "jobs"
+
+
+def tasks_dir() -> Path:
+    return home() / "tasks"
 
 
 def repo_root() -> Path:
@@ -44,22 +60,39 @@ def expand(p):
     return os.path.abspath(os.path.expanduser(p)) if p else p
 
 
-def load() -> dict:
-    cfg = dict(DEFAULTS)
-    path = home() / "config.json"
+def _file():
+    p = path()
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(p, encoding="utf-8") as fh:
             user = json.load(fh)
     except FileNotFoundError:
-        user = {}
+        return {}
     except (OSError, ValueError) as e:
-        raise SystemExit(f"ccbridge: cannot read {path}: {e}")
+        raise SystemExit(f"ccbridge: cannot read {p}: {e}")
     if not isinstance(user, dict):
-        raise SystemExit(f"ccbridge: {path} must hold a JSON object")
+        raise SystemExit(f"ccbridge: {p} must hold a JSON object")
     unknown = sorted(set(user) - set(DEFAULTS))
     if unknown:
-        raise SystemExit(f"ccbridge: unknown key(s) in {path}: {', '.join(unknown)}")
-    cfg.update(user)
+        raise SystemExit(f"ccbridge: unknown key(s) in {p}: {', '.join(unknown)}")
+    return user
+
+
+def validate(cfg):
+    if cfg["permission_mode"] and cfg["permission_mode"] not in PERMISSION_MODES:
+        raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
+    try:
+        cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
+    except (TypeError, ValueError):
+        raise SystemExit("ccbridge: max_parallel must be a number")
+    for key in ("worktree_links", "commit_trailers"):
+        if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
+            raise SystemExit(f"ccbridge: {key} must be a list of strings")
+    return cfg
+
+
+def load() -> dict:
+    cfg = dict(DEFAULTS)
+    cfg.update(_file())
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
@@ -67,6 +100,20 @@ def load() -> dict:
         cfg["window"] = False
     if os.environ.get("CCBRIDGE_NO_NOTIFY"):
         cfg["notify"] = False
-    if cfg["permission_mode"] and cfg["permission_mode"] not in PERMISSION_MODES:
-        raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
-    return cfg
+    if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
+        cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
+    return validate(cfg)
+
+
+def save(updates):
+    """Write `updates` into config.json (creating it with every default if missing)."""
+    cur = dict(DEFAULTS)
+    cur.update(_file())
+    cur.update(updates)
+    validate(cur)
+    p = path()
+    p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    tmp = p.with_name(p.name + ".tmp")
+    tmp.write_text(json.dumps(cur, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, p)
+    return cur

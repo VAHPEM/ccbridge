@@ -40,14 +40,23 @@ def claude_command(meta, cfg, prompt):
     return cmd
 
 
-def beacon_command(meta):
+def beacon_command(meta, append_prompt=None):
     cmd = [meta["beacon_python"], "-m", "beacon", "watch", "--run", meta["beacon_run"], "--cwd", meta["cwd"],
            "--no-prompts"]
     if meta.get("permission_mode"):
         cmd += ["--permission-mode", meta["permission_mode"]]
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
+    if append_prompt:   # beacon passes everything after --extra to claude; it must come last
+        cmd += ["--extra", "--append-system-prompt", append_prompt]
     return cmd
+
+
+def append_prompt_of(job):
+    try:
+        return job.p("append_prompt.txt").read_text(encoding="utf-8")
+    except OSError:
+        return None
 
 
 def child_env():
@@ -69,7 +78,7 @@ def beacon_env(meta):
     return env
 
 
-def display_command(cmd, prompt=None):
+def display_command(cmd, prompt=None, append_prompt=None):
     """The command with the long prompt and contract replaced by placeholders (for meta.json)."""
     out = []
     for c in cmd:
@@ -77,6 +86,8 @@ def display_command(cmd, prompt=None):
             out.append("<brief.md>")
         elif c == CONTRACT:
             out.append("<contract>")
+        elif append_prompt is not None and c == append_prompt:
+            out.append("<append_prompt.txt>")
         else:
             out.append(c)
     return out
@@ -157,7 +168,7 @@ def run_claude(job, meta, cfg, state):
 
 
 def run_beacon(job, meta, cfg, state):
-    cmd = beacon_command(meta)
+    cmd = beacon_command(meta, append_prompt_of(job))
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
         child = subprocess.Popen(cmd, cwd=meta["cwd"], env=beacon_env(meta), stdin=subprocess.DEVNULL,

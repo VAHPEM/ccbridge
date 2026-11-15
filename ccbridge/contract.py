@@ -27,3 +27,30 @@ DECISIONS: choices you made without asking, and why (or "none")
 OPEN: what is unfinished or needs Ve (or "none")
 NEXT: suggested next steps
 """
+
+# Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task.
+BEACON_CONTRACT = """\
+This beacon run was started by ccbridge for Ve (task {task_id}). Ve is not watching. An orchestrator
+(a Claude session acting for Ve, holding Ve's answers to its upfront questions and the task's decision
+log) answers the run's questions and verifies candidates that have no verify command.
+
+- Decide whatever you can decide yourself; record options with add_node and branch choices with
+  ask(kind="approach_choice"). Use ask(kind="need_info") only for something you cannot find or
+  derive yourself. The orchestrator answers it, usually within minutes: carry on with other open
+  nodes meanwhile instead of stopping.
+- The task specification below is authoritative for scope and for what "done" means. Stay inside it.
+- Follow the project's CLAUDE.md. Do not commit and do not push: the orchestrator reviews, commits
+  and merges your work.
+- Measure before you conclude; say which targets you actually ran. Re-read new code for bugs before
+  proposing a problem as done.
+
+# Task specification
+{spec}
+"""
+
+
+def beacon_prompt(task_id, spec, limit=16000):
+    spec = (spec or "").strip() or "(no specification file; follow the checklist)"
+    if len(spec) > limit:
+        spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
+    return BEACON_CONTRACT.format(task_id=task_id, spec=spec)

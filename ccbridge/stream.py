@@ -161,7 +161,7 @@ def summarize(events):
     """Facts about a session: ids, tools used, files edited, commands, errors, final text."""
     s = {"session_id": "", "model": "", "permission_mode": "", "cwd": "", "tool_calls": 0,
          "tools": Counter(), "files_changed": [], "commands": [], "errors": [], "api_retries": 0,
-         "last_text": "", "result": None, "subagent_events": 0}
+         "last_text": "", "result": None, "subagent_events": 0, "context_tokens": 0}
     pending = {}
     for ev in events:
         t = ev.get("type")
@@ -175,6 +175,13 @@ def summarize(events):
         elif t == "system" and ev.get("subtype") == "api_retry":
             s["api_retries"] += 1
         elif t == "assistant":
+            usage = (ev.get("message") or {}).get("usage") if isinstance(ev.get("message"), dict) else None
+            if isinstance(usage, dict) and not ev.get("parent_tool_use_id"):
+                # what the model read for this turn = the session's current context size
+                ctx = sum(int(usage.get(k) or 0) for k in
+                          ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                if ctx:
+                    s["context_tokens"] = ctx
             for b in _content(ev):
                 if b.get("type") == "tool_use":
                     name, inp = b.get("name") or "?", b.get("input") or {}

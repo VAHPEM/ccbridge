@@ -7,7 +7,7 @@ the code.
 ## Map
 | file | role |
 |---|---|
-| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), plans (`plan new/start/add/evidence/close/propose`), `graph`, the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `config`, `doctor`, hidden `_runner` |
+| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), plans (`plan new/start/add/evidence/close/propose`), `graph`, the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `cleanup`, `config`, `doctor`, hidden `_runner` and `_window` |
 | `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init with `NO_MODEL_SETS` / setup-project / watch; relinks a worktree), `continue_task`, `finish_task` (merge precheck, teardown, commit, merge), `abandon_task` (teardown), `create_plan` / `write_graph`, `board` / `attention` (`STALL_WHYS`) / `tick`, `refuse_inside_worker` |
 | `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job |
 | `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, every op but `state` rewrites `graph.html`; `ensure_server` / `graph_url` (local graph server) |
@@ -15,10 +15,11 @@ the code.
 | `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O, `spawn_runner`, `resolve()`, liveness (`pid_alive(pid, expect=job id)`), `active_job_in(cwd)`, `stop()` |
 | `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH and the `API_KEYS` |
 | `ccbridge/stream.py` | stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_report()` |
-| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window |
+| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window (`window_script`: view, then `_window close`) |
+| `ccbridge/windows.py` | closing Terminal windows: auto-close at the end of a job's view (`close_job_window` → detached `close_if_idle`), `cleanup` (helper window running `scan`); every AppleScript goes through `osascript()` (the test seam) |
 | `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract + spec) |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json` (`save`), `CCBRIDGE_*` env |
-| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger, setup/teardown, scenarios), `test_ccbridge.py`, `test_tasks.py` |
+| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger, setup/teardown, scenarios), `test_ccbridge.py`, `test_tasks.py`, `test_windows.py` (fake Terminal) |
 
 ## Invariants (do not break)
 - **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
@@ -47,6 +48,19 @@ the code.
   lighthouse / decider / classifier.
 - **A refused finish changes nothing**: every check that can refuse (`can_merge`, `dirty_at_start`)
   runs before teardown, unlinking or committing.
+- **Only ccbridge's own Terminal windows are closed**, and only when their job no longer runs: recognised
+  by `/bin/sh <home>/jobs/<id>/view.command` on a live tab's tty, or, for a dead tab, by its scrollback
+  holding both `<home>/jobs/<id>/view.command ; exit;` and `ccbridge · <id>`; never by a title. Single-tab
+  windows only, closed by window id (never reused) after re-checking the tty and that nothing runs. A dead
+  tab releases its tty, so a tty names a window only together with "live" (it has processes). A process is
+  signalled only after a fresh `ps` (`kill_targets`) shows it still runs that job's `view.command` on that
+  tty; its descendants only if on the same tty. A dead `cleanup` helper tab is recognised by
+  `<home>/cleanup/<stamp>.command ; exit;` plus `ccbridge cleanup · <stamp>`.
+- **Window closing never needs a permission and never touches a job**: AppleScript runs only from processes
+  inside Terminal (the window's own script, the `cleanup` helper window), so Terminal owns the Apple
+  Events; a refusal is logged (`window.log`) or reported by `cleanup` (exit 1). The runner and `result.json`
+  know nothing of windows. Off macOS it is a no-op. `cleanup` and the hidden `_window cleanup` (not `--dry-run`) are refused
+  inside a worker. `cleanup` removes its helper files on every path; a missing script tells a late helper to do nothing.
 - **Plans never touch a checkout** (no worktree, wiring or commit) and never count as open tasks on a
   repo.
 

@@ -112,6 +112,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | `board` / `tick [--wait S]` | overview / start queued tasks and wait until something needs you (exit 3 = still running) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
+| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `doctor` | settings / checks |
 
 Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
@@ -126,7 +127,7 @@ Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's classifier reviews each action |
 | `model` | `""` | Claude Code's default |
-| `window` / `notify` | `true` | Terminal window per job / macOS notifications |
+| `window` / `notify` | `true` | Terminal window per job (it closes itself when the job ends) / macOS notifications |
 | `claude` | `""` | `claude` on PATH, else `~/.local/bin/claude` |
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
@@ -163,4 +164,26 @@ ccbridge doctor
   task a worktree (`--worktree yes`) when you keep working in that repo.
 - The brief / spec is passed as an argument, so it is visible in `ps` to other users of the Mac.
 - A job killed with SIGKILL (or a reboot) shows as `lost`; `task continue` relaunches the run.
+- **Terminal windows.** Each job's window follows it (`view -f`) and closes itself when the job ends,
+  whatever the status (done, stopped, failed, needs the orchestrator, lost); the log stays readable with
+  `ccbridge view JOB`. If you interrupt the view with Ctrl-C while the job still runs, the window waits
+  for Enter instead. `window JOB` on a finished job opens a window that waits for Enter.
+  `ccbridge cleanup` closes every leftover ccbridge window whose job no longer runs, including the
+  ones older ccbridge versions left ("press Enter" or "[Process completed]"); `--dry-run` only lists
+  them. A running job's window is left alone. Windows are recognised only by what ccbridge itself
+  produced: a tty running `/bin/sh ~/.ccbridge/jobs/<id>/view.command`, or a finished tab whose
+  scrollback shows Terminal starting that script and the viewer's `ccbridge · <id>` header; never by a
+  title. Only single-tab windows are closed (Terminal cannot close one tab of several); anything
+  uncertain stays open. The closing runs inside Terminal (the job's window itself, or a short-lived
+  helper window that `cleanup` opens), so it needs no Automation permission; if macOS refuses anyway,
+  the job's result is unaffected (the reason goes to `<job>/window.log`). `cleanup` exits 1, printing
+  what it could not close and why, when macOS refuses, when a window it should close still runs
+  something, when `ps` fails, or when its helper window cannot be opened or does not report within
+  120 s (a permission prompt may be waiting); otherwise it exits 0. Before ending a leftover window's
+  script it reads `ps` again and signals only a process that still runs that job's `view.command` on
+  that window's tty (and its children on the same tty), so a reused pid is never hit. The helper's
+  files in `~/.ccbridge/cleanup/` are removed on every path (stale ones from a crash after an hour); a
+  helper that starts after `cleanup` stopped waiting does nothing, and a helper window that could not
+  close itself is closed by the next `cleanup` (recognised by its script path and its
+  `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
 - Tests: `python3 -m pytest tests -q` (fake `claude` + fake `beacon`; ~40 s, no model).

@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import __version__, config, digest, jobs, orchestrator, tasks, view
+from . import __version__, config, digest, jobs, orchestrator, tasks, view, windows
 from .orchestrator import OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 
@@ -240,9 +240,32 @@ def cmd_view(args):
 
 def cmd_window(args):
     job = jobs.resolve(args.job)
-    ok, why = view.open_window(job)
+    # a running job's window closes itself at the end; a finished job's waits for Enter
+    ok, why = view.open_window(job, autoclose=job.status() in jobs.ACTIVE)
     print("Terminal window opened" if ok else f"could not open a window: {why}")
     return 0 if ok else 1
+
+
+def cmd_cleanup(args):
+    if not args.dry_run:
+        orchestrator.refuse_inside_worker()     # closing windows acts for Ve
+    rep = windows.cleanup(dry_run=args.dry_run)
+    for line in windows.report_lines(rep, args.dry_run):
+        print(line)
+    return 1 if rep.get("errors") else 0
+
+
+def cmd_window_internal(args):
+    """Hidden `_window`: steps run inside Terminal windows (see windows.py)."""
+    if args.op == "close":
+        return windows.close_job_window(jobs.resolve(args.job), args.tty)
+    if args.op == "wait":
+        out = windows.close_if_idle(args.window, args.tty)
+        windows._log(args.log, f"window {args.window}: {out}")
+        return 0
+    if not args.dry_run:
+        orchestrator.refuse_inside_worker()     # same guard as `cleanup`: closing windows acts for Ve
+    return windows.run_helper(args.out, args.dry_run, args.tty)
 
 
 def cmd_stop(args):
@@ -850,6 +873,25 @@ def build_parser():
     p.set_defaults(fn=cmd_config)
 
     sub.add_parser("doctor", help="check claude, login, paths, beacon").set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
+    p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
+    p.set_defaults(fn=cmd_cleanup)
+
+    p = sub.add_parser("_window", help=argparse.SUPPRESS)
+    wsub = p.add_subparsers(dest="op", required=True)
+    w = wsub.add_parser("close")
+    w.add_argument("--job", required=True)
+    w.add_argument("--tty", default="")
+    w = wsub.add_parser("wait")
+    w.add_argument("window", type=int)
+    w.add_argument("tty")
+    w.add_argument("--log", default="")
+    w = wsub.add_parser("cleanup")
+    w.add_argument("--out", required=True)
+    w.add_argument("--dry-run", action="store_true")
+    w.add_argument("--tty", default="")
+    p.set_defaults(fn=cmd_window_internal)
 
     p = sub.add_parser("_runner", help=argparse.SUPPRESS)
     p.add_argument("job_dir")

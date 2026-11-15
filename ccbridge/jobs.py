@@ -15,7 +15,10 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
     runner.log      the runner's own log
     result.json     the outcome, written by the runner when the child exits
     stop.requested  created by `ccbridge stop`
-    view.command    the Terminal window's script
+    view.command    the Terminal window's script (closes its window when the job ends)
+    window.log      what happened to the window (closed, or why not)
+
+`ccbridge cleanup` keeps its helper window's script and report in ~/.ccbridge/cleanup/ while it runs.
 """
 import json
 import os

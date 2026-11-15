@@ -163,22 +163,39 @@ def view(job, follow=False, out=sys.stdout):
     return 0
 
 
-def open_window(job):
-    """Open a Terminal window that follows the job. Uses a .command file (`open -a Terminal`),
-    which needs no Automation permission. Closing the window does not touch the job."""
-    if sys.platform != "darwin":
-        return False, "not macOS"
-    script = job.p("view.command")
+WAIT_FOR_ENTER = "printf '\\n(this window only watches the job; press Enter to close it) '\nread -r _\n"
+
+
+def window_script(job, autoclose=True):
+    """The window's view.command. With `autoclose`, once the view ends (the job ended) the script
+    asks `_window close` to close this window (see windows.py); if the job is still running (the
+    view was interrupted) or autoclose is off, it waits for Enter instead."""
+    py = shlex.quote(sys.executable)
     env = f"export PYTHONPATH={shlex.quote(str(config.repo_root()))}\n"
     if os.environ.get("CCBRIDGE_HOME"):
         env += f"export CCBRIDGE_HOME={shlex.quote(os.environ['CCBRIDGE_HOME'])}\n"
-    # Not `exec`: after the job ends the window waits for Enter, whatever Terminal's
-    # "close the window when the shell exits" setting is.
-    script.write_text("#!/bin/sh\n" + env + f"printf '\\033]0;ccbridge {job.id}\\007'\n"
-                      + f"{shlex.quote(sys.executable)} -m ccbridge view {shlex.quote(job.id)} --follow\n"
-                      + "printf '\\n(this window only watches the job; press Enter to close it) '\nread -r _\n",
-                      encoding="utf-8")
-    script.chmod(0o700)
+    body = f"{py} -m ccbridge view {shlex.quote(job.id)} --follow\n"
+    if autoclose:
+        body += (f'{py} -m ccbridge _window close --job {shlex.quote(job.id)} --tty "$(tty)" || {{\n'
+                 + WAIT_FOR_ENTER + "}\n")
+    else:
+        body += WAIT_FOR_ENTER
+    return "#!/bin/sh\n" + env + f"printf '\\033]0;ccbridge {job.id}\\007'\n" + body
+
+
+def open_window(job, autoclose=True):
+    """Open a Terminal window that follows the job. Uses a .command file (`open -a Terminal`),
+    which needs no Automation permission. Closing the window does not touch the job; with
+    `autoclose` the window closes itself when the job ends."""
+    if sys.platform != "darwin":
+        return False, "not macOS"
+    script = job.p("view.command")
+    # Written to a new file then renamed: a window already running the old script (sh reads
+    # its script as it goes) keeps reading the old file.
+    tmp = job.p(f"view.command.tmp{os.getpid()}")
+    tmp.write_text(window_script(job, autoclose), encoding="utf-8")
+    tmp.chmod(0o700)
+    os.replace(tmp, script)
     try:
         r = subprocess.run(["open", "-a", "Terminal", str(script)], capture_output=True, text=True, timeout=20)
     except (OSError, subprocess.SubprocessError) as e:

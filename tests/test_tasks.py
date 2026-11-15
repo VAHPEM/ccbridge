@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ccbridge import Base  # noqa: E402
+from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks  # noqa: E402
 
@@ -268,6 +268,18 @@ class TestPlans(TaskBase):
             self.assertNotIn("BEACON_API_KEY", child_env())
         finally:
             del os.environ["BEACON_API_KEY"]
+
+
+    def test_watch_does_not_hand_beacon_home_to_claude_and_its_mcp_servers(self):
+        env_log = self.tmp / "watch-env.json"
+        env = {"FAKE_BEACON_ENV": str(env_log), "PYTHONPATH": f"{ROOT}{os.pathsep}/opt/keep"}
+        self.new_task(extra_env=env)
+        self.tick(extra_env=env)
+        seen = json.loads(env_log.read_text())
+        self.assertEqual(seen["PYTHONPATH"], "/opt/keep")          # Ve's own entries stay, beacon_home does not
+        self.assertEqual(seen["argv"][0], "watch")                  # the bootstrap hands beacon its arguments
+        meta = json.loads(next(self.home.glob("jobs/*/meta.json")).read_text())
+        self.assertIn("<beacon bootstrap>", meta["command"])
 
 
 class TestLifecycleFixes(TaskBase):

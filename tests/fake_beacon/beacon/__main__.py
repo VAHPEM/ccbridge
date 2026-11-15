@@ -34,6 +34,9 @@ def main(argv):
         return 0
     if cmd == "watch":
         run, cwd = arg(argv, "--run"), arg(argv, "--cwd")
+        if os.environ.get("FAKE_BEACON_ENV"):
+            with open(os.environ["FAKE_BEACON_ENV"], "w") as fh:
+                json.dump({"PYTHONPATH": os.environ.get("PYTHONPATH"), "argv": argv}, fh)
         if os.environ.get("FAKE_BEACON_EXTRA_LOG") and "--extra" in argv:
             with open(os.environ["FAKE_BEACON_EXTRA_LOG"], "w") as fh:
                 fh.write(argv[argv.index("--extra") + 2])

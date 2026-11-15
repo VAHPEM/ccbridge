@@ -35,6 +35,11 @@ the code.
   `*.beacon-bak` files that were not there before (`bak_before`).
 - **Single writer per file** (job: CLI at creation then the runner; `runner.pid` CLI; `child.pid`
   runner). Writes are atomic (`write_json`). Detached for real: `start_new_session`, no inherited pipes.
+- **beacon_home never reaches the worker's environment**: `beacon watch` starts through
+  `runner.BEACON_BOOT` (beacon_home on `sys.path` inside the process), not `-m beacon` with
+  `PYTHONPATH`. PYTHONPATH is inherited by claude and every MCP server it starts; with it, a
+  user-scope `python3 -m labhand.mcp_server` imported the labhand copy inside beacon_home (no hosts).
+  `beacon_env` (PYTHONPATH=beacon_home) is only for the short steps that start no claude.
 - **Never `--bare`** (no subscription login, no project hooks = no beacon). `auto` is the default
   permission mode; anything else is Ve's explicit choice.
 - **No model API from ccbridge's side**: tasks get beacon's model budgets at 0 unless the user sets

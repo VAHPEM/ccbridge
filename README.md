@@ -152,6 +152,11 @@ ccbridge doctor
   mid-session answers need e61d63d, and an orchestrator lead resetting a stall needs 7ba8487.
 - beacon itself defaults its model budgets to 0 since labhand ed1d7bb; ccbridge sets them to 0 for
   every task anyway (a `--set max_…_calls=N` of your own wins).
+- **beacon-frozen** holds a copy of `beacon/` *and* `labhand/` (beacon's VM tools import labhand). Refresh
+  both while no job runs: `rsync -a --exclude __pycache__ ~/labhand/beacon/ ~/beacon-frozen/beacon/` and
+  the same for `labhand/`; `~/beacon-frozen/.env` and `.ssh_keys` are symlinks to `~/labhand`'s, so the
+  copy finds the lab. A worker's own labhand MCP server is the user-scope one (`claude mcp list`) and
+  never sees beacon-frozen: ccbridge keeps beacon_home off the worker's `PYTHONPATH`.
 - A stall (`lighthouse_exhausted`, `lighthouse_dry`, budgets, `max_sessions`) shows on `board` as
   "act as the lighthouse": the orchestrator adds a lead (`lead`) or reopens a node, then `task continue`.
 - In checkout mode, edits Ve makes in the checkout during a run end up in the task's commit; give a

@@ -40,9 +40,18 @@ def claude_command(meta, cfg, prompt):
     return cmd
 
 
+# `beacon watch` is started through this bootstrap, which puts beacon_home on sys.path inside the process,
+# instead of `-m beacon` with PYTHONPATH=beacon_home: PYTHONPATH is inherited by claude and by every MCP
+# server claude starts, so a user-scope `python3 -m labhand.mcp_server` imported the stale labhand copy
+# that sits beside beacon in beacon_home (no .env there -> no hosts). beacon's own hooks and MCP server
+# set PYTHONPATH in their commands; nothing it starts needs ours.
+BEACON_BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
+               "runpy.run_module('beacon', run_name='__main__', alter_sys=True)")
+
+
 def beacon_command(meta, append_prompt=None):
-    cmd = [meta["beacon_python"], "-m", "beacon", "watch", "--run", meta["beacon_run"], "--cwd", meta["cwd"],
-           "--no-prompts"]
+    cmd = [meta["beacon_python"], "-c", BEACON_BOOT, meta["beacon_home"], "watch", "--run", meta["beacon_run"],
+           "--cwd", meta["cwd"], "--no-prompts"]
     if meta.get("permission_mode"):
         cmd += ["--permission-mode", meta["permission_mode"]]
     if meta.get("model"):
@@ -81,6 +90,7 @@ def child_env():
 
 
 def beacon_env(meta):
+    """For the short `-m beacon` steps (init, setup-project, ledger helper): they start no claude."""
     env = child_env()
     env["PYTHONPATH"] = meta["beacon_home"] + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env
@@ -94,6 +104,8 @@ def display_command(cmd, prompt=None, append_prompt=None):
             out.append("<brief.md>")
         elif c == CONTRACT:
             out.append("<contract>")
+        elif c == BEACON_BOOT:
+            out.append("<beacon bootstrap>")
         elif append_prompt is not None and c == append_prompt:
             out.append("<append_prompt.txt>")
         else:
@@ -179,7 +191,7 @@ def run_beacon(job, meta, cfg, state):
     cmd = beacon_command(meta, append_prompt_of(job))
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=beacon_env(meta), stdin=subprocess.DEVNULL,
+        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=child_env(), stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
                                  errors="replace", start_new_session=True)
         state["child"] = child

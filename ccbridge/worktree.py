@@ -54,13 +54,19 @@ def create(repo, wt_path, branch, links):
     base_branch, base_commit = current_branch(repo), head(repo)
     Path(wt_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     git(["worktree", "add", "-b", branch, str(wt_path), "HEAD"], repo)
+    return base_branch, base_commit, link(repo, wt_path, links)
+
+
+def link(repo, wt_path, names):
+    """Symlink each untracked `names` entry of the main checkout into the worktree (skips what is missing,
+    tracked, or already there). -> the names linked now."""
     linked = []
-    for name in links:
+    for name in names:
         src, dst = os.path.join(repo, name), os.path.join(wt_path, name)
         if os.path.lexists(src) and not os.path.lexists(dst) and not tracked(repo, name):
             os.symlink(src, dst)
             linked.append(name)
-    return base_branch, base_commit, linked
+    return linked
 
 
 def unlink_links(wt_path, linked):
@@ -91,15 +97,23 @@ def _identity_args(identity):
     return out
 
 
-def merge_into(repo, branch, base_branch, message, identity=None):
-    """Merge `branch` into the main checkout, which must be on `base_branch` with no tracked changes.
-    Fast-forward when possible, else a merge commit; a conflict is aborted. -> (ok, detail)."""
+def can_merge(repo, base_branch):
+    """The checkout is on `base_branch` with no tracked changes. -> (ok, why not)."""
     cur = current_branch(repo)
     if cur != base_branch:
         return False, f"the checkout is on {cur or 'a detached HEAD'}, not {base_branch}"
     dirty = status_lines(repo, untracked=False)
     if dirty:
         return False, f"the checkout has {len(dirty)} uncommitted change(s): " + "; ".join(dirty[:5])
+    return True, ""
+
+
+def merge_into(repo, branch, base_branch, message, identity=None):
+    """Merge `branch` into the main checkout, which must be on `base_branch` with no tracked changes.
+    Fast-forward when possible, else a merge commit; a conflict is aborted. -> (ok, detail)."""
+    ok, why = can_merge(repo, base_branch)
+    if not ok:
+        return False, why
     if git(["merge", "--ff-only", "-q", branch], repo, check=False).returncode == 0:
         return True, f"fast-forwarded {base_branch} to {branch}"
     p = subprocess.run(["git", *_identity_args(identity), "merge", "--no-ff", "-q", "-m", message, branch],

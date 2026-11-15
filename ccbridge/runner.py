@@ -59,10 +59,18 @@ def append_prompt_of(job):
         return None
 
 
+# Never in a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
+# lighthouse / decider / classifier call the API with BEACON_API_KEY. The orchestrator plays those roles.
+API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
+
+
 def child_env():
-    """The environment for Claude Code / beacon: ours, minus ccbridge's own checkout on PYTHONPATH
-    (put there by bin/ccbridge and spawn_runner), so the worker's Python never sees it."""
+    """The environment for Claude Code / beacon: ours, minus any API key (the subscription login is
+    used, no model calls are billed) and minus ccbridge's own checkout on PYTHONPATH (put there by
+    bin/ccbridge and spawn_runner), so the worker's Python never sees it."""
     env = dict(os.environ)
+    for key in API_KEYS:
+        env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))
     keep = [e for e in env.get("PYTHONPATH", "").split(os.pathsep) if e and os.path.realpath(e) != root]
     if keep:

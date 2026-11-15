@@ -56,11 +56,13 @@ class Task:
         return js[-1] if js else None
 
     def status(self):
-        """queued | running | needs_orchestrator | review | done | abandoned | failed_to_start."""
+        """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start."""
         d = self.data
         st = d.get("status") or "new"
         if st in FINAL or st in ("queued", "failed_to_start"):
             return st
+        if d.get("mode") == "plan":      # the orchestrator's own work: no Claude Code job
+            return "plan"
         j = self.last_job
         if j is None:
             return st
@@ -134,7 +136,8 @@ def resolve(ref=None):
 
 
 def open_tasks_on(repo):
-    """Unfinished tasks whose repository is `repo` (any workdir)."""
+    """Unfinished Claude Code tasks whose repository is `repo` (any workdir). Plans are the orchestrator's
+    own bookkeeping and never touch the checkout, so they do not count."""
     want = os.path.realpath(repo)
-    return [t for t in all_tasks() if t.status() not in FINAL
+    return [t for t in all_tasks() if t.data.get("mode") != "plan" and t.status() not in FINAL
             and os.path.realpath(t.data.get("repo") or "") == want]

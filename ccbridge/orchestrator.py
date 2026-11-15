@@ -88,13 +88,33 @@ def fail_job(job, error, **extra):
     job.update(status="failed", ended=jobs.now_iso(), ended_ts=time.time())
 
 
+# beacon makes no model calls in a ccbridge run: the orchestrator is its lighthouse, decider and classifier.
+# (beacon's own defaults are 0 too since labhand 2026-11-15; set explicitly for older copies.)
+NO_MODEL_SETS = ("max_lighthouse_calls=0", "max_decider_calls=0", "max_classifier_calls=0", "max_followup_calls=0")
+# Gate endings that mean "stalled": the lighthouse's moment, which is the orchestrator's now.
+STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")
+
+
 def init_steps(bpy, run, checklist, workdir, title, mode, sets):
     cmd = [bpy, "-m", "beacon", "init", run, "--checklist", checklist, "--workdir", workdir, "--title", title]
     if mode:
         cmd += ["--set", f"permission_mode={mode}"]
-    for kv in sets or []:
+    given = {kv.partition("=")[0] for kv in sets or []}
+    for kv in [s for s in NO_MODEL_SETS if s.partition("=")[0] not in given] + list(sets or []):
         cmd += ["--set", kv]
     return cmd
+
+
+def write_graph(cfg, run):
+    """Rewrite <run>/graph.html now (beacon's hooks keep it current during a session) and make sure the
+    local server runs. -> the URL to open in Chrome."""
+    bhome, bpy = beacon_paths(cfg)
+    try:
+        ledgerio.call(bpy, bhome, run, "graph")
+    except ledgerio.LedgerOpError:
+        return None
+    ledgerio.ensure_server(cfg)
+    return ledgerio.graph_url(cfg, run)
 
 
 def setup_step(bpy, project, allow_labhand):
@@ -177,6 +197,11 @@ def start_task(t, cfg, window=True):
     busy = jobs.active_job_in(wd)
     if busy:
         raise OrchestratorError(f"job {busy.id} already runs in {wd}")
+    if d.get("worktree") and os.path.isdir(wd):
+        # links are removed before a commit (task finish); a task continued after a refused merge needs them back
+        relinked = worktree.link(d["repo"], wd, d.get("linked") or [])
+        if relinked:
+            t.note(f"relinked {', '.join(relinked)} into the worktree")
     job = jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                        permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id)
     t.add_job(job)
@@ -195,14 +220,49 @@ def start_task(t, cfg, window=True):
         raise
     if any(s[3] == "setup-project" for s in steps):
         t.update(wired=True)
+    url = write_graph(cfg, run)
+    if url:
+        t.update(graph_url=url)
     job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
     pid = jobs.spawn_runner(job)
     t.update(status="active")
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}")
+    if url:
+        out.append(f"graph {url}")
     if cfg.get("window") and window:
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
     return job, out
+
+
+def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()):
+    """A plan: the orchestrator's own work tracked like a beacon run (ledger + graph), no Claude Code job.
+    With `run` an existing run is adopted. -> (task, lines)."""
+    refuse_inside_worker()
+    bhome, bpy = beacon_paths(cfg)
+    workdir = config.expand(workdir or os.getcwd())
+    existing = bool(run) and os.path.exists(os.path.join(config.expand(run), "ledger.db"))
+    if not existing and not (checklist_text or "").strip():
+        raise OrchestratorError("a new plan needs a checklist (or --run an existing beacon run)")
+    t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []))
+    run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
+    t.update(beacon_run=run, status="active")
+    lines = [f"plan {t.id} created"]
+    if existing:
+        lines.append(f"adopted the beacon run {run}")
+    else:
+        t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
+        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets)
+        p = subprocess.run(cmd, cwd=workdir, env=dict(os.environ, PYTHONPATH=bhome), capture_output=True, text=True,
+                           timeout=180)
+        if p.returncode != 0:
+            t.update(status="failed_to_start", error=(p.stderr or p.stdout).strip()[-800:])
+            raise OrchestratorError(f"beacon init failed: {(p.stderr or p.stdout).strip()[-800:]}")
+        lines.append(f"beacon run {run}")
+    url = write_graph(cfg, run)
+    t.update(graph_url=url)
+    lines.append(f"graph {url}  (open it with Claude in Chrome)")
+    return t, lines
 
 
 def ledger_state(cfg, t):
@@ -310,6 +370,13 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
     msg = message or _default_message(t, s, trailers)
     if message and trailers:
         msg = message.rstrip("\n") + "\n\n" + "\n".join(trailers) + "\n"
+    # Check what can refuse the merge before touching anything: a refusal then leaves the task as it was
+    # (wiring, links, uncommitted work), ready for `task continue` or another `task finish`.
+    if d.get("worktree") and d.get("base_branch"):
+        ok, why = worktree.can_merge(d["repo"], d["base_branch"])
+        if not ok:
+            t.update(finish_error=why)
+            raise OrchestratorError(f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again")
     out = teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     result = {"commit": None, "merged": False}
@@ -331,6 +398,8 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
                                         f"(worktree {wd} kept); resolve, then run `task finish` again")
             result["merged"] = True
             out += worktree.remove(repo, wd, d["branch"])
+    elif d.get("mode") == "plan":
+        out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
     elif commit and worktree.is_repo(repo):
         if d.get("dirty_at_start"):
             out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
@@ -348,9 +417,16 @@ def abandon_task(t, cfg, why):
     refuse_inside_worker()
     if t.status() == "running":
         jobs.stop(t.last_job)
+    out = []
+    try:   # beacon's wiring is ccbridge's: never leave it in Ve's checkout
+        out += teardown(cfg, t)
+    except OrchestratorError as e:
+        out.append(f"(beacon wiring not removed: {e})")
     t.update(status="abandoned", abandoned_why=why, finished=jobs.now_iso())
     t.note(f"abandoned: {why}")
-    return [f"task {t.id} abandoned (worktree / branch / wiring left in place for inspection)"]
+    d = t.data
+    keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
+    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]
 
 
 # --- board / tick --------------------------------------------------------------------------------
@@ -393,11 +469,20 @@ def attention(v):
         parts.append(f"{n_q} open question(s): `ccbridge questions {v['id']}` then `ccbridge answer`")
     if n_p:
         parts.append(f"{n_p} candidate(s) to verify: `ccbridge verify {v['id']} P<n> --accept|--reject`")
+    probs = v["problems"]
+    if st == "plan":
+        if probs and all(p["status"] in ("done", "abandoned") for p in probs):
+            parts.append(f"plan complete: `ccbridge task finish {v['id']}`")
+        return "; ".join(parts) or None   # otherwise it is the orchestrator's own work in progress
     if st == "review":
         parts.append("all problems settled: check the work yourself, then `ccbridge task finish " + v["id"] + "`")
     elif st == "needs_orchestrator":
         why = v["why"] or v["job_status"]
-        if not parts:
+        if any(why and why.endswith(s) for s in STALL_WHYS):
+            parts.append(f"stalled ({why}): act as the lighthouse: `ccbridge digest {v['job']}`, re-check the dead "
+                         "ends' assumptions and what was never tried, add approaches with `ccbridge lead`, `reopen` "
+                         f"a doubtful dead end, then `ccbridge task continue {v['id']}`")
+        elif not parts:
             parts.append(f"job ended ({why}): read `ccbridge digest {v['job']}`, then `task continue` or finish")
         else:
             parts.append(f"job ended ({why}); `ccbridge task continue {v['id']}` after answering")

@@ -4,4 +4,4 @@ The orchestrator (Cowork) writes a brief, ``ccbridge run`` starts ``claude -p`` 
 with stream-json output, and ``ccbridge wait`` / ``digest`` read the result back. ``ccbridge
 beacon`` does the same through a beacon run (``beacon watch``). Standard library only.
 """
-__version__ = "0.2.0"
+__version__ = "0.3.0"

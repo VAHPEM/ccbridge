@@ -7,13 +7,13 @@ the code.
 ## Map
 | file | role |
 |---|---|
-| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `config`, `doctor`, hidden `_runner` |
-| `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init / setup-project / watch), `continue_task`, `finish_task` (teardown, commit, merge), `board` / `attention` / `tick`, `refuse_inside_worker` |
+| `ccbridge/cli.py` | argparse front end: single jobs (`run`, `resume`, `beacon`), tasks (`task new/list/show/continue/finish/abandon/note`), plans (`plan new/start/add/evidence/close/propose`), `graph`, the orchestrator's ledger commands (`questions`, `answer`, `verify`, `pick`, `reopen`, `lead`), `board`, `tick`, job readers, `config`, `doctor`, hidden `_runner` |
+| `ccbridge/orchestrator.py` | task lifecycle: `create_task` (worktree decision), `start_task` (beacon init with `NO_MODEL_SETS` / setup-project / watch; relinks a worktree), `continue_task`, `finish_task` (merge precheck, teardown, commit, merge), `abandon_task` (teardown), `create_plan` / `write_graph`, `board` / `attention` (`STALL_WHYS`) / `tick`, `refuse_inside_worker` |
 | `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job |
-| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator` |
-| `ccbridge/worktree.py` | git: worktree create (+ symlinks of untracked essentials), commit as Ve, merge into the base branch, remove |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, every op but `state` rewrites `graph.html`; `ensure_server` / `graph_url` (local graph server) |
+| `ccbridge/worktree.py` | git: worktree create, `link` (symlinks of untracked essentials), commit as Ve, `can_merge` / merge into the base branch, remove |
 | `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O, `spawn_runner`, `resolve()`, liveness (`pid_alive(pid, expect=job id)`), `active_job_in(cwd)`, `stop()` |
-| `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH |
+| `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group, writes `result.json`; `child_env()` strips ccbridge from PYTHONPATH and the `API_KEYS` |
 | `ccbridge/stream.py` | stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_report()` |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window |
 | `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract + spec) |
@@ -37,6 +37,13 @@ the code.
   runner). Writes are atomic (`write_json`). Detached for real: `start_new_session`, no inherited pipes.
 - **Never `--bare`** (no subscription login, no project hooks = no beacon). `auto` is the default
   permission mode; anything else is Ve's explicit choice.
+- **No model API from ccbridge's side**: tasks get beacon's model budgets at 0 unless the user sets
+  them, and the worker's environment carries no API key. The orchestrator plays beacon's
+  lighthouse / decider / classifier.
+- **A refused finish changes nothing**: every check that can refuse (`can_merge`, `dirty_at_start`)
+  runs before teardown, unlinking or committing.
+- **Plans never touch a checkout** (no worktree, wiring or commit) and never count as open tasks on a
+  repo.
 
 ## Test
 `python3 -m pytest tests -q` (~40 s, fake claude/beacon, needs git). After changing stream parsing,

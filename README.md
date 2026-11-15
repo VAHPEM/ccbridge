@@ -19,6 +19,13 @@ you ── request + answers ──▶ Claude (app) = orchestrator
 Standard library only (Python ≥ 3.10). No daemon: the app session reaches the Mac's shell through
 Desktop Commander and calls this CLI.
 
+**No model API.** The orchestrator *is* beacon's judgement: tasks run with beacon's model budgets at 0
+(`max_lighthouse_calls`, `max_decider_calls`, `max_classifier_calls`, `max_followup_calls`), so beacon
+never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
+`BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
+the subscription login. What beacon's lighthouse / decider / classifier would have done reaches the
+orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
+
 ## Tasks (the normal path)
 
 ```bash
@@ -46,15 +53,45 @@ ccbridge board                    # every task and job, and what needs the orche
   gets `~/.ccbridge/worktrees/<id>` on branch `ccbridge/<id>`. Untracked essentials listed in
   `worktree_links` (`.env`, `.ssh_keys`, venvs) are symlinked in and never committed. `--worktree
   yes|no` forces it. One job per working tree, always.
-- **Finish.** Removes the beacon wiring the task added (never wiring that was there before) and
-  beacon's `*.beacon-bak` backups, commits with `git_name`/`git_email` and `commit_trailers`, and
-  for a worktree merges `ccbridge/<id>` into the branch the checkout was on (fast-forward, else a merge
-  commit; a conflict or a dirty checkout aborts and keeps the branch). In checkout mode, changes that
-  were already in the checkout when the task started are never swept into the task's commit (the
-  task's changes are then left uncommitted). Nothing is ever pushed.
+- **Finish.** First checks that a worktree's branch can be merged (the checkout is on the base branch
+  with no tracked changes); if not, it refuses and changes nothing, so the task can be continued or
+  finished again. Then it removes the beacon wiring the task added (never wiring that was there
+  before) and beacon's `*.beacon-bak` backups, commits with `git_name`/`git_email` and
+  `commit_trailers`, and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
+  (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
+  changes that were already in the checkout when the task started are never swept into the task's
+  commit (the task's changes are then left uncommitted). Nothing is ever pushed.
+- **Continue / abandon.** `task continue` re-creates the worktree's symlinks if they are gone.
+  `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
+  branch stay for inspection.
 - **Parallel and queue.** At most `max_parallel` jobs run; further tasks wait as `queued` and `tick`
   starts them. `board` shows each task's problems done, open questions (`q`), candidates to verify
   (`v`), the job, and the worker's context size (`ctx`, from the latest session's token usage).
+
+## Plans and graphs (every run starts here)
+
+The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
+anything, it writes a checklist (one `- [ ] P1 …` per step, `verify:` commands where a step can be
+checked by a command), makes it a **plan**, and opens the plan's graph in Chrome.
+
+```bash
+ccbridge plan new --checklist plan.md --workdir ~/repo   # ledger + graph; prints the URL
+ccbridge plan start PLAN S3        # a step's solution is in progress
+ccbridge plan add PLAN P5 "fix F1-F4" --rationale "review findings"
+ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
+ccbridge plan close PLAN S5 done --evidence 12
+ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
+ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, print the URL
+```
+
+- **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
+  `graph.html` (beacon's `write_board`); it reloads itself while the run is live. `graph` / `plan new`
+  / `task new` start a local server (`python3 -m http.server` on `127.0.0.1:graph_port`, default
+  8765, serving `beacon_runs`; pid in `~/.ccbridge/graph-server.pid`) and print
+  `http://127.0.0.1:8765/<run>/graph.html`. A server, not `file://`: Claude in Chrome does not open
+  local files.
+- **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
+  it, and an open plan does not push a task on the same repo into a worktree.
 
 ## Single jobs (no beacon)
 
@@ -68,6 +105,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
+| `plan new --checklist F [--workdir D] [--run R]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -95,10 +133,11 @@ Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
 | `max_parallel` | `3` | |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
+| `graph_port` | `8765` | the local graph server |
 
 Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_MODE`, `CCBRIDGE_MODEL`,
 `CCBRIDGE_BEACON_HOME`, `CCBRIDGE_BEACON_PYTHON`, `CCBRIDGE_BEACON_RUNS`, `CCBRIDGE_WORKTREES_DIR`,
-`CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`.
+`CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`.
 
 ## Install and check
 
@@ -109,9 +148,12 @@ ccbridge doctor
 
 ## Notes and limits
 
-- Needs beacon with the `orchestrator` actor (labhand commit 723d3be or later; `doctor` checks).
-- Without `BEACON_API_KEY`, beacon's decider, classifier and lighthouse fall back; whatever reaches
-  the human channel is answered by the orchestrator at its next check-in.
+- Needs beacon with the `orchestrator` actor (labhand commit 723d3be or later; `doctor` checks);
+  mid-session answers need e61d63d, and an orchestrator lead resetting a stall needs 7ba8487.
+- beacon itself defaults its model budgets to 0 since labhand ed1d7bb; ccbridge sets them to 0 for
+  every task anyway (a `--set max_…_calls=N` of your own wins).
+- A stall (`lighthouse_exhausted`, `lighthouse_dry`, budgets, `max_sessions`) shows on `board` as
+  "act as the lighthouse": the orchestrator adds a lead (`lead`) or reopens a node, then `task continue`.
 - In checkout mode, edits Ve makes in the checkout during a run end up in the task's commit; give a
   task a worktree (`--worktree yes`) when you keep working in that repo.
 - The brief / spec is passed as an argument, so it is visible in `ps` to other users of the Mac.

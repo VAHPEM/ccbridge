@@ -93,9 +93,48 @@ class Ledger:
 
     def add_node(self, parent, title, rationale="", kind=None, actor="worker"):
         nid = f"{parent}.S{len(self.data['nodes']) + 1}"
-        self.data["nodes"].append({"id": nid, "parent": parent, "title": title, "source": actor})
+        self.data["nodes"].append({"id": nid, "parent": parent, "title": title, "source": actor, "status": "todo"})
         self._save(actor, "add_node")
         return nid
+
+    def _node(self, nid):
+        for n in self.data["nodes"]:
+            if n["id"] == nid:
+                return n
+        raise LedgerError(f"no node {nid}")
+
+    def start(self, nid, actor="worker"):
+        n = self._node(nid)
+        if n["status"] != "todo":
+            raise LedgerError(f"{nid} is {n['status']}, not todo")
+        n["status"] = "in_progress"
+        self._save(actor, "start")
+        return {"id": nid}
+
+    def attach_evidence(self, nid, summary, ref="", content=None, kind="output", actor="worker"):
+        ev = self.data.setdefault("evidence", [])
+        dup = next((e["id"] for e in ev if e["content"] == content and content), None)
+        eid = len(ev) + 1
+        ev.append({"id": eid, "node": nid, "summary": summary, "content": content, "ref": ref, "kind": kind})
+        self._save(actor, "evidence")
+        return eid, dup is None
+
+    def set_status(self, nid, status, reason="", assumption="", evidence_ids=(), actor="worker"):
+        if status == "dead_end" and not assumption:
+            raise LedgerError("dead_end needs the assumption it rests on")
+        self._node(nid)["status"] = status
+        self._save(actor, "status")
+        return {"id": nid, "to": status}
+
+    def propose_done(self, pid, candidate, evidence_ids, summary="", actor="worker"):
+        if not evidence_ids:
+            raise LedgerError("propose_done needs evidence ids")
+        p = self.problem(pid)
+        p["candidate"] = candidate
+        ok = os.environ.get("FAKE_VERIFY") == "pass"
+        p["status"] = "done" if ok else "pending_verification"
+        self._save(actor, "propose_done")
+        return {"status": p["status"], "verified": True if ok else None, "detail": "fake verify" if ok else ""}
 
     def close(self):
         pass

@@ -20,6 +20,7 @@ DEFAULTS = {
     "git_name": "",                     # commit identity for task commits ("" = git's own config)
     "git_email": "",
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
+    "graph_port": 8765,                 # localhost port serving beacon_runs (graphs for Claude in Chrome)
 }
 
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
@@ -82,8 +83,9 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
     try:
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
+        cfg["graph_port"] = int(cfg["graph_port"])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel must be a number")
+        raise SystemExit("ccbridge: max_parallel and graph_port must be numbers")
     for key in ("worktree_links", "commit_trailers"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
@@ -102,6 +104,8 @@ def load() -> dict:
         cfg["notify"] = False
     if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
         cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
+    if os.environ.get("CCBRIDGE_GRAPH_PORT"):
+        cfg["graph_port"] = os.environ["CCBRIDGE_GRAPH_PORT"]
     return validate(cfg)
 
 

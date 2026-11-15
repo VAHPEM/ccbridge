@@ -39,12 +39,22 @@ class Base(unittest.TestCase):
         for var in ("CCBRIDGE_PERMISSION_MODE", "CLAUDECODE", "BEACON_RUN", "BEACON_WATCHDOG",
                     "CCBRIDGE_MAX_PARALLEL", "CCBRIDGE_WORKTREES_DIR"):
             self.env.pop(var, None)
+        import socket
+        with socket.socket() as s:          # a graph server of its own, never the real one on 8765
+            s.bind(("127.0.0.1", 0))
+            self.env["CCBRIDGE_GRAPH_PORT"] = str(s.getsockname()[1])
         os.environ["CCBRIDGE_HOME"] = str(self.home)   # for in-process jobs.* calls
 
     def tearDown(self):
         for j in jobs.all_jobs():
             if j.status() in jobs.ACTIVE:
                 jobs.stop(j, grace_int=2, grace_term=2)
+        pid = jobs.read_pid(self.home / "graph-server.pid")
+        if pid:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def cc(self, *args, check=True, extra_env=None):

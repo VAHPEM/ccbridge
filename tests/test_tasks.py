@@ -10,9 +10,9 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ccbridge import ROOT, Base  # noqa: E402
+from test_ccbridge import Base  # noqa: E402
 
-from ccbridge import jobs, tasks  # noqa: E402
+from ccbridge import tasks  # noqa: E402
 
 
 def git(*args, cwd):
@@ -177,11 +177,33 @@ class TestParallel(TaskBase):
         b, _ = self.new_task(extra_env={"FAKE_BEACON_FILE": "b.txt"})
         self.tick()
         (self.repo / "README.md").write_text("Ve is editing\n")
+        wt = Path(b.data["workdir"])
         p = self.cc("task", "finish", b.id, check=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("uncommitted change", p.stderr)
+        self.assertIn("Nothing was changed", p.stderr)
         self.assertIn(f"ccbridge/{b.id}", git("branch", cwd=self.repo))
         self.assertNotEqual(b.status(), "done")
+        self.assertTrue((wt / ".mcp.json").exists())                      # untouched: still wired
+        self.assertEqual(git("rev-list", "--count", f"ccbridge/{b.id}", cwd=self.repo).strip(), "1")  # no commit
+        (self.repo / "README.md").write_text("hello\n")                  # Ve's edit undone
+        out = self.cc("task", "finish", b.id).stdout
+        self.assertIn("fast-forwarded main", out)
+        self.assertTrue((self.repo / "b.txt").exists())
+
+    def test_continue_relinks_untracked_essentials(self):
+        (self.repo / ".env").write_text("SECRET=1\n")
+        a, _ = self.new_task()
+        self.tick()
+        env = {"FAKE_BEACON_SCENARIO": "ask", "FAKE_BEACON_FILE": "b.txt"}
+        b, _ = self.new_task(extra_env=env)
+        self.tick(extra_env=env)
+        wt = Path(b.data["workdir"])
+        os.unlink(wt / ".env")
+        self.cc("answer", b.id, "1", "Ada", "--why", "spec")
+        self.cc("task", "continue", b.id, extra_env=env)
+        self.assertTrue((wt / ".env").is_symlink())
+        self.tick(extra_env=env)
 
     def test_queue_when_slots_are_full(self):
         other = self.tmp / "other"
@@ -198,6 +220,75 @@ class TestParallel(TaskBase):
         self.assertIn(b.status(), ("running", "review"))
         self.tick(extra_env=env)
         self.assertEqual(a.status(), "review")
+
+
+class TestPlans(TaskBase):
+    def test_plan_tracks_the_orchestrators_own_work_and_serves_the_graph(self):
+        import urllib.request
+        ck = self.tmp / "plan.md"
+        ck.write_text("# My plan\n- [ ] P1 check the VMs\n- [ ] P2 write the report\n")
+        out = self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo)).stdout
+        t = tasks.resolve()
+        self.assertEqual(t.status(), "plan")
+        url = t.data["graph_url"]
+        self.assertIn(f"graph {url}", out)
+        self.assertTrue(url.startswith(f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}/"))
+        html = urllib.request.urlopen(url, timeout=5).read().decode()
+        self.assertIn("P1 [todo] P1 check the VMs", html)
+        nid = self.cc("plan", "add", t.id, "P1", "ssh run_cmd on both hosts").stdout.split()[-1]
+        self.cc("plan", "start", t.id, nid)
+        self.assertIn("evidence #1", self.cc("plan", "evidence", t.id, nid, "both answered",
+                                             "--content", "kali ok / windows ok").stdout)
+        self.cc("plan", "close", t.id, nid, "done", "--evidence", "1")
+        p = self.cc("plan", "propose", t.id, "P1", "both VMs answer", "--evidence", "1",
+                    extra_env={"FAKE_VERIFY": "pass"})
+        self.assertIn("P1: done", p.stdout)
+        p = self.cc("plan", "propose", t.id, "P2", "report written", "--evidence", "1")
+        self.assertIn("P2: pending_verification", p.stdout)
+        self.assertIn("1 candidate(s) to verify", self.cc("board").stdout)
+        self.cc("verify", t.id, "P2", "--accept", "--why", "read the report")
+        self.assertIn("plan complete", self.cc("board").stdout)
+        html = urllib.request.urlopen(url, timeout=5).read().decode()
+        self.assertIn("P2 [done]", html)                   # the graph was rewritten after each write
+        led = self.ledger(t)
+        self.assertTrue(all(ev["actor"] == "orchestrator" for ev in led["events"]))
+        out = self.cc("task", "finish", t.id).stdout
+        self.assertIn("plan: nothing to commit", out)
+        self.assertEqual(git("rev-list", "--count", "HEAD", cwd=self.repo).strip(), "1")
+
+    def test_runs_get_no_model_budgets_and_no_api_keys(self):
+        self.new_task(extra_env={"BEACON_API_KEY": "sk-should-vanish", "ANTHROPIC_API_KEY": "sk-also"})
+        self.tick()
+        init = [json.loads(x) for x in self.beacon_log.read_text().splitlines() if '"init"' in x][0]
+        for key in ("max_lighthouse_calls=0", "max_decider_calls=0", "max_classifier_calls=0", "max_followup_calls=0"):
+            self.assertIn(key, init)
+        from ccbridge.runner import child_env
+        os.environ["BEACON_API_KEY"] = "x"
+        try:
+            self.assertNotIn("BEACON_API_KEY", child_env())
+        finally:
+            del os.environ["BEACON_API_KEY"]
+
+
+class TestLifecycleFixes(TaskBase):
+    def test_abandon_removes_beacon_wiring_from_the_checkout(self):
+        env = {"FAKE_BEACON_SCENARIO": "ask"}
+        t, out = self.new_task(extra_env=env)
+        self.assertIn("works in the checkout", out)
+        self.tick(extra_env=env)
+        self.assertTrue((self.repo / ".mcp.json").exists())
+        out = self.cc("task", "abandon", t.id, "--why", "Ve changed his mind").stdout
+        self.assertIn("beacon wiring removed", out)
+        self.assertFalse((self.repo / ".mcp.json").exists())
+        self.assertFalse(list(self.repo.glob("*.beacon-bak")))
+        self.assertEqual(t.status(), "abandoned")
+
+    def test_an_open_plan_does_not_push_a_task_into_a_worktree(self):
+        ck = self.tmp / "plan.md"
+        ck.write_text("# plan\n- [ ] P1 something\n")
+        self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo))
+        _, out = self.new_task()
+        self.assertIn("works in the checkout", out)
 
 
 class TestGuards(TaskBase):

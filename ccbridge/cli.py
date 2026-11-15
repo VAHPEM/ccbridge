@@ -315,6 +315,8 @@ def cmd_task_show(args):
              if d.get("worktree") else ""))
     print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
+    if d.get("graph_url"):
+        print(f"graph {d['graph_url']}")
     for j in t.jobs:
         r = j.result or {}
         print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else ""))
@@ -432,6 +434,78 @@ def cmd_lead(args):
         orchestrator.ledger_op(cfg, t, "pick", node=nid)
     t.log_decision("lead", nid, f"{args.title}" + (f"\n{args.rationale}" if args.rationale else ""), args.why)
     print(f"added {nid} under {args.parent} in {t.id}" + (" and picked it" if args.pick else ""))
+    return 0
+
+
+# --- plans: the orchestrator's own work, tracked like a beacon run ---------------------------------------
+def cmd_plan_new(args):
+    cfg = config.load()
+    text = read_text_arg(args.checklist, "checklist") if args.checklist else None
+    title = args.title or title_of(text or "", "plan")
+    t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [])
+    print("\n".join(lines))
+    print(f"  dossier {t.dir}")
+    return 0
+
+
+def _ledger(args, op, **kw):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    return t, orchestrator.ledger_op(cfg, t, op, **kw)
+
+
+def cmd_plan_start(args):
+    _ledger(args, "start", node=args.node)
+    print(f"{args.node} in progress")
+    return 0
+
+
+def cmd_plan_add(args):
+    _, nid = _ledger(args, "add", parent=args.parent, title=args.title, rationale=args.rationale or "",
+                     kind=args.kind or "")
+    print(f"added {nid}")
+    return 0
+
+
+def cmd_plan_evidence(args):
+    content = read_text_arg(args.content_file, "content") if args.content_file else args.content
+    _, r = _ledger(args, "evidence", node=args.node, summary=args.summary, content=content, ref=args.ref or "",
+                   kind=args.kind)
+    r = r if isinstance(r, dict) else {"id": r}
+    print(f"evidence #{r.get('id')} on {args.node}"
+          + (f" (same content as #{r['duplicate_of']}: does not count as new)" if r.get("duplicate_of") else ""))
+    return 0
+
+
+def cmd_plan_close(args):
+    _ledger(args, "status", node=args.node, status=args.status, reason=args.reason or "",
+            assumption=args.assumption or "", evidence=args.evidence or [])
+    print(f"{args.node} -> {args.status}")
+    return 0
+
+
+def cmd_plan_propose(args):
+    _, r = _ledger(args, "propose", problem=args.problem, candidate=args.candidate, evidence=args.evidence,
+                   summary=args.summary or "")
+    r = r or {}
+    print(f"{args.problem}: {r.get('status')}" + (f" · {stream_one_line(r.get('detail'))}" if r.get("detail") else ""))
+    return 0 if r.get("status") in ("done", "pending_verification") else 1
+
+
+def stream_one_line(text, n=600):
+    from . import stream
+    return stream.one_line(text, n)
+
+
+def cmd_graph(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    url = orchestrator.write_graph(cfg, t.data.get("beacon_run") or "")
+    if not url:
+        print(f"task {t.id} has no beacon run yet")
+        return 1
+    t.update(graph_url=url)
+    print(url)
     return 0
 
 
@@ -675,6 +749,56 @@ def build_parser():
     p.add_argument("--pick", action="store_true")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_lead)
+
+    pp = sub.add_parser("plan", help="the orchestrator's own work tracked like a beacon run (ledger + graph)")
+    psub = pp.add_subparsers(dest="plan_cmd", required=True)
+    p = psub.add_parser("new", help="create a plan from a checklist (or adopt an existing run) and its graph")
+    p.add_argument("--title")
+    p.add_argument("--checklist")
+    p.add_argument("--workdir", help="cwd for the checklist's verify commands (default: here)")
+    p.add_argument("--run", help="adopt this existing beacon run instead of creating one")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE")
+    p.set_defaults(fn=cmd_plan_new)
+    p = psub.add_parser("start", help="mark a todo solution / approach in progress")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.set_defaults(fn=cmd_plan_start)
+    p = psub.add_parser("add", help="add a solution (under a problem) or an approach")
+    p.add_argument("task")
+    p.add_argument("parent")
+    p.add_argument("title")
+    p.add_argument("--rationale")
+    p.add_argument("--kind", choices=("solution", "approach"))
+    p.set_defaults(fn=cmd_plan_add)
+    p = psub.add_parser("evidence", help="record what a step produced")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("summary")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--content")
+    g.add_argument("--content-file")
+    p.add_argument("--ref")
+    p.add_argument("--kind", default="output", choices=("output", "file", "flag_candidate", "note"))
+    p.set_defaults(fn=cmd_plan_evidence)
+    p = psub.add_parser("close", help="close a solution / approach")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("status", choices=("done", "dead_end", "blocked", "superseded", "abandoned"))
+    p.add_argument("--reason")
+    p.add_argument("--assumption")
+    p.add_argument("--evidence", type=int, nargs="*")
+    p.set_defaults(fn=cmd_plan_close)
+    p = psub.add_parser("propose", help="submit a problem's result; its verify command runs now")
+    p.add_argument("task")
+    p.add_argument("problem")
+    p.add_argument("candidate")
+    p.add_argument("--evidence", type=int, nargs="+", required=True)
+    p.add_argument("--summary")
+    p.set_defaults(fn=cmd_plan_propose)
+
+    p = sub.add_parser("graph", help="rewrite a task's / plan's graph.html, serve it, print the URL")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_graph)
 
     p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
     p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")

@@ -1,0 +1,13 @@
+#!/bin/sh
+# ccbridge launcher: runs the package from this checkout with python3 (stdlib only, no install).
+# Symlink it anywhere on PATH (e.g. ln -s ~/ccbridge/bin/ccbridge ~/bin/ccbridge).
+self="$0"
+while [ -h "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+here="$(cd "$(dirname "$self")/.." && pwd -P)"
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec "${CCBRIDGE_PYTHON:-python3}" -m ccbridge "$@"

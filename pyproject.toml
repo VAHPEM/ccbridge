@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ccbridge"
+version = "0.1.0"
+description = "Let a Claude session in the Claude app drive Claude Code (claude -p) on this machine"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.scripts]
+ccbridge = "ccbridge.cli:main"
+
+[tool.setuptools]
+packages = ["ccbridge"]

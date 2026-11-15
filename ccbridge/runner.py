@@ -1,0 +1,229 @@
+# -*- coding: utf-8 -*-
+"""The detached runner: `python -m ccbridge _runner <job-dir>`.
+
+Started by the CLI in a new session (so it outlives the CLI, Desktop Commander and the Claude app),
+it starts the child (claude -p / beacon watch) in its own process group, copies the output to the
+job directory as it arrives, and writes result.json and the final status when the child exits.
+"""
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+
+from . import config, jobs, stream
+from .contract import CONTRACT
+
+
+# beacon watch endings that mean the supervisor or the setup is broken, not that the work ran out
+BEACON_FAILURES = ("integrity", "gate_integrity", "hooks_disabled", "no_gate", "too_many_failures")
+
+
+def claude_command(meta, cfg, prompt):
+    cmd = [meta["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose",
+           "--permission-prompts", "none"]
+    if meta.get("permission_mode"):
+        cmd += ["--permission-mode", meta["permission_mode"]]
+    if meta.get("resume"):
+        cmd += ["--resume", meta["session_id"]]
+    else:
+        cmd += ["--session-id", meta["session_id"]]
+    if meta.get("model"):
+        cmd += ["--model", meta["model"]]
+    if meta.get("max_budget_usd"):
+        cmd += ["--max-budget-usd", str(meta["max_budget_usd"])]
+    for d in meta.get("add_dirs") or []:
+        cmd += ["--add-dir", d]
+    if meta.get("contract", True):
+        cmd += ["--append-system-prompt", CONTRACT]
+    return cmd
+
+
+def beacon_command(meta):
+    cmd = [meta["beacon_python"], "-m", "beacon", "watch", "--run", meta["beacon_run"], "--cwd", meta["cwd"],
+           "--no-prompts"]
+    if meta.get("permission_mode"):
+        cmd += ["--permission-mode", meta["permission_mode"]]
+    if meta.get("model"):
+        cmd += ["--model", meta["model"]]
+    return cmd
+
+
+def child_env():
+    """The environment for Claude Code / beacon: ours, minus ccbridge's own checkout on PYTHONPATH
+    (put there by bin/ccbridge and spawn_runner), so the worker's Python never sees it."""
+    env = dict(os.environ)
+    root = os.path.realpath(str(config.repo_root()))
+    keep = [e for e in env.get("PYTHONPATH", "").split(os.pathsep) if e and os.path.realpath(e) != root]
+    if keep:
+        env["PYTHONPATH"] = os.pathsep.join(keep)
+    else:
+        env.pop("PYTHONPATH", None)
+    return env
+
+
+def beacon_env(meta):
+    env = child_env()
+    env["PYTHONPATH"] = meta["beacon_home"] + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    return env
+
+
+def display_command(cmd, prompt=None):
+    """The command with the long prompt and contract replaced by placeholders (for meta.json)."""
+    out = []
+    for c in cmd:
+        if prompt is not None and c == prompt:
+            out.append("<brief.md>")
+        elif c == CONTRACT:
+            out.append("<contract>")
+        else:
+            out.append(c)
+    return out
+
+
+def last_json_object(text):
+    """The last top-level JSON object printed at the start of a line (beacon watch's summary)."""
+    starts = [i for i, ch in enumerate(text) if ch == "{" and (i == 0 or text[i - 1] == "\n")]
+    dec = json.JSONDecoder()
+    for i in reversed(starts):
+        try:
+            obj, _ = dec.raw_decode(text[i:])
+        except ValueError:
+            continue
+        if isinstance(obj, dict):
+            return obj
+    return None
+
+
+def notify(cfg, title, message):
+    if not cfg.get("notify") or sys.platform != "darwin":
+        return
+
+    def q(s):
+        return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+    try:
+        subprocess.run(["osascript", "-e", f"display notification {q(message[:200])} with title {q(title)}"],
+                       capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _tail(path, n=3000):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()[-n:]
+    except OSError:
+        return ""
+
+
+def run_claude(job, meta, cfg, state):
+    prompt = job.p("brief.md").read_text(encoding="utf-8")
+    cmd = claude_command(meta, cfg, prompt)
+    last_result = None
+    with open(job.p("stream.jsonl"), "a", encoding="utf-8") as out, \
+            open(job.p("stderr.log"), "a", encoding="utf-8") as err:
+        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=child_env(), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                 errors="replace", start_new_session=True)
+        state["child"] = child
+        job.p("child.pid").write_text(f"{child.pid}\n")
+        for line in child.stdout:
+            out.write(line)
+            out.flush()
+            ev = stream.parse_line(line)
+            if ev and ev.get("type") == "result":
+                last_result = ev
+        code = child.wait()
+    s = stream.summarize(stream.load_events(job.p("stream.jsonl")))
+    res = last_result or {}
+    if job.p("stop.requested").exists():
+        status = "stopped"
+    elif res and not res.get("is_error") and res.get("subtype") == "success" and code == 0:
+        status = "done"
+    else:
+        status = "failed"
+    result = {
+        "status": status, "exit_code": code, "subtype": res.get("subtype"), "is_error": res.get("is_error"),
+        "session_id": res.get("session_id") or s["session_id"] or meta.get("session_id"),
+        "cost_usd": res.get("total_cost_usd"), "num_turns": res.get("num_turns"),
+        "duration_ms": res.get("duration_ms"), "final_text": s["final_text"], "report": s["report"],
+        "permission_denials": res.get("permission_denials") or [], "tool_calls": s["tool_calls"],
+        "files_changed": s["files_changed"], "errors": s["errors"][-20:],
+    }
+    if status != "done":
+        result["stderr_tail"] = _tail(job.p("stderr.log"))
+    return status, result
+
+
+def run_beacon(job, meta, cfg, state):
+    cmd = beacon_command(meta)
+    with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
+            open(job.p("stderr.log"), "a", encoding="utf-8") as err:
+        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=beacon_env(meta), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+                                 errors="replace", start_new_session=True)
+        state["child"] = child
+        job.p("child.pid").write_text(f"{child.pid}\n")
+        for line in child.stdout:
+            out.write(line)
+            out.flush()
+        code = child.wait()
+    summary = last_json_object(_tail(job.p("watch.out"), 200000)) or {}
+    why = str(summary.get("why") or "")
+    if job.p("stop.requested").exists() or why == "interrupted":
+        status = "stopped"
+    elif why.endswith("no_open_problems"):
+        status = "done"
+    elif "awaiting_human" in why:
+        status = "needs_human"
+    elif not why or why.startswith("fatal_") or why in BEACON_FAILURES:
+        status = "failed"
+    else:
+        status = "ended"        # a budget, the lighthouse running dry, max sessions ...: read REPORT.md
+    report_path = os.path.join(meta["beacon_run"], "REPORT.md")
+    result = {"status": status, "exit_code": code, "why": why, "sessions": summary.get("sessions"),
+              "cost_usd": summary.get("cost_usd"), "detail": summary.get("detail"),
+              "report_path": report_path if os.path.exists(report_path) else None}
+    if status == "failed":
+        result["stderr_tail"] = _tail(job.p("stderr.log"))
+    return status, result
+
+
+def main(job_dir):
+    job = jobs.Job(job_dir)
+    meta = job.meta
+    cfg = config.load()
+    state = {"child": None}
+
+    def forward(signum, _frame):
+        # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
+        child = state.get("child")
+        if child and child.poll() is None:
+            try:
+                os.kill(child.pid, signal.SIGINT if signum == signal.SIGINT else signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, forward)
+    signal.signal(signal.SIGINT, forward)
+    job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time())
+    try:
+        if meta.get("kind") == "beacon":
+            status, result = run_beacon(job, meta, cfg, state)
+        else:
+            status, result = run_claude(job, meta, cfg, state)
+    except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
+        status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
+    jobs.write_json(job.p("result.json"), result)
+    job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
+               exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))
+    cost = result.get("cost_usd")
+    notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}"
+           + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1]))

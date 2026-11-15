@@ -1,0 +1,186 @@
+# -*- coding: utf-8 -*-
+"""What the orchestrator reads back: a status line, a digest (summary + timeline + final message)."""
+import json
+import os
+import subprocess
+from pathlib import Path
+
+from . import jobs, stream
+
+
+def fmt_dur(sec):
+    sec = int(sec or 0)
+    if sec >= 3600:
+        return f"{sec // 3600}h{sec % 3600 // 60:02d}m"
+    if sec >= 60:
+        return f"{sec // 60}m{sec % 60:02d}s"
+    return f"{sec}s"
+
+
+def fmt_cost(c):
+    return f"${c:.2f}" if isinstance(c, (int, float)) else "$?"
+
+
+def _latest_session_file(run):
+    d = Path(run) / "sessions"
+    files = sorted(d.glob("*.jsonl")) if d.is_dir() else []
+    return files[-1] if files else None
+
+
+def _jsonl_tail(path, n):
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()[-n:]
+    except OSError:
+        return out
+    for line in lines:
+        ev = stream.parse_line(line)
+        if ev is not None:
+            out.append(ev)
+    return out
+
+
+def info(job):
+    m, r = job.meta, job.result or {}
+    st = job.status()
+    d = {"id": job.id, "kind": m.get("kind"), "title": m.get("title"), "status": st,
+         "elapsed": fmt_dur(job.elapsed()), "cwd": m.get("cwd"), "permission_mode": m.get("permission_mode"),
+         "session_id": r.get("session_id") or m.get("session_id"), "parent": m.get("parent"),
+         "cost_usd": r.get("cost_usd"), "runner_alive": jobs.pid_alive(job.runner_pid, expect=job.id),
+         "child_alive": jobs.pid_alive(job.child_pid)}
+    if m.get("kind") == "beacon":
+        d.update(beacon_run=m.get("beacon_run"), why=r.get("why"), sessions=r.get("sessions"),
+                 report_path=r.get("report_path"))
+        f = _latest_session_file(m.get("beacon_run") or "")
+        evs = stream.load_events(f) if f else []
+    else:
+        evs = stream.load_events(job.p("stream.jsonl"))
+    s = stream.summarize(evs)
+    lines = stream.timeline(evs, width=140)
+    d.update(tool_calls=s["tool_calls"], files_changed=s["files_changed"],
+             report_status=s["report"].get("STATUS"), last=lines[-1] if lines else "",
+             # claude -p stays alive after its turn while background commands it started still run
+             turn_finished=bool(s["result"]) and m.get("kind") != "beacon" and st in jobs.ACTIVE)
+    return d
+
+
+def status_line(job):
+    d = info(job)
+    extra = f" · {d['why']}" if d.get("why") else ""
+    head = (f"{d['id']} · {d['status']} · {d['elapsed']} · tools {d['tool_calls']} · "
+            f"{fmt_cost(d['cost_usd']) if d['cost_usd'] is not None else 'cost when done'}{extra}")
+    if d.get("report_status"):
+        head += f" · report: {d['report_status']}"
+    if d.get("turn_finished"):
+        head += " · turn finished, Claude Code still waits for background work (stop ends it)"
+    return head + (f"\n  last: {d['last']}" if d["last"] else "")
+
+
+def _final_block(text, limit):
+    return stream.clip(text, limit) if text else ""
+
+
+def digest_claude(job, full=False, max_chars=16000):
+    m, r = job.meta, job.result or {}
+    st = job.status()
+    evs = stream.load_events(job.p("stream.jsonl"))
+    s = stream.summarize(evs)
+    head = [f"JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))} · "
+            f"turns {r.get('num_turns', '?')} · tools {s['tool_calls']}",
+            f"cwd {m.get('cwd')} · session {s['session_id'] or m.get('session_id')} · "
+            f"mode {s['permission_mode'] or m.get('permission_mode')} · model {s['model'] or m.get('model') or '?'}"]
+    if m.get("parent"):
+        head.append(f"resumes job {m['parent']}")
+    try:
+        brief = job.p("brief.md").read_text(encoding="utf-8")
+    except OSError:
+        brief = ""
+    head.append("brief: " + stream.one_line(brief, 400))
+    tools = ", ".join(f"{k} {v}" for k, v in s["tools"].items()) or "none"
+    head.append(f"activity: {tools}")
+    if s["files_changed"]:
+        head.append("files edited with Edit/Write: " + ", ".join(s["files_changed"][:30])
+                    + (f" (+{len(s['files_changed']) - 30})" if len(s["files_changed"]) > 30 else ""))
+    denials = r.get("permission_denials") or ((s["result"] or {}).get("permission_denials") or [])
+    if denials:
+        head.append(f"permission denials: {len(denials)}: "
+                    + "; ".join(stream.one_line(json.dumps(x, ensure_ascii=False), 160) for x in denials[:5]))
+    if s["errors"]:
+        head.append(f"tool errors: {len(s['errors'])} (last ones below)")
+        head += ["  " + e for e in s["errors"][-5:]]
+    if s["api_retries"]:
+        head.append(f"API retries: {s['api_retries']}")
+
+    final = s["final_text"]
+    tail = []
+    if st in jobs.ACTIVE:
+        tail.append("(still running: no final message yet)")
+    elif final:
+        tail += ["", "FINAL MESSAGE:", _final_block(final, 9000)]
+    if st in ("failed", "lost", "stopped") and r.get("stderr_tail"):
+        tail += ["", "stderr (tail):", stream.clip(r["stderr_tail"], 1500)]
+    if r.get("error"):
+        tail += ["runner error: " + r["error"]]
+
+    budget = max_chars - sum(len(x) + 1 for x in head + tail)
+    tl = stream.timeline(evs, width=150)
+    if not full:
+        kept, used = [], 0
+        for line in reversed(tl):
+            if used + len(line) + 1 > max(budget, 1500):
+                kept.append(f"… ({len(tl) - len(kept)} earlier timeline lines; --full shows all)")
+                break
+            kept.append(line)
+            used += len(line) + 1
+        tl = list(reversed(kept))
+    return "\n".join(head + ["", "TIMELINE:"] + tl + tail)
+
+
+def digest_beacon(job, full=False, max_chars=16000):
+    m, r = job.meta, job.result or {}
+    st = job.status()
+    run = m.get("beacon_run") or ""
+    out = [f"BEACON JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))}"
+           + (f" · ended: {r['why']}" if r.get("why") else ""),
+           f"project {m.get('cwd')} · run {run} · mode {m.get('permission_mode')}"]
+    for ev in _jsonl_tail(Path(run) / "watch.jsonl", 8):
+        if ev.get("event") == "session":
+            res, gate = ev.get("result") or {}, ev.get("gate") or {}
+            out.append(f"  session {ev.get('n')}: {res.get('subtype') or res.get('error_kind') or '?'} · "
+                       f"{fmt_cost(res.get('cost_usd'))} · gate {gate.get('action', '-')} {gate.get('why', '')}")
+        elif ev.get("event") in ("wait", "end", "warning"):
+            out.append(f"  {ev.get('event')}: " + stream.one_line({k: v for k, v in ev.items() if k != 'ts'}, 200))
+    py, home = m.get("beacon_python"), m.get("beacon_home")
+    if py and home and run and os.path.isdir(run):
+        env = dict(os.environ, PYTHONPATH=home)
+        try:
+            p = subprocess.run([py, "-m", "beacon", "status", "--run", run], capture_output=True, text=True,
+                               timeout=60, env=env, cwd=run)
+            out += ["", "LEDGER (beacon status):", stream.clip(p.stdout or p.stderr, 6000)]
+        except (OSError, subprocess.SubprocessError) as e:
+            out.append(f"(beacon status failed: {e})")
+    f = _latest_session_file(run)
+    if f:
+        evs = stream.load_events(f)
+        s = stream.summarize(evs)
+        tl = stream.timeline(evs, width=150, last=None if full else 25)
+        out += ["", f"LATEST SESSION ({f.name}): tools {s['tool_calls']}, files edited with Edit/Write "
+                    f"{len(s['files_changed'])}, tool errors {len(s['errors'])}"] + tl
+        if s["final_text"]:
+            out += ["", "LATEST SESSION FINAL MESSAGE:", stream.clip(s["final_text"], 4000)]
+    rp = Path(run) / "REPORT.md"
+    if rp.exists():
+        out += ["", f"REPORT.md ({rp}):", stream.clip(rp.read_text(encoding="utf-8", errors="replace"), 6000)]
+    if st in ("failed", "lost") and r.get("stderr_tail"):
+        out += ["", "stderr (tail):", stream.clip(r["stderr_tail"], 1500)]
+    if r.get("error"):
+        out.append("runner error: " + r["error"])
+    text = "\n".join(out)
+    return text if full else stream.clip(text, max_chars)
+
+
+def digest(job, full=False, max_chars=16000):
+    if job.meta.get("kind") == "beacon":
+        return digest_beacon(job, full, max_chars)
+    return digest_claude(job, full, max_chars)

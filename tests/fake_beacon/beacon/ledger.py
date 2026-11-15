@@ -2,6 +2,7 @@
 orchestrator helper makes. Mirrors the actor rule of the real ledger (HUMAN_ACTORS)."""
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -29,9 +30,15 @@ def save(run, data):
     os.replace(path + ".tmp", path)
 
 
-def create(run, titles, config=None):
+def _norm_title(title):
+    """beacon's (ledger.py): lowercase, every non-alphanumeric character dropped."""
+    return re.sub(r"[^0-9a-z]+", "", (title or "").lower())
+
+
+def create(run, titles, config=None, workdir=None):
+    """workdir: beacon init's --workdir (the ledger meta `workdir`: where a verify command runs)."""
     os.makedirs(run, exist_ok=True)
-    save(run, {"problems": [{"id": f"P{i}", "title": t, "status": "todo", "candidate": None, "verify_cmd": None,
+    save(run, {"workdir": workdir, "problems": [{"id": f"P{i}", "title": t, "status": "todo", "candidate": None, "verify_cmd": None,
                              "rationale": "", "source": "human"} for i, t in enumerate(titles, 1)],
                "questions": [], "events": [], "nodes": [], "config": dict(config or {})})
 
@@ -173,6 +180,10 @@ class Ledger:
         self._save(actor, "propose_done")
         return {"status": p["status"], "verified": True if ok else None, "detail": "fake verify" if ok else ""}
 
+    def workdir(self):
+        """beacon's: the ledger meta `workdir` (init's --workdir), else the run's own directory."""
+        return self.data.get("workdir") or self.run
+
     def config(self):
         return dict({"problem_approval": "auto"}, **(self.data.get("config") or {}))
 
@@ -195,7 +206,7 @@ class Ledger:
         title, rationale = (title or "").strip(), (rationale or "").strip()
         if len(title) < 8 or len(rationale) < MIN_REASON:
             raise LedgerError("a proposed problem needs a title and a rationale")
-        if any(p["title"].lower() == title.lower() for p in self.data["problems"]):
+        if any(_norm_title(p["title"]) == _norm_title(title) for p in self.data["problems"]):
             raise LedgerError("already that problem")
         status = "todo" if self.config().get("problem_approval") == "auto" else "proposed"
         pid = f"P{len(self.data['problems']) + 1}"
@@ -215,6 +226,26 @@ class Ledger:
         p.update(status="todo" if accept else "abandoned", reason=note or ("accepted by the human" if accept else ""))
         self._save(actor, "accept_problem" if accept else "reject_problem")
         return {"id": problem_id, "accepted": accept, "note": note}
+
+    def set_verify_cmd(self, problem_id, cmd, actor="human"):
+        """Like beacon's: human actors only, a problem, a non-empty command, not on a done / abandoned problem.
+        FAKE_SET_VERIFY_REFUSE: refuse (a LedgerError); FAKE_SET_VERIFY_EXIT: the helper process dies here."""
+        if actor not in HUMAN_ACTORS:
+            raise LedgerError("only the human can change a verify command")
+        if os.environ.get("FAKE_SET_VERIFY_EXIT"):
+            os._exit(3)
+        if os.environ.get("FAKE_SET_VERIFY_REFUSE"):
+            raise LedgerError(os.environ["FAKE_SET_VERIFY_REFUSE"])
+        p = self.problem(problem_id)
+        cmd = (cmd or "").strip()
+        if not cmd:
+            raise LedgerError("the new verify command is empty")
+        if p["status"] in ("done", "abandoned"):
+            raise LedgerError(f"{problem_id} is {p['status']}; reopen it first")
+        had = bool(p.get("verify_cmd"))
+        p["verify_cmd"] = cmd
+        self._save(actor, "set_verify")
+        return {"id": problem_id, "had_command": had}
 
     def close(self):
         pass

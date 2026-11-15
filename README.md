@@ -37,6 +37,9 @@ ccbridge verify TASK P2 --accept --why "re-ran check.sh myself"     # or --rejec
 ccbridge problems [TASK]          # problems the worker proposed, with their rationale
 ccbridge accept TASK P4 --why "spec: the parser is in scope"        # it becomes part of the run
 ccbridge reject TASK P5 --why "out of scope: the spec covers the CLI only"
+ccbridge problem add TASK "blank lines survive the parser" --rationale "review R1 #2" \
+    --verify "python3 -m pytest tests -q -k blank_lines" --why "review round 1"   # a new round's finding
+ccbridge problem set-verify TASK P3 "sh check.sh --strict" --why "the old verify passes on round-1 code"
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -60,6 +63,35 @@ ccbridge board                    # every task and job, and what needs the orche
   `decisions.md`. `board` counts them (`p`), they are listed under NEEDS YOU, `tick --wait` returns when
   a new one appears (one already undecided when the tick began is listed, not woken on), and `task continue` / `task finish` refuse while only proposed problems are left.
   `--set problem_approval=auto` of your own opens them at once instead.
+- **A new round: findings become new problems.** When an independent review finds defects in work
+  beacon already accepted, reopening the old problems is not enough: their verify commands already pass
+  on the round-1 code, so beacon would accept the unchanged code again. Each finding becomes a NEW
+  problem with a verify that fails today: findings -> `ccbridge problem add TASK TITLE --rationale TEXT
+  --verify CMD --why WHY` (one per finding) -> `ccbridge task continue TASK --note "round 2: P4-P6 are
+  the review's findings"`. `problem add` (a task or a plan) first runs CMD once on the current code, the
+  way beacon will run it: through `/bin/sh -c`, from the run's own working directory (asked from the
+  run: beacon's `Ledger.workdir()`, set at beacon init; for a task that is its worktree or the checkout,
+  for an adopted plan wherever the run was initialised, not the directory `plan new` ran in),
+  `BEACON_CANDIDATE` empty, limited by the run's `verify_timeout`, in its own process group (killed on
+  timeout), with the environment beacon's verify gets. For a task that is the worker's (beacon's MCP
+  server runs the verify): the runner's environment without ccbridge on `PYTHONPATH` and without API
+  keys, plus `BEACON_RUN` / `BEACON_WATCHDOG=1` (beacon watch) and the MCP config's `PYTHONPATH` =
+  beacon_home, `BEACON_API_KEY` / `BEACON_API_KEY_FILE` empty, `BEACON_API_URL`; whatever Claude Code
+  itself adds to an MCP server's environment is not reproduced. For a plan it is ledgerio's helper's
+  (`plan propose` runs the verify there): ccbridge's environment with `PYTHONPATH` = beacon_home.
+  Exit 0 is refused and nothing is added ("this verify already
+  passes on the current code: it cannot tell done from not done"; `--allow-passing` when that is
+  intended); a timeout counts as not passing and is reported with its output so far (beacon would time
+  it out too: make it faster or raise `ccbridge config TASK verify_timeout=`). The output names the
+  directory it ran in and the tail of its output. A title beacon would take for an existing problem
+  (beacon's rule: lowercase, only letters and digits compared) is refused before CMD runs. Then one
+  helper call adds the problem as actor `orchestrator`
+  (`propose_problem`; under `problem_approval=human` it comes back `proposed` and is accepted at once,
+  the orchestrator being the approver) and sets its verify (`set_verify_cmd`). If the problem was added
+  but a later step failed, the error says what exists now and prints the command that finishes it.
+  `ccbridge problem set-verify TASK P<n> CMD --why WHY` replaces one problem's verify with the same
+  check (an unknown problem, and a done or abandoned one, which beacon would refuse ("reopen it first"),
+  are refused before CMD runs; beacon's own refusals are shown). Both are logged in `decisions.md` and refused inside a worker.
 - **The orchestrator's answers** go into beacon's ledger as actor `orchestrator` (beacon's
   `HUMAN_ACTORS`): allowed what the human may do, recorded under its own name in the hash chain.
   The orchestrator's commands refuse to run when `BEACON_RUN`, `BEACON_WATCHDOG` or `CLAUDECODE` is
@@ -168,6 +200,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
+| `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
 | `board` / `tick [--wait S]` | overview / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |

@@ -453,6 +453,26 @@ def cmd_review_problem(args):
     return 0
 
 
+def cmd_problem_add(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    _r, lines = orchestrator.add_problem(cfg, t, args.title, args.rationale, verify=args.verify,
+                                         allow_passing=args.allow_passing, why=args.why)
+    print("\n".join(lines))
+    print(f"logged in {t.p('decisions.md')}"
+          + (f"; `ccbridge task continue {t.id} --note ...` hands it to the worker"
+             if t.data.get("mode") != "plan" and t.status() != "running" else ""))
+    return 0
+
+
+def cmd_problem_set_verify(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.set_verify(cfg, t, args.problem, args.cmd, allow_passing=args.allow_passing,
+                                            why=args.why)))
+    return 0
+
+
 def cmd_pick(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
@@ -823,6 +843,26 @@ def build_parser():
         p.add_argument("problem")
         p.add_argument("--why", required=True, help="why (spec section, Ve's answer, evidence)")
         p.set_defaults(fn=cmd_review_problem, review=name)
+    pr = sub.add_parser("problem", help="the orchestrator's own problems (a review round's findings) and their "
+                                        "verify commands; a verify must fail on the current code")
+    prsub = pr.add_subparsers(dest="problem_cmd", required=True)
+    p = prsub.add_parser("add", help="add a problem as the orchestrator (accepted at once), with a verify command "
+                                     "that fails on the current code")
+    p.add_argument("task", help="task or plan id")
+    p.add_argument("title", help="the done criterion")
+    p.add_argument("--rationale", required=True, help="why it is a problem of its own and how it was found")
+    p.add_argument("--verify", metavar="CMD", help="its verify command (run through sh from the task's working "
+                                                   "directory, as beacon runs it); checked now: must fail")
+    p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
+    p.add_argument("--why", required=True, help="why (the review finding, spec section, Ve's answer)")
+    p.set_defaults(fn=cmd_problem_add)
+    p = prsub.add_parser("set-verify", help="replace a problem's verify command (it must fail on the current code)")
+    p.add_argument("task", help="task or plan id")
+    p.add_argument("problem")
+    p.add_argument("cmd", metavar="CMD")
+    p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_problem_set_verify)
     p = sub.add_parser("pick", help="choose which open node goes next")
     p.add_argument("task")
     p.add_argument("node")

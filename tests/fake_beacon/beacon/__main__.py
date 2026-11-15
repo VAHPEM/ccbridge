@@ -21,7 +21,7 @@ def main(argv):
         run, ck = argv[1], arg(argv, "--checklist")
         titles = [ln.strip()[6:] for ln in open(ck) if ln.strip().startswith("- [ ]")] or ["the problem"]
         sets = [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--set"]
-        ledger.create(run, titles, dict(kv.partition("=")[::2] for kv in sets))
+        ledger.create(run, titles, dict(kv.partition("=")[::2] for kv in sets), workdir=arg(argv, "--workdir"))
         print(f"created {run} with {len(titles)} problem(s)")
         return 0
     if cmd == "setup-project":

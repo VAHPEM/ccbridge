@@ -9,6 +9,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 
 HELPER = r'''
 import json, sys
@@ -20,7 +21,8 @@ try:
     op = a["op"]
     if op == "config":   # the effective config and what the run set itself (beacon's defaults left out)
         stored = L._meta_get("config", {}) if hasattr(L, "_meta_get") else None
-        out = {"config": dict(L.config()), "set": dict(stored or {}) if stored is not None else None}
+        out = {"config": dict(L.config()), "set": dict(stored or {}) if stored is not None else None,
+               "workdir": L.workdir() if hasattr(L, "workdir") else None}   # where beacon runs a verify
     elif op == "set_config":
         def coerce(v):  # the coercion of beacon's own config command (beacon/cli.py _coerce)
             low = v.strip().lower()
@@ -47,6 +49,27 @@ try:
         out = L.verify(a["problem"], bool(a["accept"]), a["note"], actor="orchestrator")
     elif op == "accept_problem":
         out = L.accept_problem(a["problem"], accept=bool(a["accept"]), note=a.get("note") or "", actor="orchestrator")
+    elif op == "add_problem":  # propose (+ accept when it comes back proposed) (+ set its verify): one call
+        r = L.propose_problem(a["title"], a.get("rationale") or "", (), actor="orchestrator")
+        out = {"id": r["id"], "status": r["status"], "proposed": r["status"] == "proposed", "verify_cmd": None,
+               "failed_step": None, "error": None}
+        step = None
+        try:
+            if r["status"] == "proposed":     # problem_approval=human: the orchestrator is the approver
+                step = "accept"
+                L.accept_problem(r["id"], accept=True, note=a.get("note") or "", actor="orchestrator")
+                out["status"] = "todo"
+            if a.get("verify"):
+                step = "set_verify"
+                if not hasattr(L, "set_verify_cmd"):
+                    raise LedgerError("this beacon has no set_verify_cmd")
+                L.set_verify_cmd(r["id"], a["verify"], actor="orchestrator")
+                out["verify_cmd"] = a["verify"]
+        except Exception as e:  # noqa: BLE001 - the problem exists: report what does, never lose it
+            out.update(failed_step=step, error=(type(e).__name__ + ": " if not isinstance(e, LedgerError) else "")
+                       + str(e))
+    elif op == "set_verify":
+        out = L.set_verify_cmd(a["problem"], a["verify"], actor="orchestrator")
     elif op == "pick":
         out = L.pick(a["node"], actor="orchestrator")
     elif op == "reopen":
@@ -125,6 +148,21 @@ def run_verify_timeout(beacon_python, beacon_home, run):
     return v if v > 0 else float(BEACON_VERIFY_TIMEOUT)
 
 
+def check_context(beacon_python, beacon_home, run):
+    """-> (the run's workdir, its verify_timeout): where and how long beacon runs a problem's verify command
+    (beacon's `Ledger.workdir()`, the ledger meta `workdir` set at init; the run's own directory by default).
+    Raises LedgerOpError when the helper cannot say."""
+    res = _run(beacon_python, beacon_home, run, "config", {}, short_timeout()) or {}
+    wd = res.get("workdir")
+    if not wd:
+        raise LedgerOpError("this beacon does not say where it runs a verify command (no Ledger.workdir)")
+    try:
+        v = float((res.get("config") or {}).get("verify_timeout"))
+    except (TypeError, ValueError):
+        v = 0.0
+    return wd, (v if v > 0 else float(BEACON_VERIFY_TIMEOUT))
+
+
 def op_timeout(beacon_python, beacon_home, run, op):
     """-> (timeout in seconds, the run's verify_timeout, or None for an op that runs no verify command)."""
     if op in VERIFY_OPS:
@@ -169,8 +207,8 @@ def _kill_group(p):
             p.kill()
         except OSError:
             pass
-    try:
-        p.communicate(timeout=5)     # reap; the pipes reach EOF once every process holding them is gone
+    try:     # reap; the pipes reach EOF once every process holding them is gone
+        return p.communicate(timeout=5)     # -> (stdout, stderr): everything they wrote, before the kill too
     except (subprocess.TimeoutExpired, OSError, ValueError):
         for fh in (p.stdout, p.stderr):
             try:
@@ -179,11 +217,48 @@ def _kill_group(p):
             except OSError:
                 pass
         p.wait()
+    return None, None
+
+
+CHECK_TAIL = 15      # lines of a pre-check's output shown
+
+
+def helper_env(beacon_home, base=None):
+    """The helper's environment (and so that of a verify command beacon runs inside it, `plan propose`): ours
+    (or `base`) with PYTHONPATH = beacon_home."""
+    env = dict(os.environ if base is None else base)
+    env["PYTHONPATH"] = beacon_home
+    return env
+
+
+def run_check(cmd, cwd, timeout, env=None):
+    """Run a verify command once the way beacon runs it (beacon/shellrun.py: `/bin/sh -c CMD`, stdout and stderr
+    merged, the candidate only in BEACON_CANDIDATE: empty here, there is no candidate yet), in `cwd`, with `env`
+    (the environment beacon's verify will get; ours by default), in its own session; on timeout its whole process
+    group is killed and reaped (`_kill_group`) and the output written so far is kept (beacon: "its output so far").
+    -> {"exit": int or None, "timed_out": bool, "tail": last CHECK_TAIL lines, "seconds": float}."""
+    env = dict(os.environ if env is None else env, BEACON_CANDIDATE="")
+    t0 = time.monotonic()
+    p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                         start_new_session=True)
+    try:
+        out, _ = p.communicate(timeout=timeout)
+        code, timed_out = p.returncode, False
+    except subprocess.TimeoutExpired as e:
+        out = _kill_group(p)[0]
+        if out is None:              # not readable after the kill (a process outside the group holds the pipe)
+            out = e.output.decode("utf-8", "replace") if isinstance(e.output, bytes) else (e.output or "")
+        code, timed_out = None, True
+    except BaseException:            # Ctrl-C: never leave the verify's group running
+        _kill_group(p)
+        raise
+    tail = "\n".join((out or "").rstrip().splitlines()[-CHECK_TAIL:])
+    return {"exit": code, "timed_out": timed_out, "tail": tail, "seconds": time.monotonic() - t0}
 
 
 def _run(beacon_python, beacon_home, run, op, args, timeout, vt=None, task=None):
-    env = dict(os.environ)
-    env["PYTHONPATH"] = beacon_home
+    env = helper_env(beacon_home)
     payload = json.dumps(dict(args, op=op, run=run))
     try:
         # its own session, so its own process group: a timeout kills the helper and everything it started
@@ -260,7 +335,6 @@ def ensure_server(cfg):
                          start_new_session=True, close_fds=True, cwd=root)
     log.close()
     (config.home() / "graph-server.pid").write_text(f"{p.pid}\n")
-    import time
     for _ in range(30):
         if _answers(url + "/"):
             return url, "started"

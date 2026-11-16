@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""CLI: `task new/list/show/continue/finish/abandon/hold/note`."""
+import argparse
+import os
+
+from . import config, digest, jobs, orchestrator, resources, tasks
+from .cli_base import UsageError, check_mode, read_text_arg, title_of
+from .cli_board import cmd_tick
+
+
+# --- tasks --------------------------------------------------------------------------------------
+def _holds_arg(values):
+    try:
+        return resources.parse(values)
+    except resources.ResourceError as e:
+        raise UsageError(str(e))
+
+
+def cmd_task_new(args):
+    holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
+    cfg = config.load()
+    spec = read_text_arg(args.spec, "spec")
+    checklist = read_text_arg(args.checklist, "checklist")
+    title = args.title or title_of(spec, "task")
+    t, lines = orchestrator.create_task(
+        cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
+        model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
+        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window, holds=holds)
+    print("\n".join(lines))
+    print(f"  dossier {t.dir}")
+    if args.wait:
+        return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
+    return 0
+
+
+def cmd_task_list(args):
+    ts = tasks.all_tasks()
+    if not args.all:
+        ts = [t for t in ts if t.status() not in tasks.FINAL] + [t for t in ts if t.status() in tasks.FINAL][-3:]
+    if not ts:
+        print("no tasks")
+    for t in ts:
+        d = t.data
+        print(f"{t.id:<36} {t.status():<18} {os.path.basename(d.get('repo') or '')}"
+              f"{' (wt)' if d.get('worktree') else ''} · {len(d.get('jobs') or [])} job(s) · {d.get('title')}")
+    return 0
+
+
+def _tail(text, n):
+    lines = text.rstrip("\n").splitlines()
+    return "\n".join(lines[-n:])
+
+
+def cmd_task_show(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    d = t.data
+    print(f"TASK {t.id} · {t.status()} · {d.get('title')}")
+    print(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
+          + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
+             if d.get("worktree") else ""))
+    print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
+          + (" (was wired before)" if d.get("pre_wired") else ""))
+    if d.get("graph_url"):
+        print(f"graph {d['graph_url']}")
+    holds = list(d.get("holds") or [])
+    print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
+    if t.status() == "queued":
+        why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
+        print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
+    for j in t.jobs:
+        r = j.result or {}
+        held = jobs.holds_now(j)
+        print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
+              + (f" · holds {', '.join(held)}" if held else ""))
+    print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
+    print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
+    print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
+    if t.status() not in tasks.FINAL:
+        try:
+            print("\n" + orchestrator.questions_text(cfg, t))
+        except Exception as e:  # noqa: BLE001 - the run may not exist yet
+            print(f"\n(ledger not readable: {e})")
+        a = orchestrator.attention(orchestrator.task_view(cfg, t))
+        print("\nNEEDS YOU: " + (a or "nothing"))
+    return 0
+
+
+def cmd_task_continue(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window)
+    print("\n".join(lines))
+    return 0
+
+
+def cmd_task_finish(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    msg = read_text_arg(args.message_file, "message") if args.message_file else args.message
+    for line in orchestrator.finish_task(t, cfg, commit=not args.no_commit, message=msg, trailers=args.trailer,
+                                         force=args.force):
+        print(line)
+    print(f"task {t.id} done")
+    return 0
+
+
+def cmd_task_abandon(args):
+    cfg = config.load()
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.abandon_task(t, cfg, args.why)))
+    return 0
+
+
+def cmd_task_hold(args):
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "")))
+    return 0
+
+
+def cmd_task_note(args):
+    orchestrator.refuse_inside_worker()
+    t = tasks.resolve(args.task)
+    t.note(args.text)
+    print(f"noted in {t.p('progress.md')}")
+    return 0

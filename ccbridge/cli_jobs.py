@@ -1,0 +1,211 @@
+# -*- coding: utf-8 -*-
+"""CLI: single jobs (`run`, `resume`, `beacon`) and the job readers (`status`, `wait`, `digest`, `result`,
+`tail`, `view`, `window`, `stop`, `list`)."""
+import json
+import os
+import uuid
+
+from . import config, digest, jobs, orchestrator, view
+from .orchestrator import OrchestratorError
+from .runner import beacon_command, beacon_env, claude_command, display_command
+from .cli_base import (
+    EXIT_RUNNING, UsageError, _executable, check_mode, find_claude, read_brief, read_text_arg, title_of, wait_for
+)
+
+
+def launch(job, cfg, args):
+    busy = jobs.active_job_in(job.meta["cwd"], exclude=job.id)
+    if busy:
+        orchestrator.fail_job(job, f"job {busy.id} already runs in {job.meta['cwd']}")
+        raise UsageError(f"job {busy.id} already runs in {job.meta['cwd']} (one job per working tree; "
+                         "use `ccbridge task new --worktree yes` for parallel work in one repo)")
+    pid = jobs.spawn_runner(job)
+    m = job.meta
+    print(f"job {job.id} started (runner pid {pid})")
+    print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"
+          + (f" · session {m['session_id']}" if m.get("session_id") else "")
+          + (f" · run {m['beacon_run']}" if m.get("beacon_run") else ""))
+    print(f"  files {job.dir}")
+    if cfg.get("window") and not getattr(args, "no_window", False):
+        ok, why = view.open_window(job)
+        print("  Terminal window opened" if ok else f"  (no Terminal window: {why})")
+    if getattr(args, "wait", None):
+        st = wait_for(job, args.wait)
+        print(digest.status_line(job))
+        return 0 if st not in jobs.ACTIVE else EXIT_RUNNING
+    return 0
+
+
+# --- single jobs --------------------------------------------------------------------------------
+def cmd_run(args):
+    cfg = config.load()
+    cwd = config.expand(args.cwd)
+    if not os.path.isdir(cwd):
+        raise UsageError(f"--cwd {cwd} is not a directory")
+    prompt = read_brief(args)
+    if not prompt.strip():
+        raise UsageError("the brief is empty")
+    claude = find_claude(cfg)
+    if not _executable(claude):
+        raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
+    mode = check_mode(args.permission_mode or cfg["permission_mode"])
+    job = jobs.new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
+                       permission_mode=mode, model=args.model or cfg["model"], session_id=str(uuid.uuid4()),
+                       resume=False, parent=None, max_budget_usd=args.max_budget_usd,
+                       add_dirs=[config.expand(d) for d in args.add_dir or []], contract=not args.no_contract)
+    job.p("brief.md").write_text(prompt, encoding="utf-8")
+    job.update(command=display_command(claude_command(job.meta, cfg, prompt), prompt))
+    return launch(job, cfg, args)
+
+
+def cmd_resume(args):
+    cfg = config.load()
+    parent = jobs.resolve(args.job)
+    pm = parent.meta
+    if pm.get("kind") != "claude":
+        raise UsageError("a beacon job continues with `ccbridge task continue <task>` (or `beacon --run`)")
+    if parent.status() in jobs.ACTIVE:
+        raise UsageError(f"job {parent.id} is still {parent.status()}: wait for it or stop it first")
+    sid = (parent.result or {}).get("session_id") or pm.get("session_id")
+    if not sid:
+        raise UsageError(f"job {parent.id} has no session id to resume")
+    busy = [j.id for j in jobs.all_jobs() if j.meta.get("session_id") == sid and j.status() in jobs.ACTIVE]
+    if busy:
+        raise UsageError(f"session {sid} is in use by running job {busy[0]}")
+    prompt = read_brief(args)
+    if not prompt.strip():
+        raise UsageError("the brief is empty")
+    claude = find_claude(cfg)
+    if not _executable(claude):
+        raise UsageError(f"claude CLI not found ({claude})")
+    mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
+    job = jobs.new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
+                       cwd=pm["cwd"], claude=claude, permission_mode=mode, model=args.model or pm.get("model") or "",
+                       session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
+                       add_dirs=pm.get("add_dirs") or [], contract=pm.get("contract", True) and not args.no_contract)
+    job.p("brief.md").write_text(prompt, encoding="utf-8")
+    job.update(command=display_command(claude_command(job.meta, cfg, prompt), prompt))
+    return launch(job, cfg, args)
+
+
+def cmd_beacon(args):
+    """A bare beacon job (no task dossier). Tasks (`ccbridge task new`) are the normal path."""
+    cfg = config.load()
+    project = config.expand(args.cwd)
+    if not os.path.isdir(project):
+        raise UsageError(f"--cwd {project} is not a directory")
+    try:
+        bhome, bpy = orchestrator.beacon_paths(cfg)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
+    if orchestrator.inside(bhome, project):
+        raise UsageError("the project contains the beacon copy that would supervise it; run beacon from a frozen "
+                         "copy outside the project (see beacon/README.md, 'Running beacon on a repo that "
+                         "contains beacon') and point beacon_home / beacon_python at it")
+    mode = check_mode(args.permission_mode or cfg["permission_mode"])
+    run = config.expand(args.run) if args.run else ""
+    existing = bool(run) and os.path.exists(os.path.join(run, "ledger.db"))
+    if not existing and not args.checklist:
+        raise UsageError("a new beacon run needs --checklist FILE (or --run an existing run)")
+    checklist_text = read_text_arg(args.checklist, "checklist") if args.checklist else ""
+    title = args.title or title_of(checklist_text, os.path.basename(project))
+    job = jobs.new_job(title, "beacon", cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
+                       permission_mode=mode, model=args.model or cfg["model"], session_id=None)
+    if not run:
+        run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
+        job.update(beacon_run=run)
+    steps = []
+    if not existing:
+        job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
+        steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set))
+    if not args.no_setup:
+        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand))
+    try:
+        for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
+            print(line)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
+    job.update(command=beacon_command(job.meta))
+    return launch(job, cfg, args)
+
+
+def cmd_status(args):
+    job = jobs.resolve(args.job)
+    if args.json:
+        print(json.dumps(digest.info(job), indent=2, ensure_ascii=False, default=str))
+    else:
+        print(digest.status_line(job))
+    return 0
+
+
+def cmd_wait(args):
+    job = jobs.resolve(args.job)
+    st = wait_for(job, args.timeout, args.interval)
+    print(digest.status_line(job))
+    return 0 if st not in jobs.ACTIVE else EXIT_RUNNING
+
+
+def cmd_digest(args):
+    print(digest.digest(jobs.resolve(args.job), full=args.full, max_chars=args.max_chars))
+    return 0
+
+
+def cmd_result(args):
+    job = jobs.resolve(args.job)
+    r = job.result
+    if r is None:
+        print(f"job {job.id} is {job.status()}: no result yet")
+        return EXIT_RUNNING if job.status() in jobs.ACTIVE else 1
+    print(json.dumps(r, indent=2, ensure_ascii=False, default=str))
+    return 0
+
+
+def cmd_tail(args):
+    from . import stream
+    job = jobs.resolve(args.job)
+    if job.meta.get("kind") == "beacon":
+        f = digest._latest_session_file(job.meta.get("beacon_run") or "")
+        evs = stream.load_events(f) if f else []
+    else:
+        evs = stream.load_events(job.p("stream.jsonl"))
+    for line in stream.timeline(evs, width=args.width, last=args.n):
+        print(line)
+    print(digest.status_line(job).splitlines()[0])
+    return 0
+
+
+def cmd_view(args):
+    return view.view(jobs.resolve(args.job), follow=args.follow)
+
+
+def cmd_window(args):
+    job = jobs.resolve(args.job)
+    # a running job's window closes itself at the end; a finished job's waits for Enter
+    ok, why = view.open_window(job, autoclose=job.status() in jobs.ACTIVE)
+    print("Terminal window opened" if ok else f"could not open a window: {why}")
+    return 0 if ok else 1
+
+
+def cmd_stop(args):
+    job = jobs.resolve(args.job)
+    if job.status() not in jobs.ACTIVE:
+        print(f"job {job.id} is already {job.status()}")
+        return 0
+    for line in jobs.stop(job):
+        print(line)
+    wait_for(job, 15, 0.5)
+    print(digest.status_line(job))
+    return 0
+
+
+def cmd_list(args):
+    rows = jobs.all_jobs()[-args.n:]
+    if not rows:
+        print("no jobs yet")
+        return 0
+    for j in rows:
+        m, r = j.meta, j.result or {}
+        print(f"{j.id:<50} {j.status():<11} {m.get('kind', '?'):<6} {digest.fmt_dur(j.elapsed()):>7} "
+              f"{digest.fmt_cost(r.get('cost_usd')) if r.get('cost_usd') is not None else '':>7}  "
+              f"{m.get('task') or os.path.basename(m.get('cwd') or '')}")
+    return 0

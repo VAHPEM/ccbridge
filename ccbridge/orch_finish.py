@@ -1,0 +1,277 @@
+# -*- coding: utf-8 -*-
+"""Ending a task: finish (merge precheck, teardown, commit with trailers, merge, --no-commit) and
+abandon, and the beacon backups a teardown or a worktree removal must never destroy."""
+import filecmp
+import glob
+import json
+import os
+import re
+import subprocess
+
+from . import jobs, ledgerio, stream, tasks, worktree
+from .runner import notify
+from .orch_base import OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+
+
+def is_wired(path):
+    try:
+        with open(os.path.join(path, ".mcp.json"), encoding="utf-8") as fh:
+            if '"beacon"' in fh.read():
+                return True
+    except OSError:
+        pass
+    return os.path.exists(os.path.join(path, ".claude", "beacon"))
+
+
+def backups_in(path):
+    return sorted(f + ".beacon-bak" for f in WIRED_FILES if os.path.exists(os.path.join(path, f + ".beacon-bak")))
+
+
+def backup_files(path):
+    """Every beacon backup of a wired file in `path`: <file>.beacon-bak and <file>.beacon-bak.old* (relative)."""
+    out = set(backups_in(path))
+    for f in WIRED_FILES:
+        pat = glob.escape(os.path.join(path, f + ".beacon-bak.old")) + "*"
+        out.update(os.path.relpath(g, path) for g in glob.glob(pat))
+    return sorted(out)
+
+
+def worktree_backups(d):
+    """Every backup a worktree still holds, which removing the worktree would destroy: beacon's backups of the
+    wired files, the ones teardown kept, and any untracked or ignored `*.beacon-bak*` (git status hides ignored
+    files; `git worktree remove` deletes them). -> relative paths."""
+    wd = d["workdir"]
+    if not os.path.isdir(wd):
+        return []
+    out = set(backup_files(wd)) | set(worktree.untracked_backups(wd))
+    out.update(b for b in d.get("kept_backups") or [] if os.path.lexists(os.path.join(wd, b)))
+    return sorted(out)
+
+
+def redundant_backup(path, bak):
+    """None when `bak` (<file>.beacon-bak, relative to `path`) is byte for byte its file (safe to delete), else
+    why it is kept: it may hold the only copy of the user's content."""
+    f = bak[:-len(".beacon-bak")]
+    fp, bp = os.path.join(path, f), os.path.join(path, bak)
+    if not os.path.isfile(bp) or os.path.islink(bp):
+        return "not a regular file"
+    if not os.path.lexists(fp):
+        return f"{f} is missing; it may hold the only copy"
+    if not os.path.isfile(fp) or not filecmp.cmp(fp, bp, shallow=False):
+        return f"differs from {f}; it may hold the only copy"
+    return None
+
+
+TRAILER_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*:(.*)$")
+
+
+def _trailer_key(line):
+    """A line's identity as a trailer: key case-insensitive, `Key:value` = `key :  value`; other lines by
+    their words."""
+    m = TRAILER_RE.match(line.strip())
+    if m:
+        return m.group(1).casefold() + ": " + " ".join(m.group(2).split()).casefold()
+    return " ".join(line.split()).casefold()
+
+
+def dedupe_trailers(trailers, message=""):
+    """The trailers not already in `message` (as a whole line, ignoring case and spacing), each once."""
+    seen = {_trailer_key(ln) for ln in (message or "").splitlines() if ln.strip()}
+    out = []
+    for tr in trailers:
+        k = _trailer_key(tr)
+        if k and k not in seen:
+            seen.add(k)
+            out.append(tr.strip())
+    return out
+
+
+def _ends_in_trailer_block(message):
+    """True when the message's last paragraph (not its subject) is a trailer block: every line `Key: value`
+    or an indented continuation, the first one a `Key: value`."""
+    paras = [p for p in re.split(r"\n[ \t]*\n", message.strip("\n")) if p.strip()]
+    if len(paras) < 2:
+        return False
+    lines = paras[-1].splitlines()
+    return bool(TRAILER_RE.match(lines[0])) and all(TRAILER_RE.match(ln) or ln[:1] in (" ", "\t") for ln in lines)
+
+
+def with_trailers(message, trailers):
+    """`message` plus the trailers it does not already hold; appended to its trailer block when it ends in one
+    (a blank line before them would orphan that block), else as a new paragraph."""
+    extra = dedupe_trailers(trailers, message)
+    if not extra:
+        return message
+    body = message.rstrip()
+    sep = "\n" if _ends_in_trailer_block(body) else "\n\n"
+    return body + sep + "\n".join(extra) + "\n"
+
+
+def _default_message(t, s, trailers):
+    lines = [t.data["title"][:72], ""]
+    for p in (s or {}).get("problems", []):
+        cand = stream.one_line(p.get("candidate") or "", 160)
+        lines.append(f"- {p['id']} {stream.one_line(p['title'], 90)}: {p['status']}" + (f" ({cand})" if cand else ""))
+    lines += ["", f"ccbridge task {t.id}; beacon run {t.data.get('beacon_run')}."]
+    if trailers:
+        lines += [""] + list(trailers)
+    return "\n".join(lines) + "\n"
+
+
+def teardown(cfg, t):
+    """Remove beacon's wiring that this task added (never wiring that was there before), and the
+    backups beacon made of the project's files. -> list of what changed."""
+    d = t.data
+    if not d.get("wired") or d.get("pre_wired"):
+        return []
+    bhome, bpy = beacon_paths(cfg)
+    wd = d["workdir"]
+    code = ("import json, sys\nfrom beacon.project import teardown_project\n"
+            "print(json.dumps(teardown_project(sys.argv[1], dry_run=False)))")
+    p = subprocess.run([bpy, "-c", code, wd], capture_output=True, text=True, timeout=120,
+                       env=dict(os.environ, PYTHONPATH=bhome), cwd=wd)
+    if p.returncode != 0:
+        raise OrchestratorError(f"beacon teardown failed: {(p.stderr or p.stdout).strip()[-800:]}")
+    try:
+        changes = json.loads(p.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        changes = [p.stdout.strip()[-500:]]
+    # beacon (new) removes its redundant backups itself and keeps one that differs from its file on purpose; an
+    # old beacon leaves redundant ones. Only a backup equal to its file is deleted here, and only one this task's
+    # setup made; any other, and every *.beacon-bak.old*, may hold the only copy of Ve's content: kept and named.
+    before = d.get("bak_before") or []
+    kept = []
+    for bak in backup_files(wd):
+        if bak.endswith(".beacon-bak") and bak not in before:
+            why = redundant_backup(wd, bak)
+            if why is None:
+                os.remove(os.path.join(wd, bak))
+                changes.append(f"removed {bak} (same bytes as its file)")
+                continue
+        elif bak in before:
+            why = "it was there before the task"
+        else:
+            why = "an older run's backup moved aside; it may hold the only copy"
+        kept.append(bak)
+        changes.append(f"kept: {bak}: {why}")
+    claude_dir = os.path.join(wd, ".claude")
+    if os.path.isdir(claude_dir) and not os.listdir(claude_dir):
+        os.rmdir(claude_dir)
+    t.update(wired=False, kept_backups=kept)
+    return changes
+
+
+def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
+    """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task."""
+    refuse_inside_worker()
+    st = t.status()
+    if st == "running":
+        raise OrchestratorError(f"task {t.id} is running; stop it or wait")
+    if st in tasks.FINAL:
+        raise OrchestratorError(f"task {t.id} is already {st}")
+    d = t.data
+    try:
+        s = ledger_state(cfg, t)
+    except ledgerio.LedgerOpError:
+        s = None
+    if s is not None and not force:
+        left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned")]
+        if left:
+            raise OrchestratorError("problems not done: " + ", ".join(left) + " (verify them, or --force)")
+    trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
+    msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
+    # Check what can refuse the merge before touching anything: a refusal then leaves the task as it was
+    # (wiring, links, uncommitted work), ready for `task continue` or another `task finish`.
+    if commit and d.get("worktree") and d.get("base_branch"):
+        ok, why = worktree.can_merge(d["repo"], d["base_branch"])
+        if not ok:
+            t.update(finish_error=why)
+            raise OrchestratorError(f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again")
+    out = teardown(cfg, t)
+    wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
+    result = {"commit": None, "merged": False}
+    if d.get("worktree") and not commit:
+        # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
+        # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
+        worktree.unlink_links(wd, d.get("linked"))
+        out += _kept_worktree(t.data)     # after teardown: its kept_backups
+    elif d.get("worktree"):
+        worktree.unlink_links(wd, d.get("linked"))
+        result["commit"] = worktree.commit_all(wd, msg, ident, exclude=backup_files(wd))
+        out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
+        if not d.get("base_branch"):
+            out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
+        else:
+            ok, detail = worktree.merge_into(repo, d["branch"], d["base_branch"],
+                                             f"Merge ccbridge task {t.id}: {d['title'][:60]}\n\n" + "\n".join(trailers),
+                                             ident)
+            out.append(detail)
+            if not ok:
+                t.update(finish_error=detail)
+                t.note(f"finish: merge not done: {detail}. Branch {d['branch']} and worktree {wd} kept.")
+                raise OrchestratorError(f"merge not done: {detail}. The work is committed on {d['branch']} "
+                                        f"(worktree {wd} kept); resolve, then run `task finish` again")
+            result["merged"] = True
+            left = worktree_backups(t.data)
+            if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
+                out.append(f"worktree {wd} and branch {d['branch']} kept: the worktree still holds "
+                           f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
+                           f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
+            else:
+                out += worktree.remove(repo, wd, d["branch"])
+    elif d.get("mode") == "plan":
+        out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
+    elif commit and worktree.is_repo(repo):
+        if d.get("dirty_at_start"):
+            out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
+                       "the task's changes are left uncommitted so Ve's are not swept into its commit")
+        else:
+            result["commit"] = worktree.commit_all(repo, msg, ident, exclude=backup_files(repo))
+            out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
+    t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
+    t.note("finished:\n" + "\n".join(out))
+    notify(cfg, "ccbridge: task done", d["title"])
+    return out
+
+
+def _kept_worktree(d):
+    """--no-commit on a worktree task: nothing is committed or merged. With nothing to lose (no uncommitted
+    change, tracked or untracked, once the links are gone, no commit of the branch's own, and no backup in it,
+    ignored or not: `worktree_backups`) the worktree is removed and the branch deleted; otherwise both are kept
+    for Ve. -> output lines."""
+    wd, branch, repo = d["workdir"], d["branch"], d["repo"]
+    if not os.path.isdir(wd):
+        return [f"--no-commit: nothing committed or merged; worktree {wd} is gone, branch {branch} kept"]
+    dirty = worktree.status_lines(wd)
+    own = worktree.own_commits(repo, branch, d.get("base_commit") or d.get("base_branch"))
+    left = worktree_backups(d)    # ignored ones included: `git worktree remove` would delete them
+    if not dirty and own == 0 and not left:
+        removed = worktree.remove_clean(repo, wd, branch)
+        if removed is not None:
+            return [f"--no-commit: nothing committed or merged; nothing uncommitted and no commits of its own, so "
+                    + (", ".join(removed) or f"worktree {wd} and branch {branch} removed")]
+    base = d.get("base_branch")
+    ahead = ""
+    if base:
+        p = worktree.git(["rev-list", "--count", f"{base}..{branch}"], wd, check=False)
+        if p.returncode == 0 and p.stdout.strip() not in ("", "0"):
+            ahead = f", {p.stdout.strip()} commit(s) not in {base}"
+    held = f"; it holds {', '.join(left)}, which may hold the only copy" if left else ""
+    return [f"--no-commit: nothing committed or merged; worktree {wd} and branch {branch} kept for Ve "
+            f"({len(dirty)} uncommitted change(s){ahead}{held})"]
+
+
+def abandon_task(t, cfg, why):
+    refuse_inside_worker()
+    if t.status() == "running":
+        jobs.stop(t.last_job)
+    out = []
+    try:   # beacon's wiring is ccbridge's: never leave it in Ve's checkout
+        out += teardown(cfg, t)
+    except OrchestratorError as e:
+        out.append(f"(beacon wiring not removed: {e})")
+    t.update(status="abandoned", abandoned_why=why, finished=jobs.now_iso())
+    t.note(f"abandoned: {why}")
+    d = t.data
+    keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
+    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]

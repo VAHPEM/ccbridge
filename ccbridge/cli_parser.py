@@ -1,0 +1,327 @@
+# -*- coding: utf-8 -*-
+"""The argparse parser of every command; each command's handler lives in its group module."""
+import argparse
+
+from . import __version__, orchestrator
+from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
+from .cli_board import cmd_board, cmd_resources, cmd_tick
+from .cli_jobs import (
+    cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
+    cmd_wait, cmd_window
+)
+from .cli_ledger import (
+    cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems, cmd_questions,
+    cmd_reopen, cmd_review_problem, cmd_verify
+)
+from .cli_plans import (
+    cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new, cmd_plan_propose, cmd_plan_start
+)
+from .cli_tasks import (
+    cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
+    cmd_task_note, cmd_task_show
+)
+
+
+# --- parser -------------------------------------------------------------------------------------
+def build_parser():
+    ap = argparse.ArgumentParser(prog="ccbridge", description="Drive Claude Code (claude -p) from an orchestrator.")
+    ap.add_argument("--version", action="version", version=f"ccbridge {__version__}")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def task_args(p):
+        g = p.add_mutually_exclusive_group()
+        g.add_argument("--brief", help="file with the task brief (- = stdin)")
+        g.add_argument("--prompt", help="the task as text")
+        p.add_argument("--title")
+        p.add_argument("--model")
+        p.add_argument("--permission-mode")
+        p.add_argument("--max-budget-usd", type=float)
+        p.add_argument("--no-contract", action="store_true", help="do not append the report contract")
+        p.add_argument("--no-window", action="store_true")
+        p.add_argument("--wait", type=float, metavar="SECONDS", help="block up to SECONDS for the job to end")
+
+    p = sub.add_parser("run", help="start Claude Code on a brief (no beacon)")
+    p.add_argument("--cwd", required=True, help="the project directory Claude Code works in")
+    p.add_argument("--add-dir", action="append", help="another directory Claude Code may use")
+    task_args(p)
+    p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("resume", help="send a follow-up to a finished job's session (keeps its context)")
+    p.add_argument("job")
+    task_args(p)
+    p.set_defaults(fn=cmd_resume)
+
+    p = sub.add_parser("beacon", help="a bare beacon job without a task dossier")
+    p.add_argument("--cwd", required=True, help="the worker project directory")
+    p.add_argument("--checklist", help="checklist file for a new run")
+    p.add_argument("--run", help="run directory (default: <beacon_runs>/<job id>); an existing run continues")
+    p.add_argument("--title")
+    p.add_argument("--model")
+    p.add_argument("--permission-mode")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
+    p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
+    p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
+    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--wait", type=float, metavar="SECONDS")
+    p.set_defaults(fn=cmd_beacon)
+
+    # tasks
+    tp = sub.add_parser("task", help="tasks: a request from Ve, its dossier, its beacon run")
+    tsub = tp.add_subparsers(dest="task_cmd", required=True)
+    p = tsub.add_parser("new", help="create a task and start it under beacon (or queue it)")
+    p.add_argument("--repo", required=True)
+    p.add_argument("--spec", required=True, help="spec.md: request, Ve's answers, scope, done criteria (- = stdin)")
+    p.add_argument("--checklist", required=True, help="beacon checklist")
+    p.add_argument("--title")
+    p.add_argument("--worktree", choices=("auto", "yes", "no"), default="auto",
+                   help="auto: a worktree when another task is open on the repo or the checkout is not clean")
+    p.add_argument("--link", action="append", help="another untracked path the worktree gets as a symlink")
+    p.add_argument("--model")
+    p.add_argument("--permission-mode")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
+    p.add_argument("--allow-labhand", action="store_true")
+    p.add_argument("--hold", action="append", metavar="R[,R...]",
+                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, or any "
+                        "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
+    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
+    p.set_defaults(fn=cmd_task_new)
+    p = tsub.add_parser("list")
+    p.add_argument("--all", action="store_true")
+    p.set_defaults(fn=cmd_task_list)
+    p = tsub.add_parser("show")
+    p.add_argument("task", nargs="?")
+    p.add_argument("--tail", type=int, default=25)
+    p.add_argument("--spec-lines", type=int, default=40)
+    p.set_defaults(fn=cmd_task_show)
+    p = tsub.add_parser("continue", help="relaunch the task's beacon run after answering")
+    p.add_argument("task")
+    p.add_argument("--note")
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_task_continue)
+    p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
+    p.add_argument("task")
+    p.add_argument("--message")
+    p.add_argument("--message-file")
+    p.add_argument("--trailer", action="append", help="extra commit trailer line")
+    p.add_argument("--no-commit", action="store_true", help="create no commit (no merge either): the changes stay uncommitted in the checkout, "
+                   "or in the worktree, which is kept with its branch (removed with it when nothing is uncommitted and "
+                   "the branch has no commits of its own)")
+    p.add_argument("--force", action="store_true", help="finish although problems are not done")
+    p.set_defaults(fn=cmd_task_finish)
+    p = tsub.add_parser("abandon")
+    p.add_argument("task")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_task_abandon)
+    p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
+    p.add_argument("task")
+    p.add_argument("resources", nargs="*", metavar="R")
+    p.add_argument("--clear", action="store_true", help="hold nothing")
+    p.add_argument("--why")
+    p.set_defaults(fn=cmd_task_hold)
+    p = tsub.add_parser("note", help="append to the task's progress.md")
+    p.add_argument("task")
+    p.add_argument("text")
+    p.set_defaults(fn=cmd_task_note)
+
+    p = sub.add_parser("questions", help="open questions and candidates to verify (all open tasks by default)")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_questions)
+    p = sub.add_parser("answer", help="answer a run's question as the orchestrator")
+    p.add_argument("task")
+    p.add_argument("qid", type=int)
+    p.add_argument("text")
+    p.add_argument("--why", required=True, help="why this answer (spec section, Ve's answer, evidence)")
+    p.set_defaults(fn=cmd_answer)
+    p = sub.add_parser("verify", help="accept or reject a candidate as the orchestrator")
+    p.add_argument("task")
+    p.add_argument("problem")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--accept", action="store_true")
+    g.add_argument("--reject", metavar="REASON")
+    p.add_argument("--note")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_verify)
+    p = sub.add_parser("problems", help="problems the workers proposed, waiting for accept / reject (all open tasks "
+                                        "by default)")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_problems)
+    for name, hlp in (("accept", "accept a proposed problem as the orchestrator: it becomes part of the run"),
+                      ("reject", "reject a proposed problem as the orchestrator (--why: at least "
+                                 f"{orchestrator.MIN_REASON} characters)")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("task")
+        p.add_argument("problem")
+        p.add_argument("--why", required=True, help="why (spec section, Ve's answer, evidence)")
+        p.set_defaults(fn=cmd_review_problem, review=name)
+    pr = sub.add_parser("problem", help="the orchestrator's own problems (a review round's findings) and their "
+                                        "verify commands; a verify must fail on the current code")
+    prsub = pr.add_subparsers(dest="problem_cmd", required=True)
+    p = prsub.add_parser("add", help="add a problem as the orchestrator (accepted at once), with a verify command "
+                                     "that fails on the current code")
+    p.add_argument("task", help="task or plan id")
+    p.add_argument("title", help="the done criterion")
+    p.add_argument("--rationale", required=True, help="why it is a problem of its own and how it was found")
+    p.add_argument("--verify", metavar="CMD", help="its verify command (run through sh from the task's working "
+                                                   "directory, as beacon runs it); checked now: must fail")
+    p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
+    p.add_argument("--why", required=True, help="why (the review finding, spec section, Ve's answer)")
+    p.set_defaults(fn=cmd_problem_add)
+    p = prsub.add_parser("set-verify", help="replace a problem's verify command (it must fail on the current code)")
+    p.add_argument("task", help="task or plan id")
+    p.add_argument("problem")
+    p.add_argument("cmd", metavar="CMD")
+    p.add_argument("--allow-passing", action="store_true", help="accept a verify that already passes today")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_problem_set_verify)
+    p = sub.add_parser("pick", help="choose which open node goes next")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_pick)
+    p = sub.add_parser("reopen")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("--note")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_reopen)
+    p = sub.add_parser("lead", help="add a solution / approach of the orchestrator's own")
+    p.add_argument("task")
+    p.add_argument("parent")
+    p.add_argument("title")
+    p.add_argument("--rationale")
+    p.add_argument("--kind", choices=("solution", "approach"))
+    p.add_argument("--pick", action="store_true")
+    p.add_argument("--why", required=True)
+    p.set_defaults(fn=cmd_lead)
+
+    pp = sub.add_parser("plan", help="the orchestrator's own work tracked like a beacon run (ledger + graph)")
+    psub = pp.add_subparsers(dest="plan_cmd", required=True)
+    p = psub.add_parser("new", help="create a plan from a checklist (or adopt an existing run) and its graph")
+    p.add_argument("--title")
+    p.add_argument("--checklist")
+    p.add_argument("--workdir", help="cwd for the checklist's verify commands (default: here)")
+    p.add_argument("--run", help="adopt this existing beacon run instead of creating one")
+    p.add_argument("--set", action="append", metavar="KEY=VALUE")
+    p.set_defaults(fn=cmd_plan_new)
+    p = psub.add_parser("start", help="mark a todo solution / approach in progress")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.set_defaults(fn=cmd_plan_start)
+    p = psub.add_parser("add", help="add a solution (under a problem) or an approach")
+    p.add_argument("task")
+    p.add_argument("parent")
+    p.add_argument("title")
+    p.add_argument("--rationale")
+    p.add_argument("--kind", choices=("solution", "approach"))
+    p.set_defaults(fn=cmd_plan_add)
+    p = psub.add_parser("evidence", help="record what a step produced")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("summary")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--content")
+    g.add_argument("--content-file")
+    p.add_argument("--ref")
+    p.add_argument("--kind", default="output", choices=("output", "file", "flag_candidate", "note"))
+    p.set_defaults(fn=cmd_plan_evidence)
+    p = psub.add_parser("close", help="close a solution / approach")
+    p.add_argument("task")
+    p.add_argument("node")
+    p.add_argument("status", choices=("done", "dead_end", "blocked", "superseded", "abandoned"))
+    p.add_argument("--reason")
+    p.add_argument("--assumption")
+    p.add_argument("--evidence", type=int, nargs="*")
+    p.set_defaults(fn=cmd_plan_close)
+    p = psub.add_parser("propose", help="submit a problem's result; its verify command runs now")
+    p.add_argument("task")
+    p.add_argument("problem")
+    p.add_argument("candidate")
+    p.add_argument("--evidence", type=int, nargs="+", required=True)
+    p.add_argument("--summary")
+    p.set_defaults(fn=cmd_plan_propose)
+
+    p = sub.add_parser("graph", help="rewrite a task's / plan's graph.html, serve it, print the URL")
+    p.add_argument("task", nargs="?")
+    p.set_defaults(fn=cmd_graph)
+
+    p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
+    p.set_defaults(fn=cmd_resources)
+    p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
+    p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
+    p.set_defaults(fn=cmd_board)
+    p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
+    p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    p.add_argument("--interval", type=float, default=15)
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_tick)
+
+    for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
+                          ("result", cmd_result, "result.json of a finished job"),
+                          ("view", cmd_view, "print the job as the Terminal window shows it"),
+                          ("window", cmd_window, "open a Terminal window following the job"),
+                          ("stop", cmd_stop, "stop a running job")):
+        p = sub.add_parser(name, help=hlp)
+        p.add_argument("job", nargs="?")
+        if name == "status":
+            p.add_argument("--json", action="store_true")
+        if name == "view":
+            p.add_argument("-f", "--follow", action="store_true")
+        p.set_defaults(fn=fn)
+
+    p = sub.add_parser("wait", help="block until the job ends or the timeout passes (exit 3 = still running)")
+    p.add_argument("job", nargs="?")
+    p.add_argument("--timeout", type=float, default=170)
+    p.add_argument("--interval", type=float, default=3)
+    p.set_defaults(fn=cmd_wait)
+
+    p = sub.add_parser("digest", help="summary + timeline + final message, for the orchestrator")
+    p.add_argument("job", nargs="?")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--max-chars", type=int, default=16000)
+    p.set_defaults(fn=cmd_digest)
+
+    p = sub.add_parser("tail", help="the last N timeline lines")
+    p.add_argument("job", nargs="?")
+    p.add_argument("-n", type=int, default=30)
+    p.add_argument("--width", type=int, default=160)
+    p.set_defaults(fn=cmd_tail)
+
+    p = sub.add_parser("list", help="recent jobs")
+    p.add_argument("-n", type=int, default=15)
+    p.set_defaults(fn=cmd_list)
+
+    p = sub.add_parser("config", help="show / create / change ~/.ccbridge/config.json; with a task first, show / "
+                                      "change that task's (or plan's) beacon run config (e.g. verify_timeout=900)")
+    p.add_argument("--init", action="store_true", help="write the file with the defaults if it is missing")
+    p.add_argument("--why", help="with a task: why the run's config changes (logged in decisions.md)")
+    p.add_argument("pairs", nargs="*", metavar="[TASK] KEY=VALUE",
+                   help="ccbridge's file: JSON values (true, 3, [\"a\"]) or plain strings; a task's run: beacon's "
+                        "keys and values, checked by beacon")
+    p.set_defaults(fn=cmd_config)
+
+    sub.add_parser("doctor", help="check claude, login, paths, beacon").set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
+    p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
+    p.set_defaults(fn=cmd_cleanup)
+
+    p = sub.add_parser("_window", help=argparse.SUPPRESS)
+    wsub = p.add_subparsers(dest="op", required=True)
+    w = wsub.add_parser("close")
+    w.add_argument("--job", required=True)
+    w.add_argument("--tty", default="")
+    w = wsub.add_parser("wait")
+    w.add_argument("window", type=int)
+    w.add_argument("tty")
+    w.add_argument("--log", default="")
+    w = wsub.add_parser("cleanup")
+    w.add_argument("--out", required=True)
+    w.add_argument("--dry-run", action="store_true")
+    w.add_argument("--tty", default="")
+    p.set_defaults(fn=cmd_window_internal)
+
+    p = sub.add_parser("_runner", help=argparse.SUPPRESS)
+    p.add_argument("job_dir")
+    p.set_defaults(fn=lambda a: __import__("ccbridge.runner", fromlist=["main"]).main(a.job_dir))
+    return ap

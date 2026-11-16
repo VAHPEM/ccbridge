@@ -1,0 +1,180 @@
+# -*- coding: utf-8 -*-
+"""What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
+import os
+
+from . import digest, jobs, ledgerio, resources, stream, tasks
+from .orch_base import OrchestratorError, ledger_state
+from .orch_tasks import start_task
+
+
+# Gate endings that mean "stalled": the lighthouse's moment, which is the orchestrator's now.
+STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")
+
+
+# --- board / tick --------------------------------------------------------------------------------
+def _ctx(run):
+    f = digest._latest_session_file(run) if run else None
+    if not f:
+        return 0
+    return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
+
+
+def task_view(cfg, t, held=None, queued=None):
+    """`held` / `queued`: resources.holders() / queued_oldest_first() computed once for a whole board (None:
+    computed here when needed)."""
+    d, st = t.data, t.status()
+    j = t.last_job
+    holds = list(d.get("holds") or [])
+    waiting = ""
+    if st == "queued" and holds:
+        waiting = resources.reason(resources.blockers(t.id, holds, held, queued))
+    v = {"holds": holds, "waiting": waiting, "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+         "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
+         "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
+         "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
+    if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
+        try:
+            s = ledger_state(cfg, t)
+            v.update(questions=s["questions"], pending=s["pending"], problems=s["problems"],
+                     proposed=s.get("proposed") or [p for p in s["problems"] if p["status"] == "proposed"])
+        except ledgerio.LedgerOpError as e:
+            v["error"] = str(e)
+        v["ctx"] = _ctx(d["beacon_run"])
+    return v
+
+
+def attention(v):
+    """What the orchestrator has to do for this task, or None."""
+    n_q, n_p = len(v["questions"]), len(v["pending"])
+    st = v["status"]
+    if st == "queued":
+        if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
+            return None
+        return "waiting for a free slot (tick starts it)"
+    if st == "failed_to_start":
+        return f"failed to start: {v['error']}"
+    if v["error"] and st not in tasks.FINAL:
+        return f"error: {v['error']}"
+    parts = []
+    if n_q:
+        parts.append(f"{n_q} open question(s): `ccbridge questions {v['id']}` then `ccbridge answer`")
+    if n_p:
+        parts.append(f"{n_p} candidate(s) to verify: `ccbridge verify {v['id']} P<n> --accept|--reject`")
+    if v.get("proposed"):
+        ids = ", ".join(p["id"] for p in v["proposed"])
+        parts.append(f"{len(v['proposed'])} proposed problem(s) to review ({ids}): `ccbridge problems {v['id']}` then "
+                     f"`ccbridge accept|reject {v['id']} P<n> --why ...`")
+    probs = v["problems"]
+    if st == "plan":
+        if probs and all(p["status"] in ("done", "abandoned") for p in probs):
+            parts.append(f"plan complete: `ccbridge task finish {v['id']}`")
+        return "; ".join(parts) or None   # otherwise it is the orchestrator's own work in progress
+    if st == "review":
+        parts.append("all problems settled: check the work yourself, then `ccbridge task finish " + v["id"] + "`")
+    elif st == "needs_orchestrator":
+        why = v["why"] or v["job_status"]
+        if any(why and why.endswith(s) for s in STALL_WHYS):
+            parts.append(f"stalled ({why}): act as the lighthouse: `ccbridge digest {v['job']}`, re-check the dead "
+                         "ends' assumptions and what was never tried, add approaches with `ccbridge lead`, `reopen` "
+                         f"a doubtful dead end, then `ccbridge task continue {v['id']}`")
+        elif not parts:
+            parts.append(f"job ended ({why}): read `ccbridge digest {v['job']}`, then `task continue` or finish")
+        else:
+            parts.append(f"job ended ({why}); `ccbridge task continue {v['id']}` after answering")
+    return "; ".join(parts) or None
+
+
+def waits_for_finish(v):
+    """All problems settled and nothing else open: the task only waits for the orchestrator's `task finish`."""
+    if v["questions"] or v["pending"] or v.get("proposed") or v["error"]:
+        return False
+    if v["status"] == "review":
+        return True
+    return v["status"] == "plan" and bool(v["problems"]) and all(p["status"] in ("done", "abandoned")
+                                                                 for p in v["problems"])
+
+
+def signals(v):
+    """What makes this task need the orchestrator, as tokens that stay the same while nothing changes: each
+    question, candidate and proposed problem by id, and the task's state (status, job, error) unless it runs."""
+    out = {f"q:{q['id']}" for q in v["questions"]}
+    out |= {f"v:{p['id']}" for p in v["pending"]}
+    out |= {f"p:{p['id']}" for p in v.get("proposed") or []}
+    if v["status"] != "running":
+        out.add(f"state:{v['status']}:{v['job']}:{v['error'] or ''}")
+    return sorted(out)
+
+
+def board(cfg, include_done=3):
+    text, items = board_items(cfg, include_done)
+    return text, bool(items)
+
+
+def board_items(cfg, include_done=3):
+    """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator])."""
+    ts = tasks.all_tasks()
+    live = [t for t in ts if t.status() not in tasks.FINAL]
+    done = [t for t in ts if t.status() in tasks.FINAL][-include_done:] if include_done else []
+    act = jobs.active_jobs()
+    held, queued = resources.holders(), resources.queued_oldest_first()
+    lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
+    todo, items = [], []
+    for t in live:
+        v = task_view(cfg, t, held, queued)
+        probs = v["problems"]
+        n_done = sum(1 for p in probs if p["status"] == "done")
+        lines.append(f"  {v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
+                     f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
+                     f"p{len(v['proposed'])}"
+                     + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
+                     + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
+                     + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
+                     + (f" · {v['waiting']}" if v["waiting"] else ""))
+        a = attention(v)
+        if a:
+            todo.append(f"  {v['id']}: {a}")
+            items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
+                          "signals": signals(v)})
+    for t in done:
+        lines.append(f"  {t.id:<34} {t.status():<18} {os.path.basename(t.data.get('repo') or '')} · "
+                     f"finished {t.data.get('finished', '')}")
+    other = [j for j in act if not j.meta.get("task")]
+    for j in other:
+        lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
+    lines.append("")
+    lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
+    return "\n".join(lines), items
+
+
+def tick(cfg, window=True):
+    """Start queued tasks while slots are free, then return (board text, needs)."""
+    text, items = tick_items(cfg, window)
+    return text, bool(items)
+
+
+def tick_items(cfg, window=True):
+    """Start queued tasks while slots are free (the one queued first first; a task whose resource another task's
+    live job holds, or an older queued task waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
+    started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
+    orchestrator, its wait did not."""
+    started, extra = [], []
+    for t in resources.queued_oldest_first():
+        if t.status() != "queued":
+            continue
+        if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+            break
+        waited = t.data.get("queued_reason") if t.data.get("waiting_for") else None
+        try:
+            job, lines = start_task(t, cfg, window=window)
+        except OrchestratorError as e:
+            started.append(f"could not start {t.id}: {e}")
+            continue
+        if job is None:
+            started.append(f"still queued {t.id}: {t.data.get('queued_reason')}")
+            continue
+        started.append(f"started queued task {t.id} (job {job.id})" + (f"; it was {waited}" if waited else ""))
+        if waited:
+            extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
+                          "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
+    text, items = board_items(cfg)
+    return ("\n".join(started) + "\n\n" if started else "") + text, items + extra

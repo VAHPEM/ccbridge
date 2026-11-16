@@ -104,7 +104,14 @@ ccbridge board                    # every task and job, and what needs the orche
 - **Finish.** First checks that a worktree's branch can be merged (the checkout is on the base branch
   with no tracked changes); if not, it refuses and changes nothing, so the task can be continued or
   finished again. Then it removes the beacon wiring the task added (never wiring that was there
-  before) and beacon's `*.beacon-bak` backups, commits with `git_name`/`git_email` and
+  before) and, of beacon's backups, only a `<file>.beacon-bak` that is byte for byte its file (an old
+  beacon leaves such redundant ones). A backup that differs from its file (Ve edited the file during the
+  run) or whose file is gone, a backup that was there before the task, and every `*.beacon-bak.old*`
+  (an older run's backup) may hold the only copy of Ve's content: it is kept, named in the output with
+  the reason ("kept: CLAUDE.md.beacon-bak: differs from CLAUDE.md; it may hold the only copy"), never
+  committed, and a worktree that still holds one, or any `*.beacon-bak*` file even one the repo ignores
+  (`git status` does not show ignored files, but removing a worktree deletes them), is never removed: it is
+  kept with its branch after the merge or with `--no-commit`, and the output names the backups. `task abandon` names kept backups the same way. Then it commits with `git_name`/`git_email` and
   `commit_trailers` (plus `--trailer`; a trailer the message already holds as a line, ignoring case
   and spacing, also `Key:value` without a space, is not added again; new ones go into the message's own
   trailer block when it ends in one, else into a new last paragraph), and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
@@ -113,7 +120,8 @@ ccbridge board                    # every task and job, and what needs the orche
   commit (the task's changes are then left uncommitted). `--no-commit` never creates a commit in either
   mode, not even a merge commit: in the checkout the changes stay uncommitted; a worktree task is not
   merged and its symlinked links are removed; when nothing is left to lose (no uncommitted change,
-  tracked or untracked, and no commit of the branch's own, as after a read-only review) the worktree
+  tracked or untracked, no commit of the branch's own, as after a read-only review, and no backup in it,
+  ignored or not) the worktree
   is removed and the branch deleted, otherwise both are kept for Ve (the output says which, with the
   count of uncommitted changes and commits not yet in the base branch). Nothing is ever pushed.
 - **Continue / abandon.** `task continue` re-creates the worktree's symlinks if they are gone.
@@ -128,6 +136,29 @@ ccbridge board                    # every task and job, and what needs the orche
   starts them. `board` shows each task's problems done, open questions (`q`), candidates to verify
   (`v`), proposed problems to review (`p`), the job, and the worker's context size (`ctx`, from the
   latest session's token usage).
+- **Exclusive lab resources.** Some lab resources take one task at a time. A task names the ones its
+  jobs hold: `ccbridge task new ... --hold windows-desktop` (comma lists, the flag may repeat; a name
+  matches `[a-z0-9][a-z0-9-]*`, anything else is refused with exit 2). Well-known names:
+  `windows-desktop` (the Windows interactive desktop: labhand `win_*` GUI tools, Frida with
+  `desktop=True`), `utm` (UTM power control, `labhand.utm`), `kali` (a long job that occupies Kali); any
+  other name works the same. The holds are stored in `task.json` and shown by `task show` and `board`.
+  A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
+  starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
+  killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
+  either (`task continue` takes the resources again). Starting a job (`task new`, `task continue`,
+  `tick`) checks under an exclusive lock on `~/.ccbridge/resources.lock`, so two ccbridge processes
+  never both start a holder of the same resource; if another task's live job holds one, the task is
+  queued with "waiting for R (held by TASK, job JOB)". The queue is first come, first served per
+  resource: a task starts only when none of its resources is held by a live job **and** no task queued
+  earlier waits for any of them (the oldest waiter reserves what it waits for, so neither a new `task new`
+  / `task continue` nor a younger waiter overtakes it, and a task waiting for two resources is not starved
+  by one-resource tasks); such a task is queued with "waiting for R: TASK queued earlier". `tick` starts
+  waiting tasks as soon as they may start, oldest first, within `max_parallel`; waiting alone does not end `tick --wait`,
+  the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
+  job on (a running job keeps what it holds). `ccbridge resources` lists each resource held or waited
+  for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
+  **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
+  the spec names the resources the task holds, and `--hold` must match it.
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
@@ -194,7 +225,8 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
+| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
+| `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |

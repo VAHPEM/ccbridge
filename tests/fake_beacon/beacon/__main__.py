@@ -62,6 +62,12 @@ def main(argv):
         end = time.time() + float(os.environ.get("FAKE_BEACON_SLEEP", "0"))
         while time.time() < end and not stop["v"]:
             time.sleep(0.1)
+        hold = os.environ.get("FAKE_BEACON_WAIT_FILE")      # runs until the test creates this file (or a stop)
+        while hold and not os.path.exists(hold) and not stop["v"]:
+            time.sleep(0.05)
+        if os.environ.get("FAKE_BEACON_CRASH") and not stop["v"]:
+            print("fake beacon: crashed", file=sys.stderr)     # no report: the runner records "failed"
+            return 1
         data = ledger.load(run)
         p1 = data["problems"][0]
         answered = [q for q in data["questions"] if q["status"] == "answered"]

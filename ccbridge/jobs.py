@@ -188,6 +188,53 @@ def spawn_runner(job):
     return p.pid
 
 
+def proc_start(pid):
+    """When process `pid` started, as `ps` reports it (to tell a process from a later one that reuses its
+    pid), or None when there is no such process or `ps` cannot say."""
+    if not pid:
+        return None
+    try:
+        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out or None
+
+
+def _runner_in_ps(job):
+    """A runner process for `job` in a fresh `ps` (the runner's command line ends with the job's dir)."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    tail = f"_runner {job.dir}"
+    return any(not ln.split(None, 1)[0].startswith("Z") and ln.rstrip().endswith(tail)
+               for ln in out.splitlines() if ln.strip())
+
+
+def holds_now(job):
+    """The resources `job` holds right now: its recorded `holds` while it is live, else []. Live = recorded as
+    starting / running AND its runner is alive (runner.pid, or the pid the runner wrote into meta, checked with
+    the job id on its command line); before a runner exists, the ccbridge process that is starting it is alive
+    (same pid, same start time). Nothing is stored apart from the job, so a job that ended however it ended
+    (done, failed, stopped, needs_human, runner killed, reboot) holds nothing."""
+    m = job.meta
+    holds = list(m.get("holds") or [])
+    if not holds or m.get("status") not in ACTIVE:
+        return []
+    pid = job.runner_pid or m.get("runner_pid")
+    if pid:
+        return holds if pid_alive(pid, expect=job.id) else []
+    starter = m.get("starter_pid")
+    if starter and pid_alive(starter):
+        want, now = m.get("starter_start"), proc_start(starter)
+        if not want or not now or want == now:
+            return holds
+    # the starter is gone: a runner it spawned just before dying, before runner.pid / meta named it
+    return holds if _runner_in_ps(job) else []
+
+
 def all_jobs():
     root = config.jobs_dir()
     if not root.is_dir():
@@ -254,8 +301,7 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     job.p("stop.requested").write_text(now_iso() + "\n")
     done = []
     child = job.child_pid
-    if child and pid_alive(child):
-        os.kill(child, signal.SIGINT)
+    if child and pid_alive(child) and _kill(child, signal.SIGINT):
         done.append(f"SIGINT -> {child}")
         if not _wait_gone(child, grace_int):
             kids = descendants(child)
@@ -269,7 +315,15 @@ def stop(job, grace_int=20.0, grace_term=10.0):
                         pass
                 done.append(f"SIGKILL -> {child} and {len(kids)} descendant(s)")
     runner = job.runner_pid
-    if runner and pid_alive(runner) and not _wait_gone(runner, 10):
-        os.kill(runner, signal.SIGTERM)
+    if runner and pid_alive(runner) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
         done.append(f"SIGTERM -> runner {runner}")
     return done or ["nothing was running"]
+
+
+def _kill(pid, sig):
+    """Signal `pid`; False when it is already gone (it can end between the liveness check and the signal)."""
+    try:
+        os.kill(pid, sig)
+        return True
+    except ProcessLookupError:
+        return False

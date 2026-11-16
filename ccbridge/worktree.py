@@ -35,6 +35,17 @@ def status_lines(path, untracked=True):
     return [ln for ln in git(args, path).stdout.splitlines() if ln.strip()]
 
 
+def untracked_backups(path):
+    """Every untracked file under `path` named like a beacon backup (`*.beacon-bak*`), ignored ones included:
+    `git status` does not show ignored files, but `git worktree remove` deletes them. -> relative paths."""
+    out = set()
+    for extra in ([], ["--ignored"]):
+        p = git(["ls-files", "-z", "--others", "--exclude-standard", *extra], path, check=False)
+        if p.returncode == 0:
+            out.update(f for f in p.stdout.split("\0") if ".beacon-bak" in os.path.basename(f))
+    return sorted(out)
+
+
 def current_branch(path):
     p = git(["symbolic-ref", "--short", "-q", "HEAD"], path, check=False)
     return p.stdout.strip() if p.returncode == 0 else ""
@@ -76,9 +87,12 @@ def unlink_links(wt_path, linked):
             os.unlink(p)
 
 
-def commit_all(path, message, identity=None):
-    """Stage everything (respecting .gitignore) and commit. -> sha, or None when nothing changed."""
+def commit_all(path, message, identity=None, exclude=()):
+    """Stage everything (respecting .gitignore) but `exclude` (paths relative to `path`, left unstaged) and
+    commit. -> sha, or None when nothing changed."""
     git(["add", "-A"], path)
+    for x in exclude or ():
+        git(["reset", "-q", "--", x], path, check=False)
     if git(["diff", "--cached", "--quiet"], path, check=False).returncode == 0:
         return None
     p = subprocess.run(["git", *_identity_args(identity), "commit", "-q", "-F", "-"], cwd=str(path), input=message,

@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import __version__, config, digest, jobs, orchestrator, tasks, view, windows
+from . import __version__, config, digest, jobs, orchestrator, resources, tasks, view, windows
 from .orchestrator import OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 
@@ -294,7 +294,15 @@ def cmd_list(args):
 
 
 # --- tasks --------------------------------------------------------------------------------------
+def _holds_arg(values):
+    try:
+        return resources.parse(values)
+    except resources.ResourceError as e:
+        raise UsageError(str(e))
+
+
 def cmd_task_new(args):
+    holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
     cfg = config.load()
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
@@ -302,7 +310,7 @@ def cmd_task_new(args):
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
-        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window)
+        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window, holds=holds)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     if args.wait:
@@ -340,9 +348,16 @@ def cmd_task_show(args):
           + (" (was wired before)" if d.get("pre_wired") else ""))
     if d.get("graph_url"):
         print(f"graph {d['graph_url']}")
+    holds = list(d.get("holds") or [])
+    print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
+    if t.status() == "queued":
+        why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
+        print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
     for j in t.jobs:
         r = j.result or {}
-        print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else ""))
+        held = jobs.holds_now(j)
+        print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
+              + (f" · holds {', '.join(held)}" if held else ""))
     print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
     print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
     print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
@@ -379,6 +394,17 @@ def cmd_task_abandon(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
     print("\n".join(orchestrator.abandon_task(t, cfg, args.why)))
+    return 0
+
+
+def cmd_task_hold(args):
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "")))
+    return 0
+
+
+def cmd_resources(args):
+    print(resources.report())
     return 0
 
 
@@ -778,6 +804,9 @@ def build_parser():
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true")
+    p.add_argument("--hold", action="append", metavar="R[,R...]",
+                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, or any "
+                        "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)
@@ -808,6 +837,12 @@ def build_parser():
     p.add_argument("task")
     p.add_argument("--why", required=True)
     p.set_defaults(fn=cmd_task_abandon)
+    p = tsub.add_parser("hold", help="change the exclusive resources a task holds (from its next job on)")
+    p.add_argument("task")
+    p.add_argument("resources", nargs="*", metavar="R")
+    p.add_argument("--clear", action="store_true", help="hold nothing")
+    p.add_argument("--why")
+    p.set_defaults(fn=cmd_task_hold)
     p = tsub.add_parser("note", help="append to the task's progress.md")
     p.add_argument("task")
     p.add_argument("text")
@@ -934,6 +969,8 @@ def build_parser():
     p.add_argument("task", nargs="?")
     p.set_defaults(fn=cmd_graph)
 
+    p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
+    p.set_defaults(fn=cmd_resources)
     p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
     p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
     p.set_defaults(fn=cmd_board)

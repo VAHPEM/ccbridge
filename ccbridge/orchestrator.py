@@ -2,6 +2,8 @@
 """Tasks under beacon, driven by the orchestrator: create (with a worktree when needed), start, continue,
 answer / verify through the ledger, finish (teardown, commit, merge), and the board / tick that tell the
 orchestrator what needs it."""
+import filecmp
+import glob
 import json
 import os
 import re
@@ -9,7 +11,7 @@ import shlex
 import subprocess
 import time
 
-from . import config, digest, jobs, ledgerio, stream, tasks, view, worktree
+from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command, notify
 
@@ -62,6 +64,41 @@ def is_wired(path):
 
 def backups_in(path):
     return sorted(f + ".beacon-bak" for f in WIRED_FILES if os.path.exists(os.path.join(path, f + ".beacon-bak")))
+
+
+def backup_files(path):
+    """Every beacon backup of a wired file in `path`: <file>.beacon-bak and <file>.beacon-bak.old* (relative)."""
+    out = set(backups_in(path))
+    for f in WIRED_FILES:
+        pat = glob.escape(os.path.join(path, f + ".beacon-bak.old")) + "*"
+        out.update(os.path.relpath(g, path) for g in glob.glob(pat))
+    return sorted(out)
+
+
+def worktree_backups(d):
+    """Every backup a worktree still holds, which removing the worktree would destroy: beacon's backups of the
+    wired files, the ones teardown kept, and any untracked or ignored `*.beacon-bak*` (git status hides ignored
+    files; `git worktree remove` deletes them). -> relative paths."""
+    wd = d["workdir"]
+    if not os.path.isdir(wd):
+        return []
+    out = set(backup_files(wd)) | set(worktree.untracked_backups(wd))
+    out.update(b for b in d.get("kept_backups") or [] if os.path.lexists(os.path.join(wd, b)))
+    return sorted(out)
+
+
+def redundant_backup(path, bak):
+    """None when `bak` (<file>.beacon-bak, relative to `path`) is byte for byte its file (safe to delete), else
+    why it is kept: it may hold the only copy of the user's content."""
+    f = bak[:-len(".beacon-bak")]
+    fp, bp = os.path.join(path, f), os.path.join(path, bak)
+    if not os.path.isfile(bp) or os.path.islink(bp):
+        return "not a regular file"
+    if not os.path.lexists(fp):
+        return f"{f} is missing; it may hold the only copy"
+    if not os.path.isfile(fp) or not filecmp.cmp(fp, bp, shallow=False):
+        return f"differs from {f}; it may hold the only copy"
+    return None
 
 
 def run_steps(job, steps, env, cwd):
@@ -135,9 +172,13 @@ def setup_step(bpy, project, allow_labhand):
 
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
-                mode=None, sets=(), allow_labhand=False, window=True):
-    """-> (task, list of lines describing what happened)."""
+                mode=None, sets=(), allow_labhand=False, window=True, holds=()):
+    """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold."""
     refuse_inside_worker()
+    try:
+        holds = resources.parse(holds)
+    except resources.ResourceError as e:
+        raise OrchestratorError(str(e))
     bhome, _ = beacon_paths(cfg)
     repo = config.expand(repo)
     if not os.path.isdir(repo):
@@ -167,10 +208,10 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, repo=top, mode="beacon", permission_mode=mode, model=model or cfg["model"],
-                       sets=list(sets or []), allow_labhand=allow_labhand)
+                       sets=list(sets or []), allow_labhand=allow_labhand, holds=holds)
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-    lines = [f"task {t.id} created"]
+    lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")]
     fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
               "worktree_reason": why}
     if use_wt:
@@ -193,52 +234,91 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]))
     t.update(**fields)
     if len(jobs.active_jobs()) >= cfg["max_parallel"]:
-        t.update(status="queued")
+        _queue(t)
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
         return t, lines
     _job, more = start_task(t, cfg, window=window)
     return t, lines + more
 
 
+def _queue(t, why="", waiting_for=None):
+    """Mark the task queued; a task already queued keeps its place in the queue (queued_ts)."""
+    d = t.data
+    keep = d.get("status") == "queued" and d.get("queued_ts")
+    t.update(status="queued", queued_reason=why or None, waiting_for=waiting_for or None,
+             **({} if keep else {"queued": jobs.now_iso(), "queued_ts": time.time()}))
+
+
+def _new_task_job(t, d, wd, run, bhome, bpy):
+    """The job's meta.json, written under the resource lock when the task holds something: -> (job, None), or
+    (None, the reason) when another task's live job holds one of its resources, or an older queued task waits
+    for one (`resources.blockers`; the task is then queued)."""
+    fields = dict(cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=d.get("permission_mode"),
+                  model=d.get("model"), session_id=None, task=t.id)
+    holds = list(d.get("holds") or [])
+    if not holds:
+        return jobs.new_job(d["title"], "beacon", **fields), None
+    with resources.lock():           # from the check until the new job's meta is written
+        blocked = resources.blockers(t.id, holds)
+        resources._race_hook("checked")
+        if blocked:
+            why = resources.reason(blocked)
+            _queue(t, why, waiting_for=sorted({b[0] for b in blocked}))
+            return None, why
+        me = os.getpid()
+        return jobs.new_job(d["title"], "beacon", holds=holds, starter_pid=me, starter_start=jobs.proc_start(me),
+                            **fields), None
+
+
 def start_task(t, cfg, window=True):
-    """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch."""
+    """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch.
+    -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource."""
     bhome, bpy = beacon_paths(cfg)
     d = t.data
     wd, run = d["workdir"], d["beacon_run"]
     busy = jobs.active_job_in(wd)
     if busy:
         raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-    if d.get("worktree") and os.path.isdir(wd):
-        # links are removed before a commit (task finish); a task continued after a refused merge needs them back
-        relinked = worktree.link(d["repo"], wd, d.get("linked") or [])
-        if relinked:
-            t.note(f"relinked {', '.join(relinked)} into the worktree")
-    job = jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
-                       permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id)
-    t.add_job(job)
-    note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
-    append = beacon_prompt(t.id, t.read("spec.md"), note=note)
-    job.p("append_prompt.txt").write_text(append, encoding="utf-8")
-    steps = []
-    if not os.path.exists(os.path.join(run, "ledger.db")):
-        steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
-                                d.get("sets")))
-    if not d.get("pre_wired") and not d.get("wired"):
-        steps.append(setup_step(bpy, wd, d.get("allow_labhand")))
+    job, why = _new_task_job(t, d, wd, run, bhome, bpy)
+    if job is None:
+        return None, [f"queued: {why} (`ccbridge tick` starts it when the resource is free)"]
     try:
-        out = run_steps(job, steps, beacon_env(job.meta), wd)
-    except OrchestratorError:
-        t.update(status="active")
+        t.add_job(job)
+        if d.get("worktree") and os.path.isdir(wd):
+            # links are removed before a commit (task finish); a task continued after a refused merge needs them back
+            relinked = worktree.link(d["repo"], wd, d.get("linked") or [])
+            if relinked:
+                t.note(f"relinked {', '.join(relinked)} into the worktree")
+        note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note)
+        job.p("append_prompt.txt").write_text(append, encoding="utf-8")
+        steps = []
+        if not os.path.exists(os.path.join(run, "ledger.db")):
+            steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
+                                    d.get("sets")))
+        if not d.get("pre_wired") and not d.get("wired"):
+            steps.append(setup_step(bpy, wd, d.get("allow_labhand")))
+        try:
+            out = run_steps(job, steps, beacon_env(job.meta), wd)
+        except OrchestratorError:
+            t.update(status="active", queued_reason=None, waiting_for=None)
+            raise
+        if any(s[3] == "setup-project" for s in steps):
+            t.update(wired=True)
+        url = write_graph(cfg, run)
+        if url:
+            t.update(graph_url=url)
+        job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
+        pid = jobs.spawn_runner(job)
+    except BaseException as e:
+        # a job that never got its runner must not stay "starting": it would hold its resources for as long
+        # as this process lives (a `tick --wait` can live for minutes)
+        if job.meta.get("status") in jobs.ACTIVE and not job.runner_pid:
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
         raise
-    if any(s[3] == "setup-project" for s in steps):
-        t.update(wired=True)
-    url = write_graph(cfg, run)
-    if url:
-        t.update(graph_url=url)
-    job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
-    pid = jobs.spawn_runner(job)
-    t.update(status="active", pending_note=None)
-    out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}")
+    t.update(status="active", pending_note=None, queued_reason=None, waiting_for=None)
+    out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
+               + (f" · holds {', '.join(job.meta.get('holds'))}" if job.meta.get("holds") else ""))
     if url:
         out.append(f"graph {url}")
     if cfg.get("window") and window:
@@ -390,9 +470,40 @@ def continue_task(t, cfg, note=None, window=True):
             t.note(note)
             t.update(pending_note=(prev + NOTE_SEP + note) if prev else note)
     if len(jobs.active_jobs()) >= cfg["max_parallel"]:
-        t.update(status="queued")
+        _queue(t)
         return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
     return start_task(t, cfg, window=window)
+
+
+def set_holds(t, holds=(), clear=False, why=""):
+    """`ccbridge task hold TASK R [R ...]` / `--clear`: the resources the task's NEXT job holds. -> lines."""
+    refuse_inside_worker()
+    if clear and holds:
+        raise OrchestratorError("give resources or --clear, not both")
+    if not clear and not holds:
+        raise OrchestratorError("name at least one resource, or --clear")
+    try:
+        new = [] if clear else resources.parse(holds)
+    except resources.ResourceError as e:
+        raise OrchestratorError(str(e))
+    d = t.data
+    if d.get("mode") == "plan":
+        raise OrchestratorError(f"{t.id} is a plan: plans start no job, so they hold nothing")
+    st = t.status()
+    if st in tasks.FINAL:
+        raise OrchestratorError(f"task {t.id} is {st}")
+    old = list(d.get("holds") or [])
+    t.update(holds=new)
+    t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
+    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"]
+    j = t.last_job
+    if st == "running" and j is not None:
+        now = jobs.holds_now(j)
+        out.append(f"takes effect for its next job: job {j.id} is running and keeps holding "
+                   f"{', '.join(now) or 'nothing'} until it ends")
+    else:
+        out.append("takes effect for its next job")
+    return out
 
 
 TRAILER_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*:(.*)$")
@@ -469,14 +580,28 @@ def teardown(cfg, t):
         changes = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
         changes = [p.stdout.strip()[-500:]]
-    for bak in backups_in(wd):
-        if bak not in (d.get("bak_before") or []):
-            os.remove(os.path.join(wd, bak))
-            changes.append(f"removed {bak}")
+    # beacon (new) removes its redundant backups itself and keeps one that differs from its file on purpose; an
+    # old beacon leaves redundant ones. Only a backup equal to its file is deleted here, and only one this task's
+    # setup made; any other, and every *.beacon-bak.old*, may hold the only copy of Ve's content: kept and named.
+    before = d.get("bak_before") or []
+    kept = []
+    for bak in backup_files(wd):
+        if bak.endswith(".beacon-bak") and bak not in before:
+            why = redundant_backup(wd, bak)
+            if why is None:
+                os.remove(os.path.join(wd, bak))
+                changes.append(f"removed {bak} (same bytes as its file)")
+                continue
+        elif bak in before:
+            why = "it was there before the task"
+        else:
+            why = "an older run's backup moved aside; it may hold the only copy"
+        kept.append(bak)
+        changes.append(f"kept: {bak}: {why}")
     claude_dir = os.path.join(wd, ".claude")
     if os.path.isdir(claude_dir) and not os.listdir(claude_dir):
         os.rmdir(claude_dir)
-    t.update(wired=False)
+    t.update(wired=False, kept_backups=kept)
     return changes
 
 
@@ -513,10 +638,10 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
         # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
         worktree.unlink_links(wd, d.get("linked"))
-        out += _kept_worktree(d)
+        out += _kept_worktree(t.data)     # after teardown: its kept_backups
     elif d.get("worktree"):
         worktree.unlink_links(wd, d.get("linked"))
-        result["commit"] = worktree.commit_all(wd, msg, ident)
+        result["commit"] = worktree.commit_all(wd, msg, ident, exclude=backup_files(wd))
         out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
         if not d.get("base_branch"):
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
@@ -531,7 +656,13 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
                 raise OrchestratorError(f"merge not done: {detail}. The work is committed on {d['branch']} "
                                         f"(worktree {wd} kept); resolve, then run `task finish` again")
             result["merged"] = True
-            out += worktree.remove(repo, wd, d["branch"])
+            left = worktree_backups(t.data)
+            if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
+                out.append(f"worktree {wd} and branch {d['branch']} kept: the worktree still holds "
+                           f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
+                           f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
+            else:
+                out += worktree.remove(repo, wd, d["branch"])
     elif d.get("mode") == "plan":
         out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
     elif commit and worktree.is_repo(repo):
@@ -539,7 +670,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
                        "the task's changes are left uncommitted so Ve's are not swept into its commit")
         else:
-            result["commit"] = worktree.commit_all(repo, msg, ident)
+            result["commit"] = worktree.commit_all(repo, msg, ident, exclude=backup_files(repo))
             out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
     t.note("finished:\n" + "\n".join(out))
@@ -549,14 +680,16 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
 
 def _kept_worktree(d):
     """--no-commit on a worktree task: nothing is committed or merged. With nothing to lose (no uncommitted
-    change, tracked or untracked, once the links are gone, and no commit of the branch's own) the worktree
-    is removed and the branch deleted; otherwise both are kept for Ve. -> output lines."""
+    change, tracked or untracked, once the links are gone, no commit of the branch's own, and no backup in it,
+    ignored or not: `worktree_backups`) the worktree is removed and the branch deleted; otherwise both are kept
+    for Ve. -> output lines."""
     wd, branch, repo = d["workdir"], d["branch"], d["repo"]
     if not os.path.isdir(wd):
         return [f"--no-commit: nothing committed or merged; worktree {wd} is gone, branch {branch} kept"]
     dirty = worktree.status_lines(wd)
     own = worktree.own_commits(repo, branch, d.get("base_commit") or d.get("base_branch"))
-    if not dirty and own == 0:
+    left = worktree_backups(d)    # ignored ones included: `git worktree remove` would delete them
+    if not dirty and own == 0 and not left:
         removed = worktree.remove_clean(repo, wd, branch)
         if removed is not None:
             return [f"--no-commit: nothing committed or merged; nothing uncommitted and no commits of its own, so "
@@ -567,8 +700,9 @@ def _kept_worktree(d):
         p = worktree.git(["rev-list", "--count", f"{base}..{branch}"], wd, check=False)
         if p.returncode == 0 and p.stdout.strip() not in ("", "0"):
             ahead = f", {p.stdout.strip()} commit(s) not in {base}"
+    held = f"; it holds {', '.join(left)}, which may hold the only copy" if left else ""
     return [f"--no-commit: nothing committed or merged; worktree {wd} and branch {branch} kept for Ve "
-            f"({len(dirty)} uncommitted change(s){ahead})"]
+            f"({len(dirty)} uncommitted change(s){ahead}{held})"]
 
 
 def abandon_task(t, cfg, why):
@@ -595,10 +729,16 @@ def _ctx(run):
     return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
 
 
-def task_view(cfg, t):
+def task_view(cfg, t, held=None, queued=None):
+    """`held` / `queued`: resources.holders() / queued_oldest_first() computed once for a whole board (None:
+    computed here when needed)."""
     d, st = t.data, t.status()
     j = t.last_job
-    v = {"id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+    holds = list(d.get("holds") or [])
+    waiting = ""
+    if st == "queued" and holds:
+        waiting = resources.reason(resources.blockers(t.id, holds, held, queued))
+    v = {"holds": holds, "waiting": waiting, "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
@@ -618,6 +758,8 @@ def attention(v):
     n_q, n_p = len(v["questions"]), len(v["pending"])
     st = v["status"]
     if st == "queued":
+        if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
+            return None
         return "waiting for a free slot (tick starts it)"
     if st == "failed_to_start":
         return f"failed to start: {v['error']}"
@@ -684,17 +826,20 @@ def board_items(cfg, include_done=3):
     live = [t for t in ts if t.status() not in tasks.FINAL]
     done = [t for t in ts if t.status() in tasks.FINAL][-include_done:] if include_done else []
     act = jobs.active_jobs()
+    held, queued = resources.holders(), resources.queued_oldest_first()
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
     todo, items = [], []
     for t in live:
-        v = task_view(cfg, t)
+        v = task_view(cfg, t, held, queued)
         probs = v["problems"]
         n_done = sum(1 for p in probs if p["status"] == "done")
         lines.append(f"  {v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
                      f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
                      f"p{len(v['proposed'])}"
                      + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
-                     + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else ""))
+                     + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
+                     + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
+                     + (f" · {v['waiting']}" if v["waiting"] else ""))
         a = attention(v)
         if a:
             todo.append(f"  {v['id']}: {a}")
@@ -718,20 +863,31 @@ def tick(cfg, window=True):
 
 
 def tick_items(cfg, window=True):
-    """Start queued tasks while slots are free, then return (board text, board items)."""
-    started = []
-    for t in tasks.all_tasks():
+    """Start queued tasks while slots are free (the one queued first first; a task whose resource another task's
+    live job holds, or an older queued task waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
+    started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
+    orchestrator, its wait did not."""
+    started, extra = [], []
+    for t in resources.queued_oldest_first():
         if t.status() != "queued":
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break
+        waited = t.data.get("queued_reason") if t.data.get("waiting_for") else None
         try:
-            job, _ = start_task(t, cfg, window=window)
-            started.append(f"started queued task {t.id} (job {job.id})")
+            job, lines = start_task(t, cfg, window=window)
         except OrchestratorError as e:
             started.append(f"could not start {t.id}: {e}")
+            continue
+        if job is None:
+            started.append(f"still queued {t.id}: {t.data.get('queued_reason')}")
+            continue
+        started.append(f"started queued task {t.id} (job {job.id})" + (f"; it was {waited}" if waited else ""))
+        if waited:
+            extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
+                          "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
     text, items = board_items(cfg)
-    return ("\n".join(started) + "\n\n" if started else "") + text, items
+    return ("\n".join(started) + "\n\n" if started else "") + text, items + extra
 
 
 def questions_text(cfg, t):

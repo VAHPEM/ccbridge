@@ -49,6 +49,10 @@ BEACON_BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
                "runpy.run_module('beacon', run_name='__main__', alter_sys=True)")
 
 
+# No --allowedTools / --dangerously-skip-permissions for the Agent or Workflow tool: measured on Claude Code
+# 2.1.325 (2026-11-16), both run headless in auto mode with no allow rule, and beacon's hooks and deny rules
+# apply inside them. An allow rule would only skip the auto-mode classifier, which refused subagents aimed at
+# beacon's files; in another permission mode (Ve's explicit choice) the contract says to do the work inline.
 def beacon_command(meta, append_prompt=None):
     cmd = [meta["beacon_python"], "-c", BEACON_BOOT, meta["beacon_home"], "watch", "--run", meta["beacon_run"],
            "--cwd", meta["cwd"], "--no-prompts"]

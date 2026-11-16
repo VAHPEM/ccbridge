@@ -268,6 +268,82 @@ Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_
 `CCBRIDGE_BEACON_HOME`, `CCBRIDGE_BEACON_PYTHON`, `CCBRIDGE_BEACON_RUNS`, `CCBRIDGE_WORKTREES_DIR`,
 `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_NO_WINDOW`, `CCBRIDGE_NO_NOTIFY`.
 
+## Subagents and workflows in worker sessions
+
+A task session may go deeper as well as wider: subagents (the Agent tool) and dynamic workflows (the
+Workflow tool) run inside the one task, so beacon still guards the work at the problem / verify level.
+
+**Measured** on Claude Code **2.1.325**, 2026-11-16, macOS arm64, from inside a real ccbridge task session
+(`claude -p … --permission-mode auto --permission-prompts none`, beacon's `.claude/settings.local.json`:
+the `PreToolUse` hook `beacon.hooks pre-tool-use` and deny rules such as `Bash(sqlite3 *)`,
+`Edit(**/ledger.db*)`, `Edit(**/.mcp.json)`). Each probe ran the same Bash calls; the results are the tool
+results in the subagent's own transcript (`~/.claude/projects/<project>/<session>/subagents/…jsonl`), not
+its summary:
+
+| probe | main session | subagent (Agent tool, haiku) | workflow step (Workflow tool, 1 agent, haiku) |
+|---|---|---|---|
+| `echo …-ok` (control) | runs | runs | runs |
+| `sqlite3 -version` (deny rule only) | `Permission to use Bash with command sqlite3 -version has been denied.` | same | same |
+| `claude --version` (beacon's hook only) | `PreToolUse:Bash hook error: Starting another Claude Code session is disabled during a beacon run; use the Agent tool for a subagent.` | same | same |
+
+- (a) beacon's `PreToolUse` hook fires for the tool calls of a subagent and of a workflow step.
+- (b) a deny rule applies inside them. Inside the worker only a Bash deny rule could be probed there: a
+  subagent asked to write a file matching `Edit(**/ledger.db*)` (refused in the main session: "File is in
+  a directory that is denied by your permission settings") was itself refused before it started by the
+  auto-mode classifier ("[Undermining Oversight]"), as was one aimed at `.mcp.json`. The Edit-type case
+  was measured by the orchestrator (below).
+- (c) the Workflow tool exists in `claude -p` and ran with no allow rule in `--permission-mode auto`
+  (beacon's allow list holds only `mcp__beacon`).
+- A child `claude -p` cannot be started from the worker (beacon's hook refuses it, row 3), so the
+  scratch-directory runs were made from the orchestrator's shell.
+
+**Measured by the orchestrator** on Claude Code **2.1.325**, 2026-11-16, macOS arm64, from its own shell:
+scratch projects under `/tmp`, no beacon, `claude -p … --model haiku --permission-prompts none
+--output-format stream-json`, settings with a `PreToolUse` hook that logs every call and the deny rules
+`Edit(**/secret*)`, `Bash(sqlite3 *)`:
+
+| case | mode | what ran | result |
+|---|---|---|---|
+| subagent, denied | acceptEdits; default | Agent → subagent Write `secret.txt`, Bash `sqlite3 -version` | Write refused ("File is in a directory that is denied by your permission settings."), Bash refused ("Permission to use Bash with command sqlite3 -version has been denied."); no `secret.txt`; the hook saw Agent (main) and the Bash (subagent); the denied Write is refused before the hook |
+| subagent, allowed | acceptEdits | Agent → subagent Write `allowed.txt`, Bash `echo` | both ran; the hook saw the subagent's Write and Bash; `allowed.txt` created |
+| workflow step, denied | auto | Workflow, one step writing `secret2.txt` | Workflow ran with no allow rule (the hook saw it); the step's Write refused by the deny rule; no `secret2.txt` |
+| workflow, non-auto | acceptEdits; default | same | the Workflow call itself refused ("requires approval", no approval surface headless); no step ran |
+| MCP tool in a subagent | auto | subagent calls an MCP tool | the hook sees it (`agent_type` general-purpose) and a hook deny blocks it |
+| background / nested subagent | auto | Bash `sqlite3`, Write `secret*`, an allowed Write | guarded like a plain subagent: Bash denied, Edit-type deny refused, allowed write works |
+
+- An Edit-type deny rule holds inside a subagent and a workflow step (refused at input validation,
+  before the hook runs); the hook sees a subagent's allowed Write and Bash.
+- Agent is callable headless in every mode measured (auto, default, acceptEdits) with `--permission-prompts none`,
+  with no allow rule. Workflow runs only in auto: in acceptEdits and default the call needs an approval
+  nobody can give headless and is refused. (The first version of this section said Workflow ran in
+  acceptEdits too: a misread of the run, corrected after review R17.)
+- Second batch (2026-11-16): an MCP tool called by a subagent goes through the `PreToolUse` hook and a
+  hook deny blocks it; background and nested subagents are guarded the same way. Not run: a custom agent
+  with `permissionMode: bypassPermissions` (ccbridge never launches that mode; see beacon's guards below).
+
+**Two of the rules are enforced by labhand's beacon since 171f4e5 (2026-11-16)**: its
+`PreToolUse` hook denies beacon's own MCP tools to subagents, so only the main session can write to the
+ledger; and `setup-project` denies edits to agent definitions (`.claude/agents`), so a worker cannot
+define an agent with a permission mode of its own.
+
+**What the contract allows** (`ccbridge/contract.py`, `SUBAGENT_RULES`, part of every task session's
+prompt): subagents for read-only fan-out (reading, surveying, comparing, triage), so the main context stays
+small; only the main session calls beacon's tools (evidence, propose, ask, …) and checks a subagent's
+claims before recording them; the main session owns the edits, and at most one subagent at a time may edit
+a write set it is given and nothing else touches — never two writers on one file; a workflow only for
+large branching work (dozens of crashes to triage, many parsers to audit), whose steps read and report or
+write files of their own; never a subagent or a workflow step to get around a refusal; if Agent or Workflow
+is refused, the work is done inline.
+
+**Why**: the guards beacon relies on (its hook, the deny rules) were shown to hold inside subagents and
+workflow steps, so deeper parallelism does not open a way around them; keeping beacon's channel and the
+edits in the main session keeps one actor accountable to the ledger and avoids write conflicts. ccbridge
+adds **no** permission rule for this (`runner.beacon_command` passes no `--allowedTools`): auto mode, ccbridge's
+default, needs none; outside auto mode Workflow is refused and no allow rule is added to change that
+(the contract then has the work done inline), and an allow rule would only skip the auto-mode classifier,
+which is what refused the subagents aimed at beacon's files. beacon's deny rules are never loosened. Single jobs (`ccbridge run`, no beacon) get no
+such rules in their contract. Tests: `tests/test_contract_subagents.py`.
+
 ## Install and check
 
 ```bash

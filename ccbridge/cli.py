@@ -18,7 +18,7 @@ from .cli_jobs import (  # noqa: F401
 )
 from .cli_tasks import (  # noqa: F401
     _holds_arg, cmd_task_new, cmd_task_list, _tail, cmd_task_show, cmd_task_continue, cmd_task_finish,
-    cmd_task_abandon, cmd_task_hold, cmd_task_note
+    cmd_task_abandon, cmd_task_hold, cmd_task_note, cmd_race
 )
 from .cli_ledger import (  # noqa: F401
     cmd_questions, cmd_answer, cmd_verify, cmd_problems, cmd_review_problem, cmd_problem_add,

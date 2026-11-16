@@ -166,6 +166,60 @@ ccbridge board                    # every task and job, and what needs the orche
   orchestrator or ends during the tick, or a new question, candidate or proposed problem appears. The
   snapshot is taken before the first round, so nothing that changes during the tick counts as old.
 
+## Race mode (search work)
+
+```bash
+ccbridge task new --repo ~/rust-deobf --spec spec.md --checklist ck.md --race 3   # 3 workers, one task
+ccbridge race RACE_ID|TASK         # the workers, their state and problems, the winner
+ccbridge task finish WINNER        # merge the winner; the losers are abandoned now
+ccbridge task abandon WINNER --why "..."    # reject the winner: the race reopens
+```
+
+Classify the work before splitting it. **Volume work** (many files, each change known: a rename, a
+port, a sweep) is split by file, contracts first, one task per part; racing it only multiplies the same
+work. **Search work** (the answer is unknown: a crash to find, a deobfuscation, a flaky test, a value
+to recover) is where several independent tries pay: let 2-3 workers race and keep the first that passes.
+Do not race a task that needs an **exclusive resource** (`--hold`): the lock would run the workers one
+after the other.
+
+- **Creation.** `--race N` (2 to 5) creates N sibling tasks `<race id>-r1` ... `-rN` with the same
+  checklist and spec, each in its own worktree on its own branch (`--worktree yes` is implied;
+  `--worktree no` and `--hold` are refused with exit 2; plans have no race). Each sibling's `spec.md`
+  gets one paragraph (`# Race`): it is worker k of N racing on the same task in separate worktrees, the
+  first whose problems all pass wins, and it must not coordinate with or look for the others. The
+  siblings start like any task: within `max_parallel`, the rest queued for `tick`. The race itself is
+  `~/.ccbridge/races/<race id>.json` (siblings, winner, history).
+- **The winner** is the first sibling whose problems are all settled: every problem done or abandoned,
+  at least one done (a candidate waiting for the orchestrator counts once `verify --accept` made it
+  done; a proposed problem not yet reviewed is not settled). `tick` and `board` decide it, once, under the
+  race's lock (`~/.ccbridge/races/<race id>.lock`): the other siblings are marked "lost the race to TASK"
+  and the winner shows under NEEDS YOU (a new `tick` signal, so `tick --wait` returns). When several have
+  settled by the time a tick looks, the sibling whose problems **settled first** wins: the time its last
+  problem became done or abandoned, by its ledger's own clock (not when its ledger file was last written,
+  not its number); a ledger that cannot tell gets the time ccbridge first saw it settled, recorded once in
+  the race record. A sibling that fails, is lost or is abandoned before anyone wins does not end the race.
+- **The losers.** A queued loser leaves the queue. A running loser is stopped like `ccbridge stop`; a
+  loser whose start was under way when the race was decided never gets its runner: a start checks the
+  mark and registers its job, then spawns the runner and sets the task active, each under the race's
+  lock, so the decision comes wholly before (the start is refused, its job fails) or wholly after (the
+  stop reaches the running job). `task finish WINNER` stops any loser job still alive before abandoning
+  it. Once marked lost, a sibling stays lost until `task abandon WINNER` reopens the race: `task
+  continue` and `task finish` refuse it with the reason, `tick` never starts it. `task hold` on a sibling is refused like
+  `--race` with `--hold`. `board` inside a worker decides nothing.
+- **Finish.** `task finish WINNER` is the normal finish (teardown, commit as Ve, merge); then every loser
+  is abandoned: its wiring is removed and its worktree and branch are deleted, except a worktree that
+  still holds a backup (`*.beacon-bak*`, ignored or not), which is kept and named, as everywhere. A
+  refused finish abandons nobody. Finishing a sibling (with `--force`) before any winner was decided
+  makes it the winner.
+- **Reject the winner.** `task abandon WINNER --why ...` (before it is finished) reopens the race: the
+  losers become ordinary stopped tasks again (one that never started shows as `stopped`); `task continue
+  LOSER` resumes one, nothing restarts on its own, and the next sibling that settles wins. A finished task
+  cannot be abandoned (exit 2), so a finished race stays finished.
+- **Seeing it.** `board` lists a race's open siblings together under one line (`race ID · N workers ·
+  winner TASK | no winner yet`); `ccbridge race RACE_ID|TASK` shows each sibling's state, job, worktree
+  and problems, the winner and the race's history. `race` is read-only and also works inside a worker;
+  every command that writes is refused there.
+
 ## Plans and graphs (every run starts here)
 
 The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
@@ -226,6 +280,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
+| `task new ... --race N` / `race RACE_ID\|TASK` | N workers race on one task in separate worktrees; the first whose problems all pass wins / the race's workers and winner |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |

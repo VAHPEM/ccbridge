@@ -35,6 +35,14 @@ def main(argv):
         return 0
     if cmd == "watch":
         run, cwd = arg(argv, "--run"), arg(argv, "--cwd")
+        name = os.path.basename(run.rstrip("/"))
+
+        def per_run():      # <FAKE_BEACON_PER_RUN>/<run name>.json: env for this run only (read again after the wait)
+            d = os.environ.get("FAKE_BEACON_PER_RUN")
+            if d and os.path.exists(os.path.join(d, name + ".json")):
+                with open(os.path.join(d, name + ".json")) as fh:
+                    os.environ.update(json.load(fh))
+        per_run()
         if os.environ.get("FAKE_BEACON_ENV"):
             with open(os.environ["FAKE_BEACON_ENV"], "w") as fh:
                 json.dump({"PYTHONPATH": os.environ.get("PYTHONPATH"), "argv": argv}, fh)
@@ -63,8 +71,10 @@ def main(argv):
         while time.time() < end and not stop["v"]:
             time.sleep(0.1)
         hold = os.environ.get("FAKE_BEACON_WAIT_FILE")      # runs until the test creates this file (or a stop)
+        hold = hold and hold.replace("{run}", name)           # {run}: the run's name (a race sibling's task id)
         while hold and not os.path.exists(hold) and not stop["v"]:
             time.sleep(0.05)
+        per_run()
         if os.environ.get("FAKE_BEACON_CRASH") and not stop["v"]:
             print("fake beacon: crashed", file=sys.stderr)     # no report: the runner records "failed"
             return 1

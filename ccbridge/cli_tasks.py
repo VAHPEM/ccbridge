@@ -18,10 +18,25 @@ def _holds_arg(values):
 
 def cmd_task_new(args):
     holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
+    race = getattr(args, "race", None)
+    if race is not None:
+        try:
+            orchestrator.race_check_args(race, args.worktree, holds)
+        except orchestrator.OrchestratorError as e:
+            raise UsageError(str(e))
     cfg = config.load()
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
     title = args.title or title_of(spec, "task")
+    if race is not None:
+        rec, lines = orchestrator.create_race(
+            cfg, args.repo, title, spec, checklist, race, worktree_mode=args.worktree, links=args.link or [],
+            model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
+            sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window)
+        print("\n".join(lines))
+        if args.wait:
+            return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
+        return 0
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
@@ -123,4 +138,32 @@ def cmd_task_note(args):
     t = tasks.resolve(args.task)
     t.note(args.text)
     print(f"noted in {t.p('progress.md')}")
+    return 0
+
+
+def cmd_race(args):
+    """`ccbridge race TASK|RACE_ID`: read-only (the winner is decided by `tick` / `board`)."""
+    cfg = config.load()
+    rec = orchestrator.orch_race.resolve(args.race)
+    w = rec.get("winner")
+    print(f"RACE {rec['id']} · {rec.get('n')} workers · {rec.get('title')} · "
+          + (f"winner {w} (since {rec.get('won')})" if w else "no winner yet"))
+    for t in orchestrator.orch_race.siblings(rec):
+        d, st = t.data, t.status()
+        j = t.last_job
+        lost = f" · lost to {d.get('race_lost_to')}" if st == "lost" else ""
+        print(f"  {t.id:<40} {st:<18}{lost}" + (f" · job {j.id} {j.status()}" if j else " · no job")
+              + f" · worktree {d.get('workdir')}" + (" <- winner" if t.id == w else ""))
+        if st in tasks.FINAL:
+            why = d.get("abandoned_why")
+            print(f"      {st}" + (f": {why}" if why else ""))
+            continue
+        try:
+            s = orchestrator.orch_race.state_of(cfg, t)
+        except Exception as e:  # noqa: BLE001 - one unreadable ledger must not hide the others
+            print(f"      (ledger not readable: {e})")
+            continue
+        print("      " + (", ".join(f"{p['id']} {p['status']}" for p in s["problems"]) if s else "(no ledger yet)"))
+    for h in rec.get("history") or []:
+        print(f"  {h['ts']} · {h['event']} {h['task']}" + (f" · {h['why']}" if h.get("why") else ""))
     return 0

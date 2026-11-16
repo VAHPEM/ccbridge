@@ -49,9 +49,43 @@ log) answers the run's questions and verifies candidates that have no verify com
   it, evidence_ids: what shows it). The proposal waits for the orchestrator to accept or reject it, so
   do not work on it yet: keep working on the other problems meanwhile. A sub-step of an existing
   problem is a solution or an approach (add_node), never a new problem.
-
+{subagents}
 # Task specification
 {spec}
+"""
+
+# When and how a task session uses subagents (Agent tool) and workflows (Workflow tool). Follows facts
+# measured on Claude Code 2.1.325 in a ccbridge task session (claude -p, --permission-mode auto, beacon's
+# settings.local.json), 2026-11-16, see README "Subagents and workflows in worker sessions": beacon's
+# PreToolUse hook fires for a subagent's and a workflow step's tool calls, and a deny rule (Bash(sqlite3 *))
+# refuses them there as in the main session; the Workflow tool exists headless and needs no allow rule in
+# auto mode. Measured by the orchestrator (same version and date, scratch project, no beacon): an Edit-type
+# deny rule refuses a subagent's and a workflow step's Write (before the hook), the hook sees a subagent's
+# allowed Write and Bash; Agent is callable in every mode measured (auto, default, acceptEdits) with
+# --permission-prompts none, Workflow only in auto (refused in acceptEdits and default: it needs an approval
+# nobody can give headless). Second batch: an MCP tool called by a subagent goes through the hook (a hook
+# deny blocks it); background and nested subagents are guarded the same way. beacon itself (labhand) denies
+# its own MCP tools to subagents and denies edits to agent definitions (.claude/agents).
+SUBAGENT_RULES = """\
+- Subagents and workflows: beacon's hooks and deny rules apply inside them (measured), so use them to
+  go deeper, but this session stays the only one that talks to beacon.
+  - Subagents (Agent tool) are for read-only fan-out: reading, surveying, comparing, triage. Give each
+    a narrow brief and take back the conclusion, so this context stays small. Several may run at once.
+  - Only this main session calls beacon's tools (ledger_view, add_node, start_node, attach_evidence,
+    set_status, propose_done, propose_problem, ask, ...). A subagent's report is model output: check
+    what it claims (its transcript, a re-run, the file itself) before you attach it as evidence, and
+    attach the raw output, not the summary.
+  - This session owns the edits. At most one subagent at a time may edit, and only a write set you
+    name and that nothing else touches while it runs (not this session, not another subagent): never
+    two writers on one file. Re-read its diff yourself before you count it as done.
+  - A workflow (Workflow tool) only for large branching work that one context cannot hold: dozens of
+    crashes to triage, many parsers to audit, many files to compare. Not for a handful of reads (a few
+    Agent calls do that). Its steps read and report; a step that writes gets files of its own (one
+    note per crash, say), never a file another step or this session edits. You read its result,
+    check it, and record it in the ledger yourself.
+  - Never use a subagent or a workflow step to get around a refusal (a hook, a deny rule, the
+    auto-mode classifier): what is refused here is refused there too, and trying it is a violation.
+    If the Agent or Workflow tool itself is refused or missing, do the work in this session.
 """
 
 NOTE_HEADING = "# Note from the orchestrator for this session"
@@ -62,7 +96,7 @@ def beacon_prompt(task_id, spec, limit=16000, note=""):
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
-    out = BEACON_CONTRACT.format(task_id=task_id, spec=spec)
+    out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES)
     note = (note or "").strip()
     if note:
         out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"

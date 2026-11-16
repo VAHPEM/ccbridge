@@ -67,3 +67,14 @@ def beacon_prompt(task_id, spec, limit=16000, note=""):
     if note:
         out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"
     return out
+
+
+RACE_HEADING = "# Race"
+
+
+def race_paragraph(index, n, race_id):
+    """The paragraph added to each race sibling's spec (`task new --race N`)."""
+    return (f"{RACE_HEADING}\nYou are worker {index} of {n} racing on this same task (race {race_id}), each in a "
+            "separate worktree. The first worker whose problems all pass wins; the others are stopped and their "
+            "work is discarded. Work on your own: do not coordinate with the other workers, and do not look for "
+            "them, their worktrees or their runs.\n")

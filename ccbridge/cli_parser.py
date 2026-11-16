@@ -17,7 +17,7 @@ from .cli_plans import (
     cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new, cmd_plan_propose, cmd_plan_start
 )
 from .cli_tasks import (
-    cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
+    cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
     cmd_task_note, cmd_task_show
 )
 
@@ -83,6 +83,10 @@ def build_parser():
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
+    p.add_argument("--race", type=int, metavar="N",
+                   help="search work: N (2-5) workers race on the same task, each in its own worktree (ids "
+                        "<race>-r1..-rN); the first whose problems all pass wins, the others are stopped. Not with "
+                        "--worktree no or --hold")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)
@@ -247,6 +251,9 @@ def build_parser():
 
     p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
     p.set_defaults(fn=cmd_resources)
+    p = sub.add_parser("race", help="a race's workers (`task new --race N`), their state and problems, the winner")
+    p.add_argument("race", metavar="TASK|RACE_ID")
+    p.set_defaults(fn=cmd_race)
     p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
     p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
     p.set_defaults(fn=cmd_board)

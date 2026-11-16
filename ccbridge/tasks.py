@@ -56,10 +56,12 @@ class Task:
         return js[-1] if js else None
 
     def status(self):
-        """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start."""
+        """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start | lost (a race
+        sibling that lost the race: stopped, out of the queue) | stopped (a race sibling that never started, after
+        its race reopened)."""
         d = self.data
         st = d.get("status") or "new"
-        if st in FINAL or st in ("queued", "failed_to_start"):
+        if st in FINAL or st in ("queued", "failed_to_start", "lost"):
             return st
         if d.get("mode") == "plan":      # the orchestrator's own work: no Claude Code job
             return "plan"
@@ -91,15 +93,22 @@ class Task:
         self.append("progress.md", f"\n## {jobs.now_iso()}\n{text.strip()}\n")
 
 
-def new_task(title, **data):
+def new_id_base(title):
+    return "t" + time.strftime("%m%d-%H%M%S") + "-" + jobs.slug(title, 24)
+
+
+def new_task(title, task_id=None, **data):
+    """`task_id`: exactly this id (a race sibling; FileExistsError when it is taken), else a fresh one."""
     root = config.tasks_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    base = "t" + time.strftime("%m%d-%H%M%S") + "-" + jobs.slug(title, 24)
-    for i in range(100):
+    base = task_id or new_id_base(title)
+    for i in range(1 if task_id else 100):
         d = root / (base if i == 0 else f"{base}-{i}")
         try:
             d.mkdir(mode=0o700)
         except FileExistsError:
+            if task_id:
+                raise
             continue
         t = Task(d)
         jobs.write_json(t.p("task.json"), dict(data, id=t.id, title=title, status="new", jobs=[],

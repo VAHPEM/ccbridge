@@ -17,6 +17,18 @@ from beacon.ledger import Ledger, LedgerError
 a = json.loads(sys.argv[1])
 L = Ledger.open(a["run"])
 rows = lambda rs: [dict(r) for r in rs]
+def last_change_ts(L, probs):
+    # when a problem last changed, by the ledger's own clock: beacon's nodes.updated_seq is an events.seq,
+    # and events.ts its time (the fake ledger stamps updated_ts); None when the ledger cannot say
+    seqs = [p["updated_seq"] for p in probs if isinstance(p.get("updated_seq"), int)]
+    if seqs and hasattr(L, "db"):
+        try:
+            row = L.db.execute("SELECT ts FROM events WHERE seq=?", (max(seqs),)).fetchone()
+            return float(row[0]) if row else None
+        except Exception:  # noqa: BLE001 - an unknown schema: no time, never a failed state
+            return None
+    ts = [p["updated_ts"] for p in probs if isinstance(p.get("updated_ts"), (int, float))]
+    return max(ts) if ts else None
 try:
     op = a["op"]
     if op == "config":   # the effective config and what the run set itself (beacon's defaults left out)
@@ -42,7 +54,7 @@ try:
         out = {"questions": rows(L.questions("open")), "problems": probs,
                "pending": [p for p in probs if p["status"] == "pending_verification"],
                "proposed": [p for p in probs if p["status"] == "proposed"],
-               "integrity": list(L.verify_integrity())}
+               "integrity": list(L.verify_integrity()), "last_change_ts": last_change_ts(L, probs)}
     elif op == "answer":
         out = L.answer(int(a["qid"]), a["text"], actor="orchestrator")
     elif op == "verify":

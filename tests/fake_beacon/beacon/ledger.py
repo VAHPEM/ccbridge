@@ -25,6 +25,13 @@ def load(run):
 def save(run, data):
     """Atomic, like beacon's sqlite transactions: a helper killed mid-write never leaves half a ledger."""
     path = os.path.join(run, "ledger.db")
+    try:     # like beacon's nodes.updated_seq -> events.ts: when each problem's status last changed
+        before = {p["id"]: p["status"] for p in load(run)["problems"]}
+    except (OSError, ValueError, KeyError):
+        before = {}
+    for p in data.get("problems") or []:
+        if before.get(p["id"]) != p["status"] or "updated_ts" not in p:
+            p["updated_ts"] = time.time()
     with open(path + ".tmp", "w") as fh:
         json.dump(data, fh)
     os.replace(path + ".tmp", path)

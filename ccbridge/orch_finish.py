@@ -187,7 +187,9 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         if not ok:
             t.update(finish_error=why)
             raise OrchestratorError(f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again")
-    out = teardown(cfg, t)
+    from .orch_race import after_finish, before_finish     # orch_race imports this module
+    race_out = before_finish(cfg, t)    # refused when another sibling won; else this one is (or becomes) the winner
+    out = race_out + teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     result = {"commit": None, "merged": False}
     if d.get("worktree") and not commit:
@@ -229,6 +231,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             result["commit"] = worktree.commit_all(repo, msg, ident, exclude=backup_files(repo))
             out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
+    out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
     t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
     return out
@@ -263,7 +266,10 @@ def _kept_worktree(d):
 
 def abandon_task(t, cfg, why):
     refuse_inside_worker()
-    if t.status() == "running":
+    st = t.status()
+    if st in tasks.FINAL:     # a finished task is merged (or already abandoned): nothing to abandon, no race reopens
+        raise OrchestratorError(f"task {t.id} is {st}: a finished task cannot be abandoned")
+    if st == "running":
         jobs.stop(t.last_job)
     out = []
     try:   # beacon's wiring is ccbridge's: never leave it in Ve's checkout
@@ -274,4 +280,5 @@ def abandon_task(t, cfg, why):
     t.note(f"abandoned: {why}")
     d = t.data
     keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
-    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]
+    from .orch_race import after_abandon    # a race's winner rejected: the race reopens
+    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"] + after_abandon(cfg, t, why)

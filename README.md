@@ -165,6 +165,21 @@ ccbridge board                    # every task and job, and what needs the orche
   listed but does not end the wait while another job runs: the tick returns when a job needs the
   orchestrator or ends during the tick, or a new question, candidate or proposed problem appears. The
   snapshot is taken before the first round, so nothing that changes during the tick counts as old.
+- **Usage limit.** When the subscription's usage limit stops a session, beacon waits for the reset inside
+  the job (its watch logs `{"event": "wait", "kind": "rate_limit", "seconds": N, "until": EPOCH, "reset":
+  "12pm (Asia/Saigon)"}`; older beacons omit `until` and `reset`, and ccbridge takes the event's time +
+  `seconds`). While a live job is in such a wait, `board` says so on the task's line ("waiting for the
+  usage limit, resets HH:MM", local time, beacon's reset text in brackets), lists it once under NEEDS YOU
+  (nothing to do: the job resumes by itself), and its header warns: "WARNING: N job(s) waiting for the
+  usage limit (...): new jobs would hit the same limit, start none before then"; `ccbridge doctor`
+  prints the same warning, and `digest` a `USAGE LIMIT:` line. `tick --wait` returns once when a job
+  enters the wait (one signal per wait, keyed by its job and reset time), not while it lasts; a new wait
+  after another failed attempt signals again. While any live job waits, `tick` starts no queued task (each
+  stays queued: "still queued TASK: waiting for the usage limit, resets HH:MM"; no start signal) and starts
+  them again, oldest first, once the wait is over. The wait is over when its reset time has passed or a
+  session ended after it. A run that would wait more than 6 hours ends with the reason `usage_limit`:
+  the task then needs the orchestrator, and `board` says "ended at the usage limit (resets HH:MM):
+  `ccbridge task continue TASK` after the reset resumes it" (the same beacon run goes on).
 
 ## Race mode (search work)
 
@@ -288,7 +303,7 @@ CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same s
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
-| `board` / `tick [--wait S]` | overview / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
+| `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |

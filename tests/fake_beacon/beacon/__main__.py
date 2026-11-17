@@ -91,6 +91,8 @@ def main(argv):
         elif scenario == "propose" and any(p["status"] == "proposed" for p in data["problems"]):
             p1["status"] = "done"
             why = "gate_awaiting_human"     # beacon's gate: a proposed problem waits for the human
+        elif scenario == "usage_limit":     # the next attempt would be more than 6 h away: beacon gives up
+            why = "usage_limit"
         elif scenario == "pending" and p1["status"] != "done":
             p1.update(status="pending_verification", candidate="the answer is 42")
             why = "gate_awaiting_human"
@@ -107,6 +109,11 @@ def main(argv):
         with open(os.path.join(run, "watch.jsonl"), "a") as fh:
             fh.write(json.dumps({"event": "session", "n": n, "result": {"subtype": "success", "cost_usd": 0.5},
                                  "gate": {"action": "allow", "why": why}}) + "\n")
+            if why == "usage_limit":
+                until = float(os.environ.get("FAKE_BEACON_UNTIL") or time.time() + 7 * 3600)
+                fh.write(json.dumps({"event": "end", "why": why, "detail": "rate_limit: next attempt in 7.0 h",
+                                     "until": until, "reset": os.environ.get("FAKE_BEACON_RESET", ""),
+                                     "ts": time.time()}) + "\n")
         with open(os.path.join(run, "REPORT.md"), "w") as fh:
             fh.write(f"# Report\n{why}\n")
         print(f"[beacon watch] stopped: {why} after 1 session(s). Report: {run}/REPORT.md")

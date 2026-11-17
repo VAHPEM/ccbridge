@@ -31,7 +31,14 @@ def task_view(cfg, t, held=None, queued=None):
     v = {"holds": holds, "waiting": waiting, "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
-         "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error")}
+         "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
+         "usage": None, "usage_ended": None}
+    run = d.get("beacon_run")
+    if run and j and j.meta.get("kind") == "beacon":
+        if st == "running":
+            v["usage"] = digest.usage_limit(run)             # a live job waiting for the usage limit's reset
+        elif st == "needs_orchestrator" and (v["why"] or "").endswith("usage_limit"):
+            v["usage_ended"] = digest.usage_limit(run, ended=True)
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
         try:
             s = ledger_state(cfg, t)
@@ -68,6 +75,9 @@ def attention(v):
         ids = ", ".join(p["id"] for p in v["proposed"])
         parts.append(f"{len(v['proposed'])} proposed problem(s) to review ({ids}): `ccbridge problems {v['id']}` then "
                      f"`ccbridge accept|reject {v['id']} P<n> --why ...`")
+    if v.get("usage"):
+        parts.insert(0, digest.usage_text(v["usage"]) + ": nothing to do until then; new jobs would hit the same "
+                     "limit (the job resumes by itself)")
     probs = v["problems"]
     if st == "plan":
         if probs and all(p["status"] in ("done", "abandoned") for p in probs):
@@ -77,7 +87,9 @@ def attention(v):
         parts.append("all problems settled: check the work yourself, then `ccbridge task finish " + v["id"] + "`")
     elif st == "needs_orchestrator":
         why = v["why"] or v["job_status"]
-        if any(why and why.endswith(s) for s in STALL_WHYS):
+        if v.get("usage_ended"):
+            parts.append(digest.usage_text(v["usage_ended"], ended=True, task=v["id"]))
+        elif any(why and why.endswith(s) for s in STALL_WHYS):
             parts.append(f"stalled ({why}): act as the lighthouse: `ccbridge digest {v['job']}`, re-check the dead "
                          "ends' assumptions and what was never tried, add approaches with `ccbridge lead`, `reopen` "
                          f"a doubtful dead end, then `ccbridge task continue {v['id']}`")
@@ -106,6 +118,8 @@ def signals(v):
     out |= {f"p:{p['id']}" for p in v.get("proposed") or []}
     if v["status"] != "running":
         out.add(f"state:{v['status']}:{v['job']}:{v['error'] or ''}")
+    if v.get("usage"):           # one token per wait: tick signals when a job enters it, not while it lasts
+        out.add(f"usage:{v['job']}:{int(v['usage']['until'])}")
     return sorted(out)
 
 
@@ -135,7 +149,9 @@ def _line(v, indent="  "):
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
-            + (f" · {v['waiting']}" if v["waiting"] else ""))
+            + (f" · {v['waiting']}" if v["waiting"] else "")
+            + (f" · {digest.usage_text(v['usage'])}" if v.get("usage") else "")
+            + (" · ended at the usage limit" if v.get("usage_ended") else ""))
 
 
 def _race_header(rid):
@@ -155,12 +171,14 @@ def board_items(cfg, include_done=3):
     act = jobs.active_jobs()
     held, queued = resources.holders(), resources.queued_oldest_first()
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
-    rows, groups = [], {}         # rows: a task line, or ("race", rid) where the race's group goes
+    rows, groups, limited = [], {}, []         # rows: a task line, or ("race", rid) where the race's group goes
     todo, items = [], []
     for t in live:
         v = task_view(cfg, t, held, queued)
         rid = t.data.get("race")
         v["lost_to"] = t.data.get("race_lost_to") if v["status"] == "lost" else None
+        if v.get("usage"):
+            limited.append(v)
         if rid:
             if rid not in groups:
                 groups[rid] = []
@@ -176,6 +194,8 @@ def board_items(cfg, include_done=3):
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig})
+    if limited:
+        lines.append(usage_warning(limited))
     for r in rows:
         lines += ([_race_header(r[1])] + groups[r[1]]) if isinstance(r, tuple) else [r]
     for t in done:
@@ -187,6 +207,25 @@ def board_items(cfg, include_done=3):
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
     return "\n".join(lines), items
+
+
+def usage_warning(views):
+    """The board header's warning while live jobs wait for the usage limit (`views`: their task views)."""
+    last = max(views, key=lambda v: v["usage"]["until"])
+    return (f"WARNING: {len(views)} job(s) waiting for the usage limit (" + ", ".join(v["id"] for v in views)
+            + f"; resets {last['usage']['when']}): new jobs would hit the same limit, start none before then")
+
+
+def usage_waits(cfg):
+    """[{"id", "usage"}] of every task whose live job waits for the usage limit now (`ccbridge doctor`)."""
+    out = []
+    for t in tasks.all_tasks():
+        j, run = t.last_job, t.data.get("beacon_run")
+        if run and j and j.meta.get("kind") == "beacon" and t.status() == "running":
+            lim = digest.usage_limit(run)
+            if lim:
+                out.append({"id": t.id, "usage": lim})
+    return out
 
 
 def tick(cfg, window=True):
@@ -202,8 +241,14 @@ def tick_items(cfg, window=True):
     orchestrator, its wait did not."""
     # races first: a race decided now takes its queued losers out of the queue before anything is started
     started, extra = _settle(cfg), []
+    # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
+    limited = usage_waits(cfg)
+    wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
     for t in resources.queued_oldest_first():
         if t.status() != "queued":
+            continue
+        if wall:
+            started.append(f"still queued {t.id}: {wall}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break

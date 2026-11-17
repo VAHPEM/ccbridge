@@ -123,6 +123,9 @@ def cmd_doctor(args):
         row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
     except OrchestratorError as e:
         row("WARN", "beacon", str(e))
+    waits = orchestrator.usage_waits(cfg)
+    if waits:
+        row("WARN", "usage limit", orchestrator.usage_warning(waits).replace("WARNING: ", "", 1))
     if not cfg.get("git_name") or not cfg.get("git_email"):
         row("INFO", "git identity", "git_name / git_email not set: task commits use git's own config")
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):

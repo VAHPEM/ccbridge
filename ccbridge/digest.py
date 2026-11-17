@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 
 from . import jobs, stream
@@ -39,6 +40,61 @@ def _jsonl_tail(path, n):
         if ev is not None:
             out.append(ev)
     return out
+
+
+def _hm(until):
+    return time.strftime("%H:%M", time.localtime(until))
+
+
+def usage_limit(run, ended=False, now=None):
+    """The run's usage-limit state from beacon's watch.jsonl, or None: {"until" (epoch s or None), "reset" (beacon's
+    reset text), "when" ("HH:MM" local, + the reset text; "" when unknown)}.
+    Not `ended`: only while the last session / wait / end event is a `rate_limit` wait whose `until` (older
+    beacons: the event's ts + seconds) is still ahead. `ended` (the job ended with `usage_limit`): the reset named
+    by the end event, else by a rate_limit wait right before it, else an empty `when`."""
+    path = Path(run or "") / "watch.jsonl"
+    evs = [e for e in _jsonl_tail(path, 40) if isinstance(e, dict) and e.get("event") in ("session", "wait", "end")]
+    if ended:
+        for ev in reversed(evs[-2:]):
+            if ev.get("until") or ev.get("reset") or (ev.get("event") == "wait" and ev.get("kind") == "rate_limit"):
+                return _limit_of(ev, path)
+            if ev.get("event") != "end":
+                break
+        return {"until": None, "reset": "", "when": ""}
+    if not evs or evs[-1].get("event") != "wait" or evs[-1].get("kind") != "rate_limit":
+        return None
+    lim = _limit_of(evs[-1], path)
+    if lim["until"] is None or lim["until"] <= (time.time() if now is None else now):
+        return None
+    return lim
+
+
+def _limit_of(ev, path):
+    def num(x):
+        try:
+            return float(x)
+        except (TypeError, ValueError):
+            return None
+    until, secs, ts = num(ev.get("until")), num(ev.get("seconds")), num(ev.get("ts"))
+    if until is None and secs is not None:
+        if ts is None:
+            try:
+                ts = path.stat().st_mtime
+            except OSError:
+                ts = None
+        until = ts + secs if ts is not None else None
+    reset = str(ev.get("reset") or "")
+    when = " ".join(x for x in (_hm(until) if until else "", f"({reset})" if reset and until else reset) if x)
+    return {"until": until, "reset": reset, "when": when}
+
+
+def usage_text(lim, ended=False, task=None):
+    """The board's words for a usage-limit wait (or a run that ended at the limit)."""
+    when = lim.get("when") if lim else ""
+    if not ended:
+        return "waiting for the usage limit" + (f", resets {when}" if when else "")
+    return ("ended at the usage limit" + (f" (resets {when})" if when else "") + f": `ccbridge task continue "
+            f"{task or '<task>'}` after the reset resumes it")
 
 
 def info(job):
@@ -144,6 +200,10 @@ def digest_beacon(job, full=False, max_chars=16000):
     out = [f"BEACON JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))}"
            + (f" · ended: {r['why']}" if r.get("why") else ""),
            f"project {m.get('cwd')} · run {run} · mode {m.get('permission_mode')}"]
+    if st in jobs.ACTIVE and usage_limit(run):
+        out.append("USAGE LIMIT: " + usage_text(usage_limit(run)) + "; new jobs would hit the same limit")
+    elif st not in jobs.ACTIVE and (r.get("why") or "").endswith("usage_limit"):
+        out.append("USAGE LIMIT: " + usage_text(usage_limit(run, ended=True), ended=True, task=m.get("task")))
     for ev in _jsonl_tail(Path(run) / "watch.jsonl", 8):
         if ev.get("event") == "session":
             res, gate = ev.get("result") or {}, ev.get("gate") or {}

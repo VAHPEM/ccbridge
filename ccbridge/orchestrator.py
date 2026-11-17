@@ -25,7 +25,8 @@ from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config
 )
 from .orch_board import (  # noqa: F401
-    STALL_WHYS, _ctx, task_view, attention, waits_for_finish, signals, board, board_items, tick, tick_items
+    STALL_WHYS, _ctx, task_view, attention, waits_for_finish, signals, board, board_items, tick, tick_items,
+    usage_warning, usage_waits
 )
 from .orch_problems import (  # noqa: F401
     questions_text, problems_text, review_problem, MIN_REASON, MIN_TITLE, BEACON_API_URL, check_env, _check_where,

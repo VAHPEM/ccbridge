@@ -4,10 +4,12 @@
 Each command's handler lives in its group module (cli_jobs, cli_tasks, cli_ledger, cli_plans, cli_board,
 cli_admin; shared helpers in cli_base), its parser in cli_parser. This module re-exports every name
 (`ccbridge.cli.X`) and holds `main`."""
+import subprocess
 import sys
 
 from . import __version__, config, digest, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
 from .orchestrator import OrchestratorError
+from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
 from .cli_base import (  # noqa: F401
     EXIT_RUNNING, UsageError, find_claude, _executable, read_text_arg, read_brief, title_of, check_mode, wait_for
@@ -50,5 +52,9 @@ def main(argv=None):
     except LookupError as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 1
-    except BrokenPipeError:
+    except BrokenPipeError:     # before OSError, its base class
         return 0
+    except (GitError, subprocess.TimeoutExpired, OSError) as e:    # a git, timeout or file failure: no traceback
+        msg = " ".join(str(e).split())
+        print(f"ccbridge: {msg if isinstance(e, GitError) else type(e).__name__ + ': ' + msg}", file=sys.stderr)
+        return 1

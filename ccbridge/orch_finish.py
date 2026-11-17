@@ -172,8 +172,14 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
     d = t.data
     try:
         s = ledger_state(cfg, t)
-    except ledgerio.LedgerOpError:
+    except ledgerio.LedgerOpError as e:
         s = None
+        run = d.get("beacon_run")
+        # H1: a run whose ledger exists but cannot be read (helper timeout, broken beacon_python, corrupt
+        # ledger) must not be merged as if every problem were done; only --force (Ve's choice) overrides.
+        if not force and run and os.path.exists(os.path.join(run, "ledger.db")):
+            raise OrchestratorError(f"ledger not readable ({stream.one_line(str(e), 300)}): cannot check the "
+                                    "problems; fix it or pass --force. Nothing was changed")
     if s is not None and not force:
         left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned")]
         if left:
@@ -199,7 +205,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         out += _kept_worktree(t.data)     # after teardown: its kept_backups
     elif d.get("worktree"):
         worktree.unlink_links(wd, d.get("linked"))
-        result["commit"] = worktree.commit_all(wd, msg, ident, exclude=backup_files(wd))
+        result["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked")
         out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
         if not d.get("base_branch"):
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
@@ -220,7 +226,13 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
                            f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
                            f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
             else:
-                out += worktree.remove(repo, wd, d["branch"])
+                try:
+                    out += worktree.remove(repo, wd, d["branch"])
+                except (worktree.GitError, subprocess.TimeoutExpired, OSError) as e:
+                    # H2: the merge is done; a failed removal must not leave the task unfinished
+                    out.append(f"WARNING: merged, but worktree {wd} / branch {d['branch']} not removed: "
+                               f"{stream.one_line(str(e), 300)}. Remove them by hand: "
+                               f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
     elif d.get("mode") == "plan":
         out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
     elif commit and worktree.is_repo(repo):
@@ -228,13 +240,33 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
                        "the task's changes are left uncommitted so Ve's are not swept into its commit")
         else:
-            result["commit"] = worktree.commit_all(repo, msg, ident, exclude=backup_files(repo))
+            result["commit"] = _commit(t, repo, msg, ident, out, "beacon wiring removed")
             out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
     out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
     t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
     return out
+
+
+def commit_exclude(path, d):
+    """What a finish commit in `path` leaves unstaged: every beacon backup (the wired files' ones, any untracked
+    or ignored `*.beacon-bak*` anywhere, and the ones teardown kept): they may hold the only copy of Ve's content
+    and are never committed. -> relative paths."""
+    return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or []))
+
+
+def _commit(t, path, msg, ident, out, done):
+    """The finish commit (backups excluded). A git failure (a pre-commit hook, a timeout) becomes an
+    OrchestratorError naming what already happened (`done`), recorded as finish_error and in progress.md."""
+    try:
+        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data))
+    except (worktree.GitError, subprocess.TimeoutExpired) as e:
+        why = f"commit failed: {stream.one_line(str(e), 500)}"
+        t.update(finish_error=why)
+        t.note("finish: " + why + f". Already done: {done}; nothing committed or merged.\n" + "\n".join(out))
+        raise OrchestratorError(f"{why}. Already done: {done}; nothing was committed or merged and the work is "
+                                f"still uncommitted in {path}. Fix it, then run `task finish` again")
 
 
 def _kept_worktree(d):

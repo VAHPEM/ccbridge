@@ -231,37 +231,135 @@ class TestAllowMacShow(MacBase):
         self.assertIn("access labhand (the lab VMs)", show)
         self.assertNotIn("labhand-mac", show.split("SPEC")[0])
 
-    def test_allow_mac_doctor_line(self):
-        def doctor(py):
-            p = self.cc("doctor", check=False, extra_env={"LABHAND_MAC_PYTHON": str(py)})
-            [line] = [ln for ln in p.stdout.splitlines() if "labhand-mac" in ln]
-            return p.returncode, line
-        rc_missing, line = doctor(self.tmp / "no-such-python")
-        self.assertTrue(line.startswith("INFO labhand-mac"), line)
-        self.assertIn("not found", line)
-        rc_noimport, line = doctor(sys.executable)                     # a python without labhand
-        self.assertTrue(line.startswith("INFO labhand-mac"), line)
-        self.assertIn("cannot import labhand.mac_mcp_server", line)
-        pkg = self.tmp / "site" / "labhand"
-        pkg.mkdir(parents=True)
-        (pkg / "__init__.py").write_text("")
-        (pkg / "mac_mcp_server.py").write_text("")
-        py = self.tmp / "labpython"
-        py.write_text(f"#!/bin/sh\nPYTHONPATH={self.tmp / 'site'} exec {sys.executable} \"$@\"\n")
-        py.chmod(0o755)
-        rc_ok, line = doctor(py)
+    # doctor's labhand-mac line: the command beacon's `setup-project --allow-mac` writes ($LABHAND_MAC_MCP_COMMAND,
+    # else ~/.local/bin/cua-driver mcp), INFO / OK only, never doctor's exit status
+    def doctor_mac(self, command=None, home=None):
+        env = {"HOME": str(home or self.tmp / "fakehome")}
+        env["LABHAND_MAC_MCP_COMMAND"] = command if command is not None else ""
+        p = self.cc("doctor", check=False, extra_env=env)
+        [line] = [ln for ln in p.stdout.splitlines() if "labhand-mac" in ln]
+        return p.returncode, line
+
+    def engine(self, path, body='echo "cua-driver 0.9.1"', mode=0o755):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(mode)
+        return path
+
+    def test_allow_mac_doctor_default_present(self):
+        home = self.tmp / "fakehome"
+        self.engine(home / ".local/bin/cua-driver")
+        rc, line = self.doctor_mac(home=home)
         self.assertTrue(line.startswith("OK   labhand-mac"), line)
-        self.assertIn("imports labhand.mac_mcp_server", line)
-        self.assertEqual(rc_missing, rc_ok)                             # never changes doctor's exit status
-        self.assertEqual(rc_noimport, rc_ok)
-        # default: ~/venvs/lab/bin/python when $LABHAND_MAC_PYTHON is unset
+        self.assertIn(f"{home}/.local/bin/cua-driver mcp", line)
+        self.assertIn("default", line)
+        self.assertIn("cua-driver 0.9.1", line)
+        rc_missing, _ = self.doctor_mac(home=self.tmp / "emptyhome")
+        self.assertEqual(rc, rc_missing)                                # never changes doctor's exit status
+
+    def test_allow_mac_doctor_default_missing(self):
+        rc, line = self.doctor_mac(home=self.tmp / "emptyhome")
+        self.assertTrue(line.startswith("INFO labhand-mac"), line)
+        self.assertIn(f"{self.tmp}/emptyhome/.local/bin/cua-driver", line)
+        self.assertIn("not found", line)
+        self.assertIn("get no Mac tools", line)
+
+    def test_allow_mac_doctor_default_not_executable(self):
+        home = self.tmp / "fakehome"
+        self.engine(home / ".local/bin/cua-driver", mode=0o644)
+        rc, line = self.doctor_mac(home=home)
+        self.assertTrue(line.startswith("INFO labhand-mac"), line)
+        self.assertIn("not an executable file", line)
+        (home / ".local/bin/cua-driver").unlink()
+        (home / ".local/bin/cua-driver").mkdir()                        # a directory is no program either
+        _, line = self.doctor_mac(home=home)
+        self.assertTrue(line.startswith("INFO labhand-mac"), line)
+        self.assertIn("not an executable file", line)
+        rc_ok, _ = self.doctor_mac(json.dumps([str(self.engine(self.tmp / "eng"))]))
+        self.assertEqual(rc, rc_ok)
+
+    def test_allow_mac_doctor_version_answer(self):
+        eng = self.engine(self.tmp / "e" / "eng", body='[ "$1" = --version ] && echo "eng 2.0" || exit 9')
+        _, line = self.doctor_mac(json.dumps([str(eng), "serve"]))
+        self.assertTrue(line.startswith("OK   labhand-mac"), line)
+        self.assertIn(f"{eng} serve ($LABHAND_MAC_MCP_COMMAND) · eng 2.0", line)
+        bad = self.engine(self.tmp / "e" / "bad", body="echo oops >&2; exit 3")
+        _, line = self.doctor_mac(json.dumps([str(bad), "mcp"]))
+        self.assertTrue(line.startswith("OK   labhand-mac"), line)       # exists and is executable
+        self.assertIn("--version exited 3 (oops)", line)
+
+    def test_allow_mac_doctor_version_timeout(self):
+        import time
+        from unittest import mock
         from ccbridge import cli_admin
-        old = os.environ.pop("LABHAND_MAC_PYTHON", None)
-        try:
-            self.assertEqual(cli_admin.mac_python(), os.path.expanduser("~/venvs/lab/bin/python"))
-        finally:
-            if old is not None:
-                os.environ["LABHAND_MAC_PYTHON"] = old
+        pidfile = self.tmp / "child.pid"
+        # the engine leaves a child that keeps its output open: doctor must neither wait for it nor leave it
+        eng = self.engine(self.tmp / "slow", body=f"sleep 60 & echo $! > {pidfile}; wait")
+        rows = []
+        env = dict(os.environ, LABHAND_MAC_MCP_COMMAND=json.dumps([str(eng), "mcp"]))
+        with mock.patch.object(cli_admin, "MAC_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, env, clear=True):
+            t0 = time.monotonic()
+            cli_admin._mac_row(lambda *a: rows.append(a))
+            took = time.monotonic() - t0
+        self.assertLess(took, 5)
+        [(level, what, detail)] = rows
+        self.assertEqual((level, what), ("OK", "labhand-mac"))
+        self.assertIn("--version gave no answer within 1 s", detail)
+        pid = int(pidfile.read_text())
+        for _ in range(50):                                             # the session's group was killed
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            self.fail(f"child {pid} survived the timeout")
+        self.assertEqual(cli_admin.MAC_VERSION_TIMEOUT, 5)              # the real limit
+
+    def test_allow_mac_doctor_override_valid(self):
+        eng = self.engine(self.tmp / "opt" / "engine")
+        rc, line = self.doctor_mac(json.dumps([str(eng), "mcp", "--stdio"]))
+        self.assertTrue(line.startswith("OK   labhand-mac"), line)
+        self.assertIn(f"{eng} mcp --stdio ($LABHAND_MAC_MCP_COMMAND)", line)
+        _, line = self.doctor_mac(json.dumps(["~/bin/eng", "mcp", "~/arg"]), home=self.tmp / "h2")
+        self.assertIn(f"{self.tmp}/h2/bin/eng mcp ~/arg", line)        # ~ expanded in the program, args as given
+        self.assertIn("not found", line)
+        _, line = self.doctor_mac("   ", home=self.tmp / "h3")         # blank counts as unset
+        self.assertIn(f"{self.tmp}/h3/.local/bin/cua-driver mcp", line)
+        _, line = self.doctor_mac(json.dumps(["no-such-engine-xyz", "mcp"]))
+        self.assertTrue(line.startswith("INFO labhand-mac"), line)       # a bare name: a PATH lookup
+        self.assertIn("no-such-engine-xyz not found", line)
+        _, line = self.doctor_mac(json.dumps(["sh", "-c", "true"]))
+        self.assertTrue(line.startswith("OK   labhand-mac"), line)
+        self.assertIn("sh -c true ($LABHAND_MAC_MCP_COMMAND)", line)
+
+    def test_allow_mac_doctor_override_malformed(self):
+        rcs = set()
+        for value in ("not json", '{"a": 1}', "[]", '[""]', '["  "]', "[1, 2]", '["/x", 3]', '"/x/eng"', "null",
+                      "[" * 100000):                                    # too deep for json: RecursionError
+            rc, line = self.doctor_mac(value)
+            rcs.add(rc)
+            self.assertTrue(line.startswith("INFO labhand-mac"), (value, line))
+            self.assertIn("$LABHAND_MAC_MCP_COMMAND is malformed", line)
+        _, ok = self.doctor_mac(json.dumps([str(self.engine(self.tmp / "eng"))]))
+        rcs.add(_)
+        self.assertEqual(len(rcs), 1, rcs)                              # never changes doctor's exit status
+
+    def test_allow_mac_doctor_override_relative_path(self):
+        from ccbridge import cli_admin
+        from unittest import mock
+        eng = self.engine(self.tmp / "rel" / "eng")                    # doctor runs in self.tmp (cc's cwd)
+        _, line = self.doctor_mac(json.dumps(["./rel/eng", "mcp"]))
+        self.assertTrue(line.startswith("OK   labhand-mac"), line)
+        # made absolute against doctor's cwd (getcwd may name /tmp by its real path /private/tmp)
+        self.assertTrue(any(f"{d}/rel/eng mcp ($LABHAND" in line for d in (self.tmp, os.path.realpath(self.tmp))), line)
+        self.assertNotIn("./rel", line)
+        with mock.patch.dict(os.environ, {"LABHAND_MAC_MCP_COMMAND": json.dumps(["a/../b/eng", "x"])}):
+            argv, bad = cli_admin.mac_command()
+        self.assertIsNone(bad)
+        self.assertEqual(argv, [os.path.join(os.getcwd(), "b", "eng"), "x"])
+        self.assertTrue(eng.exists())
 
 
 class TestAllowMacPrewired(MacBase):

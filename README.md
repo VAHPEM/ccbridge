@@ -161,9 +161,14 @@ ccbridge board                    # every task and job, and what needs the orche
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
 - **This Mac's own desktop (`--allow-mac`).** `ccbridge task new ... --allow-mac` gives the task's worker
-  the `labhand-mac` MCP server (labhand's `labhand.mac_mcp_server`): it can see this Mac's screen and move
-  the mouse, click and type on it, like the labhand tools do for the VMs, free-action (labhand keeps an
-  audit log). It is a separate server from `labhand`: `--allow-labhand` (the lab VMs) does **not** give
+  the `labhand-mac` MCP server: it can see this Mac's screen and move the mouse, click and type on it, like
+  the labhand tools do for the VMs. **The engine** is an existing one that beacon registers under the name
+  `labhand-mac`: by default **Cua Driver**, `~/.local/bin/cua-driver mcp` (its MCP mode proxies to the
+  `CuaDriver.app` daemon, which holds the macOS permissions). **Override:** `$LABHAND_MAC_MCP_COMMAND`, a JSON
+  array of strings, the program then its args (e.g. `["/opt/engine/bin/eng", "serve", "--stdio"]`); beacon makes
+  a program given as a path absolute (`~` expanded, a relative one against the directory setup runs in), keeps
+  a bare name for a PATH lookup and passes the args as given; a blank value counts as unset, and a malformed
+  one makes `setup-project --allow-mac` refuse. It is a separate server from `labhand`: `--allow-labhand` (the lab VMs) does **not** give
   Mac control, `--allow-mac` does not give the VMs, and a task may have neither, either or both. The flag
   is stored in `task.json` (`allow_mac`) and passed as `beacon setup-project ... --allow-mac` whenever
   ccbridge wires the project: the first start, a start from the queue (`tick`) and a `task continue` after
@@ -184,12 +189,13 @@ ccbridge board                    # every task and job, and what needs the orche
   teardown, or recreate it with `--allow-mac`), and `ccbridge beacon` (with `--no-setup`, or a setup that kept
   the server), `ccbridge run --cwd D` and `ccbridge resume` are refused with exit 2 before a worker starts. The
   error names the file and the remedy. `board` marks such a
-  task `· mac`, `task show` prints `access mac: labhand-mac ...`, and `ccbridge doctor` says (INFO only,
-  never a failure) whether the labhand-mac python (`$LABHAND_MAC_PYTHON`, else `~/venvs/lab/bin/python`)
-  can `import labhand.mac_mcp_server`. **Ve grants the macOS permissions once:** System Settings →
-  Privacy & Security → **Accessibility** (mouse and keyboard) and **Screen Recording** (screenshots) for
-  the app responsible for the worker's processes (the app the job runs under, e.g. Terminal or the
-  python that runs labhand-mac); without them the tools fail and macOS may show a prompt nobody answers.
+  task `· mac`, `task show` prints `access mac: labhand-mac ...`, and `ccbridge doctor`'s `labhand-mac` line
+  (OK / INFO only, never a failure) checks the same command beacon writes: the override parsed as beacon
+  parses it (a malformed value is reported as such), else `~/.local/bin/cua-driver mcp`; whether the program
+  exists and is an executable file, and its `<program> --version` when it answers within 5 s.
+  **Ve grants the macOS permissions once:** System Settings → Privacy & Security → **Accessibility** (mouse
+  and keyboard) and **Screen Recording** (screenshots) for `CuaDriver.app` (or whatever app the override's
+  engine runs in); without them the tools fail and macOS may show a prompt nobody answers.
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is

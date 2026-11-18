@@ -76,26 +76,78 @@ def cmd_config(args):
     return 0
 
 
-def mac_python():
-    """The python that runs the labhand-mac MCP server (`--allow-mac`): $LABHAND_MAC_PYTHON, else ~/venvs/lab/bin/python."""
-    return os.path.expanduser(os.environ.get("LABHAND_MAC_PYTHON") or "~/venvs/lab/bin/python")
+MAC_COMMAND_ENV = "LABHAND_MAC_MCP_COMMAND"
+MAC_DEFAULT_COMMAND = ("~/.local/bin/cua-driver", "mcp")      # Cua Driver; its CuaDriver.app holds the permissions
+MAC_VERSION_TIMEOUT = 5
+
+
+def mac_command():
+    """The labhand-mac server's argv as beacon's `setup-project --allow-mac` writes it (beacon.project.mac_command):
+    $LABHAND_MAC_MCP_COMMAND (a JSON array of strings: the program, then its args; blank = unset), else
+    `~/.local/bin/cua-driver mcp`. A program given as a path (`~` or a separator) is made absolute, a bare name stays
+    (PATH lookup), args as given. Returns (argv, None), or (None, why) for a malformed value."""
+    raw = os.environ.get(MAC_COMMAND_ENV, "").strip()
+    if not raw:
+        argv = list(MAC_DEFAULT_COMMAND)
+    else:
+        try:
+            argv = json.loads(raw)
+        except (ValueError, RecursionError) as e:     # RecursionError: absurdly deep nesting
+            return None, f"not valid JSON ({str(e)[:120]})"
+        if not (isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv) and argv[0].strip()):
+            return None, f"not a non-empty JSON array of strings with a non-empty program: {raw[:120]!r}"
+    prog = argv[0]
+    if prog.startswith("~") or os.sep in prog or (os.altsep and os.altsep in prog):
+        prog = os.path.abspath(os.path.expanduser(prog))
+    return [prog] + argv[1:], None
+
+
+def _version_of(prog):
+    """`prog --version`'s first line, or why there is none. Output goes to a file, not a pipe (a child left behind
+    cannot hold doctor up), in a session of its own, whose group is killed on timeout."""
+    import signal
+    import tempfile
+    with tempfile.TemporaryFile() as out:
+        try:
+            p = subprocess.Popen([prog, "--version"], stdin=subprocess.DEVNULL, stdout=out, stderr=out,
+                                 start_new_session=True, cwd="/",
+                                 env={k: v for k, v in os.environ.items() if k != "PYTHONPATH"})
+        except OSError as e:
+            return f"--version could not run ({e.strerror or e})"
+        try:
+            rc = p.wait(timeout=MAC_VERSION_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+            return f"--version gave no answer within {MAC_VERSION_TIMEOUT} s"
+        out.seek(0)
+        text = out.read(4096).decode("utf-8", "replace").strip()
+    first = (text.splitlines() or [""])[0][:120]
+    if rc != 0:
+        return f"--version exited {rc}" + (f" ({first})" if first else "")
+    return first or "--version printed nothing"
 
 
 def _mac_row(row):
-    """doctor: informational only (OK / INFO, never FAIL): whether `--allow-mac` tasks can start labhand-mac."""
-    py = mac_python()
-    if not _executable(py):
-        row("INFO", "labhand-mac", f"{py} not found ($LABHAND_MAC_PYTHON): `--allow-mac` tasks get no Mac tools")
+    """doctor: informational only (OK / INFO, never FAIL): the labhand-mac command beacon writes for `--allow-mac`."""
+    src = f"${MAC_COMMAND_ENV}" if os.environ.get(MAC_COMMAND_ENV, "").strip() else "default, no $" + MAC_COMMAND_ENV
+    argv, bad = mac_command()
+    if bad:
+        row("INFO", "labhand-mac", f"${MAC_COMMAND_ENV} is malformed: {bad}; expected a JSON array, the program then "
+            'its args, e.g. ["/path/to/engine", "mcp"]: `--allow-mac` setup refuses it')
         return
-    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}     # as an MCP server starts: no beacon_home
-    try:
-        p = subprocess.run([py, "-c", "import labhand.mac_mcp_server"], capture_output=True, text=True, timeout=30,
-                           env=env, cwd=os.path.expanduser("~"))
-        ok, why = p.returncode == 0, ((p.stderr or p.stdout).strip().splitlines() or [""])[-1][:160]
-    except (OSError, subprocess.SubprocessError) as e:
-        ok, why = False, str(e)[:160]
-    row("OK" if ok else "INFO", "labhand-mac", f"{py} · " + ("imports labhand.mac_mcp_server" if ok else
-        f"cannot import labhand.mac_mcp_server ({why}): `--allow-mac` tasks get no Mac tools"))
+    prog, cmd = argv[0], " ".join(argv)
+    path = prog if os.path.isabs(prog) else shutil.which(prog)
+    if not path or not os.path.exists(path):
+        row("INFO", "labhand-mac", f"{cmd} ({src}): {prog} not found: `--allow-mac` tasks get no Mac tools")
+    elif not _executable(path):
+        row("INFO", "labhand-mac", f"{cmd} ({src}): {path} is not an executable file: `--allow-mac` tasks get no "
+            "Mac tools")
+    else:
+        row("OK", "labhand-mac", f"{cmd} ({src}) · {_version_of(path)}")
 
 
 def cmd_doctor(args):

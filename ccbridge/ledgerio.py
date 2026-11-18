@@ -7,9 +7,10 @@ stays stdlib-only and uses beacon's rules unchanged. Every write is made as acto
 """
 import json
 import os
-import signal
 import subprocess
 import time
+
+from . import proctree
 
 HELPER = r'''
 import json, sys
@@ -209,16 +210,28 @@ def timeout_message(op, args, timeout, vt, task=None):
             f"retrying.")
 
 
+def _ps_table():
+    """The process snapshot `_kill_group` decides from (`proctree.ps_table`; looked up here at call time, the tests'
+    seam)."""
+    return proctree.ps_table()
+
+
+def _popen_tagged(args, env, **kw):
+    """Popen in its own session with a fresh kill tag in its environment (inherited by its descendants: how
+    `_kill_group` finds one re-parented to pid 1)."""
+    tag = proctree.new_tag()
+    p = subprocess.Popen(args, env=proctree.tagged_env(env, tag), start_new_session=True, **kw)
+    p.ccb_kill_tag = tag
+    return p
+
+
 def _kill_group(p):
-    """Kill the helper's whole process group and reap the helper. beacon's verify child (a shell running the
-    verify command) shares that group; killing only the helper would leave it running, re-parented to pid 1."""
-    try:
-        os.killpg(p.pid, signal.SIGKILL)
-    except OSError:                  # the group is already gone (or not ours): at least the helper itself
-        try:
-            p.kill()
-        except OSError:
-            pass
+    """Kill the helper (or a pre-check's shell), its whole process group and every process it started that can still
+    be found (`proctree.kill_tree`: descendants by ppid, also in a session / process group of their own (beacon's
+    verify child runs with start_new_session), plus processes carrying its kill tag (re-parented ones), each
+    identity-checked (pid + start time) before any kill, anything stopped and dropped resumed; a helper already reaped
+    is never signalled), then reap the helper. Without ps: the helper's group only."""
+    proctree.kill_tree(p, getattr(p, "ccb_kill_tag", None), snapshot=lambda: _ps_table())
     try:     # reap; the pipes reach EOF once every process holding them is gone
         return p.communicate(timeout=5)     # -> (stdout, stderr): everything they wrote, before the kill too
     except (subprocess.TimeoutExpired, OSError, ValueError):
@@ -246,14 +259,13 @@ def helper_env(beacon_home, base=None):
 def run_check(cmd, cwd, timeout, env=None):
     """Run a verify command once the way beacon runs it (beacon/shellrun.py: `/bin/sh -c CMD`, stdout and stderr
     merged, the candidate only in BEACON_CANDIDATE: empty here, there is no candidate yet), in `cwd`, with `env`
-    (the environment beacon's verify will get; ours by default), in its own session; on timeout its whole process
-    group is killed and reaped (`_kill_group`) and the output written so far is kept (beacon: "its output so far").
+    (the environment beacon's verify will get; ours by default), in its own session with a kill tag; on timeout its whole process
+    group and tree are killed and reaped (`_kill_group`) and the output written so far is kept (beacon: "its output so far").
     -> {"exit": int or None, "timed_out": bool, "tail": last CHECK_TAIL lines, "seconds": float}."""
     env = dict(os.environ if env is None else env, BEACON_CANDIDATE="")
     t0 = time.monotonic()
-    p = subprocess.Popen(cmd, shell=True, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                         stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                         start_new_session=True)
+    p = _popen_tagged(cmd, env, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                      stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
     try:
         out, _ = p.communicate(timeout=timeout)
         code, timed_out = p.returncode, False
@@ -273,10 +285,9 @@ def _run(beacon_python, beacon_home, run, op, args, timeout, vt=None, task=None)
     env = helper_env(beacon_home)
     payload = json.dumps(dict(args, op=op, run=run))
     try:
-        # its own session, so its own process group: a timeout kills the helper and everything it started
-        p = subprocess.Popen([beacon_python, "-c", HELPER, payload], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env, cwd=run,
-                             start_new_session=True)
+        # its own session, so its own process group, and a kill tag: a timeout kills everything it started
+        p = _popen_tagged([beacon_python, "-c", HELPER, payload], env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=run)
     except (OSError, subprocess.SubprocessError) as e:
         raise LedgerOpError(f"ledger op '{op}' could not start beacon's python {beacon_python!r}: {e}. Check "
                             f"beacon_python / beacon_home (`ccbridge config`, `ccbridge doctor`).")

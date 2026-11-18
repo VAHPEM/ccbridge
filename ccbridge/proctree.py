@@ -1,0 +1,142 @@
+# -*- coding: utf-8 -*-
+"""Killing a child process and everything it started (`ledgerio._kill_group`: the ledger helper, a verify pre-check).
+
+Who counts as a member of the tree:
+- every descendant of the root still linked by ppid, also one in a session / process group of its own (beacon's
+  verify child runs with start_new_session);
+- every process of this user whose environment carries the root's kill tag (`TAG_VAR=<hex>`, set in the root's
+  environment, inherited by its descendants), and their descendants: this reaches a descendant re-parented to pid 1
+  before the kill (a double fork, `nohup ... &` from a shell that exits). macOS shows the environment (`ps -E`) only
+  of non-platform binaries: a re-parented `/bin/sh` or `/bin/sleep` has no visible tag, nor has a process that
+  cleared its environment; such a process, once re-parented, is not found (the residual).
+
+Identity is (pid, start time `ps lstart`). Nothing is killed before the kill set is decided: the tree is frozen by
+SIGSTOP in rounds of fresh `ps` snapshots (a stopped process can neither fork nor exit, so its pid stays its own),
+then one snapshot taken after every stop decides: a stopped pid whose start time is still the one it had when it was
+seen as a member is killed; any other stopped pid (gone, reused, or of unknown start time) is resumed with SIGCONT
+and never killed. A root that is already reaped (`returncode` set) is never signalled, nor walked from: its pid may
+belong to someone else now; tagged processes are still killed. Standard library only."""
+import os
+import re
+import secrets
+import signal
+import subprocess
+
+TAG_VAR = "CCBRIDGE_KILL_TAG"
+_TAG_RE = re.compile(r"(?:^|\s)" + TAG_VAR + r"=([0-9a-f,]+)(?=\s|$)")
+PS_CMD = ["ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]
+PS_NOENV = ["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]   # a ps without -E: no tags
+
+
+def new_tag():
+    return secrets.token_hex(16)
+
+
+def tagged_env(env, tag):
+    """`env` with `tag` added to its kill tags (a tag it inherited is kept: an outer kill still finds the child)."""
+    old = env.get(TAG_VAR, "")
+    return dict(env, **{TAG_VAR: f"{old},{tag}" if _TAG_RE.fullmatch(f"{TAG_VAR}={old}") else tag})
+
+
+def _tags(text):
+    return frozenset(t for m in _TAG_RE.findall(text) for t in m.split(",") if len(t) == 32)
+
+
+def ps_table():
+    """-> {pid: (ppid, pgid, start, tags)} of every process (`ps -A -E -ww`: tags = the kill tags in its command line
+    and environment), or None when ps fails."""
+    for cmd in (PS_CMD, PS_NOENV):
+        try:
+            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                               timeout=10, env=dict(os.environ, LC_ALL="C"))
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if r.returncode == 0:
+            break
+    table = {}
+    for ln in r.stdout.splitlines() if r.returncode == 0 else ():
+        f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
+        if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
+            table[int(f[0])] = (int(f[1]), int(f[2]), " ".join(f[3:8]),
+                                _tags(f[8]) if len(f) > 8 else frozenset())
+    return table or None
+
+
+def _start(row):
+    return row[2] if len(row) > 2 else None      # a row without a start time can never be identity-checked
+
+
+def _tagged(row, tag):
+    return bool(tag) and len(row) > 3 and tag in row[3]
+
+
+def members(table, root, tag):
+    """The pids of `table` in root's tree: root's descendants by ppid (root None: none), the processes tagged `tag`
+    and their descendants. Never root itself, pid 0 / 1, nor this process."""
+    kids = {}
+    for pid, row in table.items():
+        kids.setdefault(row[0], []).append(pid)
+    tagged = [pid for pid, row in table.items() if _tagged(row, tag)]
+    found, todo = set(tagged), ([root] if root is not None else []) + tagged
+    while todo:
+        for c in kids.get(todo.pop(), ()):
+            if c not in found:
+                found.add(c)
+                todo.append(c)
+    return found - {root, 0, 1, os.getpid()}
+
+
+def signal_pid(pid, sig, group=False):
+    try:
+        (os.killpg if group else os.kill)(pid, sig)
+    except OSError:                  # gone meanwhile, or not ours
+        pass
+
+
+def freeze(root, tag, snapshot, rounds=20):
+    """SIGSTOP root's group (root not None) and every member, in rounds of fresh snapshots until one finds nothing
+    new (or the bound). -> ({pid: start when seen as a member and stopped}, the last snapshot, taken after every
+    stop; None when ps failed)."""
+    if root is None and not tag:
+        return {}, None
+    if root is not None:
+        signal_pid(root, signal.SIGSTOP, group=True)
+    stopped, table = {}, None
+    for i in range(rounds + 1):
+        table = snapshot()
+        if table is None:
+            return stopped, None
+        new = {pid: _start(table[pid]) for pid in members(table, root, tag)
+               if pid not in stopped or stopped[pid] != _start(table[pid])}
+        if not new or i == rounds:   # the last round only checks (its snapshot follows every stop)
+            return stopped, table
+        for pid, st in new.items():
+            signal_pid(pid, signal.SIGSTOP)
+            stopped[pid] = st
+
+
+def kill_tree(p, tag=None, snapshot=ps_table):
+    """Kill `p` (a Popen in its own session), its process group and every member of its tree (module docstring).
+    Never reaps `p` (the caller does), never signals it once reaped."""
+    root = p.pid if p.returncode is None else None   # reading returncode does not reap
+    stopped, final = freeze(root, tag, snapshot)
+    kill = {pid for pid, st in stopped.items()
+            if st is not None and final and pid in final and _start(final[pid]) == st}
+    for pid in set(stopped) - kill:  # dropped (or ps failed: unverifiable): never leave it stopped, never kill it
+        if final is None or pid in final:
+            signal_pid(pid, signal.SIGCONT)
+    final = final or {}
+    # a group a killed member leads (the leader is stopped, so its group id cannot be reused), then each member
+    for pg in {final[pid][1] for pid in kill} & kill:
+        signal_pid(pg, signal.SIGKILL, group=True)
+    for pid in kill:
+        signal_pid(pid, signal.SIGKILL)
+    if root is None:
+        return
+    try:
+        os.killpg(root, signal.SIGKILL)
+    except OSError:                  # the group is already gone (or not ours): at least the helper itself
+        try:
+            p.kill()
+        except OSError:
+            pass

@@ -410,7 +410,8 @@ class TestCheckRound2(ProblemBase):
         with mock.patch.dict(os.environ, dict(self.env, **self.ENV), clear=True):
             worker = runner.child_env()
         added = {"PYTHONPATH", "BEACON_RUN", "BEACON_WATCHDOG", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
-                 "BEACON_API_URL", "BEACON_CANDIDATE", "PWD", "SHLVL", "_", "OLDPWD"}
+                 "BEACON_API_URL", "BEACON_CANDIDATE", "PWD", "SHLVL", "_", "OLDPWD",
+                 "CCBRIDGE_KILL_TAG"}   # ledgerio.run_check's own kill tag
         self.assertEqual({k: v for k, v in seen.items() if k not in added},
                          {k: v for k, v in worker.items() if k not in added and "\n" not in v})
         p = self.add(t, "the api url is passed on", "--verify", f"env > '{out}'; false", "--why", "F2",
@@ -459,6 +460,8 @@ class TestCheckRound2(ProblemBase):
         theirs, ours = _env_file(wd / "env-beacon.txt"), _env_file(wd / "env-check.txt")
         self.assertEqual(theirs.pop("BEACON_CANDIDATE"), "beacon")
         self.assertEqual(ours.pop("BEACON_CANDIDATE"), "")
+        for env_seen in (theirs, ours):
+            env_seen.pop("CCBRIDGE_KILL_TAG", None)                      # each op's own kill tag (ledgerio)
         self.assertEqual(ours, theirs)
         self.assertEqual((wd / "env-beacon.txt").read_text().splitlines()[-1],
                          (wd / "env-check.txt").read_text().splitlines()[-1])

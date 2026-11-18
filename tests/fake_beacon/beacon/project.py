@@ -8,19 +8,29 @@ import os
 BLOCK = "\n<!-- beacon worker rules -->\nrules\n<!-- /beacon -->\n"
 
 
-def setup_project(project):
+def setup_project(project, allow_labhand=False, allow_mac=False):
+    """--allow-labhand / --allow-mac add the `labhand` / `labhand-mac` server, like the real one."""
     claude = os.path.join(project, "CLAUDE.md")
     if os.path.exists(claude):
         with open(claude) as fh, open(claude + ".beacon-bak", "w") as bak:
             bak.write(fh.read())
     with open(claude, "a") as fh:
         fh.write(BLOCK)
+    servers = ['"beacon": {}'] + (['"labhand": {}'] if allow_labhand else []) + (['"labhand-mac": {}'] if allow_mac else [])
+    if os.environ.get("FAKE_SETUP_KEEP_MAC") and not allow_mac:    # a setup that keeps a labhand-mac it found
+        try:
+            with open(os.path.join(project, ".mcp.json")) as fh:
+                if '"labhand-mac"' in fh.read():
+                    servers.append('"labhand-mac": {}')
+        except OSError:
+            pass
     with open(os.path.join(project, ".mcp.json"), "w") as fh:
-        fh.write('{"mcpServers": {"beacon": {}}}')
+        fh.write('{"mcpServers": {' + ", ".join(servers) + '}}')
     if os.environ.get("FAKE_TEARDOWN_BAK") == "old":
         with open(claude + ".beacon-bak.old", "w") as fh:
             fh.write("an older run's copy of Ve's CLAUDE.md\n")
-    return ["CLAUDE.md: added worker rules", ".mcp.json: added beacon MCP server"]
+    return (["CLAUDE.md: added worker rules", ".mcp.json: added beacon MCP server"]
+            + ([".mcp.json: added labhand-mac MCP server (--allow-mac)"] if allow_mac else []))
 
 
 def teardown_project(project, dry_run=False):

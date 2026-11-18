@@ -19,6 +19,10 @@ def _holds_arg(values):
 def cmd_task_new(args):
     holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
     race = getattr(args, "race", None)
+    allow_mac = bool(getattr(args, "allow_mac", False))
+    if race is not None and allow_mac:
+        raise UsageError("--race with --allow-mac is refused: --allow-mac holds the exclusive mac-desktop (one mouse "
+                         "and keyboard), so the workers would run one after the other, which is no race")
     if race is not None:
         try:
             orchestrator.race_check_args(race, args.worktree, holds)
@@ -40,7 +44,8 @@ def cmd_task_new(args):
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
-        sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window, holds=holds)
+        sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
+        holds=holds)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     if args.wait:
@@ -80,6 +85,10 @@ def cmd_task_show(args):
         print(f"graph {d['graph_url']}")
     holds = list(d.get("holds") or [])
     print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
+    access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
+        (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else [])
+    if access:
+        print("access " + "; ".join(access))
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
         print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))

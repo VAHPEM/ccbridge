@@ -5,7 +5,7 @@ import json
 import os
 import uuid
 
-from . import config, digest, jobs, orchestrator, view
+from . import config, digest, jobs, orchestrator, resources, view
 from .orchestrator import OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -49,6 +49,7 @@ def cmd_run(args):
     if not _executable(claude):
         raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
+    _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
     job = jobs.new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
                        permission_mode=mode, model=args.model or cfg["model"], session_id=str(uuid.uuid4()),
                        resume=False, parent=None, max_budget_usd=args.max_budget_usd,
@@ -79,6 +80,7 @@ def cmd_resume(args):
     if not _executable(claude):
         raise UsageError(f"claude CLI not found ({claude})")
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
+    _refuse_mac_leak(pm["cwd"])
     job = jobs.new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
                        cwd=pm["cwd"], claude=claude, permission_mode=mode, model=args.model or pm.get("model") or "",
                        session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
@@ -109,8 +111,12 @@ def cmd_beacon(args):
         raise UsageError("a new beacon run needs --checklist FILE (or --run an existing run)")
     checklist_text = read_text_arg(args.checklist, "checklist") if args.checklist else ""
     title = args.title or title_of(checklist_text, os.path.basename(project))
-    job = jobs.new_job(title, "beacon", cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
-                       permission_mode=mode, model=args.model or cfg["model"], session_id=None)
+    fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
+                  model=args.model or cfg["model"], session_id=None, allow_labhand=bool(args.allow_labhand),
+                  allow_mac=bool(getattr(args, "allow_mac", False)))
+    if args.no_setup:
+        _refuse_mac_leak(project, fields["allow_mac"])
+    job = _new_beacon_job(title, fields)
     if not run:
         run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
         job.update(beacon_run=run)
@@ -119,14 +125,43 @@ def cmd_beacon(args):
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
         steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set))
     if not args.no_setup:
-        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand))
+        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand, fields["allow_mac"]))
     try:
         for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
             print(line)
     except OrchestratorError as e:
         raise UsageError(str(e))
+    why = orchestrator.mac_leak(project, fields["allow_mac"])    # a setup-project that kept a labhand-mac
+    if why:
+        orchestrator.fail_job(job, why)
+        raise UsageError(why)
     job.update(command=beacon_command(job.meta))
     return launch(job, cfg, args)
+
+
+def _new_beacon_job(title, fields):
+    """A bare beacon job; with `--allow-mac` it holds `mac-desktop` (checked and written under the resource lock,
+    like a task's job): refused while another live job holds it or a queued task waits for it (no queue here)."""
+    if not fields.get("allow_mac"):
+        return jobs.new_job(title, "beacon", **fields)
+    holds = [resources.MAC]
+    with resources.lock():
+        blocked = resources.blockers(_NO_TASK, holds)
+        if blocked:
+            raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
+        me = os.getpid()
+        return jobs.new_job(title, "beacon", holds=holds, starter_pid=me, starter_start=jobs.proc_start(me), **fields)
+
+
+def _refuse_mac_leak(cwd, allow_mac=False):
+    """A job whose directory is wired with labhand-mac (e.g. left by a bare `beacon --allow-mac` job) needs
+    `--allow-mac` (and with it the `mac-desktop` hold): refused before any job exists."""
+    why = orchestrator.mac_leak(cwd, allow_mac)
+    if why:
+        raise UsageError(why)
+
+
+_NO_TASK = "(single job)"   # blockers' task id for a job without a task: every live holder and queued task counts
 
 
 def cmd_status(args):

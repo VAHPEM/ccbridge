@@ -28,7 +28,8 @@ def main(argv):
         if os.environ.get("FAKE_BEACON_SETUP_FAIL"):
             print("setup broke", file=sys.stderr)
             return 4
-        print("Changed:\n  " + "\n  ".join(project.setup_project(argv[1])))
+        print("Changed:\n  " + "\n  ".join(project.setup_project(argv[1], allow_labhand="--allow-labhand" in argv,
+                                                                   allow_mac="--allow-mac" in argv)))
         return 0
     if cmd == "status":
         print("\n".join(f"{p['id']} [{p['status']}] {p['title']}" for p in ledger.load(arg(argv, "--run"))["problems"]))

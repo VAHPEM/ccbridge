@@ -76,6 +76,28 @@ def cmd_config(args):
     return 0
 
 
+def mac_python():
+    """The python that runs the labhand-mac MCP server (`--allow-mac`): $LABHAND_MAC_PYTHON, else ~/venvs/lab/bin/python."""
+    return os.path.expanduser(os.environ.get("LABHAND_MAC_PYTHON") or "~/venvs/lab/bin/python")
+
+
+def _mac_row(row):
+    """doctor: informational only (OK / INFO, never FAIL): whether `--allow-mac` tasks can start labhand-mac."""
+    py = mac_python()
+    if not _executable(py):
+        row("INFO", "labhand-mac", f"{py} not found ($LABHAND_MAC_PYTHON): `--allow-mac` tasks get no Mac tools")
+        return
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}     # as an MCP server starts: no beacon_home
+    try:
+        p = subprocess.run([py, "-c", "import labhand.mac_mcp_server"], capture_output=True, text=True, timeout=30,
+                           env=env, cwd=os.path.expanduser("~"))
+        ok, why = p.returncode == 0, ((p.stderr or p.stdout).strip().splitlines() or [""])[-1][:160]
+    except (OSError, subprocess.SubprocessError) as e:
+        ok, why = False, str(e)[:160]
+    row("OK" if ok else "INFO", "labhand-mac", f"{py} · " + ("imports labhand.mac_mcp_server" if ok else
+        f"cannot import labhand.mac_mcp_server ({why}): `--allow-mac` tasks get no Mac tools"))
+
+
 def cmd_doctor(args):
     cfg = config.load()
     rows = []
@@ -123,6 +145,7 @@ def cmd_doctor(args):
         row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
     except OrchestratorError as e:
         row("WARN", "beacon", str(e))
+    _mac_row(row)
     waits = orchestrator.usage_waits(cfg)
     if waits:
         row("WARN", "usage limit", orchestrator.usage_warning(waits).replace("WARNING: ", "", 1))

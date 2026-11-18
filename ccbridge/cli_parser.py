@@ -61,6 +61,9 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
+    p.add_argument("--allow-mac", action="store_true",
+                   help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's mouse, keyboard, screen); "
+                        "the job holds mac-desktop (refused while another live job holds it)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)
@@ -79,14 +82,17 @@ def build_parser():
     p.add_argument("--model")
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
-    p.add_argument("--allow-labhand", action="store_true")
+    p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
+    p.add_argument("--allow-mac", action="store_true",
+                   help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
+                        "screen); implies --hold mac-desktop. Not with --race")
     p.add_argument("--hold", action="append", metavar="R[,R...]",
-                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, or any "
+                   help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--race", type=int, metavar="N",
                    help="search work: N (2-5) workers race on the same task, each in its own worktree (ids "
                         "<race>-r1..-rN); the first whose problems all pass wins, the others are stopped. Not with "
-                        "--worktree no or --hold")
+                        "--worktree no, --hold or --allow-mac")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)

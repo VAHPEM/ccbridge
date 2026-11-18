@@ -21,7 +21,9 @@ WELL_KNOWN = {
     "windows-desktop": "the Windows interactive desktop (labhand win_* GUI tools, Frida with desktop=True)",
     "utm": "UTM power control (labhand.utm: start / stop / revert / snapshot)",
     "kali": "a long job that occupies the Kali VM",
+    "mac-desktop": "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)",
 }
+MAC = "mac-desktop"      # implied by `--allow-mac` (two workers driving one mouse / keyboard would collide)
 
 
 class ResourceError(ValueError):

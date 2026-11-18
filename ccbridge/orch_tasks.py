@@ -2,6 +2,7 @@
 """Task lifecycle: create a task (worktree decision), start it (beacon init + setup + watch), continue
 it (with a note for the next job), change the resources it holds."""
 import contextlib
+import json
 import os
 import time
 
@@ -17,12 +18,17 @@ from .orch_finish import backups_in, is_wired
 
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
-                mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None):
+                mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
+                allow_mac=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
+    `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`)."""
     refuse_inside_worker()
+    allow_mac = bool(allow_mac)
+    if allow_mac and (extra or {}).get("race"):
+        raise OrchestratorError("--race with --allow-mac is refused: mac-desktop is exclusive, which is no race")
     try:
-        holds = resources.parse(holds)
+        holds = resources.parse(list(holds or ()) + ([resources.MAC] if allow_mac else []))
     except resources.ResourceError as e:
         raise OrchestratorError(str(e))
     bhome, _ = beacon_paths(cfg)
@@ -54,11 +60,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
-                       model=model or cfg["model"], sets=list(sets or []), allow_labhand=allow_labhand, holds=holds,
-                       **(extra or {}))
+                       model=model or cfg["model"], sets=list(sets or []), allow_labhand=allow_labhand,
+                       allow_mac=allow_mac, holds=holds, **(extra or {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-    lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")]
+    lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")
+             + (" · Mac access (labhand-mac)" if allow_mac else "")]
     fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
               "worktree_reason": why}
     if use_wt:
@@ -172,8 +179,11 @@ def start_task(t, cfg, window=True):
         if not os.path.exists(os.path.join(run, "ledger.db")):
             steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
                                     d.get("sets")))
-        if not d.get("pre_wired") and not d.get("wired"):
-            steps.append(setup_step(bpy, wd, d.get("allow_labhand")))
+        wires = not d.get("pre_wired") and not d.get("wired")
+        if wires:
+            steps.append(setup_step(bpy, wd, d.get("allow_labhand"), d.get("allow_mac")))
+        else:
+            _refuse_mac_leak(t, job, wd)      # setup skipped: nothing would re-wire the directory
         try:
             out = run_steps(job, steps, beacon_env(job.meta), wd)
         except OrchestratorError:
@@ -181,8 +191,12 @@ def start_task(t, cfg, window=True):
                 if t.data.get("status") != "lost":
                     t.update(status="active", queued_reason=None, waiting_for=None)
             raise
-        if any(s[3] == "setup-project" for s in steps):
+        if wires:
             t.update(wired=True)
+            _refuse_mac_leak(t, job, wd)      # a setup-project that kept a labhand-mac server it found
+        elif d.get("allow_mac") and d.get("pre_wired") and not _has_mac_server(wd):
+            out.append("WARNING: --allow-mac not applied: the project was wired before this task (setup-project "
+                       "skipped) and its .mcp.json has no labhand-mac server")
         url = write_graph(cfg, run)
         if url:
             t.update(graph_url=url)
@@ -190,7 +204,8 @@ def start_task(t, cfg, window=True):
         with _race_lock(t):      # its race decided while it was starting: lost, the job gets no runner
             _refuse_lost(t)
             pid = jobs.spawn_runner(job)
-            t.update(status="active", pending_note=None, queued_reason=None, waiting_for=None)
+            # error: a refused start's reason (`failed_to_start`), stale once a job runs
+            t.update(status="active", pending_note=None, queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
         # a job that never got its runner must not stay "starting": it would hold its resources for as long
         # as this process lives (a `tick --wait` can live for minutes)
@@ -205,6 +220,39 @@ def start_task(t, cfg, window=True):
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
     return job, out
+
+
+def mac_leak(wd, allow_mac):
+    """The refusal text when the directory's MCP config names labhand-mac (Mac control) while the job has no
+    `--allow-mac` (so it holds no `mac-desktop`), else None."""
+    if allow_mac or not _has_mac_server(wd):
+        return None
+    return (f"{os.path.join(wd, MCP_CONFIG)} names the labhand-mac server (Mac control), wired before without "
+            f"--allow-mac: run `beacon teardown-project` on {wd}, or start with --allow-mac (a task: recreate it "
+            "with --allow-mac)")
+
+
+def _refuse_mac_leak(t, job, wd):
+    """Refuse the start (the job failed, the task `failed_to_start`) when `mac_leak` finds labhand-mac."""
+    why = mac_leak(wd, t.data.get("allow_mac"))
+    if why:
+        fail_job(job, why)
+        with _race_lock(t):
+            if t.data.get("status") != "lost":
+                t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
+        raise OrchestratorError(why)
+
+
+MCP_CONFIG = ".mcp.json"     # the project's MCP config, where beacon's setup-project wires its servers
+
+
+def _has_mac_server(wd):
+    """Whether the project's MCP config (beacon's wiring) names the labhand-mac server."""
+    try:
+        with open(os.path.join(wd, ".mcp.json"), encoding="utf-8") as fh:
+            return "labhand-mac" in (json.load(fh).get("mcpServers") or {})
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
 NOTE_SEP = "\n\n"   # between the notes of several `task continue --note` that reach the same next job
@@ -274,10 +322,16 @@ def set_holds(t, holds=(), clear=False, why=""):
     if d.get("race") and new:
         raise OrchestratorError(f"task {t.id} races in {d['race']}: a race sibling holds no resource (an exclusive "
                                 "resource would run the workers one after the other, which is no race)")
+    kept = d.get("allow_mac") and resources.MAC not in new
+    if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
+        new = sorted(new + [resources.MAC])
     old = list(d.get("holds") or [])
     t.update(holds=new)
     t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
     out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"]
+    if kept:
+        out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this "
+                   "Mac's one mouse and keyboard)")
     j = t.last_job
     if st == "running" and j is not None:
         now = jobs.holds_now(j)

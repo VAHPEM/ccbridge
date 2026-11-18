@@ -140,8 +140,9 @@ ccbridge board                    # every task and job, and what needs the orche
   jobs hold: `ccbridge task new ... --hold windows-desktop` (comma lists, the flag may repeat; a name
   matches `[a-z0-9][a-z0-9-]*`, anything else is refused with exit 2). Well-known names:
   `windows-desktop` (the Windows interactive desktop: labhand `win_*` GUI tools, Frida with
-  `desktop=True`), `utm` (UTM power control, `labhand.utm`), `kali` (a long job that occupies Kali); any
-  other name works the same. The holds are stored in `task.json` and shown by `task show` and `board`.
+  `desktop=True`), `utm` (UTM power control, `labhand.utm`), `kali` (a long job that occupies Kali),
+  `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
+  `--allow-mac`, below); any other name works the same. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -159,6 +160,36 @@ ccbridge board                    # every task and job, and what needs the orche
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
   **Scheduling only:** ccbridge cannot stop a worker from calling a lab tool its task did not declare;
   the spec names the resources the task holds, and `--hold` must match it.
+- **This Mac's own desktop (`--allow-mac`).** `ccbridge task new ... --allow-mac` gives the task's worker
+  the `labhand-mac` MCP server (labhand's `labhand.mac_mcp_server`): it can see this Mac's screen and move
+  the mouse, click and type on it, like the labhand tools do for the VMs, free-action (labhand keeps an
+  audit log). It is a separate server from `labhand`: `--allow-labhand` (the lab VMs) does **not** give
+  Mac control, `--allow-mac` does not give the VMs, and a task may have neither, either or both. The flag
+  is stored in `task.json` (`allow_mac`) and passed as `beacon setup-project ... --allow-mac` whenever
+  ccbridge wires the project: the first start, a start from the queue (`tick`) and a `task continue` after
+  a refused start (beacon wires `labhand-mac` into the project's `.mcp.json`, enables it and allows
+  `mcp__labhand-mac`; `task finish` / `abandon` teardown removes it). A project that was already wired
+  before the task is not wired again: if its `.mcp.json` lacks `labhand-mac`, the start says
+  "WARNING: --allow-mac not applied". **Implied hold:** two workers driving one mouse and keyboard would
+  collide, so an `--allow-mac` task holds `mac-desktop` automatically, merged with any `--hold` (it queues
+  like any other holder). `task hold TASK --clear` (or a list without `mac-desktop`) on an `--allow-mac`
+  task **keeps** `mac-desktop` and says so ("mac-desktop kept: the task was created with --allow-mac");
+  the worker keeps the tools, so the lock stays. `--allow-mac` with `--race` is refused with exit 2 (an
+  exclusive resource is no race). A bare `ccbridge beacon ... --allow-mac` job holds `mac-desktop` too and
+  is refused (exit 2) while another live job holds it or a queued task waits for it. **A bare job's wiring
+  stays:** bare jobs are never torn down, so after `ccbridge beacon --cwd D ... --allow-mac` the directory D
+  keeps `labhand-mac` in its `.mcp.json` (Mac control) until `beacon teardown-project D`. A later start in a
+  directory that already names `labhand-mac` without `--allow-mac` is **refused** (its worker would get Mac
+  control without holding `mac-desktop`): a task ends `failed_to_start` (exit 2; `task continue` it after the
+  teardown, or recreate it with `--allow-mac`), and `ccbridge beacon` (with `--no-setup`, or a setup that kept
+  the server), `ccbridge run --cwd D` and `ccbridge resume` are refused with exit 2 before a worker starts. The
+  error names the file and the remedy. `board` marks such a
+  task `· mac`, `task show` prints `access mac: labhand-mac ...`, and `ccbridge doctor` says (INFO only,
+  never a failure) whether the labhand-mac python (`$LABHAND_MAC_PYTHON`, else `~/venvs/lab/bin/python`)
+  can `import labhand.mac_mcp_server`. **Ve grants the macOS permissions once:** System Settings →
+  Privacy & Security → **Accessibility** (mouse and keyboard) and **Screen Recording** (screenshots) for
+  the app responsible for the worker's processes (the app the job runs under, e.g. Terminal or the
+  python that runs labhand-mac); without them the tools fail and macOS may show a prompt nobody answers.
 - **`tick --wait N`** returns when something needs the orchestrator, when nothing runs, or after N
   seconds (exit 3). What already needed the orchestrator before the tick began (a task waiting for
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
@@ -199,7 +230,7 @@ after the other.
 
 - **Creation.** `--race N` (2 to 5) creates N sibling tasks `<race id>-r1` ... `-rN` with the same
   checklist and spec, each in its own worktree on its own branch (`--worktree yes` is implied;
-  `--worktree no` and `--hold` are refused with exit 2; plans have no race). Each sibling's `spec.md`
+  `--worktree no`, `--hold` and `--allow-mac` are refused with exit 2; plans have no race). Each sibling's `spec.md`
   gets one paragraph (`# Race`): it is worker k of N racing on the same task in separate worktrees, the
   first whose problems all pass wins, and it must not coordinate with or look for the others. The
   siblings start like any task: within `max_parallel`, the rest queued for `tick`. The race itself is
@@ -288,13 +319,14 @@ ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
 `auto`, `--permission-prompts none` and a report contract (`## CCBRIDGE REPORT`: STATUS, SUMMARY,
 CHANGES, VERIFICATION, DECISIONS, OPEN, NEXT). `resume JOB` continues the same session. `beacon
---cwd … --checklist …` is a bare beacon job without a dossier.
+--cwd … --checklist …` is a bare beacon job without a dossier (`--allow-labhand` / `--allow-mac` as for
+a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it is taken).
 
 ## All commands
 
 | command | does |
 |---|---|
-| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--wait S]` | create + start (or queue) a task |
+| `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new ... --race N` / `race RACE_ID\|TASK` | N workers race on one task in separate worktrees; the first whose problems all pass wins / the race's workers and winner |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |

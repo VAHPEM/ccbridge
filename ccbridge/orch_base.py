@@ -101,9 +101,11 @@ def write_graph(cfg, run):
     return ledgerio.graph_url(cfg, run)
 
 
-def setup_step(bpy, project, allow_labhand):
+def setup_step(bpy, project, allow_labhand, allow_mac=False):
+    """beacon's setup-project; `--allow-labhand` (the lab VMs) and `--allow-mac` (the labhand-mac server: this
+    Mac's own desktop) are independent of each other."""
     cmd = [bpy, "-m", "beacon", "setup-project", project, "--python", bpy, "--mcp-python", bpy]
-    return cmd + (["--allow-labhand"] if allow_labhand else [])
+    return cmd + (["--allow-labhand"] if allow_labhand else []) + (["--allow-mac"] if allow_mac else [])
 
 
 def ledger_state(cfg, t):

@@ -175,6 +175,7 @@ Two ways, the same tests (fake claude/beacon, needs git):
   right after the parallel ones, with `python3 -m pytest tests -q --durations=30` and `/usr/bin/time` (load ~4-6).
   The time is the tests' subprocesses (each test runs `python -m ccbridge`, git, ps, the fake beacon and the ledger
   helper many times; 140-170 s of CPU), not waits; it was 366 s before the C6 work.
+- **Hermetic against what ccbridge / beacon set for their children**: `tests/conftest.py` (`tests/hermetic_env.py`) removes `CCBRIDGE_KILL_TAG`, every other `CCBRIDGE_*`, `BEACON_RUN` / `BEACON_WATCHDOG` / `CLAUDECODE`, `BEACON_CANDIDATE` / `BEACON_API_URL` / `BEACON_API_KEY(_FILE)`, the API keys and a beacon_home on PYTHONPATH before any test, so the suite passes as a verify or inside a worker (tests `tests/test_env_hermetic.py`: `test_env_hermetic_*`).
 
 Timing-sensitive tests wait on events (`tests/timing_gate/`: a gate that starts a timeout's count once the slow child
 has started, marks when tick has taken its baseline / done a round, `slow_env` for the `test_load_robust_*` tests; a

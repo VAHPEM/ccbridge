@@ -1,14 +1,16 @@
 # -*- coding: utf-8 -*-
-"""ccbridge command line. Exit codes: 0 ok, 1 error, 2 usage, 3 still running / nothing needs you yet.
+"""ccbridge command line. Exit codes: 0 ok, 1 an operation failed (OperationFailed, git / timeout / file errors:
+inspect the state), 2 usage or refused (UsageError, OrchestratorError, an unknown or ambiguous job / task id:
+nothing was changed), 3 still running / nothing needs you yet (EXIT_RUNNING).
 
 Each command's handler lives in its group module (cli_jobs, cli_tasks, cli_ledger, cli_plans, cli_board,
-cli_admin; shared helpers in cli_base), its parser in cli_parser. This module re-exports every name
+cli_admin, cli_frozen; shared helpers in cli_base), its parser in cli_parser. This module re-exports every name
 (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
 import sys
 
 from . import __version__, config, digest, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
-from .orchestrator import OrchestratorError
+from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
 from .cli_base import (  # noqa: F401
@@ -36,6 +38,9 @@ from .cli_board import (  # noqa: F401
 from .cli_admin import (  # noqa: F401
     cmd_cleanup, cmd_window_internal, cmd_run_config, cmd_config, cmd_doctor
 )
+from .cli_frozen import (  # noqa: F401
+    cmd_refresh_frozen, frozen_row, source_state
+)
 from .cli_parser import (  # noqa: F401
     build_parser
 )
@@ -46,12 +51,15 @@ def main(argv=None):
     args = ap.parse_args(argv)
     try:
         return args.fn(args) or 0
+    except OperationFailed as e:        # before OrchestratorError, its base class
+        print(f"ccbridge: {e}", file=sys.stderr)
+        return 1
     except (UsageError, OrchestratorError) as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2
-    except LookupError as e:
+    except LookupError as e:    # tasks / jobs / races .resolve: an unknown or ambiguous id, nothing attempted
         print(f"ccbridge: {e}", file=sys.stderr)
-        return 1
+        return 2 if type(e) is LookupError else 1      # a stray KeyError / IndexError is a failure, not a refusal
     except BrokenPipeError:     # before OSError, its base class
         return 0
     except (GitError, subprocess.TimeoutExpired, OSError) as e:    # a git, timeout or file failure: no traceback

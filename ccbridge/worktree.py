@@ -46,6 +46,47 @@ def untracked_backups(path):
     return sorted(out)
 
 
+def untracked_droppings(path, patterns):
+    """The `patterns` (root-relative; "dir/" = a directory, else a file) present in `path` as untracked, not ignored
+    paths: a file that git does not track, a directory that holds untracked files and no tracked one. A tracked
+    file of the same name, or a directory with any tracked file, is not one. -> sorted patterns as given."""
+    p = git(["ls-files", "-z", "--others", "--exclude-standard"], path, check=False)
+    if p.returncode != 0:
+        return []
+    others = [f for f in p.stdout.split("\0") if f]
+    out = []
+    for pat in patterns or ():
+        name = pat.strip().lstrip("/")
+        if not name or name.startswith("..") or os.path.isabs(name):
+            continue
+        if name.endswith("/"):
+            if name[:-1] in others:          # an untracked symlink (or file) of that name: one entry
+                out.append(name[:-1])
+            elif any(f.startswith(name) for f in others) and not git(["ls-files", "--", name], path).stdout.strip():
+                out.append(name)
+        elif name in others:
+            out.append(name)
+    return sorted(set(out))
+
+
+def changed_paths(path):
+    """Every path `git status` reports changed under `path` (tracked changes, deletions, untracked files one by one;
+    ignored ones are never staged and not listed); a rename lists both sides. -> sorted relative paths."""
+    fields = git(["status", "--porcelain", "-z", "--untracked-files=all"], path).stdout.split("\0")
+    out, i = set(), 0
+    while i < len(fields):
+        f = fields[i]
+        i += 1
+        if len(f) < 4:
+            continue
+        out.add(f[3:])
+        if "R" in f[:2] or "C" in f[:2]:     # -z: the rename's source follows as its own field
+            if i < len(fields) and fields[i]:
+                out.add(fields[i])
+            i += 1
+    return sorted(out)
+
+
 def current_branch(path):
     p = git(["symbolic-ref", "--short", "-q", "HEAD"], path, check=False)
     return p.stdout.strip() if p.returncode == 0 else ""

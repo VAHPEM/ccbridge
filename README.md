@@ -117,7 +117,21 @@ ccbridge board                    # every task and job, and what needs the orche
   trailer block when it ends in one, else into a new last paragraph), and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
   (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
   changes that were already in the checkout when the task started are never swept into the task's
-  commit (the task's changes are then left uncommitted). `--no-commit` never creates a commit in either
+  commit (the task's changes are then left uncommitted). Before anything is torn down, a checkout-mode
+  finish that would commit also refuses (changing nothing) when the checkout is no longer on the branch
+  the task started on, and when a change it would commit was made after the task's last job ended (its
+  mtime or its ctime, or for a deleted file its directory's, is later than the job's end: the worker had
+  stopped, so it is Ve's or another tool's); it names those files: commit, move or revert them yourself, then
+  finish again. The ctime is set by the kernel on every write, rename, chmod and new file, so a file moved in
+  (`mv`) or restored with its old mtime (`cp -p`, `rsync -a`, `tar x`, `unzip`, `touch -t`) after the job
+  still counts as late. Gaps: an edit Ve makes (or a file Ve moves in) while the job runs cannot be told from
+  the worker's (give the task a worktree), nor one made with the system clock set back; and a chmod or xattr
+  on a worker's file after the job makes the finish refuse it (the safe side).
+  Untracked files other tools drop into a checkout (`finish_exclude`, default `.codex/`, `AGENTS.md`,
+  `.agents/`: Codex and multi-agent tools) are never staged by a finish commit, in either mode, and are
+  named ("not committed (finish_exclude, ...)"); they are left where they are (a worktree holding only
+  such files besides its committed work is still removed after the merge). A tracked file of the same
+  name, or a directory holding a tracked file, is committed as usual. `--no-commit` never creates a commit in either
   mode, not even a merge commit: in the checkout the changes stay uncommitted; a worktree task is not
   merged and its symlinked links are removed; when nothing is left to lose (no uncommitted change,
   tracked or untracked, no commit of the branch's own, as after a read-only review, and no backup in it,
@@ -290,10 +304,13 @@ ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, 
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
   `graph.html` (beacon's `write_board`); it reloads itself while the run is live. `graph` / `plan new`
-  / `task new` start a local server (`python3 -m http.server` on `127.0.0.1:graph_port`, default
+  / `task new` start a local server (`python3 -m ccbridge.graphserver` on `127.0.0.1:graph_port`, default
   8765, serving `beacon_runs`; pid in `~/.ccbridge/graph-server.pid`) and print
   `http://127.0.0.1:8765/<run>/graph.html`. A server, not `file://`: Claude in Chrome does not open
-  local files.
+  local files. It answers only requests whose `Host` header is `127.0.0.1:<port>`, `localhost:<port>` or
+  `[::1]:<port>`; any other Host, or none, gets 403, so a web page cannot read the runs through DNS
+  rebinding. An older ccbridge's plain `http.server` named in the pid file is replaced; another program on
+  the port is left alone and reported.
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
 - **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,
@@ -344,10 +361,14 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
+| `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
-Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
+Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
+when `problem add` / `problem set-verify` / `plan new` report it, a copy, a git / file error: inspect the state
+before retrying), 2 usage or refused (also an unknown or ambiguous job / task / race id; nothing was changed: fix
+the call or the state), 3 still running.
 
 ## Configuration — `~/.ccbridge/config.json`
 
@@ -366,6 +387,8 @@ Exit codes: 0 ok, 1 error, 2 usage or refused, 3 still running.
 | `max_parallel` | `3` | |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
+| `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
+| `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local graph server |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
@@ -469,14 +492,16 @@ ccbridge doctor
   `--set problem_approval=auto` of your own wins. Needs a beacon with `propose_problem` /
   `accept_problem` and the `proposed` status.
 - **beacon-frozen** holds a copy of `beacon/` *and* `labhand/` (beacon's VM tools import labhand). Refresh
-  both while no job runs: `rsync -a --exclude __pycache__ ~/labhand/beacon/ ~/beacon-frozen/beacon/` and
-  the same for `labhand/`; `~/beacon-frozen/.env` and `.ssh_keys` are symlinks to `~/labhand`'s, so the
+  both with `ccbridge refresh-frozen` (`--dry-run` first to see what changes): it refuses while any job is
+  live (starting included) and holds the lock every job start takes from that check through the copy, so
+  no job starts mid-copy; it runs `rsync -a --exclude __pycache__` for `beacon/` and `labhand/` (no
+  `--delete`) and records the copied commit in `FROZEN.json` (`doctor` shows it); `~/beacon-frozen/.env` and `.ssh_keys` are symlinks to `~/labhand`'s, so the
   copy finds the lab. A worker's own labhand MCP server is the user-scope one (`claude mcp list`) and
   never sees beacon-frozen: ccbridge keeps beacon_home off the worker's `PYTHONPATH`.
 - A stall (`lighthouse_exhausted`, `lighthouse_dry`, budgets, `max_sessions`) shows on `board` as
   "act as the lighthouse": the orchestrator adds a lead (`lead`) or reopens a node, then `task continue`.
-- In checkout mode, edits Ve makes in the checkout during a run end up in the task's commit; give a
-  task a worktree (`--worktree yes`) when you keep working in that repo.
+- In checkout mode, edits Ve makes in the checkout while a job runs end up in the task's commit (later ones
+  refuse the finish, see Finish); give a task a worktree (`--worktree yes`) when you keep working in that repo.
 - The brief / spec is passed as an argument, so it is visible in `ps` to other users of the Mac.
 - A job killed with SIGKILL (or a reboot) shows as `lost`; `task continue` relaunches the run.
 - **Terminal windows.** Each job's window follows it (`view -f`) and closes itself when the job ends,

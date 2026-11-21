@@ -72,7 +72,7 @@ class TestAllowMacFlag(MacBase):
 
     def test_allow_mac_passed_on_continue_after_a_refused_start(self):
         t, p = self.task("--allow-mac", env={"FAKE_BEACON_SETUP_FAIL": "1"}, check=False)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("--allow-mac", self.setups()[0])
         self.assertFalse(t.data.get("wired"))
         self.cc("task", "continue", t.id)                        # the flag comes from task.json, not the command
@@ -84,7 +84,7 @@ class TestAllowMacFlag(MacBase):
 
     def test_allow_mac_continue_without_flag_never_adds_it(self):
         t, p = self.task("--allow-labhand", env={"FAKE_BEACON_SETUP_FAIL": "1"}, check=False)
-        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.returncode, 1)
         self.cc("task", "continue", t.id)
         self.assertEqual(["--allow-mac" in a for a in self.setups()], [False, False])
         self.assertEqual(["--allow-labhand" in a for a in self.setups()], [True, True])
@@ -92,7 +92,7 @@ class TestAllowMacFlag(MacBase):
 
     def test_allow_mac_old_task_json_without_the_key(self):
         t, p = self.task(env={"FAKE_BEACON_SETUP_FAIL": "1"}, check=False)
-        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.returncode, 1)
         d = json.loads(t.p("task.json").read_text())
         d.pop("allow_mac")                                       # a task.json written before --allow-mac existed
         t.p("task.json").write_text(json.dumps(d))

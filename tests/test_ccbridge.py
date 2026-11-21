@@ -161,7 +161,7 @@ class TestRun(Base):
         p = self.cc("run", "--cwd", str(self.project), "--prompt", "x", "--permission-mode", "yolo", check=False)
         self.assertEqual(p.returncode, 2)
         p = self.cc("status", "nothing-like-this", check=False)
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)       # an unknown id is a refusal (C8 review F4)
 
     def test_child_env_drops_ccbridge_from_pythonpath(self):
         env_log = self.tmp / "env.jsonl"

@@ -140,7 +140,7 @@ class TestResourceLock(ResBase):
 
     def test_resource_lock_never_stale_after_a_failed_start(self):
         a, p = self.task("--hold", R, env={"FAKE_BEACON_SETUP_FAIL": "1"}, check=False)
-        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.returncode, 1)
         self.assertEqual(a.last_job.status(), "failed")
         self.assertEqual(jobs.holds_now(a.last_job), [])
         b = self.holder("b")                              # the failed start left nothing locked

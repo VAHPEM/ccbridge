@@ -282,7 +282,7 @@ class TestRaceCli(RaceBase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("refused", p.stderr)
         p = self.cc("race", "nope", check=False)
-        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.returncode, 2)       # an unknown id is a refusal (C8 review F4)
 
     def test_race_mode_cli_board_inside_worker_decides_nothing(self):
         rec, _ = self.race(2)

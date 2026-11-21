@@ -10,7 +10,7 @@ from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, wo
 from .contract import beacon_prompt  # noqa: F401
 from .runner import beacon_command, beacon_env, display_command, notify  # noqa: F401
 from .orch_base import (  # noqa: F401
-    WIRED_FILES, WORKER_OPEN, OrchestratorError, refuse_inside_worker, beacon_paths, inside, identity, run_steps,
+    WIRED_FILES, WORKER_OPEN, OrchestratorError, OperationFailed, refuse_inside_worker, beacon_paths, inside, identity, run_steps,
     fail_job, NO_MODEL_SETS, APPROVAL_SETS, init_steps, write_graph, setup_step, ledger_state, ledger_op
 )
 from .orch_tasks import (  # noqa: F401
@@ -19,7 +19,8 @@ from .orch_tasks import (  # noqa: F401
 from .orch_finish import (  # noqa: F401
     is_wired, backups_in, backup_files, worktree_backups, redundant_backup, TRAILER_RE, _trailer_key,
     dedupe_trailers, _ends_in_trailer_block, with_trailers, _default_message, teardown, finish_task,
-    _kept_worktree, abandon_task
+    _kept_worktree, abandon_task, commit_exclude, droppings_in,
+    work_end, checkout_refusal
 )
 from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config

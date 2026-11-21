@@ -5,6 +5,7 @@ import argparse
 from . import __version__, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_board import cmd_board, cmd_resources, cmd_tick
+from .cli_frozen import cmd_refresh_frozen
 from .cli_jobs import (
     cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
     cmd_wait, cmd_window
@@ -318,6 +319,12 @@ def build_parser():
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
     p.set_defaults(fn=cmd_cleanup)
+
+    p = sub.add_parser("refresh-frozen", help="copy the source repo's beacon/ and labhand/ into beacon_home "
+                       "(rsync, no --delete) and write FROZEN.json; refused while any job is live")
+    p.add_argument("--dry-run", action="store_true", help="only show what would change")
+    p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, ~/labhand)")
+    p.set_defaults(fn=cmd_refresh_frozen)
 
     p = sub.add_parser("_window", help=argparse.SUPPRESS)
     wsub = p.add_subparsers(dest="op", required=True)

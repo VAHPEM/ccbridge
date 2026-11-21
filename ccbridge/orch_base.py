@@ -14,7 +14,12 @@ WORKER_OPEN = ("todo", "in_progress")
 
 
 class OrchestratorError(Exception):
-    pass
+    """A refusal: nothing was changed; fix the call or the state, then retry (exit 2)."""
+
+
+class OperationFailed(OrchestratorError):
+    """Something was attempted and failed (a beacon step, teardown, a finish commit, a merge, a ledger helper,
+    a copy): inspect the state before retrying (exit 1)."""
 
 
 def refuse_inside_worker():
@@ -56,13 +61,13 @@ def run_steps(job, steps, env, cwd):
                 p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)
             except (OSError, subprocess.SubprocessError) as e:
                 fail_job(job, f"beacon {name} failed: {e}")
-                raise OrchestratorError(f"beacon {name} failed: {e}")
+                raise OperationFailed(f"beacon {name} failed: {e}")
             log.write(p.stdout + p.stderr + f"[exit {p.returncode}]\n")
             out.append(f"$ beacon {name} … exit {p.returncode}" + (("\n  " + p.stdout.strip().replace("\n", "\n  ")[:3000])
                                                                    if p.stdout.strip() else ""))
             if p.returncode != 0:
                 fail_job(job, f"beacon {name} exited {p.returncode}", output=(p.stdout + p.stderr)[-3000:])
-                raise OrchestratorError(f"beacon {name} exited {p.returncode}: {(p.stderr or p.stdout).strip()[-800:]}")
+                raise OperationFailed(f"beacon {name} exited {p.returncode}: {(p.stderr or p.stdout).strip()[-800:]}")
     return out
 
 
@@ -120,5 +125,7 @@ def ledger_op(cfg, t, op, **args):
     try:
         return ledgerio.call(bpy, bhome, t.data.get("beacon_run"), op, task=t.id, **args)
     except ledgerio.LedgerOpError as e:
-        msg = str(e)   # a timeout or a helper failure names the op itself; beacon's refusals do not
-        raise OrchestratorError(msg if msg.startswith("ledger op '") else f"{op} refused: {msg}")
+        msg = str(e)   # a timeout or a helper failure names the op itself (exit 1); beacon's refusals do not (exit 2)
+        if msg.startswith("ledger op '"):
+            raise OperationFailed(msg)
+        raise OrchestratorError(f"{op} refused: {msg}")

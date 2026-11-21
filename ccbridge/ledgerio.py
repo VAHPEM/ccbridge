@@ -334,35 +334,70 @@ def server_url(cfg):
 
 
 def _answers(url):
+    """None when nothing answers at `url`, else True when it is ccbridge's graph server (its mark header), False
+    for another program (or an older ccbridge's plain `http.server`, which has no Host check)."""
+    import urllib.error
     import urllib.request
     try:
         with urllib.request.urlopen(url, timeout=2) as r:
-            return r.status < 500
+            return r.headers.get("X-Ccbridge-Graph") == "1"
+    except urllib.error.HTTPError as e:
+        return e.headers.get("X-Ccbridge-Graph") == "1"
     except Exception:  # noqa: BLE001
-        return False
+        return None
+
+
+def _old_server(pidfile, port):
+    """The pid in graph-server.pid when it is an older ccbridge's `-m http.server PORT` (to replace), else None."""
+    try:
+        pid = int(pidfile.read_text().split()[0])
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    return pid if "-m http.server" in cmd and f" {port} " in f" {cmd} " else None
 
 
 def ensure_server(cfg):
-    """Serve beacon_runs on 127.0.0.1:graph_port (started detached once). -> (base url, what happened)."""
+    """Serve beacon_runs on 127.0.0.1:graph_port (`ccbridge.graphserver`: 403 to a foreign Host header; started
+    detached once). An older ccbridge's plain http.server found there is replaced. -> (base url, what happened)."""
+    import signal
     import sys
     from . import config
     root = config.expand(cfg["beacon_runs"])
     os.makedirs(root, exist_ok=True)
-    url = server_url(cfg)
-    if _answers(url + "/"):
+    url, port = server_url(cfg), int(cfg["graph_port"])
+    pidfile = config.home() / "graph-server.pid"
+    ours = _answers(url + "/")
+    if ours:
         return url, "already running"
+    replaced = ""
+    if ours is False:
+        old = _old_server(pidfile, port)
+        if old is None:
+            return url, f"port {port} is taken by another program (not ccbridge's graph server): not started"
+        try:
+            os.kill(old, signal.SIGTERM)
+        except OSError as e:          # gone meanwhile, or not ours to signal
+            return url, f"port {port} is taken (pid {old} could not be stopped: {e}): not started"
+        for _ in range(30):
+            if _answers(url + "/") is None:
+                break
+            time.sleep(0.1)
+        replaced = f"replaced the old server without a Host check (pid {old}); "
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     log = open(config.home() / "graph-server.log", "ab")
-    p = subprocess.Popen([sys.executable, "-m", "http.server", str(int(cfg["graph_port"])), "--bind", "127.0.0.1",
-                          "--directory", root], stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True, close_fds=True, cwd=root)
+    env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
+    p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), root],
+                         stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
+                         start_new_session=True, close_fds=True, cwd=str(config.repo_root()))
     log.close()
-    (config.home() / "graph-server.pid").write_text(f"{p.pid}\n")
+    pidfile.write_text(f"{p.pid}\n")
     for _ in range(30):
         if _answers(url + "/"):
-            return url, "started"
+            return url, replaced + "started"
         time.sleep(0.1)
-    return url, "started (not answering yet)"
+    return url, replaced + "started (not answering yet)"
 
 
 def graph_url(cfg, run):

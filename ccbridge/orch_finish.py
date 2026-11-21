@@ -7,10 +7,13 @@ import json
 import os
 import re
 import subprocess
+import time
 
 from . import jobs, ledgerio, stream, tasks, worktree
 from .runner import notify
-from .orch_base import OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+from .orch_base import (
+    OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+)
 
 
 def is_wired(path):
@@ -131,7 +134,7 @@ def teardown(cfg, t):
     p = subprocess.run([bpy, "-c", code, wd], capture_output=True, text=True, timeout=120,
                        env=dict(os.environ, PYTHONPATH=bhome), cwd=wd)
     if p.returncode != 0:
-        raise OrchestratorError(f"beacon teardown failed: {(p.stderr or p.stdout).strip()[-800:]}")
+        raise OperationFailed(f"beacon teardown failed: {(p.stderr or p.stdout).strip()[-800:]}")
     try:
         changes = json.loads(p.stdout.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -193,6 +196,13 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         if not ok:
             t.update(finish_error=why)
             raise OrchestratorError(f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again")
+    if commit and not d.get("worktree") and d.get("mode") != "plan" and not d.get("dirty_at_start") \
+            and worktree.is_repo(d["repo"]):
+        why = checkout_refusal(t, cfg)
+        if why:
+            t.update(finish_error=why)
+            raise OrchestratorError(f"refused: {why}. Nothing was changed; fix it, then `task finish` again "
+                                    "(or `task finish --no-commit`)")
     from .orch_race import after_finish, before_finish     # orch_race imports this module
     race_out = before_finish(cfg, t)    # refused when another sibling won; else this one is (or becomes) the winner
     out = race_out + teardown(cfg, t)
@@ -205,7 +215,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         out += _kept_worktree(t.data)     # after teardown: its kept_backups
     elif d.get("worktree"):
         worktree.unlink_links(wd, d.get("linked"))
-        result["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked")
+        result["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked", cfg)
         out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
         if not d.get("base_branch"):
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
@@ -217,8 +227,8 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             if not ok:
                 t.update(finish_error=detail)
                 t.note(f"finish: merge not done: {detail}. Branch {d['branch']} and worktree {wd} kept.")
-                raise OrchestratorError(f"merge not done: {detail}. The work is committed on {d['branch']} "
-                                        f"(worktree {wd} kept); resolve, then run `task finish` again")
+                raise OperationFailed(f"merge not done: {detail}. The work is committed on {d['branch']} "
+                                      f"(worktree {wd} kept); resolve, then run `task finish` again")
             result["merged"] = True
             left = worktree_backups(t.data)
             if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
@@ -240,7 +250,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
                        "the task's changes are left uncommitted so Ve's are not swept into its commit")
         else:
-            result["commit"] = _commit(t, repo, msg, ident, out, "beacon wiring removed")
+            result["commit"] = _commit(t, repo, msg, ident, out, "beacon wiring removed", cfg)
             out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
     out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
@@ -249,24 +259,92 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
     return out
 
 
-def commit_exclude(path, d):
+def commit_exclude(path, d, droppings=()):
     """What a finish commit in `path` leaves unstaged: every beacon backup (the wired files' ones, any untracked
     or ignored `*.beacon-bak*` anywhere, and the ones teardown kept): they may hold the only copy of Ve's content
-    and are never committed. -> relative paths."""
-    return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or []))
+    and are never committed; and `droppings` (`finish_exclude`: other tools' untracked files). -> relative paths."""
+    return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or [])
+                  | set(droppings or ()))
 
 
-def _commit(t, path, msg, ident, out, done):
-    """The finish commit (backups excluded). A git failure (a pre-commit hook, a timeout) becomes an
-    OrchestratorError naming what already happened (`done`), recorded as finish_error and in progress.md."""
+def work_end(t):
+    """When the task's worker stopped writing: its last job's `ended_ts`, else (a runner that died without
+    recording its end) the job's meta.json mtime, its last recorded change. None without a job."""
+    job = t.last_job
+    if job is None:
+        return None
     try:
-        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data))
+        return float(job.meta.get("ended_ts") or os.stat(job.p("meta.json")).st_mtime)
+    except (OSError, TypeError, ValueError):
+        return None
+
+
+def _changed_at(path, rel):
+    """When `rel` in `path` last changed: the later of its lstat mtime and ctime (the link itself, never its
+    target); a deleted one: its nearest existing parent directory's (an entry removed later bumps both). The
+    ctime is the kernel's: a write, rename (`mv`), chmod, a new file (`cp -p`, `rsync -a`, `tar x`, `unzip`) or
+    `touch -t` / `os.utime` itself all set it to now, and no tool can backdate it short of the system clock, so a
+    file brought in with an old mtime after the job ended still counts as late."""
+    p = os.path.join(path, rel)
+    while True:
+        try:
+            st = os.lstat(p)
+            return max(st.st_mtime, st.st_ctime)
+        except OSError:
+            if os.path.normpath(p) == os.path.normpath(path):
+                return None
+            p = os.path.dirname(p)
+
+
+def checkout_refusal(t, cfg):
+    """Why a checkout-mode finish commit is refused, or None. Checked before teardown, so a refusal changes
+    nothing. The checkout must still be on the branch the task started on (a repo that had commits then), and
+    every change the commit would take must be the task's: one made after the task's last job ended (mtime or
+    ctime later than `work_end`, `_changed_at`) cannot be the worker's, so it is Ve's (or another tool's) and is
+    never committed. Backups and `finish_exclude` droppings are left out of the commit anyway. Residuals: a change
+    Ve makes (or moves in) while the job runs cannot be told from the worker's; a clock set back; and anything
+    that touches a worker's file's inode later (chmod, an xattr) makes the finish refuse it (the safe side)."""
+    d = t.data
+    wd = d["workdir"]
+    if d.get("base_commit"):
+        cur, base = worktree.current_branch(wd), d.get("base_branch") or ""
+        if cur != base:
+            return (f"the checkout is on {cur or 'a detached HEAD'}, not {base or 'the detached HEAD'} the task "
+                    "started on: the task commit would land on the wrong branch")
+    end = work_end(t)
+    skip = commit_exclude(wd, d, droppings_in(cfg, wd))
+    changed = [r for r in worktree.changed_paths(wd)
+               if not any(r == x or (x.endswith("/") and r.startswith(x)) for x in skip)]
+    late = [r for r in changed if end is None or (_changed_at(wd, r) or float("inf")) > end]
+    if not late:
+        return None
+    when = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end)) if end else "?"
+    return (f"{len(late)} change(s) in the checkout were made after the task's last job ended ({when}), so they "
+            f"are not the task's and are never committed: {', '.join(late[:10])}"
+            + (f" (+{len(late) - 10} more)" if len(late) > 10 else "")
+            + ". Commit, move or revert them yourself")
+
+
+def droppings_in(cfg, path):
+    """The untracked `finish_exclude` paths in `path` (other tools' files: `.codex/`, `AGENTS.md`, ...)."""
+    return worktree.untracked_droppings(path, cfg.get("finish_exclude") or [])
+
+
+def _commit(t, path, msg, ident, out, done, cfg):
+    """The finish commit (backups and `finish_exclude` droppings excluded, the droppings named in `out`). A git
+    failure (a pre-commit hook, a timeout) becomes an OperationFailed naming what already happened (`done`),
+    recorded as finish_error and in progress.md."""
+    drop = droppings_in(cfg, path)
+    if drop:
+        out.append(f"not committed (finish_exclude, other tools' untracked files): {', '.join(drop)}")
+    try:
+        return worktree.commit_all(path, msg, ident, exclude=commit_exclude(path, t.data, drop))
     except (worktree.GitError, subprocess.TimeoutExpired) as e:
         why = f"commit failed: {stream.one_line(str(e), 500)}"
         t.update(finish_error=why)
         t.note("finish: " + why + f". Already done: {done}; nothing committed or merged.\n" + "\n".join(out))
-        raise OrchestratorError(f"{why}. Already done: {done}; nothing was committed or merged and the work is "
-                                f"still uncommitted in {path}. Fix it, then run `task finish` again")
+        raise OperationFailed(f"{why}. Already done: {done}; nothing was committed or merged and the work is "
+                              f"still uncommitted in {path}. Fix it, then run `task finish` again")
 
 
 def _kept_worktree(d):

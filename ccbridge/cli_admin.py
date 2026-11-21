@@ -197,6 +197,8 @@ def cmd_doctor(args):
         row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
     except OrchestratorError as e:
         row("WARN", "beacon", str(e))
+    from .cli_frozen import frozen_row
+    row("INFO", "frozen copy", frozen_row(cfg))
     _mac_row(row)
     waits = orchestrator.usage_waits(cfg)
     if waits:

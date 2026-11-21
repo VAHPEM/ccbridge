@@ -7,7 +7,7 @@ import re
 import shlex
 
 from . import ledgerio, stream
-from .orch_base import OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
+from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
 def questions_text(cfg, t):
@@ -213,25 +213,25 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
         try:
             s = ledger_state(cfg, t)
         except (ledgerio.LedgerOpError, OrchestratorError) as e2:
-            raise OrchestratorError(f"{e}\nThe ledger could not be read afterwards ({e2}): look at it "
-                                    f"(`ccbridge board`, the graph) before retrying.")
+            raise OperationFailed(f"{e}\nThe ledger could not be read afterwards ({e2}): look at it "
+                                  f"(`ccbridge board`, the graph) before retrying.")
         old = {p["id"] for p in before}
         p = next((p for p in s["problems"] if p["id"] not in old and _norm(p["title"]) == _norm(title)), None)
         if p is None:
-            raise OrchestratorError(f"{e}\nNothing was added (no new problem titled {title!r} in the ledger).")
+            raise OperationFailed(f"{e}\nNothing was added (no new problem titled {title!r} in the ledger).")
         have = p.get("verify_cmd") or None
         hint = _finish_hint(t, p["id"], p["status"], verify if verify and have != verify else None, allow_passing)
         t.log_decision("problem add (partial)", p["id"], f"{title}\nRationale: {rationale}\n"
                        f"Exists now: {p['status']}, verify {have or '(none)'}\nError: {e}", why)
-        raise OrchestratorError(f"{e}\nNow: {p['id']} exists ({p['status']}, verify {have or '(none)'})."
-                                + (f" To finish it: {hint}" if hint else ""))
+        raise OperationFailed(f"{e}\nNow: {p['id']} exists ({p['status']}, verify {have or '(none)'})."
+                              + (f" To finish it: {hint}" if hint else ""))
     pid, status, verify_now = r["id"], r["status"], r.get("verify_cmd")
     t.log_decision("problem add", pid, f"{title}\nRationale: {rationale}\nVerify: {verify_now or '(none)'}"
                    + (f"\n{lines[0].splitlines()[0]}" if lines else "")
                    + (f"\nFAILED at {r['failed_step']}: {r['error']}" if r.get("failed_step") else ""), why)
     if r.get("failed_step"):
         hint = _finish_hint(t, pid, status, verify if verify and not verify_now else None, allow_passing)
-        raise OrchestratorError("\n".join(lines + [
+        raise OperationFailed("\n".join(lines + [     # P exists: an attempted step failed (exit 1)
             f"{pid} was added but {r['failed_step']} failed: {r['error']}",
             f"Now: {pid} exists ({status}, verify {verify_now or '(none)'})." + (f" To finish it: {hint}" if hint else "")]))
     accepted = " (accepted at once: the run has problem_approval=human)" if r.get("proposed") else ""
@@ -260,9 +260,10 @@ def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
     try:
         ledger_op(cfg, t, "set_verify", problem=problem, verify=cmd)
     except OrchestratorError as e:
-        raise OrchestratorError("\n".join(lines + [f"{e}; {problem}'s verify is unchanged "
-                                                   f"({p.get('verify_cmd') or '(none)'})"
-                                                   if not str(e).startswith("ledger op '") else str(e)]))
+        kind = OperationFailed if isinstance(e, OperationFailed) else OrchestratorError   # helper crash: exit 1
+        raise kind("\n".join(lines + [f"{e}; {problem}'s verify is unchanged "
+                                      f"({p.get('verify_cmd') or '(none)'})"
+                                      if not str(e).startswith("ledger op '") else str(e)]))
     old = p.get("verify_cmd")
     t.log_decision("set verify", problem, f"{p['title']}\nOld verify: {old or '(none)'}\nNew verify: {cmd}\n"
                    f"{lines[0].splitlines()[0]}", why)

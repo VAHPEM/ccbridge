@@ -20,6 +20,10 @@ DEFAULTS = {
     "git_name": "",                     # commit identity for task commits ("" = git's own config)
     "git_email": "",
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
+    # untracked paths other tools drop into a checkout (Codex, multi-agent tools): a finish commit never stages
+    # them; root-relative, "dir/" = an untracked directory holding no tracked file, else one untracked file
+    "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
+    "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving beacon_runs (graphs for Claude in Chrome)
 }
 
@@ -86,7 +90,9 @@ def validate(cfg):
         cfg["graph_port"] = int(cfg["graph_port"])
     except (TypeError, ValueError):
         raise SystemExit("ccbridge: max_parallel and graph_port must be numbers")
-    for key in ("worktree_links", "commit_trailers"):
+    if not isinstance(cfg["frozen_source"], str):
+        raise SystemExit("ccbridge: frozen_source must be a path (a string)")
+    for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     return cfg

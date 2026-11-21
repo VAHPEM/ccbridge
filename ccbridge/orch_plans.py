@@ -5,7 +5,8 @@ import os
 import subprocess
 
 from . import config, ledgerio, tasks
-from .orch_base import OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker, write_graph
+from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
+                        write_graph)
 
 
 # A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
@@ -41,7 +42,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
                            timeout=180)
         if p.returncode != 0:
             t.update(status="failed_to_start", error=(p.stderr or p.stdout).strip()[-800:])
-            raise OrchestratorError(f"beacon init failed: {(p.stderr or p.stdout).strip()[-800:]}")
+            raise OperationFailed(f"beacon init failed: {(p.stderr or p.stdout).strip()[-800:]}")
         lines.append(f"beacon run {run}")
     url = write_graph(cfg, run)
     t.update(graph_url=url)

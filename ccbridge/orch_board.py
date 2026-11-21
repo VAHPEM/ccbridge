@@ -19,10 +19,10 @@ def _ctx(run):
     return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
 
 
-def task_view(cfg, t, held=None, queued=None):
-    """`held` / `queued`: resources.holders() / queued_oldest_first() computed once for a whole board (None:
-    computed here when needed)."""
-    d, st = t.data, t.status()
+def task_view(cfg, t, held=None, queued=None, st=None):
+    """`held` / `queued` / `st`: resources.holders() / queued_oldest_first() / the task's status computed once for
+    a whole board (None: computed here when needed)."""
+    d, st = t.data, (t.status() if st is None else st)
     j = t.last_job
     holds = list(d.get("holds") or [])
     waiting = ""
@@ -125,8 +125,9 @@ def signals(v):
 
 def board(cfg, include_done=3):
     """`ccbridge board`: decides the races that have a winner now (not inside a worker), then the board."""
-    events = _settle(cfg)
-    text, items = board_items(cfg, include_done)
+    with jobs.ps_snapshot():        # one `ps` for every liveness check of this board
+        events = _settle(cfg)
+        text, items = board_items(cfg, include_done)
     return ("\n".join(events) + "\n\n" if events else "") + text, bool(items)
 
 
@@ -165,17 +166,24 @@ def _race_header(rid):
 def board_items(cfg, include_done=3):
     """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator]).
     Read-only (the baseline of `tick` uses it): `board` / `tick_items` decide the races before it. A race's open
-    siblings are listed together under their race's line; its winner's item carries `race:<id>:won:<task>`."""
+    siblings are listed together under their race's line; its winner's item carries `race:<id>:won:<task>`.
+    One `ps` snapshot and one status per task for the whole board."""
+    with jobs.ps_snapshot():
+        return _board_items(cfg, include_done)
+
+
+def _board_items(cfg, include_done):
     ts = tasks.all_tasks()
-    live = [t for t in ts if t.status() not in tasks.FINAL]
-    done = [t for t in ts if t.status() in tasks.FINAL][-include_done:] if include_done else []
+    sts = {t.id: t.status() for t in ts}
+    live = [t for t in ts if sts[t.id] not in tasks.FINAL]
+    done = [t for t in ts if sts[t.id] in tasks.FINAL][-include_done:] if include_done else []
     act = jobs.active_jobs()
-    held, queued = resources.holders(), resources.queued_oldest_first()
+    held, queued = resources.holders(), resources.queued_oldest_first(ts, sts)
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
     rows, groups, limited = [], {}, []         # rows: a task line, or ("race", rid) where the race's group goes
     todo, items = [], []
     for t in live:
-        v = task_view(cfg, t, held, queued)
+        v = task_view(cfg, t, held, queued, sts[t.id])
         rid = t.data.get("race")
         v["lost_to"] = t.data.get("race_lost_to") if v["status"] == "lost" else None
         if v.get("usage"):
@@ -200,7 +208,7 @@ def board_items(cfg, include_done=3):
     for r in rows:
         lines += ([_race_header(r[1])] + groups[r[1]]) if isinstance(r, tuple) else [r]
     for t in done:
-        lines.append(f"  {t.id:<34} {t.status():<18} {os.path.basename(t.data.get('repo') or '')} · "
+        lines.append(f"  {t.id:<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
                      f"finished {t.data.get('finished', '')}")
     other = [j for j in act if not j.meta.get("task")]
     for j in other:
@@ -239,7 +247,12 @@ def tick_items(cfg, window=True):
     """Start queued tasks while slots are free (the one queued first first; a task whose resource another task's
     live job holds, or an older queued task waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
     started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
-    orchestrator, its wait did not."""
+    orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`)."""
+    with jobs.ps_snapshot():
+        return _tick_items(cfg, window)
+
+
+def _tick_items(cfg, window):
     # races first: a race decided now takes its queued losers out of the queue before anything is started
     started, extra = _settle(cfg), []
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
@@ -260,6 +273,8 @@ def tick_items(cfg, window=True):
             started.append(f"could not start {t.id}: {e}")
             continue
         if job is None:
+            if not t.data.get("waiting_for"):    # no free slot after all (another process started one meanwhile)
+                break
             started.append(f"still queued {t.id}: {t.data.get('queued_reason')}")
             continue
         started.append(f"started queued task {t.id} (job {job.id})" + (f"; it was {waited}" if waited else ""))

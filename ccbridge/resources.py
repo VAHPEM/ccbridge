@@ -134,6 +134,11 @@ def task_holds(t):
 def report():
     """`ccbridge resources`: each resource held or waited for, its holder (task, job, since when) and the queued
     tasks that hold it (oldest first)."""
+    with jobs.ps_snapshot():
+        return _report()
+
+
+def _report():
     held = holders()
     queued = queued_oldest_first()
     waiting = {}
@@ -160,7 +165,9 @@ def report():
     return "\n".join(lines)
 
 
-def queued_oldest_first():
-    """Queued tasks, the one queued first first (queued_ts, then creation)."""
-    qs = [t for t in tasks.all_tasks() if t.status() == "queued"]
+def queued_oldest_first(ts=None, statuses=None):
+    """Queued tasks, the one queued first first (queued_ts, then creation). `ts` / `statuses`: every task and
+    {task id: status}, already computed by the caller (the board)."""
+    ts = tasks.all_tasks() if ts is None else ts
+    qs = [t for t in ts if (statuses[t.id] if statuses is not None else t.status()) == "queued"]
     return sorted(qs, key=lambda t: (float(t.data.get("queued_ts") or t.data.get("created_ts") or 0), t.id))

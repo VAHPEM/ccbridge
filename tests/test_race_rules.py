@@ -87,7 +87,8 @@ class TestLostMark(RaceBase):
             return real(job)
 
         with mock.patch.dict(os.environ, self.env, clear=True), mock.patch.object(jobs, "spawn_runner", spawn):
-            job, _ = orch_tasks.start_task(r3, config.load(), window=False)
+            # a free slot, as when tick starts it (start_task checks max_parallel under the start lock)
+            job, _ = orch_tasks.start_task(r3, dict(config.load(), max_parallel=3), window=False)
         self.assertEqual(held, [True])
         self.assertTrue(_flock_free(lockfile))                       # released afterwards
         self.assertEqual(r3.data["status"], "active")

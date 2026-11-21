@@ -13,12 +13,35 @@ from .cli_base import (
 )
 
 
+def _busy_text(busy, cwd):
+    return (f"job {busy.id} already runs in {cwd} (one job per working tree; "
+            "use `ccbridge task new --worktree yes` for parallel work in one repo)")
+
+
+def _new_job(title, kind, holds=None, **fields):
+    """A single job's meta.json, written under the start lock (`resources.lock()`, the one every job start takes:
+    task jobs in `orch_tasks._new_task_job`) right after its checks: one job per working tree, and with `holds`
+    that no live job holds them nor an older queued task waits for them. Records its starter (pid + start time),
+    so the job counts as starting for as long as this process lives (beacon's first steps can be slow)."""
+    with resources.lock():
+        busy = jobs.active_job_in(fields["cwd"])
+        blocked = resources.blockers(_NO_TASK, holds) if holds and not busy else []
+        resources._race_hook("checked")
+        if busy:
+            raise UsageError(_busy_text(busy, fields["cwd"]))
+        if holds:
+            if blocked:
+                raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
+        me = os.getpid()
+        return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me),
+                            **({"holds": holds} if holds else {}), **fields)
+
+
 def launch(job, cfg, args):
     busy = jobs.active_job_in(job.meta["cwd"], exclude=job.id)
-    if busy:
+    if busy:          # cannot happen while every start takes the start lock; kept as a last check
         orchestrator.fail_job(job, f"job {busy.id} already runs in {job.meta['cwd']}")
-        raise UsageError(f"job {busy.id} already runs in {job.meta['cwd']} (one job per working tree; "
-                         "use `ccbridge task new --worktree yes` for parallel work in one repo)")
+        raise UsageError(_busy_text(busy, job.meta["cwd"]))
     pid = jobs.spawn_runner(job)
     m = job.meta
     print(f"job {job.id} started (runner pid {pid})")
@@ -50,7 +73,7 @@ def cmd_run(args):
         raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
-    job = jobs.new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
+    job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
                        permission_mode=mode, model=args.model or cfg["model"], session_id=str(uuid.uuid4()),
                        resume=False, parent=None, max_budget_usd=args.max_budget_usd,
                        add_dirs=[config.expand(d) for d in args.add_dir or []], contract=not args.no_contract)
@@ -81,7 +104,7 @@ def cmd_resume(args):
         raise UsageError(f"claude CLI not found ({claude})")
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
     _refuse_mac_leak(pm["cwd"])
-    job = jobs.new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
+    job = _new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
                        cwd=pm["cwd"], claude=claude, permission_mode=mode, model=args.model or pm.get("model") or "",
                        session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
                        add_dirs=pm.get("add_dirs") or [], contract=pm.get("contract", True) and not args.no_contract)
@@ -116,7 +139,7 @@ def cmd_beacon(args):
                   allow_mac=bool(getattr(args, "allow_mac", False)))
     if args.no_setup:
         _refuse_mac_leak(project, fields["allow_mac"])
-    job = _new_beacon_job(title, fields)
+    job = _new_job(title, "beacon", holds=[resources.MAC] if fields["allow_mac"] else None, **fields)
     if not run:
         run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
         job.update(beacon_run=run)
@@ -137,20 +160,6 @@ def cmd_beacon(args):
         raise UsageError(why)
     job.update(command=beacon_command(job.meta))
     return launch(job, cfg, args)
-
-
-def _new_beacon_job(title, fields):
-    """A bare beacon job; with `--allow-mac` it holds `mac-desktop` (checked and written under the resource lock,
-    like a task's job): refused while another live job holds it or a queued task waits for it (no queue here)."""
-    if not fields.get("allow_mac"):
-        return jobs.new_job(title, "beacon", **fields)
-    holds = [resources.MAC]
-    with resources.lock():
-        blocked = resources.blockers(_NO_TASK, holds)
-        if blocked:
-            raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
-        me = os.getpid()
-        return jobs.new_job(title, "beacon", holds=holds, starter_pid=me, starter_start=jobs.proc_start(me), **fields)
 
 
 def _refuse_mac_leak(cwd, allow_mac=False):

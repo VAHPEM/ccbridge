@@ -100,31 +100,32 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
 
 def _queue(t, why="", waiting_for=None):
     """Mark the task queued; a task already queued keeps its place in the queue (queued_ts)."""
-    d = t.data
-    keep = d.get("status") == "queued" and d.get("queued_ts")
-    t.update(status="queued", queued_reason=why or None, waiting_for=waiting_for or None,
-             **({} if keep else {"queued": jobs.now_iso(), "queued_ts": time.time()}))
+    def change(d):
+        if not (d.get("status") == "queued" and d.get("queued_ts")):
+            d.update(queued=jobs.now_iso(), queued_ts=time.time())
+    t.update(change, status="queued", queued_reason=why or None, waiting_for=waiting_for or None)
 
 
-def _new_task_job(t, d, wd, run, bhome, bpy):
-    """The job's meta.json, written under the resource lock when the task holds something: -> (job, None), or
-    (None, the reason) when another task's live job holds one of its resources, or an older queued task waits
-    for one (`resources.blockers`; the task is then queued)."""
-    fields = dict(cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=d.get("permission_mode"),
-                  model=d.get("model"), session_id=None, task=t.id)
+def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
+    """The job's meta.json, called under the start lock (`resources.lock()`): -> (job, None), or (None, the line
+    saying why it was queued): another task's live job holds one of its resources, an older queued task waits for
+    one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start
+    time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives."""
     holds = list(d.get("holds") or [])
-    if not holds:
-        return jobs.new_job(d["title"], "beacon", **fields), None
-    with resources.lock():           # from the check until the new job's meta is written
-        blocked = resources.blockers(t.id, holds)
-        resources._race_hook("checked")
-        if blocked:
-            why = resources.reason(blocked)
-            _queue(t, why, waiting_for=sorted({b[0] for b in blocked}))
-            return None, why
-        me = os.getpid()
-        return jobs.new_job(d["title"], "beacon", holds=holds, starter_pid=me, starter_start=jobs.proc_start(me),
-                            **fields), None
+    blocked = resources.blockers(t.id, holds) if holds else []
+    full = not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
+    resources._race_hook("checked")
+    if blocked:
+        why = resources.reason(blocked)
+        _queue(t, why, waiting_for=sorted({b[0] for b in blocked}))
+        return None, f"queued: {why} (`ccbridge tick` starts it when the resource is free)"
+    if full:
+        _queue(t)
+        return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
+    me = os.getpid()
+    return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
+                        permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
+                        starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds else {})), None
 
 
 def _race_lock(t):
@@ -151,21 +152,25 @@ def start_task(t, cfg, window=True):
     status `active`, each happen under the race's lock, so a race decided meanwhile is never overwritten (the
     decision first: refused, its job failed before it gets a runner; the decision after: its stop reaches the job)."""
     bhome, bpy = beacon_paths(cfg)
+    # lock order: the race's flock, then the start lock, then a file's own lock (task.lock / meta.lock); never
+    # the other way round, and the start lock never waits for a race flock (`orch_race.declare` takes no start lock)
     with _race_lock(t):
         _refuse_lost(t)
         d = t.data
         wd, run = d["workdir"], d["beacon_run"]
-        busy = jobs.active_job_in(wd)
-        if busy:
-            raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-        job, why = _new_task_job(t, d, wd, run, bhome, bpy)
-        if job is None:
-            return None, [f"queued: {why} (`ccbridge tick` starts it when the resource is free)"]
-        try:
-            t.add_job(job)
-        except BaseException as e:
-            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
-            raise
+        with resources.lock():       # the start lock: from the checks until the new job's meta is written
+            d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
+            busy = jobs.active_job_in(wd)
+            if busy:
+                raise OrchestratorError(f"job {busy.id} already runs in {wd}")
+            job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
+            if job is None:
+                return None, [why]
+            try:
+                t.add_job(job)
+            except BaseException as e:
+                fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+                raise
     try:
         if d.get("worktree") and os.path.isdir(wd):
             # links are removed before a commit (task finish); a task continued after a refused merge needs them back
@@ -205,7 +210,7 @@ def start_task(t, cfg, window=True):
             _refuse_lost(t)
             pid = jobs.spawn_runner(job)
             # error: a refused start's reason (`failed_to_start`), stale once a job runs
-            t.update(status="active", pending_note=None, queued_reason=None, waiting_for=None, error=None)
+            t.update(_delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
         # a job that never got its runner must not stay "starting": it would hold its resources for as long
         # as this process lives (a `tick --wait` can live for minutes)
@@ -258,6 +263,18 @@ def _has_mac_server(wd):
 NOTE_SEP = "\n\n"   # between the notes of several `task continue --note` that reach the same next job
 
 
+def _delivered(note):
+    """A `Task.update` change that clears from `pending_note` only the `note` this start put in its prompt: a note a
+    concurrent `task continue --note` appended meanwhile (always at the end) stays pending for the next session."""
+    def change(d):
+        cur = d.get("pending_note") or ""
+        if note and cur.startswith(note):
+            rest = cur[len(note):]
+            if not rest or rest.startswith(NOTE_SEP):
+                d["pending_note"] = rest[len(NOTE_SEP):] or None
+    return change
+
+
 def continue_task(t, cfg, note=None, window=True):
     refuse_inside_worker()
     st = t.status()
@@ -290,10 +307,16 @@ def continue_task(t, cfg, note=None, window=True):
     if note:
         # the next session gets it in its appended system prompt (also when it starts later from the queue).
         # A retry after a refused start already left it pending: keep it once.
-        prev, note = t.data.get("pending_note") or "", note.strip()
-        if note and (NOTE_SEP + note + NOTE_SEP) not in (NOTE_SEP + prev + NOTE_SEP):
+        note, added = note.strip(), []
+
+        def change(d):
+            prev = d.get("pending_note") or ""
+            if note and (NOTE_SEP + note + NOTE_SEP) not in (NOTE_SEP + prev + NOTE_SEP):
+                d["pending_note"] = (prev + NOTE_SEP + note) if prev else note
+                added.append(note)
+        t.update(change)
+        if added:
             t.note(note)
-            t.update(pending_note=(prev + NOTE_SEP + note) if prev else note)
     with _race_lock(t):    # a race decided since the check above: lost, never queued again
         _refuse_lost(t)
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:

@@ -4,6 +4,7 @@ at once without their context mixing.
 
 ~/.ccbridge/tasks/<id>/
     task.json      repo, workdir (the checkout or a worktree), branch, beacon run, jobs, status
+    task.lock      the flock every read-modify-write of task.json holds (`Task.update`)
     spec.md        Ve's request, his answers to the upfront questions, scope, done criteria (the
                    orchestrator writes it before the start; the worker gets it in its system prompt)
     checklist.md   the beacon checklist the run was created from
@@ -31,15 +32,19 @@ class Task:
     def data(self):
         return jobs.read_json(self.p("task.json"), {}) or {}
 
-    def update(self, **fields):
-        d = self.data
-        d.update(fields, updated=jobs.now_iso())
-        jobs.write_json(self.p("task.json"), d)
+    def update(self, _change=None, **fields):
+        """Read, change, write task.json under its flock (`task.lock`), so two ccbridge processes never drop each
+        other's fields. `_change(data)`: a change computed from the current data inside the lock."""
+        with jobs.locked(self.p("task.lock")):
+            d = self.data
+            if _change:
+                _change(d)
+            d.update(fields, updated=jobs.now_iso())
+            jobs.write_json(self.p("task.json"), d)
         return d
 
     def add_job(self, job):
-        d = self.data
-        self.update(jobs=list(d.get("jobs") or []) + [job.id])
+        self.update(lambda d: d.update(jobs=list(d.get("jobs") or []) + [job.id]))
 
     @property
     def jobs(self):

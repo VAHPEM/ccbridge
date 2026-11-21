@@ -152,17 +152,33 @@ def _tail(path, n=3000):
         return ""
 
 
+def stop_requested(job):
+    return job.p("stop.requested").exists()
+
+
+def spawn_child(job, cmd, cwd, err, state):
+    """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
+    writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
+    of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
+    child = subprocess.Popen(cmd, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
+    state["child"] = child
+    job.p("child.pid").write_text(f"{child.pid}\n")
+    if stop_requested(job) or state.get("stop"):
+        try:
+            os.killpg(child.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+    return child
+
+
 def run_claude(job, meta, cfg, state):
     prompt = job.p("brief.md").read_text(encoding="utf-8")
     cmd = claude_command(meta, cfg, prompt)
     last_result = None
     with open(job.p("stream.jsonl"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=child_env(), stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
-                                 errors="replace", start_new_session=True)
-        state["child"] = child
-        job.p("child.pid").write_text(f"{child.pid}\n")
+        child = spawn_child(job, cmd, meta["cwd"], err, state)
         for line in child.stdout:
             out.write(line)
             out.flush()
@@ -172,7 +188,7 @@ def run_claude(job, meta, cfg, state):
         code = child.wait()
     s = stream.summarize(stream.load_events(job.p("stream.jsonl")))
     res = last_result or {}
-    if job.p("stop.requested").exists():
+    if stop_requested(job):
         status = "stopped"
     elif res and not res.get("is_error") and res.get("subtype") == "success" and code == 0:
         status = "done"
@@ -195,18 +211,14 @@ def run_beacon(job, meta, cfg, state):
     cmd = beacon_command(meta, append_prompt_of(job))
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = subprocess.Popen(cmd, cwd=meta["cwd"], env=child_env(), stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
-                                 errors="replace", start_new_session=True)
-        state["child"] = child
-        job.p("child.pid").write_text(f"{child.pid}\n")
+        child = spawn_child(job, cmd, meta["cwd"], err, state)
         for line in child.stdout:
             out.write(line)
             out.flush()
         code = child.wait()
     summary = last_json_object(_tail(job.p("watch.out"), 200000)) or {}
     why = str(summary.get("why") or "")
-    if job.p("stop.requested").exists() or why == "interrupted":
+    if stop_requested(job) or why == "interrupted":
         status = "stopped"
     elif why.endswith("no_open_problems"):
         status = "done"
@@ -233,6 +245,7 @@ def main(job_dir):
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
+        state["stop"] = True    # before the child exists: spawn_child kills it, or main never starts it
         child = state.get("child")
         if child and child.poll() is None:
             try:
@@ -245,7 +258,10 @@ def main(job_dir):
     signal.signal(signal.SIGINT, forward)
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time())
     try:
-        if meta.get("kind") == "beacon":
+        if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it
+            status, result = "stopped", {"status": "stopped", "exit_code": None, "stopped_before_start": True,
+                                         "why": "stopped before the child started"}
+        elif meta.get("kind") == "beacon":
             status, result = run_beacon(job, meta, cfg, state)
         else:
             status, result = run_claude(job, meta, cfg, state)

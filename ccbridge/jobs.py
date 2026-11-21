@@ -6,6 +6,7 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
 
     meta.json       what was asked: kind, cwd, title, session, mode, command (written by the CLI
                     at creation, then by the runner only)
+    meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
     runner.pid      pid of the runner (written once by the CLI, read by everyone)
     child.pid       pid of claude / beacon watch (written once by the runner)
@@ -20,6 +21,8 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
 
 `ccbridge cleanup` keeps its helper window's script and report in ~/.ccbridge/cleanup/ while it runs.
 """
+import contextlib
+import fcntl
 import json
 import os
 import re
@@ -51,6 +54,19 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
+@contextlib.contextmanager
+def locked(path):
+    """An exclusive flock on `path` (created) for a read-modify-write of the file beside it; the kernel drops it
+    when the descriptor closes, on every path and when the process dies. Innermost lock: nothing else is taken
+    while it is held (`Job.update`, `Task.update`)."""
+    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def read_json(path, default=None):
     try:
         with open(path, encoding="utf-8") as fh:
@@ -66,26 +82,98 @@ def read_pid(path):
         return None
 
 
-def pid_alive(pid, expect=None):
+# --- one `ps` per command: `with ps_snapshot():` (board, tick) answers pid_alive / proc_start / _runner_in_ps from
+# one table. Only a process that `os.kill(pid, 0)` finds alive is looked up; a pid missing from the table (started
+# after it) or whose row does not match `expect` (reused since) gets its own fresh `ps` once, which replaces the row.
+_SNAP = {"depth": 0, "table": None, "fresh": set()}
+UNREADABLE_TRIES = 3                     # `ps -p` tries for a row whose arguments ps cannot read yet
+
+
+@contextlib.contextmanager
+def ps_snapshot():
+    """Within it, at most one `ps -A` (taken at the first need) serves every liveness check; nested: the outer one."""
+    _SNAP["depth"] += 1
+    try:
+        yield
+    finally:
+        _SNAP["depth"] -= 1
+        if not _SNAP["depth"]:
+            _SNAP["table"] = None
+            _SNAP["fresh"] = set()
+
+
+def _ps_rows(args):
+    """{pid: (stat, lstart, command)} from `ps <args> -ww -o pid=,stat=,lstart=,command=`, or None when ps fails."""
+    try:
+        out = subprocess.run(["ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="], capture_output=True,
+                             text=True, timeout=5, env=dict(os.environ, LC_ALL="C")).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = {}
+    for ln in out.splitlines():
+        f = ln.split(None, 7)            # pid, stat, lstart (5 words: "Sat Nov 21 21:03:06 2026"), command
+        if len(f) >= 7 and f[0].isdigit():
+            rows[int(f[0])] = (f[1], " ".join(f[2:7]), f[7] if len(f) > 7 else "")
+    return rows
+
+
+def _table():
+    if not _SNAP["depth"]:
+        return None
+    if _SNAP["table"] is None:
+        _SNAP["table"] = _ps_rows(["-A"]) or {}
+    return _SNAP["table"]
+
+
+def _unreadable(row):
+    """macOS `ps` shows `(name)` when it cannot read a process's arguments (right after its exec, while it exits):
+    such a row cannot say whose process it is."""
+    cmd = row[2].strip()
+    return cmd.startswith("(") and cmd.endswith(")")
+
+
+def _row(pid, expect=None, fresh=False):
+    """(stat, lstart, command) of `pid`: from the snapshot when it has a matching row (not with `fresh`), else from
+    its own `ps`; None when there is no such process, False when ps cannot say (ps failed, or with `expect` the
+    arguments stayed unreadable over a few tries: never memoised, the next check asks again). Only a row whose
+    arguments were read is stored back into the snapshot (a mismatching one = pid reused, definitive)."""
+    table = None if fresh else _table()
+    if table is not None and pid in table and (expect is None or expect in table[pid][2] or pid in _SNAP["fresh"]):
+        return table[pid]
+    for attempt in range(UNREADABLE_TRIES):
+        rows = _ps_rows(["-p", str(pid)])
+        if rows is None:
+            return False
+        row = rows.get(pid)
+        if row is None or expect is None or not _unreadable(row):
+            break
+        if attempt + 1 == UNREADABLE_TRIES:
+            return False
+        time.sleep(0.05)
+    if table is not None and row is not None and not _unreadable(row):
+        table[pid] = row
+        _SNAP["fresh"].add(pid)
+    return row
+
+
+def pid_alive(pid, expect=None, fresh=False):
     """True if `pid` is a live (non-zombie) process. With `expect`, its command line must also
-    contain that text, so a pid the system reused for something else does not count."""
+    contain that text, so a pid the system reused for something else does not count. `fresh`: never from a
+    snapshot (`stop` waits for a process to end: a snapshot would not show it turn into a zombie)."""
     if not pid:
         return False
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:
-        if expect is None:
-            return True
-    try:
-        out = subprocess.run(["ps", "-o", "stat=,command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except PermissionError:              # another user's process: never one of our jobs' (they run as us)
+        return expect is None
+    row = _row(pid, expect, fresh)
+    if row is False:                     # ps failed or cannot read its arguments: it exists, by os.kill
         return True
-    if not out or out.split(None, 1)[0].startswith("Z"):
+    if not row or row[0].startswith("Z"):
         return False
-    return expect is None or expect in out
+    return expect is None or expect in row[2]
 
 
 def descendants(pid):
@@ -123,9 +211,10 @@ class Job:
         return read_json(self.p("meta.json"), {}) or {}
 
     def update(self, **fields):
-        m = self.meta
-        m.update(fields)
-        write_json(self.p("meta.json"), m)
+        with locked(self.p("meta.lock")):      # two writers (runner, `stop` / fail_job) never drop a field
+            m = self.meta
+            m.update(fields)
+            write_json(self.p("meta.json"), m)
         return m
 
     @property
@@ -140,13 +229,15 @@ class Job:
     def child_pid(self):
         return read_pid(self.p("child.pid"))
 
-    def status(self):
-        """Recorded status, corrected when the runner died without recording its end."""
-        m = self.meta
+    def status(self, m=None):
+        """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read."""
+        m = self.meta if m is None else m
         st = m.get("status", "unknown")
-        if st in ACTIVE and not pid_alive(self.runner_pid, expect=self.id):
-            if st == "starting" and time.time() - float(m.get("created_ts") or 0) < 20:
-                return "starting"
+        runner = self.runner_pid or m.get("runner_pid")
+        if st in ACTIVE and not pid_alive(runner, expect=self.id):
+            if st == "starting" and (time.time() - float(m.get("created_ts") or 0) < 20
+                                     or (not runner and starter_alive(m))):
+                return "starting"       # no runner yet and its starter is still at work (beacon's first steps)
             return "lost"
         return st
 
@@ -189,28 +280,31 @@ def spawn_runner(job):
 
 
 def proc_start(pid):
-    """When process `pid` started, as `ps` reports it (to tell a process from a later one that reuses its
-    pid), or None when there is no such process or `ps` cannot say."""
+    """When process `pid` started, as `ps` reports it (lstart, blanks normalised; to tell a process from a later one
+    that reuses its pid), or None when there is no such process or `ps` cannot say."""
     if not pid:
         return None
-    try:
-        out = subprocess.run(["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return out or None
+    row = _row(pid)
+    return row[1] if row else None
 
 
 def _runner_in_ps(job):
-    """A runner process for `job` in a fresh `ps` (the runner's command line ends with the job's dir)."""
-    try:
-        out = subprocess.run(["ps", "-A", "-o", "stat=,command="], capture_output=True, text=True,
-                             timeout=5).stdout
-    except (OSError, subprocess.SubprocessError):
-        return False
+    """A runner process for `job` in `ps` (the runner's command line ends with the job's dir): in the snapshot, else
+    in a fresh `ps` (a runner spawned after the snapshot is never missed). Rare: a starter that died."""
     tail = f"_runner {job.dir}"
-    return any(not ln.split(None, 1)[0].startswith("Z") and ln.rstrip().endswith(tail)
-               for ln in out.splitlines() if ln.strip())
+    for table in (_table(), _ps_rows(["-A"])):
+        if table and any(not st.startswith("Z") and cmd.rstrip().endswith(tail) for st, _, cmd in table.values()):
+            return True
+    return False
+
+
+def starter_alive(m):
+    """The ccbridge process that created the job (meta `starter_pid`) still lives: same pid, same start time."""
+    starter = m.get("starter_pid")
+    if not starter or not pid_alive(starter):
+        return False
+    want, now = m.get("starter_start"), proc_start(starter)
+    return not want or not now or " ".join(want.split()) == " ".join(now.split())
 
 
 def holds_now(job):
@@ -226,11 +320,8 @@ def holds_now(job):
     pid = job.runner_pid or m.get("runner_pid")
     if pid:
         return holds if pid_alive(pid, expect=job.id) else []
-    starter = m.get("starter_pid")
-    if starter and pid_alive(starter):
-        want, now = m.get("starter_start"), proc_start(starter)
-        if not want or not now or want == now:
-            return holds
+    if starter_alive(m):
+        return holds
     # the starter is gone: a runner it spawned just before dying, before runner.pid / meta named it
     return holds if _runner_in_ps(job) else []
 
@@ -244,7 +335,13 @@ def all_jobs():
 
 
 def active_jobs():
-    return [j for j in all_jobs() if j.status() in ACTIVE]
+    """Jobs recorded as starting / running whose runner (or starter) still lives; an ended job costs one meta read."""
+    out = []
+    for j in all_jobs():
+        m = j.meta
+        if m.get("status") in ACTIVE and j.status(m) in ACTIVE:
+            out.append(j)
+    return out
 
 
 def active_job_in(cwd, exclude=None):
@@ -278,10 +375,10 @@ def resolve(ref=None):
 def _wait_gone(pid, seconds):
     end = time.time() + seconds
     while time.time() < end:
-        if not pid_alive(pid):
+        if not pid_alive(pid, fresh=True):
             return True
         time.sleep(0.25)
-    return not pid_alive(pid)
+    return not pid_alive(pid, fresh=True)
 
 
 def _signal_group(pid, sig):
@@ -301,7 +398,7 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     job.p("stop.requested").write_text(now_iso() + "\n")
     done = []
     child = job.child_pid
-    if child and pid_alive(child) and _kill(child, signal.SIGINT):
+    if child and pid_alive(child, fresh=True) and _kill(child, signal.SIGINT):
         done.append(f"SIGINT -> {child}")
         if not _wait_gone(child, grace_int):
             kids = descendants(child)
@@ -315,7 +412,7 @@ def stop(job, grace_int=20.0, grace_term=10.0):
                         pass
                 done.append(f"SIGKILL -> {child} and {len(kids)} descendant(s)")
     runner = job.runner_pid
-    if runner and pid_alive(runner) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
+    if runner and pid_alive(runner, fresh=True) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
         done.append(f"SIGTERM -> runner {runner}")
     return done or ["nothing was running"]
 

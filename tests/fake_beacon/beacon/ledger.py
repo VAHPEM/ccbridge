@@ -1,5 +1,8 @@
 """Fake beacon.ledger for ccbridge's tests: a JSON file at <run>/ledger.db with the same calls the
 orchestrator helper makes. Mirrors the actor rule of the real ledger (HUMAN_ACTORS)."""
+import contextlib
+import fcntl
+import functools
 import json
 import os
 import re
@@ -37,6 +40,31 @@ def save(run, data):
     os.replace(path + ".tmp", path)
 
 
+@contextlib.contextmanager
+def transaction(run):
+    """Like beacon's sqlite transaction: one writer at a time from its read to its write (flock on ledger.lock), so
+    the fake watch and a ledger helper writing at once never drop each other's changes."""
+    with open(os.path.join(run, "ledger.lock"), "a") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX)
+        yield
+
+
+def _tx(method):
+    """A Ledger op that writes: under `transaction`, on the ledger as it is now (read again inside the lock)."""
+    @functools.wraps(method)
+    def run(self, *a, **kw):
+        if self._in_tx:
+            return method(self, *a, **kw)
+        with transaction(self.run):
+            self._in_tx = True
+            try:
+                self.data = load(self.run)
+                return method(self, *a, **kw)
+            finally:
+                self._in_tx = False
+    return run
+
+
 def _norm_title(title):
     """beacon's (ledger.py): lowercase, every non-alphanumeric character dropped."""
     return re.sub(r"[^0-9a-z]+", "", (title or "").lower())
@@ -60,6 +88,7 @@ def _slow(var):
 class Ledger:
     def __init__(self, run):
         self.run = run
+        self._in_tx = False
         self.data = load(run)
 
     @classmethod
@@ -89,6 +118,7 @@ class Ledger:
                 return p
         raise LedgerError(f"no node {pid}")
 
+    @_tx
     def answer(self, qid, text, actor="human"):
         self._human(actor)
         for q in self.data["questions"]:
@@ -101,6 +131,7 @@ class Ledger:
                 return {"reopened": [q["node_id"]]}
         raise LedgerError(f"no open question #{qid}")
 
+    @_tx
     def verify(self, pid, accept, note="", actor="human"):
         self._human(actor)
         p = self.problem(pid)
@@ -110,11 +141,13 @@ class Ledger:
         self._save(actor, "verify")
         return {}
 
+    @_tx
     def pick(self, node, actor="human"):
         self._human(actor)
         self._save(actor, "pick")
         return {"id": node}
 
+    @_tx
     def reopen(self, node, note="", actor="human"):
         self._human(actor)
         p = self.problem(node)
@@ -122,6 +155,7 @@ class Ledger:
         self._save(actor, "reopen")
         return {}
 
+    @_tx
     def add_node(self, parent, title, rationale="", kind=None, actor="worker"):
         if os.environ.get("FAKE_ADD_CRASH"):
             raise RuntimeError("fake helper crash")
@@ -137,6 +171,7 @@ class Ledger:
                 return n
         raise LedgerError(f"no node {nid}")
 
+    @_tx
     def start(self, nid, actor="worker"):
         n = self._node(nid)
         if n["status"] != "todo":
@@ -145,6 +180,7 @@ class Ledger:
         self._save(actor, "start")
         return {"id": nid}
 
+    @_tx
     def attach_evidence(self, nid, summary, ref="", content=None, kind="output", actor="worker"):
         ev = self.data.setdefault("evidence", [])
         dup = next((e["id"] for e in ev if e["content"] == content and content), None)
@@ -153,6 +189,7 @@ class Ledger:
         self._save(actor, "evidence")
         return eid, dup is None
 
+    @_tx
     def set_status(self, nid, status, reason="", assumption="", evidence_ids=(), actor="worker"):
         if status == "dead_end" and not assumption:
             raise LedgerError("dead_end needs the assumption it rests on")
@@ -164,14 +201,7 @@ class Ledger:
         """Real beacon's order: the candidate is recorded pending_verification first, then the verify command runs
         (FAKE_PROPOSE_SLEEP: a real child `/bin/sh -c 'sleep N'`, as beacon's shellrun starts it, in the helper's
         process group; FAKE_CHILD_PIDFILE gets its pid), then the verifier settles it."""
-        if not evidence_ids:
-            raise LedgerError("propose_done needs evidence ids")
-        p = self.problem(pid)
-        if p["status"] in ("done", "abandoned"):
-            raise LedgerError(f"{pid} is already {p['status']}")
-        p["candidate"] = candidate
-        p["status"] = "pending_verification"
-        self._save(actor, "propose_done")
+        self._record_pending(pid, candidate, evidence_ids, actor)    # its own transaction, as in beacon
         if os.environ.get("FAKE_PROPOSE_SLEEP"):
             secs = f"{float(os.environ['FAKE_PROPOSE_SLEEP']):g}"
             pidfile = os.environ.get("FAKE_CHILD_PIDFILE")
@@ -182,7 +212,22 @@ class Ledger:
                 with open(pidfile, "a") as fh:
                     fh.write(f"{child.pid}\n")
             child.wait()
-        ok = os.environ.get("FAKE_VERIFY") == "pass"
+        return self._settle(pid, os.environ.get("FAKE_VERIFY") == "pass", actor)     # the verdict: another one
+
+    @_tx
+    def _record_pending(self, pid, candidate, evidence_ids, actor):
+        if not evidence_ids:
+            raise LedgerError("propose_done needs evidence ids")
+        p = self.problem(pid)
+        if p["status"] in ("done", "abandoned"):
+            raise LedgerError(f"{pid} is already {p['status']}")
+        p["candidate"] = candidate
+        p["status"] = "pending_verification"
+        self._save(actor, "propose_done")
+
+    @_tx
+    def _settle(self, pid, ok, actor):
+        p = self.problem(pid)
         p["status"] = "done" if ok else "pending_verification"
         self._save(actor, "propose_done")
         return {"status": p["status"], "verified": True if ok else None, "detail": "fake verify" if ok else ""}
@@ -198,6 +243,7 @@ class Ledger:
         """beacon's: the stored meta value (for "config": only what was set, without the defaults)."""
         return self.data.get(key, default)
 
+    @_tx
     def set_config(self, key, value, actor="human"):
         """Like beacon's: only known keys, problem_approval checked; stored in the run's config."""
         if key not in CONFIG_KEYS:
@@ -208,6 +254,7 @@ class Ledger:
         self._save(actor, "config")
         return {"key": key, "value": value}
 
+    @_tx
     def propose_problem(self, title, rationale="", evidence_ids=(), actor="worker"):
         """Like beacon's: todo at once under problem_approval=auto, "proposed" (waiting) under human."""
         title, rationale = (title or "").strip(), (rationale or "").strip()
@@ -222,6 +269,7 @@ class Ledger:
         self._save(actor, "propose_problem")
         return {"id": pid, "title": title, "status": status, "evidence": list(evidence_ids or [])}
 
+    @_tx
     def accept_problem(self, problem_id, accept=True, note="", actor="human"):
         if actor not in HUMAN_ACTORS:
             raise LedgerError("only the human accepts or rejects a proposed problem")
@@ -234,6 +282,7 @@ class Ledger:
         self._save(actor, "accept_problem" if accept else "reject_problem")
         return {"id": problem_id, "accepted": accept, "note": note}
 
+    @_tx
     def set_verify_cmd(self, problem_id, cmd, actor="human"):
         """Like beacon's: human actors only, a problem, a non-empty command, not on a done / abandoned problem.
         FAKE_SET_VERIFY_REFUSE: refuse (a LedgerError); FAKE_SET_VERIFY_EXIT: the helper process dies here."""

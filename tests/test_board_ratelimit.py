@@ -13,6 +13,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import tasks  # noqa: E402
+from test_ccbridge import ROOT  # noqa: E402
+from timing_gate.sitecustomize import mark_env, slow_env  # noqa: E402
 
 
 def hm(ts):
@@ -46,8 +48,8 @@ class RateLimitBase(TaskBase):
             ev["ts"] = ts
         self.log(t, **ev)
 
-    def board(self):
-        return self.cc("board").stdout
+    def board(self, extra_env=None):
+        return self.cc("board", extra_env=extra_env).stdout
 
     def needs(self, out):
         return out.split("NEEDS YOU", 1)[1] if "NEEDS YOU" in out else ""
@@ -86,12 +88,18 @@ class TestBoardRateLimit(RateLimitBase):
         self.log(t, event="session", n=2, result={"subtype": "success"}, gate={"action": "allow", "why": "x"})
         self.assertNotIn("usage limit", self.board())              # a session ended after the wait: it is over
 
-    def tick_during(self, act, wait=40):
+    def tick_during(self, act, wait=40, extra_env=None):
         """A `tick --wait` that runs while `act()` happens (after its baseline) -> (exit code, stdout, seconds)."""
+        mark = self.tmp / f"baseline-{time.monotonic_ns()}"
+        env = dict(self.env, **(extra_env or {}))
+        env.update(mark_env([("ccbridge.cli_board", "_tick_baseline", mark)], str(ROOT)))
         p = subprocess.Popen([sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", "0.3",
-                              "--no-window"], env=self.env, cwd=str(self.tmp), stdout=subprocess.PIPE,
+                              "--no-window"], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
-        time.sleep(3)                                              # the tick has taken its baseline
+        deadline = time.monotonic() + 60
+        while not mark.exists() and p.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.02)                                       # the event: the tick has taken its baseline
+        self.assertTrue(mark.exists(), "the tick never took its baseline")
         self.assertIsNone(p.poll())
         start = time.time()
         act()
@@ -103,7 +111,7 @@ class TestBoardRateLimit(RateLimitBase):
         until = time.time() + 3600
         rc, out, took = self.tick_during(lambda: self.wait_event(t, until=until, reset="3pm (Asia/Saigon)"))
         self.assertEqual(rc, 0, out)
-        self.assertLess(took, 10)                                  # it woke on the wait
+        self.assertLess(took, 30)                                  # it woke on the wait, not at --wait 40
         self.assertIn(f"{t.id}: waiting for the usage limit, resets {hm(until)}", out)
         q = self.tick(wait=2)                                       # the same wait goes on: no new signal
         self.assertEqual(q.returncode, 3, q.stdout + q.stderr)
@@ -117,8 +125,17 @@ class TestBoardRateLimit(RateLimitBase):
             self.wait_event(t, until=until + 1800)
         rc, out, took = self.tick_during(again)
         self.assertEqual(rc, 0, out)
-        self.assertLess(took, 10)
+        self.assertLess(took, 30)
         self.assertIn(f"resets {hm(until + 1800)}", out)
+
+    def test_load_robust_tick_slow_start_still_wakes_on_the_wait(self):
+        # a loaded machine: the tick takes 3.5 s to take its baseline, past the old fixed 3 s sleep
+        t = self.running_task()
+        until = time.time() + 3600
+        rc, out, took = self.tick_during(lambda: self.wait_event(t, until=until), extra_env=slow_env(3.5, str(ROOT)))
+        self.assertEqual(rc, 0, out)
+        self.assertLess(took, 30)
+        self.assertIn(f"{t.id}: waiting for the usage limit, resets {hm(until)}", out)
 
     def test_board_ratelimit_ended_usage_limit_says_continue_resumes(self):
         until = time.time() + 7 * 3600
@@ -126,7 +143,7 @@ class TestBoardRateLimit(RateLimitBase):
                "FAKE_BEACON_RESET": "9pm (Asia/Saigon)"}
         self.go.write_text("go\n")
         t, _ = self.new_task(extra_env=env)
-        self.cc("wait", tasks.resolve(t.id).last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", tasks.resolve(t.id).last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         t = tasks.resolve(t.id)
         self.assertEqual(t.status(), "needs_orchestrator")
         out = self.board()
@@ -141,7 +158,7 @@ class TestBoardRateLimit(RateLimitBase):
         self.assertIn(f"ccbridge task continue {t.id}", dig)
         self.cc("task", "continue", t.id)                          # after the reset: the same run goes on
         t = tasks.resolve(t.id)
-        self.cc("wait", t.last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         self.assertEqual(tasks.resolve(t.id).status(), "review")
         self.assertNotIn("usage limit", self.board())
 
@@ -149,7 +166,7 @@ class TestBoardRateLimit(RateLimitBase):
         self.go.write_text("go\n")
         env = {"FAKE_BEACON_SCENARIO": "usage_limit", "FAKE_BEACON_UNTIL": "0"}
         t, _ = self.new_task(extra_env=env)
-        self.cc("wait", tasks.resolve(t.id).last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", tasks.resolve(t.id).last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         out = self.board()
         self.assertIn(f"{t.id}: ended at the usage limit: `ccbridge task continue {t.id}` after the reset resumes it",
                       out)
@@ -171,9 +188,14 @@ class TestBoardRateLimit(RateLimitBase):
         self.assertIn(f"still queued {b.id}: waiting for the usage limit, resets {hm(until)}", q.stdout)
         self.assertNotIn("started queued task", q.stdout)
         self.log(a, event="session", n=2, result={"subtype": "success"}, gate={"action": "allow", "why": "x"})
-        q = self.tick(wait=2, extra_env=two)                         # the wait is over: the queue moves again
+        b_go = self.tmp / "b-may-end"                                # b, once started, runs until released
+        q = self.tick(wait=0, extra_env=dict(two, FAKE_BEACON_WAIT_FILE=str(b_go)))  # the wait is over: the queue
+        #                                                              moves again (its first round starts b; no idle 2 s)
         self.assertIsNotNone(tasks.resolve(b.id).last_job, q.stdout + q.stderr)
-        self.assertIn(tasks.resolve(b.id).status(), ("running", "review"))
+        self.assertEqual(tasks.resolve(b.id).status(), "running")
+        b_go.write_text("go\n")
+        self.cc("wait", tasks.resolve(b.id).last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
+        self.assertEqual(tasks.resolve(b.id).status(), "review")
 
     def test_board_ratelimit_digest_shows_the_live_wait(self):
         t = self.running_task()
@@ -207,11 +229,25 @@ class TestBoardRateLimitHeader(RateLimitBase):
         self.assertIn("WARNING: 2 job(s) waiting for the usage limit", head)
 
     def test_board_ratelimit_header_gone_after_the_reset(self):
+        self._header_gone_after_the_reset()
+
+    def test_load_robust_header_slow_board(self):
+        # a loaded machine: each board takes 2.5 s to start, past the old 2 s until the reset
+        self._header_gone_after_the_reset(board_env=slow_env(2.5, str(ROOT)))
+
+    def _header_gone_after_the_reset(self, board_env=None):
         t = self.running_task()
-        self.wait_event(t, until=time.time() + 2)
-        self.assertIn("WARNING", self.board())
-        time.sleep(2.5)
-        self.assertNotIn("WARNING", self.board())
+        self.wait_event(t, until=time.time() + 600)
+        self.assertIn("WARNING", self.board(board_env))
+        # the clock passes the reset: the same event, its `until` now behind the wall clock (no fixed sleep racing a
+        # slow board render against a 2 s reset)
+        watch = Path(t.data["beacon_run"]) / "watch.jsonl"
+        lines = watch.read_text().splitlines()
+        ev = json.loads(lines[-1])
+        self.assertEqual(ev["event"], "wait")
+        ev["until"] = time.time() - 1
+        watch.write_text("\n".join(lines[:-1] + [json.dumps(ev)]) + "\n")
+        self.assertNotIn("WARNING", self.board(board_env))
 
     def test_board_ratelimit_header_doctor_warns(self):
         t = self.running_task()
@@ -223,5 +259,5 @@ class TestBoardRateLimitHeader(RateLimitBase):
         self.assertIn("new jobs would hit the same limit", row)
         self.assertIn(t.id, row)
         self.go.write_text("go\n")
-        self.cc("wait", t.last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         self.assertNotIn("usage limit", self.cc("doctor", check=False).stdout)

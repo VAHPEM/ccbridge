@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ccbridge end to end against a fake `claude` and a fake `beacon` (no model, no network, ~20 s)."""
+"""ccbridge end to end against a fake `claude` and a fake `beacon` (no model, no network; the whole suite: CLAUDE.md "Test")."""
 import json
 import os
 import shutil
@@ -60,10 +60,27 @@ class Base(unittest.TestCase):
     def cc(self, *args, check=True, extra_env=None):
         env = dict(self.env, **(extra_env or {}))
         p = subprocess.run([sys.executable, "-m", "ccbridge", *args], capture_output=True, text=True, env=env,
-                           cwd=str(self.tmp), timeout=120)
+                           cwd=str(self.tmp), timeout=300)
         if check and p.returncode not in (0,):
             raise AssertionError(f"ccbridge {args} -> {p.returncode}\n{p.stdout}\n{p.stderr}")
         return p
+
+    def cc_done(self, *args, check=True, extra_env=None):
+        """`ccbridge run|resume|beacon ...`, then wait for that job to end, polled every 0.1 s (`run --wait` polls
+        every 3 s; test_beacon_new_run keeps covering `--wait` itself)."""
+        p = self.cc(*args, check=check, extra_env=extra_env)
+        if p.returncode == 0:
+            self.cc("wait", jobs.resolve().id, "--timeout", "120", "--interval", "0.1", check=False)
+        return p
+
+    def wait_text(self, path, text, within=60):
+        """Poll `path` until it contains `text` (the event a test waits for, instead of a fixed sleep)."""
+        end = time.time() + within
+        while time.time() < end:
+            if path.exists() and text in path.read_text(errors="replace"):
+                return
+            time.sleep(0.05)
+        self.fail(f"{path} never contained {text!r}")
 
     def claude_calls(self):
         return [json.loads(x) for x in self.args_log.read_text().splitlines()] if self.args_log.exists() else []
@@ -74,7 +91,7 @@ class TestRun(Base):
         out = self.cc("run", "--cwd", str(self.project), "--prompt", "# Fix a.py\nmake it work").stdout
         self.assertIn("started", out)
         job = jobs.resolve()
-        w = self.cc("wait", job.id, "--timeout", "30", "--interval", "0.2")
+        w = self.cc("wait", job.id, "--timeout", "120", "--interval", "0.2")
         self.assertIn("· done ·", w.stdout)
         self.assertEqual(job.status(), "done")
         r = job.result
@@ -101,9 +118,9 @@ class TestRun(Base):
         self.assertIn("NEXT: test on ARM64 Kali", v)
 
     def test_resume_uses_parent_session(self):
-        self.cc("run", "--cwd", str(self.project), "--prompt", "first", "--wait", "30")
+        self.cc_done("run", "--cwd", str(self.project), "--prompt", "first")
         parent = jobs.resolve()
-        self.cc("resume", parent.id, "--prompt", "second", "--wait", "30")
+        self.cc_done("resume", parent.id, "--prompt", "second")
         child = jobs.resolve()
         self.assertNotEqual(child.id, parent.id)
         self.assertEqual(child.meta["parent"], parent.id)
@@ -120,12 +137,20 @@ class TestRun(Base):
         self.assertIn("still", p.stderr)
 
     def test_stop_interrupts(self):
-        self.cc("run", "--cwd", str(self.project), "--prompt", "long SLEEP60")
+        self._stop_interrupts()
+
+    def test_load_robust_stop_interrupts_a_slow_starting_claude(self):
+        # a loaded machine: claude needs 1.5 s before its SIGINT handler exists (the old fixed 0.5 s was too short)
+        self._stop_interrupts(extra_env={"FAKE_CLAUDE_START_DELAY": "1.5"})
+
+    def _stop_interrupts(self, extra_env=None):
+        self.cc("run", "--cwd", str(self.project), "--prompt", "long SLEEP60", extra_env=extra_env)
         job = jobs.resolve()
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while not job.child_pid and time.time() < deadline:
             time.sleep(0.1)
-        time.sleep(0.5)
+        # the fake claude emits its init event only after its SIGINT handler is installed (not a fixed 0.5 s)
+        self.wait_text(job.p("stream.jsonl"), '"subtype": "init"')
         child = job.child_pid
         out = self.cc("stop", job.id).stdout
         self.assertIn("SIGINT", out)
@@ -134,7 +159,7 @@ class TestRun(Base):
         self.assertEqual(job.result["subtype"], "error_during_execution")
 
     def test_failure_is_recorded(self):
-        self.cc("run", "--cwd", str(self.project), "--prompt", "FAIL please", "--wait", "30", check=False)
+        self.cc_done("run", "--cwd", str(self.project), "--prompt", "FAIL please", check=False)
         job = jobs.resolve()
         self.assertEqual(job.status(), "failed")
         self.assertIn("something broke", job.result["stderr_tail"])
@@ -142,13 +167,13 @@ class TestRun(Base):
     def test_lost_runner(self):
         self.cc("run", "--cwd", str(self.project), "--prompt", "long SLEEP60")
         job = jobs.resolve()
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while not job.child_pid and time.time() < deadline:
             time.sleep(0.1)
         child = job.child_pid
         os.kill(job.runner_pid, signal.SIGKILL)
         os.kill(child, signal.SIGKILL)
-        deadline = time.time() + 10
+        deadline = time.time() + 30
         while jobs.pid_alive(job.runner_pid) and time.time() < deadline:
             time.sleep(0.1)
         self.assertEqual(job.status(), "lost")
@@ -165,8 +190,8 @@ class TestRun(Base):
 
     def test_child_env_drops_ccbridge_from_pythonpath(self):
         env_log = self.tmp / "env.jsonl"
-        self.cc("run", "--cwd", str(self.project), "--prompt", "x", "--wait", "30",
-                extra_env={"FAKE_CLAUDE_ENV": str(env_log), "PYTHONPATH": f"{ROOT}{os.pathsep}/opt/keep"})
+        self.cc_done("run", "--cwd", str(self.project), "--prompt", "x",
+                     extra_env={"FAKE_CLAUDE_ENV": str(env_log), "PYTHONPATH": f"{ROOT}{os.pathsep}/opt/keep"})
         seen = json.loads(env_log.read_text().splitlines()[-1])["PYTHONPATH"]
         self.assertEqual(seen, "/opt/keep")
 
@@ -177,6 +202,8 @@ class TestRun(Base):
 
     def test_wait_exit_code_running(self):
         self.cc("run", "--cwd", str(self.project), "--prompt", "long SLEEP30")
+        # the event: the runner has started claude (else a loaded machine shows it still "starting" after 1 s)
+        self.wait_text(jobs.resolve().p("stream.jsonl"), '"subtype": "init"')
         p = self.cc("wait", "--timeout", "1", "--interval", "0.2", check=False)
         self.assertEqual(p.returncode, 3)
         self.assertIn("running", p.stdout)
@@ -186,7 +213,7 @@ class TestBeacon(Base):
     def test_beacon_new_run(self):
         ck = self.tmp / "ck.md"
         ck.write_text("# Toy run\n- [ ] P1: solve it\n  verify: true\n")
-        out = self.cc("beacon", "--cwd", str(self.project), "--checklist", str(ck), "--wait", "30").stdout
+        out = self.cc("beacon", "--cwd", str(self.project), "--checklist", str(ck), "--wait", "120").stdout
         self.assertIn("beacon init", out)
         job = jobs.resolve()
         self.assertEqual(job.meta["kind"], "beacon")
@@ -213,7 +240,7 @@ class TestBeacon(Base):
         run.mkdir(parents=True)
         (run / "ledger.db").write_text(json.dumps({"problems": [{"id": "P1", "title": "x", "status": "todo"}],
                                                    "questions": [], "events": [], "nodes": []}))
-        self.cc("beacon", "--cwd", str(self.project), "--run", str(run), "--no-setup", "--wait", "30")
+        self.cc_done("beacon", "--cwd", str(self.project), "--run", str(run), "--no-setup")
         calls = [json.loads(x) for x in self.beacon_log.read_text().splitlines()]
         self.assertEqual([c[0] for c in calls], ["watch"])
 
@@ -222,7 +249,7 @@ class TestBeacon(Base):
         ck.write_text("- [ ] P1\n")
         p = self.cc("beacon", "--cwd", str(self.project), "--checklist", str(ck), check=False,
                     extra_env={"FAKE_BEACON_SETUP_FAIL": "1"})
-        self.assertEqual(p.returncode, 2)
+        self.assertEqual(p.returncode, 1)          # a beacon step failed: OperationFailed
         job = jobs.resolve()
         self.assertEqual(job.status(), "failed")
         self.assertIn("setup-project", job.result["error"])
@@ -239,10 +266,10 @@ class TestBeacon(Base):
         ck.write_text("- [ ] P1\n")
         self.cc("beacon", "--cwd", str(self.project), "--checklist", str(ck), extra_env={"FAKE_BEACON_SLEEP": "60"})
         job = jobs.resolve()
-        deadline = time.time() + 15
+        deadline = time.time() + 60
         while not job.child_pid and time.time() < deadline:
             time.sleep(0.1)
-        time.sleep(0.5)
+        self.wait_text(job.p("watch.out"), "session 1")   # printed after the fake's SIGINT handler is installed
         self.cc("stop", job.id)
         self.assertEqual(job.status(), "stopped")
         self.assertEqual(job.result["why"], "interrupted")

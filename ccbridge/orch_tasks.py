@@ -10,7 +10,7 @@ from . import config, jobs, ledgerio, resources, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
-    OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
+    OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
     refuse_inside_worker, run_steps, setup_step, write_graph
 )
 from .orch_finish import backups_in, is_wired
@@ -75,7 +75,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             base_branch, base_commit, linked = worktree.create(top, wt, branch, list(cfg["worktree_links"]) + list(links))
         except worktree.GitError as e:
             t.update(status="failed_to_start", error=str(e))
-            raise OrchestratorError(f"could not create the worktree: {e}")
+            raise OperationFailed(f"could not create the worktree: {e}")
         fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
         lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})"
                      + (f"; linked {', '.join(linked)}" if linked else ""))

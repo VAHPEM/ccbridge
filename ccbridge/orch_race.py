@@ -14,7 +14,7 @@ import time
 
 from . import config, jobs, ledgerio, tasks, worktree
 from .contract import race_paragraph
-from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
+from .orch_base import OperationFailed, OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_finish import teardown, worktree_backups
 from .orch_tasks import create_task
 
@@ -132,8 +132,12 @@ def create_race(cfg, repo, title, spec_text, checklist_text, n, worktree_mode="a
                     _write(r)
                 else:             # nothing was created: no race either
                     (races_dir() / f"{rid}.json").unlink()
-            raise OrchestratorError("\n".join(lines) + f"\nworker {k} ({sid}) could not be created or started: {e}"
-                                    + (f"\nthe race goes on with {', '.join(made)}" if made else ""))
+            # a sibling exists (the race was attempted) or the step itself failed: exit 1; a refusal
+            # before anything was created stays a refusal (exit 2)
+            failed = bool(exists) or isinstance(e, (OperationFailed, OSError))
+            raise (OperationFailed if failed else OrchestratorError)(
+                "\n".join(lines) + f"\nworker {k} ({sid}) could not be created or started: {e}"
+                + (f"\nthe race goes on with {', '.join(made)}" if made else ""))
         made.append(sid)
         lines += more
     return read(rid), lines

@@ -15,6 +15,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from ccbridge import ledgerio  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from timing_gate.sitecustomize import gate  # noqa: E402
+# Each timeout below counts from the moment the verify's own child has written its pid(s) (the timing gate), not from
+# a loaded machine's python start: killed earlier, the pid file is short and the test cannot check the kill.
+
 # the verify's own child: a session of its own, and a grandchild (`sleep`) inside that session
 SPAWN = ("import subprocess, sys\n"
          "subprocess.Popen(['/bin/sh', '-c', 'echo $$ >> %(pf)s; sleep 30 & echo $! >> %(pf)s; wait'],"
@@ -79,18 +84,29 @@ class TestLedgerOrphan(unittest.TestCase):
             self.assertTrue(_gone(pid), f"{what}: process {pid} in its own session survived the timeout")
 
     def test_ledger_orphan_session_helper_timeout_kills_child(self):
-        t0 = time.time()
-        with self.assertRaises(ledgerio.LedgerOpError) as cm:
-            ledgerio._run(self.fake_python(), str(self.tmp), str(self.tmp), "add", {}, timeout=1.5)
+        t0 = []
+        with self.assertRaises(ledgerio.LedgerOpError) as cm, gate(self.pf, 2, opened=lambda: t0.append(time.time())):
+            ledgerio._run(self.fake_python(), str(self.tmp), str(self.tmp), "add", {}, timeout=1)
         self.assertIn("timed out after", str(cm.exception))
-        self.assertLess(time.time() - t0, 15)
+        self.assertLess(time.time() - t0[0], 15)
         self.assert_all_gone(_wait_pids(self.pf, 2, within=0.5), "helper timeout")
+
+    def test_load_robust_orphan_helper_timeout_slow_start(self):
+        # a loaded machine: the helper needs 2 s before it starts its verify child, past the 1.5 s limit
+        fp = self.tmp / "fake_python"
+        fp.write_text(f"#!{sys.executable}\nimport time\ntime.sleep(2)\n" + SPAWN % {"pf": self.pf}
+                      + "time.sleep(30)\n")
+        fp.chmod(0o755)
+        with self.assertRaises(ledgerio.LedgerOpError), gate(self.pf, 2):
+            ledgerio._run(str(fp), str(self.tmp), str(self.tmp), "add", {}, timeout=1.5)
+        self.assert_all_gone(_wait_pids(self.pf, 2, within=0.5), "helper timeout after a slow start")
 
     def test_ledger_orphan_session_run_check_kills_child(self):
         """The orchestrator's verify pre-check: a command that detaches a child into its own session."""
         script = self.tmp / "spawn.py"
         script.write_text(SPAWN % {"pf": self.pf} + "import time\ntime.sleep(30)\n")
-        r = ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 1.5)
+        with gate(self.pf, 2):
+            r = ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 1)
         self.assertTrue(r["timed_out"])
         self.assert_all_gone(_wait_pids(self.pf, 2, within=0.5), "run_check timeout")
 
@@ -139,14 +155,15 @@ class TestLedgerOrphanR2(unittest.TestCase):
         fp = self.tmp / "fake_python"
         fp.write_text(f"#!{sys.executable}\n" + DAEMONIZE % {"pf": str(self.pf)})
         fp.chmod(0o755)
-        with self.assertRaises(ledgerio.LedgerOpError):
-            ledgerio._run(str(fp), str(self.tmp), str(self.tmp), "add", {}, timeout=2)
+        with self.assertRaises(ledgerio.LedgerOpError), gate(self.pf, 1):
+            ledgerio._run(str(fp), str(self.tmp), str(self.tmp), "add", {}, timeout=1)
         self.assertTrue(_gone(self.reparented()), "a descendant re-parented to pid 1 survived the helper timeout")
 
     def test_ledger_orphan_r2_f1_run_check_kills_reparented(self):
         script = self.tmp / "verify.py"
         script.write_text(DAEMONIZE % {"pf": str(self.pf)})
-        r = ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 2)
+        with gate(self.pf, 1):
+            r = ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 1)
         self.assertTrue(r["timed_out"])
         self.assertTrue(_gone(self.reparented()), "a descendant re-parented to pid 1 survived the check timeout")
 
@@ -156,7 +173,8 @@ class TestLedgerOrphanR2(unittest.TestCase):
         self.addCleanup(lambda: (stranger.kill(), stranger.wait()))
         script = self.tmp / "verify.py"
         script.write_text(DAEMONIZE % {"pf": str(self.pf)})
-        ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 2)
+        with gate(self.pf, 1):                   # the kill runs with the tagged tree complete
+            ledgerio.run_check(f"{sys.executable} {script}", str(self.tmp), 1)
         self.assertIsNone(stranger.poll())
         self.assertFalse(_stat(stranger.pid).startswith("T"))
 

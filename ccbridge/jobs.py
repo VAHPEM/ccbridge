@@ -230,11 +230,16 @@ class Job:
         return read_pid(self.p("child.pid"))
 
     def status(self, m=None):
-        """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read."""
+        """Recorded status, corrected when the runner died without recording its end. `m`: its meta, already read. A
+        runner found gone sends the meta to be read once more: one that recorded its end and exited after `m` was
+        read ended as recorded, never `lost`."""
         m = self.meta if m is None else m
         st = m.get("status", "unknown")
         runner = self.runner_pid or m.get("runner_pid")
         if st in ACTIVE and not pid_alive(runner, expect=self.id):
+            again = self.meta                   # the runner may have recorded its end and exited since `m` was read
+            if again.get("status", st) not in ACTIVE:
+                return again["status"]
             if st == "starting" and (time.time() - float(m.get("created_ts") or 0) < 20
                                      or (not runner and starter_alive(m))):
                 return "starting"       # no runner yet and its starter is still at work (beacon's first steps)

@@ -6,7 +6,7 @@ import os
 import uuid
 
 from . import config, digest, jobs, orchestrator, resources, view
-from .orchestrator import OrchestratorError
+from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
     EXIT_RUNNING, UsageError, _executable, check_mode, find_claude, read_brief, read_text_arg, title_of, wait_for
@@ -152,6 +152,8 @@ def cmd_beacon(args):
     try:
         for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
             print(line)
+    except OperationFailed:
+        raise                     # a beacon step was attempted and failed: exit 1, as for a task
     except OrchestratorError as e:
         raise UsageError(str(e))
     why = orchestrator.mac_leak(project, fields["allow_mac"])    # a setup-project that kept a labhand-mac

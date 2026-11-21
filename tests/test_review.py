@@ -10,6 +10,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import TaskBase, git  # noqa: E402
+from test_ccbridge import ROOT  # noqa: E402
+from timing_gate.sitecustomize import slow_env  # noqa: E402
 
 from ccbridge import jobs  # noqa: E402
 
@@ -101,15 +103,23 @@ class TestProblemReview(TaskBase):
                 self.assertIn("refused", p.stderr)
         self.assertEqual(self.ledger(t)["problems"][1]["status"], "proposed")
 
+    def propose_env(self):
+        """The worker proposes once the test creates `.propose` (after the tick's baseline: an event, not a 3 s
+        delay) and works on until the test creates `.go` (the job's end is never what wakes the tick)."""
+        self.propose, self.go = self.tmp / "propose-now", self.tmp / "job-may-end"
+        return {"FAKE_BEACON_SCENARIO": "propose", "FAKE_BEACON_PROPOSE_FILE": str(self.propose),
+                "FAKE_BEACON_WAIT_FILE": str(self.go)}
+
     def test_problem_review_tick_wakes_on_a_new_proposed_problem(self):
-        env = {"FAKE_BEACON_SCENARIO": "propose", "FAKE_BEACON_SLEEP": "25", "FAKE_BEACON_PROPOSE_AFTER": "3"}
+        env = self.propose_env()
         t, _ = self.new_task(extra_env=env)
-        start = time.time()
-        p = self.tick(wait=40, extra_env=env)
-        self.assertLess(time.time() - start, 20)         # woke on the proposal, not on the job's end
-        self.assertEqual(p.returncode, 0)
+        p = self.start_tick(extra_env=env)
+        self.wait_marks(p, p.baseline)
+        self.propose.write_text("now\n")
+        rc, out = self.end_tick(p)                       # woke on the proposal, not on the job's end
+        self.assertEqual(rc, 0, out)
         self.assertEqual(t.status(), "running")          # the worker keeps working meanwhile
-        self.assertIn("proposed problem(s) to review (P2)", p.stdout)
+        self.assertIn("proposed problem(s) to review (P2)", out)
 
     def test_problem_review_wakes_tick_despite_a_task_waiting_for_finish(self):
         a, _ = self.new_task()
@@ -117,13 +127,16 @@ class TestProblemReview(TaskBase):
         self.assertEqual(a.status(), "review")
         other = self.tmp / "other"
         other.mkdir()
-        env = {"FAKE_BEACON_SCENARIO": "propose", "FAKE_BEACON_SLEEP": "25", "FAKE_BEACON_PROPOSE_AFTER": "3"}
+        env = self.propose_env()
         b, _ = self.new_task(repo=other, extra_env=env)
-        start = time.time()
-        p = self.tick(wait=40, extra_env=env)
-        self.assertLess(time.time() - start, 20)
-        self.assertEqual(p.returncode, 0)
-        self.assertIn(f"{b.id}: 1 proposed problem(s)", p.stdout)
+        p = self.start_tick(extra_env=env)
+        self.wait_marks(p, p.baseline)
+        self.wait_marks(p, p.rounds, 2)                  # a's waiting for finish did not end the tick
+        self.propose.write_text("now\n")
+        rc, out = self.end_tick(p)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(b.status(), "running")          # it woke on the proposal, b still works
+        self.assertIn(f"{b.id}: 1 proposed problem(s)", out)
 
 
 class TestProblemApproval(TaskBase):
@@ -316,21 +329,38 @@ class TestTrailerDedupe(TaskBase):
 
 class TestTickNotBlocked(TaskBase):
     def test_tick_not_blocked_by_a_task_waiting_for_finish(self):
+        self._not_blocked_by_a_task_waiting_for_finish()
+
+    def test_load_robust_tick_slow_start_still_waits_for_b(self):
+        # a loaded machine: the tick takes 4.5 s to start, longer than b's old fixed 4 s run
+        self._not_blocked_by_a_task_waiting_for_finish(tick_env=slow_env(4.5, str(ROOT)))
+
+    def _not_blocked_by_a_task_waiting_for_finish(self, tick_env=None):
         a, _ = self.new_task()
         self.tick()
         self.assertEqual(a.status(), "review")
         other = self.tmp / "other"
         other.mkdir()
-        env = {"FAKE_BEACON_SLEEP": "4", "FAKE_BEACON_FILE": "b.txt"}
+        rc, out = self.tick_waits_for_b(other, b_env={"FAKE_BEACON_FILE": "b.txt"}, tick_env=tick_env)
+        self.assertIn(f"{a.id}: all problems settled", out)          # the waiting task is still listed
+
+    def tick_waits_for_b(self, other, b_env, tick_env=None):
+        """b runs until released: the tick must still run after its baseline and two rounds (it waited for b instead
+        of returning on what was there before at once), then return 0 once b's job ended (not at its 120 s)."""
+        go = self.tmp / "b-may-end"
+        env = dict(b_env, FAKE_BEACON_WAIT_FILE=str(go))
         b, _ = self.new_task(repo=other, extra_env=env)
+        p = self.start_tick(extra_env=dict(env, **(tick_env or {})))
+        self.wait_marks(p, p.baseline)
+        self.wait_marks(p, p.rounds, 2)
+        self.assertIsNone(p.poll())
+        go.write_text("go\n")
         start = time.time()
-        p = self.tick(wait=30, extra_env=env)
-        took = time.time() - start
-        self.assertEqual(p.returncode, 0)
-        self.assertGreater(took, 2.5)                    # it waited for b instead of returning on a at once
-        self.assertLess(took, 25)                        # and returned when b's job ended
+        rc, out = self.end_tick(p)
+        self.assertEqual(rc, 0, out)
+        self.assertLess(time.time() - start, 100)        # returned when b's job ended, well before --wait 120
         self.assertEqual(b.status(), "review")
-        self.assertIn(f"{a.id}: all problems settled", p.stdout)     # the waiting task is still listed
+        return rc, out
 
     def test_tick_not_blocked_times_out_with_exit_3(self):
         a, _ = self.new_task()
@@ -350,11 +380,15 @@ class TestTickNotBlocked(TaskBase):
         self.tick()
         other = self.tmp / "other"
         other.mkdir()
-        env = {"FAKE_BEACON_SCENARIO": "ask", "FAKE_BEACON_SLEEP": "3"}
+        go = self.tmp / "ask-now"            # b asks (and ends) once the tick has its baseline: a new question
+        env = {"FAKE_BEACON_SCENARIO": "ask", "FAKE_BEACON_WAIT_FILE": str(go)}
         b, _ = self.new_task(repo=other, extra_env=env)
-        p = self.tick(wait=30, extra_env=env)
-        self.assertEqual(p.returncode, 0)
-        self.assertIn(f"{b.id}: 1 open question", p.stdout)
+        p = self.start_tick(extra_env=env)
+        self.wait_marks(p, p.baseline)
+        go.write_text("go\n")
+        rc, out = self.end_tick(p)
+        self.assertEqual(rc, 0, out)
+        self.assertIn(f"{b.id}: 1 open question", out)
 
     def test_tick_not_blocked_by_an_old_proposed_problem(self):
         env = {"FAKE_BEACON_SCENARIO": "propose"}
@@ -362,16 +396,8 @@ class TestTickNotBlocked(TaskBase):
         self.tick(extra_env=env)                         # a's proposal P2 stays undecided
         other = self.tmp / "other"
         other.mkdir()
-        env2 = {"FAKE_BEACON_SLEEP": "4", "FAKE_BEACON_FILE": "b.txt"}
-        b, _ = self.new_task(repo=other, extra_env=env2)
-        start = time.time()
-        p = self.tick(wait=30, extra_env=env2)
-        took = time.time() - start
-        self.assertEqual(p.returncode, 0)
-        self.assertGreater(took, 2.5)                    # the old proposal did not end the wait at once
-        self.assertLess(took, 25)
-        self.assertEqual(b.status(), "review")
-        self.assertIn(f"{a.id}: 1 proposed problem(s) to review (P2)", p.stdout)    # still reported
+        rc, out = self.tick_waits_for_b(other, b_env={"FAKE_BEACON_FILE": "b.txt"})   # the old proposal: no wake
+        self.assertIn(f"{a.id}: 1 proposed problem(s) to review (P2)", out)    # still reported
 
     def test_tick_not_blocked_reports_a_job_that_ends_during_the_first_round(self):
         # Task A's job ends while the tick's first board is built (B runs on): that is a change during the
@@ -439,9 +465,9 @@ class TestTickNotBlocked(TaskBase):
         self.new_task()
         self.tick()
         start = time.time()
-        p = self.tick(wait=30)
+        p = self.tick(wait=120)
         self.assertEqual(p.returncode, 0)
-        self.assertLess(time.time() - start, 10)
+        self.assertLess(time.time() - start, 60)         # at once, not after its --wait 120
         self.assertIn("all problems settled", p.stdout)
 
 

@@ -36,6 +36,8 @@ def main():
 
     def on_int(_s, _f):
         interrupted["v"] = True
+    # FAKE_CLAUDE_START_DELAY: a loaded machine's slow start (imports, MCP servers) before the handler exists
+    time.sleep(float(os.environ.get("FAKE_CLAUDE_START_DELAY") or 0))
     signal.signal(signal.SIGINT, on_int)
 
     emit({"type": "system", "subtype": "init", "session_id": sid, "model": "claude-opus-5-5",

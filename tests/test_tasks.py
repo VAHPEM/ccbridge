@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks  # noqa: E402
+from timing_gate.sitecustomize import mark_env, marks_in, slow_env  # noqa: E402
 
 
 def git(*args, cwd):
@@ -43,8 +44,35 @@ class TaskBase(Base):
                       "--checklist", str(self.ck), *more, extra_env=extra_env).stdout
         return tasks.resolve(), out
 
-    def tick(self, wait=30, extra_env=None):
+    def tick(self, wait=120, extra_env=None):
         return self.cc("tick", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
+
+    # --- a `tick --wait` in the background, observed through events instead of fixed sleeps ----------------------
+    def start_tick(self, wait=120, extra_env=None, interval="0.2"):
+        """Start `ccbridge tick --wait` -> the process; .baseline / .rounds: files that get a line when the tick has
+        taken its baseline / finished a round (tick_items) without returning yet."""
+        stem = self.tmp / f"tick-{time.monotonic_ns()}"
+        base, rounds = Path(f"{stem}.baseline"), Path(f"{stem}.rounds")
+        env = dict(self.env, **(extra_env or {}))
+        env.update(mark_env([("ccbridge.cli_board", "_tick_baseline", base),
+                             ("ccbridge.orchestrator", "tick_items", rounds)], str(ROOT)))
+        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", interval,
+                              "--no-window"], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, text=True)
+        p.baseline, p.rounds = base, rounds
+        self.addCleanup(lambda: p.poll() is None and (p.kill(), p.communicate()))
+        return p
+
+    def wait_marks(self, p, path, n=1, within=120):
+        """Until the tick's mark file `path` has n lines; fails if the tick ended first."""
+        end = time.time() + within
+        while marks_in(path) < n and p.poll() is None and time.time() < end:
+            time.sleep(0.02)
+        self.assertGreaterEqual(marks_in(path), n, f"tick ended (rc {p.poll()}) before mark {path.name} x{n}")
+
+    def end_tick(self, p, within=200):
+        out, err = p.communicate(timeout=within)
+        return p.returncode, out + err
 
     def ledger(self, t):
         return json.loads((Path(t.data["beacon_run"]) / "ledger.db").read_text())
@@ -206,20 +234,35 @@ class TestParallel(TaskBase):
         self.tick(extra_env=env)
 
     def test_queue_when_slots_are_full(self):
+        self._queue_when_slots_are_full()
+
+    def test_load_robust_queue_slow_second_start(self):
+        # a loaded machine: b's `task new` takes 3.5 s to start, longer than a's old fixed 3 s run
+        self._queue_when_slots_are_full(b_env=slow_env(3.5, str(ROOT)))
+
+    def _queue_when_slots_are_full(self, b_env=None):
         other = self.tmp / "other"
         other.mkdir()
         env = {"CCBRIDGE_MAX_PARALLEL": "1"}
-        a, _ = self.new_task(extra_env=dict(env, FAKE_BEACON_SLEEP="3"))
-        b, out = self.new_task(repo=other, extra_env=env)
+        go = self.tmp / "a-may-end"          # a holds the only slot until the test lets it end (not a 3 s sleep)
+        a, _ = self.new_task(extra_env=dict(env, FAKE_BEACON_WAIT_FILE=str(go)))
+        b, out = self.new_task(repo=other, extra_env=dict(env, **(b_env or {})))
         self.assertIn("queued", out)
         self.assertEqual(b.status(), "queued")
-        deadline = time.time() + 30
+        self.cc("tick", check=False, extra_env=env)                  # a still runs: b stays queued
+        self.assertEqual(b.status(), "queued")
+        go.write_text("go\n")
+        b_go = self.tmp / "b-may-end"        # b, once started, runs until released: seen running however slow
+        deadline = time.time() + 120
         while b.status() == "queued" and time.time() < deadline:
-            self.cc("tick", check=False, extra_env=env)
-            time.sleep(0.5)
-        self.assertIn(b.status(), ("running", "review"))
+            self.cc("tick", check=False, extra_env=dict(env, FAKE_BEACON_WAIT_FILE=str(b_go)))
+            time.sleep(0.1)
+        self.assertEqual(b.status(), "running")
+        b_go.write_text("go\n")
+        self.cc("wait", b.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         self.tick(extra_env=env)
         self.assertEqual(a.status(), "review")
+        self.assertEqual(b.status(), "review")
 
 
 class TestPlans(TaskBase):
@@ -233,7 +276,15 @@ class TestPlans(TaskBase):
         url = t.data["graph_url"]
         self.assertIn(f"graph {url}", out)
         self.assertTrue(url.startswith(f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}/"))
-        html = urllib.request.urlopen(url, timeout=5).read().decode()
+        end = time.time() + 60               # the graph server `plan new` started may still be coming up (loaded Mac)
+        while True:
+            try:
+                html = urllib.request.urlopen(url, timeout=5).read().decode()
+                break
+            except OSError:
+                if time.time() > end:
+                    raise
+                time.sleep(0.1)
         self.assertIn("P1 [todo] P1 check the VMs", html)
         nid = self.cc("plan", "add", t.id, "P1", "ssh run_cmd on both hosts").stdout.split()[-1]
         self.cc("plan", "start", t.id, nid)

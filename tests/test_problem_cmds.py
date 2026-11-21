@@ -16,6 +16,8 @@ from test_ledger_timeout import LABHAND, PlanBase, _gone  # noqa: E402
 from test_tasks import git  # noqa: E402
 
 from ccbridge import ledgerio, tasks  # noqa: E402
+from test_ccbridge import ROOT  # noqa: E402
+from timing_gate.sitecustomize import gate, gate_env  # noqa: E402
 
 WORKER_VAR = "BEACON_" + "RUN"      # set inside a beacon worker session
 
@@ -108,7 +110,7 @@ class TestProblemAdd(ProblemBase):
         pidfile = self.tmp / "child.pid"
         t0 = time.time()
         p = self.add(t, "the slow suite passes", "--verify", f"sleep 30 & echo $! > '{pidfile}'; wait; false",
-                     "--why", "review R1 #3")
+                     "--why", "review R1 #3", extra_env=gate_env(pidfile, 1, str(ROOT)))   # 1 s from the child
         self.assertLess(time.time() - t0, 20)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(f"verify checked in {t.data['workdir']}: did not finish within 1 s", p.stdout)
@@ -116,6 +118,17 @@ class TestProblemAdd(ProblemBase):
         self.assertIn(f"ccbridge config {t.id} verify_timeout=", p.stdout)
         self.assertTrue(_gone(int(pidfile.read_text())), "the verify's child survived the timeout")
         self.assertEqual(self.prob(t, "P2")["status"], "todo")
+
+    def test_load_robust_problem_add_timeout_slow_verify_start(self):
+        # a loaded machine: the verify's shell needs 1.5 s before it starts its child, past the 1 s verify_timeout
+        t = self.settled_task()
+        self.cc("config", t.id, "verify_timeout=1", "--why", "test")
+        pidfile = self.tmp / "child.pid"
+        p = self.add(t, "the slow suite passes", "--verify", f"sleep 1.5; sleep 30 & echo $! > '{pidfile}'; wait; false",
+                     "--why", "review R1 #3", extra_env=gate_env(pidfile, 1, str(ROOT)))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("did not finish within 1 s", p.stdout)
+        self.assertTrue(_gone(int(pidfile.read_text())), "the verify's child survived the timeout")
 
     def test_orch_problem_add_plan_auto_approval(self):
         t = self.new_plan("--set", "problem_approval=auto")
@@ -476,9 +489,9 @@ class TestCheckRound2(ProblemBase):
         marker, dec, n = self.tmp / "ran.txt", t.read("decisions.md"), len(self.events(t))
         for pid, status in (("P1", "done"), ("P2", "abandoned")):
             t0 = time.time()
-            p = self.cc("problem", "set-verify", t.id, pid, f"sleep 3; touch '{marker}'; false", "--why", "x",
+            p = self.cc("problem", "set-verify", t.id, pid, f"sleep 30; touch '{marker}'; false", "--why", "x",
                         check=False)
-            self.assertLess(time.time() - t0, 3)
+            self.assertLess(time.time() - t0, 20)       # a verify run would take its 30 s (or the run's 100 s limit)
             self.assertNotEqual(p.returncode, 0)
             self.assertIn(f"set-verify refused: {pid} is {status}; reopen it first (`ccbridge reopen {t.id} {pid}",
                           p.stderr)
@@ -508,8 +521,10 @@ class TestCheckRound2(ProblemBase):
     def test_orch_check_refusals_timeout_keeps_the_output_tail(self):
         t = self.settled_task()
         self.cc("config", t.id, "verify_timeout=1", "--why", "test")
+        wrote = self.tmp / "wrote"           # the event: the output is written (then the 1 s count starts)
         p = self.add(t, "the slow suite passes", "--verify",
-                     "for i in $(seq 1 40); do echo line-$i; done; echo progress-42; sleep 30", "--why", "tail")
+                     f"for i in $(seq 1 40); do echo line-$i; done; echo progress-42; echo x > '{wrote}'; sleep 30",
+                     "--why", "tail", extra_env=gate_env(wrote, 1, str(ROOT)))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("did not finish within 1 s", p.stdout)
         self.assertIn("Its output so far:", p.stdout)
@@ -519,7 +534,9 @@ class TestCheckRound2(ProblemBase):
         p = self.cc("problem", "set-verify", t.id, "P2", "sleep 30", "--why", "silent")
         self.assertIn("did not finish within 1 s", p.stdout)
         self.assertIn("It wrote no output.", p.stdout)
-        r = ledgerio.run_check("echo before; sleep 30", str(self.tmp), 1)
+        before = self.tmp / "before"
+        with gate(before, 1):
+            r = ledgerio.run_check(f"echo before; echo x > '{before}'; sleep 30", str(self.tmp), 1)
         self.assertEqual((r["timed_out"], r["tail"]), (True, "before"))
 
 

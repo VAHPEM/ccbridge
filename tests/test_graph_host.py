@@ -27,6 +27,31 @@ def free_port():
         return s.getsockname()[1]
 
 
+class PatientClock:
+    """ledgerio's `time` in these tests: `ensure_server` polls the port (30 x 0.1 s for the new server to answer, for
+    the old one to let go of the port); each poll's sleep also waits, up to 10 s, until what the port says changes,
+    so a loaded machine's slow server start is not taken for "not answering yet". Same polls, same checks; once a
+    wait ran out without a change the sleeps are plain again (a server that never comes fails as before)."""
+    def __init__(self, url):
+        import time as real
+        self.real, self.url, self.patient = real, url, True
+
+    def __getattr__(self, name):
+        return getattr(self.real, name)
+
+    def sleep(self, seconds):
+        before = ledgerio._answers(self.url) if self.patient else None     # what the poll just saw
+        self.real.sleep(seconds)
+        if not self.patient:
+            return
+        end = self.real.monotonic() + 10
+        while ledgerio._answers(self.url) == before:
+            if self.real.monotonic() > end:
+                self.patient = False
+                return
+            self.real.sleep(0.05)
+
+
 class GraphBase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-graph-"))
@@ -39,6 +64,10 @@ class GraphBase(unittest.TestCase):
         self.patch = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         self.patch.start()
         self.pids = []
+        clock = PatientClock(f"http://127.0.0.1:{self.port}/")
+        p = mock.patch.object(ledgerio, "time", clock)
+        p.start()
+        self.addCleanup(p.stop)
 
     def tearDown(self):
         pidf = self.home / "graph-server.pid"
@@ -76,6 +105,19 @@ class TestGraphHost(GraphBase):
             self.assertIn(b"graph", body)
             self.assertEqual(mark, "1")
         self.assertEqual(ledgerio.ensure_server(self.cfg)[1], "already running")
+
+    def test_load_robust_graph_server_slow_start(self):
+        # a loaded machine: the graph server needs 3.5 s before it listens, past ensure_server's 30 x 0.1 s polls
+        real = subprocess.Popen
+
+        def slow_popen(args, *a, **kw):
+            if "ccbridge.graphserver" in args:
+                args = ["/bin/sh", "-c", 'sleep 3.5; exec "$0" "$@"', *args]
+            return real(args, *a, **kw)
+        with mock.patch.object(ledgerio.subprocess, "Popen", slow_popen):
+            url, what = ledgerio.ensure_server(self.cfg)
+        self.assertEqual(what, "started")
+        self.assertEqual(self.get(f"127.0.0.1:{self.port}")[0], 200)
 
     def test_graph_host_foreign_host_403(self):
         ledgerio.ensure_server(self.cfg)

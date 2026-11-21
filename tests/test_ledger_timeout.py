@@ -13,15 +13,21 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ccbridge import TESTS  # noqa: E402
+from test_ccbridge import ROOT, TESTS  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import ledgerio, tasks  # noqa: E402
 from ccbridge.orchestrator import PLAN_SETS, init_steps  # noqa: E402
+from timing_gate.sitecustomize import gate, gate_env  # noqa: E402
 
 FAKE_HOME = str(TESTS / "fake_beacon")
 # the stand-in for the old fixed 90 s: every op but propose gets 1 s; propose gets verify_timeout (1 s) + 2 s
 FAST = {"CCBRIDGE_LEDGER_TIMEOUT": "1", "CCBRIDGE_LEDGER_VERIFY_MARGIN": "2"}
+# a propose that must time out: verify_timeout 1 s + 0.5 s margin = 1.5 s, while every quick op (the config read that
+# derives the limit) keeps a generous short limit: under load a 1 s config read timed out, fell back to beacon's 100 s
+# default, and the expected timeout never came. Used with the timing gate on the verify child's pid file (2 pids: the
+# shell and its `sleep`), so the 1.5 s count from the moment the verify runs, not from a loaded machine's helper start.
+SLOW_PROPOSE = {"CCBRIDGE_LEDGER_TIMEOUT": "60", "CCBRIDGE_LEDGER_VERIFY_MARGIN": "0.5"}
 
 
 class PlanBase(TaskBase):
@@ -34,16 +40,24 @@ class PlanBase(TaskBase):
         self.cc("plan", "evidence", t.id, nid, "suites ran", "--content", "all passed")
         return t
 
+    def timed_out_propose_env(self, sleep):
+        """env for a CLI `plan propose` whose 1.5 s limit expires while the verify child runs."""
+        pidfile = self.tmp / f"verify-{time.monotonic_ns()}.pids"
+        return dict(SLOW_PROPOSE, FAKE_PROPOSE_SLEEP=str(sleep), FAKE_CHILD_PIDFILE=str(pidfile),
+                    **gate_env(pidfile, 2, str(ROOT))), pidfile
+
     def init_args(self):
         return [json.loads(x) for x in self.beacon_log.read_text().splitlines() if '"init"' in x][-1]
 
 
 class TestLedgerTimeout(PlanBase):
     def test_ledger_timeout_propose_outlasts_the_short_limit(self):
-        """The verify command runs 2 s, past the short limit (1 s, standing in for the old 90 s): it succeeds."""
+        """The verify command runs 2 s, past the short limit (1 s, standing in for the old 90 s): it succeeds
+        (limit verify_timeout 1 s + a 30 s margin: headroom for a loaded machine's helper start)."""
         t = self.new_plan("--set", "verify_timeout=1")
         p = self.cc("plan", "propose", t.id, "P1", "both suites pass", "--evidence", "1", check=False,
-                    extra_env=dict(FAST, FAKE_PROPOSE_SLEEP="2", FAKE_VERIFY="pass"))
+                    extra_env=dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="30", FAKE_PROPOSE_SLEEP="2",
+                                   FAKE_VERIFY="pass"))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("P1: done", p.stdout)
 
@@ -104,7 +118,7 @@ class TestLedgerTimeout(PlanBase):
 class TestLedgerTimeoutMessage(PlanBase):
     def test_ledger_timeout_message_propose_names_the_verify_command(self):
         t = self.new_plan("--set", "verify_timeout=1")
-        env = dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="0.5", FAKE_PROPOSE_SLEEP="4")
+        env, _ = self.timed_out_propose_env(4)
         p = self.cc("plan", "propose", t.id, "P1", "both suites pass", "--evidence", "1", check=False, extra_env=env)
         self.assertNotEqual(p.returncode, 0)
         err = p.stderr
@@ -176,18 +190,18 @@ class TestLedgerKillGroup(PlanBase):
 
     def propose_env(self, sleep, **more):
         pidfile = self.tmp / "child.pids"
-        env = dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="0.5", FAKE_PROPOSE_SLEEP=str(sleep),
-                   FAKE_CHILD_PIDFILE=str(pidfile), **more)
+        env = dict(SLOW_PROPOSE, FAKE_PROPOSE_SLEEP=str(sleep), FAKE_CHILD_PIDFILE=str(pidfile), **more)
         return env, pidfile
 
     def test_ledger_kill_group_timeout_kills_the_verify_child(self):
         t = self.new_plan("--set", "verify_timeout=1")
         env, pidfile = self.propose_env(30)
-        t0 = time.time()
-        with mock.patch.dict(os.environ, env), self.assertRaises(ledgerio.LedgerOpError) as cm:
+        t0 = []
+        with mock.patch.dict(os.environ, env), self.assertRaises(ledgerio.LedgerOpError) as cm, \
+                gate(pidfile, 2, opened=lambda: t0.append(time.time())):
             ledgerio.call(sys.executable, FAKE_HOME, t.data["beacon_run"], "propose", task=t.id, problem="P1",
                           candidate="x", evidence=[1])
-        self.assertLess(time.time() - t0, 10)
+        self.assertLess(time.time() - t0[0], 10)        # the 1.5 s limit and the kill, never the verify's 30 s
         self.assertIn("timed out after 1.5 s", str(cm.exception))
         pids = _pids(pidfile)
         self.assertEqual(len(pids), 2, pids)        # the verify shell and its own child `sleep 30`
@@ -197,6 +211,7 @@ class TestLedgerKillGroup(PlanBase):
     def test_ledger_kill_group_cli_propose_leaves_no_child(self):
         t = self.new_plan("--set", "verify_timeout=1")
         env, pidfile = self.propose_env(30)
+        env.update(gate_env(pidfile, 2, str(ROOT)))
         p = self.cc("plan", "propose", t.id, "P1", "x", "--evidence", "1", check=False, extra_env=env)
         self.assertNotEqual(p.returncode, 0)
         pids = _pids(pidfile)
@@ -228,6 +243,37 @@ class TestLedgerKillGroup(PlanBase):
         self.assertEqual(len(pids), 2, pids)
         for pid in pids:
             self.assertTrue(_gone(pid), f"verify child {pid} survived an interrupted propose")
+
+    def slow_python(self, delay):
+        """beacon's python on a loaded machine: each helper start takes `delay` s longer."""
+        sp = self.tmp / "slow-python"
+        sp.write_text(f'#!/bin/sh\nsleep {delay}\nexec "{sys.executable}" "$@"\n')
+        sp.chmod(0o755)
+        return str(sp)
+
+    def test_load_robust_propose_timeout_slow_helper_start(self):
+        # 1.2 s per helper start: the config read alone outlasted the old 1 s short limit (fallback 100 s limit) and
+        # the 1.5 s propose limit ran out before the verify child existed
+        t = self.new_plan("--set", "verify_timeout=1")
+        env, pidfile = self.propose_env(30)
+        with mock.patch.dict(os.environ, env), self.assertRaises(ledgerio.LedgerOpError) as cm, gate(pidfile, 2):
+            ledgerio.call(self.slow_python(1.2), FAKE_HOME, t.data["beacon_run"], "propose", task=t.id,
+                          problem="P1", candidate="x", evidence=[1])
+        self.assertIn("timed out after 1.5 s", str(cm.exception))
+        pids = _pids(pidfile)
+        self.assertEqual(len(pids), 2, pids)
+        for pid in pids:
+            self.assertTrue(_gone(pid), f"verify child {pid} still running after the helper timeout")
+
+    def test_load_robust_cli_propose_timeout_slow_helper_start(self):
+        t = self.new_plan("--set", "verify_timeout=1")
+        env, _ = self.timed_out_propose_env(5)
+        env["CCBRIDGE_BEACON_PYTHON"] = self.slow_python(1.2)
+        p = self.cc("plan", "propose", t.id, "P1", "cand", "--evidence", "1", check=False, extra_env=env)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("ledger op 'propose' timed out after 1.5 s", p.stderr)
+        prob = self.ledger(t)["problems"][0]
+        self.assertEqual((prob["status"], prob["candidate"]), ("pending_verification", "cand"))
 
     def test_ledger_kill_group_normal_path_unchanged(self):
         """A propose that finishes in time returns beacon's result as before; its verify child has exited."""
@@ -326,6 +372,30 @@ class TestConfigCmd(PlanBase):
         self.cc("config", t.id, "verify_timeout=300")
         self.assertEqual(self.ledger(t)["config"]["verify_timeout"], 300)
 
+    def test_load_robust_config_cmd_while_the_job_writes_the_ledger(self):
+        # a loaded machine: `config` lands while the task's (fake) beacon is between its ledger read and its write;
+        # like beacon's sqlite transaction, the fake ledger's lock keeps the config (it used to be overwritten)
+        hold = self.tmp / "tx-hold"
+        t, _ = self.new_task(extra_env={"FAKE_BEACON_TX_HOLD": str(hold)})
+        inside = Path(f"{hold}.inside")
+        deadline = time.time() + 60
+        while not inside.exists() and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertTrue(inside.exists(), "the job never reached its ledger write")
+        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "config", t.id, "verify_timeout=300"], env=self.env,
+                             cwd=str(self.tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        try:
+            p.wait(timeout=1)                       # a config that does not wait for the writer is done by now
+        except subprocess.TimeoutExpired:
+            pass
+        hold.write_text("go\n")
+        out, _ = p.communicate(timeout=120)
+        self.assertEqual(p.returncode, 0, out)
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
+        led = self.ledger(t)
+        self.assertEqual(led["config"].get("verify_timeout"), 300, led["config"])
+        self.assertEqual({p["status"] for p in led["problems"]}, {"done"})     # and the job's own write is kept
+
     def test_config_cmd_ccbridge_file_unchanged(self):
         p = self.cc("config", "max_parallel=7")          # KEY=VALUE first: ccbridge's own file, as before
         self.assertIn("updated", p.stdout)
@@ -345,7 +415,7 @@ class TestLedgerTimeoutAdvice(PlanBase):
 
     def test_ledger_timeout_advice_names_real_commands(self):
         t = self.new_plan("--set", "verify_timeout=1")
-        env = dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="0.5", FAKE_PROPOSE_SLEEP="5")
+        env, _ = self.timed_out_propose_env(5)
         p = self.cc("plan", "propose", t.id, "P1", "both suites pass", "--evidence", "1", check=False, extra_env=env)
         err = p.stderr
         self.assertIn(f"ccbridge config {t.id} verify_timeout=<seconds>", err)
@@ -357,7 +427,7 @@ class TestLedgerTimeoutAdvice(PlanBase):
         # the advice works: raise the limit with the named command, propose again (beacon allows it while pending)
         self.cc("config", t.id, "verify_timeout=10")
         p = self.cc("plan", "propose", t.id, "P1", "both suites pass", "--evidence", "1", check=False,
-                    extra_env=dict(env, FAKE_PROPOSE_SLEEP="0.2", FAKE_VERIFY="pass"))
+                    extra_env=dict(SLOW_PROPOSE, FAKE_PROPOSE_SLEEP="0.2", FAKE_VERIFY="pass"))
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("P1: done", p.stdout)
 
@@ -376,7 +446,7 @@ class TestLedgerTimeoutAdvice(PlanBase):
 
     def test_ledger_timeout_advice_verify_accepts_the_pending_candidate(self):
         t = self.new_plan("--set", "verify_timeout=1")
-        env = dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="0.5", FAKE_PROPOSE_SLEEP="5")
+        env, _ = self.timed_out_propose_env(5)
         self.cc("plan", "propose", t.id, "P1", "x", "--evidence", "1", check=False, extra_env=env)
         self.cc("verify", t.id, "P1", "--accept", "--why", "ran the suites myself: 105 passed")
         self.assertEqual(self.ledger(t)["problems"][0]["status"], "done")
@@ -391,7 +461,7 @@ class TestLedgerTimeoutPending(PlanBase):
 
     def test_ledger_timeout_pending_fake_order(self):
         t = self.new_plan("--set", "verify_timeout=1")
-        env = dict(FAST, CCBRIDGE_LEDGER_VERIFY_MARGIN="0.5", FAKE_PROPOSE_SLEEP="5")
+        env, _ = self.timed_out_propose_env(5)
         p = self.cc("plan", "propose", t.id, "P1", "cand", "--evidence", "1", check=False, extra_env=env)
         self.assertNotEqual(p.returncode, 0)
         prob = self.ledger(t)["problems"][0]

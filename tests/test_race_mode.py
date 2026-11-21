@@ -44,7 +44,7 @@ class RaceBase(TaskBase):
         if env:
             (self.per / f"{t.id}.json").write_text(json.dumps(env))
         (self.tmp / f"go-{t.id}").write_text("go\n")
-        self.cc("wait", t.last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
 
     def tick(self, wait=0, extra_env=None):
         return self.cc("tick", "--wait", str(wait), "--interval", "0.2", check=False, extra_env=extra_env)

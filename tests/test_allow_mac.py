@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_resources import ResBase  # noqa: E402
+from test_resources import ResBase, status_read_late  # noqa: E402
 
 from ccbridge import jobs, orch_base, resources, tasks  # noqa: E402
 
@@ -290,31 +290,54 @@ class TestAllowMacShow(MacBase):
         self.assertIn("--version exited 3 (oops)", line)
 
     def test_allow_mac_doctor_version_timeout(self):
+        self._version_timeout_case(delay=0)
+
+    def test_load_robust_doctor_version_timeout_slow_engine(self):
+        # a loaded machine: the engine's shell needs longer than the (patched) 1 s limit before it starts its child
+        self._version_timeout_case(delay=2)
+
+    def _version_timeout_case(self, delay):
+        import subprocess
         import time
         from unittest import mock
         from ccbridge import cli_admin
         pidfile = self.tmp / "child.pid"
         # the engine leaves a child that keeps its output open: doctor must neither wait for it nor leave it
-        eng = self.engine(self.tmp / "slow", body=f"sleep 60 & echo $! > {pidfile}; wait")
+        eng = self.engine(self.tmp / "slow", body=f"sleep {delay}; sleep 60 & echo $! > {pidfile}; wait")
+        ready = []
+
+        class EngineStarted(subprocess.Popen):
+            """doctor's timed wait starts once the engine has started its child (event-driven, not a race between
+            a loaded machine's process start and the 1 s limit); the limit and the kill are doctor's own."""
+            def wait(self, timeout=None):
+                if timeout is not None and not ready:
+                    deadline = time.monotonic() + 60
+                    while time.monotonic() < deadline and self.poll() is None and not (
+                            pidfile.exists() and pidfile.read_text().strip()):
+                        time.sleep(0.02)
+                    ready.append(time.monotonic())
+                return super().wait(timeout)
+
         rows = []
         env = dict(os.environ, LABHAND_MAC_MCP_COMMAND=json.dumps([str(eng), "mcp"]))
-        with mock.patch.object(cli_admin, "MAC_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, env, clear=True):
-            t0 = time.monotonic()
+        with mock.patch.object(cli_admin, "MAC_VERSION_TIMEOUT", 1), mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(cli_admin.subprocess, "Popen", EngineStarted):
             cli_admin._mac_row(lambda *a: rows.append(a))
-            took = time.monotonic() - t0
-        self.assertLess(took, 5)
+            took = time.monotonic() - ready[0]
+        self.assertLess(took, 20)                       # the 1 s limit, then the kill: never the child's 60 s
         [(level, what, detail)] = rows
         self.assertEqual((level, what), ("OK", "labhand-mac"))
         self.assertIn("--version gave no answer within 1 s", detail)
         pid = int(pidfile.read_text())
-        for _ in range(50):                                             # the session's group was killed
+        deadline = time.monotonic() + 30
+        while True:                                                     # the session's group was killed
             try:
                 os.kill(pid, 0)
             except ProcessLookupError:
                 break
-            time.sleep(0.1)
-        else:
-            self.fail(f"child {pid} survived the timeout")
+            if time.monotonic() > deadline:
+                self.fail(f"child {pid} survived the timeout")
+            time.sleep(0.05)
         self.assertEqual(cli_admin.MAC_VERSION_TIMEOUT, 5)              # the real limit
 
     def test_allow_mac_doctor_override_valid(self):
@@ -387,6 +410,13 @@ class TestAllowMacPrewired(MacBase):
         return t
 
     def test_allow_mac_prewired_mac_server_refused_without_flag(self):
+        self._refused_until_torn_down(lambda t: t.status())
+
+    def test_load_robust_allow_mac_prewired_started_seen_running(self):
+        # a loaded machine: the test reads the status only after the started job could have ended
+        self._refused_until_torn_down(lambda t: status_read_late(t, gate=self.go("t")))
+
+    def _refused_until_torn_down(self, status):
         d = self.dir()
         (d / MCP).write_text(self.MAC_WIRED)
         t, p = self.new_task(d)
@@ -396,10 +426,12 @@ class TestAllowMacPrewired(MacBase):
         self.assertEqual(self.cc("task", "continue", t.id, check=False).returncode, 2)   # still refused
         self.assertEqual(tasks.resolve(t.id).status(), "failed_to_start")
         (d / MCP).write_text('{"mcpServers": {"beacon": {}}}')     # torn down (the remedy): it starts
-        self.cc("task", "continue", t.id)
+        self.cc("task", "continue", t.id, extra_env={"FAKE_BEACON_WAIT_FILE": self.go("t")})   # runs until released
         t = tasks.resolve(t.id)
-        self.assertEqual(t.status(), "running")
+        self.assertEqual(status(t), "running")
+        self.release("t")
         self.wait_job(t)
+        self.assertEqual(t.status(), "review")
 
     def test_allow_mac_prewired_refusal_error_cleared_once_it_starts(self):
         d = self.dir()
@@ -418,7 +450,7 @@ class TestAllowMacPrewired(MacBase):
     def test_allow_mac_prewired_after_bare_job_refused(self):
         d = self.dir()
         self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--no-window", "--allow-mac")
-        self.cc("wait", jobs.resolve().id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", jobs.resolve().id, "--timeout", "120", "--interval", "0.1", check=False)
         self.assertIn("labhand-mac", self.servers(d))              # a bare job is never torn down
         t, p = self.new_task(d)
         self.assert_refused(t, p, d)
@@ -465,7 +497,7 @@ class TestAllowMacPrewired(MacBase):
         self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--no-window", "--no-setup", "--allow-mac")
         j = jobs.resolve()
         self.assertEqual(j.meta["holds"], [MAC])
-        self.cc("wait", j.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", j.id, "--timeout", "120", "--interval", "0.1", check=False)
         # a bare beacon job WITH setup on a directory whose setup keeps labhand-mac: refused after the setup
         e = self.dir()
         (e / MCP).write_text('{"mcpServers": {"labhand-mac": {}}}')
@@ -476,7 +508,7 @@ class TestAllowMacPrewired(MacBase):
         self.assertEqual(jobs.resolve().status(), "failed")
         # resume of a claude job whose directory got labhand-mac since
         f = self.dir()
-        self.cc("run", "--cwd", str(f), "--prompt", "x", "--no-window", "--wait", "30")
+        self.cc_done("run", "--cwd", str(f), "--prompt", "x", "--no-window")
         parent = jobs.resolve()
         (f / MCP).write_text(self.MAC_WIRED)
         p = self.cc("resume", parent.id, "--prompt", "again", "--no-window", check=False)

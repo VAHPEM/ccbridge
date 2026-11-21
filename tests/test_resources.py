@@ -13,6 +13,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT  # noqa: E402
@@ -55,14 +56,53 @@ class ResBase(TaskBase):
         return t
 
     def wait_job(self, t):
-        self.cc("wait", t.last_job.id, "--timeout", "30", "--interval", "0.1", check=False)
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
 
     def tick(self, wait=0, extra_env=None):
         return self.cc("tick", "--wait", str(wait), "--interval", "0.2", check=False, extra_env=extra_env)
 
 
+def status_on_a_slow_machine(t, gate=None):
+    """`t.status()` with a loaded machine's worst case inside `Job.status`: between its meta read and its runner check
+    the job may end. The check waits (within 30 s) until the job has ended (its result.json) or provably runs on (the
+    fake beacon holds at `gate`: `<gate>.waiting`); an ended job's runner then gets up to 10 s to exit. A job that
+    ended in that window read as `lost` (needs_orchestrator), so a test must not race a short job against it."""
+    real = jobs.pid_alive
+
+    def late(pid, *a, **kw):
+        result = t.last_job.p("result.json")
+        until = time.time() + 30
+        while time.time() < until and not result.exists() and not (gate and os.path.exists(f"{gate}.waiting")):
+            time.sleep(0.05)
+        until = time.time() + 10
+        while result.exists() and time.time() < until and real(pid, fresh=True):
+            time.sleep(0.05)
+        return real(pid, *a, **kw)
+    with mock.patch.object(jobs, "pid_alive", late):
+        return t.status()
+
+
+def status_read_late(t, gate=None):
+    """`t.status()` read by a test process that a loaded machine descheduled right after the start: read only once
+    the job has ended (its result.json) or provably runs on (the fake beacon holds at `gate`: `<gate>.waiting`),
+    within 30 s. A test must not race a short job against its own next line."""
+    until = time.time() + 30
+    while time.time() < until and not t.last_job.p("result.json").exists() \
+            and not (gate and os.path.exists(f"{gate}.waiting")):
+        time.sleep(0.05)
+    return t.status()
+
+
 class TestResourceLock(ResBase):
     def test_resource_lock_queued_while_held_then_starts_when_done(self):
+        self._queued_then_starts_when_done(lambda t: t.status())
+
+    def test_load_robust_resource_lock_started_waiter_seen_running(self):
+        # a loaded machine: the waiter's beacon is slow (1 s) and its job may end inside the status read (the helper)
+        self._queued_then_starts_when_done(lambda t: status_on_a_slow_machine(t, gate=self.go("b")),
+                                           {"FAKE_BEACON_SLEEP": "1"})
+
+    def _queued_then_starts_when_done(self, status, b_env=None):
         a = self.holder("a")
         b, p = self.task("--hold", R)
         self.assertEqual(b.status(), "queued")
@@ -75,10 +115,13 @@ class TestResourceLock(ResBase):
         self.release("a")
         self.wait_job(a)
         self.assertEqual(a.last_job.status(), "done")
-        out = self.tick().stdout
+        out = self.tick(extra_env=dict(b_env or {}, FAKE_BEACON_WAIT_FILE=self.go("b"))).stdout  # b runs until released
         self.assertIn(f"started queued task {b.id}", out)
-        self.assertIn(b.status(), ("running", "review"))
+        self.assertEqual(status(b), "running")
         self.assertIsNone(b.data.get("waiting_for"))
+        self.release("b")
+        self.wait_job(b)
+        self.assertEqual(b.status(), "review")
 
     def _ends_then_waiter_starts(self, end, env=None):
         a = self.holder("a", env=env)
@@ -106,14 +149,20 @@ class TestResourceLock(ResBase):
     def test_resource_lock_released_when_the_runner_is_killed(self):
         def end(a):
             j = a.last_job
+            deadline = time.time() + 60
+            while not j.child_pid and time.time() < deadline:      # the runner writes child.pid once it spawned
+                time.sleep(0.02)
             child, runner = j.child_pid, j.runner_pid
             os.killpg(child, signal.SIGKILL)       # beacon watch's group
             os.kill(runner, signal.SIGKILL)
             for pid in (runner, child):
                 try:
                     os.waitpid(pid, 0)
-                except ChildProcessError:
-                    pass
+                except ChildProcessError:          # detached: not ours to reap; on a loaded machine a SIGKILLed
+                    pass                           # process can still be listed for a moment
+            deadline = time.time() + 30
+            while jobs.pid_alive(runner, expect=j.id, fresh=True) and time.time() < deadline:
+                time.sleep(0.05)
             self.assertFalse(jobs.pid_alive(runner, expect=j.id))
             self.assertEqual(j.meta["status"], "running")     # never recorded its end ...
             self.assertEqual(j.status(), "lost")               # ... so it is lost, and holds nothing
@@ -231,7 +280,7 @@ class TestResourceLock(ResBase):
         self.release("a")
         self.wait_job(a)
         # A's job ended before this tick began, so only B's start is new
-        p = self.cc("tick", "--wait", "30", "--interval", "0.2", check=False,
+        p = self.cc("tick", "--wait", "120", "--interval", "0.2", check=False,
                     extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")})
         self.assertEqual(p.returncode, 0, p.stdout)
         self.assertIn(f"started queued task {b.id}", p.stdout)

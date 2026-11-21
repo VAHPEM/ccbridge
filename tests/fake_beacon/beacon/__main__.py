@@ -64,6 +64,9 @@ def main(argv):
         scenario = os.environ.get("FAKE_BEACON_SCENARIO", "work")
         if scenario == "propose":      # the worker finds a problem the checklist lacks, then keeps working
             time.sleep(float(os.environ.get("FAKE_BEACON_PROPOSE_AFTER", "0")))   # mid-job, after a tick began
+            when = os.environ.get("FAKE_BEACON_PROPOSE_FILE")     # or: once the test creates this file (an event)
+            while when and not os.path.exists(when) and not stop["v"]:
+                time.sleep(0.05)
             L = ledger.Ledger.open(run)
             if len(L.problems()) < 2:
                 L.propose_problem("a second bug in the parser", "found while fixing P1: the parser also drops "
@@ -73,40 +76,50 @@ def main(argv):
             time.sleep(0.1)
         hold = os.environ.get("FAKE_BEACON_WAIT_FILE")      # runs until the test creates this file (or a stop)
         hold = hold and hold.replace("{run}", name)           # {run}: the run's name (a race sibling's task id)
+        if hold and not os.path.exists(hold):
+            with open(hold + ".waiting", "a") as fh:            # the event a test can wait on: held from now on
+                fh.write(f"{os.getpid()}\n")
         while hold and not os.path.exists(hold) and not stop["v"]:
             time.sleep(0.05)
         per_run()
         if os.environ.get("FAKE_BEACON_CRASH") and not stop["v"]:
             print("fake beacon: crashed", file=sys.stderr)     # no report: the runner records "failed"
             return 1
-        data = ledger.load(run)
-        p1 = data["problems"][0]
-        answered = [q for q in data["questions"] if q["status"] == "answered"]
-        if stop["v"]:
-            why = "interrupted"
-        elif scenario == "ask" and not answered and not data["questions"]:
-            data["questions"].append({"id": 1, "node_id": "P1", "kind": "need_info", "question": "Which name?",
-                                      "options": "[]", "status": "open", "answer": ""})
-            p1["status"] = "blocked"
-            why = "gate_awaiting_human"
-        elif scenario == "propose" and any(p["status"] == "proposed" for p in data["problems"]):
-            p1["status"] = "done"
-            why = "gate_awaiting_human"     # beacon's gate: a proposed problem waits for the human
-        elif scenario == "usage_limit":     # the next attempt would be more than 6 h away: beacon gives up
-            why = "usage_limit"
-        elif scenario == "pending" and p1["status"] != "done":
-            p1.update(status="pending_verification", candidate="the answer is 42")
-            why = "gate_awaiting_human"
-        else:
-            out_file = os.environ.get("FAKE_BEACON_FILE", "work.txt")
-            if out_file:                    # FAKE_BEACON_FILE="": a read-only task (a review) changes nothing
-                with open(os.path.join(cwd, out_file), "a") as fh:
-                    fh.write(f"done by the worker{(' with ' + answered[-1]['answer']) if answered else ''}\n")
-            for p in data["problems"]:
-                if p["status"] not in ("abandoned", "proposed"):
-                    p["status"] = "done"
-            why = "gate_no_open_problems"
-        ledger.save(run, data)
+        with ledger.transaction(run):         # read to write as one writer (beacon: one sqlite transaction)
+            data = ledger.load(run)
+            tx_hold = os.environ.get("FAKE_BEACON_TX_HOLD")  # a test seam: wait here, between the read and the write
+            if tx_hold:
+                with open(tx_hold + ".inside", "a") as fh:
+                    fh.write(f"{os.getpid()}\n")
+                while not os.path.exists(tx_hold) and not stop["v"]:
+                    time.sleep(0.05)
+            p1 = data["problems"][0]
+            answered = [q for q in data["questions"] if q["status"] == "answered"]
+            if stop["v"]:
+                why = "interrupted"
+            elif scenario == "ask" and not answered and not data["questions"]:
+                data["questions"].append({"id": 1, "node_id": "P1", "kind": "need_info", "question": "Which name?",
+                                          "options": "[]", "status": "open", "answer": ""})
+                p1["status"] = "blocked"
+                why = "gate_awaiting_human"
+            elif scenario == "propose" and any(p["status"] == "proposed" for p in data["problems"]):
+                p1["status"] = "done"
+                why = "gate_awaiting_human"     # beacon's gate: a proposed problem waits for the human
+            elif scenario == "usage_limit":     # the next attempt would be more than 6 h away: beacon gives up
+                why = "usage_limit"
+            elif scenario == "pending" and p1["status"] != "done":
+                p1.update(status="pending_verification", candidate="the answer is 42")
+                why = "gate_awaiting_human"
+            else:
+                out_file = os.environ.get("FAKE_BEACON_FILE", "work.txt")
+                if out_file:                    # FAKE_BEACON_FILE="": a read-only task (a review) changes nothing
+                    with open(os.path.join(cwd, out_file), "a") as fh:
+                        fh.write(f"done by the worker{(' with ' + answered[-1]['answer']) if answered else ''}\n")
+                for p in data["problems"]:
+                    if p["status"] not in ("abandoned", "proposed"):
+                        p["status"] = "done"
+                why = "gate_no_open_problems"
+            ledger.save(run, data)
         with open(os.path.join(run, "watch.jsonl"), "a") as fh:
             fh.write(json.dumps({"event": "session", "n": n, "result": {"subtype": "success", "cost_usd": 0.5},
                                  "gate": {"action": "allow", "why": why}}) + "\n")

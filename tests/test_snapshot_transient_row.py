@@ -6,8 +6,11 @@ yet. Inside one `jobs.ps_snapshot()` such a row must not be stored as "not this 
 round takes the live runner for dead: `holds_now` says it holds nothing and the same tick round starts a second
 holder of the same exclusive resource (and `max_parallel` / one job per working tree undercount it)."""
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -39,9 +42,16 @@ class TestSnapshotTransientRow(unittest.TestCase):
     def spawn(self):
         """A "runner" started after the round's snapshot was taken (as tick spawns one)."""
         self.assertTrue(jobs.pid_alive(os.getpid()))                      # takes the snapshot
-        self.p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "_runner marker-t"])
+        ready = Path(tempfile.mkdtemp()) / "up"
+        self.addCleanup(shutil.rmtree, ready.parent, True)
+        self.p = subprocess.Popen([sys.executable, "-c", "import sys, time; open(sys.argv[1], 'w').close(); "
+                                   "time.sleep(30)", str(ready), "_runner marker-t"])
         self.addCleanup(self.p.wait)
         self.addCleanup(self.p.kill)
+        deadline = time.monotonic() + 60      # its exec is over (its own code runs): ps reads its arguments, however
+        while not ready.exists() and time.monotonic() < deadline:     # slow the machine; the unreadable rows
+            time.sleep(0.01)                                          # these tests need are simulated
+        self.assertTrue(ready.exists(), "the runner never started")
         return self.p.pid
 
     def test_snapshot_transient_row_is_not_memoised_as_dead(self):
@@ -67,17 +77,28 @@ class TestSnapshotTransientRow(unittest.TestCase):
 
     def test_snapshot_transient_row_readable_mismatch_still_memoised(self):
         """A readable row without the job id is a reused pid: definitive, one ps for the round (C7 kept)."""
+        self._mismatch_memoised(unreadable_first=0)
+
+    def test_load_robust_snapshot_transient_row_mismatch_after_a_slow_exec(self):
+        # a loaded machine: the new process's first `ps -p` row is still unreadable (exec not over); it is asked
+        # again, and the first readable row (a mismatch) is then memoised all the same
+        self._mismatch_memoised(unreadable_first=1)
+
+    def _mismatch_memoised(self, unreadable_first):
+        pids = set()
+        served_rows, served = transient_rows(pids, times=unreadable_first)
         calls = []
-        real = jobs._ps_rows
 
         def rows(args):
             calls.append(list(args))
-            return real(args)
+            return served_rows(args)
         with mock.patch.object(jobs, "_ps_rows", rows), jobs.ps_snapshot():
-            self.spawn()
+            pids.add(self.spawn())
             for _ in range(3):
                 self.assertFalse(jobs.pid_alive(self.p.pid, expect="some-other-job"))
-        self.assertEqual(calls, [["-A"], ["-p", str(self.p.pid)]])
+        ask = ["-p", str(self.p.pid)]
+        # the snapshot, the unreadable answers asked again, one readable answer, then nothing more for the round
+        self.assertEqual(calls, [["-A"]] + [ask] * (unreadable_first + 1))
 
     def test_snapshot_transient_row_other_users_process_is_no_job(self):
         """pid 1 (launchd, root): ps cannot read its arguments for us; it is never one of our jobs' runners."""

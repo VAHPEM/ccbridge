@@ -55,7 +55,19 @@ class Counter:
 
 
 class TestBoardSubprocessCount(ResBase):
+    """One fixture for the class (built by the first test, torn down after the last): the tests only count what
+    board / tick / resources launch over it; the two that add stale jobs compare counts within themselves, and
+    stale jobs add no subprocess (which is what they check), so they do not depend on a fresh home."""
+    _fixture = None
+    SHARED = ("tmp", "home", "project", "env", "repo", "spec", "ck", "n", "live")
+
     def setUp(self):
+        cls = type(self)
+        if cls._fixture is not None:
+            for k, v in cls._fixture.items():
+                setattr(self, k, v)
+            os.environ["CCBRIDGE_HOME"] = str(self.home)      # for in-process jobs.* calls (as Base.setUp does)
+            return
         super().setUp()
         self.cc("config", "max_parallel=6")
         for _ in range(2):                                   # finished tasks with ended jobs
@@ -63,12 +75,22 @@ class TestBoardSubprocessCount(ResBase):
             self.wait_job(t)
             self.cc("task", "abandon", t.id, "--why", "finished for the count test")
         self.live = [self.task(env={"FAKE_BEACON_WAIT_FILE": self.go("live")})[0] for _ in range(LIVE)]
-        self.cc("run", "--cwd", str(self.project), "--prompt", "quick", "--wait", "30")   # a single job, done
+        self.cc_done("run", "--cwd", str(self.project), "--prompt", "quick")   # a single job, done
         self.stale(4)
+        cls._fixture = {k: getattr(self, k) for k in self.SHARED}
+        cls._owner = self
 
     def tearDown(self):
-        self.release("live")
-        super().tearDown()
+        pass                                                 # the class's fixture outlives each test
+
+    @classmethod
+    def tearDownClass(cls):
+        owner, cls._fixture = getattr(cls, "_owner", None), None
+        if owner is not None:
+            os.environ["CCBRIDGE_HOME"] = str(owner.home)
+            owner.release("live")
+            ResBase.tearDown(owner)                          # stops the live jobs, removes the scratch home
+        super().tearDownClass()
 
     def stale(self, n):
         """Jobs recorded as running / starting whose runner died without recording its end (a killed runner, a

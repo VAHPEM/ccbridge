@@ -526,4 +526,7 @@ ccbridge doctor
   helper that starts after `cleanup` stopped waiting does nothing, and a helper window that could not
   close itself is closed by the next `cleanup` (recognised by its script path and its
   `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
-- Tests: `python3 -m pytest tests -q` (fake `claude` + fake `beacon`; ~40 s, no model).
+- Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs them in parallel with the
+  standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests -q` serially
+  (about 5 minutes); both measured 2026-11-22, see CLAUDE.md "Test". A task verify that runs the whole suite needs
+  `verify_timeout` above that: e.g. 300 for the parallel runner, 900 for the serial suite.

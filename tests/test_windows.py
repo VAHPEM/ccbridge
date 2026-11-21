@@ -177,9 +177,30 @@ class TestAutoClose(WinBase):
             self.assertIn("nothing to do", windows.report_lines(rep, False)[0])
 
 
+class VirtualClock:
+    """windows' `time` for tests whose fake tab stays busy: `close_if_idle` polls the (fake) Terminal against its own
+    limit (8 s from `scan`), and each sleep advances this clock instead of the wall clock; same limit, same polls."""
+    def __init__(self):
+        import time as real
+        self.real, self.offset = real, 0.0
+
+    def time(self):
+        return self.real.time() + self.offset
+
+    def sleep(self, seconds):
+        self.offset += max(0.0, seconds)
+
+    def strftime(self, *a):
+        return self.real.strftime(*a)
+
+
 class TestCleanup(WinBase):
     def setUp(self):
         super().setUp()
+        self.clock = VirtualClock()
+        p = mock.patch.object(windows, "time", self.clock)
+        p.start()
+        self.addCleanup(p.stop)
         self.a = self.job("legacy wait", "done")        # legacy window waiting for Enter
         self.b = self.job("dead tab", "failed")         # tab that already shows [Process completed]
         self.c = self.job("running", "running")         # live window of a running job
@@ -312,6 +333,8 @@ class TestCleanup(WinBase):
             self.assertEqual(self.killed, [])
             self.assertNotIn(20, self.term.closed)      # its tab is still busy: reported, left open
             self.assertIn("something still runs", {i["window"]: i["why"] for i in rep["errors"]}[20])
+            self.assertGreaterEqual(self.clock.offset, 8.0)     # it waited the full limit for the tab first
+            self.clock.offset = 0.0
 
     def test_gone_pid_is_not_killed_and_idle_window_closes(self):
         del self.table[112]

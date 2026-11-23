@@ -301,8 +301,13 @@ class TestRaceCli(RaceBase):
         claude = (ROOT / "CLAUDE.md").read_text()
         self.assertIn("orch_race.py", claude)
         self.assertIn("--race", claude)
-        self.assertIn("test_contract_subagents.py", claude)
         self.assertIn("SUBAGENT_RULES", claude)
+        # per-file internals (test names) live in docs/ARCHITECTURE.md, which CLAUDE.md names
+        arch = (ROOT / "docs" / "ARCHITECTURE.md").read_text()
+        self.assertIn("docs/ARCHITECTURE.md", claude)
+        self.assertIn("orch_race.py", arch)
+        self.assertIn("test_contract_subagents.py", arch)
+        self.assertIn("SUBAGENT_RULES", arch)
 
     def new_plain_task(self):
         other = self.tmp / "other"

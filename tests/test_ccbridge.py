@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""ccbridge end to end against a fake `claude` and a fake `beacon` (no model, no network; the whole suite: CLAUDE.md "Test")."""
+"""ccbridge end to end against a fake `claude` and a fake `beacon` (no model, no network; the whole suite: CLAUDE.md "Test", details in docs/ARCHITECTURE.md)."""
 import json
 import os
 import shutil

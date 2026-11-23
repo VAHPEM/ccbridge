@@ -1,191 +1,108 @@
 # CLAUDE.md — ccbridge
 
-Bridge from an orchestrator (a Claude session in the Claude app, "Cowork") to Claude Code on Ve's
-Mac, through beacon. Read README.md for the user-facing picture; this file is the map for changing
-the code.
+Bridge from an orchestrator (a Claude session in the Claude app, "Cowork") to Claude Code on Ve's Mac, through
+beacon: it starts headless `claude -p` jobs and beacon-supervised tasks (worktree, wiring, queue, resources, races),
+lets the orchestrator answer and review the ledger as actor `orchestrator`, and finishes a task (commit as Ve,
+merge, teardown). README.md is the user-facing doc; this file is the map for changing the code;
+`docs/ARCHITECTURE.md` holds every module's internals (names, seams, tests) and the full text of each invariant.
 
-## Map
+## Token discipline (read this first)
+- Read this map, then open files by the line ranges you need (`rg -n NAME`, then read that range); never read a
+  whole large file (`docs/ARCHITECTURE.md`, README.md, `windows.py`, `jobs.py`, `ledgerio.py`) end to end.
+- Iterate with targeted tests (`python3 -m pytest tests/test_x.py -q` or `-k keyword`); the whole suite once at the end.
+- Keep tool output small: `-q`, `| tail -n 20`; write big output to a file and read only the part you need.
+- Do not paste long outputs, diffs or files into messages or evidence: summarise and give the path.
+- Subagents start cold and cost a full context each: only for wide read-only fan-out, never for small lookups.
+- Past about one third of the context window: finish the step, record evidence in the ledger and end the session
+  at a checkpoint (beacon resumes in a fresh session from the ledger).
+
+## Map (internals: `docs/ARCHITECTURE.md`)
 | file | role |
 |---|---|
-| `ccbridge/__init__.py` / `__main__.py` | package docstring and `__version__` / `python -m ccbridge` → `cli.main` |
-| `ccbridge/cli.py` | facade: `main` (exit codes: `OperationFailed` (caught first), `GitError` / `TimeoutExpired` / `OSError` / a `LookupError` subclass (`KeyError`, ...) → 1 = an operation failed, inspect the state; `UsageError` / `OrchestratorError` / a plain `LookupError` (`tasks` / `jobs` / race `resolve`: unknown or ambiguous id) → 2 = usage or refused, nothing changed; `EXIT_RUNNING` 3 from the handlers) and a re-export of every `cli_*` name, so `ccbridge.cli.X` (and `cli.config`) keep working |
-| `ccbridge/cli_parser.py` | `build_parser`: the argparse parser of every command (`--version`, subcommands in help order, hidden `_runner` and `_window`); handlers come from the group modules |
-| `ccbridge/cli_base.py` | shared CLI helpers: `UsageError`, `EXIT_RUNNING`, `find_claude`, `read_text_arg` / `read_brief` / `title_of`, `check_mode`, `wait_for` |
-| `ccbridge/cli_jobs.py` | single jobs (`run`, `resume`, `beacon`; `launch`; `_new_job`: every single-job start (`run`, `resume`, bare `beacon`) checks one job per working tree (and with `beacon --allow-mac` the hold `mac-desktop`: refused, no queue, while taken) and writes its meta (with `starter_pid` / `starter_start`) under the start lock `resources.lock()`; `_refuse_mac_leak`: `run` / `resume` / `beacon --no-setup` without `--allow-mac` in a directory whose MCP config names `labhand-mac` are refused before a job exists, `beacon` with setup checks again after it (`orchestrator.mac_leak`)) and the job readers (`status`, `wait`, `digest`, `result`, `tail`, `view`, `window`, `stop`, `list`) |
-| `ccbridge/cli_tasks.py` | tasks: `task new/list/show/continue/finish/abandon/note`, `task hold` (a task's resources from its next job), `--hold` on `task new` (`_holds_arg`), `--allow-mac` on `task new` (passed to `create_task`; with `--race` a usage error), `task show`'s `access` line (labhand / mac), `--race N` on `task new` (refusals as usage errors, then `orchestrator.create_race`), `race` (`cmd_race`, read-only) |
-| `ccbridge/cli_ledger.py` | the orchestrator's ledger commands: `questions`, `answer`, `verify`, `problems`, `accept`, `reject`, `problem add` / `problem set-verify`, `pick`, `reopen`, `lead` |
-| `ccbridge/cli_plans.py` | plans (`plan new/start/add/evidence/close/propose`, `_ledger`) and `graph` |
-| `ccbridge/cli_board.py` | `resources` (`resources.report`), `board`, `tick` / `_tick_baseline` (what needed the orchestrator before the tick began, snapshot before the first round, does not end `--wait`; only new `signals` do); the baseline, each round and the timeout's re-check each under one `jobs.ps_snapshot()`; calls the orchestrator as `orchestrator.X` (the names `tests/test_review.py` patches) |
-| `ccbridge/cli_admin.py` | `config` (ccbridge's file; with a task id first `cmd_run_config`: that run's beacon config, shown or set), `doctor` (`_mac_row`: OK / INFO only, never FAIL: `mac_command()` = beacon's labhand-mac argv, `$LABHAND_MAC_MCP_COMMAND` (JSON array; program made absolute when a path, `~` expanded; malformed → `(None, why)`) else `~/.local/bin/cua-driver mcp`; program exists / executable, `_version_of`: `--version` within `MAC_VERSION_TIMEOUT` = 5 s, output to a file, own session killed on timeout; `frozen copy` INFO row = `cli_frozen.frozen_row`), `cleanup`, hidden `_window` (`cmd_window_internal`) |
-| `ccbridge/cli_frozen.py` | `refresh-frozen [--dry-run] [--source DIR]` (`cmd_refresh_frozen`): `refuse_inside_worker`; source = `--source` / config `frozen_source` (default `~/labhand`), must hold `beacon/` and `labhand/`, must not overlap beacon_home (usage errors); under `resources.lock()` from the `jobs.active_jobs()` check (starting included; any live job refuses, exit 2) through both `rsync -a --exclude __pycache__` (no `--delete`; a failure = `OperationFailed`, exit 1, no FROZEN.json) and `<beacon_home>/FROZEN.json` (`source_state`: commit, dirty of `beacon/` + `labhand/`, time); `--dry-run` = `rsync --dry-run --itemize-changes`, takes no lock, names live jobs; `frozen_row` (doctor). Relies on the invariant that every job start holds `resources.lock()` until its meta is written |
-| `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name (and the modules it imported), so `ccbridge.orchestrator.X` keeps working; the CLI calls the orchestrator only through it (`orchestrator.X`), so a `mock.patch.object(orchestrator, ...)` reaches the CLI's calls (not calls between `orch_*` modules, which import each other's names directly) |
-| `ccbridge/orch_base.py` | shared by the `orch_*` modules: `OrchestratorError` (a refusal, exit 2) / `OperationFailed` (its subclass: attempted and failed, exit 1: `run_steps`' failed beacon step, `ledger_op`'s helper failure / timeout (beacon's own refusals stay `OrchestratorError`; `orch_problems.add_problem` / `set_verify` keep it `OperationFailed` when they re-wrap it, and `add_problem`'s partial failure (`failed_step`) is one), `orch_plans.create_plan`'s failed beacon init, finish's teardown / commit / merge, refresh-frozen's rsync), `refuse_inside_worker`, `beacon_paths` / `inside` / `identity`, `WIRED_FILES`, `WORKER_OPEN`, `run_steps` / `fail_job`, `NO_MODEL_SETS` + `APPROVAL_SETS`, `init_steps` / `setup_step` (`--allow-labhand` and `--allow-mac`, independent) / `write_graph`, `ledger_state` / `ledger_op` |
-| `ccbridge/orch_tasks.py` | task lifecycle: `create_task` (worktree decision; `allow_mac` stored in task.json and adds the hold `mac-desktop`, refused for a race sibling), `start_task` (beacon init with `NO_MODEL_SETS` + `APPROVAL_SETS` / setup-project with the task's `allow_labhand` / `allow_mac` whenever it wires (a missing key = False; a pre-wired project without `labhand-mac`: a WARNING line, `_has_mac_server`; whenever setup is skipped (`pre_wired` / `wired`), and after a setup, a workdir that names `labhand-mac` without the task's `allow_mac` refuses the start: `mac_leak` / `_refuse_mac_leak`, job failed, task `failed_to_start`) / watch; relinks a worktree; hands `pending_note` to the next job: every session of that job; then clears only the note it delivered, `_delivered` inside `Task.update`, so a note a concurrent `task continue --note` appended stays pending), `continue_task` (`--note` -> `pending_note`, kept once across a refused start; `NOTE_SEP`), `set_holds` (`task hold`; refused on a race sibling; an `allow_mac` task keeps `mac-desktop` on `--clear` / a list without it, and says so), `_queue` (inside `Task.update`'s lock), `_new_task_job` (called under the start lock: `resources.blockers`, then `max_parallel` (full: queued, `start_task` returns `(None, lines)`), the `_race_hook("checked")` seam, then the job's meta with `starter_pid` / `starter_start`; `start_task` holds the start lock `resources.lock()` inside the race flock from `active_job_in` through `add_job`), `_race_lock` / `_refuse_lost` (a race sibling's lost check + job registration, then runner spawn + status `active`, each under the race's flock: a lost sibling is never started, continued or queued) |
-| `ccbridge/orch_finish.py` | ending a task: `finish_task` (merge precheck unless `--no-commit`, teardown, `_kept_worktree` for `--no-commit` (keeps or removes a clean worktree + branch), `worktree_backups` (every backup a worktree removal would destroy, ignored ones included; `backup_files` / `redundant_backup` / `is_wired`), `commit_exclude` (what a finish commit leaves unstaged = `backup_files` + `worktree.untracked_backups` + `kept_backups` + the `finish_exclude` droppings, `droppings_in`) / `_commit` (the finish commit; names the droppings; a git / timeout failure becomes `finish_error` + a clean `OperationFailed`, nothing committed or merged), `checkout_refusal` / `work_end` / `_changed_at` (checkout mode, before teardown: wrong branch, or a change whose mtime or ctime is after the last job's end → refused, files named), `dedupe_trailers` / `with_trailers` (into the message's trailer block), commit, merge), `abandon_task` (teardown; a finished task is refused), `teardown` |
-| `ccbridge/orch_plans.py` | `create_plan` (`PLAN_SETS`: `verify_timeout=600` unless the user sets it; an adopted run (`--run`): `adopt_config` applies the user's `--set` and the default only when the run has no `verify_timeout`), `run_config` (`ccbridge config TASK [K=V]`: beacon's `set_config` as orchestrator, logged in `decisions.md`) |
-| `ccbridge/orch_board.py` | `board` / `board_items` / `task_view` (`mac`: the line's `· mac` marker of an `--allow-mac` task) / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` / `tick_items` (starts queued tasks oldest first; none while `usage_waits` finds a live job waiting for the usage limit); `board` / `board_items` / `tick_items` run under one `jobs.ps_snapshot()` (one `ps` per board / tick round) and compute each task's status once per board (`task_view(st=)`, `resources.queued_oldest_first(ts, statuses)`); `tick_items` stops starting when `start_task` queued a task for want of a slot (no `waiting_for`); `board` / `tick_items` decide races first (`_settle`, skipped inside a worker), `board_items` stays read-only (tick's baseline) and groups a race's siblings under one line, the winner's item carries `race:<id>:won:<task>`; `attention` of `lost` / `stopped` |
-| `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
-| `ccbridge/orch_race.py` | race mode (`task new --race N`): the race record `<home>/races/<id>.json` (siblings, winner, history) and its flock `<id>.lock`; `create_race` (`check_args`: 2-5, no `--worktree no`, no `--hold`; siblings `<id>-r1..rN` through `create_task(task_id=, extra=)` with `worktree_mode="yes"`, `contract.race_paragraph` added to each spec), `settle` (the first sibling whose problems are all done/abandoned with one done; ties: `_settled_at` = the ledger's `last_change_ts`, else the time first seen settled, recorded once in `seen_settled`) -> `declare` (once, under the lock: losers `status=lost`, `race_lost_to`, out of the queue; then their live jobs `jobs.stop`), `winner_note`, `before_finish` (refuses a loser; an undecided race: the finished sibling wins) / `after_finish` -> `abandon_loser` (teardown, worktree removed unless `worktree_backups`), `after_abandon` (the winner abandoned: race reopened, losers `active` / `stopped`; a race with a `finished` event never reopens), `resolve` / `siblings` / `state_of` (`ccbridge race`) |
-| `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by older queued tasks) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_start_lock.py` (`test_start_lock_*`) |
-| `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job (stored `queued` / `failed_to_start` / `lost` and the FINAL ones win); `Task.update(_change=None, **fields)` / `add_job` read-modify-write `task.json` under the flock `task.lock` (`jobs.locked`), `_change(data)` computed inside it; `new_task(task_id=)` (a race sibling's exact id), `new_id_base` |
-| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, `state` (incl. `proposed`, `last_change_ts`: the events.ts of the problems' highest `updated_seq`), `accept_problem` (beacon's `Ledger.accept_problem`), `add_problem` (one call: `propose_problem` + `accept_problem` when it comes back proposed + `set_verify_cmd`; a step that fails after the problem exists is returned as `failed_step` / `error`, never lost), `set_verify` (`set_verify_cmd`), `run_check` (a verify pre-check: `sh -c` in a cwd with a given env, own session, `_kill_group` on timeout, which returns the output so far), `check_context` (the `config` op also returns `Ledger.workdir()`), `helper_env` (the helper's env: ours + PYTHONPATH = beacon_home), `config` (effective + what the run set itself) / `set_config` (beacon's coercion and validation); every op but `state` / `config` / `set_config` rewrites `graph.html`; the helper runs in its own session with a fresh kill tag in its environment (`_popen_tagged`: `CCBRIDGE_KILL_TAG`, appended to an inherited one) and a timeout or any exception kills it through `_kill_group` → `ccbridge/proctree.py` `kill_tree` (`_ps_table` = `proctree.ps_table`, the tests' seam): members = the helper's descendants by ppid, also in a session / process group of their own (beacon's verify child runs with `start_new_session`), plus this user's processes whose environment carries the tag (`ps -A -E -ww -o pid=,ppid=,pgid=,lstart=,command=`; re-parented ones) and their descendants; frozen by SIGSTOP in rounds of fresh snapshots, then one snapshot after every stop decides: identity = pid + `lstart`, a changed / unknown one is resumed (SIGCONT) and never killed; then SIGKILL to the groups members lead, each member and the helper's group; a helper already reaped (`returncode` set) is never signalled; without ps the helper's group only) and reaps it; `run_check` the same; `op_timeout`: `propose` (runs the verify command) gets the run's `verify_timeout` + `VERIFY_MARGIN`, every other op `SHORT_TIMEOUT`; `timeout_message` (op, limit; for every propose timeout: verify may still have been running, probably `pending_verification`, `ccbridge verify` / `ccbridge config TASK verify_timeout=`); `ensure_server` (starts `ccbridge.graphserver`; `_answers`: None = nothing on the port, True = ours by its mark header, False = another program: replaced only when `graph-server.pid` names an older ccbridge's `-m http.server PORT` (`_old_server`), else left alone and reported) / `graph_url` (local graph server) |
-| `ccbridge/worktree.py` | git: worktree create, `link` (symlinks of untracked essentials), commit as Ve, `can_merge` / merge into the base branch, remove, `own_commits` / `remove_clean` (`--no-commit`), `untracked_backups` (untracked + ignored `*.beacon-bak*`), `untracked_droppings` (`finish_exclude` patterns present untracked: a file git does not track, a `dir/` with untracked files and no tracked one; root-relative, `..` / absolute ignored), `changed_paths` (`git status -z --untracked-files=all`, both sides of a rename) |
-| `ccbridge/graphserver.py` | the local graph server (`python -m ccbridge.graphserver PORT ROOT`, started by `ledgerio.ensure_server`): `SimpleHTTPRequestHandler` that answers GET / HEAD only when `Host` is `127.0.0.1:PORT`, `localhost:PORT` or `[::1]:PORT` (else, or none: 403; against DNS rebinding); every answer carries `X-Ccbridge-Graph: 1` |
-| `ccbridge/jobs.py` | job dir layout (docstring), `meta.json` I/O (`Job.update` under the flock `meta.lock`; `locked(path)`: the per-file flock, innermost), `spawn_runner`, `resolve()`, liveness (`pid_alive(pid, expect=job id, fresh=)`), `ps_snapshot()` (one lazy `ps -A -ww -o pid,stat,lstart,command` (LC_ALL=C) per command / tick round serves `pid_alive` / `proc_start` / `_runner_in_ps`, only for pids `os.kill(pid, 0)` finds; a pid it lacks or whose row does not match `expect` gets its own `ps` (`_row`); only a row whose arguments ps could read is memoised (`fresh`: a readable mismatch = pid reused), a `(name)` row (`_unreadable`: macOS right after exec) is asked again up to `UNREADABLE_TRIES`, then "cannot say" (alive by `os.kill`), never stored; with `expect`, another user's process (EPERM) is no job's; `_runner_in_ps` falls back to a fresh `ps -A`; `stop` / `_wait_gone` never use it (`fresh=True`)), `Job.status(m=)` (a runner found gone: the meta is read once more, so a job whose runner recorded its end and exited after `m` was read is never `lost`, tests `tests/test_status_lost_race.py`; `starting` while younger than 20 s, or while it has no runner and its starter lives: `starter_alive` = `starter_pid` + `starter_start` (`proc_start` = lstart, blanks normalised)), `holds_now` (a job's `holds` while it is live: runner alive, or starting while its starter lives (`starter_alive`, against pid reuse), or a runner the dead starter spawned found by `_runner_in_ps`), `active_jobs` (one meta read; an ended job is skipped without a liveness check), `active_job_in(cwd)`, `stop()` (`_kill`: a process gone meanwhile is not an error) |
-| `ccbridge/runner.py` | the detached runner: builds `claude -p` / `beacon watch` (+ `--extra --append-system-prompt`), runs it in its own process group (`spawn_child`), writes `result.json`; a stop before the child exists wins (`stop.requested` or the runner signalled: `state["stop"]`): checked before the spawn (no child; `result.json` `stopped`, `stopped_before_start`) and right after `child.pid` is written (the child's group SIGKILLed at once; `jobs.stop` writes `stop.requested` then reads `child.pid`, the runner the reverse, so one sees the other; tests `tests/test_stop_before_spawn.py`); `child_env()` strips ccbridge from PYTHONPATH and the `API_KEYS` |
-| `ccbridge/stream.py` | stream-json parsing: `render()`, `summarize()` (incl. `context_tokens`), `parse_report()` |
-| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and the Terminal window (`window_script`: view, then `_window close`) |
-| `ccbridge/windows.py` | closing Terminal windows: auto-close at the end of a job's view (`close_job_window` → detached `close_if_idle`), `cleanup` (helper window running `scan`); every AppleScript goes through `osascript()` (the test seam) |
-| `ccbridge/contract.py` | `CONTRACT` (single jobs) and `beacon_prompt()` (task sessions: contract incl. when and how to `propose_problem` + spec + the orchestrator's note under `NOTE_HEADING`) + `SUBAGENT_RULES` (subagents for read-only fan-out, the main session alone talks to beacon and owns edits, at most one editing subagent on a disjoint write set, workflows only for large branching work; facts in README 'Subagents and workflows in worker sessions') + `race_paragraph` (`# Race`: the paragraph each race sibling's spec gets) |
-| `ccbridge/config.py` | defaults (incl. `finish_exclude` = `.codex/` `AGENTS.md` `.agents/`, `frozen_source` = `~/labhand`), `~/.ccbridge/config.json` (`save`), `CCBRIDGE_*` env |
-| `tests/` | `fake_claude.py`, `fake_beacon/` (JSON ledger incl. `config`; one writer at a time like beacon's sqlite transactions: `ledger.transaction` = a flock on `ledger.lock`, every writing op re-reads under it, `propose_done` pending and verdict in two, seam `FAKE_BEACON_TX_HOLD`; `propose_problem` / `accept_problem` / `proposed`; setup/teardown (setup adds the `labhand` / `labhand-mac` servers for `--allow-labhand` / `--allow-mac`; `FAKE_BEACON_LOG` records every argv); scenarios incl. `propose`), `test_allow_mac.py` (`test_allow_mac_*`: flag on start / continue / queued start, independence from `--allow-labhand`, implied hold, `--race` refusal, `hold --clear`, bare `beacon` job, doctor (`test_allow_mac_doctor_*`: default present / missing / not executable, `--version` answer / timeout, override valid / malformed / relative), board / show; `test_allow_mac_prewired_*`: a workdir already wired with `labhand-mac` refuses starts without the flag; fake setup `FAKE_SETUP_KEEP_MAC` keeps a `labhand-mac` it finds), `test_ccbridge.py`, `test_tasks.py`, `test_review.py` (problem review, approval, contract, continue note, trailers, tick, `--no-commit`), `test_windows.py` (fake Terminal), `test_problem_cmds.py` (`problem add` / `set-verify`: `test_orch_problem_add_*`, `test_orch_set_verify_*`, round 2 `test_orch_check_dir_*` / `test_orch_check_env_*` (incl. a plan's env against the real beacon's verify) / `test_orch_check_refusals_*`; fake ledger `workdir()` (init's `--workdir`) and `_norm_title`; fake `set_verify_cmd` with `FAKE_SET_VERIFY_REFUSE` / `FAKE_SET_VERIFY_EXIT`; a real-beacon op test through `~/labhand`), `test_ledger_timeout.py` (per-op timeouts, plan `verify_timeout`, timeout messages; process-group kill, adopted-run `--set`, `ccbridge config TASK`, a real-beacon propose timeout through `~/labhand` (skipped without it); fake `propose_done` records pending first, then runs a real verify child: `FAKE_PROPOSE_SLEEP` / `FAKE_CHILD_PIDFILE`, plus `FAKE_ADD_SLEEP` / `FAKE_ADD_CRASH`), `test_contract_subagents.py` (contract text, runner adds no permission rule), `test_race_rules.py` (round 2: `test_race_mode_lostmark_*`, `test_race_mode_rules_*`; fake ledger stamps `updated_ts` per problem status change), `test_stop_before_spawn.py` (`test_stop_before_spawn_*`: stop before the runner, in the spawn window (seam on `Popen`), runner signalled before the child), `test_start_lock.py` (`test_start_lock_*`: two real starts through the `_race_hook` FIFO seam: `max_parallel`, one job per working tree, a single job vs a task, a holder of `resources.lock()` sees no new meta; lost updates of `Task.update` / `add_job` / `Job.update` with a seam on `jobs.read_json`), `test_board_subprocess_count.py` (`test_board_subprocess_count_*`: subprocess launches of `board` / `tick` / `resources` counted on `Popen._execute_child`, bounded by a constant + one ledger helper per open task, unchanged by more ended / stale jobs; the snapshot's fallback for a newer pid; the two boards compared with durations masked), `test_snapshot_transient_row.py` (`test_snapshot_transient_row_*`: an unreadable `(name)` ps row is never memoised, one tick round starts one holder of a resource), `test_pending_note_race.py` (`test_pending_note_race_*`: a start clears only the note it delivered), `test_race_mode.py` (`test_race_mode_lifecycle_*`, `test_race_mode_cli_*`; fake beacon `FAKE_BEACON_WAIT_FILE` with `{run}` and `FAKE_BEACON_PER_RUN/<task id>.json`: one sibling's behaviour), `test_finish_droppings.py` (`test_finish_droppings_*`: `finish_exclude` in both modes, tracked same-name files, config; `as_worker` moves the job's `ended_ts` after the files it names), `test_refresh_frozen.py` (`test_refresh_frozen_*`: scratch source + beacon_home only; live / starting job, a lock holder, a fake `rsync` on PATH that checks the lock is held / fails), `test_graph_host.py` (`test_graph_host_*`: allowed / foreign / missing Host, HEAD, old server replaced, foreign program left alone), `test_exit_code.py` (`test_exit_code_*`), `test_exit_leftovers.py` (`test_exit_code_leftover_*`: a bare `beacon` job's failed step, a worktree that could not be created, a race sibling that failed after others exist: exit 1; refusals before anything: 2), `timing_gate/` (test-only `sitecustomize`: `gate` / `gate_env`, `mark_env`, `slow_env`; the `test_load_robust_*` tests across the files reproduce a slow machine; a fake `beacon watch` held by `FAKE_BEACON_WAIT_FILE` writes `<file>.waiting`, so a test checks a started job's `running` while it is held, never against a short job's end: `test_resources.status_read_late` / `status_on_a_slow_machine`), `run_parallel.py` (the stdlib parallel runner: units = test classes, longest first by the last run's times, split when long, one `pytest -p no:cacheprovider --junitxml` per unit with its own TMPDIR, counts aggregated, exit 1 on a failure / crashed unit / missing test; `--serial` / `SERIAL` (empty) run alone at the end), `test_status_lost_race.py` (`test_status_lost_race_*`: a runner that ends inside `Job.status`'s check reads as its recorded end, a dead one stays `lost`), `test_run_parallel.py` (`test_run_parallel_*`: exit codes, aggregated counts, crash / missing tests, concurrency, TMPDIRs, serial phase, times file), `test_exit_callers.py` (`test_exit_code_callers_*`: exit 1 / 2 through `problem add` / `set-verify` / `plan new`; `test_exit_code_unknown_id_*`: an unknown id exits 2), `test_checkout_finish.py` (`test_checkout_finish_*`: wrong branch / detached, late untracked / tracked edit / deletion, droppings and backups, `work_end`), `test_checkout_ctime.py` (`test_checkout_finish_ctime_*`: a file moved in / `cp -p` / `tar x` / `rsync -a` / `utime`-backdated after the job is refused) |
+| `ccbridge/__init__.py` / `__main__.py` | docstring, `__version__` / `python -m ccbridge` |
+| `ccbridge/cli.py` | facade: `main` (exit codes 1 failed / 2 usage or refused / 3 running), re-exports every `cli_*` name |
+| `ccbridge/cli_parser.py` | `build_parser`: every command's argparse parser, in help order |
+| `ccbridge/cli_base.py` | shared CLI helpers (`UsageError`, `EXIT_RUNNING`, brief reading, `wait_for`) |
+| `ccbridge/cli_jobs.py` | single jobs (`run`, `resume`, `beacon`) and the job readers (`status`, `wait`, `tail`, `stop`, ...) |
+| `ccbridge/cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold`, `race` |
+| `ccbridge/cli_ledger.py` | ledger commands: `questions`, `answer`, `verify`, `problems`, `accept`, `reject`, `problem`, `pick`, `reopen`, `lead` |
+| `ccbridge/cli_plans.py` | `plan ...` and `graph` |
+| `ccbridge/cli_board.py` | `resources`, `board`, `tick` |
+| `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
+| `ccbridge/cli_frozen.py` | `refresh-frozen`: copies `beacon/` + `labhand/` into beacon_home under the start lock |
+| `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name; the CLI calls only `orchestrator.X` |
+| `ccbridge/orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
+| `ccbridge/orch_tasks.py` | task lifecycle: create, start (queue, start lock), continue, holds |
+| `ccbridge/orch_finish.py` | finish (checks, commit, merge), abandon, teardown, backups |
+| `ccbridge/orch_plans.py` | plans and a run's beacon config (`ccbridge config TASK`) |
+| `ccbridge/orch_board.py` | board, attention, signals, tick (starts queued tasks) |
+| `ccbridge/orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
+| `ccbridge/orch_race.py` | race mode (`task new --race N`): record, settle, declare, finish / abandon hooks |
+| `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
+| `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, decisions, progress), locked updates |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), graph server start |
+| `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
+| `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
+| `ccbridge/graphserver.py` | local graph server, answers only a loopback `Host` |
+| `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
+| `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
+| `ccbridge/stream.py` | stream-json parsing |
+| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
+| `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
+| `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
+| `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
 
-**Group modules.** `cli.py` and `orchestrator.py` are facades; the code lives in group modules. A new command goes
-into the `cli_*` group module of its command group (its `cmd_*` handler there, its subparser in
-`cli_parser.build_parser`, in help order) and is re-exported from `cli.py`; a new orchestrator function goes into
-the `orch_*` group module of its part (lifecycle `orch_tasks`, finish / abandon / backups `orch_finish`, plans and
-run config `orch_plans`, board / attention / tick `orch_board`, ledger review `orch_problems`; shared helpers
-`orch_base`) and is re-exported from `orchestrator.py`. The CLI calls the orchestrator as `orchestrator.X`. Keep
-every `ccbridge/*.py` under 450 lines: split a group module that grows past it.
-The one exception to the 450 lines is `windows.py` (491 lines), left whole on purpose: `tests/test_windows.py` patches many of its names
-(`mock.patch.object(windows, ...)`: `osascript`, `_spawn_detached`, `in_terminal`, ...), and its functions call each
-other through those module globals, so a split would make those patches miss; do not let it grow further.
+**Group modules.** `cli.py` and `orchestrator.py` are facades. A new command goes into its group's `cli_*` module
+(`cmd_*` handler there, subparser in `cli_parser.build_parser` in help order), re-exported from `cli.py`; a new
+orchestrator function into its part's `orch_*` module (`orch_base` for shared helpers), re-exported from
+`orchestrator.py`. The CLI calls the orchestrator as `orchestrator.X` (tests patch those names). **450 lines**: keep
+every `ccbridge/*.py` under 450 lines, split a group module that grows past it; the one exception is `windows.py`
+(491, its tests patch its module globals, a split would miss them): do not let it grow.
 
-## Invariants (do not break)
-- **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
-  own python (`ledgerio`, `beacon -m …`), never imported.
-- **The orchestrator acts as `orchestrator`, never as `human`.** Every write to a ledger goes through
-  `ledgerio` with that actor, and every orchestrator decision is logged in the task's `decisions.md`.
-- **Problems a worker proposes wait for the orchestrator.** Tasks are initialised with
-  `problem_approval=human` unless the user's own `--set problem_approval=...` says otherwise; the contract
-  tells the worker to `propose_problem` (title, rationale, evidence) for a missing done criterion and to
-  keep working meanwhile. Only `ccbridge accept|reject` (beacon's `accept_problem`, actor `orchestrator`,
-  logged in `decisions.md`) decides one; a rejection's reason is checked against `MIN_REASON` before
-  beacon is called.
-- **The worker cannot reach the orchestrator's commands**: `refuse_inside_worker()` (BEACON_RUN,
-  BEACON_WATCHDOG, CLAUDECODE) guards every command that writes or starts something.
-- **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree. Checked under the start lock
-  by every start, task or single job, together with `max_parallel` (tasks), before the job's meta is written.
-- **Ve's changes are never swept into a task commit**: worktree when the checkout is not clean,
-  `dirty_at_start` in checkout mode; symlinked links are removed before committing; merges abort on
-  conflict or a dirty checkout. A checkout-mode finish commit (`orch_finish.checkout_refusal`, before teardown)
-  refuses when the checkout left the branch the task started on (a repo that had commits), and when any path it
-  would commit changed after the task's last job ended (`work_end`: `ended_ts`, else meta.json's mtime; a path's
-  lstat mtime or ctime, whichever is later (`_changed_at`; the ctime cannot be backdated: `mv`, `cp -p`, `rsync -a`,
-  `tar x`, `utime` all set it to now), a deleted one's nearest existing parent directory's): the worker had stopped,
-  so the change is not the task's; the files are named, never committed. Residual: an edit made (or a file moved in)
-  while the job runs cannot be told from the worker's, nor one under a clock set back (tests
-  `tests/test_checkout_finish.py`, `tests/test_checkout_ctime.py`: `test_checkout_finish_ctime_*`). Untracked `finish_exclude` droppings (other tools'
-  `.codex/`, `AGENTS.md`, `.agents/`) are never staged by a finish commit and are named; nothing is deleted for
-  them (tests `tests/test_finish_droppings.py`). Nothing is pushed.
-- **Teardown only removes wiring this task added** (`wired` and not `pre_wired`) and, of beacon's backups,
-  only a `<file>.beacon-bak` this task's setup made (not in `bak_before`) that is byte for byte its file
-  (`redundant_backup`). Any other backup and every `*.beacon-bak.old*` may hold the only copy of Ve's
-  content: kept, named ("kept: ... it may hold the only copy"), excluded from every commit
-  (`commit_all(exclude=commit_exclude(...))`: `backup_files` + `worktree.untracked_backups` + `kept_backups`), and no path removes a worktree that still holds one, ignored by
-  git or not (`worktree_backups`: `backup_files` + `kept_backups` + `worktree.untracked_backups`, i.e. `git ls-files
-  --others [--ignored]` `*.beacon-bak*`; `git status` hides ignored files, `git worktree remove` deletes them): the
-  merge and `--no-commit` keep it with its branch and name the backups; abandon never removes a worktree (tests `tests/test_backups.py`: `test_finish_keeps_backup_*`, `test_kept_backup_worktree_*`; fake teardown `FAKE_TEARDOWN_BAK`).
-- **A resource lock is derived from live jobs, never stored**: a resource (`task new --hold R`, `task hold`) is
-  held by an active job of a task that holds it (meta `holds`; `jobs.holds_now`: runner alive by
-  `pid_alive(pid, expect=job id)`, or still starting while its starter lives); an ended job, a killed runner, a
-  reboot or `needs_orchestrator` hold nothing, so no lock can go stale. EVERY job start (task jobs:
-  `orch_tasks.start_task` / `_new_task_job`; single jobs: `cli_jobs._new_job`, holds or not) runs its checks (one
-  job per working tree, `max_parallel`, resources) under the start lock `resources.lock()` (an exclusive flock,
-  released when its fd closes, on every path) until the new job's meta (with `starter_pid` / `starter_start`) is
-  written, so whatever holds that lock sees no job or a job whose meta exists; the job counts as starting while it
-  has no runner and its starter lives. `refresh-frozen` relies on it: it holds the same lock from its live-job check
-  (`jobs.active_jobs()`, starting included) through the copy, so no job starts while beacon_home changes (tests
-  `tests/test_refresh_frozen.py`, `tests/test_start_lock.py`). **Lock order**: a race's flock
-  (`orch_race.lock`), then the start lock, then a file's own flock (`task.lock` / `meta.lock`, `jobs.locked`,
-  innermost: nothing is taken while one is held); `orch_race.declare` and every other race-flock section take no
-  start lock, no path takes a race flock while it holds the start lock (`refresh-frozen` takes the start lock
-  alone), so no cycle can form. A task may start only when none of its resources is held by a live job AND no
-  older queued task holds any of them (`resources.blockers`: the oldest waiter reserves them, for `task new`,
-  `task continue` and `tick` alike; "waiting for R: TASK queued earlier"), so the queue is FIFO per resource and
-  a multi-resource waiter cannot starve; a blocked task is queued with the reason, `tick` starts tasks oldest
-  first within `max_parallel` (tests `test_resource_fifo_*`). Waiting alone is not a tick signal. Plans hold nothing.
-  `--allow-mac` (the labhand-mac server: this Mac's one mouse / keyboard / screen) always comes with the hold
-  `mac-desktop`: `create_task` adds it, `set_holds` never drops it while the task has `allow_mac`, `--race` refuses
-  `--allow-mac`, and a bare `beacon --allow-mac` job takes it under the same lock (refused, not queued, when taken).
-  A start without `allow_mac` in a directory already wired with `labhand-mac` (a bare `beacon --allow-mac` job is never
-  torn down) is refused, for tasks and single jobs alike (`mac_leak`), so no worker gets Mac control without the hold
-  (tests `tests/test_allow_mac.py`: `test_allow_mac_*`, `test_allow_mac_prewired_*`). Scheduling only: a worker can still
-  call a lab tool it did not declare.
-- **Single writer per file** (job: CLI at creation then the runner; `runner.pid` CLI; `child.pid`
-  runner). Writes are atomic (`write_json`); every read-modify-write of `task.json` / `meta.json` (`Task.update`,
-  `add_job`, `Job.update`) holds that file's flock, so concurrent writers never drop each other's fields. Detached for real: `start_new_session`, no inherited pipes.
-- **beacon_home never reaches the worker's environment**: `beacon watch` starts through
-  `runner.BEACON_BOOT` (beacon_home on `sys.path` inside the process), not `-m beacon` with
-  `PYTHONPATH`. PYTHONPATH is inherited by claude and every MCP server it starts; with it, a
-  user-scope `python3 -m labhand.mcp_server` imported the labhand copy inside beacon_home (no hosts).
-  `beacon_env` (PYTHONPATH=beacon_home) is only for the short steps that start no claude.
-- **Never `--bare`** (no subscription login, no project hooks = no beacon). `auto` is the default
-  permission mode; anything else is Ve's explicit choice.
-- **No model API from ccbridge's side**: tasks get beacon's model budgets at 0 unless the user sets
-  them, and the worker's environment carries no API key. The orchestrator plays beacon's
-  lighthouse / decider / classifier.
-- **`task finish --no-commit` creates no commit and no merge**, in either mode, and discards nothing: a
-  worktree task keeps its worktree and branch when they hold work (an uncommitted change, tracked or
-  untracked, links excluded, a commit of the branch's own, or a backup, ignored or not); a clean one is removed with its branch
-  (`worktree.remove_clean`: `git worktree remove` without `--force` re-checks it is clean).
-- **A refused finish changes nothing**: every check that can refuse (`can_merge`, `dirty_at_start`,
-  `checkout_refusal`) runs before teardown, unlinking or committing (only `finish_error` is recorded).
-- **Only ccbridge's own Terminal windows are closed**, and only when their job no longer runs: recognised
-  by `/bin/sh <home>/jobs/<id>/view.command` on a live tab's tty, or, for a dead tab, by its scrollback
-  holding both `<home>/jobs/<id>/view.command ; exit;` and `ccbridge · <id>`; never by a title. Single-tab
-  windows only, closed by window id (never reused) after re-checking the tty and that nothing runs. A dead
-  tab releases its tty, so a tty names a window only together with "live" (it has processes). A process is
-  signalled only after a fresh `ps` (`kill_targets`) shows it still runs that job's `view.command` on that
-  tty; its descendants only if on the same tty. A dead `cleanup` helper tab is recognised by
-  `<home>/cleanup/<stamp>.command ; exit;` plus `ccbridge cleanup · <stamp>`.
-- **Window closing never needs a permission and never touches a job**: AppleScript runs only from processes
-  inside Terminal (the window's own script, the `cleanup` helper window), so Terminal owns the Apple
-  Events; a refusal is logged (`window.log`) or reported by `cleanup` (exit 1). The runner and `result.json`
-  know nothing of windows. Off macOS it is a no-op. `cleanup` and the hidden `_window cleanup` (not `--dry-run`) are refused
-  inside a worker. `cleanup` removes its helper files on every path; a missing script tells a late helper to do nothing.
-- **A ledger op that runs a verify command is never cut off before it**: `propose` gets the run's `verify_timeout` + a margin, never a fixed limit; a timeout names the op and the limit, never the bare "could not run beacon's python", and kills the helper, its process group, every descendant still linked by ppid (also one in a session / process group of its own: beacon runs the verify with `start_new_session`) and every process of this user whose environment carries the helper's kill tag, re-parented ones included; each identity-checked (pid + start time) before any kill, anything stopped and then dropped resumed, a reaped helper never signalled. Residual: a process that re-parented to pid 1 before the timeout AND whose environment is not visible (cleared it, or a platform binary such as `/bin/sh` / `/bin/sleep`, whose environment macOS hides from `ps -E`) is not found; pid reuse within lstart's one second is not told apart (tests `test_ledger_orphan_*`, `*_r2_f1/2/3_*`). Its advice names commands that exist (`ccbridge config TASK verify_timeout=…`, `ccbridge verify`).
-- **A verify the orchestrator sets must fail on the current code**: `problem add --verify` / `problem set-verify` run it
-  once first, as beacon will (`sh -c`, the run's own `Ledger.workdir()` asked through the helper, never ccbridge's recorded
-  cwd; the run's `verify_timeout`, its process tree killed on timeout (`_kill_group`), output tail kept; `check_env`: a task
-  gets the worker's environment (`runner.child_env()` + beacon watch's + the MCP config's env block), a plan the helper's
-  (`ledgerio.helper_env`), each apart from the check's own `CCBRIDGE_KILL_TAG`); exit 0 is refused before anything is written unless `--allow-passing`. Refusals that need no
-  verify run (unknown / done / abandoned problem, a duplicate title by beacon's `_norm_title`) come before it. A review round's findings become
-  NEW problems this way (reopened ones keep a verify that already passes on the old code).
-- **A race's winner is decided once, by ledger state, and losers are only abandoned when the winner is finished**
-  (`task new --race N`, `orch_race`): `declare` sets the winner under the race's flock only when the record has
-  none, from the siblings' ledgers (every problem done or abandoned, one done), never from a job's exit (ties: the one whose problems settled first); the
-  losers are stopped and dequeued (status `lost`; only reopening clears it, a start's check and its runner spawn hold
-  the same flock, so no start overwrites it) but keep their worktrees; only `task finish WINNER` (after its
-  merge succeeded) abandons them, removing a worktree only when `worktree_backups` finds nothing; `task abandon
-  WINNER` reopens the race and restarts nothing (a finished task cannot be abandoned: a finished race stays finished). `board_items` stays read-only; inside a worker nothing decides.
-- **Plans never touch a checkout** (no worktree, wiring or commit) and never count as open tasks on a
-  repo.
+## Invariants (do not break; full text and tests in `docs/ARCHITECTURE.md`)
+- **Standard library only**, plain macOS `python3`; beacon is reached through its own python, never imported.
+- **The orchestrator acts as `orchestrator`, never `human`**: every ledger write via `ledgerio`; every decision
+  logged in the task's `decisions.md`.
+- **Worker-proposed problems wait** (`problem_approval=human` unless the user sets it); only `accept|reject` decides,
+  a rejection's reason checked against `MIN_REASON` first.
+- **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards every command that writes or starts.
+- **One job per working tree** (`active_job_in`; a second task gets a worktree), checked with `max_parallel` under
+  the start lock by every start, before the job's meta is written.
+- **Ve's changes are never swept into a task commit**: worktree when the checkout is dirty, `dirty_at_start`, links
+  removed before committing, merges abort on conflict / dirty checkout; a checkout-mode finish refuses a changed
+  branch or a path changed (mtime or ctime) after the last job ended (`checkout_refusal`); `finish_exclude`
+  droppings are never staged; nothing is pushed.
+- **Teardown removes only wiring this task added**, and only a `.beacon-bak` it made that equals its file; every
+  other backup is kept, named, excluded from commits, and no path removes a worktree that holds one.
+- **Resource locks are derived from live jobs, never stored**; EVERY job start runs its checks under the start lock
+  `resources.lock()` until its meta is written (`refresh-frozen` relies on it). Lock order: race flock, start lock,
+  a file's own flock (innermost). FIFO per resource (`resources.blockers`). `--allow-mac` always carries the hold
+  `mac-desktop`; a start without it in a directory wired with `labhand-mac` is refused (`mac_leak`).
+- **Single writer per file**; atomic writes (`write_json`); every read-modify-write of `task.json` / `meta.json`
+  holds that file's flock. Detached for real: `start_new_session`, no inherited pipes.
+- **beacon_home never reaches the worker's environment** (`runner.BEACON_BOOT`, no PYTHONPATH for claude).
+- **Never `--bare`**; `auto` is the default permission mode.
+- **No model API from ccbridge's side**: beacon's model budgets 0 unless the user sets them; no API key in the
+  worker's environment.
+- **`task finish --no-commit` creates no commit or merge and discards nothing** (a clean worktree is removed).
+- **A refused finish changes nothing**: every refusing check runs before teardown / unlinking / committing.
+- **Only ccbridge's own Terminal windows are closed**, only when their job no longer runs, never by title.
+- **Window closing needs no permission and never touches a job** (AppleScript only from inside Terminal).
+- **A ledger op that runs a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout
+  names op and limit and kills the helper's whole tree, identity-checked.
+- **A verify the orchestrator sets must fail on the current code** (`problem add --verify` / `set-verify` run it
+  first, as beacon will, unless `--allow-passing`).
+- **A race's winner is decided once, by ledger state**; losers are stopped, abandoned only when the winner finishes.
+- **Plans never touch a checkout** and never count as open tasks.
 
 ## Test
-Two ways, the same tests (fake claude/beacon, needs git):
-- **Parallel (the fast one):** `python3 tests/run_parallel.py` (`-j N`, default the CPU count; `-v` lists each unit;
-  pytest args after `--`). About 45 s: 386 tests in 44.2 s, 44.3 s and 44.5 s on 2026-11-22, three runs in a row,
-  measured on this Mac (macOS arm64, 10 cores) with `/usr/bin/time`, no other suite running (the runs themselves
-  load it to ~10). Standard library only, pytest stays the engine, no xdist: a unit is a test class, one
-  `python3 -m pytest` per unit with its own TMPDIR and no shared `.pytest_cache`; it exits 1 on any failure, error,
-  crashed unit or test missing from a unit's report. Every test is parallel-safe (scratch homes, free ports, per-test
-  temp dirs); a unit that could not be would go into `SERIAL` / `--serial` and run alone at the end (none today).
-- **Serial (the standard check):** `python3 -m pytest tests -q`. About 5 minutes: 386 tests in 297 s and 299 s on 2026-11-22, two runs in a row
-  right after the parallel ones, with `python3 -m pytest tests -q --durations=30` and `/usr/bin/time` (load ~4-6).
-  The time is the tests' subprocesses (each test runs `python -m ccbridge`, git, ps, the fake beacon and the ledger
-  helper many times; 140-170 s of CPU), not waits; it was 366 s before the C6 work.
-- **Hermetic against what ccbridge / beacon set for their children**: `tests/conftest.py` (`tests/hermetic_env.py`) removes `CCBRIDGE_KILL_TAG`, every other `CCBRIDGE_*`, `BEACON_RUN` / `BEACON_WATCHDOG` / `CLAUDECODE`, `BEACON_CANDIDATE` / `BEACON_API_URL` / `BEACON_API_KEY(_FILE)`, the API keys and a beacon_home on PYTHONPATH before any test, so the suite passes as a verify or inside a worker (tests `tests/test_env_hermetic.py`: `test_env_hermetic_*`).
-
-Timing-sensitive tests wait on events (`tests/timing_gate/`: a gate that starts a timeout's count once the slow child
-has started, marks when tick has taken its baseline / done a round, `slow_env` for the `test_load_robust_*` tests; a
-held fake beacon writes `<wait file>.waiting`, and a started job is checked while it is held), so the suite is
-slower, not flaky, under load (the runner at `-j 20`, load ~30, stays green). A task whose verify runs the whole
-suite needs a `verify_timeout` well above its time: for the parallel runner `--set verify_timeout=300`, for the
-serial suite `--set verify_timeout=900` (more when other suites run at the same time). After changing stream parsing,
-the ledger helper or the beacon wiring, also run one real task on a scratch repo
-(`ccbridge task new …`, `tick --wait 170`, answer, finish) and read the digest. Say which targets
-you ran (macOS arm64 and/or Linux); never infer an untested one.
+- Standard check: `python3 -m pytest tests -q` (about 5 min serial). Fast: `python3 tests/run_parallel.py` (about
+  45 s, same tests). While iterating run one file or `-k keyword`.
+- Fake claude / beacon, needs git; hermetic against ccbridge's / beacon's env (`tests/conftest.py`); timing tests
+  wait on events (`tests/timing_gate/`). A verify running the whole suite needs `verify_timeout` 300 (parallel) /
+  900 (serial). After changing stream parsing, the ledger helper or the wiring, also run one real task on a scratch
+  repo. Say which targets you ran (macOS arm64 / Linux). Details and timings: `docs/ARCHITECTURE.md`.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.

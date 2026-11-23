@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import config, jobs, ledgerio, resources, tasks, view, worktree
+from . import config, jobs, ledgerio, mast, resources, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -19,12 +19,14 @@ from .orch_finish import backups_in, is_wired
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False):
+                allow_mac=False, mast_policy=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
-    `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`)."""
+    `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
+    `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`)."""
     refuse_inside_worker()
     allow_mac = bool(allow_mac)
+    mast_info = check_mast(cfg, mast_policy, allow_labhand)
     if allow_mac and (extra or {}).get("race"):
         raise OrchestratorError("--race with --allow-mac is refused: mac-desktop is exclusive, which is no race")
     try:
@@ -61,11 +63,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
                        model=model or cfg["model"], sets=list(sets or []), allow_labhand=allow_labhand,
-                       allow_mac=allow_mac, holds=holds, **(extra or {}))
+                       allow_mac=allow_mac, holds=holds, mast=mast_info, **(extra or {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
     lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")
-             + (" · Mac access (labhand-mac)" if allow_mac else "")]
+             + (" · Mac access (labhand-mac)" if allow_mac else "")
+             + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")]
     fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
               "worktree_reason": why}
     if use_wt:
@@ -186,7 +189,8 @@ def start_task(t, cfg, window=True):
                                     d.get("sets")))
         wires = not d.get("pre_wired") and not d.get("wired")
         if wires:
-            steps.append(setup_step(bpy, wd, d.get("allow_labhand"), d.get("allow_mac")))
+            # with Mast in front, setup does not pre-approve the direct labhand tools (mast.wire denies them)
+            steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast"), d.get("allow_mac")))
         else:
             _refuse_mac_leak(t, job, wd)      # setup skipped: nothing would re-wire the directory
         try:
@@ -202,6 +206,8 @@ def start_task(t, cfg, window=True):
         elif d.get("allow_mac") and d.get("pre_wired") and not _has_mac_server(wd):
             out.append("WARNING: --allow-mac not applied: the project was wired before this task (setup-project "
                        "skipped) and its .mcp.json has no labhand-mac server")
+        if d.get("mast"):
+            out += _wire_mast(t, job, wd, run)
         url = write_graph(cfg, run)
         if url:
             t.update(graph_url=url)
@@ -225,6 +231,33 @@ def start_task(t, cfg, window=True):
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")
     return job, out
+
+
+def check_mast(cfg, policy, allow_labhand):
+    """`--mast [POLICY]` -> the task's / job's `mast` field ({"policy", "bin"}), None without --mast."""
+    if policy is None:
+        return None
+    if not allow_labhand:
+        raise OrchestratorError("--mast needs --allow-labhand: Mast sits in front of the lab tools")
+    try:
+        return mast.check(cfg, policy)
+    except (mast.MastError, OSError) as e:
+        raise OrchestratorError(str(e))
+
+
+def _wire_mast(t, job, wd, run):
+    """Put Mast in front of the lab tools (after setup-project); a failure refuses the start like a mac leak."""
+    try:
+        _, lines = mast.wire(wd, run, t.data["mast"], t.data.get("mast_wiring"), lambda r: t.update(mast_wiring=r))
+    except (mast.MastError, OSError) as e:
+        why = f"--mast wiring failed: {e}"
+        fail_job(job, why)
+        with _race_lock(t):
+            if t.data.get("status") != "lost":
+                t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
+        raise OrchestratorError(why)
+    t.update(mast_dir=mast.mast_dir(run))
+    return lines
 
 
 def mac_leak(wd, allow_mac):

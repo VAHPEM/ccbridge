@@ -25,6 +25,10 @@ DEFAULTS = {
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving beacon_runs (graphs for Claude in Chrome)
+    # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
+    "mast_bin": "",
+    "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
+    "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
 }
 
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
@@ -37,6 +41,8 @@ _ENV = {
     "CCBRIDGE_BEACON_PYTHON": "beacon_python",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs",
     "CCBRIDGE_WORKTREES_DIR": "worktrees_dir",
+    "CCBRIDGE_MAST_BIN": "mast_bin",
+    "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
 }
 
 
@@ -88,10 +94,12 @@ def validate(cfg):
     try:
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
         cfg["graph_port"] = int(cfg["graph_port"])
+        cfg["mast_timeout"] = max(1.0, float(cfg["mast_timeout"]))
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel and graph_port must be numbers")
-    if not isinstance(cfg["frozen_source"], str):
-        raise SystemExit("ccbridge: frozen_source must be a path (a string)")
+        raise SystemExit("ccbridge: max_parallel, graph_port and mast_timeout must be numbers")
+    for key in ("frozen_source", "mast_bin", "mast_policy"):
+        if not isinstance(cfg[key], str):
+            raise SystemExit(f"ccbridge: {key} must be a path (a string)")
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

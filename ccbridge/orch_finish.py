@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import jobs, ledgerio, stream, tasks, worktree
+from . import jobs, ledgerio, mast, stream, tasks, worktree
 from .runner import notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
@@ -125,8 +125,9 @@ def teardown(cfg, t):
     """Remove beacon's wiring that this task added (never wiring that was there before), and the
     backups beacon made of the project's files. -> list of what changed."""
     d = t.data
+    out = strip_mast(t)       # first: beacon's teardown then finds its files as its setup left them
     if not d.get("wired") or d.get("pre_wired"):
-        return []
+        return out
     bhome, bpy = beacon_paths(cfg)
     wd = d["workdir"]
     code = ("import json, sys\nfrom beacon.project import teardown_project\n"
@@ -161,7 +162,20 @@ def teardown(cfg, t):
     if os.path.isdir(claude_dir) and not os.listdir(claude_dir):
         os.rmdir(claude_dir)
     t.update(wired=False, kept_backups=kept)
-    return changes
+    return out + changes
+
+
+def strip_mast(t):
+    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record."""
+    rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
+    if not rec or not wd or not os.path.isdir(wd):
+        return []
+    try:
+        lines = mast.strip(wd, rec)
+    except (mast.MastError, OSError) as e:
+        raise OperationFailed(f"removing the Mast wiring failed: {e}")
+    t.update(mast_wiring=None)
+    return lines
 
 
 def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):

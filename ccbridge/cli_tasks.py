@@ -36,7 +36,8 @@ def cmd_task_new(args):
         rec, lines = orchestrator.create_race(
             cfg, args.repo, title, spec, checklist, race, worktree_mode=args.worktree, links=args.link or [],
             model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
-            sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window)
+            sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window,
+            mast_policy=args.mast)
         print("\n".join(lines))
         if args.wait:
             return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
@@ -45,7 +46,7 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds)
+        holds=holds, mast_policy=args.mast)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     if args.wait:
@@ -87,6 +88,9 @@ def cmd_task_show(args):
     print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
         (["mac: labhand-mac (this Mac's mouse, keyboard, screen)"] if d.get("allow_mac") else [])
+    if d.get("mast"):
+        access[0:1] = [f"labhand through Mast (policy {d['mast'].get('policy')}"
+                       + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         print("access " + "; ".join(access))
     if t.status() == "queued":

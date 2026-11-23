@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`,
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
-from . import config, orchestrator, tasks
+from . import config, mast_taint, orchestrator, tasks
 from .cli_base import UsageError
 
 
@@ -13,7 +13,7 @@ def cmd_questions(args):
         print("no open tasks")
     for t in ts:
         try:
-            print(orchestrator.questions_text(cfg, t))
+            print(mast_taint.mark_task_text(t, orchestrator.questions_text(cfg, t)))   # --mast: marked
         except Exception as e:  # noqa: BLE001
             print(f"task {t.id}: ledger not readable ({e})")
     return 0
@@ -52,7 +52,7 @@ def cmd_problems(args):
         print("no open tasks")
     for t in ts:
         try:
-            print(orchestrator.problems_text(cfg, t))
+            print(mast_taint.mark_task_text(t, orchestrator.problems_text(cfg, t)))   # --mast: marked
         except Exception as e:  # noqa: BLE001
             print(f"task {t.id}: ledger not readable ({e})")
     return 0

@@ -14,7 +14,7 @@ from .orch_base import (  # noqa: F401
     fail_job, NO_MODEL_SETS, APPROVAL_SETS, init_steps, write_graph, setup_step, ledger_state, ledger_op
 )
 from .orch_tasks import (  # noqa: F401
-    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak
+    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, check_mast
 )
 from .orch_finish import (  # noqa: F401
     is_wired, backups_in, backup_files, worktree_backups, redundant_backup, TRAILER_RE, _trailer_key,

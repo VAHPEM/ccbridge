@@ -51,6 +51,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
 | `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway wired in front of the lab tools, exact strip / taint marking of `digest`, `result` via the `mast` CLI |
 | `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
 
 **Group modules.** `cli.py` and `orchestrator.py` are facades. A new command goes into its group's `cli_*` module

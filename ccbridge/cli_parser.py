@@ -62,6 +62,9 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
+    p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
+                   help="with --allow-labhand: the lab tools go through the Mast gateway (mast serve --config "
+                        "POLICY; default: config mast_policy); the direct labhand tools are denied")
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's mouse, keyboard, screen); "
                         "the job holds mac-desktop (refused while another live job holds it)")
@@ -84,6 +87,10 @@ def build_parser():
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
+    p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
+                   help="with --allow-labhand: the worker's lab tools go through the Mast gateway (mast serve "
+                        "--config POLICY; default: config mast_policy, ~/mast/examples/policy-labhand.toml); the "
+                        "direct labhand tools are denied; digest / result mark sample-derived text")
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
                         "screen); implies --hold mac-desktop. Not with --race")

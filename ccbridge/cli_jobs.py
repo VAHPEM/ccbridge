@@ -5,7 +5,7 @@ import json
 import os
 import uuid
 
-from . import config, digest, jobs, orchestrator, resources, view
+from . import config, digest, jobs, mast, mast_taint, orchestrator, resources, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -137,6 +137,10 @@ def cmd_beacon(args):
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=args.model or cfg["model"], session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)))
+    try:
+        fields["mast"] = orchestrator.check_mast(cfg, getattr(args, "mast", None), args.allow_labhand)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
     if args.no_setup:
         _refuse_mac_leak(project, fields["allow_mac"])
     job = _new_job(title, "beacon", holds=[resources.MAC] if fields["allow_mac"] else None, **fields)
@@ -148,7 +152,8 @@ def cmd_beacon(args):
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
         steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set))
     if not args.no_setup:
-        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand, fields["allow_mac"]))
+        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"],
+                                             fields["allow_mac"]))
     try:
         for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
             print(line)
@@ -160,6 +165,14 @@ def cmd_beacon(args):
     if why:
         orchestrator.fail_job(job, why)
         raise UsageError(why)
+    if fields["mast"]:      # a bare job has no teardown: the record stays in its meta (`mast_wiring`)
+        try:
+            _, lines = mast.wire(project, run, fields["mast"], None, lambda r: job.update(mast_wiring=r))
+        except (mast.MastError, OSError) as e:
+            orchestrator.fail_job(job, f"--mast wiring failed: {e}")
+            raise OperationFailed(f"--mast wiring failed: {e}")
+        job.update(mast_dir=mast.mast_dir(run))
+        print("\n".join(lines))
     job.update(command=beacon_command(job.meta))
     return launch(job, cfg, args)
 
@@ -192,7 +205,9 @@ def cmd_wait(args):
 
 
 def cmd_digest(args):
-    print(digest.digest(jobs.resolve(args.job), full=args.full, max_chars=args.max_chars))
+    job = jobs.resolve(args.job)
+    # a --mast task: sample-derived spans marked, a header line first (mast_taint)
+    print(mast_taint.mark_job_text(job, digest.digest(job, full=args.full, max_chars=args.max_chars)))
     return 0
 
 
@@ -202,6 +217,9 @@ def cmd_result(args):
     if r is None:
         print(f"job {job.id} is {job.status()}: no result yet")
         return EXIT_RUNNING if job.status() in jobs.ACTIVE else 1
+    header, r = mast_taint.mark_result(job, r)     # a --mast task: header line, marked text fields
+    if header:
+        print(header)
     print(json.dumps(r, indent=2, ensure_ascii=False, default=str))
     return 0
 

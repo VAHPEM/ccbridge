@@ -419,32 +419,64 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand --mast           
   (`enabledMcpjsonServers`), allows `mcp__mast` and **denies `mcp__labhand`**: labhand is a user-scope MCP server,
   so the deny is what keeps the worker from going around the gateway. The lab tools appear as `mcp__mast__<tool>`.
   The upstream labhand command is the policy's own `[upstreams.labhand]` (a policy without it is refused).
-- **The paths around the gateway.** A worker keeps Bash and Read, so it could reach the lab VMs without Mast
-  (ssh with labhand's key, labhand's own python). With `--mast` the settings also deny `Bash(ssh:*)`, `Bash(scp:*)`,
-  `Bash(sftp:*)`, `Bash(rsync:*)`, labhand's SSH key (`Read(~/labhand/.ssh_keys/**)`, `Bash(*ssh_keys*)`,
-  `Bash(*ed25519*)`), its `.env*` files (`Read(~/labhand/.env*)`, `Bash(*labhand/.env*)`), running labhand itself
+- **The boundary: Claude Code's OS sandbox.** A worker keeps Bash and Read, so it could reach the lab VMs without
+  Mast (ssh with labhand's key, labhand's own python, any spelling of either). With `--mast` ccbridge adds a
+  `sandbox` object to the project's `.claude/settings.local.json` (`mast_sandbox.spec`; each key or list item
+  recorded and stripped like the other parts; a key you already had keeps your value and comes back unchanged at
+  teardown): `enabled: true`, `failIfUnavailable: true` (no sandbox: the session does not start),
+  `allowUnsandboxedCommands: false` (no `dangerouslyDisableSandbox` escape); `filesystem.denyRead` of labhand's key
+  dir and key file and its `.env*` files (from the policy's `[upstreams.labhand]`, the labhand server of
+  `~/.claude.json` and `~/labhand`) and beacon_home's `.env` / `.ssh_keys` links, each with its real path;
+  `filesystem.denyWrite` of `<run>/mast` (policy copy, audit log, taint stores), `.mcp.json` and both project
+  settings files; `network.deniedDomains` of the lab hosts (the `*_HOST` values of labhand's `.env`) and `*:22`.
+  macOS (Seatbelt) enforces the sandbox on every Bash command and all its children, whatever the spelling.
+  Network: a sandboxed command can reach only Claude Code's local proxies (no raw TCP to `192.168.64.x` at all);
+  the proxies refuse the denied hosts and port 22, so an ssh tunnelled through them fails too. `deniedDomains` has
+  no CIDR form, so each lab host is listed; ccbridge adds no `allowedDomains` entry (your own list and
+  `WebFetch(domain:...)` rules decide what else a worker reaches; a domain not on it is not reachable from a
+  headless worker). The sandbox does not cover the built-in Read / Edit / Write tools, so the settings also deny
+  `Read(...)` / `Edit(...)` of the same paths in each spelling Claude Code matches (`//absolute`, `~/...`,
+  `/project-relative`).
+  **Limits** (not enforced by ccbridge): MCP servers (Mast and its labhand upstream) run outside the sandbox, as the
+  gateway needs; a `sandbox.excludedCommands` entry in your user or the project's settings still exempts that command (ccbridge
+  warns at the start); the boundary holds only as far as Claude Code's sandbox does.
+- **Tripwire rules.** A second layer (a tripwire), not a boundary: the settings also deny `Bash(ssh:*)`, `Bash(scp:*)`,
+  `Bash(sftp:*)`, `Bash(rsync:*)`, `Bash(*ssh_keys*)`, `Bash(*ed25519*)`, `Bash(*labhand/.env*)`, running labhand
   (`*labhand-mcp*`, `*labhand.mcp_server*`, `*-m labhand*`, `*labhand/labhand/*`, `*import labhand*`,
-  `*from labhand*`) and `Edit(~/labhand/**)` (`mast.BYPASS`), recorded and stripped like the other parts. The
-  skills and docs stay readable (Read and `cat` of `~/labhand/skills/**`, `~/labhand/docs/**`). Deny rules hold in every permission mode, but Bash rules match the
-  command text: this narrows the bypass (and stops a worker that is told "use ssh instead"); it is not a sandbox.
+  `*from labhand*`), `Read(~/labhand/.ssh_keys/**)`, `Read(~/labhand/.env*)` and `Edit(~/labhand/**)`
+  (`mast.BYPASS`). Bash rules match the command text, so another spelling passes them; they stop a worker that is
+  told "use ssh instead" early and visibly. The skills and docs stay readable (`~/labhand/skills/**`,
+  `~/labhand/docs/**`).
 - **Policy and files.** `--mast` without a value uses config `mast_policy` (default
   `~/mast/examples/policy-labhand.toml`, strict: a consequential call after untrusted content needs confirmation,
   which a headless worker cannot give, so it is denied). `mast serve` has only `--config`, so ccbridge writes a copy
   of the policy to `<run>/mast/policy.toml` with `[audit] path = "<run>/mast/audit/{session}.jsonl"` and
-  `[taint] path = "<run>/mast/audit/{session}.taint"` (nothing else changes; checked with `tomllib`). The run dir is
-  under beacon's protected paths, so the worker cannot rewrite the policy or delete a taint store.
+  `[taint] path = "<run>/mast/audit/{session}.taint"` (nothing else changes: checked with `tomllib`, in the `mast`
+  CLI's own Python when this one has none; refused when neither has it; a policy with `[[audit]]` / `[[taint]]`
+  array tables is refused).
+- **Integrity.** The worker cannot write `<run>/mast` or the wiring files from Bash (sandbox) or with Edit (deny
+  rules). ccbridge also checks: the policy copy's sha256 is recorded when written and checked before every job start
+  and `task continue` (a changed copy is refused) and at every `digest` / `result` (`[mast] WARNING`); the taint
+  stores seen (count, sizes) are recorded at every look, and a store that disappears or shrinks gives
+  `[mast] NOT MARKED: taint store(s) missing or shrunk since ...` instead of "nothing fingerprinted yet"; a recorded
+  wiring part gone from `.mcp.json` / settings is flagged at `digest` / `result` and named at `task finish`.
 - **Teardown.** What ccbridge added is recorded in `task.json` (`mast_wiring`) before a file is written, and
   `task finish` / `abandon` remove exactly that before beacon's teardown (a part the user had before is never
   recorded; a part changed by hand is kept and named; a file's earlier bytes and permission bits come back).
-  A bare `beacon --mast` job records it in its `meta.json` and, like its beacon wiring, is not torn down.
+  A bare `beacon --mast` job records it in its `meta.json`; its runner strips it when the job ends. Wiring left by
+  an ended bare job (from before this) is stripped by `ccbridge cleanup` and taken over by the next `--mast` start
+  in that directory; a `mast` server no record holds is still refused. A plain `--allow-labhand` start warns when
+  the directory's settings still deny `mcp__labhand` (the worker would get no lab tools).
 - **Reports.** For a `--mast` task (or job), `ccbridge digest` and `ccbridge result` mark every span of the text
   that Mast's per-session taint stores (`<run>/mast/audit/*.taint`) recognise as sample-derived, wrapped as Mast's
   `mark_text` does: `⟦untrusted-quote src=<tool#call> token=<hex>⟧…⟦/untrusted-quote token=<hex>⟧`. A first line
   says how many spans were marked (`[mast] N span(s) ...`). ccbridge calls the `mast` CLI (`mast taint scan --json`
   per store; `mast taint mark` when one store has spans; with several stores the merged spans are rendered by a
-  port of `mark_text`, tested against Mast's own), each call with `mast_timeout` seconds. No store yet, no binary,
-  a timeout or a Mast error: the text is unchanged and the first line says `[mast] no taint store ...` /
-  `[mast] NOT MARKED: <why>`. `result` marks its string fields, so the JSON stays valid after the header line.
+  port of `mark_text`, tested against Mast's own), with one overall deadline of 2 x `mast_timeout` seconds; the
+  first failure stops the rest. No store yet, no binary, a timeout or a Mast error: the text is unchanged and the
+  first line says `[mast] no taint store ...` / `[mast] NOT MARKED: <why>`. `result` marks every string of the
+  result, values and dict keys of any length, scanned as one text once per store; its stdout stays one JSON
+  document: the header line goes to stderr and into the field `mast_marking`.
 - **Ledger text.** A worker can copy sample text into the ledger too (ask() questions, proposed problems,
   candidates), so `ccbridge questions` and `ccbridge problems` mark a `--mast` task's output the same way, with the
   same header line (`board` shows only counts). The graph server (`ccbridge graph`) is not marked.

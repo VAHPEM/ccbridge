@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import config, jobs, ledgerio, mast, resources, tasks, view, worktree
+from . import config, jobs, ledgerio, mast, mast_guard, resources, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -208,6 +208,8 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
+        elif d.get("allow_labhand") and mast_guard.direct_denied_warning(wd):
+            out.append(mast_guard.direct_denied_warning(wd))
         url = write_graph(cfg, run)
         if url:
             t.update(graph_url=url)
@@ -248,7 +250,9 @@ def check_mast(cfg, policy, allow_labhand):
 def _wire_mast(t, job, wd, run):
     """Put Mast in front of the lab tools (after setup-project); a failure refuses the start like a mac leak."""
     try:
-        _, lines = mast.wire(wd, run, t.data["mast"], t.data.get("mast_wiring"), lambda r: t.update(mast_wiring=r))
+        lines = mast_guard.take_over(wd, exclude=job.id)     # an ended bare --mast job's entry here (pol-rev3 F9)
+        _, more = mast.wire(wd, run, t.data["mast"], t.data.get("mast_wiring"), lambda r: t.update(mast_wiring=r))
+        lines += more
     except (mast.MastError, OSError) as e:
         why = f"--mast wiring failed: {e}"
         fail_job(job, why)

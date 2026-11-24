@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs, stream
+from . import config, jobkill, jobs, proctree, stream
 from .contract import CONTRACT
 
 
@@ -160,9 +160,11 @@ def spawn_child(job, cmd, cwd, err, state):
     """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
     writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
-    child = subprocess.Popen(cmd, cwd=cwd, env=child_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+    env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
+    child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
+    state["watch"] = jobkill.Watch(child.pid, state.get("tag")).start()   # G1: the job's processes, seen
     job.p("child.pid").write_text(f"{child.pid}\n")
     if stop_requested(job) or state.get("stop"):
         try:
@@ -237,11 +239,24 @@ def run_beacon(job, meta, cfg, state):
     return status, result
 
 
+def _end_sweep(job, state, status):
+    """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
+    watch = state.get("watch")
+    seen = watch.stop() if watch else {}
+    jobkill.sweep(job, seen, why=f"job {status}")
+    if job.meta.get("mast_wiring") and not job.meta.get("task"):
+        from . import mast_guard
+        try:
+            jobkill.log(job, mast_guard.strip_job(job, f"bare --mast job {status}"))
+        except Exception as e:      # noqa: BLE001 - `ccbridge cleanup` strips it later
+            jobkill.log(job, [f"mast: wiring not stripped: {type(e).__name__}: {e}"])
+
+
 def main(job_dir):
     job = jobs.Job(job_dir)
     meta = job.meta
     cfg = config.load()
-    state = {"child": None}
+    state = {"child": None, "tag": meta.get("kill_tag") or proctree.new_tag()}
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
@@ -256,7 +271,8 @@ def main(job_dir):
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
-    job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time())
+    job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
+               kill_tag=state["tag"])
     try:
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it
             status, result = "stopped", {"status": "stopped", "exit_code": None, "stopped_before_start": True,
@@ -267,6 +283,7 @@ def main(job_dir):
             status, result = run_claude(job, meta, cfg, state)
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
+    _end_sweep(job, state, status)
     jobs.write_json(job.p("result.json"), result)
     job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
                exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))

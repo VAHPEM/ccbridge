@@ -24,6 +24,7 @@ seam, job_dir = sys.argv[1], sys.argv[2]
 if seam == "popen":            # `ccbridge stop` lands after the runner's check, before child.pid exists
     real = subprocess.Popen
     def popen(*a, **k):
+        runner.subprocess.Popen = real   # one shot: stop's own ps calls (its kill sweep) use the real Popen
         jobs.stop(jobs.Job(job_dir), grace_int=0, grace_term=0)
         return real(*a, **k)
     runner.subprocess.Popen = popen

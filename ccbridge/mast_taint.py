@@ -15,7 +15,8 @@ one call, and marking store by store would escape the earlier markers; the merge
 `render`, a standard-library port of mark_text's marked form (Mast, Apache-2.0: mast/taint/mark.py; the form is
 specified in ~/mast/docs/TAINT.md, "Marked form"), one token per call like mark_text.
 
-A header line says how many spans were marked. No store, no binary, a timeout or a Mast error: the text is
+A header line says how many spans were marked (`result`: all strings, keys included, joined and scanned once
+per store; one overall deadline of 2 x mast_timeout for all calls, the first failure stops the rest). No store, no binary, a timeout or a Mast error: the text is
 returned unchanged and the header says why (never silently unmarked)."""
 import glob
 import json
@@ -25,9 +26,10 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import time
 import unicodedata
 
-from . import config, mast, tasks
+from . import config, mast, mast_guard, tasks
 
 TIMEOUT = 30            # seconds per mast call (config `mast_timeout`)
 OPEN, CLOSE, HY = "\u27e6", "\u27e7", "\u2010"
@@ -161,47 +163,93 @@ def render(text, spans, token=None):
 
 
 # --- marking a report -------------------------------------------------------------------------------------
-def mark(text, info, mdir, timeout=None):
-    """-> (text with sample-derived spans marked, the header line). Unchanged text when nothing can be marked."""
-    timeout = timeout or config.load().get("mast_timeout") or TIMEOUT
-    where = os.path.join(mdir, "audit") if mdir else "(no mast dir recorded: the task has not started)"
+class _Deadline:
+    """One overall deadline for all mast calls of one `digest` / `result` (2 x mast_timeout); each call gets
+    what is left of it, at most mast_timeout."""
+    def __init__(self, timeout):
+        self.timeout, self.end = timeout, time.monotonic() + 2 * timeout
+
+    def left(self):
+        left = min(self.timeout, self.end - time.monotonic())
+        if left <= 0:
+            raise MarkError(f"the overall deadline of {2 * self.timeout:g} s ran out")
+        return left
+
+
+def _find(src, info, mdir, timeout):
+    """-> (binary, stores found, [(store, spans)] with spans) for the text in file `src`; raises _Unmarked
+    (no store / no binary) or MarkError (the first failing call stops the rest)."""
     found = stores(mdir)
     if not found:
-        return text, f"[mast] no taint store in {where}: nothing marked (no lab tool output was fingerprinted yet)"
+        where = os.path.join(mdir, "audit") if mdir else "(no mast dir recorded: the task has not started)"
+        raise _Unmarked(f"[mast] no taint store in {where}: nothing marked (no lab tool output was fingerprinted yet)")
     binary = (info or {}).get("bin") or mast.find_bin(config.load())
     if not mast.is_executable(binary):
-        return text, f"[mast] NOT MARKED: the mast CLI {binary} is not an executable file ({len(found)} taint store(s))"
-    with tempfile.TemporaryDirectory(prefix="ccbridge-mast-") as tmp:
-        src = os.path.join(tmp, "report.txt")
-        with open(src, "w", encoding="utf-8", errors="surrogateescape") as fh:
-            fh.write(text)
-        try:
-            per = [(s, scan(binary, s, src, timeout)) for s in found]
-            hit = [(s, sp) for s, sp in per if sp]
+        raise _Unmarked(f"[mast] NOT MARKED: the mast CLI {binary} is not an executable file ({len(found)} taint store(s))")
+    dl = _Deadline(timeout)
+    try:
+        hit = [(s, sp) for s, sp in ((s, scan(binary, s, src, dl.left())) for s in found) if sp]
+    except MarkError as e:
+        raise _Unmarked(f"[mast] NOT MARKED: {e} ({len(found)} taint store(s))")
+    return binary, found, hit, dl
+
+
+class _Unmarked(Exception):
+    pass
+
+
+def _timeout(timeout):
+    return timeout or config.load().get("mast_timeout") or TIMEOUT
+
+
+def _with_checks(ctx, mdir, header):
+    """The integrity lines (mast_guard) before the header; a store gone replaces "nothing fingerprinted yet"."""
+    if ctx is None:
+        return header
+    store, warn = mast_guard.problems(ctx, mdir)
+    if store and header.startswith("[mast] no taint store"):
+        header = None
+    return "\n".join(x for x in [store] + warn + [header] if x)
+
+
+def mark(text, info, mdir, timeout=None, ctx=None):
+    """-> (text with sample-derived spans marked, the header line(s)). Unchanged text when nothing can be marked."""
+    timeout = _timeout(timeout)
+    try:
+        with tempfile.TemporaryDirectory(prefix="ccbridge-mast-") as tmp:
+            src = os.path.join(tmp, "report.txt")
+            with open(src, "w", encoding="utf-8", errors="surrogateescape") as fh:
+                fh.write(text)
+            binary, found, hit, dl = _find(src, info, mdir, timeout)
             if not hit:
-                return text, f"[mast] 0 spans marked: no sample-derived text found ({len(found)} taint store(s))"
-            if len(hit) == 1:
-                store, spans = hit[0]
-                out = os.path.join(tmp, "marked.txt")
-                _run([binary, "taint", "mark", "--store", store, src, "-o", out], timeout)
-                with open(out, encoding="utf-8", errors="surrogateescape") as fh:
-                    marked, n = fh.read(), len(spans)
-            else:
-                spans = merge([x for _, sp in hit for x in sp])
-                marked, n = render(text, spans), len(spans)
-        except MarkError as e:
-            return text, f"[mast] NOT MARKED: {e} ({len(found)} taint store(s))"
+                return text, _with_checks(ctx, mdir, f"[mast] 0 spans marked: no sample-derived text found "
+                                                     f"({len(found)} taint store(s))")
+            try:
+                if len(hit) == 1:
+                    store, spans = hit[0]
+                    out = os.path.join(tmp, "marked.txt")
+                    _run([binary, "taint", "mark", "--store", store, src, "-o", out], dl.left())
+                    with open(out, encoding="utf-8", errors="surrogateescape") as fh:
+                        marked = fh.read()
+                else:
+                    spans = merge([x for _, sp in hit for x in sp])
+                    marked = render(text, spans)
+            except MarkError as e:
+                raise _Unmarked(f"[mast] NOT MARKED: {e} ({len(found)} taint store(s))")
+    except _Unmarked as e:
+        return text, _with_checks(ctx, mdir, str(e))
     chars = sum(e - s for s, e, _ in spans)
-    return marked, (f"[mast] {n} span(s) of sample-derived text marked ({chars} chars, ⟦untrusted-quote⟧ markers) "
-                    f"from {len(hit)} of {len(found)} taint store(s)")
+    return marked, _with_checks(ctx, mdir, f"[mast] {len(spans)} span(s) of sample-derived text marked ({chars} "
+                                           f"chars, ⟦untrusted-quote⟧ markers) from {len(hit)} of {len(found)} "
+                                           "taint store(s)")
 
 
 def mark_job_text(job, text, timeout=None):
-    """digest: the header line, then the marked text; a job without --mast: the text unchanged."""
+    """digest: the header line(s), then the marked text; a job without --mast: the text unchanged."""
     info, mdir = mast_info(job)
     if not info:
         return text
-    marked, header = mark(text, info, mdir, timeout)
+    marked, header = mark(text, info, mdir, timeout, mast_guard.context(job))
     return header + "\n" + marked
 
 
@@ -210,35 +258,64 @@ def mark_task_text(task, text, timeout=None):
     d = task.data
     if not d.get("mast"):
         return text
-    marked, header = mark(text, d["mast"], d.get("mast_dir"), timeout)
+    marked, header = mark(text, d["mast"], d.get("mast_dir"), timeout, mast_guard.task_context(task))
     return header + "\n" + marked
 
 
+SEP = "\n\n"
+
+
+def _strings(v, out):
+    """Every string of a JSON value, dict keys included, in document order."""
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if isinstance(k, str):
+                out.append(k)
+            _strings(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _strings(x, out)
+    elif isinstance(v, str):
+        out.append(v)
+
+
 def mark_result(job, result, timeout=None):
-    """result: -> (header or None, the result with its worker-text fields marked). Strings are marked in place
-    (still valid JSON once dumped); every string of 40 chars or more is a candidate."""
+    """result: -> (header line(s) or None, the result with its strings marked, keys and values alike, still valid
+    JSON once dumped). All strings are joined into one text and scanned once per store (one overall deadline);
+    the spans found are cut at each string's ends and rendered per string, one token for the whole result."""
     info, mdir = mast_info(job)
     if not info:
         return None, result
-    if not stores(mdir):
-        return mark("", info, mdir, timeout)[1], result
-    counts, notes = [0], []
+    ctx, strs = mast_guard.context(job), []
+    _strings(result, strs)
+    uniq = list(dict.fromkeys(s for s in strs if s))
+    text, offs, pos = SEP.join(uniq), [], 0
+    for s in uniq:
+        offs.append(pos)
+        pos += len(s) + len(SEP)
+    try:
+        with tempfile.TemporaryDirectory(prefix="ccbridge-mast-") as tmp:
+            src = os.path.join(tmp, "result.txt")
+            with open(src, "w", encoding="utf-8", errors="surrogateescape") as fh:
+                fh.write(text)
+            _, found, hit, _ = _find(src, info, mdir, _timeout(timeout))
+        spans, token, marked, n = merge([x for _, sp in hit for x in sp]), secrets.token_hex(4), {}, 0
+        for s, off in zip(uniq, offs):
+            mine = [(max(a, off) - off, min(b, off + len(s)) - off, src_)
+                    for a, b, src_ in spans if a < off + len(s) and b > off]
+            if mine:
+                marked[s] = render(s, mine, token)
+                n += len(mine)
+    except _Unmarked as e:
+        return _with_checks(ctx, mdir, str(e)), result
+    except MarkError as e:
+        return _with_checks(ctx, mdir, f"[mast] NOT MARKED: {e}"), result
 
     def walk(v):
         if isinstance(v, dict):
-            return {k: walk(x) for k, x in v.items()}
+            return {(marked.get(k, k) if isinstance(k, str) else k): walk(x) for k, x in v.items()}
         if isinstance(v, list):
             return [walk(x) for x in v]
-        if isinstance(v, str) and len(v) >= 40:
-            marked, header = mark(v, info, mdir, timeout)
-            m = re.match(r"\[mast\] (\d+) span", header)
-            if m:
-                counts[0] += int(m.group(1))
-            elif not header.startswith("[mast] 0 spans"):
-                notes.append(header)
-            return marked
-        return v
-    out = walk(result)
-    if notes:
-        return notes[0], out
-    return f"[mast] {counts[0]} span(s) of sample-derived text marked in the result's text fields", out
+        return marked.get(v, v) if isinstance(v, str) else v
+    return _with_checks(ctx, mdir, f"[mast] {n} span(s) of sample-derived text marked in the result's strings (values "
+                                   f"and keys, {len(uniq)} distinct) from {len(hit)} of {len(found)} taint store(s)"), walk(result)

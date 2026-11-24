@@ -125,16 +125,17 @@ class TestMastTaintDigest(TaintBase):
         (run / "mast" / "audit" / "s1.taint").unlink()
         bad = run / "mast" / "audit" / "s0.taint"
         bad.mkdir()                                                               # unreadable store: mast exits 2
-        out = self.cc("digest", job.id).stdout
-        self.assertTrue(out.startswith("[mast] NOT MARKED: `mast taint scan` exited 2: error:"), out[:200])
+        out = self.cc("digest", job.id).stdout            # s1 deleted: flagged first (mast_guard), then the error
+        self.assertTrue(out.startswith("[mast] NOT MARKED: taint store(s) missing or shrunk since "), out[:200])
+        self.assertIn("\n[mast] NOT MARKED: `mast taint scan` exited 2: error:", out[:600])
         bad.rmdir()
         self.store(run, "s1", (EVIL, "x"))                                      # exit 1 without JSON: not marked
         out = self.cc("digest", job.id, extra_env={"FAKE_MAST_LOG": "/nonexistent/dir/log"}).stdout
-        self.assertTrue(out.startswith("[mast] NOT MARKED: `mast taint scan` printed no span list"), out[:200])
+        self.assertIn("[mast] NOT MARKED: `mast taint scan` printed no span list", out[:600])
         self.store(run, "s1", (EVIL, "x"))
         os.remove(self.mast_bin)
         out = self.cc("digest", job.id).stdout
-        self.assertTrue(out.startswith(f"[mast] NOT MARKED: the mast CLI {self.mast_bin} is not an executable"), out[:200])
+        self.assertIn(f"[mast] NOT MARKED: the mast CLI {self.mast_bin} is not an executable", out[:600])
         self.assertIn(EVIL, out)
 
     def test_mast_taint_result_marks_text_fields_and_stays_json(self):
@@ -142,20 +143,21 @@ class TestMastTaintDigest(TaintBase):
         self.store(run, "s1", (EVIL, "labhand.read_file#c1"))
         r = dict(job.result or {}, result=f"Final: the sample says {EVIL}.", short="ok")
         jobs.write_json(job.p("result.json"), r)
-        out = self.cc("result", job.id).stdout
-        head, _, body = out.partition("\n")
-        self.assertEqual(head, "[mast] 1 span(s) of sample-derived text marked in the result's text fields")
-        doc = json.loads(body)
-        self.assertIn(f"token=f00dfeed\u27e7{EVIL}\u27e6/untrusted-quote", doc["result"])
+        p = self.cc("result", job.id)
+        doc = json.loads(p.stdout)                       # stdout is one JSON document (pol-rev3 F7)
+        head = "[mast] 1 span(s) of sample-derived text marked in the result's strings (values and keys"
+        self.assertTrue(doc["mast_marking"].startswith(head), doc["mast_marking"])
+        self.assertIn(head, p.stderr)
+        self.assertRegex(doc["result"], f"token=[0-9a-f]{{8}}\u27e7{EVIL}\u27e6/untrusted-quote")
         self.assertEqual(doc["short"], "ok")
 
     def test_mast_taint_result_without_store_says_so(self):
         job, run = self.mast_job()
         for text in (f"Final: {EVIL}.", "ok"):        # a short-only result too: never "0 spans" without a store
             jobs.write_json(job.p("result.json"), {"status": "done", "result": text})
-            head, _, body = self.cc("result", job.id).stdout.partition("\n")
-            self.assertTrue(head.startswith("[mast] no taint store in "), head)
-            self.assertEqual(json.loads(body)["result"], text)
+            doc = json.loads(self.cc("result", job.id).stdout)
+            self.assertTrue(doc["mast_marking"].startswith("[mast] no taint store in "), doc["mast_marking"])
+            self.assertEqual(doc["result"], text)
 
     def test_mast_taint_without_mast_unchanged(self):
         d = self.dir()

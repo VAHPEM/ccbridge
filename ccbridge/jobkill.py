@@ -1,0 +1,110 @@
+# -*- coding: utf-8 -*-
+"""Every process a job started dies with the job (G1): on `ccbridge stop` and when the job ends by itself.
+
+Claude Code runs a background Bash command (`run_in_background`) in a shell of its own process group; when the
+session ends, that shell and its children are re-parented to pid 1 and keep running. Who counts as the job's:
+
+- tag      the runner puts a kill tag (`proctree.TAG_VAR`, meta `kill_tag`) into the child's environment; every
+           process that inherited it is the job's, re-parented or not. macOS hides the environment of platform
+           binaries (`/bin/zsh`, `/bin/sleep`) from `ps -E`, hence:
+- seen     the runner's watch records the child's descendants (pid, start time) every few seconds while the job
+           runs, and `jobs.stop` records them before its first signal: a process seen there and still alive with
+           the same start time is the job's, re-parented or not;
+- group    every process in the process group of one of those (a background shell's group: its children);
+- tree     the descendants of all of them.
+
+Killing is `proctree.kill_found`: frozen by SIGSTOP, then identity-checked (pid + start time) before SIGKILL, so a
+reused pid is never killed. Never killed: this process, its group, the runner, pid 0 / 1. Each kill is logged in the
+job's runner.log."""
+import os
+import threading
+import time
+
+from . import proctree
+
+WATCH_EVERY = 3.0
+
+
+def _group_mates(table, pids, spare):
+    groups = {table[p][1] for p in pids if p in table} - spare
+    return {p for p, row in table.items() if row[1] in groups}
+
+
+def find(table, tag, seen, roots=(), spare_pids=()):
+    """The job's processes in `table` (module docstring). `seen`: {pid: start}; `roots`: live pids whose
+    descendants count (the child)."""
+    spare = {0, 1, os.getpid(), *spare_pids}
+    spare_groups = {0, 1, os.getpgrp()} | {table[p][1] for p in spare_pids if p in table}
+    out = set(proctree.members(table, None, tag)) if tag else set()
+    out |= {p for p, st in seen.items() if p in table and st and proctree._start(table[p]) == st}
+    for r in roots:
+        if r in table:
+            out |= proctree.members(table, r, None) | {r}
+    for _ in range(3):        # groups bring members whose children count, and so on (bounded)
+        grown = out | _group_mates(table, out, spare_groups)
+        for p in list(grown - out):
+            grown |= proctree.members(table, p, None)
+        if grown == out:
+            break
+        out = grown
+    return out - spare
+
+
+def snapshot_tree(root, tag):
+    """-> {pid: start} of root's descendants and the tagged processes now (root itself included)."""
+    table = proctree.ps_table() or {}
+    pids = proctree.members(table, root, tag) | ({root} if root in table else set())
+    return {p: proctree._start(table[p]) for p in pids if p in table}
+
+
+class Watch:
+    """While the child runs: its descendants recorded every WATCH_EVERY seconds (`seen`)."""
+
+    def __init__(self, root, tag):
+        self.root, self.tag, self.seen, self._stop = root, tag, {}, threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+        return self
+
+    def _run(self):
+        while not self._stop.wait(WATCH_EVERY):
+            try:
+                self.seen.update(snapshot_tree(self.root, self.tag))
+            except Exception:     # a failed ps: the next round tries again
+                pass
+
+    def stop(self):
+        self._stop.set()
+        self._thread.join(timeout=WATCH_EVERY + 15)
+        return self.seen
+
+
+def log(job, lines):
+    if not lines:
+        return
+    try:
+        with open(job.p("runner.log"), "a", encoding="utf-8") as fh:
+            for line in lines:
+                fh.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {line}\n")
+    except OSError:
+        pass
+
+
+def sweep(job, seen=None, roots=(), why="job ended"):
+    """Kill every process of the job still alive; -> the lines logged."""
+    tag = job.meta.get("kill_tag")
+    seen = dict(seen or {})
+    if not tag and not seen and not roots:
+        return []
+    spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
+    try:
+        killed = proctree.kill_found(lambda t: find(t, tag, seen, roots, spare))
+    except Exception as e:      # noqa: BLE001 - a sweep never fails the stop / the job's end
+        lines = [f"kill sweep ({why}) failed: {type(e).__name__}: {e}"]
+    else:
+        lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
+        lines = lines or [f"kill sweep ({why}): no process of the job left"]
+    log(job, lines)
+    return lines

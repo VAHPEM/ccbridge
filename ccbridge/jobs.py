@@ -400,9 +400,12 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     """Stop a job: SIGINT to the child (Claude Code ends its turn; beacon watch ends cleanly and
     writes its report), then SIGTERM to its process group, then SIGKILL to it and every
     descendant. Returns a list of what was done."""
+    from . import jobkill
     job.p("stop.requested").write_text(now_iso() + "\n")
     done = []
     child = job.child_pid
+    alive = bool(child) and pid_alive(child, fresh=True)
+    seen = jobkill.snapshot_tree(child, job.meta.get("kill_tag")) if alive else {}   # G1: before any signal
     if child and pid_alive(child, fresh=True) and _kill(child, signal.SIGINT):
         done.append(f"SIGINT -> {child}")
         if not _wait_gone(child, grace_int):
@@ -419,6 +422,8 @@ def stop(job, grace_int=20.0, grace_term=10.0):
     runner = job.runner_pid
     if runner and pid_alive(runner, fresh=True) and not _wait_gone(runner, 10) and _kill(runner, signal.SIGTERM):
         done.append(f"SIGTERM -> runner {runner}")
+    # G1: what the job started and left behind (background shells re-parented to pid 1, their groups)
+    done += [x for x in jobkill.sweep(job, seen, why="ccbridge stop") if "killed pid" in x]
     return done or ["nothing was running"]
 
 

@@ -3,12 +3,16 @@
 
 Records its argv to $FAKE_CLAUDE_ARGS (one JSON list per line), then emits a short session.
 Prompt keywords: SLEEP<n> sleeps n seconds mid-session (SIGINT ends it as an interrupted turn),
-FAIL ends with an error result and exit 1, NOREPORT leaves out the report block.
+FAIL ends with an error result and exit 1, NOREPORT leaves out the report block. ORPHANS (with
+$FAKE_CLAUDE_ORPHANS) leaves a background shell like Claude Code's `run_in_background`: `/bin/zsh -c` in a session
+and group of its own running `/bin/sleep` and a python sleeper (ORPHANS_PLATFORM: /bin/sleep only, no process with a
+visible environment); the shell writes "<shell pid> <child pids>" to $FAKE_CLAUDE_ORPHANS.
 """
 import json
 import os
 import re
 import signal
+import subprocess
 import sys
 import time
 
@@ -54,6 +58,13 @@ def main():
     emit({"type": "user", "session_id": sid,
           "message": {"content": [{"type": "tool_result", "tool_use_id": "t2", "is_error": True,
                                    "content": "old_string not found"}]}})
+    if "ORPHANS" in prompt and os.environ.get("FAKE_CLAUDE_ORPHANS"):
+        py = "" if "ORPHANS_PLATFORM" in prompt else f"'{sys.executable}' -c 'import time; time.sleep(600)' & b=$!; "
+        script = (f"/bin/sleep 600 & a=$!; {py}echo \"$$ $a{' $b' if py else ''}\" > "
+                  f"'{os.environ['FAKE_CLAUDE_ORPHANS']}.tmp'; mv '{os.environ['FAKE_CLAUDE_ORPHANS']}.tmp' "
+                  f"'{os.environ['FAKE_CLAUDE_ORPHANS']}'; wait")
+        subprocess.Popen(["/bin/zsh", "-c", script], start_new_session=True, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     m = re.search(r"SLEEP(\d+)", prompt)
     if m:
         end = time.time() + int(m.group(1))

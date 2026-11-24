@@ -170,10 +170,15 @@ def strip_mast(t):
     rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
     if not rec or not wd or not os.path.isdir(wd):
         return []
+    from . import mast_guard
+    gone = mast_guard.drift(wd, rec)      # pol-rev3 F4: a part gone before teardown is named, not passed over
     try:
         lines = mast.strip(wd, rec)
     except (mast.MastError, OSError) as e:
         raise OperationFailed(f"removing the Mast wiring failed: {e}")
+    if gone:
+        lines.insert(0, f"mast: WARNING: {len(gone)} part(s) of the Mast wiring were changed or removed while the "
+                        "task ran: " + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else ""))
     t.update(mast_wiring=None)
     return lines
 

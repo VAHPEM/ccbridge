@@ -58,7 +58,8 @@ def ps_table():
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
             table[int(f[0])] = (int(f[1]), int(f[2]), " ".join(f[3:8]),
-                                _tags(f[8]) if len(f) > 8 else frozenset())
+                                _tags(f[8]) if len(f) > 8 else frozenset(),
+                                f[8].split(None, 1)[0][-80:] if len(f) > 8 else "")   # the executable only: no env
     return table or None
 
 
@@ -93,26 +94,44 @@ def signal_pid(pid, sig, group=False):
         pass
 
 
-def freeze(root, tag, snapshot, rounds=20):
+def freeze(root, tag, snapshot, rounds=20, find=None):
     """SIGSTOP root's group (root not None) and every member, in rounds of fresh snapshots until one finds nothing
     new (or the bound). -> ({pid: start when seen as a member and stopped}, the last snapshot, taken after every
-    stop; None when ps failed)."""
-    if root is None and not tag:
+    stop; None when ps failed). `find(table)`: the members instead of `members(table, root, tag)`."""
+    if root is None and not tag and find is None:
         return {}, None
     if root is not None:
         signal_pid(root, signal.SIGSTOP, group=True)
+    find = find or (lambda t: members(t, root, tag))
     stopped, table = {}, None
     for i in range(rounds + 1):
         table = snapshot()
         if table is None:
             return stopped, None
-        new = {pid: _start(table[pid]) for pid in members(table, root, tag)
+        new = {pid: _start(table[pid]) for pid in find(table) if pid in table
                if pid not in stopped or stopped[pid] != _start(table[pid])}
         if not new or i == rounds:   # the last round only checks (its snapshot follows every stop)
             return stopped, table
         for pid, st in new.items():
             signal_pid(pid, signal.SIGSTOP)
             stopped[pid] = st
+
+
+def kill_found(find, snapshot=ps_table):
+    """Freeze and kill the processes `find(table)` names (identity-checked like kill_tree, groups a killed member
+    leads included). -> [(pid, start, executable)] killed."""
+    stopped, final = freeze(None, None, snapshot, find=find)
+    kill = {pid for pid, st in stopped.items()
+            if st is not None and final and pid in final and _start(final[pid]) == st}
+    for pid in set(stopped) - kill:
+        if final is None or pid in final:
+            signal_pid(pid, signal.SIGCONT)
+    final = final or {}
+    for pg in {final[pid][1] for pid in kill} & kill:
+        signal_pid(pg, signal.SIGKILL, group=True)
+    for pid in kill:
+        signal_pid(pid, signal.SIGKILL)
+    return sorted((pid, final[pid][2], final[pid][4] if len(final[pid]) > 4 else "") for pid in kill)
 
 
 def kill_tree(p, tag=None, snapshot=ps_table):

@@ -3,9 +3,10 @@
 `tail`, `view`, `window`, `stop`, `list`)."""
 import json
 import os
+import sys
 import uuid
 
-from . import config, digest, jobs, mast, mast_taint, orchestrator, resources, view
+from . import config, digest, jobs, mast, mast_guard, mast_taint, orchestrator, resources, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
@@ -165,8 +166,14 @@ def cmd_beacon(args):
     if why:
         orchestrator.fail_job(job, why)
         raise UsageError(why)
-    if fields["mast"]:      # a bare job has no teardown: the record stays in its meta (`mast_wiring`)
+    if fields["allow_labhand"] and not fields["mast"]:
+        warn = mast_guard.direct_denied_warning(project)
+        if warn:
+            print(warn)
+    if fields["mast"]:      # a bare job has no teardown: its runner strips the record in its meta at the end
         try:
+            for line in mast_guard.take_over(project, exclude=job.id):
+                print(line)
             _, lines = mast.wire(project, run, fields["mast"], None, lambda r: job.update(mast_wiring=r))
         except (mast.MastError, OSError) as e:
             orchestrator.fail_job(job, f"--mast wiring failed: {e}")
@@ -217,9 +224,10 @@ def cmd_result(args):
     if r is None:
         print(f"job {job.id} is {job.status()}: no result yet")
         return EXIT_RUNNING if job.status() in jobs.ACTIVE else 1
-    header, r = mast_taint.mark_result(job, r)     # a --mast task: header line, marked text fields
-    if header:
-        print(header)
+    header, r = mast_taint.mark_result(job, r)     # a --mast task: marked strings, the header ...
+    if header:     # ... in the JSON (field `mast_marking`) and on stderr: stdout stays one JSON document
+        print(header, file=sys.stderr)
+        r = dict(r, mast_marking=header) if isinstance(r, dict) else {"mast_marking": header, "result": r}
     print(json.dumps(r, indent=2, ensure_ascii=False, default=str))
     return 0
 

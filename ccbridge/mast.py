@@ -11,7 +11,9 @@ after it (the "parts", each recorded only when it was absent):
   .mcp.json                     mcpServers.mast = <mast bin> serve --config <run>/mast/policy.toml
   .claude/settings.local.json   enabledMcpjsonServers += mast, permissions.allow += mcp__mast,
                                 permissions.deny += mcp__labhand (the direct path, so the worker cannot
-                                bypass the gateway; deny beats any allow rule)
+                                bypass the gateway; deny beats any allow rule), sandbox.* (the OS boundary for
+                                Bash) and Read / Edit denies of labhand's key / .env, <run>/mast and the wiring
+                                files (`mast_sandbox`)
 <run>/mast/policy.toml is a copy of the policy whose [audit] path and [taint] path point into the run dir
 (`mast serve` has no flags for them): audit log <run>/mast/audit/<session>.jsonl, taint store
 <run>/mast/audit/<session>.taint. The upstream labhand command is the policy's own [upstreams.labhand].
@@ -25,6 +27,8 @@ import os
 import re
 import shutil
 
+from .mast_policy import MastError, _checked   # noqa: F401  (MastError: re-exported)
+
 
 SERVER = "mast"
 ALLOW = "mcp__mast"
@@ -33,7 +37,8 @@ MCP = ".mcp.json"
 SETTINGS = os.path.join(".claude", "settings.local.json")
 UPSTREAM = "labhand"
 # Paths around the gateway (Bash / Read reach the lab without Mast): denied too while Mast is in front. Deny rules
-# hold in every permission mode; Bash rules match the command text, so this narrows the bypass, it is not a sandbox.
+# hold in every permission mode, but Bash rules match the command TEXT (another spelling passes, pol-rev3 F1-F3):
+# they are a tripwire, a second layer. The boundary is Claude Code's OS sandbox (`mast_sandbox.spec`).
 # Narrow on purpose: a lab worker must still read ~/labhand/skills/** and ~/labhand/docs/** (Read and cat); what
 # is denied is labhand's SSH key (.ssh_keys/, *_ed25519), its .env* files, running labhand itself (the MCP
 # server, `-m labhand`, `import labhand`) and editing ~/labhand (Mast starts its upstream from there).
@@ -42,10 +47,6 @@ BYPASS = ("Bash(ssh:*)", "Bash(scp:*)", "Bash(sftp:*)", "Bash(rsync:*)",
           "Bash(*labhand-mcp*)", "Bash(*labhand.mcp_server*)", "Bash(*-m labhand*)", "Bash(*labhand/labhand/*)",
           "Bash(*import labhand*)", "Bash(*from labhand*)",
           "Read(~/labhand/.ssh_keys/**)", "Read(~/labhand/.env*)", "Edit(~/labhand/**)")
-
-
-class MastError(Exception):
-    """A --mast wiring that cannot be made safely (no policy, no binary, a foreign `mast` server, bad JSON)."""
 
 
 # --- the binary and the policy ------------------------------------------------------------------------
@@ -82,12 +83,13 @@ def check(cfg, given):
 
 
 _HEADER = re.compile(r"^\s*\[(?!\[)\s*([^\]]+?)\s*\]\s*(#.*)?$")
+_ARRAY = re.compile(r"^\s*\[\[\s*([^\]]+?)\s*\]\]\s*(#.*)?$")      # [[array of tables]]: a table change too
 _PATH_KEY = re.compile(r"^\s*path\s*=")
 _DOTTED = re.compile(r"^\s*(audit|taint)\s*\.")
 
 
 def _table(line):
-    m = _HEADER.match(line)
+    m = _HEADER.match(line) or _ARRAY.match(line)
     return None if m is None else ".".join(p.strip().strip('"\'') for p in m.group(1).split("."))
 
 
@@ -114,6 +116,8 @@ def derive_policy(text, paths):
 
     for line in text.splitlines(keepends=True):
         name = _table(line)
+        if name is not None and _ARRAY.match(line) and name.split(".")[0] in paths:
+            raise MastError(f"policy has an array of tables [[{name}]]: [audit] / [taint] must be plain tables")
         if name is not None:
             if out and not out[-1].endswith("\n"):
                 out[-1] += "\n"
@@ -138,25 +142,6 @@ def derive_policy(text, paths):
     return "".join(out)
 
 
-def _checked(text, derived, paths):
-    """With tomllib (Python 3.11+): the copy parses, sets our paths, and differs from the source in nothing else."""
-    try:
-        import tomllib
-    except ImportError:
-        return
-    try:
-        src, new = tomllib.loads(text), tomllib.loads(derived)
-    except tomllib.TOMLDecodeError as e:
-        raise MastError(f"policy is not valid TOML: {e}")
-    for name, value in paths.items():
-        if (new.get(name) or {}).get("path") != value:
-            raise MastError(f"policy copy: [{name}] path did not take effect")
-        new[name] = {k: v for k, v in new[name].items() if k != "path"}
-        src[name] = {k: v for k, v in (src.get(name) or {}).items() if k != "path"}
-    if {k: v for k, v in src.items() if v != {}} != {k: v for k, v in new.items() if v != {}}:
-        raise MastError("policy copy differs from the policy in more than [audit] / [taint] path")
-
-
 def mast_dir(run):
     return os.path.join(run, "mast")
 
@@ -165,14 +150,14 @@ def audit_dir(run):
     return os.path.join(mast_dir(run), "audit")
 
 
-def write_policy(policy, run):
+def write_policy(policy, run, binary=None):
     """<run>/mast/policy.toml: the policy with its audit log and taint store under <run>/mast/audit. -> its path."""
     with open(policy, encoding="utf-8") as fh:
         text = fh.read()
     adir = audit_dir(run)
     paths = {"audit": os.path.join(adir, "{session}.jsonl"), "taint": os.path.join(adir, "{session}.taint")}
     derived = derive_policy(text, paths)
-    _checked(text, derived, paths)
+    _checked(text, derived, paths, binary)
     os.makedirs(adir, mode=0o700, exist_ok=True)
     dst = os.path.join(mast_dir(run), "policy.toml")
     tmp = dst + ".tmp"
@@ -187,13 +172,18 @@ def server_entry(binary, policy_copy):
 
 
 # --- the wiring -------------------------------------------------------------------------------------------
-def parts(entry):
-    """(file, key path, value, kind): kind "key" = a dict key holding value, "item" = a list item."""
+def parts(entry, guard=None):
+    """(file, key path, value, kind): kind "key" = a dict key holding value, "item" = a list item, "set" = a
+    scalar set to value (an earlier different value is recorded and put back by strip). `guard`: the
+    sandbox / Read / Edit parts of `mast_sandbox.spec`."""
+    guard = guard or {"sandbox": [], "deny": []}
     return [(MCP, ("mcpServers", SERVER), entry, "key"),
             (SETTINGS, ("enabledMcpjsonServers",), SERVER, "item"),
             (SETTINGS, ("permissions", "allow"), ALLOW, "item"),
             (SETTINGS, ("permissions", "deny"), DIRECT, "item")] + \
-           [(SETTINGS, ("permissions", "deny"), rule, "item") for rule in BYPASS]
+           [(SETTINGS, ("permissions", "deny"), rule, "item") for rule in BYPASS] + \
+           [(SETTINGS, keys, value, kind) for keys, value, kind in guard["sandbox"]] + \
+           [(SETTINGS, ("permissions", "deny"), rule, "item") for rule in guard["deny"]]
 
 
 def _read(path):
@@ -226,17 +216,28 @@ def _container(obj, keys, want, created, rel):
     return cur
 
 
-def apply(project, entry, record, save):
+def apply(project, entry, record, save, guard=None):
     """Add the parts missing in `project`. `record`: the earlier record (None: none yet); `save(record)` is called
     with the extended record BEFORE any file is written. -> (record, list of lines)."""
     rec = json.loads(json.dumps(record or {"parts": [], "created": [], "before": {}}))
     files, plan = {}, []
-    for rel, keys, value, kind in parts(entry):
+    for rel, keys, value, kind in parts(entry, guard):
         if rel not in files:
             files[rel] = _read(os.path.join(project, rel))
         raw, obj = files[rel]
-        created = []
-        if kind == "key":
+        created, extra = [], {}
+        if kind == "set":
+            holder = _container(obj, keys[:-1], "dict", created, rel)
+            if keys[-1] in holder and holder[keys[-1]] == value:
+                continue          # already so (Ve's own value or an earlier start's): not recorded again
+            mine = [p for p in rec["parts"] if p["file"] == rel and p["keys"] == list(keys)]
+            if mine:              # ours, changed since: keep the value from before ccbridge's first change
+                extra = {k: mine[0][k] for k in ("had", "prev") if k in mine[0]}
+                rec["parts"] = [p for p in rec["parts"] if p is not mine[0]]
+            else:
+                extra = {"had": keys[-1] in holder, "prev": holder.get(keys[-1])}
+            holder[keys[-1]] = value
+        elif kind == "key":
             holder = _container(obj, keys[:-1], "dict", created, rel)
             cur = holder.get(keys[-1])
             if cur == value:
@@ -255,7 +256,7 @@ def apply(project, entry, record, save):
             lst.append(value)
         rec["created"] += [c for c in created if c not in rec["created"]]
         rec["before"].setdefault(rel, raw)
-        rec["parts"].append({"file": rel, "keys": list(keys), "value": value, "kind": kind})
+        rec["parts"].append(dict({"file": rel, "keys": list(keys), "value": value, "kind": kind}, **extra))
         plan.append(rel)
     if not plan:
         return rec, []
@@ -295,7 +296,17 @@ def strip(project, record):
         removed = []
         for p in ps:
             keys = p["keys"]
-            if p["kind"] == "key":
+            if p["kind"] == "set":
+                holder = _get(obj, keys[:-1])
+                if isinstance(holder, dict) and keys[-1] in holder and holder[keys[-1]] == p["value"]:
+                    if p.get("had"):
+                        holder[keys[-1]] = p.get("prev")       # Ve's own earlier value back
+                    else:
+                        del holder[keys[-1]]
+                    removed.append(".".join(keys))
+                elif isinstance(holder, dict) and keys[-1] in holder:
+                    lines.append(f"mast: {rel}: kept {'.'.join(keys)}: changed since ccbridge wrote it")
+            elif p["kind"] == "key":
                 holder = _get(obj, keys[:-1])
                 if isinstance(holder, dict) and holder.get(keys[-1]) == p["value"]:
                     del holder[keys[-1]]
@@ -340,12 +351,40 @@ def write_json(path, obj, raw=None):
     os.replace(tmp, path)
 
 
-def wire(project, run, info, record, save):
-    """A start of a --mast task / job: the policy copy under <run>/mast, then the parts. -> (record, lines)."""
-    copy = write_policy(info["policy"], run)
-    rec, lines = apply(project, server_entry(info["bin"], copy), record, save)
+def sha256(path):
+    import hashlib
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def policy_copy(run):
+    return os.path.join(mast_dir(run), "policy.toml")
+
+
+def wire(project, run, info, record, save, beacon_home=None):
+    """A start of a --mast task / job: the recorded policy copy verified (sha256), the copy written again under
+    <run>/mast, then the parts (the gateway, the sandbox, the deny rules). -> (record, lines)."""
+    from . import config, mast_sandbox
+    copy = policy_copy(run)
+    want = (record or {}).get("policy_sha256")
+    if want and os.path.exists(copy) and sha256(copy) != want:
+        raise MastError(f"{copy} changed since ccbridge wrote it (sha256 {want[:12]}…): something rewrote the "
+                        "policy copy; look at it, then remove it to have it derived again from the policy")
+    copy = write_policy(info["policy"], run, info.get("bin"))
+    with open(info["policy"], encoding="utf-8") as fh:
+        text = fh.read()
+    if beacon_home is None:
+        beacon_home = os.path.expanduser(config.load().get("beacon_home") or "")
+    guard = mast_sandbox.spec(project, run, text, beacon_home)
+    rec, lines = apply(project, server_entry(info["bin"], copy), record, save, guard)
+    digest = sha256(copy)
+    if rec.get("policy_sha256") != digest:
+        rec["policy_sha256"] = digest
+        save(rec)
+    hosts = ", ".join(guard["hosts"]) or "none found"
     return rec, [f"mast: {SERVER} serve --config {copy} (from {info['policy']}) · audit and taint under "
-                 f"{audit_dir(run)} · {DIRECT} and the ssh / ~/labhand bypass denied"] + lines
+                 f"{audit_dir(run)} · {DIRECT} denied · Bash sandbox on (labhand key / .env unreadable, run dir "
+                 f"and wiring read-only, lab hosts {hosts} denied) · Read / Edit deny rules"] + guard["notes"] + lines
 
 
 def _same(raw, obj):

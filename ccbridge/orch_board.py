@@ -206,11 +206,10 @@ def _board_items(cfg, include_done):
                           "signals": sig})
     if limited:
         lines.append(usage_warning(limited))
-    from .jobstray import leftovers
-    left = leftovers()
-    if left:        # pol-rev5 F4: a process started while a job ran, outside its dir, still alive after it
-        lines.append(f"WARNING: {len(left)} process(es) left after a job ended (not killed: outside the job's dir; "
-                     "kill them if they are not yours): " + "; ".join(left[:5]))
+    from .jobstray import summary
+    left = summary()    # pol-rev5 F4: started while a job ran, outside its dir, alive after it: count + where to look
+    if left:
+        lines.append(left)
     for r in rows:
         lines += ([_race_header(r[1])] + groups[r[1]]) if isinstance(r, tuple) else [r]
     for t in done:

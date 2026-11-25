@@ -41,6 +41,9 @@ from .cli_admin import (  # noqa: F401
 from .cli_frozen import (  # noqa: F401
     cmd_refresh_frozen, frozen_row, source_state
 )
+from .cli_stray import (  # noqa: F401
+    cmd_stray, stray_rows
+)
 from .cli_parser import (  # noqa: F401
     build_parser
 )

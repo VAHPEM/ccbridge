@@ -6,6 +6,7 @@ from . import __version__, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_board import cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
+from .cli_stray import cmd_stray
 from .cli_jobs import (
     cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
     cmd_wait, cmd_window
@@ -324,6 +325,19 @@ def build_parser():
     p.set_defaults(fn=cmd_config)
 
     sub.add_parser("doctor", help="check claude, login, paths, beacon").set_defaults(fn=cmd_doctor)
+
+    p = sub.add_parser("stray", help="processes left after a job ended (not killed: outside its dir): list them, "
+                       "acknowledge yours")
+    ssub = p.add_subparsers(dest="op", required=True)
+    s = ssub.add_parser("list", help="one line per process: pid, start, jobs it overlapped, kill-tag attribution")
+    s.add_argument("--all", action="store_true", help="also the acknowledged ones")
+    s = ssub.add_parser("ack", help="mark listed processes as yours (pid + start time): no longer warned about "
+                        "while they live")
+    s.add_argument("pids", nargs="*", type=int, metavar="PID")
+    s.add_argument("--all", action="store_true", help="every listed process")
+    s.add_argument("--force", action="store_true", help="also one that carries a job's kill tag or whose "
+                   "attribution cannot be read (refused without it)")
+    p.set_defaults(fn=cmd_stray)
 
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")

@@ -362,6 +362,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
+| `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
@@ -494,8 +495,17 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand --mast           
   directory. A daemon that clears its environment, starts its own session, exits its parent at once AND leaves the
   job's directory cannot be tied to the job without root: it is not killed but listed (orphans of yours started
   while the job ran, outside system / app paths) in `runner.log`, in the job's meta (`stray`) and, while it runs,
-  by `ccbridge doctor` and `ccbridge board`. Your own `nohup` started in a task's worktree while its job runs would
-  count as the job's.
+  by `ccbridge doctor` and `ccbridge stray list`: one line per process (pid + start time) with every job it
+  overlapped and its attribution: it carries a job's kill tag in its environment (then it is that job's and its kill
+  failed), carries none ("not tied to a job (started while it ran)", e.g. a `colima start` of yours during a job),
+  or its environment is hidden (a platform binary like `/usr/bin/ssh`, or empty). `ccbridge board` prints only the
+  count and where to look. `ccbridge stray ack PID...` / `--all` marks processes as yours (stored by pid + start
+  time in `~/.ccbridge/stray_ack.json`, written atomically): they are no longer warned about while they live, a
+  reused pid (other start time) is not covered, acks of ended processes are dropped at the next ack, an unreadable
+  file is ignored (everything is warned about again; the next ack keeps it as `stray_ack.json.corrupt`). A process
+  that carries a job's kill tag, or whose attribution cannot be read, is acknowledged only with `--force`
+  (`stray list --all` still shows it, marked ACKNOWLEDGED); `ack` is refused inside a worker. Your own `nohup`
+  started in a task's worktree while its job runs would count as the job's.
 - **Teardown.** What ccbridge added is recorded in `task.json` (`mast_wiring`) before a file is written, and
   `task finish` / `abandon` remove exactly that before beacon's teardown (a part the user had before is never
   recorded; a part changed by hand is kept and named; a file's earlier bytes and permission bits come back).

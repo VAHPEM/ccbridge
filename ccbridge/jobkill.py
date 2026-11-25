@@ -108,6 +108,17 @@ def log(job, lines):
         pass
 
 
+def _left_lines(listed, tag, job_id, why):
+    """One `LEFT` line per listed process, saying whether its environment carries this job's kill tag."""
+    try:
+        ents = jobstray.attribute([{"pid": p, "start": st, "cmd": cmd, "jobs": [job_id]} for p, st, cmd in listed],
+                                  tags={tag: job_id} if tag else {}) if listed else []
+    except Exception:     # noqa: BLE001 - the attribution is information only
+        ents = [{"pid": p, "start": st, "cmd": cmd, "attr": ("unknown",)} for p, st, cmd in listed]
+    return [f"kill sweep ({why}): LEFT pid {e['pid']} (started {e['start']} while the job ran, outside its dir, not "
+            f"killed; {jobstray.attr_text(e['attr'])}): {e['cmd'][:120]}" for e in ents]
+
+
 def sweep(job, seen=None, roots=(), why="job ended"):
     """Kill every process of the job still alive; -> the lines logged."""
     tag = job.meta.get("kill_tag")
@@ -131,8 +142,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     else:
         lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
         lines = lines or [f"kill sweep ({why}): no process of the job left"]
-    lines += [f"kill sweep ({why}): LEFT pid {p} (started {st} while the job ran, outside its dir, not killed): "
-              f"{cmd[:120]}" for p, st, cmd in listed]
+    lines += _left_lines(listed, tag, getattr(job, "id", None) or "this job", why)
     if listed and hasattr(job, "update"):
         try:
             job.update(stray=[list(x) for x in listed])

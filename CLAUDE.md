@@ -29,6 +29,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/cli_plans.py` | `plan ...` and `graph` |
 | `ccbridge/cli_board.py` | `resources`, `board`, `tick` |
 | `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
+| `ccbridge/cli_stray.py` | `stray list` / `stray ack` (leftover processes: one line each, attribution, ack by pid + start), `doctor`'s stray rows |
 | `ccbridge/cli_frozen.py` | `refresh-frozen`: copies `beacon/` + `labhand/` into beacon_home under the start lock |
 | `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name; the CLI calls only `orchestrator.X` |
 | `ccbridge/orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
@@ -54,7 +55,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway wired in front of the lab tools, exact strip / taint marking of `digest`, `result` via the `mast` CLI |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary: the `sandbox` settings object (Seatbelt, deny read / write / lab hosts + CIDR) + Read / Edit denies; what runs unsandboxed (write-denied, a checkout holding it refused) and the lab networks |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (copy and source policy sha256, taint store high-water, wiring drift incl. additions), bare-job wiring strip / takeover; policy copy check (tomllib or the mast CLI's python) |
-| `ccbridge/jobkill.py` / `jobstray.py` | a job's whole process tree (kill tag in the env, watched descendants, process-group mates, orphans in the job's dir) killed at stop / job end, logged to `runner.log`; other strays listed (`doctor`, `board`) |
+| `ccbridge/jobkill.py` / `jobstray.py` | a job's whole process tree (kill tag in the env, watched descendants, process-group mates, orphans in the job's dir) killed at stop / job end, logged to `runner.log`; other strays listed once per process with their kill-tag attribution (`doctor`, `stray list`; `board`: count), acknowledged in `~/.ccbridge/stray_ack.json` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
 
 **Group modules.** `cli.py` and `orchestrator.py` are facades. A new command goes into its group's `cli_*` module

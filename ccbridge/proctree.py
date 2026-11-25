@@ -42,24 +42,40 @@ def _tags(text):
     return frozenset(t for m in _TAG_RE.findall(text) for t in m.split(",") if len(t) == 32)
 
 
-def ps_table():
-    """-> {pid: (ppid, pgid, start, tags)} of every process (`ps -A -E -ww`: tags = the kill tags in its command line
-    and environment), or None when ps fails."""
-    for cmd in (PS_CMD, PS_NOENV):
-        try:
-            r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                               timeout=10, env=dict(os.environ, LC_ALL="C"))
-        except (OSError, subprocess.SubprocessError):
-            return None
-        if r.returncode == 0:
-            break
-    table = {}
-    for ln in r.stdout.splitlines() if r.returncode == 0 else ():
+def _ps(cmd):
+    """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails."""
+    try:
+        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
+                           timeout=10, env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if r.returncode != 0:
+        return None
+    rows = {}
+    for ln in r.stdout.splitlines():
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
-            table[int(f[0])] = (int(f[1]), int(f[2]), " ".join(f[3:8]),
-                                _tags(f[8]) if len(f) > 8 else frozenset(),
-                                f[8].split(None, 1)[0][-80:] if len(f) > 8 else "")   # the executable only: no env
+            rows[int(f[0])] = (int(f[1]), int(f[2]), " ".join(f[3:8]), f[8] if len(f) > 8 else "")
+    return rows
+
+
+def ps_table():
+    """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails. tags = the kill tags
+    in its ENVIRONMENT only (pol-rev5 F6): `ps -E` prints the arguments and then the environment as one text, so the
+    environment is the `-E` text past the plain command line of the same process (same start time), read after it;
+    a process whose plain line is missing or does not prefix its `-E` line has no tags (never a tag from argv)."""
+    withenv = _ps(PS_CMD)
+    plain = _ps(PS_NOENV)
+    if withenv is None:
+        withenv, plain = plain, {}
+    if not withenv:
+        return None
+    table = {}
+    for pid, (ppid, pgid, start, text) in withenv.items():
+        base = (plain or {}).get(pid)
+        env = text[len(base[3]):] if base and base[2] == start and text.startswith(base[3]) else ""
+        exe = (base[3] if base else text).split(None, 1)
+        table[pid] = (ppid, pgid, start, _tags(env), exe[0][-80:] if exe else "")   # the executable only: no env
     return table or None
 
 

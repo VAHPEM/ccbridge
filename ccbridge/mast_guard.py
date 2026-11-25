@@ -115,11 +115,82 @@ def check_wiring(ctx):
     rec, project = data.get("mast_wiring"), ctx.get("project")
     if not rec or not project:
         return None
-    gone = drift(project, rec)
-    if not gone:
+    gone, changed = drift(project, rec), changes(project, rec)
+    if not gone and not changed:
         return None
-    return (f"[mast] WARNING: the Mast wiring changed since ccbridge wrote it ({len(gone)} part(s) missing): "
-            + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else ""))
+    what = ([f"{len(gone)} part(s) missing: " + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else "")] if gone
+            else []) + ([f"{len(changed)} change(s) to the files as written: " + ", ".join(changed[:6])
+                         + (" …" if len(changed) > 6 else "")] if changed else [])
+    return "[mast] WARNING: the Mast wiring changed since ccbridge wrote it (" + "; ".join(what) + ")"
+
+
+# --- the whole wiring files (pol-rev5 F5): an addition (excludedCommands, allowRead, an allow rule, a server, a
+# hook, enabled=false) is a change too, not only a recorded part that went missing --------------------------------
+WATCHED = (mast.MCP, mast.SETTINGS, os.path.join(".claude", "settings.json"))
+USER = os.path.join("~", ".claude", "settings.json")
+USER_KEYS = ("sandbox", "permissions", "hooks", "mcpServers", "enabledMcpjsonServers", "enableAllProjectMcpServers",
+             "disableAllHooks")
+
+
+def _load(path):
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as fh:
+            return json.load(fh)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return "(unreadable)"
+
+
+def snapshot(project):
+    """-> {file: parsed JSON or None}: the project's wiring files and the boundary keys of the user settings."""
+    out = {rel: _load(os.path.join(project, rel)) for rel in WATCHED}
+    user = _load(USER)
+    out[USER] = {k: user[k] for k in USER_KEYS if k in user} if isinstance(user, dict) else user
+    return out
+
+
+def _diff(a, b, path, out):
+    if a is None and isinstance(b, dict) or b is None and isinstance(a, dict):     # a file created / removed
+        a, b = a or {}, b or {}
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in list(a) + [k for k in b if k not in a]:
+            if k not in b:
+                out.append(f"{path}{k} removed")
+            elif k not in a:
+                out.append(f"{path}{k} added: {json.dumps(b[k])[:80]}")
+            else:
+                _diff(a[k], b[k], f"{path}{k}.", out)
+    elif isinstance(a, list) and isinstance(b, list):
+        out += [f"{path.rstrip('.')} + {json.dumps(x)[:80]}" for x in b if x not in a]
+        out += [f"{path.rstrip('.')} - {json.dumps(x)[:80]}" for x in a if x not in b]
+    elif a != b or type(a) is not type(b):
+        out.append(f"{path.rstrip('.') or 'file'} = {json.dumps(b)[:80]} (was {json.dumps(a)[:40]})")
+
+
+def changes(project, rec):
+    """-> each difference between the wiring files now and as ccbridge wrote them (`expect`), "file what"."""
+    want = (rec or {}).get("expect")
+    if not isinstance(want, dict):
+        return []
+    now, out = snapshot(project), []
+    for f in want:
+        diffs = []
+        _diff(want[f], now.get(f), "", diffs)
+        out += [f"{f} {d}" for d in diffs]
+    return out
+
+
+def check_source(info, record):
+    """pol-rev5 F3: the SOURCE policy's sha256 against the one approved at `task new` (task.json `mast`) or recorded
+    at the first start; a change is refused until `ccbridge task continue TASK --accept-policy`. -> its sha256."""
+    now = mast.sha256(info["policy"])
+    want = (record or {}).get("source_sha256") or info.get("source_sha256")
+    if want and now != want:
+        raise mast.MastError(f"the source policy {info['policy']} changed since it was approved (sha256 {want[:12]}… "
+                             f"-> {now[:12]}…): read it, then `ccbridge task continue TASK --accept-policy` to "
+                             "approve it (pol-rev5 F3)")
+    return now
 
 
 def problems(ctx, mdir):

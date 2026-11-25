@@ -10,13 +10,19 @@ the OS on every Bash command and all its children, whatever the spelling. `mast.
   sandbox.filesystem.denyRead   labhand's key dir(s), its key file, its .env* files, beacon_home's .env* / .ssh_keys
                                 links (and the real path of each); the sandbox denies a path read through a symlink too
   sandbox.filesystem.denyWrite  <run>/mast (policy copy, audit log, taint stores), .mcp.json,
-                                .claude/settings.local.json, .claude/settings.json
+                                .claude/settings.local.json, .claude/settings.json, and what runs OUTSIDE the
+                                sandbox (`mast_protect.targets`: beacon_home, the hooks' / upstream's venvs, the
+                                source policy and the Mast tree, labhand's dirs, CCBRIDGE_HOME but its worktrees,
+                                ~/.claude.json; the mast CLI / its venv / package via `mast.parts`)
+  permissions.blockWritesOutsideWorkingDirectories true: Write / Edit refuse every path outside the working dirs
   sandbox.network.deniedDomains the lab hosts (the *_HOST values of labhand's .env, IP literals or names). The sandbox
                                 has no raw-TCP path at all (Seatbelt lets a command reach only the sandbox's proxies,
                                 so a plain `ssh 192.168.64.5` cannot connect); the deny entries stop the one way left,
                                 a client tunnelled through the proxy (ssh ProxyCommand over its SOCKS port).
-                                No CIDR form exists for deniedDomains: each host is listed, plus "*:22" (port 22
-                                on any host). Network restriction is on in a local session (its allowedDomains
+                                Each host is listed, plus CIDR entries (2.1.325 checks IP / CIDR entries against
+                                every resolved address): each private host's /24, the bridge* interfaces' IPv4
+                                network and IPv6 prefixes (fc00::/7 when none), plus "*:22" (port 22 on any
+                                host). Network restriction is on in a local session (its allowedDomains
                                 list is always defined there; unlisted domains are not reachable from a headless
                                 worker); ccbridge adds no allowedDomains entry, Ve's own list and WebFetch rules
                                 apply.
@@ -30,6 +36,8 @@ command (ccbridge never removes a setting of his: `wire` warns when one is set).
 import json
 import os
 import re
+
+from . import mast_protect
 
 HOME = "~"
 SSH_PORT = "*:22"        # deniedDomains' port form (2.1.325 schema: "*:22"): no ssh through the proxy to any host
@@ -124,20 +132,28 @@ def _rule_paths(p, project=None):
     return out
 
 
-def spec(project, run, policy_text, beacon_home=""):
-    """-> {"sandbox": [(key path, value, kind)], "deny": [rules], "hosts": [...], "notes": [...]}."""
+def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=None):
+    """-> {"sandbox": [(key path, value, kind)], "deny": [rules], "hosts": [...], "nets": [CIDR], "held": [paths
+    the project holds that run unsandboxed: `mast.wire` refuses], "project", "notes": [...]}. `policy_path`: the
+    source policy (default: config `mast_policy`); `mast_bin`: the CLI (its write denies come from `mast.parts`)."""
     src = lab_sources(policy_text, beacon_home)
     sdirs, sfiles = secrets(src)
     hosts = lab_hosts(src)
-    wdirs = _both(os.path.join(run, "mast"))
-    wfiles = []
+    nets, net_notes = mast_protect.lab_nets(hosts)
+    pdirs, pfiles = mast_protect.targets(project, policy_text, beacon_home, policy_path, src["dirs"])
+    cdirs, cfiles = mast_protect.cli_paths(mast_bin)
+    held = mast_protect.contained_in(project, pdirs + pfiles + cdirs + cfiles)
+    wdirs = list(dict.fromkeys(_both(os.path.join(run, "mast")) + mast_protect.keep_project(pdirs, project)))
+    wfiles = mast_protect.keep_project(pfiles, project)
     for rel in (".mcp.json", os.path.join(".claude", "settings.local.json"), os.path.join(".claude", "settings.json")):
         wfiles += _both(os.path.join(project, rel))
+    wfiles = [f for f in dict.fromkeys(wfiles) if f not in wdirs]
     sb = [(("sandbox", "enabled"), True, "set"), (("sandbox", "failIfUnavailable"), True, "set"),
-          (("sandbox", "allowUnsandboxedCommands"), False, "set")]
+          (("sandbox", "allowUnsandboxedCommands"), False, "set"),
+          (("permissions", "blockWritesOutsideWorkingDirectories"), True, "set")]
     sb += [(("sandbox", "filesystem", "denyRead"), p, "item") for p in sdirs + sfiles]
     sb += [(("sandbox", "filesystem", "denyWrite"), p, "item") for p in wdirs + wfiles]
-    sb += [(("sandbox", "network", "deniedDomains"), h, "item") for h in hosts + [SSH_PORT]]
+    sb += [(("sandbox", "network", "deniedDomains"), h, "item") for h in dict.fromkeys(hosts + nets + [SSH_PORT])]
     deny = []
     for d in sdirs:
         for r in _rule_paths(d):
@@ -150,11 +166,25 @@ def spec(project, run, policy_text, beacon_home=""):
             deny += [f"Edit({r})", f"Edit({r}/**)"]
     for f in wfiles:
         deny += [f"Edit({r})" for r in _rule_paths(f, project)]
-    notes = [] if hosts else ["mast: WARNING: no lab host found in labhand's .env (*_HOST=): no network deny entry"]
+    notes = net_notes + ([] if hosts else ["mast: WARNING: no lab host found in labhand's .env (*_HOST=): only the "
+                                           "bridge networks are denied"])
     for where, ex in user_excluded(project):
         notes.append(f"mast: WARNING: {where} sets sandbox.excludedCommands " + ", ".join(map(str, ex[:5]))
                      + ": those commands run outside the sandbox (ccbridge does not remove a setting of yours)")
-    return {"sandbox": sb, "deny": list(dict.fromkeys(deny)), "hosts": hosts, "notes": notes}
+    return {"sandbox": sb, "deny": list(dict.fromkeys(deny)), "hosts": hosts, "nets": nets, "held": held,
+            "project": project, "notes": notes}
+
+
+def write_guard(dirs, files, project=None):
+    """Write denies for dirs / files (sandbox denyWrite + Edit rules), never the project or a parent of it."""
+    dirs, files = mast_protect.keep_project(dirs, project), mast_protect.keep_project(files, project)
+    deny = []
+    for d in dirs:
+        for r in _rule_paths(d, project):
+            deny += [f"Edit({r})", f"Edit({r}/**)"]
+    for f in files:
+        deny += [f"Edit({r})" for r in _rule_paths(f, project)]
+    return {"sandbox": [(("sandbox", "filesystem", "denyWrite"), p, "item") for p in dirs + files], "deny": deny}
 
 
 def user_excluded(project=None):

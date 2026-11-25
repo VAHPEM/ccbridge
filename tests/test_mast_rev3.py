@@ -66,7 +66,8 @@ class TestMastRev3Boundary(Rev3Unit):
         self.assertIs(sb["enabled"], True)
         self.assertIs(sb["failIfUnavailable"], True)
         self.assertIs(sb["allowUnsandboxedCommands"], False)            # no dangerouslyDisableSandbox escape
-        self.assertEqual(sb["network"]["deniedDomains"], ["192.168.64.5", "192.168.64.10", "*:22"])
+        self.assertEqual(sb["network"]["deniedDomains"], ["192.168.64.5", "192.168.64.10", "192.168.64.0/24",
+                                                          "fc00::/7", "*:22"])    # CIDR: pol-rev5 F2
         self.assertIn("lab hosts 192.168.64.5, 192.168.64.10 denied", lines[0])
 
     def test_mast_rev3_f1_existing_sandbox_merged_and_restored(self):

@@ -27,6 +27,7 @@ import os
 import re
 import shutil
 
+from . import mast_protect
 from .mast_policy import MastError, _checked   # noqa: F401  (MastError: re-exported)
 
 
@@ -79,7 +80,7 @@ def check(cfg, given):
         raise MastError(f"--mast: {policy} has no [upstreams.{UPSTREAM}] table (the labhand server Mast serves)")
     if not is_executable(binary):
         raise MastError(f"--mast: the mast CLI {binary} is not an executable file (config mast_bin)")
-    return {"policy": policy, "bin": binary}
+    return {"policy": policy, "bin": binary, "source_sha256": sha256(policy)}    # approved now (pol-rev5 F3)
 
 
 _HEADER = re.compile(r"^\s*\[(?!\[)\s*([^\]]+?)\s*\]\s*(#.*)?$")
@@ -177,6 +178,20 @@ def parts(entry, guard=None):
     scalar set to value (an earlier different value is recorded and put back by strip). `guard`: the
     sandbox / Read / Edit parts of `mast_sandbox.spec`."""
     guard = guard or {"sandbox": [], "deny": []}
+    if guard["sandbox"]:        # the mast CLI, its venv and its package run unsandboxed: denied (pol-rev5 F1)
+        from .mast_sandbox import write_guard
+        cli = write_guard(*mast_protect.cli_paths(entry.get("command")), project=guard.get("project"))
+        guard = {"sandbox": guard["sandbox"] + cli["sandbox"], "deny": guard["deny"] + cli["deny"]}
+    out, seen = [], set()
+    for part in _parts(entry, guard):
+        key = (part[0], part[1], json.dumps(part[2], sort_keys=True))
+        if key not in seen:
+            seen.add(key)
+            out.append(part)
+    return out
+
+
+def _parts(entry, guard):
     return [(MCP, ("mcpServers", SERVER), entry, "key"),
             (SETTINGS, ("enabledMcpjsonServers",), SERVER, "item"),
             (SETTINGS, ("permissions", "allow"), ALLOW, "item"),
@@ -364,22 +379,28 @@ def policy_copy(run):
 def wire(project, run, info, record, save, beacon_home=None):
     """A start of a --mast task / job: the recorded policy copy verified (sha256), the copy written again under
     <run>/mast, then the parts (the gateway, the sandbox, the deny rules). -> (record, lines)."""
-    from . import config, mast_sandbox
+    from . import config, mast_guard, mast_sandbox
+    src = mast_guard.check_source(info, record)        # pol-rev5 F3: a changed SOURCE policy is refused
     copy = policy_copy(run)
     want = (record or {}).get("policy_sha256")
     if want and os.path.exists(copy) and sha256(copy) != want:
         raise MastError(f"{copy} changed since ccbridge wrote it (sha256 {want[:12]}…): something rewrote the "
                         "policy copy; look at it, then remove it to have it derived again from the policy")
-    copy = write_policy(info["policy"], run, info.get("bin"))
     with open(info["policy"], encoding="utf-8") as fh:
         text = fh.read()
     if beacon_home is None:
         beacon_home = os.path.expanduser(config.load().get("beacon_home") or "")
-    guard = mast_sandbox.spec(project, run, text, beacon_home)
+    guard = mast_sandbox.spec(project, run, text, beacon_home, info["policy"], info.get("bin"))
+    if guard["held"]:
+        raise MastError(f"{project} holds code or config that runs outside the sandbox ("
+                        + ", ".join(guard["held"][:3]) + "): a --mast worker there could rewrite it; run the task "
+                        "in a worktree (`task new --worktree yes`), never in this checkout (pol-rev5 F1)")
+    copy = write_policy(info["policy"], run, info.get("bin"))
+    mast_guard.check_source(dict(info, source_sha256=src), None)      # not rewritten while it was copied
     rec, lines = apply(project, server_entry(info["bin"], copy), record, save, guard)
-    digest = sha256(copy)
-    if rec.get("policy_sha256") != digest:
-        rec["policy_sha256"] = digest
+    digest, expect = sha256(copy), mast_guard.snapshot(project)       # F5: the whole wiring files, as written
+    if (rec.get("policy_sha256"), rec.get("source_sha256"), rec.get("expect")) != (digest, src, expect):
+        rec.update(policy_sha256=digest, source_sha256=src, expect=expect)
         save(rec)
     hosts = ", ".join(guard["hosts"]) or "none found"
     return rec, [f"mast: {SERVER} serve --config {copy} (from {info['policy']}) · audit and taint under "

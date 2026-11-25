@@ -116,6 +116,8 @@ def build_parser():
     p.add_argument("task")
     p.add_argument("--note")
     p.add_argument("--no-window", action="store_true")
+    p.add_argument("--accept-policy", action="store_true",
+                   help="--mast: approve the source policy as it is now (a changed one is refused until then)")
     p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")

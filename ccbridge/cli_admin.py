@@ -206,6 +206,11 @@ def cmd_doctor(args):
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
     _mac_row(row)
+    from .jobstray import leftovers
+    left = leftovers()
+    if left:        # pol-rev5 F4: started while a job ran, outside its dir, alive after it ended
+        row("WARN", "processes left after a job ended", f"{len(left)}, look at them (kill if they are not yours):\n     "
+            + "\n     ".join(left[:20]))
     waits = orchestrator.usage_waits(cfg)
     if waits:
         row("WARN", "usage limit", orchestrator.usage_warning(waits).replace("WARNING: ", "", 1))

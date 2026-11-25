@@ -117,7 +117,8 @@ def cmd_task_show(args):
 def cmd_task_continue(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window)
+    job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window,
+                                            accept_policy=getattr(args, "accept_policy", False))
     print("\n".join(lines))
     return 0
 

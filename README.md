@@ -428,18 +428,37 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand --mast           
   dir and key file and its `.env*` files (from the policy's `[upstreams.labhand]`, the labhand server of
   `~/.claude.json` and `~/labhand`) and beacon_home's `.env` / `.ssh_keys` links, each with its real path;
   `filesystem.denyWrite` of `<run>/mast` (policy copy, audit log, taint stores), `.mcp.json` and both project
-  settings files; `network.deniedDomains` of the lab hosts (the `*_HOST` values of labhand's `.env`) and `*:22`.
+  settings files, and of everything that runs OUTSIDE the sandbox (`mast_protect`, pol-rev5 F1): beacon_home (its
+  `py` wrapper runs every beacon hook), the venv root of `beacon_python`'s interpreter and of each `command` of the
+  policy's `[upstreams.*]` (a `.pth` there runs in every hook and in Mast's upstream), labhand's dirs, the source
+  policy and the Mast tree next to it (`<root>/mast` for a policy under `<root>/examples/`), the mast CLI, its venv
+  and the `mast` package its `#!` python imports, the children of `~/.ccbridge` except `worktrees` (`config.json`,
+  `tasks/`, `jobs/`, ...) and `~/.claude.json`; each path also as its real path, never the project or a dir that
+  holds it. `permissions.blockWritesOutsideWorkingDirectories: true` (Claude Code 2.1.314+): Write / Edit refuse
+  every path outside the working directories. A checkout that holds any of those paths (`~/mast`, `~/labhand`, a
+  venv, ...) never runs `--mast` in place: `task new` gives it a worktree (refused with `--worktree no` or without
+  git), and a start in such a directory is refused. `network.deniedDomains` of the lab hosts (the `*_HOST` values
+  of labhand's `.env`), CIDR entries (pol-rev5 F2: each private host's `/24`, the IPv4 network and IPv6 prefixes of
+  the Mac's `bridge*` interfaces, e.g. UTM's `192.168.64.0/24` and its ULA `/64`, or all of `fc00::/7` when no
+  bridge prefix is up) and `*:22`.
   macOS (Seatbelt) enforces the sandbox on every Bash command and all its children, whatever the spelling.
   Network: a sandboxed command can reach only Claude Code's local proxies (no raw TCP to `192.168.64.x` at all);
-  the proxies refuse the denied hosts and port 22, so an ssh tunnelled through them fails too. `deniedDomains` has
-  no CIDR form, so each lab host is listed; ccbridge adds no `allowedDomains` entry (your own list and
+  the proxies refuse the denied hosts and port 22, so an ssh tunnelled through them fails too. `deniedDomains`
+  takes IP and CIDR entries (Claude Code 2.1.325 checks them against every resolved address; IPv6 unbracketed);
+  ccbridge adds no `allowedDomains` entry (your own list and
   `WebFetch(domain:...)` rules decide what else a worker reaches; a domain not on it is not reachable from a
   headless worker). The sandbox does not cover the built-in Read / Edit / Write tools, so the settings also deny
   `Read(...)` / `Edit(...)` of the same paths in each spelling Claude Code matches (`//absolute`, `~/...`,
   `/project-relative`).
-  **Limits** (not enforced by ccbridge): MCP servers (Mast and its labhand upstream) run outside the sandbox, as the
-  gateway needs; a `sandbox.excludedCommands` entry in your user or the project's settings still exempts that command (ccbridge
-  warns at the start); the boundary holds only as far as Claude Code's sandbox does.
+  **Limits** (what the boundary depends on): Claude Code's sandbox (Seatbelt) for Bash, its permission rules and
+  `blockWritesOutsideWorkingDirectories` for Write / Edit, and the protected list above being complete. MCP servers
+  and hooks (Mast, its labhand upstream, beacon) run outside the sandbox with your full access, so code they load
+  from a path not on that list (a python that is no venv and reports no site-packages, a module found through
+  another dir) stays writable. Other tasks' worktrees under `~/.ccbridge/worktrees` stay writable. A
+  `sandbox.excludedCommands` entry in your user or the project's settings still exempts that command (ccbridge
+  warns at the start, and an entry added later is flagged as drift). A lab VM outside every bridge network and
+  `.env` host (another interface, a public address) is denied on port 22 only. A process that sheds the job (see
+  "Process cleanup") is listed, not always killed.
 - **Tripwire rules.** A second layer (a tripwire), not a boundary: the settings also deny `Bash(ssh:*)`, `Bash(scp:*)`,
   `Bash(sftp:*)`, `Bash(rsync:*)`, `Bash(*ssh_keys*)`, `Bash(*ed25519*)`, `Bash(*labhand/.env*)`, running labhand
   (`*labhand-mcp*`, `*labhand.mcp_server*`, `*-m labhand*`, `*labhand/labhand/*`, `*import labhand*`,
@@ -460,6 +479,23 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand --mast           
   stores seen (count, sizes) are recorded at every look, and a store that disappears or shrinks gives
   `[mast] NOT MARKED: taint store(s) missing or shrunk since ...` instead of "nothing fingerprinted yet"; a recorded
   wiring part gone from `.mcp.json` / settings is flagged at `digest` / `result` and named at `task finish`.
+  The whole wiring files are compared too (pol-rev5 F5): `.mcp.json`, both project settings files and the
+  boundary keys of `~/.claude/settings.json` (`sandbox`, `permissions`, `hooks`, MCP keys) as `mast.wire` left them
+  (`mast_wiring.expect`); any addition or change (an `mcpServers` entry, `sandbox.excludedCommands`,
+  `enabled: false`, `allowRead` / `allowWrite`, an allow rule, a hook) is named in the same `[mast] WARNING`.
+  **Source policy** (pol-rev5 F3): its sha256 is recorded at `task new` (task.json `mast.source_sha256`) and every
+  start / `task continue` refuses, before writing anything, when the source changed, until you read it and run
+  `ccbridge task continue TASK --accept-policy` (logged in `decisions.md`). Refusing, not re-deriving with a
+  warning: the policy decides the upstream command Mast runs unsandboxed, and a line in a log is easy to miss.
+- **Process cleanup.** At `ccbridge stop` and at a job's end every process of the job is killed, identity-checked
+  (pid + start time): those carrying the job's kill tag in their environment (never a tag in a process's
+  arguments: pol-rev5 F6), those the runner's watch saw, their process groups and trees, and (pol-rev5 F4) any
+  orphan (parent pid 1) of yours started after the job's child whose working directory is inside the job's
+  directory. A daemon that clears its environment, starts its own session, exits its parent at once AND leaves the
+  job's directory cannot be tied to the job without root: it is not killed but listed (orphans of yours started
+  while the job ran, outside system / app paths) in `runner.log`, in the job's meta (`stray`) and, while it runs,
+  by `ccbridge doctor` and `ccbridge board`. Your own `nohup` started in a task's worktree while its job runs would
+  count as the job's.
 - **Teardown.** What ccbridge added is recorded in `task.json` (`mast_wiring`) before a file is written, and
   `task finish` / `abandon` remove exactly that before beacon's teardown (a part the user had before is never
   recorded; a part changed by hand is kept and named; a file's earlier bytes and permission bits come back).

@@ -11,7 +11,11 @@ session ends, that shell and its children are re-parented to pid 1 and keep runn
            runs, and `jobs.stop` records them before its first signal: a process seen there and still alive with
            the same start time is the job's, re-parented or not;
 - group    every process in the process group of one of those (a background shell's group: its children);
-- tree     the descendants of all of them.
+- tree     the descendants of all of them;
+- stray    an orphan (ppid 1) of this user started at or after the child whose cwd is inside the job's dir (the
+           child's cwd, the job's `cwd`): a daemon that cleared its environment and left the session (pol-rev5 F4,
+           `jobstray`). One that also left the job's dir is not killed, only listed (meta `stray`, runner.log,
+           `doctor`, `board`): closing that gap needs root.
 
 Killing is `proctree.kill_found`: frozen by SIGSTOP, then identity-checked (pid + start time) before SIGKILL, so a
 reused pid is never killed. Never killed: this process, its group, the runner, pid 0 / 1. Each kill is logged in the
@@ -20,7 +24,7 @@ import os
 import threading
 import time
 
-from . import proctree
+from . import jobstray, proctree
 
 WATCH_EVERY = 3.0
 
@@ -57,14 +61,26 @@ def snapshot_tree(root, tag):
     return {p: proctree._start(table[p]) for p in pids if p in table}
 
 
+class Seen(dict):
+    """{pid: start} plus the child's working dir(s) `dirs` and its start `since` (epoch): `jobstray`."""
+    dirs, since = (), None
+
+
 class Watch:
-    """While the child runs: its descendants recorded every WATCH_EVERY seconds (`seen`)."""
+    """While the child runs: its descendants recorded every WATCH_EVERY seconds (`seen`); at the start, the child's
+    cwd and start time (a daemon that shed the job is found by those, `jobstray`)."""
 
     def __init__(self, root, tag):
-        self.root, self.tag, self.seen, self._stop = root, tag, {}, threading.Event()
+        self.root, self.tag, self.seen, self._stop = root, tag, Seen(), threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
+        try:
+            row = (proctree.ps_table() or {}).get(self.root)
+            self.seen.since = jobstray.epoch(proctree._start(row)) if row else None
+            self.seen.dirs = tuple(jobstray.cwds([self.root]).values())
+        except Exception:     # noqa: BLE001 - no cwd / start: only the tag, the watch and the groups count
+            pass
         self._thread.start()
         return self
 
@@ -95,16 +111,32 @@ def log(job, lines):
 def sweep(job, seen=None, roots=(), why="job ended"):
     """Kill every process of the job still alive; -> the lines logged."""
     tag = job.meta.get("kill_tag")
+    dirs = [d for d in tuple(getattr(seen, "dirs", ())) + (job.meta.get("cwd"),) if d]
+    since = getattr(seen, "since", None) or job.meta.get("started_ts")
+    try:
+        since = int(float(since)) if since is not None else None        # ps start times are whole seconds
+    except (TypeError, ValueError):
+        since = None
     seen = dict(seen or {})
     if not tag and not seen and not roots:
         return []
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
+    listed = []
     try:
+        stray, listed = jobstray.strays(dirs, since, spare, tag)     # pol-rev5 F4: orphans in the job's dir
+        seen.update({p: st for p, st in stray.items() if p not in seen})
         killed = proctree.kill_found(lambda t: find(t, tag, seen, roots, spare))
     except Exception as e:      # noqa: BLE001 - a sweep never fails the stop / the job's end
         lines = [f"kill sweep ({why}) failed: {type(e).__name__}: {e}"]
     else:
         lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
         lines = lines or [f"kill sweep ({why}): no process of the job left"]
+    lines += [f"kill sweep ({why}): LEFT pid {p} (started {st} while the job ran, outside its dir, not killed): "
+              f"{cmd[:120]}" for p, st, cmd in listed]
+    if listed and hasattr(job, "update"):
+        try:
+            job.update(stray=[list(x) for x in listed])
+        except Exception:     # noqa: BLE001
+            pass
     log(job, lines)
     return lines

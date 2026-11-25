@@ -87,7 +87,8 @@ class TestMastWiringTask(MastTaskBase):
         self.assertIn(f'path = {json.dumps(os.path.join(adir, "{session}.taint"))}', text)
         self.assertNotIn("~/.mast/audit", text)
         self.assertTrue(os.path.isdir(adir))
-        self.assertEqual(t.data["mast"], {"policy": str(self.policy), "bin": self.mast_bin})
+        self.assertEqual(t.data["mast"], {"policy": str(self.policy), "bin": self.mast_bin,
+                                          "source_sha256": mast.sha256(str(self.policy))})   # pol-rev5 F3
         self.assertEqual(t.data["mast_dir"], os.path.join(run, "mast"))
         show = self.cc("task", "show", t.id).stdout
         self.assertIn(f"labhand through Mast (policy {self.policy}", show)

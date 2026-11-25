@@ -11,3 +11,13 @@ import hermetic_env  # noqa: E402
 
 hermetic_env.scrub(os.environ, sys.path)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_host_bridges(monkeypatch):
+    """The Mac's bridge interfaces (`mast_protect.bridge_nets`) are the host's, not the test's: none by default
+    (a test that wants some passes ifconfig text or patches `_ifconfig` itself)."""
+    from ccbridge import mast_protect
+    monkeypatch.setattr(mast_protect, "_ifconfig", lambda: "")

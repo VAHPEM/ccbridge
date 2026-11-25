@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import config, jobs, ledgerio, mast, mast_guard, resources, tasks, view, worktree
+from . import config, jobs, ledgerio, mast, mast_guard, mast_protect, resources, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -58,6 +58,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             use_wt, why = True, f"job {jobs.active_job_in(top).id} runs in the checkout"
         elif worktree.status_lines(top):
             use_wt, why = True, "the checkout has uncommitted or untracked changes"
+    held = mast_protect.held_by(top, mast_info["policy"], mast_info.get("bin"), bhome) if mast_info else []
+    if held:        # pol-rev5 F1: sandboxed Bash may write its cwd, so never --mast in such a checkout
+        if worktree_mode == "no" or not can_wt:
+            raise OrchestratorError(f"--mast refused in the checkout {top}: it holds code that runs outside the "
+                                    f"sandbox ({', '.join(held[:3])}); a worktree is needed (a git repo with a commit)")
+        use_wt, why = True, f"--mast: the checkout holds code that runs outside the sandbox ({held[0]})"
     if not use_wt and jobs.active_job_in(top):
         raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
     mode = mode if mode is not None else cfg["permission_mode"]
@@ -312,7 +318,8 @@ def _delivered(note):
     return change
 
 
-def continue_task(t, cfg, note=None, window=True):
+def continue_task(t, cfg, note=None, window=True, accept_policy=False):
+    """`accept_policy`: the orchestrator re-approves a changed source policy of a --mast task (pol-rev5 F3)."""
     refuse_inside_worker()
     st = t.status()
     if st == "running":
@@ -341,6 +348,8 @@ def continue_task(t, cfg, note=None, window=True):
             pend = [p["id"] for p in s["pending"]]
             raise OrchestratorError("nothing left for the worker" + (f"; verify {', '.join(pend)} first" if pend
                                                                     else "; check the work and `ccbridge task finish`"))
+    if accept_policy:
+        _accept_policy(t)
     if note:
         # the next session gets it in its appended system prompt (also when it starts later from the queue).
         # A retry after a refused start already left it pending: keep it once.
@@ -360,6 +369,25 @@ def continue_task(t, cfg, note=None, window=True):
             _queue(t)
             return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
     return start_task(t, cfg, window=window)
+
+
+def _accept_policy(t):
+    info = t.data.get("mast")
+    if not info:
+        raise OrchestratorError(f"--accept-policy: task {t.id} has no --mast")
+    try:
+        new = mast.sha256(info["policy"])
+    except OSError as e:
+        raise OrchestratorError(f"--accept-policy: cannot read {info['policy']}: {e}")
+    old = ((t.data.get("mast_wiring") or {}).get("source_sha256") or info.get("source_sha256") or "")
+
+    def change(d):
+        d["mast"] = dict(d.get("mast") or {}, source_sha256=new)
+        if d.get("mast_wiring"):
+            d["mast_wiring"] = dict(d["mast_wiring"], source_sha256=new)
+    t.update(change)
+    t.log_decision("accept-policy", t.id, f"source policy {info['policy']} sha256 {old[:12] or '?'} -> {new[:12]}",
+                   "the orchestrator read the changed source policy and approved it for the next start")
 
 
 def set_holds(t, holds=(), clear=False, why=""):

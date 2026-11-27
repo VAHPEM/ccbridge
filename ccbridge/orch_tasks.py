@@ -218,7 +218,7 @@ def start_task(t, cfg, window=True):
             out += _wire_mast(t, job, wd, run)
         elif d.get("allow_labhand") and mast_guard.direct_denied_warning(wd):
             out.append(mast_guard.direct_denied_warning(wd))
-        url = write_graph(cfg, run)
+        url = write_graph(cfg, t)
         if url:
             t.update(graph_url=url)
         job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
@@ -236,7 +236,7 @@ def start_task(t, cfg, window=True):
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
                + (f" · holds {', '.join(job.meta.get('holds'))}" if job.meta.get("holds") else ""))
     if url:
-        out.append(f"graph {url}")
+        out.append(f"board {url}")
     if cfg.get("window") and window:
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")

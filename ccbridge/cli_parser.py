@@ -271,7 +271,7 @@ def build_parser():
     p.add_argument("--why", help="logged in the plan's decisions.md")
     p.set_defaults(fn=cmd_plan_link)
 
-    p = sub.add_parser("graph", help="rewrite a task's / plan's graph.html, serve it, print the URL")
+    p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")
     p.set_defaults(fn=cmd_graph)
 

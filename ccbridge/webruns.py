@@ -181,6 +181,23 @@ def kind_of(d):
     return "review" if _str(d.get("title")).startswith(REVIEW_PREFIX) else "task"
 
 
+def project_of(d):
+    """A run's `project`: the basename of its task's repo, "other" without one."""
+    repo = _str(d.get("repo"))
+    return os.path.basename(os.path.normpath(repo)) if repo else "other"
+
+
+def board_route(d, tid, root):
+    """The run board's hash route to a task (`task.json` data `d`, id `tid`): `#/r/<project>/plan/<id>` for a plan,
+    `#/r/<project>/run/<id>` for any other run, with project and id exactly as runs.json gives them."""
+    return route_of(project_of(d), kind_of(d), run_name(d, os.path.normpath(config.expand(root))) or tid)
+
+
+def route_of(project, kind, rid):
+    from urllib.parse import quote
+    return f"#/r/{quote(project, safe='')}/{'plan' if kind == 'plan' else 'run'}/{quote(rid, safe='')}"
+
+
 def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
     out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"),
@@ -233,7 +250,7 @@ def _base(t, root):
     created = _created(d)
     finished = None if is_open else (parse_ts(d.get("finished")) or parse_ts(d.get("updated")))
     run = {"id": name, "kind": kind, "title": _str(d.get("title")) or tid, "status": st, "open": is_open,
-           "project": os.path.basename(os.path.normpath(repo)) if repo else "other", "repo": repo,
+           "project": project_of(d), "repo": repo,
            "worktree": bool(d.get("worktree")), "labels": labels(d, kind),
            "plan": plan if isinstance(plan, str) and plan else None, "inferred_plan": None, "links": links}
     g = read_graph(os.path.join(root, name, "graph.json"))
@@ -383,7 +400,7 @@ def runs_doc(root, now=None):
         run.update(job=_job(t, now, run["open"]), ctx=None, queued_reason=reasons.get(t["id"]),
                    created=iso(h["created"]), updated=iso(h["updated"]), finished=None if run["open"] else iso(h["finished"]),
                    duration_s=secs(h["created"], end, run["open"]) if h["created"] else None,
-                   graph=f"/{run['id']}/graph.html", data=f"/api/run/{run['id']}.json")
+                   graph=route_of(run["project"], run["kind"], run["id"]), data=f"/api/run/{run['id']}.json")
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t)

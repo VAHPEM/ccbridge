@@ -41,10 +41,10 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/orch_race.py` | race mode (`task new --race N`): record, settle, declare, finish / abandon hooks |
 | `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, decisions, progress), locked updates |
-| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), graph server start |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), run board server start |
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
-| `ccbridge/graphserver.py` | local graph server, answers only a loopback `Host` |
+| `ccbridge/graphserver.py` | local server of the run board only (`/`, `/web/*`, `/api/*`; every other path 404, no run files), answers only a loopback `Host` |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` | the run board's read-only API (`/api/runs.json`, `/api/run/<id>.json`) and web files (`/`, `/web/*`) / runs.json's data (Contract B v2) / its capped, cached file reads |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |

@@ -7,7 +7,7 @@ import subprocess
 
 from . import config, jobs, ledgerio, tasks
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
-                        write_graph)
+                        board_url, write_graph)
 
 
 # A plan's verify commands run from the orchestrator's shell (`ccbridge plan propose`), not inside a Claude Code
@@ -45,10 +45,9 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
             t.update(status="failed_to_start", error=(p.stderr or p.stdout).strip()[-800:])
             raise OperationFailed(f"beacon init failed: {(p.stderr or p.stdout).strip()[-800:]}")
         lines.append(f"beacon run {run}")
-    url = write_graph(cfg, run)
+    url = write_graph(cfg, t) or board_url(cfg, t)
     t.update(graph_url=url)
-    lines.append(f"graph {url}  (open it with Claude in Chrome)")
-    lines.append(f"board {board_url(cfg, t.id)}")
+    lines.append(f"board {url}  (the run board: open it with Claude in Chrome)")
     return t, lines
 
 
@@ -110,11 +109,6 @@ def run_config(cfg, t, sets=(), why=""):
 
 # --- plan <-> task links (the run board shows a plan's tasks under it) ------------------------------------
 SLOT = re.compile(r"P[1-9][0-9]{0,3}")
-
-
-def board_url(cfg, rid):
-    """The run board's deep link to a run (the graph server's `/`, `webapi`)."""
-    return f"{ledgerio.server_url(cfg)}/#run={rid}"
 
 
 def plan_of(ref):

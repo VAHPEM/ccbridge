@@ -214,7 +214,7 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
             s = ledger_state(cfg, t)
         except (ledgerio.LedgerOpError, OrchestratorError) as e2:
             raise OperationFailed(f"{e}\nThe ledger could not be read afterwards ({e2}): look at it "
-                                  f"(`ccbridge board`, the graph) before retrying.")
+                                  f"(`ccbridge board`, the run board) before retrying.")
         old = {p["id"] for p in before}
         p = next((p for p in s["problems"] if p["id"] not in old and _norm(p["title"]) == _norm(title)), None)
         if p is None:

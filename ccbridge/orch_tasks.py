@@ -19,11 +19,12 @@ from .orch_finish import backups_in, is_wired
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False, mast_policy=None):
+                allow_mac=False, mast_policy=None, plan=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
-    `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`)."""
+    `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
+    `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`)."""
     refuse_inside_worker()
     allow_mac = bool(allow_mac)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
@@ -69,7 +70,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
                        model=model or cfg["model"], sets=list(sets or []), allow_labhand=allow_labhand,
-                       allow_mac=allow_mac, holds=holds, mast=mast_info, **(extra or {}))
+                       allow_mac=allow_mac, holds=holds, mast=mast_info, **(extra or {}),
+                       **({"plan": plan} if plan else {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
     lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")

@@ -16,7 +16,8 @@ from .cli_ledger import (
     cmd_reopen, cmd_review_problem, cmd_verify
 )
 from .cli_plans import (
-    cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new, cmd_plan_propose, cmd_plan_start
+    cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_link, cmd_plan_new, cmd_plan_propose,
+    cmd_plan_start
 )
 from .cli_tasks import (
     cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
@@ -102,6 +103,7 @@ def build_parser():
                    help="search work: N (2-5) workers race on the same task, each in its own worktree (ids "
                         "<race>-r1..-rN); the first whose problems all pass wins, the others are stopped. Not with "
                         "--worktree no, --hold or --allow-mac")
+    p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)
@@ -261,6 +263,13 @@ def build_parser():
     p.add_argument("--evidence", type=int, nargs="+", required=True)
     p.add_argument("--summary")
     p.set_defaults(fn=cmd_plan_propose)
+    p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
+    p.add_argument("plan")
+    p.add_argument("slot", metavar="P<n>")
+    p.add_argument("task", nargs="?")
+    p.add_argument("--clear", action="store_true", help="remove the step's link")
+    p.add_argument("--why", help="logged in the plan's decisions.md")
+    p.set_defaults(fn=cmd_plan_link)
 
     p = sub.add_parser("graph", help="rewrite a task's / plan's graph.html, serve it, print the URL")
     p.add_argument("task", nargs="?")

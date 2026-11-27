@@ -1,0 +1,574 @@
+# -*- coding: utf-8 -*-
+"""The run board API (Contract B): ccbridge.webapi behind ccbridge.graphserver. A real server on a thread, a temp
+CCBRIDGE_HOME, beacon_runs and web dir; plain HTTP requests."""
+import http.client
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from ccbridge import graphserver, webapi, webread, webruns  # noqa: E402
+
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def graph(problems, questions=0):
+    nodes = [{"id": f"P{i + 1}", "kind": "problem", "parent": None, "title": "p", "status": st}
+             for i, st in enumerate(problems)]
+    nodes.append({"id": "S1", "kind": "solution", "parent": "P1", "title": "s", "status": "done"})
+    return {"schema": "beacon.graph/1", "title": "g", "nodes": nodes,
+            "questions": [{"id": i, "kind": "need_info", "node": "P1", "question": "?"} for i in range(questions)]}
+
+
+class WebBase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="ccbridge-webapi-"))
+        self.home, self.runs, self.web = self.tmp / "home", self.tmp / "runs", self.tmp / "web"
+        for d in (self.home / "tasks", self.home / "jobs", self.runs, self.web):
+            d.mkdir(parents=True)
+        (self.web / "index.html").write_text("<!doctype html><title>board</title>")
+        (self.web / "board.js").write_text("'use strict';")
+        (self.web / "board.css").write_text("body{}")
+        p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
+        p.start()
+        self.addCleanup(p.stop)
+        self.port = free_port()
+        self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
+        th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
+        th.start()
+        self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.ts = 1_700_000_000
+
+    def task(self, tid, **d):
+        self.ts += 10
+        d = dict({"id": tid, "title": tid, "status": "new", "jobs": [], "created_ts": self.ts,
+                  "updated": "2026-11-27T10:00:00+0100", "repo": "/x/repo",
+                  "beacon_run": str(self.runs / tid)}, **d)
+        (self.home / "tasks" / tid).mkdir(parents=True, exist_ok=True)
+        (self.home / "tasks" / tid / "task.json").write_text(json.dumps(d))
+        (self.runs / tid).mkdir(exist_ok=True)
+        return d
+
+    def job(self, jid, status, pid=None, **m):
+        d = self.home / "jobs" / jid
+        d.mkdir(parents=True)
+        (d / "meta.json").write_text(json.dumps(dict({"status": status, "created_ts": time.time() - 65,
+                                                      "started_ts": time.time() - 60}, **m)))
+        if pid:
+            (d / "runner.pid").write_text(f"{pid}\n")
+
+    def req(self, path, method="GET", host=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        try:
+            c.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            c.putheader("Host", host or f"127.0.0.1:{self.port}")
+            for k, v in (headers or {}).items():
+                c.putheader(k, v)
+            c.endheaders()
+            r = c.getresponse()
+            return r.status, dict((k.lower(), v) for k, v in r.getheaders()), r.read()
+        finally:
+            c.close()
+
+    def runs_json(self):
+        st, h, body = self.req("/api/runs.json")
+        self.assertEqual(st, 200, body)
+        return json.loads(body)
+
+
+class TestRuns(WebBase):
+    KEYS = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan",
+            "inferred_plan", "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created",
+            "updated", "finished", "duration_s", "graph", "data"}
+
+    def test_v2_schema_slots_and_run_fields(self):
+        self.task("t-plan", mode="plan", status="active", links={"P2": "t-b", "P1": "t-a", "P9": "t-gone"})
+        self.task("t-a", status="queued")
+        self.task("t-b", status="queued", worktree=True, allow_labhand=True, mast={"policy": "x"},
+                  allow_mac=True, race="r1")
+        self.task("t-c", status="queued", plan="t-plan")
+        (self.runs / "t-plan" / "graph.json").write_text(json.dumps(graph(["done", "todo", "pending_verification",
+                                                                           "proposed"], questions=2)))
+        doc = self.runs_json()
+        self.assertEqual(doc["schema"], "ccbridge.runs/2")
+        self.assertIsInstance(doc["generated"], float)
+        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs"})
+        self.assertEqual(doc["slots"], {"running": 0, "max": 3})
+        self.assertEqual([r["id"] for r in doc["runs"]], ["t-c", "t-b", "t-a", "t-plan"])     # newest created first
+        runs = {r["id"]: r for r in doc["runs"]}
+        for r in doc["runs"]:
+            self.assertEqual(set(r), self.KEYS)
+        plan = runs["t-plan"]
+        self.assertEqual((plan["kind"], plan["status"], plan["open"], plan["links"]["P1"], plan["labels"]),
+                         ("plan", "plan", True, "t-a", []))
+        self.assertEqual((plan["done"], plan["total"], plan["q"], plan["v"], plan["p"]), (1, 4, 2, 1, 1))
+        self.assertEqual((plan["graph"], plan["data"]), ("/t-plan/graph.html", "/api/run/t-plan.json"))
+        a = runs["t-a"]
+        self.assertEqual((a["kind"], a["links"], a["done"], a["q"], a["job"], a["ctx"], a["labels"]),
+                         ("task", {}, None, None, None, None, ["checkout"]))
+        self.assertEqual((a["project"], a["repo"], a["plan"], a["inferred_plan"]), ("repo", "/x/repo", "t-plan", None))
+        self.assertEqual(runs["t-b"]["labels"], ["worktree", "labhand", "mast", "mac", "race"])
+        self.assertEqual(runs["t-c"]["plan"], "t-plan")
+
+    def test_v2_finished_runs_listed_no_history(self):
+        for i in range(5):
+            self.task(f"t-done{i}", status="done", finished=webruns.iso(1_700_100_000))
+        self.task("t-live", status="queued")
+        (self.runs / "old-run").mkdir()
+        (self.runs / "old-run" / "graph.json").write_text(json.dumps({"title": "an old run"}))
+        doc = self.runs_json()
+        self.assertNotIn("history", doc)
+        self.assertEqual([r["id"] for r in doc["runs"]], ["t-live", "t-done4", "t-done3", "t-done2", "t-done1",
+                                                         "t-done0"])
+        d0 = doc["runs"][-1]
+        self.assertEqual((d0["open"], d0["status"]), (False, "done"))
+        fin = 1_700_100_000
+        self.assertEqual(d0["duration_s"], int(fin - (1_700_000_000 + 10)))
+        self.assertEqual(webruns.parse_ts(d0["finished"]), fin)
+        live = doc["runs"][0]
+        self.assertIsNone(live["finished"])
+        self.assertGreater(live["duration_s"], 0)
+
+    def test_v2_runs_capped(self):
+        for i in range(5):
+            self.task(f"t{i}", status="queued")
+        with mock.patch.object(webruns, "RUNS_MAX", 3):
+            self.assertEqual([r["id"] for r in self.runs_json()["runs"]], ["t4", "t3", "t2"])
+
+    def test_v2_repos_activity_plans_needs(self):
+        now = time.time()
+        self.task = lambda tid, _t=self.task, **d: _t(tid, **dict({"updated": webruns.iso(d["created_ts"])}, **d))
+        self.task("a-plan", mode="plan", status="active", repo="/x/alpha", created_ts=now - 3 * 86400)
+        self.task("a-old", status="done", repo="/x/alpha", created_ts=now - 30 * 86400,
+                  finished="2026-01-01T00:00:00+0000")
+        self.task("a-run", status="started", jobs=["j1"], repo="/x/alpha", created_ts=now - 60)
+        self.job("j1", "running", pid=os.getpid())
+        self.task("b-task", status="queued", repo="/y/beta", created_ts=now - 86400 * 2,
+                  updated="2020-01-01T00:00:00+0000")
+        self.task("o-task", status="queued", repo="", created_ts=now - 86400 * 20)
+        (self.runs / "a-plan" / "graph.json").write_text(json.dumps(graph(["done", "todo"], questions=1)))
+        doc = self.runs_json()
+        repos = {r["project"]: r for r in doc["repos"]}
+        self.assertEqual(set(repos), {"alpha", "beta", "other"})
+        self.assertEqual(doc["repos"][0]["project"], "alpha")                 # updated newest first
+        al = repos["alpha"]
+        self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "updated", "active_plans",
+                                   "last_run", "activity"})
+        self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"]), ("/x/alpha", 3, 1, 1))
+        self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])
+        self.assertEqual(al["last_run"], {"id": "a-run", "title": "a-run", "status": "running"})
+        self.assertEqual(len(al["activity"]), 14)
+        self.assertEqual((al["activity"][-1], al["activity"][-4], sum(al["activity"])), (1, 1, 2))
+        self.assertEqual(repos["beta"]["activity"][-3], 1)
+        self.assertEqual(sum(repos["other"]["activity"]), 0)
+        self.assertEqual(doc["slots"]["running"], 1)
+
+    def test_v2_needs_kinds(self):
+        self.task("t-q", status="started", jobs=["jq"])
+        self.job("jq", "running", pid=os.getpid())
+        (self.runs / "t-q" / "graph.json").write_text(json.dumps(graph(["pending_verification", "proposed"], 1)))
+        self.task("t-rev", status="started", jobs=["jr"])
+        self.job("jr", "done", ended_ts=time.time())
+        self.task("t-plan", mode="plan", status="active")
+        (self.runs / "t-plan" / "graph.json").write_text(json.dumps(graph(["done", "abandoned"])))
+        self.task("t-end", status="started", jobs=["je"])
+        self.job("je", "failed")
+        (self.home / "jobs" / "je" / "result.json").write_text(json.dumps({"why": "max_turns"}))
+        self.task("t-fin", status="done")
+        (self.runs / "t-fin" / "graph.json").write_text(json.dumps(graph(["proposed"], 2)))
+        needs = self.runs_json()["needs"]
+        got = sorted((n["run"], n["kind"], n["node"]) for n in needs)
+        self.assertEqual(got, [("t-end", "job_ended", None), ("t-plan", "finish", None), ("t-q", "proposal", "P2"),
+                               ("t-q", "question", "P1"), ("t-q", "verify", "P1"), ("t-rev", "finish", None)])
+        for n in needs:
+            self.assertEqual(set(n), {"run", "project", "kind", "node", "text"})
+            self.assertEqual(n["project"], "repo")
+            self.assertTrue(0 < len(n["text"]) <= 200)
+        self.assertIn("max_turns", next(n["text"] for n in needs if n["kind"] == "job_ended"))
+
+    def test_v2_slots_count_live_jobs_and_config_max(self):
+        self.job("j1", "running", pid=os.getpid())
+        self.job("j2", "running", pid=999999)
+        self.job("j3", "done")
+        with mock.patch.dict(os.environ, {"CCBRIDGE_MAX_PARALLEL": "5"}):
+            self.assertEqual(self.runs_json()["slots"], {"running": 1, "max": 5})
+
+    def test_inferred_plan_single_open_plan_on_repo(self):
+        self.task("p1", mode="plan", status="active")
+        self.task("t1", status="queued")
+        self.task("t2", status="queued", repo="/x/other")
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual((runs["t1"]["plan"], runs["t1"]["inferred_plan"]), (None, "p1"))
+        self.assertIsNone(runs["t2"]["inferred_plan"])
+        self.assertIsNone(runs["p1"]["inferred_plan"])
+
+    def test_inferred_plan_ambiguous_finished_later_or_explicit(self):
+        self.task("t0", status="queued")                                       # before any plan
+        self.task("p-done", mode="plan", status="done", finished=webruns.iso(self.ts + 5))
+        self.task("t1", status="queued")                                       # p-done finished before t1
+        self.task("p-a", mode="plan", status="active")
+        self.task("t2", status="queued")                                       # only p-a
+        self.task("p-b", mode="plan", status="active")
+        self.task("t3", status="queued")                                       # p-a and p-b: ambiguous
+        self.task("t4", status="queued", plan="p-a")                           # explicit wins
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual([runs[t]["inferred_plan"] for t in ("t0", "t1", "t2", "t3", "t4")],
+                         [None, None, "p-a", None, None])
+        self.assertEqual(runs["t4"]["plan"], "p-a")
+
+    def test_inferred_plan_spans_plan_finished_after_task(self):
+        self.task("p1", mode="plan", status="done", finished=webruns.iso(self.ts + 100))
+        self.task("t1", status="done", finished=webruns.iso(self.ts + 200))
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(runs["t1"]["inferred_plan"], "p1")
+
+    def test_inferred_plan_kind_review_and_labels(self):
+        self.task("p1", mode="plan", status="active")
+        self.task("r1", status="queued", title="Independent review of t1", worktree=True)
+        self.task("t1", status="queued", title="independent review lower case")
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual((runs["r1"]["kind"], runs["r1"]["labels"], runs["r1"]["inferred_plan"]),
+                         ("review", ["worktree"], "p1"))
+        self.assertEqual(runs["t1"]["kind"], "task")
+
+    def test_inferred_plan_times_from_task_json_not_mtimes(self):
+        self.task("t-iso", status="queued", created_ts=None, created="2026-11-20T10:00:00+0100")
+        self.task("t-none", status="queued", created_ts=None, updated=None)
+        self.task("t-ts", status="done", created_ts=1_700_000_000, finished="garbled")
+        for name in ("t-iso", "t-none", "t-ts"):
+            os.utime(self.home / "tasks" / name / "task.json", (1, 1))
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(webruns.parse_ts(runs["t-iso"]["created"]), webruns.parse_ts("2026-11-20T10:00:00+0100"))
+        self.assertEqual((runs["t-none"]["created"], runs["t-none"]["duration_s"]), (None, None))
+        self.assertEqual(webruns.parse_ts(runs["t-ts"]["created"]), 1_700_000_000)
+        self.assertEqual(webruns.parse_ts(runs["t-ts"]["finished"]), webruns.parse_ts("2026-11-27T10:00:00+0100"))
+        self.assertEqual([r["id"] for r in self.runs_json()["runs"]][:2], ["t-iso", "t-ts"])
+
+    def test_runs_job_state_from_meta_and_runner_pid(self):
+        self.task("t-run", status="started", jobs=["j1"], holds=["vm"])
+        self.job("j1", "running", pid=os.getpid(), holds=["vm"], task="t-run")
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        self.task("t-lost", status="started", jobs=["j2"])
+        self.job("j2", "running", pid=dead.pid)
+        self.task("t-wait", status="queued", holds=["vm"])
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(runs["t-run"]["status"], "running")
+        self.assertEqual(runs["t-run"]["job"]["id"], "j1")
+        self.assertEqual(runs["t-run"]["job"]["state"], "running")
+        self.assertGreaterEqual(runs["t-run"]["job"]["elapsed_s"], 59)
+        self.assertEqual(runs["t-lost"]["status"], "needs_orchestrator")
+        self.assertEqual(runs["t-wait"]["queued_reason"], "waiting for vm (held by t-run, job j1)")
+
+    def test_runs_malformed_files_skip_or_null(self):
+        self.task("t-ok", status="queued")
+        (self.runs / "t-ok" / "graph.json").write_text('{"nodes": [')          # beacon rewriting it
+        (self.home / "tasks" / "t-half").mkdir()
+        (self.home / "tasks" / "t-half" / "task.json").write_text('{"id": "t-ha')
+        (self.home / "tasks" / "t-list").mkdir()
+        (self.home / "tasks" / "t-list" / "task.json").write_text('[1, 2]')
+        self.task("t-weird", status="queued", jobs=[5, "../../etc"], links="x", title=7, plan=3)
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(set(runs), {"t-ok", "t-weird"})
+        self.assertIsNone(runs["t-ok"]["total"])
+        self.assertEqual((runs["t-weird"]["title"], runs["t-weird"]["plan"], runs["t-weird"]["job"]),
+                         ("t-weird", None, None))
+
+    def test_runs_wrong_types_and_deep_json_no_500(self):
+        # review fix: a task.json with wrong field types, a meta with wrong holds, or a deeply nested (garbled)
+        # file raised TypeError / RecursionError and the whole runs.json answered 500
+        self.task("t-ok", status="queued")
+        self.task("t-ints", status="queued", jobs=5, holds=7)
+        self.task("t-run", status="started", jobs=["j1"])
+        self.job("j1", "running", pid=os.getpid(), holds=3, started_ts="soon")
+        (self.home / "tasks" / "t-deep").mkdir()
+        (self.home / "tasks" / "t-deep" / "task.json").write_text("[" * 100000 + "]" * 100000)
+        (self.runs / "t-ok" / "graph.json").write_text('{"nodes": ' + "[" * 100000 + "]" * 100000 + "}")
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertIn("t-ok", runs)
+        self.assertIsNone(runs["t-ok"]["total"])
+        self.assertEqual(runs["t-ints"]["job"], None)
+        self.assertEqual(runs["t-run"]["status"], "running")
+
+    def test_v2_out_of_range_times_no_500(self):
+        # review fix: a created_ts / ended_ts of 1e20, "nan" or "inf" reached datetime.fromtimestamp outside the
+        # per-run guard (created / updated ISO, activity days) and the whole runs.json answered 500
+        self.task("t-big", status="queued", created_ts=1e20)
+        self.task("t-nan", status="queued", created_ts="nan", updated="9999-12-31T23:59:59+1400")
+        self.task("t-inf", status="started", created_ts="inf", jobs=["j1"])
+        self.job("j1", "done", started_ts="-inf", ended_ts=1e300)
+        self.task("t-ok", status="queued")
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(set(runs), {"t-big", "t-nan", "t-inf", "t-ok"})
+        self.assertEqual((runs["t-big"]["created"], runs["t-big"]["duration_s"]), (None, None))
+        self.assertIsNone(runs["t-nan"]["updated"])
+        self.assertIsInstance(runs["t-inf"]["job"]["elapsed_s"], int)
+
+    def test_runs_concurrent_requests_while_files_change(self):
+        self.task("t-x", status="queued")
+        stop, errors = threading.Event(), []
+
+        def writer():
+            i = 0
+            while not stop.is_set():
+                i += 1
+                self.task("t-x", status="queued", title="t" * (i % 50))                 # plain rewrite: partial reads
+                (self.runs / "t-x" / "graph.json").write_text(json.dumps(graph(["done"] * (i % 7))))
+
+        def reader():
+            for _ in range(15):
+                st, _, body = self.req("/api/runs.json")
+                if st != 200:
+                    errors.append((st, body[:200]))
+        w = threading.Thread(target=writer)
+        w.start()
+        rs = [threading.Thread(target=reader) for _ in range(6)]
+        for r in rs:
+            r.start()
+        for r in rs:
+            r.join()
+        stop.set()
+        w.join()
+        self.assertEqual(errors, [])
+
+    def test_runs_cache_rereads_changed_file(self):
+        self.task("t-x", status="queued", title="first")
+        self.assertEqual(self.runs_json()["runs"][0]["title"], "first")
+        self.task("t-x", status="queued", title="second, longer")
+        self.assertEqual(self.runs_json()["runs"][0]["title"], "second, longer")
+
+    def test_runs_no_subprocess_per_request(self):
+        self.task("t-run", status="started", jobs=["j1"])
+        self.job("j1", "running", pid=os.getpid())
+        self.req("/api/runs.json")
+        boom = mock.Mock(side_effect=AssertionError("subprocess during a request"))
+        with mock.patch.object(subprocess, "Popen", boom), mock.patch.object(subprocess, "run", boom), \
+                mock.patch.object(os, "popen", boom):
+            st, _, body = self.req("/api/runs.json")
+        self.assertEqual(st, 200, body)
+        boom.assert_not_called()
+
+    def test_v2_runs_fast_with_300_runs(self):
+        for i in range(300):
+            self.task(f"t{i:03d}-task", status="done" if i % 3 else "queued", jobs=[f"j{i}"],
+                      repo=f"/x/repo{i % 7}", mode="plan" if i % 50 == 0 else None)
+            self.job(f"j{i}", "done")
+            (self.runs / f"t{i:03d}-task" / "graph.json").write_text(json.dumps(graph(["done", "todo"] * 10, 1)))
+        times = []
+        for _ in range(3):
+            t0 = time.perf_counter()
+            st, _, body = self.req("/api/runs.json")
+            times.append(time.perf_counter() - t0)
+            self.assertEqual(st, 200)
+        doc = json.loads(body)
+        self.assertEqual(len(doc["runs"]), 300)
+        print("runs.json times (s):", [round(t, 4) for t in times])
+        self.assertLess(max(times), 0.2, times)
+
+class TestHeaders(WebBase):
+    def test_api_headers_etag_304(self):
+        self.task("t-a", status="queued")
+        st, h, body = self.req("/api/runs.json")
+        self.assertEqual(h["content-type"], "application/json; charset=utf-8")
+        self.assertEqual(h["cache-control"], "no-cache")
+        self.assertEqual(h["x-content-type-options"], "nosniff")
+        self.assertFalse([k for k in h if k.startswith("access-control-")])
+        tag = h["etag"]
+        self.assertRegex(tag, r'^"[0-9a-f]{16,}"$')
+        st2, h2, body2 = self.req("/api/runs.json", headers={"If-None-Match": tag})
+        self.assertEqual((st2, body2), (304, b""))
+        self.assertEqual(h2["etag"], tag)
+        st3, _, _ = self.req("/api/runs.json", headers={"If-None-Match": '"other"'})
+        self.assertEqual(st3, 200)
+        sth, hh, bh = self.req("/api/runs.json", method="HEAD")
+        self.assertEqual((sth, bh, hh["etag"]), (200, b"", tag))
+
+    def test_api_unchanged_board_keeps_etag(self):
+        self.task("t-a", status="queued")
+        _, h1, _ = self.req("/api/runs.json")
+        time.sleep(0.01)
+        _, h2, _ = self.req("/api/runs.json")
+        self.assertEqual(h1["etag"], h2["etag"])
+
+    def test_open_run_times_whole_minutes_etag_stable(self):
+        """R3 F5: open runs' duration_s / job.elapsed_s are rounded down to whole minutes, so the same board a
+        second later keeps its ETag (304); a finished run keeps exact seconds."""
+        now = time.time()
+        self.task("t-open", status="started", jobs=["j1"], created_ts=now - 130.5)
+        self.job("j1", "running", pid=os.getpid(), task="t-open", started_ts=now - 75.5)
+        self.task("t-fin", status="done", created_ts=now - 1000, finished="2026-11-27T10:00:00+0100",
+                  jobs=["j2"])
+        self.job("j2", "done", started_ts=1_700_000_000.0, ended_ts=1_700_000_095.0)
+        st, h1, body = self.req("/api/runs.json")
+        runs = {r["id"]: r for r in json.loads(body)["runs"]}
+        self.assertEqual(runs["t-open"]["duration_s"], 120)
+        self.assertEqual(runs["t-open"]["job"]["elapsed_s"], 60)
+        self.assertEqual(runs["t-fin"]["job"]["elapsed_s"], 95)
+        time.sleep(1.1)
+        st, h2, body = self.req("/api/runs.json", headers={"If-None-Match": h1["etag"]})
+        self.assertEqual((st, body, h2["etag"]), (304, b"", h1["etag"]))
+
+    def test_method_not_allowed_405(self):
+        for m in ("POST", "PUT", "DELETE", "PATCH", "OPTIONS", "FOO"):
+            for path in ("/api/runs.json", "/", "/web/board.js", "/x/graph.html"):
+                st, h, _ = self.req(path, method=m)
+                self.assertEqual(st, 405, (m, path))
+                self.assertEqual(h["allow"], "GET, HEAD")
+
+    def test_host_check_everywhere(self):
+        self.task("t-a", status="queued")
+        (self.runs / "t-a" / "graph.json").write_text("{}")
+        for path in ("/api/runs.json", "/api/run/t-a.json", "/", "/web/board.js", "/api/nothing"):
+            for m in ("GET", "HEAD", "POST"):
+                st, _, body = self.req(path, method=m, host="evil.example")
+                self.assertEqual(st, 403, (m, path))
+                self.assertNotIn(b"t-a", body)
+
+
+class TestRunGraph(WebBase):
+    def test_run_graph_bytes_unchanged(self):
+        self.task("t-a", status="queued")
+        raw = b'{"schema": "beacon.graph/1",  "nodes": []}\n'
+        (self.runs / "t-a" / "graph.json").write_bytes(raw)
+        st, h, body = self.req("/api/run/t-a.json")
+        self.assertEqual((st, body), (200, raw))
+        self.assertEqual(h["content-type"], "application/json; charset=utf-8")
+        self.assertIn("etag", h)
+
+    def test_graph_cap_413_and_null_counts(self):
+        """R3 F1: a graph.json above webread.JSON_MAX is never read whole: null counts, 413 with a JSON error."""
+        self.task("t-big", status="queued")
+        g = graph(["done", "open"], questions=1)
+        g["pad"] = "x" * 5000
+        (self.runs / "t-big" / "graph.json").write_text(json.dumps(g))
+        with mock.patch.object(webread, "JSON_MAX", 4000):
+            run = self.runs_json()["runs"][0]
+            st, h, body = self.req("/api/run/t-big.json")
+        self.assertEqual([run[k] for k in ("done", "total", "q", "v", "p")], [None] * 5)
+        self.assertEqual(st, 413)
+        self.assertIn("larger than 4000 bytes", json.loads(body)["error"])
+        self.assertEqual(h["content-type"], "application/json; charset=utf-8")
+        run = self.runs_json()["runs"][0]           # under the real cap: counted
+        self.assertEqual((run["done"], run["total"], run["q"]), (1, 2, 1))
+
+    def test_graph_cache_keeps_only_derived_data(self):
+        """R3 F1: the cache holds the slim graph (problem statuses, open questions), never evidence content."""
+        self.task("t-ev", status="queued")
+        g = graph(["pending_verification", "proposed", "done"], questions=2)
+        g["nodes"][0]["evidence"] = [{"id": 1, "content": "c" * 200_000}]
+        g["events"] = [{"ts": 1.0, "op": "x", "why": "w" * 100}] * 2000
+        path = str(self.runs / "t-ev" / "graph.json")
+        Path(path).write_text(json.dumps(g))
+        doc = self.runs_json()
+        run = doc["runs"][0]
+        self.assertEqual([run[k] for k in ("done", "total", "q", "v", "p")], [1, 3, 2, 1, 1])
+        self.assertEqual(sorted(n["kind"] for n in doc["needs"]), ["proposal", "question", "question", "verify"])
+        cached = webread._cache[path][1]
+        self.assertLess(len(json.dumps(cached)), 2000)
+        self.assertEqual(set(cached), {"nodes", "questions"})
+        self.assertNotIn("evidence", json.dumps(cached))
+
+    def test_run_graph_missing_404(self):
+        (self.runs / "r1").mkdir()
+        st, h, body = self.req("/api/run/r1.json")
+        self.assertEqual((st, json.loads(body)), (404, {"error": "no graph.json yet"}))
+        self.assertEqual(h["content-type"], "application/json; charset=utf-8")
+        self.assertEqual(self.req("/api/run/nope.json")[0], 404)
+
+    def test_run_graph_containment(self):
+        outside = self.tmp / "outside"
+        outside.mkdir()
+        (outside / "graph.json").write_text('{"secret": 1}')
+        (self.runs / "esc").symlink_to(outside)
+        (self.runs / "r2").mkdir()
+        (self.runs / "r2" / "graph.json").symlink_to(outside / "graph.json")
+        for path in ("/api/run/esc.json", "/api/run/r2.json", "/api/run/...json", "/api/run/..%2Foutside.json",
+                     "/api/run/%2e%2e.json", "/api/run/../outside.json", "/api/run/.hidden.json",
+                     "/api/run/a/b.json", "/api/run/" + "a" * 129 + ".json", "/api/run/.json"):
+            st, _, body = self.req(path)
+            self.assertEqual(st, 404, path)
+            self.assertNotIn(b"secret", body)
+
+
+class TestWeb(WebBase):
+    def test_index_and_web_files_csp(self):
+        for path, ctype, want in (("/", "text/html; charset=utf-8", b"board"),
+                                  ("/web/board.js", "text/javascript; charset=utf-8", b"use strict"),
+                                  ("/web/board.css", "text/css; charset=utf-8", b"body"),
+                                  ("/?x=1", "text/html; charset=utf-8", b"board")):
+            st, h, body = self.req(path)
+            self.assertEqual(st, 200, path)
+            self.assertEqual(h["content-type"], ctype)
+            self.assertEqual(h["content-security-policy"], CSP)
+            self.assertEqual(h["x-content-type-options"], "nosniff")
+            self.assertIn(want, body)
+
+    def test_web_bad_names_404_with_csp(self):
+        (self.web / "sub").mkdir()
+        (self.web / "sub" / "a.js").write_text("x")
+        (self.web / "notes.txt").write_text("x")
+        outside = self.tmp / "evil.js"
+        outside.write_text("secret")
+        (self.web / "link.js").symlink_to(outside)
+        for path in ("/web/sub/a.js", "/web/notes.txt", "/web/link.js", "/web/../web/board.js", "/web/Board.js",
+                     "/web/%2e%2e%2fevil.js", "/web/", "/web/missing.js"):
+            st, h, body = self.req(path)
+            self.assertEqual(st, 404, path)
+            self.assertEqual(h["content-security-policy"], CSP)
+            self.assertNotIn(b"secret", body)
+
+    def test_static_runs_still_served(self):
+        (self.runs / "r1").mkdir()
+        (self.runs / "r1" / "graph.html").write_text("<html>graph r1</html>")
+        st, h, body = self.req("/r1/graph.html")
+        self.assertEqual((st, h.get("x-ccbridge-graph")), (200, "1"))
+        self.assertIn(b"graph r1", body)
+        self.assertEqual(h["x-ccbridge-code"], graphserver.fingerprint())
+        self.assertEqual(h["x-content-type-options"], "nosniff")
+        self.assertEqual(self.req("/r1/graph.html", method="HEAD")[1]["x-content-type-options"], "nosniff")
+
+    def test_static_symlink_escape_and_listing_404(self):
+        """R3 F4: the static fallthrough never follows a symlink out of the runs root nor lists a directory."""
+        outside = self.tmp / "outside"
+        (outside / "d").mkdir(parents=True)
+        (outside / "secret.txt").write_text("SECRET")
+        (outside / "d" / "graph.html").write_text("SECRET DIR")
+        (self.runs / "r1").mkdir()
+        (self.runs / "r1" / "inside.txt").write_text("fine")
+        os.symlink(outside / "secret.txt", self.runs / "r1" / "notes.txt")
+        os.symlink(outside / "d", self.runs / "evil")
+        os.symlink(self.runs / "r1" / "inside.txt", self.runs / "r1" / "alias.txt")    # inside: still served
+        for path in ("/r1/notes.txt", "/evil/graph.html", "/./", "/r1/", "/evil/"):
+            for method in ("GET", "HEAD"):
+                st, h, body = self.req(path, method=method)
+                self.assertEqual(st, 404, (path, method))
+                self.assertNotIn(b"SECRET", body)
+                self.assertNotIn(b"Directory listing", body)
+                self.assertEqual(h["x-content-type-options"], "nosniff")
+        self.assertEqual(self.req("/r1/alias.txt")[:3:2], (200, b"fine"))
+
+    def test_default_web_dir_is_package(self):
+        self.assertEqual(webapi.DEFAULT_WEB, ROOT / "ccbridge" / "web")
+
+
+if __name__ == "__main__":
+    unittest.main()

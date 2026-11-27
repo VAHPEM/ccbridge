@@ -1,0 +1,1362 @@
+/* ccbridge run board: one page app for every repo's runs (home, repo history, plan wave graph, task steps), fed by
+   the graph server's read-only JSON API (/api/runs.json, /api/run/<id>.json). Plain ES2020, no build step, no
+   external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
+   names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
+   exported for tests/test_web_board.py instead of booting. */
+(function () {
+  "use strict";
+
+  // ---------------------------------------------------------------- pure logic (exported for the node tests)
+  const RUN_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
+  const PROB_ID_RE = /^[A-Za-z0-9.]{1,64}$/;
+  const WAVE_RE = /^\s*P\d+\s*:\s*wave\s+(\d+)\s*:/i;
+  const STEP_PREFIX_RE = /^\s*P\d+\s*:\s*/i;
+  const WAVE_PREFIX_RE = /^\s*wave\s+\d+\s*:\s*/i;
+  const HREF_RE = /^#\/[A-Za-z0-9._~%!*'()\/?=&-]*$/;
+  const POLL_MS = 2500;
+  const MAX_BACKOFF_MS = 30000;
+  const MAX_RUNS = 5000;
+  const PAGE_ROWS = 20;
+  const DAY_MS = 86400000;
+  const CLI_HINT_RE = /`|\bccbridge\s/;
+  // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
+  // fixed names the builders set (never on*, style, src); href only ever comes from anchor() behind safeHref
+  const MORPH_ATTRS = ["class", "role", "title", "href", "type", "data-k", "aria-label", "aria-hidden", "aria-expanded",
+    "aria-current", "tabindex", "disabled"];
+  const KINDS = ["plan", "task", "review"];
+  const SIDES = ["all", "running", "needs", "noplan"];
+  const NEED_KINDS = { question: "Question", verify: "Verify", proposal: "Proposed problem", finish: "Ready to finish",
+    job_ended: "Job ended" };
+  // status -> icon class (ccbridge run statuses and beacon node statuses, ~/labhand/beacon/board.py)
+  const ICON = {
+    done: "ok", verified: "ok", running: "run", in_progress: "run", starting: "run", queued: "queue", new: "queue",
+    waiting: "queue", needs_orchestrator: "need", pending_verification: "need", proposed: "need", review: "need",
+    failed: "bad", failed_to_start: "bad", dead_end: "bad", lost: "bad", abandoned: "skip", superseded: "skip",
+    stopped: "skip", blocked: "skip", todo: "todo", plan: "todo",
+  };
+  const NODE_WORD = { todo: "todo", in_progress: "in progress", pending_verification: "awaiting verification",
+    done: "done", dead_end: "dead end", blocked: "blocked", superseded: "superseded", abandoned: "abandoned",
+    proposed: "proposed" };
+  const CLOSED_RUN = new Set(["done", "abandoned"]);
+
+  const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const isStr = (x) => typeof x === "string";
+  const isObj = (x) => x !== null && typeof x === "object" && !Array.isArray(x);
+  const str = (x, d) => (isStr(x) ? x : (d === undefined ? "" : d));
+  const count = (x) => (typeof x === "number" && Number.isFinite(x) && x >= 0 ? Math.floor(x) : null);
+  const num = (x) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const byPid = (a, b) => a.localeCompare(b, "en", { numeric: true });
+
+  function validRunId(id) { return isStr(id) && RUN_ID_RE.test(id); }
+  function validProblemId(id) { return isStr(id) && PROB_ID_RE.test(id); }
+  function validProject(p) {
+    return isStr(p) && p.length > 0 && p.length <= 128 && p !== "." && p !== ".." && !/[\/\\\u0000-\u001f\u007f]/.test(p);
+  }
+  function iconClass(status) { return "i-" + (isStr(status) && hasOwn(ICON, status) ? ICON[status] : "todo"); }
+  function runIcon(r) {
+    if (r.job && /^(running|starting)$/.test(r.job.state)) return "i-run";
+    if (r.kind === "plan" && r.open) return "i-run";
+    return iconClass(r.status);
+  }
+  function words(s) { return str(s).replace(/_/g, " "); }
+  /** A node's status word: a done checklist problem is "verified". */
+  function nodeWord(n) {
+    if (n.kind === "problem" && n.status === "done") return "verified";
+    return hasOwn(NODE_WORD, n.status) ? NODE_WORD[n.status] : words(n.status) || "unknown";
+  }
+  function parseWave(title) {
+    if (!isStr(title)) return null;
+    const m = WAVE_RE.exec(title);
+    return m ? parseInt(m[1], 10) : null;
+  }
+  /** Titles drop the `P<n>:` and `wave <k>:` prefixes. */
+  function stripTitle(t) {
+    const s = str(t).replace(STEP_PREFIX_RE, "").replace(WAVE_PREFIX_RE, "");
+    return s || str(t);
+  }
+  function runApi(id) { return validRunId(id) ? "/api/run/" + encodeURIComponent(id) + ".json" : null; }
+  function safeHref(h) { return isStr(h) && HREF_RE.test(h); }
+  function nextDelay(errors) { return errors > 0 ? Math.min(MAX_BACKOFF_MS, POLL_MS * Math.pow(2, errors)) : POLL_MS; }
+  function timeOf(iso) { const t = Date.parse(str(iso)); return Number.isFinite(t) ? t : 0; }
+
+  // ---- runs.json (Contract B v2)
+  function normalizeRun(r) {
+    if (!isObj(r) || !validRunId(r.id)) return null;
+    const kind = KINDS.includes(r.kind) ? r.kind : "task";
+    const links = {};
+    if (kind === "plan" && isObj(r.links)) {
+      for (const k of Object.keys(r.links)) if (validProblemId(k) && validRunId(r.links[k])) links[k] = r.links[k];
+    }
+    const job = isObj(r.job) ? { id: str(r.job.id), state: str(r.job.state), elapsed_s: count(r.job.elapsed_s) } : null;
+    const status = str(r.status, "unknown") || "unknown";
+    const plan = validRunId(r.plan) ? r.plan : null;
+    return {
+      id: r.id, kind, title: str(r.title) || r.id, status,
+      open: typeof r.open === "boolean" ? r.open : !CLOSED_RUN.has(status),
+      project: validProject(r.project) ? r.project : "other", repo: str(r.repo), worktree: r.worktree === true,
+      labels: (Array.isArray(r.labels) ? r.labels : []).filter((l) => isStr(l) && l && l.length <= 40).slice(0, 8),
+      plan, inferred_plan: !plan && validRunId(r.inferred_plan) ? r.inferred_plan : null, links,
+      done: count(r.done), total: count(r.total), q: count(r.q), v: count(r.v), p: count(r.p), job, ctx: count(r.ctx),
+      queued_reason: isStr(r.queued_reason) && r.queued_reason ? r.queued_reason : null,
+      created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
+      duration_s: count(r.duration_s),
+    };
+  }
+  function normalizeRepo(x) {
+    if (!isObj(x) || !validProject(x.project)) return null;
+    const act = (Array.isArray(x.activity) ? x.activity : []).map((v) => count(v) || 0).slice(-14);
+    while (act.length < 14) act.unshift(0);
+    const plans = (Array.isArray(x.active_plans) ? x.active_plans : []).filter((p) => isObj(p) && validRunId(p.id))
+      .map((p) => ({ id: p.id, title: str(p.title) || p.id, done: count(p.done), total: count(p.total) }));
+    const lr = isObj(x.last_run) && validRunId(x.last_run.id)
+      ? { id: x.last_run.id, title: str(x.last_run.title) || x.last_run.id, status: str(x.last_run.status) } : null;
+    return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0, running: count(x.running) || 0,
+      needs: count(x.needs) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act };
+  }
+  function normalizeNeed(x) {
+    if (!isObj(x) || !validRunId(x.run)) return null;
+    return { run: x.run, project: validProject(x.project) ? x.project : "other",
+      kind: hasOwn(NEED_KINDS, x.kind) ? x.kind : "question", node: validProblemId(x.node) ? x.node : null,
+      text: str(x.text) || "needs you" };
+  }
+  function uniq(list) {
+    const seen = new Set();
+    return list.filter((r) => r && !seen.has(r.id) && seen.add(r.id));
+  }
+  /** Repos derived from the runs, for an answer that has none. */
+  function deriveRepos(runs) {
+    const m = new Map();
+    for (const r of runs) {
+      let x = m.get(r.project);
+      if (!x) {
+        x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, updated: "", active_plans: [],
+          last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0) };
+        m.set(r.project, x);
+      }
+      x.runs++;
+      if (isRunning(r)) x.running++;
+      if (timeOf(r.updated) > timeOf(x.updated)) x.updated = r.updated;
+      if (r.kind === "plan" && r.open) x.active_plans.push({ id: r.id, title: r.title, done: r.done, total: r.total });
+    }
+    return [...m.values()].sort((a, b) => timeOf(b.updated) - timeOf(a.updated));
+  }
+  /** runs.json -> {runs, repos, needs, slots, generated}; throws on a body that is not the contract's shape. */
+  function normalizeRuns(doc) {
+    if (!isObj(doc) || !Array.isArray(doc.runs)) throw new Error("malformed runs.json");
+    const runs = uniq(doc.runs.slice(0, MAX_RUNS).map(normalizeRun))
+      .sort((a, b) => timeOf(b.created) - timeOf(a.created));
+    const seen = new Set();
+    const repos = Array.isArray(doc.repos)
+      ? doc.repos.map(normalizeRepo).filter((x) => x && !seen.has(x.project) && seen.add(x.project)) : deriveRepos(runs);
+    const needs = (Array.isArray(doc.needs) ? doc.needs : []).map(normalizeNeed).filter(Boolean);
+    const sl = isObj(doc.slots) ? doc.slots : {};
+    return { runs, repos, needs, slots: { running: count(sl.running), max: count(sl.max) },
+      generated: num(doc.generated) };
+  }
+  /** graph.json -> the parts the page shows; tolerant of missing keys. */
+  function normalizeGraph(j) {
+    const g = isObj(j) ? j : {};
+    const nodes = (Array.isArray(g.nodes) ? g.nodes : []).filter((n) => isObj(n) && isStr(n.id) && n.id).map((n) => ({
+      id: n.id, kind: str(n.kind), parent: isStr(n.parent) && n.parent && n.parent !== n.id ? n.parent : null,
+      title: str(n.title) || n.id, status: str(n.status, "unknown") || "unknown", source: str(n.source),
+      rationale: str(n.rationale), reason: str(n.reason), assumption: str(n.assumption), candidate: str(n.candidate),
+      remaining: (Array.isArray(n.remaining) ? n.remaining : []).filter(isStr),
+      evidence: (Array.isArray(n.evidence) ? n.evidence : []).filter(isObj).map((e) => ({
+        id: count(e.id), summary: str(e.summary), ref: str(e.ref), dup: count(e.dup), kind: str(e.kind),
+        ts: num(e.ts), content: str(e.content), truncated: e.truncated === true })),
+    }));
+    const questions = (Array.isArray(g.questions) ? g.questions : []).filter(isObj).map((q) => ({
+      id: count(q.id), kind: str(q.kind), node: str(q.node, null) || null, question: str(q.question) }));
+    const events = (Array.isArray(g.events) ? g.events : []).filter(isObj).map((e) => ({
+      ts: num(e.ts), actor: str(e.actor) || "beacon", op: str(e.op), node: str(e.node, null) || null,
+      verdict: str(e.verdict), why: str(e.why) }));
+    const stops = (Array.isArray(g.stops) ? g.stops : []).filter(isObj).map((s) => ({
+      ts: num(s.ts), said: str(s.said), verdict: str(s.verdict), reply: str(s.reply) }));
+    return { title: str(g.title), nodes, questions, events, stops, paused: g.paused === true };
+  }
+
+  // ---- relations
+  function isRunning(r) { return r.status === "running" || !!(r.job && /^(running|starting)$/.test(r.job.state)); }
+  function planOf(r) { return r.plan || r.inferred_plan || null; }
+  /** A plan's tasks: linked from a step, or naming it as plan / inferred_plan; newest first. */
+  function tasksOfPlan(runs, plan) {
+    const linked = new Set(Object.values(plan.links));
+    return runs.filter((r) => r.kind !== "plan" && (linked.has(r.id) || planOf(r) === plan.id));
+  }
+  function problemsOf(g) { return g ? g.nodes.filter((n) => n.kind === "problem" && !n.parent) : []; }
+  function childrenOf(g, id) { return g ? g.nodes.filter((n) => n.parent === id && n.id !== id) : []; }
+  /**
+   * The plan's job graph: one column per wave (from the step titles `P<n>: wave <k>: ...`), steps with no wave in a
+   * "No wave" column. Tasks that no step links are not a column: see unlinkedTasks (a section below the graph).
+   */
+  function waveColumns(plan, g, runs) {
+    const byId = new Map(runs.map((r) => [r.id, r]));
+    const waves = new Map();
+    const noWave = [];
+    for (const n of problemsOf(g).slice().sort((a, b) => byPid(a.id, b.id))) {
+      const tid = plan.links[n.id] || null;
+      const step = { pid: n.id, title: stripTitle(n.title), status: n.status, taskId: tid, task: tid ? byId.get(tid) || null : null };
+      const w = parseWave(n.title);
+      if (w === null) noWave.push(step);
+      else { if (!waves.has(w)) waves.set(w, []); waves.get(w).push(step); }
+    }
+    const cols = [...waves.keys()].sort((a, b) => a - b).map((w) => ({ label: "Wave " + w, steps: waves.get(w), tasks: [] }));
+    if (noWave.length) cols.push({ label: "No wave", steps: noWave, tasks: [] });
+    return cols;
+  }
+  /** Tasks of the plan (by `plan` or `inferred_plan`) that no step of it links: shown below the wave graph. */
+  function unlinkedTasks(plan, runs) {
+    const linked = new Set(Object.values(plan.links));
+    return tasksOfPlan(runs, plan).filter((r) => !linked.has(r.id));
+  }
+  function needsByRun(needs) {
+    const m = new Map();
+    for (const n of needs) m.set(n.run, (m.get(n.run) || 0) + 1);
+    return m;
+  }
+  function matchText(hay, q) {
+    const t = str(q).trim().toLowerCase();
+    if (!t) return true;
+    const h = hay.filter(isStr).join(" ").toLowerCase();
+    return t.split(/\s+/).every((w) => h.includes(w));
+  }
+  function runMatches(r, q) { return matchText([r.title, r.id, r.status, r.kind].concat(r.labels), q); }
+  /** One repo's run list after the sidebar choice, the Status / Kind / Plan filters and the text filter. */
+  function repoRuns(runs, needs, route) {
+    const nb = needsByRun(needs);
+    return runs.filter((r) => r.project === route.project).filter((r) => {
+      if (route.side === "running" && !isRunning(r)) return false;
+      if (route.side === "needs" && !nb.get(r.id)) return false;
+      if (route.side === "noplan" && (r.kind === "plan" || planOf(r))) return false;
+      if (route.status && r.status !== route.status) return false;
+      if (route.kind && r.kind !== route.kind) return false;
+      if (route.plan === "none" && (r.kind === "plan" || planOf(r))) return false;
+      if (route.plan && route.plan !== "none" && planOf(r) !== route.plan && r.id !== route.plan) return false;
+      return runMatches(r, route.q);
+    });
+  }
+  function sideCounts(runs, needs, project) {
+    const mine = runs.filter((r) => r.project === project);
+    const nb = needsByRun(needs);
+    return { all: mine.length, running: mine.filter(isRunning).length, needs: mine.filter((r) => nb.get(r.id)).length,
+      noplan: mine.filter((r) => r.kind !== "plan" && !planOf(r)).length, plans: mine.filter((r) => r.kind === "plan").length,
+      needItems: needs.filter((n) => n.project === project).length };
+  }
+  /** A NEED as a plain sentence from its kind and the run's title; the raw `text` (often a CLI hint) is the tooltip. */
+  function needSentence(n, title) {
+    const t = stripTitle(title) || n.run;
+    const node = n.node ? " " + n.node : "";
+    switch (n.kind) {
+      case "question": return "Question waiting" + (node ? " on" + node : "") + ": " + t;
+      case "verify": return "Verify" + node + ": " + t;
+      case "proposal": return "Proposed problem" + node + ": " + t;
+      case "finish": return "Ready to finish: " + t;
+      case "job_ended": return "Job ended: " + t;
+      default: return "Waiting: " + t;
+    }
+  }
+  function isCliHint(text) { return CLI_HINT_RE.test(str(text)); }
+  /** Home: small idle repos (at most 3 runs, none in the last 24 h) go to "Other repositories", order kept. */
+  function splitRepos(repos, nowMs) {
+    const small = (x) => x.runs <= 3 && nowMs - timeOf(x.updated) > DAY_MS;
+    return { main: repos.filter((x) => !small(x)), other: repos.filter(small) };
+  }
+  /** One page of a list (pages from 1, clamped) and the pager's entries: numbers and "…" for long ranges. */
+  function pageOf(list, page) {
+    const pages = Math.max(1, Math.ceil(list.length / PAGE_ROWS));
+    const cur = Math.min(Math.max(1, page || 1), pages);
+    return { rows: list.slice((cur - 1) * PAGE_ROWS, cur * PAGE_ROWS), page: cur, pages };
+  }
+  function pagerItems(cur, pages) {
+    if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+    let a = Math.max(2, cur - 1);
+    let b = Math.min(pages - 1, cur + 1);
+    if (cur <= 4) { a = 2; b = 5; }
+    if (cur >= pages - 3) { a = pages - 4; b = pages - 1; }
+    const out = [1];
+    if (a > 2) out.push("…");
+    for (let i = a; i <= b; i++) out.push(i);
+    if (b < pages - 1) out.push("…");
+    out.push(pages);
+    return out;
+  }
+  function tabTitle(needs) { return needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge"; }
+
+  // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
+  //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q
+  const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
+    side: "all", q: "", page: 1 };
+  const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
+  const RUN_TABS = ["steps", "timeline"];
+  function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
+  function parseQuery(s) {
+    const out = {};
+    for (const part of str(s).split("&")) {
+      if (!part) continue;
+      const i = part.indexOf("=");
+      const k = safeDecode(i < 0 ? part : part.slice(0, i));
+      const v = safeDecode(i < 0 ? "" : part.slice(i + 1).replace(/\+/g, " "));
+      if (k !== null && v !== null && !hasOwn(out, k)) out[k] = v;
+    }
+    return out;
+  }
+  function parseRoute(hash) {
+    let s = str(hash);
+    if (s[0] === "#") s = s.slice(1);
+    const r = Object.assign({}, ROUTE_DEFAULTS);
+    const qi = s.indexOf("?");
+    const path = s.startsWith("/") ? (qi >= 0 ? s.slice(0, qi) : s) : "";
+    const q = parseQuery(s.startsWith("/") ? (qi >= 0 ? s.slice(qi + 1) : "") : s);
+    if (!s.startsWith("/") && validRunId(q.run)) {            // round 1 deep link #run=<id>&p=<node>
+      r.view = "legacy"; r.id = q.run; r.p = validProblemId(q.p) ? q.p : null;
+      return r;
+    }
+    const parts = path.split("/").filter(Boolean).map(safeDecode);
+    if (parts[0] === "r" && validProject(parts[1])) {
+      r.view = "repo"; r.project = parts[1]; r.tab = "runs";
+      if ((parts[2] === "plans" || parts[2] === "needs") && parts.length === 3) r.tab = parts[2];
+      else if ((parts[2] === "plan" || parts[2] === "run") && validRunId(parts[3])) {
+        r.view = parts[2]; r.id = parts[3];
+        const tabs = parts[2] === "plan" ? PLAN_TABS : RUN_TABS;
+        r.tab = tabs.includes(parts[4]) ? parts[4] : tabs[0];
+      }
+    }
+    if (validProblemId(q.p)) r.p = q.p;
+    if (/^[a-z_]{1,40}$/.test(str(q.status))) r.status = q.status;
+    if (KINDS.includes(q.kind)) r.kind = q.kind;
+    if (q.plan === "none" || validRunId(q.plan)) r.plan = q.plan;
+    if (SIDES.includes(q.side)) r.side = q.side;
+    if (isStr(q.q)) r.q = q.q.slice(0, 200);
+    if (/^[1-9][0-9]{0,4}$/.test(str(q.page))) r.page = parseInt(q.page, 10);
+    return r;
+  }
+  function routeHash(r) {
+    const e = encodeURIComponent;
+    let path = "#/";
+    if (r.project && validProject(r.project) && r.view !== "home") {
+      path += "r/" + e(r.project);
+      if ((r.view === "plan" || r.view === "run") && validRunId(r.id)) {
+        path += "/" + r.view + "/" + e(r.id);
+        const first = r.view === "plan" ? "summary" : "steps";
+        if (r.tab && r.tab !== first && (r.view === "plan" ? PLAN_TABS : RUN_TABS).includes(r.tab)) path += "/" + r.tab;
+      } else if (r.tab === "plans" || r.tab === "needs") path += "/" + r.tab;
+    }
+    const q = [];
+    if (validProblemId(r.p)) q.push("p=" + e(r.p));
+    if (r.view === "repo") {
+      if (/^[a-z_]{1,40}$/.test(str(r.status))) q.push("status=" + e(r.status));
+      if (KINDS.includes(r.kind)) q.push("kind=" + e(r.kind));
+      if (r.plan === "none" || validRunId(r.plan)) q.push("plan=" + e(r.plan));
+      if (SIDES.includes(r.side) && r.side !== "all") q.push("side=" + e(r.side));
+    }
+    if ((r.view === "repo" || r.view === "home") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
+    const paged = r.view === "repo" || (r.view === "plan" && r.tab === "tasks");
+    if (paged && Number.isInteger(r.page) && r.page > 1 && r.page < 100000) q.push("page=" + r.page);
+    return q.length ? path + "?" + q.join("&") : path;
+  }
+  /** The page of a run: plans have their wave page, tasks and reviews their steps page. */
+  function runRoute(r, p) {
+    return routeHash({ view: r.kind === "plan" ? "plan" : "run", project: r.project, id: r.id, p: p || null });
+  }
+
+  // ---- formatting (local time; `now` in ms)
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const pad2 = (n) => (n < 10 ? "0" : "") + n;
+  function fmtDur(s) {
+    s = count(s);
+    if (s === null) return "";
+    if (s < 60) return s + "s";
+    if (s < 3600) return Math.floor(s / 60) + "m";
+    if (s < 86400) return Math.floor(s / 3600) + "h " + pad2(Math.floor((s % 3600) / 60)) + "m";
+    return Math.floor(s / 86400) + "d " + Math.floor((s % 86400) / 3600) + "h";
+  }
+  /** An open run's duration / elapsed time comes in whole minutes (rounded down): under one is "<1m", not "0s". */
+  function liveDur(s, open) { const n = count(s); return open && n !== null && n < 60 ? "<1m" : fmtDur(n); }
+  function dayDiff(t, now) {
+    const a = new Date(t); const b = new Date(now);
+    const da = Date.UTC(a.getFullYear(), a.getMonth(), a.getDate());
+    const db = Date.UTC(b.getFullYear(), b.getMonth(), b.getDate());
+    return Math.round((db - da) / 86400000);
+  }
+  /** A point in time: "today 08:48", "yesterday 23:00", "Nov 18" (another year: "Nov 18 2025"). */
+  function fmtWhen(iso, now) {
+    const t = typeof iso === "number" ? iso : timeOf(iso);
+    if (!t) return "";
+    const d = new Date(t);
+    const hm = pad2(d.getHours()) + ":" + pad2(d.getMinutes());
+    const dd = dayDiff(t, now);
+    if (dd === 0) return "today " + hm;
+    if (dd === 1) return "yesterday " + hm;
+    const md = MONTHS[d.getMonth()] + " " + d.getDate();
+    return d.getFullYear() === new Date(now).getFullYear() ? md : md + " " + d.getFullYear();
+  }
+  /** How long ago: "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", then the date. */
+  function fmtAgo(iso, now) {
+    const t = timeOf(iso);
+    if (!t) return "";
+    const s = Math.max(0, Math.floor((now - t) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.floor(s / 60) + " min ago";
+    const dd = dayDiff(t, now);
+    if (dd === 0) return Math.floor(s / 3600) + " h ago";
+    if (dd === 1) return "yesterday";
+    if (dd < 7) return dd + " days ago";
+    return fmtWhen(t, now);
+  }
+  function fmtCtx(n) {
+    n = count(n);
+    if (n === null) return "";
+    if (n >= 1e6) return (n / 1e6).toFixed(1).replace(/\.0$/, "") + "M";
+    if (n >= 1000) return Math.round(n / 1000) + "k";
+    return String(n);
+  }
+  /** 14 activity counts -> bar levels 0..10 (0 only for an empty day). */
+  function sparkLevels(act) {
+    const max = Math.max(1, ...act);
+    return act.map((v) => (v > 0 ? Math.max(1, Math.round((v * 10) / max)) : 0));
+  }
+  function progressText(r, unit) {
+    if (r.total === null) return "";
+    return (r.done === null ? 0 : r.done) + " of " + r.total + " " + unit;
+  }
+  function shortHome(p) { return str(p).replace(/^\/(Users|home)\/[^\/]+\//, "~/"); }
+
+  // ---- a node's log panel (task page): pure, the renderer numbers the lines
+  function splitLines(prefix, text) {
+    const ls = str(text).split(/\r?\n/);
+    return ls.map((l, i) => (i === 0 ? prefix + l : "  " + l));
+  }
+  /** -> [{k, t, ev?}]: note, verify result / reason, assumption, candidate, remaining, evidence, open questions. */
+  function nodeLog(g, n) {
+    const out = [];
+    const add = (k, prefix, text) => { if (str(text).trim()) for (const t of splitLines(prefix, text)) out.push({ k, t }); };
+    add("note", "note: ", n.rationale);
+    add("reason", n.kind === "problem" ? "verify: " : "reason: ", n.reason);
+    add("assumption", "assumption: ", n.assumption);
+    add("candidate", "candidate: ", n.candidate);
+    if (n.remaining.length) add("remaining", "remaining: ", n.remaining.join("; "));
+    for (const e of n.evidence) {
+      out.push({ k: "evidence", ev: e,
+        t: "evidence #" + (e.id === null ? "?" : e.id) + " " + (e.kind || "output") + " " + e.summary +
+          (e.dup !== null ? " (same output as #" + e.dup + ")" : "") });
+    }
+    for (const q of g.questions) if (q.node === n.id) add("question", "question #" + q.id + " (" + q.kind + "): ", q.question);
+    return out;
+  }
+  function fmtTs(ts, now) { return ts === null ? "" : fmtWhen(ts * 1000, now); }
+  /** The decisions on one node from graph.json's events: "time actor op verdict — why". */
+  function nodeDecisions(g, id, now) {
+    return g.events.filter((e) => e.node === id).map((e) => ({ k: "decision",
+      t: [fmtTs(e.ts, now), e.actor, e.op, e.verdict].filter(Boolean).join(" ") + (e.why ? " — " + e.why : "") }));
+  }
+  /** The Timeline tab: events, stops and answered / open questions, in time order (open questions last). */
+  function timelineItems(g) {
+    const items = [];
+    for (const e of g.events) items.push(Object.assign({ type: "event" }, e));
+    for (const s of g.stops) items.push(Object.assign({ type: "stop" }, s));
+    items.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+    for (const q of g.questions) items.push(Object.assign({ type: "question", ts: null }, q));
+    return items;
+  }
+
+  const LOGIC = {
+    validRunId, validProblemId, validProject, iconClass, runIcon, nodeWord, parseWave, stripTitle, runApi,
+    safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, unlinkedTasks,
+    repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
+    fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
+    isCliHint, splitRepos, pageOf, pagerItems, liveDur, PAGE_ROWS,
+  };
+
+  // ---------------------------------------------------------------- the app
+  function createApp(env) {
+    const doc = env.document;
+    const win = env.window;
+    const now = () => (env.now ? env.now() : Date.now());
+    const S = {
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], slots: { running: null, max: null },
+      sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
+      errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
+    };
+    const $ = (id) => doc.getElementById(id);
+
+    function el(tag, cls, text) {
+      const e = doc.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined && text !== null) e.textContent = String(text);
+      return e;
+    }
+    function add(parent, ...kids) { for (const k of kids) if (k) parent.append(k); return parent; }
+    function anchor(href, cls, text) {
+      const a = el("a", cls, text);
+      if (safeHref(href)) a.setAttribute("href", href);
+      return a;
+    }
+    function icon(cls) { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; }
+    function keyed(e, k) { e.setAttribute("data-k", k); return e; }
+    /** The handler lives in e._h: the patcher hands a reused element the fresh closure of the latest render (and a
+     *  listener when the reused element was built without one, e.g. a pager button that was disabled). */
+    function listen(e, type) {
+      e._bound = type;
+      e.addEventListener(type, (ev) => {
+        if (type === "click" && ev && ev.stopPropagation) ev.stopPropagation();
+        if (e._h) e._h(type === "change" ? e.value : ev);
+      });
+    }
+    function onClick(e, fn) { e._h = fn; listen(e, "click"); return e; }
+
+    // ---- the DOM patcher: every render builds a fresh tree and patches the document to it, so elements that did not
+    // change are kept as they are (focus, text selection, an open <select>, scroll offsets, expanded rows).
+    function keyOf(x) {
+      if (x.nodeType !== 1) return null;
+      const k = x.getAttribute("data-k");
+      if (k !== null) return x.tagName + "|" + k;
+      const h = x.tagName === "A" ? x.getAttribute("href") : null;
+      return h !== null ? "A|" + h : null;
+    }
+    function sameKind(a, b) { return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.tagName === b.tagName); }
+    function morph(o, n) {
+      for (const name of MORPH_ATTRS) {
+        const v = n.getAttribute(name);
+        if (v === null) { if (o.getAttribute(name) !== null) o.removeAttribute(name); }
+        else if (o.getAttribute(name) !== v) o.setAttribute(name, v);
+      }
+      if (o._h !== n._h) o._h = n._h;
+      if (n._bound && !o._bound) listen(o, n._bound);
+      const nv = o.tagName === "SELECT" ? n.value : null;   // before morphKids may move n's options into o
+      morphKids(o, n);
+      if (nv !== null && o.value !== nv) o.value = nv;
+    }
+    function morphKids(o, n) {
+      const olds = Array.from(o.childNodes);
+      const news = Array.from(n.childNodes);
+      const byKey = new Map();
+      for (const c of olds) {
+        const k = keyOf(c);
+        if (k !== null) { if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
+      }
+      const used = new Set();
+      let cur = 0;
+      const plan = news.map((nc) => {
+        const k = keyOf(nc);
+        if (k !== null) {
+          const c = (byKey.get(k) || []).find((x) => !used.has(x));
+          if (c) { used.add(c); return c; }
+          return null;
+        }
+        while (cur < olds.length && (used.has(olds[cur]) || keyOf(olds[cur]) !== null)) cur++;
+        if (cur < olds.length && sameKind(olds[cur], nc)) { used.add(olds[cur]); return olds[cur++]; }
+        return null;
+      });
+      for (const c of olds) if (!used.has(c)) o.removeChild(c);       // first, so a kept element never has to move
+      news.forEach((nc, i) => {
+        const m = plan[i];
+        let node = nc;
+        if (m) {
+          node = m;
+          if (m.nodeType === 3) { if (m.nodeValue !== nc.nodeValue) m.nodeValue = nc.nodeValue; }
+          else morph(m, nc);
+        }
+        const at = o.childNodes[i] || null;
+        if (at !== node) o.insertBefore(node, at);
+      });
+    }
+    function setText(e, t) { if (e.textContent !== t) e.textContent = t; }
+    function setClass(e, c) { if (e.className !== c) e.className = c; }
+
+    // ---- fetching (same-origin /api/ only, ETag revalidation)
+    /** -> {status: 200|404|413|4xx|"bad", changed, json}; throws on network errors and 5xx / other statuses. */
+    async function fetchJSON(path) {
+      if (!isStr(path) || !path.startsWith("/api/")) throw new Error("refused path");
+      const prev = S.cache.get(path);
+      const headers = {};
+      if (prev && prev.etag) headers["If-None-Match"] = prev.etag;
+      const res = await env.fetch(path, { headers, cache: "no-store", credentials: "same-origin", redirect: "error" });
+      if (res.status === 304 && prev) return { status: prev.status, changed: false, json: prev.json };
+      // the server answered: 404 (no graph.json yet), 413 (graph.json too large) and other 4xx are states, not outages
+      if (res.status !== 200 && !(res.status >= 400 && res.status < 500)) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      const etag = res.headers && res.headers.get ? res.headers.get("ETag") : null;
+      let status = res.status;
+      let json = null;
+      if (status === 200) {
+        try { json = JSON.parse(text); } catch (e) { status = "bad"; }
+      }
+      const changed = !prev || prev.status !== status || prev.text !== text;
+      if (!changed) { prev.etag = etag || prev.etag; return { status, changed: false, json: prev.json }; }
+      S.cache.set(path, { status, etag, text, json });
+      return { status, changed: true, json };
+    }
+    async function pollRuns() {
+      const r = await fetchJSON("/api/runs.json");
+      if (r.status !== 200) throw new Error("runs.json " + r.status);
+      if (!r.changed && S.loaded) return;
+      let n;
+      try {
+        n = normalizeRuns(r.json);
+      } catch (e) {                       // the wrong shape: an error on every poll until it changes, not only once
+        S.cache.delete("/api/runs.json");
+        throw e;
+      }
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.slots]);
+      S.loaded = true;
+      if (sig === S.sig) return;          // only `generated` moved
+      S.sig = sig;
+      S.runs = n.runs;
+      S.byId = new Map(n.runs.map((x) => [x.id, x]));
+      S.repos = n.repos;
+      S.needs = n.needs;
+      S.slots = n.slots;
+      S.dirty = true;
+    }
+    async function pollGraph(id) {
+      const path = runApi(id);
+      if (!path) return;
+      const r = await fetchJSON(path);
+      if (!r.changed && S.graphs.has(id)) return;
+      if (r.status === 200) S.graphs.set(id, { status: "ok", g: normalizeGraph(r.json) });
+      else if (r.status === 404) S.graphs.set(id, { status: "missing", g: null });
+      else if (r.status === 413) S.graphs.set(id, { status: "toolarge", g: null });
+      else if (r.status === "bad") S.graphs.set(id, { status: "bad", g: null });
+      else S.graphs.set(id, { status: "error", code: r.status, g: null });
+      S.dirty = true;
+    }
+    /** Only the run the page shows needs its graph.json; the others' caches are dropped. */
+    function graphIds() {
+      const v = S.route.view;
+      return (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
+    }
+    function prune() {
+      const keep = new Set(graphIds());
+      for (const id of [...S.graphs.keys()]) if (!keep.has(id)) S.graphs.delete(id);
+      for (const path of [...S.cache.keys()]) {
+        if (path !== "/api/runs.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
+      }
+    }
+    async function tick() {
+      if (S.timer !== null) env.clearTimeout(S.timer);    // a direct call must not leave the pending poll behind
+      S.timer = null;
+      if (S.stopped || doc.hidden) return;
+      if (S.busy) { S.again = true; return; }
+      S.busy = true;
+      let ok = true;
+      try {
+        await pollRuns();
+        const res = await Promise.allSettled(graphIds().map(pollGraph));
+        if (res.some((x) => x.status === "rejected")) ok = false;
+      } catch (e) {
+        ok = false;
+      } finally {
+        S.busy = false;
+      }
+      S.errors = ok ? 0 : S.errors + 1;
+      banner();
+      render();
+      if (S.again) { S.again = false; schedule(0); } else schedule();
+    }
+    function schedule(delay) {
+      if (S.timer !== null) env.clearTimeout(S.timer);
+      S.timer = null;
+      if (S.stopped || doc.hidden) return;
+      S.timer = env.setTimeout(tick, delay === undefined ? nextDelay(S.errors) : delay);
+    }
+    function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
+    function banner() {
+      const b = $("banner");
+      if (!S.errors) { setClass(b, "banner hidden"); setText(b, ""); return; }
+      setClass(b, "banner");
+      setText(b, "server unreachable, retrying in " + Math.round(nextDelay(S.errors) / 1000) + " s");
+    }
+
+    // ---- navigation. Internal links are followed here (pushState): a new page opens at its top. Each history entry
+    // carries a key ({k}); the scroll offset of the page being left is kept per key, so back / forward restore it.
+    // Selects and the pager use navigate().
+    const ys = new Map();
+    let entryKey = null;
+    let keySeq = 0;
+    function newKey() { keySeq++; return Date.now() + "." + keySeq; }
+    function keepScroll() { if (entryKey !== null) ys.set(entryKey, Math.round(win.scrollY || 0)); }
+    function pushEntry(h) {
+      keepScroll();
+      entryKey = newKey();
+      win.history.pushState({ k: entryKey }, "", h);
+    }
+    function scrollTop() { if (win.scrollTo) win.scrollTo(0, 0); }
+    function navigate(r, push) {
+      const h = routeHash(r);
+      if (h === routeHash(S.route) && h === win.location.hash) return;
+      if (push) pushEntry(h); else win.history.replaceState({ k: entryKey }, "", h);
+      applyRoute();
+    }
+    function follow(h) {
+      if (h === win.location.hash) { scrollTop(); return; }
+      pushEntry(h);
+      applyRoute();
+      if (!S.route.p) scrollTop();                // a ?p= deep link scrolls to its node instead
+    }
+    function onDocClick(e) {
+      if (!e || e.defaultPrevented || (e.button || 0) !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      let a = e.target;
+      for (let i = 0; a && i < 64 && a.tagName !== "A"; i++) a = a.parentNode;
+      if (!a || a.tagName !== "A" || !a.getAttribute) return;
+      const h = a.getAttribute("href");
+      if (!isStr(h) || !h.startsWith("#/")) return;   // anything else: the browser's own way
+      if (e.preventDefault) e.preventDefault();
+      follow(h);
+    }
+    function onPopState(e) {
+      keepScroll();                               // the page being left: still on screen while popstate runs
+      const st = e && e.state;
+      entryKey = st && isStr(st.k) ? st.k : null;
+      applyRoute();
+      const y = entryKey !== null ? ys.get(entryKey) : undefined;
+      if (y !== undefined && win.scrollTo) win.scrollTo(0, y);
+    }
+    function nodeKey(runId, nodeId) { return "n:" + runId + ":" + nodeId; }
+    function applyRoute() {
+      const prev = S.route;
+      const r = parseRoute(win.location.hash);
+      S.route = r;
+      if (r.p && r.id && (r.p !== prev.p || r.id !== prev.id)) {      // a deep link opens the node and its parents
+        let id = r.p;
+        for (let i = 0; i < 64 && id; i++) { S.open.add(nodeKey(r.id, id)); id = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : null; }
+        S.scrollKey = r.p;
+      }
+      const f = $("filter");
+      if (f.value !== r.q && doc.activeElement !== f) f.value = r.q;
+      prune();
+      S.dirty = true;
+      render();
+      if (r.id !== prev.id || r.view !== prev.view) pollSoon();
+    }
+    function toggle(key) {
+      if (S.open.has(key)) S.open.delete(key); else S.open.add(key);
+      S.dirty = true;
+      render();
+    }
+
+    // ---- shared pieces
+    function needBadge(n) { return n > 0 ? el("span", "need", n + (n === 1 ? " needs you" : " need you")) : null; }
+    function labelsOf(r) {
+      const box = el("div", "lbls");
+      for (const l of r.labels) box.append(el("span", "lbl", l));
+      return box;
+    }
+    function meta(r) {
+      const m = el("div", "meta");
+      add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
+      return m;
+    }
+    function runSub(r) {
+      const sub = el("div", "sub");
+      const parts = [];
+      const plan = planOf(r) ? S.byId.get(planOf(r)) : null;
+      if (r.kind === "plan") {
+        sub.append(el("span", null, ["Plan", progressText(r, "steps"), tasksOfPlan(S.runs, r).length + " tasks"].filter(Boolean).join(" · ")));
+        return sub;
+      }
+      const word = r.kind === "review" ? "Review" : "Task";
+      if (plan) {
+        add(sub, el("span", null, word + " in "), el("b", null, stripTitle(plan.title)));
+        parts.push("");
+      } else sub.append(el("span", null, word));
+      const prog = progressText(r, "problems");
+      if (prog) parts.push(prog);
+      if (r.queued_reason) parts.push("queued: " + r.queued_reason);
+      const rest = parts.filter(Boolean).join(" · ");
+      if (rest) sub.append(el("span", null, " · " + rest));
+      return sub;
+    }
+    function runRow(r, nb) {
+      const a = anchor(runRoute(r), "row");
+      const mid = el("div", "mid");
+      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0));
+      add(mid, tt, runSub(r));
+      add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
+      return a;
+    }
+    function box(title, extra, ico) {
+      const b = el("div", "box");
+      const h = el("div", "bh");
+      if (ico) h.append(icon(ico));
+      if (title) h.append(el("b", null, title));
+      if (extra) { h.append(el("span", "sp")); for (const x of extra) if (x) h.append(x); }
+      b.append(h);
+      return b;
+    }
+    function empty(text) { return el("div", "empty", text); }
+    function sideLink(href, text, n, on, ico) {
+      const a = anchor(href, on ? "on" : "");
+      if (on) a.setAttribute("aria-current", "page");
+      add(a, ico ? icon(ico) : null, el("span", "t", text), el("span", "n", n === null || n === undefined ? "" : String(n)));
+      return a;
+    }
+    function titleRow(ico, text, muted) {
+      const t = el("div", "title");
+      add(t, ico ? icon(ico) : null, add(el("h1", null, text), muted ? el("span", "mu", " " + muted) : null));
+      return t;
+    }
+    function needsLine(n) {
+      const r = S.byId.get(n.run);
+      const a = anchor(r ? runRoute(r, n.node) : routeHash({ view: "run", project: n.project, id: n.run, p: n.node }), "row nrow");
+      if (n.text) a.setAttribute("title", n.text);
+      const mid = el("div", "mid");
+      const sub = [n.project];
+      if (n.text && !isCliHint(n.text)) sub.push(n.text);
+      add(mid, el("div", "tt", needSentence(n, r ? r.title : "")), el("div", "sub", sub.join(" · ")));
+      add(a, icon("i-need"), mid);
+      return a;
+    }
+    /** `‹ Previous 1 2 3 … 9 Next ›` under a paged list; null for a single page. */
+    function pager(r, pg) {
+      if (pg.pages <= 1) return null;
+      const nav = el("nav", "pager");
+      nav.setAttribute("aria-label", "pages");
+      const btn = (k, text, page, cls) => {
+        const b = keyed(el("button", cls || "pg", text), "pg:" + k);
+        b.setAttribute("type", "button");
+        if (page === null) b.setAttribute("disabled", "");
+        else onClick(b, () => navigate(Object.assign({}, r, { page, p: null }), true));
+        return b;
+      };
+      nav.append(btn("prev", "‹ Previous", pg.page > 1 ? pg.page - 1 : null, "pg pn"));
+      let gaps = 0;
+      for (const it of pagerItems(pg.page, pg.pages)) {
+        if (it === "…") { nav.append(keyed(el("span", "gap", "…"), "gap" + (gaps++))); continue; }
+        const b = btn(String(it), String(it), it, it === pg.page ? "pg on" : "pg");
+        if (it === pg.page) b.setAttribute("aria-current", "page");
+        nav.append(b);
+      }
+      nav.append(btn("next", "Next ›", pg.page < pg.pages ? pg.page + 1 : null, "pg pn"));
+      return nav;
+    }
+    /** A box of run rows, one page of them, the pager under it. */
+    function runList(b, list, r, emptyText) {
+      const pg = pageOf(list, r.page);
+      const nbr = needsByRun(S.needs);
+      for (const x of pg.rows) b.append(runRow(x, nbr));
+      if (!list.length) b.append(empty(emptyText));
+      const frag = el("div", "listw");
+      add(frag, b, pager(r, pg));
+      return frag;
+    }
+    /** The main column's tab bar (plan / task pages). */
+    function tabBar(items) {
+      const nav = el("nav", "subnav");
+      for (const [href, label, on, n] of items) {
+        const a = anchor(href, on ? "on" : "");
+        if (on) a.setAttribute("aria-current", "page");
+        add(a, el("span", null, label), n !== null && n !== undefined && n !== "" ? el("span", "c", String(n)) : null);
+        nav.append(a);
+      }
+      return nav;
+    }
+    /** `repo / plan / task` above a plan or task page's title. */
+    function breadcrumb(project, plan, run) {
+      const bc = el("nav", "bc");
+      bc.setAttribute("aria-label", "breadcrumb");
+      bc.append(anchor(routeHash({ view: "repo", project }), null, project));
+      if (plan) add(bc, el("span", "s", "/"), run ? anchor(runRoute(plan), null, stripTitle(plan.title)) : el("span", "here", stripTitle(plan.title)));
+      if (run) add(bc, el("span", "s", "/"), el("span", "here", stripTitle(run.title)));
+      return bc;
+    }
+
+    // ---- top bar
+    function renderTop() {
+      const r = S.route;
+      const run = r.id ? S.byId.get(r.id) : null;
+      const project = run ? run.project : r.project;
+      const crumb = el("div");
+      if (!project) crumb.append(anchor("#/", "o b", "ccbridge"));
+      else {
+        const repo = S.repos.find((x) => x.project === project);
+        const path = repo ? repo.repo : (run ? run.repo : "");
+        add(crumb, anchor("#/", "s", "ccbridge"), el("span", "s", "/"), icon("i-repo"),
+          anchor(routeHash({ view: "repo", project }), "o b", project), path ? el("span", "pill", shortHome(path)) : null);
+      }
+      const nav = el("div");
+      if (!project) {
+        add(nav, add(anchor("#/", "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length))));
+      } else {
+        const c = sideCounts(S.runs, S.needs, project);
+        const tab = r.view === "repo" ? r.tab : "runs";
+        for (const [t, label, ico, n] of [["runs", "Runs", "i-play", c.all], ["plans", "Plans", "i-plan", c.plans],
+          ["needs", "Needs you", "i-bell", c.needItems]]) {
+          add(nav, add(anchor(routeHash({ view: "repo", project, tab: t }), t === tab ? "on" : ""), icon(ico),
+            el("span", null, label), el("span", "c", String(n))));
+        }
+      }
+      morphKids($("crumb"), crumb);
+      morphKids($("nav"), nav);
+      setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
+      const t = tabTitle(S.needs);
+      if (doc.title !== t) doc.title = t;
+    }
+
+    // ---- #/ home
+    function repoRow(x) {
+      const row = keyed(el("div", "repo"), "repo:" + x.project);
+      const left = el("div");
+      add(left, add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs)));
+      const plan = x.active_plans[0];
+      let line = "";
+      if (plan) line = "Plan in progress: " + stripTitle(plan.title) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
+      else if (x.last_run) line = "Last run: " + stripTitle(x.last_run.title) + " (" + words(x.last_run.status) + ")";
+      left.append(el("p", null, line));
+      const m = el("div", "m");
+      add(m, x.running ? add(el("span"), icon("i-run"), el("span", null, " " + x.running + " running")) : el("span", null, "idle"),
+        el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")), el("span", null, "updated " + fmtAgo(x.updated, now())));
+      left.append(m);
+      const spark = el("div", "spark");
+      spark.setAttribute("title", "runs per day, last 14 days");
+      for (const lv of sparkLevels(x.activity)) spark.append(el("i", "h" + lv));
+      add(row, left, spark);
+      return row;
+    }
+    function renderHome(page) {
+      page.className = "dash";
+      const main = add(el("main"), titleRow(null, "Repositories"));
+      const q = S.route.q;
+      const repos = S.repos.filter((x) => matchText([x.project, x.repo].concat(x.active_plans.map((p) => p.title)), q));
+      if (!S.loaded) main.append(empty("Loading…"));
+      else if (!repos.length) main.append(empty(S.repos.length ? "No repository matches the filter." : "No runs yet."));
+      const parts = splitRepos(repos, now());
+      for (const x of parts.main) main.append(repoRow(x));
+      if (parts.other.length) {
+        const opened = S.open.has("other-repos") || !!q.trim();
+        const head = keyed(el("div", "grp"), "other-repos");
+        head.setAttribute("role", "button");
+        head.setAttribute("tabindex", "0");
+        head.setAttribute("aria-expanded", opened ? "true" : "false");
+        add(head, el("span", "chev", opened ? "▾" : "▸"), el("span", null, "Other repositories (" + parts.other.length + ")"),
+          el("span", "mu", " small, idle for a day"));
+        onClick(head, () => toggle("other-repos"));
+        main.append(head);
+        if (opened) for (const x of parts.other) main.append(repoRow(x));
+      }
+      const aside = el("aside");
+      const nb = box("Needs you", [el("span", "need", String(S.needs.length))], "i-need");
+      for (const n of S.needs) nb.append(needsLine(n));
+      if (!S.needs.length) nb.append(empty("Nothing waits for you."));
+      const live = S.runs.filter((r) => r.open && (isRunning(r) || r.status === "queued"))   // not a job that ended
+        .sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0));
+      const sl = S.slots.max !== null ? (S.slots.running || 0) + " of " + S.slots.max + " slots" : "";
+      const rb = box("Running now", [el("span", "small", sl)]);
+      rb.className = "box mt";
+      for (const r of live) {
+        const a = anchor(runRoute(r), "row lrow");
+        add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
+          el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : words(r.status)));
+        rb.append(a);
+      }
+      if (!live.length) rb.append(empty("Nothing runs."));
+      add(aside, nb, rb);
+      add(page, main, aside);
+    }
+
+    // ---- the repo's left column: the same on the repo, plan and task pages; only the highlight moves
+    function repoSide(project, r) {
+      const c = sideCounts(S.runs, S.needs, project);
+      const side = el("aside", "side");
+      const base = { view: "repo", project, tab: "runs" };
+      const on = (s) => r.view === "repo" && r.tab === "runs" && r.side === s && !r.plan;
+      const run = r.view === "run" ? S.byId.get(r.id) : null;
+      const runPlan = run ? planOf(run) : null;
+      add(side, el("h4", null, "Runs"),
+        sideLink(routeHash(base), "All runs", c.all, on("all"), "i-play"),
+        sideLink(routeHash(Object.assign({}, base, { side: "running" })), "Running", c.running, on("running")),
+        sideLink(routeHash(Object.assign({}, base, { side: "needs" })), "Needs you", c.needs, on("needs")));
+      const plans = S.runs.filter((x) => x.project === project && x.kind === "plan");
+      if (plans.length) side.append(el("h4", null, "Plans"));
+      for (const p of plans) {
+        side.append(sideLink(routeHash({ view: "plan", project, id: p.id }), stripTitle(p.title), tasksOfPlan(S.runs, p).length,
+          (r.view === "plan" && r.id === p.id) || (r.view === "repo" && r.plan === p.id) || (!!runPlan && runPlan === p.id), runIcon(p)));
+      }
+      add(side, el("h4", null, "Other"),
+        sideLink(routeHash(Object.assign({}, base, { side: "noplan" })), "Tasks without a plan", c.noplan,
+          on("noplan") || (!!run && (!runPlan || !S.byId.has(runPlan)))));
+      return side;
+    }
+    function select(label, value, options, onChange) {
+      const s = el("select", "sel");
+      s.setAttribute("aria-label", label);
+      for (const [v, t] of options) {
+        const o = el("option", null, t);
+        o.setAttribute("value", v);
+        s.append(o);
+      }
+      s.value = value;
+      s._h = onChange;
+      listen(s, "change");
+      return s;
+    }
+    function renderRepo(page) {
+      const r = S.route;
+      page.className = "page";
+      const main = el("main");
+      if (r.tab === "needs") {
+        main.append(titleRow(null, "Needs you"));
+        const b = box(null);
+        const items = S.needs.filter((n) => n.project === r.project);
+        for (const n of items) b.append(needsLine(n));
+        if (!items.length) b.append(empty("Nothing waits for you in " + r.project + "."));
+        main.append(b);
+      } else if (r.tab === "plans") {
+        main.append(titleRow(null, "Plans"));
+        const plans = S.runs.filter((x) => x.project === r.project && x.kind === "plan");
+        main.append(runList(box(null), plans, r, "No plans in " + r.project + "."));
+      } else {
+        const label = { all: "All runs", running: "Running", needs: "Needs you", noplan: "Tasks without a plan" }[r.side];
+        main.append(titleRow(null, label));
+        const mine = S.runs.filter((x) => x.project === r.project);
+        const list = repoRuns(S.runs, S.needs, r);
+        const statuses = [...new Set(mine.map((x) => x.status))].sort();
+        const plans = mine.filter((x) => x.kind === "plan");
+        const set = (k) => (v) => navigate(Object.assign({}, r, { [k]: v, p: null, page: 1 }), true);   // filters: page 1
+        const b = box(list.length + (list.length === 1 ? " run" : " runs"), [
+          select("Status", r.status, [["", "Status: all"]].concat(statuses.map((s) => [s, words(s)])), set("status")),
+          select("Kind", r.kind, [["", "Kind: all"]].concat(KINDS.map((k) => [k, k])), set("kind")),
+          select("Plan", r.plan, [["", "Plan: all"], ["none", "no plan"]].concat(plans.map((p) => [p.id, stripTitle(p.title)])), set("plan")),
+        ]);
+        main.append(runList(b, list, r, S.loaded ? (mine.length ? "No runs match." : "No runs for " + r.project + ".") : "Loading…"));
+      }
+      add(page, repoSide(r.project, r), main);
+    }
+
+    // ---- steps (plan checklist, task problems) with their log panels
+    function logBox(lines, run, start) {
+      const lg = el("div", "log");
+      let i = start;
+      for (const ln of lines) {
+        i++;
+        const row = add(el("div", "ln k-" + ln.k), el("span", "no", String(i)), el("span", "lt", ln.t));
+        lg.append(row);
+        if (ln.k === "evidence") {
+          const key = "e:" + run + ":" + (ln.ev.id === null ? ln.t : ln.ev.id);
+          row.className = "ln k-evidence click";
+          keyed(row, key);
+          row.setAttribute("role", "button");
+          row.setAttribute("tabindex", "0");
+          row.setAttribute("aria-expanded", S.open.has(key) ? "true" : "false");
+          onClick(row, () => toggle(key));
+          if (S.open.has(key)) {
+            const e = ln.ev;
+            const body = e.content ? splitLines("", e.content) : ["(no content recorded)"];
+            if (e.truncated) body.push("… truncated" + (e.ref ? ": the full output is at " + e.ref : ""));
+            else if (e.ref) body.push("ref: " + e.ref);
+            for (const t of body) { i++; lg.append(add(el("div", "ln k-content"), el("span", "no", String(i)), el("span", "lt", t))); }
+          }
+        }
+      }
+      return { el: lg, n: i };
+    }
+    function stepRow(runId, g, n, depth, seen) {
+      const wrap = keyed(el("div", "stw"), "w:" + n.id);
+      const key = nodeKey(runId, n.id);
+      const opened = S.open.has(key);
+      const st = el("div", "st" + (depth ? " d" + Math.min(depth, 4) : "") + (S.route.p === n.id ? " cur" : ""));
+      st.setAttribute("role", "button");
+      st.setAttribute("tabindex", "0");
+      st.setAttribute("aria-expanded", opened ? "true" : "false");
+      keyed(st, n.id);
+      const kind = n.kind === "problem" ? "" : (n.kind ? n.kind[0].toUpperCase() + n.kind.slice(1) + ": " : "");
+      add(st, el("span", "chev", opened ? "▾" : "▸"), icon(iconClass(n.status)), el("span", "id", n.id),
+        add(el("span", "stt"), kind ? el("span", "mu", kind) : null, el("span", null, stripTitle(n.title))),
+        el("span", "r", nodeWord(n)));
+      onClick(st, () => { toggle(key); });
+      wrap.append(st);
+      if (opened) {
+        const a = logBox(nodeLog(g, n), runId, 0);
+        if (a.n) wrap.append(a.el);
+        const kids = childrenOf(g, n.id).filter((c) => !seen.has(c.id));
+        if (kids.length) {
+          const sub = el("div", "subs");
+          for (const c of kids) { seen.add(c.id); sub.append(stepRow(runId, g, c, depth + 1, seen)); }
+          wrap.append(sub);
+        }
+        const dec = nodeDecisions(g, n.id, now());
+        if (dec.length) wrap.append(logBox(dec, runId, a.n).el);
+        if (!a.n && !kids.length && !dec.length) wrap.append(logBox([{ k: "note", t: "nothing recorded yet" }], runId, 0).el);
+      }
+      return wrap;
+    }
+    function stepsBox(runId, g, header) {
+      const b = header;
+      b.className = "box steps";
+      const probs = problemsOf(g);
+      const seen = new Set(probs.map((p) => p.id));
+      for (const p of probs) b.append(stepRow(runId, g, p, 0, seen));
+      if (!probs.length) b.append(empty("No checklist problems yet."));
+      return b;
+    }
+    function missingNote(r, id, gs) {
+      const st = gs ? gs.status : null;
+      const b = box(st === "bad" ? "graph.json could not be read" : (st === "toolarge" ? "Graph too large" : "Details"));
+      const p = el("div", "note");
+      const msg = {
+        bad: "graph.json is not valid JSON; retrying.",
+        toolarge: "graph too large to show here.",
+        missing: "detailed data appears once beacon writes graph.json.",
+        error: "graph.json could not be loaded (HTTP " + (gs && gs.code) + "); retrying.",
+      };
+      p.append(el("span", null, st && hasOwn(msg, st) ? msg[st] : "Loading…"));
+      b.append(p);
+      if (r) {
+        const dl = el("dl", "kv");
+        const kv = (k, v) => { if (v !== null && v !== undefined && v !== "") add(dl, el("dt", null, k), el("dd", null, String(v))); };
+        kv("status", words(r.status)); kv("kind", r.kind); kv("progress", progressText(r, r.kind === "plan" ? "steps" : "problems"));
+        kv("waiting", [r.q ? r.q + " questions" : "", r.v ? r.v + " to verify" : "", r.p ? r.p + " proposed" : ""].filter(Boolean).join(", "));
+        kv("job", r.job ? r.job.state + " " + liveDur(r.job.elapsed_s, r.open) : ""); kv("context", fmtCtx(r.ctx));
+        kv("queued", r.queued_reason); kv("created", fmtWhen(r.created, now())); kv("updated", fmtAgo(r.updated, now()));
+        kv("repo", shortHome(r.repo)); kv("id", r.id);
+        b.append(dl);
+      }
+      return b;
+    }
+
+    // ---- timeline (plan and task)
+    function renderTimeline(g) {
+      const list = el("div", "timeline");
+      const items = timelineItems(g);
+      for (const it of items) {
+        const item = el("div", "tl " + it.type);
+        const h = el("div", "tlh");
+        if (it.type === "event") {
+          add(h, el("b", null, it.actor), el("span", null, " " + words(it.op)), it.node ? el("span", "id", " " + it.node) : null,
+            it.verdict ? el("span", "lbl", it.verdict) : null, el("span", "sp"), el("span", "mu", fmtTs(it.ts, now())));
+          item.append(h);
+          if (it.why) item.append(el("div", "tlb", it.why));
+        } else if (it.type === "stop") {
+          add(h, el("b", null, "worker"), el("span", null, " stopped"), it.verdict ? el("span", "lbl", it.verdict) : null,
+            el("span", "sp"), el("span", "mu", fmtTs(it.ts, now())));
+          item.append(h);
+          if (it.said) item.append(add(el("div", "tlb"), el("span", "mu", "said: "), el("span", null, it.said)));
+          if (it.reply) item.append(add(el("div", "tlb"), el("span", "mu", "reply: "), el("span", null, it.reply)));
+        } else {
+          add(h, icon("i-need"), el("b", null, " open question #" + it.id), el("span", "mu", " " + it.kind),
+            it.node ? el("span", "id", " " + it.node) : null);
+          item.append(h, el("div", "tlb", it.question));
+        }
+        list.append(item);
+      }
+      if (!items.length) list.append(empty("No decisions recorded yet."));
+      const b = box("Timeline", [el("span", "small", items.length + " items")]);
+      b.append(list);
+      return b;
+    }
+
+    // ---- #/r/<project>/plan/<id>
+    function taskDur(t) { return isRunning(t) || !t.open ? liveDur(t.duration_s, t.open) : words(t.status); }
+    /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip). */
+    function stepBox(step) {
+      const t = step.task;
+      const label = step.pid + " · " + step.title;
+      if (!step.taskId) {
+        const done = step.status === "done";
+        const d = keyed(el("div", "job" + (done ? "" : " ghost")), "s:" + step.pid);
+        add(d, icon(done ? "i-ok" : iconClass(step.status === "in_progress" ? "in_progress" : "todo")),
+          add(el("span", "jt"), el("span", "jn", label)), el("span", "d", done ? "done" : "waits"));
+        d.setAttribute("title", label);
+        return d;
+      }
+      const a = anchor(t ? runRoute(t) : routeHash({ view: "run", project: S.route.project, id: step.taskId }),
+        "job" + (t && isRunning(t) ? " on" : ""));
+      add(a, icon(t ? runIcon(t) : "i-todo"),
+        add(el("span", "jt"), el("span", "jn", t ? stripTitle(t.title) : step.taskId), el("span", "js", label)),
+        el("span", "d", t ? taskDur(t) : "unknown task"));
+      a.setAttribute("title", label);
+      return a;
+    }
+    function waveGraph(plan, g) {
+      const graph = el("div", "graph");
+      const cols = g ? waveColumns(plan, g, S.runs) : [{ label: "Tasks", steps: [], tasks: tasksOfPlan(S.runs, plan) }];
+      cols.forEach((c, i) => {
+        if (i) graph.append(el("div", "link"));
+        const col = add(keyed(el("div", "col"), "col:" + c.label), el("h5", null, c.label));
+        for (const s of c.steps) col.append(stepBox(s));
+        for (const t of c.tasks) {
+          const a = anchor(runRoute(t), "job" + (isRunning(t) ? " on" : ""));
+          add(a, icon(runIcon(t)), add(el("span", "jt"), el("span", "jn", stripTitle(t.title))), el("span", "d", taskDur(t)));
+          a.setAttribute("title", stripTitle(t.title));
+          col.append(a);
+        }
+        if (!c.steps.length && !c.tasks.length) col.append(empty("no steps"));
+        graph.append(col);
+      });
+      return graph;
+    }
+    function planTabs(plan, id, project, r, g) {
+      const base = { view: "plan", project, id };
+      const tasks = plan ? tasksOfPlan(S.runs, plan) : [];
+      return tabBar([
+        [routeHash(base), "Summary", r.tab === "summary", null],
+        [routeHash(Object.assign({}, base, { tab: "tasks" })), "Tasks", r.tab === "tasks", tasks.length],
+        [routeHash(Object.assign({}, base, { tab: "checklist" })), "Checklist", r.tab === "checklist",
+          plan && plan.total !== null ? (plan.done || 0) + "/" + plan.total : (g ? problemsOf(g).length : null)],
+        [routeHash(Object.assign({}, base, { tab: "timeline" })), "Timeline", r.tab === "timeline", g ? timelineItems(g).length : null],
+      ]);
+    }
+    function renderPlan(page) {
+      const r = S.route;
+      page.className = "page";
+      const plan = S.byId.get(r.id) || null;
+      const gs = S.graphs.get(r.id);
+      const g = gs && gs.status === "ok" ? gs.g : null;
+      const project = plan ? plan.project : r.project;
+      const main = el("main");
+      main.append(breadcrumb(project, plan || { kind: "plan", project, id: r.id, title: g ? g.title : r.id }, null));
+      main.append(titleRow(plan ? runIcon(plan) : null, plan ? stripTitle(plan.title) : (g ? g.title : r.id), "plan"));
+      main.append(planTabs(plan, r.id, project, r, g));
+      if (!plan && !S.loaded) main.append(empty("Loading…"));
+      else if (r.tab === "timeline") main.append(g ? renderTimeline(g) : missingNote(plan, r.id, gs));
+      else if (r.tab === "checklist") main.append(g ? stepsBox(r.id, g, box("Checklist")) : missingNote(plan, r.id, gs));
+      else if (r.tab === "tasks") {
+        const tasks = plan ? tasksOfPlan(S.runs, plan) : [];
+        main.append(runList(box(tasks.length + (tasks.length === 1 ? " task" : " tasks")), tasks, r, "No tasks for this plan yet."));
+      } else if (!plan) {
+        main.append(missingNote(null, r.id, gs || (S.loaded ? { status: "missing" } : null)));
+        if (g) { const c = stepsBox(r.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
+      } else {
+        const tasks = tasksOfPlan(S.runs, plan);
+        const ids = new Set([plan.id].concat(tasks.map((t) => t.id)));
+        const nNeeds = S.needs.filter((n) => ids.has(n.run)).length;
+        const b = el("div", "box");
+        const sum = el("div", "sum");
+        const kv = (k, v) => sum.append(add(el("div"), el("span", null, k), el("b", null, v)));
+        kv("Status", plan.open ? "In progress" : words(plan.status));
+        kv("Started", fmtWhen(plan.created, now()) || "—");
+        kv("Duration", liveDur(plan.duration_s, plan.open) || "—");
+        kv("Steps", plan.total !== null ? (plan.done || 0) + " of " + plan.total + " done" : "—");
+        kv("Tasks", tasks.length + " · " + tasks.filter(isRunning).length + " running");
+        kv("Needs you", nNeeds ? String(nNeeds) : "nothing");
+        add(b, sum, waveGraph(plan, g));
+        main.append(b);
+        const loose = g ? unlinkedTasks(plan, S.runs) : [];
+        if (loose.length) {               // below the graph, never a column of it
+          const u = keyed(box("Not linked to a step", [el("span", "c", String(loose.length))]), "unlinked");
+          u.className = "box mt unlinked";
+          const nbr = needsByRun(S.needs);
+          for (const t of loose) u.append(runRow(t, nbr));
+          main.append(u);
+        }
+        if (g) { const c = stepsBox(plan.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
+        else { const m = missingNote(plan, r.id, gs); m.className = "box mt"; main.append(m); }
+      }
+      add(page, repoSide(project, r), main);
+    }
+
+    // ---- #/r/<project>/run/<id>
+    function renderRun(page) {
+      const r = S.route;
+      page.className = "page";
+      const run = S.byId.get(r.id) || null;
+      const gs = S.graphs.get(r.id);
+      const g = gs && gs.status === "ok" ? gs.g : null;
+      const plan = run && planOf(run) ? S.byId.get(planOf(run)) || null : null;
+      const project = run ? run.project : r.project;
+      const base = { view: "run", project, id: r.id };
+      const main = el("main");
+      const title = run ? stripTitle(run.title) : (g ? g.title : r.id);
+      const kind = run && run.kind === "review" ? "review" : "task";
+      main.append(breadcrumb(project, plan, run || { title }));
+      main.append(titleRow(run ? runIcon(run) : null, title, plan ? kind + " in " + stripTitle(plan.title) : kind));
+      main.append(tabBar([
+        [routeHash(base), "Steps", r.tab === "steps", g ? problemsOf(g).length : null],
+        [routeHash(Object.assign({}, base, { tab: "timeline" })), "Timeline", r.tab === "timeline", g ? timelineItems(g).length : null],
+      ]));
+      if (!g) {
+        main.append(S.loaded || gs ? missingNote(run, r.id, gs) : empty("Loading…"));
+      } else if (r.tab === "timeline") {
+        main.append(renderTimeline(g));
+      } else {
+        const bits = [];
+        if (run) {
+          if (isRunning(run) && run.job) bits.push("running for " + liveDur(run.job.elapsed_s, true));
+          else if (!run.open) bits.push("took " + fmtDur(run.duration_s));
+          else bits.push(words(run.status) + (run.queued_reason ? ": " + run.queued_reason : ""));
+          if (run.ctx !== null) bits.push("context " + fmtCtx(run.ctx));
+          bits.push(...run.labels);
+        }
+        const h = box(null);
+        const bh = h.querySelectorAll(".bh")[0];
+        add(bh, icon(run ? runIcon(run) : "i-todo"), el("b", "bt", title), el("span", "sp"), el("span", "small", bits.join(" · ")));
+        main.append(stepsBox(r.id, g, h));
+      }
+      add(page, repoSide(project, r), main);
+    }
+
+    function render() {
+      if (!S.dirty) return;
+      S.dirty = false;
+      const r = S.route;
+      if (r.view === "legacy" && S.loaded) {          // #run=<id>: the run's page in the new routes
+        const run = S.byId.get(r.id);
+        navigate(run ? Object.assign(parseRoute(runRoute(run, r.p))) : parseRoute("#/"), false);
+        return;
+      }
+      renderTop();
+      const page = $("page");
+      const next = el("div");
+      if (r.view === "repo") renderRepo(next);
+      else if (r.view === "plan") renderPlan(next);
+      else if (r.view === "run") renderRun(next);
+      else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
+      else renderHome(next);
+      setClass(page, next.className);
+      morphKids(page, next);
+      if (S.scrollKey) {                             // a deep-linked node, once it is in the document
+        const st = Array.from(page.querySelectorAll(".st")).find((x) => x.getAttribute("data-k") === S.scrollKey);
+        if (st) { S.scrollKey = null; if (st.scrollIntoView) st.scrollIntoView({ block: "center" }); }
+      }
+    }
+
+    // ---- wiring
+    function onKey(e) {
+      const t = e.target;
+      const f = $("filter");
+      if (e.key === "Escape" && t === f) {
+        f.value = "";
+        navigate(Object.assign({}, S.route, { q: "" }), false);
+        f.blur();
+        e.preventDefault();
+        return;
+      }
+      const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "/") { e.preventDefault(); f.focus(); return; }
+      // Enter / Space on a step or evidence row (role=button) toggles it
+      if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button") {
+        e.preventDefault();
+        t.click();
+      }
+    }
+    function start() {
+      const f = $("filter");
+      f.addEventListener("input", () => navigate(Object.assign({}, S.route, { q: f.value.slice(0, 200), page: 1 }), false));
+      doc.addEventListener("keydown", onKey);
+      doc.addEventListener("click", onDocClick);
+      if (win.history && "scrollRestoration" in win.history) win.history.scrollRestoration = "manual";
+      const hs = win.history ? win.history.state : null;
+      entryKey = hs && isStr(hs.k) ? hs.k : newKey();
+      if (!hs || hs.k !== entryKey) win.history.replaceState({ k: entryKey }, "", win.location.hash || "#/");
+      doc.addEventListener("visibilitychange", () => {
+        if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; } else pollSoon();
+      });
+      win.addEventListener("hashchange", applyRoute);
+      win.addEventListener("popstate", onPopState);
+      applyRoute();
+      tick();
+    }
+    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; }
+    return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, state: S };
+  }
+
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = Object.assign({ createApp }, LOGIC);
+    return;
+  }
+  const boot = () => createApp({
+    document, window, fetch: window.fetch.bind(window),
+    setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
+  }).start();
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+})();

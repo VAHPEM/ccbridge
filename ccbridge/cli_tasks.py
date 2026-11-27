@@ -91,8 +91,6 @@ def cmd_task_show(args):
              if d.get("worktree") else ""))
     print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
-    if d.get("graph_url"):
-        print(f"graph {d['graph_url']}")
     print(f"board {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
         print(f"plan {d['plan']}")

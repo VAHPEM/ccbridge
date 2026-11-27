@@ -1,13 +1,13 @@
 # -*- coding: utf-8 -*-
-"""The local graph server (`python -m ccbridge.graphserver PORT ROOT [WEB_DIR]`): serves beacon_runs on
-127.0.0.1:PORT for the browser, plus the run board (`webapi`: `/`, `/web/*`, `/api/*`), and only to requests whose
+"""The local graph server (`python -m ccbridge.graphserver PORT ROOT [WEB_DIR]`): serves the run board on
+127.0.0.1:PORT for the browser (`webapi`: `/`, `/web/*`, `/api/*`, read from the runs root ROOT; every other path
+404 with nosniff: no static run files, no directory listing), and only to requests whose
 Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`); any other Host, or none, gets
 403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
 GET and HEAD (any other method: 405); nothing changes state. Every answer carries `X-Ccbridge-Graph: 1`
 (`ledgerio.ensure_server` tells this server from another program on the port by it) and `X-Ccbridge-Code`, the
 fingerprint of the code it started from (`ensure_server` replaces a server whose code differs from the checkout's).
 Standard library only."""
-import functools
 import hashlib
 import http.server
 import sys
@@ -68,10 +68,13 @@ def allowed_hosts(port):
     return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
 
-class Handler(http.server.SimpleHTTPRequestHandler):
+class Handler(http.server.BaseHTTPRequestHandler):
+    """Only the run board: `/`, `/web/<name>`, `/api/...` (`webapi.route`); every other path answers 404 with
+    nosniff, so no run file, no directory listing and no symlink under the runs root is ever served."""
     port = 0
     code = ""
     web_dir = None
+    directory = ""                                # the runs root (`webapi.route` reads it)
 
     def host_ok(self):
         host = (self.headers.get("Host") or "").strip().lower()
@@ -81,44 +84,34 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header(MARK, "1")
         if self.code:
             self.send_header(CODE, self.code)
-        if getattr(self, "static", False):        # webapi's answers send their own nosniff
-            self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
-
-    def send_head(self):
-        """Static run files: only a file whose realpath stays inside the runs root (no symlink out), else 404."""
-        import os
-        base = os.path.realpath(self.directory)
-        real = os.path.realpath(self.translate_path(self.path))
-        if real != base and not real.startswith(base + os.sep):
-            self.send_error(404, "File not found")
-            return None
-        return super().send_head()
-
-    def list_directory(self, path):
-        self.send_error(404, "File not found")    # never a directory listing of the runs root
-        return None
 
     def refuse(self):
         self.send_error(403, "Forbidden: unknown Host")
 
-    def do_GET(self):
+    def not_found(self, head):
+        body = b"not found\n"
+        self.send_response(404)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        if not head:
+            self.wfile.write(body)
+
+    def answer(self, head):
         from . import webapi
         if not self.host_ok():
             return self.refuse()
-        if webapi.route(self):
-            return None
-        self.static = True
-        return super().do_GET()
+        if not webapi.route(self, head=head):
+            self.not_found(head)
+        return None
+
+    def do_GET(self):
+        return self.answer(False)
 
     def do_HEAD(self):
-        from . import webapi
-        if not self.host_ok():
-            return self.refuse()
-        if webapi.route(self, head=True):
-            return None
-        self.static = True
-        return super().do_HEAD()
+        return self.answer(True)
 
     def not_allowed(self):
         if not self.host_ok():
@@ -141,10 +134,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 def make_server(port, root, bind="127.0.0.1", web_dir=None):
     """The server object (tests run it on a thread with a temp web dir); `serve` runs it forever."""
-    cls = type("H", (Handler,), {"port": int(port), "code": fingerprint(),
+    cls = type("H", (Handler,), {"port": int(port), "code": fingerprint(), "directory": str(root),
                                  "web_dir": str(web_dir) if web_dir else None})
-    handler = functools.partial(cls, directory=str(root))
-    return http.server.ThreadingHTTPServer((bind, int(port)), handler)
+    return http.server.ThreadingHTTPServer((bind, int(port)), cls)
 
 
 def serve(port, root, bind="127.0.0.1", web_dir=None):

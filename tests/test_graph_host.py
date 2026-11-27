@@ -58,7 +58,7 @@ class GraphBase(unittest.TestCase):
         self.home = self.tmp / "home"
         self.runs = self.tmp / "runs"
         (self.runs / "r1").mkdir(parents=True)
-        (self.runs / "r1" / "graph.html").write_text("<html>graph</html>")
+        (self.runs / "r1" / "graph.json").write_text('{"schema": "graph", "nodes": []}')
         self.port = free_port()
         self.cfg = {"beacon_runs": str(self.runs), "graph_port": self.port}
         self.patch = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
@@ -81,7 +81,7 @@ class GraphBase(unittest.TestCase):
         self.patch.stop()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
-    def get(self, host, path="/r1/graph.html"):
+    def get(self, host, path="/api/run/r1.json"):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
             c.putrequest("GET", path, skip_host=True)
@@ -138,7 +138,7 @@ class TestGraphHost(GraphBase):
     def test_graph_host_head_checked_too(self):
         ledgerio.ensure_server(self.cfg)
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
-        c.putrequest("HEAD", "/r1/graph.html", skip_host=True)
+        c.putrequest("HEAD", "/api/run/r1.json", skip_host=True)
         c.putheader("Host", "evil.example")
         c.endheaders()
         self.assertEqual(c.getresponse().status, 403)

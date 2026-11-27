@@ -94,16 +94,31 @@ def init_steps(bpy, run, checklist, workdir, title, mode, sets, defaults=()):
     return cmd
 
 
-def write_graph(cfg, run):
-    """Rewrite <run>/graph.html now (beacon's hooks keep it current during a session) and make sure the
-    local server runs. -> the URL to open in Chrome."""
+def board_url(cfg, task):
+    """The run board's link to a task or plan (a `tasks.Task` or its id): `http://127.0.0.1:<graph_port>/` +
+    `webruns.board_route` (`#/r/<project>/plan/<id>`, `#/r/<project>/run/<id>`, named as runs.json names them)."""
+    from . import tasks, webruns
+    t = tasks.resolve(task) if isinstance(task, str) else task
+    return f"{ledgerio.server_url(cfg)}/{webruns.board_route(t.data, t.id, cfg['beacon_runs'])}"
+
+
+def write_graph(cfg, t):
+    """Rewrite task `t`'s run graph now (`beacon graph --run RUN --no-open`, valid with old and new beacon; its
+    hooks keep graph.json current during a session) and make sure the local server runs. -> the run board's link
+    to it (`board_url`), None when it has no run or beacon cannot read it."""
     bhome, bpy = beacon_paths(cfg)
+    run = t.data.get("beacon_run") or ""
+    if not run or not os.path.isdir(run):
+        return None
     try:
-        ledgerio.call(bpy, bhome, run, "graph")
-    except ledgerio.LedgerOpError:
+        p = subprocess.run([bpy, "-m", "beacon", "graph", "--run", run, "--no-open"], capture_output=True,
+                           env=dict(os.environ, PYTHONPATH=bhome), stdin=subprocess.DEVNULL, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
         return None
     ledgerio.ensure_server(cfg)
-    return ledgerio.graph_url(cfg, run)
+    return board_url(cfg, t)
 
 
 def setup_step(bpy, project, allow_labhand, allow_mac=False):

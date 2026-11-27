@@ -31,6 +31,13 @@ def main(argv):
         print("Changed:\n  " + "\n  ".join(project.setup_project(argv[1], allow_labhand="--allow-labhand" in argv,
                                                                    allow_mac="--allow-mac" in argv)))
         return 0
+    if cmd == "graph":      # `beacon graph --run RUN --no-open`: rewrites <run>/graph.json, never opens a browser
+        from beacon.board import write_board
+        if "--no-open" not in argv:
+            print("fake beacon: graph without --no-open would open a browser", file=sys.stderr)
+            return 2
+        write_board(ledger.Ledger.open(arg(argv, "--run")))
+        return 0
     if cmd == "status":
         print("\n".join(f"{p['id']} [{p['status']}] {p['title']}" for p in ledger.load(arg(argv, "--run"))["problems"]))
         return 0

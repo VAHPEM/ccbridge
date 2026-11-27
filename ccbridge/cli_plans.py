@@ -68,13 +68,12 @@ def cmd_graph(args):
     orchestrator.refuse_inside_worker()     # it writes task.json and may stop / start the graph server
     cfg = config.load()
     t = tasks.resolve(args.task)
-    url = orchestrator.write_graph(cfg, t.data.get("beacon_run") or "")
+    url = orchestrator.write_graph(cfg, t)
     if not url:
         print(f"task {t.id} has no beacon run yet")
         return 1
     t.update(graph_url=url)
-    print(url)
-    print(f"board {orchestrator.board_url(cfg, t.id)}")
+    print(f"board {url}")
     return 0
 
 

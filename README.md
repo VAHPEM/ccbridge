@@ -290,26 +290,28 @@ after the other.
 
 The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
 anything, it writes a checklist (one `- [ ] P1 …` per step, `verify:` commands where a step can be
-checked by a command), makes it a **plan**, and opens the plan's graph in Chrome.
+checked by a command), makes it a **plan**, and opens the plan on the run board in Chrome.
 
 ```bash
-ccbridge plan new --checklist plan.md --workdir ~/repo   # ledger + graph; prints the URL
+ccbridge plan new --checklist plan.md --workdir ~/repo   # ledger + graph; prints the run board link
 ccbridge plan start PLAN S3        # a step's solution is in progress
 ccbridge plan add PLAN P5 "fix F1-F4" --rationale "review findings"
 ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
 ccbridge plan close PLAN S5 done --evidence 12
 ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
-ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, print the URL
+ccbridge graph [TASK]              # rewrite any task's / plan's graph, serve the run board, print its link
 ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ```
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
-  `graph.html` (beacon's `write_board`); it reloads itself while the run is live. `graph` / `plan new`
-  / `task new` start a local server (`python3 -m ccbridge.graphserver` on `127.0.0.1:graph_port`, default
-  8765, serving `beacon_runs`; pid in `~/.ccbridge/graph-server.pid`) and print
-  `http://127.0.0.1:8765/<run>/graph.html`. A server, not `file://`: Claude in Chrome does not open
-  local files. It answers only requests whose `Host` header is `127.0.0.1:<port>`, `localhost:<port>` or
+  `graph.json` (beacon's `write_board`), which the run board reads. `graph` / `plan new` / `task new`
+  run `beacon graph --run RUN --no-open`, start a local server (`python3 -m ccbridge.graphserver` on
+  `127.0.0.1:graph_port`, default 8765, reading `beacon_runs`; pid in `~/.ccbridge/graph-server.pid`) and
+  print the run's link on the run board (below); `task.json` keeps it as `graph_url`. A server, not
+  `file://`: Claude in Chrome does not open local files. The server serves only the run board (`/`,
+  `/web/<name>`, `/api/...`); every other path answers 404 with `X-Content-Type-Options: nosniff`: no
+  run file, no directory listing, no symlink under the runs directory. It answers only requests whose `Host` header is `127.0.0.1:<port>`, `localhost:<port>` or
   `[::1]:<port>`; any other Host, or none, gets 403, so a web page cannot read the runs through DNS
   rebinding. Only GET and HEAD (anything else: 405); nothing on the server changes state. Every answer
   carries the fingerprint of the code the server started from: when the checkout's code differs (an
@@ -317,15 +319,13 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   when run from the main ccbridge checkout (a `.git` directory, as in `~/ccbridge`, which `bin/ccbridge`
   runs; never a task worktree, a copy or a checkout under `worktrees_dir`), and only when
   `~/.ccbridge/graph-server.pid` names it and that pid runs `-m ccbridge.graphserver <port>`. `graph`
-  is refused inside a worker session, like every command that writes or starts. Static files are served
-  only when their real path stays inside the runs directory (a symlink pointing out: 404), never as a
-  directory listing (404), with `X-Content-Type-Options: nosniff`. An
-  older ccbridge's plain `http.server` named in the pid file is replaced too; another program on the port,
+  is refused inside a worker session, like every command that writes or starts. An older ccbridge's plain `http.server` named in the pid file is replaced too; another program on the port,
   or a ccbridge server the pid file does not name, is left alone and reported.
 - **The run board** at `http://127.0.0.1:8765/` is one tab for every run: a home page of repositories,
   each repository's whole run history, plans with their tasks, tasks with their problems, live (the page
   is `ccbridge/web/`); `task new`, `plan new`, `task show` and `graph` print a run's deep link
-  `http://127.0.0.1:8765/#run=<id>`. It is read-only: decisions still go through the ledger commands.
+  `http://127.0.0.1:8765/#/r/<project>/plan/<id>` for a plan, `.../#/r/<project>/run/<id>` for a task
+  (project and id as runs.json names them: the repo's basename, the run's directory). It is read-only: decisions still go through the ledger commands.
   The page reads a JSON API, which you can also read yourself:
   - `GET /api/runs.json` (Contract B v2): `{"schema": "ccbridge.runs/2", "generated", "slots":
     {"running", "max"}, "repos": [...], "runs": [...], "needs": [...]}`.
@@ -337,14 +337,15 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     finished before it, else null), `links`, `done` / `total` (checklist problems), `q` / `v` / `p`
     (open questions / candidates to verify / proposed problems), `job` (`id`, `state`, `elapsed_s`),
     `ctx` (null for now), `queued_reason`, `created` / `updated` / `finished` (from `task.json`, never
-    file times), `duration_s` (finished, or now, minus created), `graph`, `data`. For an open run
+    file times), `duration_s` (finished, or now, minus created), `graph` (the run's board route,
+    `#/r/<project>/plan|run/<id>`), `data`. For an open run
     `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
     changes at most once a minute while nothing on disk changes; finished runs keep exact seconds. The counts are null for a run without `graph.json` (an
     older beacon). `repos`: one per project, newest activity first, with its run / running / needs
     counts, open plans, last run and runs created per day over the last 14 days. `needs`: what waits for
     the orchestrator (`question`, `verify`, `proposal`, `finish` when all problems are settled,
     `job_ended`), each with `run`, `project`, `node` and a short `text`.
-  - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it next to `graph.html`) unchanged;
+  - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
   - JSON answers are `no-cache` with a strong `ETag` (`If-None-Match` -> 304); no CORS headers. `/` and
@@ -377,7 +378,7 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   timeout (or Ctrl-C) kills the whole group, so beacon's verify command does not keep running
   orphaned. For a `propose` (also under a limit you forced) it says that the verify command may still
   have been running and that the problem is probably left `pending_verification` (beacon records the
-  candidate before it runs the verify): look at it (`ccbridge board`, the graph), then either check it
+  candidate before it runs the verify): look at it (`ccbridge board`, the run board), then either check it
   yourself and `ccbridge verify TASK P<n> --accept|--reject R --why ...`, or raise the limit with
   `ccbridge config TASK verify_timeout=<seconds>` and propose again (beacon accepts a new propose while
   the problem is pending). Tests can change both limits with `CCBRIDGE_LEDGER_TIMEOUT` /
@@ -437,7 +438,7 @@ the call or the state), 3 still running.
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
-| `graph_port` | `8765` | the local graph server |
+| `graph_port` | `8765` | the local server of the run board |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`

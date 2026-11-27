@@ -359,19 +359,20 @@ class TestPlans(TaskBase):
         out = self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo)).stdout
         t = tasks.resolve()
         self.assertEqual(t.status(), "plan")
-        url = t.data["graph_url"]
-        self.assertIn(f"graph {url}", out)
-        self.assertTrue(url.startswith(f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}/"))
+        url = t.data["graph_url"]            # the run board's link to the plan
+        base = f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}"
+        self.assertIn(f"board {url}", out)
+        self.assertEqual(url, f"{base}/#/r/{self.repo.name}/plan/{t.id}")
         end = time.time() + 60               # the graph server `plan new` started may still be coming up (loaded Mac)
         while True:
             try:
-                html = urllib.request.urlopen(url, timeout=5).read().decode()
+                graph = json.loads(urllib.request.urlopen(f"{base}/api/run/{t.id}.json", timeout=5).read())
                 break
             except OSError:
                 if time.time() > end:
                     raise
                 time.sleep(0.1)
-        self.assertIn("P1 [todo] P1 check the VMs", html)
+        self.assertIn({"id": "P1", "kind": "problem", "status": "todo", "title": "P1 check the VMs"}, graph["nodes"])
         nid = self.cc("plan", "add", t.id, "P1", "ssh run_cmd on both hosts").stdout.split()[-1]
         self.cc("plan", "start", t.id, nid)
         self.assertIn("evidence #1", self.cc("plan", "evidence", t.id, nid, "both answered",
@@ -385,8 +386,9 @@ class TestPlans(TaskBase):
         self.assertIn("1 candidate(s) to verify", self.cc("board").stdout)
         self.cc("verify", t.id, "P2", "--accept", "--why", "read the report")
         self.assertIn("plan complete", self.cc("board").stdout)
-        html = urllib.request.urlopen(url, timeout=5).read().decode()
-        self.assertIn("P2 [done]", html)                   # the graph was rewritten after each write
+        graph = json.loads(urllib.request.urlopen(f"{base}/api/run/{t.id}.json", timeout=5).read())
+        self.assertIn({"id": "P2", "kind": "problem", "status": "done", "title": "P2 write the report"},
+                      graph["nodes"])                      # the graph was rewritten after each write
         led = self.ledger(t)
         self.assertTrue(all(ev["actor"] == "orchestrator" for ev in led["events"]))
         out = self.cc("task", "finish", t.id).stdout

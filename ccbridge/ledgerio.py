@@ -102,13 +102,11 @@ try:
     elif op == "propose":
         out = L.propose_done(a["problem"], a["candidate"], a.get("evidence") or [], summary=a.get("summary") or "",
                              actor="orchestrator")
-    elif op == "graph":
-        out = None
     else:
         raise LedgerError("unknown op " + str(op))
     graph = None
     if op not in ("state", "config", "set_config"):
-        try:  # keep <run>/graph.html current: the page reloads itself while "live" is ticked
+        try:  # keep <run>/graph.json current after the orchestrator's write: the run board reads it
             from beacon.board import write_board
             graph = write_board(L)
         except Exception as e:  # noqa: BLE001 - a graph problem never blocks a ledger write
@@ -327,8 +325,8 @@ def state(beacon_python, beacon_home, run):
     return call(beacon_python, beacon_home, run, "state")
 
 
-# --- the graph in a browser ------------------------------------------------------------------------
-# Claude in Chrome does not open file:// pages, so the runs directory is served on localhost only.
+# --- the run board in a browser --------------------------------------------------------------------
+# Claude in Chrome does not open file:// pages, so the run board is served on localhost only.
 def server_url(cfg):
     return f"http://127.0.0.1:{int(cfg['graph_port'])}"
 
@@ -434,14 +432,3 @@ def _ensure_server(cfg):
             return url, replaced + "started"
         time.sleep(0.1)
     return url, replaced + "started (not answering yet)"
-
-
-def graph_url(cfg, run):
-    """The browser URL of <run>/graph.html: through the local server when the run is under beacon_runs."""
-    import urllib.parse
-    from . import config
-    root = os.path.realpath(config.expand(cfg["beacon_runs"]))
-    rel = os.path.relpath(os.path.realpath(run), root)
-    if rel.startswith(".."):
-        return "file://" + os.path.join(run, "graph.html")
-    return f"{server_url(cfg)}/{urllib.parse.quote(rel)}/graph.html"

@@ -96,6 +96,7 @@ class WebBase(unittest.TestCase):
 
 
 class TestRuns(WebBase):
+    RUNS_RATIO = 12                      # runs_doc CPU / calibration loop CPU; about 4 measured on an idle Mac
     KEYS = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan",
             "inferred_plan", "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created",
             "updated", "finished", "duration_s", "graph", "data"}
@@ -121,7 +122,8 @@ class TestRuns(WebBase):
         self.assertEqual((plan["kind"], plan["status"], plan["open"], plan["links"]["P1"], plan["labels"]),
                          ("plan", "plan", True, "t-a", []))
         self.assertEqual((plan["done"], plan["total"], plan["q"], plan["v"], plan["p"]), (1, 4, 2, 1, 1))
-        self.assertEqual((plan["graph"], plan["data"]), ("/t-plan/graph.html", "/api/run/t-plan.json"))
+        self.assertEqual((plan["graph"], plan["data"]), (f"#/r/{plan['project']}/plan/t-plan", "/api/run/t-plan.json"))
+        self.assertEqual(runs["t-a"]["graph"], f"#/r/{runs['t-a']['project']}/run/t-a")
         a = runs["t-a"]
         self.assertEqual((a["kind"], a["links"], a["done"], a["q"], a["job"], a["ctx"], a["labels"]),
                          ("task", {}, None, None, None, None, ["checkout"]))
@@ -367,22 +369,47 @@ class TestRuns(WebBase):
         self.assertEqual(st, 200, body)
         boom.assert_not_called()
 
-    def test_v2_runs_fast_with_300_runs(self):
+    def test_v2_runs_fast_under_load(self):
+        """runs.json stays cheap with 300 runs, measured so that machine load cannot fail it: a warm request opens
+        no run / task / job file and starts no subprocess (counted), and building runs_doc costs CPU time (min of
+        5) within RUNS_RATIO of a fixed calibration loop timed interleaved in the same run (no wall clock)."""
         for i in range(300):
             self.task(f"t{i:03d}-task", status="done" if i % 3 else "queued", jobs=[f"j{i}"],
                       repo=f"/x/repo{i % 7}", mode="plan" if i % 50 == 0 else None)
             self.job(f"j{i}", "done")
             (self.runs / f"t{i:03d}-task" / "graph.json").write_text(json.dumps(graph(["done", "todo"] * 10, 1)))
-        times = []
-        for _ in range(3):
-            t0 = time.perf_counter()
-            st, _, body = self.req("/api/runs.json")
-            times.append(time.perf_counter() - t0)
-            self.assertEqual(st, 200)
-        doc = json.loads(body)
+        doc = self.runs_json()                  # cold: fills the cache
         self.assertEqual(len(doc["runs"]), 300)
-        print("runs.json times (s):", [round(t, 4) for t in times])
-        self.assertLess(max(times), 0.2, times)
+        real_open, opened = open, []
+
+        def counting_open(f, *a, **k):
+            opened.append(str(f))
+            return real_open(f, *a, **k)
+
+        def no_subprocess(*a, **k):
+            raise AssertionError(f"subprocess during runs.json: {a!r}")
+        with mock.patch("builtins.open", counting_open), mock.patch("subprocess.Popen", no_subprocess):
+            st, _, _ = self.req("/api/runs.json")
+        self.assertEqual(st, 200)
+        per_run = tuple(str(d) + os.sep for d in (self.runs, self.home / "tasks", self.home / "jobs"))
+        self.assertEqual([f for f in opened if f.startswith(per_run)], [], "warm request re-read run files")
+
+        def calibrate():
+            n = 0
+            for i in range(200_000):
+                n += i & 7
+            return n
+        req_t, cal_t = [], []             # thread_time: this thread's CPU only (process_time misses the server
+        for _ in range(5):                # thread's time now and then on macOS), so build runs_doc right here
+            t0 = time.thread_time()
+            calibrate()
+            cal_t.append(time.thread_time() - t0)
+            t0 = time.thread_time()
+            self.assertEqual(len(webruns.runs_doc(self.runs)["runs"]), 300)
+            req_t.append(time.thread_time() - t0)
+        ratio = min(req_t) / max(min(cal_t), 1e-4)
+        print(f"runs_doc cpu {min(req_t):.4f}s, calibration {min(cal_t):.4f}s, ratio {ratio:.2f}")
+        self.assertLess(ratio, self.RUNS_RATIO, (req_t, cal_t))
 
 class TestHeaders(WebBase):
     def test_api_headers_etag_304(self):
@@ -536,35 +563,42 @@ class TestWeb(WebBase):
             self.assertEqual(h["content-security-policy"], CSP)
             self.assertNotIn(b"secret", body)
 
-    def test_static_runs_still_served(self):
-        (self.runs / "r1").mkdir()
-        (self.runs / "r1" / "graph.html").write_text("<html>graph r1</html>")
-        st, h, body = self.req("/r1/graph.html")
-        self.assertEqual((st, h.get("x-ccbridge-graph")), (200, "1"))
-        self.assertIn(b"graph r1", body)
-        self.assertEqual(h["x-ccbridge-code"], graphserver.fingerprint())
-        self.assertEqual(h["x-content-type-options"], "nosniff")
-        self.assertEqual(self.req("/r1/graph.html", method="HEAD")[1]["x-content-type-options"], "nosniff")
+    def assert_404(self, paths, secret=b"SECRET"):
+        for path in paths:
+            for method in ("GET", "HEAD"):
+                st, h, body = self.req(path, method=method)
+                self.assertEqual(st, 404, (path, method))
+                self.assertNotIn(secret, body)
+                self.assertNotIn(b"Directory listing", body)
+                self.assertEqual(h["x-content-type-options"], "nosniff", (path, method))
+                self.assertEqual((h.get("x-ccbridge-graph"), h["x-ccbridge-code"]), ("1", graphserver.fingerprint()))
 
-    def test_static_symlink_escape_and_listing_404(self):
-        """R3 F4: the static fallthrough never follows a symlink out of the runs root nor lists a directory."""
+    def test_no_static_graph_html_404(self):
+        """The board is the only view: a run's graph.html (or any other run file) is never served."""
+        (self.runs / "r1").mkdir()
+        (self.runs / "r1" / "graph.html").write_text("<html>SECRET graph r1</html>")
+        (self.runs / "r1" / "graph.json").write_text('{"nodes": []}')
+        (self.runs / "top.txt").write_text("SECRET top")
+        self.assert_404(["/r1/graph.html", "/r1/graph.json", "/top.txt", "/r1/graph.html?x=1", "/graph.html"])
+        self.assertEqual(self.req("/api/run/r1.json")[0], 200)              # its graph.json only through the API
+
+    def test_no_static_directory_404(self):
+        (self.runs / "r1" / "sub").mkdir(parents=True)
+        (self.runs / "r1" / "sub" / "SECRET.txt").write_text("x")
+        self.assert_404(["/r1/", "/r1", "/r1/sub/", "/./", "/%2e/", "/index.html"])
+
+    def test_no_static_symlinked_file_404(self):
+        """No symlink under the runs root is followed: neither out of it nor to a file inside it."""
         outside = self.tmp / "outside"
         (outside / "d").mkdir(parents=True)
         (outside / "secret.txt").write_text("SECRET")
         (outside / "d" / "graph.html").write_text("SECRET DIR")
         (self.runs / "r1").mkdir()
-        (self.runs / "r1" / "inside.txt").write_text("fine")
+        (self.runs / "r1" / "inside.txt").write_text("SECRET inside")
         os.symlink(outside / "secret.txt", self.runs / "r1" / "notes.txt")
         os.symlink(outside / "d", self.runs / "evil")
-        os.symlink(self.runs / "r1" / "inside.txt", self.runs / "r1" / "alias.txt")    # inside: still served
-        for path in ("/r1/notes.txt", "/evil/graph.html", "/./", "/r1/", "/evil/"):
-            for method in ("GET", "HEAD"):
-                st, h, body = self.req(path, method=method)
-                self.assertEqual(st, 404, (path, method))
-                self.assertNotIn(b"SECRET", body)
-                self.assertNotIn(b"Directory listing", body)
-                self.assertEqual(h["x-content-type-options"], "nosniff")
-        self.assertEqual(self.req("/r1/alias.txt")[:3:2], (200, b"fine"))
+        os.symlink(self.runs / "r1" / "inside.txt", self.runs / "r1" / "alias.txt")
+        self.assert_404(["/r1/notes.txt", "/evil/graph.html", "/evil/", "/r1/alias.txt", "/r1/inside.txt"])
 
     def test_default_web_dir_is_package(self):
         self.assertEqual(webapi.DEFAULT_WEB, ROOT / "ccbridge" / "web")

@@ -2,9 +2,10 @@
 """Plans (the orchestrator's own work as a beacon run) and a run's beacon config
 (`ccbridge config TASK [K=V]`)."""
 import os
+import re
 import subprocess
 
-from . import config, ledgerio, tasks
+from . import config, jobs, ledgerio, tasks
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         write_graph)
 
@@ -47,6 +48,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     url = write_graph(cfg, run)
     t.update(graph_url=url)
     lines.append(f"graph {url}  (open it with Claude in Chrome)")
+    lines.append(f"board {board_url(cfg, t.id)}")
     return t, lines
 
 
@@ -104,3 +106,90 @@ def run_config(cfg, t, sets=(), why=""):
     r = ledger_op(cfg, t, "set_config", pairs=pairs) or {}
     t.log_decision("config", t.id, ", ".join(f"{k}={v}" for k, v in pairs), why or "")
     return r.get("config") or {}, [k for k, _ in pairs]
+
+
+# --- plan <-> task links (the run board shows a plan's tasks under it) ------------------------------------
+SLOT = re.compile(r"P[1-9][0-9]{0,3}")
+
+
+def board_url(cfg, rid):
+    """The run board's deep link to a run (the graph server's `/`, `webapi`)."""
+    return f"{ledgerio.server_url(cfg)}/#run={rid}"
+
+
+def plan_of(ref):
+    """The plan `ref` names (`tasks.resolve`), else OrchestratorError: it must exist and be a plan."""
+    try:
+        p = tasks.resolve(ref)
+    except LookupError as e:
+        raise OrchestratorError(f"--plan {ref}: {e}")
+    if p.data.get("mode") != "plan":
+        raise OrchestratorError(f"--plan {ref}: {p.id} is a task, not a plan")
+    return p
+
+
+def _release(p, links, tid):
+    """Unset the `plan` of task `tid`, which just lost a step of plan `p`, when no other step of `p` links it
+    and its `plan` is `p` (caller holds p's flock; takes the task's). -> a note for the log ("" when kept)."""
+    if not tid or tid in links.values():
+        return ""
+    try:
+        t = tasks.resolve(tid)
+    except LookupError:
+        return ""
+    with jobs.locked(t.p("task.lock")):
+        td = t.data
+        if td.get("plan") != p.id:
+            return ""
+        td = {k: v for k, v in td.items() if k != "plan"}
+        jobs.write_json(t.p("task.json"), dict(td, updated=jobs.now_iso()))
+    return f"; {t.id} no longer in plan {p.id}"
+
+
+def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
+    """`plan link PLAN P<n> TASK` (links[P<n>] = task in the plan's task.json; the task's `plan` set when unset) or
+    `plan link PLAN P<n> --clear`. The task losing the step (cleared or re-pointed) leaves the plan when no other
+    step links it (`_release`). Every task.json changes under its flock (plan's, then one task's at a time), logged
+    in the plan's decisions.md. -> the line to print."""
+    refuse_inside_worker()
+    p = plan_of(plan_ref)
+    if not SLOT.fullmatch(slot or ""):
+        raise OrchestratorError(f"{slot!r} is not a plan step: expected P<n> (P1, P2, ...)")
+    if clear:
+        if task_ref:
+            raise OrchestratorError("--clear takes no task")
+        with jobs.locked(p.p("task.lock")):
+            pd = p.data
+            links = dict(pd.get("links") or {})
+            if slot not in links:
+                raise OrchestratorError(f"plan {p.id} has no link for {slot}")
+            gone = links.pop(slot)
+            jobs.write_json(p.p("task.json"), dict(pd, links=links, updated=jobs.now_iso()))
+            note = _release(p, links, gone)
+        p.log_decision("plan link", f"{p.id} {slot}", f"cleared {slot} (was {gone}){note}", why)
+        return f"plan {p.id}: {slot} no longer linked (was {gone}){note}"
+    if not task_ref:
+        raise OrchestratorError("plan link needs a task (or --clear)")
+    try:
+        t = tasks.resolve(task_ref)
+    except LookupError as e:
+        raise OrchestratorError(f"task {task_ref}: {e}")
+    if t.data.get("mode") == "plan":
+        raise OrchestratorError(f"{t.id} is a plan: only a task can be linked to a plan step")
+    with jobs.locked(p.p("task.lock")):          # lock order: the plan's, then one task's at a time
+        with jobs.locked(t.p("task.lock")):
+            pd, td = p.data, t.data
+            other = td.get("plan")
+            if other and other != p.id:
+                raise OrchestratorError(f"task {t.id} already belongs to plan {other}")
+            links = dict(pd.get("links") or {})
+            before = links.get(slot)
+            links[slot] = t.id
+            now = jobs.now_iso()
+            jobs.write_json(p.p("task.json"), dict(pd, links=links, updated=now))
+            if not other:
+                jobs.write_json(t.p("task.json"), dict(td, plan=p.id, updated=now))
+        released = _release(p, links, before) if before and before != t.id else ""
+    note = f" (replaces {before}{released})" if before and before != t.id else ""
+    p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
+    return f"plan {p.id}: {slot} -> {t.id}{note}"

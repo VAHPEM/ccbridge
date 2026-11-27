@@ -65,6 +65,7 @@ def stream_one_line(text, n=600):
 
 
 def cmd_graph(args):
+    orchestrator.refuse_inside_worker()     # it writes task.json and may stop / start the graph server
     cfg = config.load()
     t = tasks.resolve(args.task)
     url = orchestrator.write_graph(cfg, t.data.get("beacon_run") or "")
@@ -73,4 +74,10 @@ def cmd_graph(args):
         return 1
     t.update(graph_url=url)
     print(url)
+    print(f"board {orchestrator.board_url(cfg, t.id)}")
+    return 0
+
+
+def cmd_plan_link(args):
+    print(orchestrator.link_plan(args.plan, args.slot, args.task, clear=args.clear, why=args.why or ""))
     return 0

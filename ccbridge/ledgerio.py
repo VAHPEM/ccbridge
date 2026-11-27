@@ -333,59 +333,95 @@ def server_url(cfg):
     return f"http://127.0.0.1:{int(cfg['graph_port'])}"
 
 
-def _answers(url):
-    """None when nothing answers at `url`, else True when it is ccbridge's graph server (its mark header), False
-    for another program (or an older ccbridge's plain `http.server`, which has no Host check)."""
+def _probe(url):
+    """-> (None when nothing answers at `url`, True for ccbridge's graph server (its mark header), False for another
+    program or an older ccbridge's plain `http.server` (no Host check); the `X-Ccbridge-Code` header or None)."""
     import urllib.error
     import urllib.request
     try:
         with urllib.request.urlopen(url, timeout=2) as r:
-            return r.headers.get("X-Ccbridge-Graph") == "1"
+            h = r.headers
     except urllib.error.HTTPError as e:
-        return e.headers.get("X-Ccbridge-Graph") == "1"
+        h = e.headers
     except Exception:  # noqa: BLE001
-        return None
+        return None, None
+    return h.get("X-Ccbridge-Graph") == "1", h.get("X-Ccbridge-Code")
+
+
+def _answers(url):
+    return _probe(url)[0]
 
 
 def _old_server(pidfile, port):
     """The pid in graph-server.pid when it is an older ccbridge's `-m http.server PORT` (to replace), else None."""
-    try:
-        pid = int(pidfile.read_text().split()[0])
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5).stdout
-    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
-        return None
-    return pid if "-m http.server" in cmd and f" {port} " in f" {cmd} " else None
+    from .graphserver import pid_command
+    pid, cmd = pid_command(pidfile)
+    return pid if pid and "-m http.server" in cmd and f" {port} " in f" {cmd} " else None
+
+
+def _own_server(pidfile, port):
+    from .graphserver import own_server
+    return own_server(pidfile, port)
 
 
 def ensure_server(cfg):
     """Serve beacon_runs on 127.0.0.1:graph_port (`ccbridge.graphserver`: 403 to a foreign Host header; started
-    detached once). An older ccbridge's plain http.server found there is replaced. -> (base url, what happened)."""
+    detached once). Replaced: ccbridge's own server (graph-server.pid names it and its mark header answers) running
+    code other than this checkout's (`X-Ccbridge-Code` != `graphserver.fingerprint()`, none from a server older than
+    the header) when this is the main ccbridge checkout (`graphserver.main_checkout`: never a task worktree or a
+    copy), and an older ccbridge's plain http.server; another program on the port is left alone. Under
+    `graph-server.lock`, so two callers never both start or stop one. -> (base url, what happened)."""
+    from . import config, jobs
+    config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
+    with jobs.locked(config.home() / "graph-server.lock"):
+        return _ensure_server(cfg)
+
+
+def _stop_stale(pid, url):
+    """SIGTERM ccbridge's graph server `pid`, wait until the port lets go. -> None, or why nothing is started."""
     import signal
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError as e:          # gone meanwhile, or not ours to signal
+        return f"pid {pid} could not be stopped: {e}"
+    for _ in range(30):
+        if _answers(url + "/") is None:
+            return None
+        time.sleep(0.1)
+    return None if _answers(url + "/") is None else f"pid {pid} did not stop"
+
+
+def _ensure_server(cfg):
     import sys
-    from . import config
+    from . import config, graphserver
     root = config.expand(cfg["beacon_runs"])
     os.makedirs(root, exist_ok=True)
     url, port = server_url(cfg), int(cfg["graph_port"])
     pidfile = config.home() / "graph-server.pid"
-    ours = _answers(url + "/")
-    if ours:
+    ours, code = _probe(url + "/")
+    if ours and code == graphserver.fingerprint():
         return url, "already running"
     replaced = ""
-    if ours is False:
+    if ours:
+        if not graphserver.main_checkout(cfg):
+            return url, (f"port {port}: ccbridge's graph server runs other code; only the main ccbridge checkout "
+                         f"replaces it, not {config.repo_root()}: left alone")
+        old = _own_server(pidfile, port)
+        if old is None:
+            return url, (f"port {port}: a ccbridge graph server runs other code, but graph-server.pid does not name "
+                         "it: left alone (stop it, then run `ccbridge graph` again)")
+        why = _stop_stale(old, url)
+        if why:
+            return url, f"port {port}: the graph server running other code: {why}: not started"
+        replaced = f"replaced the graph server running other code (pid {old}); "
+    elif ours is False:
         old = _old_server(pidfile, port)
         if old is None:
             return url, f"port {port} is taken by another program (not ccbridge's graph server): not started"
-        try:
-            os.kill(old, signal.SIGTERM)
-        except OSError as e:          # gone meanwhile, or not ours to signal
-            return url, f"port {port} is taken (pid {old} could not be stopped: {e}): not started"
-        for _ in range(30):
-            if _answers(url + "/") is None:
-                break
-            time.sleep(0.1)
+        why = _stop_stale(old, url)
+        if why:
+            return url, f"port {port} is taken ({why}): not started"
         replaced = f"replaced the old server without a Host check (pid {old}); "
-    config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     log = open(config.home() / "graph-server.log", "ab")
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
     p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), root],

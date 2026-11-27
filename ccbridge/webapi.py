@@ -1,0 +1,135 @@
+# -*- coding: utf-8 -*-
+"""The run board's read-only API and web files, served by the graph server (`graphserver.Handler` calls `route`).
+
+GET /api/runs.json       Contract B v2 (`webruns.runs_doc`): slots, repos, every run with a task dossier, needs
+GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes it; 404 when it has none yet,
+                         413 with a JSON error above `webread.JSON_MAX`)
+GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
+
+runs.json comes from plain file reads only (`webruns`: cached per (mtime_ns, size), no subprocess per request; a
+file being rewritten reads as missing: null fields, never a 500).
+Every /api answer: JSON, no-cache, nosniff, strong ETag (304 on If-None-Match); / and /web/: CSP + nosniff."""
+import hashlib
+import json
+import os
+import re
+import threading
+import time
+from pathlib import Path
+
+from . import config, webread, webruns
+from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
+
+WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
+TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
+         "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+JSON_TYPE = "application/json; charset=utf-8"
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+DEFAULT_WEB = Path(__file__).resolve().parent / "web"
+
+_lock = threading.Lock()
+_last = {}                               # the last runs.json: {"key": hash without "generated", "body": bytes}
+
+
+def runs_body(root):
+    """runs.json bytes. "generated" is when the content last changed, so an unchanged board keeps its ETag."""
+    doc = webruns.runs_doc(root)
+    key = hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    with _lock:
+        if _last.get("key") == key:
+            return _last["body"]
+    body = json.dumps(dict(doc, generated=time.time()), ensure_ascii=False).encode("utf-8")
+    with _lock:
+        _last.update(key=key, body=body)
+    return body
+
+
+def contained(root, *parts):
+    """realpath of root/parts when it lies inside realpath(root) (no `..`, no symlink out), else None."""
+    base = os.path.realpath(root)
+    p = os.path.realpath(os.path.join(base, *parts))
+    return p if p.startswith(base + os.sep) else None
+
+
+def run_graph(root, rid):
+    """-> (status, body bytes) for /api/run/<rid>.json."""
+    if not RUN_ID.fullmatch(rid) or rid in (".", ".."):
+        return 404, b'{"error": "no such run"}'
+    run_dir = contained(config.expand(root), rid)
+    if run_dir is None or not os.path.isdir(run_dir):
+        return 404, b'{"error": "no such run"}'
+    p = contained(config.expand(root), rid, "graph.json")
+    if p is None or os.path.dirname(p) != run_dir or not os.path.isfile(p):
+        return 404, b'{"error": "no graph.json yet"}'
+    try:
+        with open(p, "rb") as fh:
+            body = fh.read(webread.JSON_MAX + 1)     # never more than the cap in memory per request
+    except OSError:
+        return 404, b'{"error": "no graph.json yet"}'
+    if len(body) > webread.JSON_MAX:
+        return 413, json.dumps({"error": f"graph.json is larger than {webread.JSON_MAX} bytes"}).encode()
+    return 200, body
+
+
+def web_file(web_dir, name):
+    """-> (status, body, content type) for a web file; only flat names of the allowed kinds."""
+    if not WEB_NAME.fullmatch(name):
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    p = contained(web_dir, name)
+    if p is None or os.path.dirname(p) != os.path.realpath(web_dir) or not os.path.isfile(p):
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    try:
+        with open(p, "rb") as fh:
+            return 200, fh.read(), TYPES[name.rsplit(".", 1)[1]]
+    except OSError:
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+
+
+def etag(body):
+    return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
+
+
+def _send(h, status, body, ctype, headers, head):
+    tag = etag(body)
+    inm = h.headers.get("If-None-Match") or ""
+    if status == 200 and (inm.strip() == "*" or tag in [x.strip() for x in inm.split(",")]):
+        status, body = 304, b""
+    h.send_response(status)
+    if status != 304:
+        h.send_header("Content-Type", ctype)
+        h.send_header("Content-Length", str(len(body)))
+    h.send_header("ETag", tag)
+    h.send_header("Cache-Control", "no-cache")
+    h.send_header("X-Content-Type-Options", "nosniff")
+    for k, v in headers:
+        h.send_header(k, v)
+    h.end_headers()
+    if not head and status != 304:
+        h.wfile.write(body)
+
+
+def route(h, head=False):
+    """Answer `h` (a graphserver.Handler, Host already checked) when its path is the API, `/` or `/web/...`.
+    -> True when answered, False for every other path (served as static beacon_runs)."""
+    path = h.path.split("?", 1)[0].split("#", 1)[0]
+    root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)
+    if path == "/api/runs.json":
+        try:
+            body, st = runs_body(root), 200
+        except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
+            body, st = json.dumps({"error": f"runs.json failed: {type(e).__name__}"}).encode(), 500
+        _send(h, st, body, JSON_TYPE, (), head)
+        return True
+    if path.startswith("/api/run/") and path.endswith(".json"):
+        st, body = run_graph(root, path[len("/api/run/"):-len(".json")])
+        _send(h, st, body, JSON_TYPE, (), head)
+        return True
+    if path.startswith("/api/"):
+        _send(h, 404, b'{"error": "unknown endpoint"}', JSON_TYPE, (), head)
+        return True
+    if path == "/" or path.startswith("/web/"):
+        st, body, ctype = web_file(web, "index.html" if path == "/" else path[len("/web/"):])
+        _send(h, st, body, ctype, (("Content-Security-Policy", CSP),), head)
+        return True
+    return False

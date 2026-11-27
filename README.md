@@ -300,6 +300,8 @@ ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
 ccbridge plan close PLAN S5 done --evidence 12
 ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
 ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, print the URL
+ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
+ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ```
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
@@ -309,8 +311,52 @@ ccbridge graph [TASK]              # rewrite + serve any task's / plan's graph, 
   `http://127.0.0.1:8765/<run>/graph.html`. A server, not `file://`: Claude in Chrome does not open
   local files. It answers only requests whose `Host` header is `127.0.0.1:<port>`, `localhost:<port>` or
   `[::1]:<port>`; any other Host, or none, gets 403, so a web page cannot read the runs through DNS
-  rebinding. An older ccbridge's plain `http.server` named in the pid file is replaced; another program on
-  the port is left alone and reported.
+  rebinding. Only GET and HEAD (anything else: 405); nothing on the server changes state. Every answer
+  carries the fingerprint of the code the server started from: when the checkout's code differs (an
+  update), the next `graph` / `plan new` / `task new` stops that server and starts the new one, but only
+  when run from the main ccbridge checkout (a `.git` directory, as in `~/ccbridge`, which `bin/ccbridge`
+  runs; never a task worktree, a copy or a checkout under `worktrees_dir`), and only when
+  `~/.ccbridge/graph-server.pid` names it and that pid runs `-m ccbridge.graphserver <port>`. `graph`
+  is refused inside a worker session, like every command that writes or starts. Static files are served
+  only when their real path stays inside the runs directory (a symlink pointing out: 404), never as a
+  directory listing (404), with `X-Content-Type-Options: nosniff`. An
+  older ccbridge's plain `http.server` named in the pid file is replaced too; another program on the port,
+  or a ccbridge server the pid file does not name, is left alone and reported.
+- **The run board** at `http://127.0.0.1:8765/` is one tab for every run: a home page of repositories,
+  each repository's whole run history, plans with their tasks, tasks with their problems, live (the page
+  is `ccbridge/web/`); `task new`, `plan new`, `task show` and `graph` print a run's deep link
+  `http://127.0.0.1:8765/#run=<id>`. It is read-only: decisions still go through the ledger commands.
+  The page reads a JSON API, which you can also read yourself:
+  - `GET /api/runs.json` (Contract B v2): `{"schema": "ccbridge.runs/2", "generated", "slots":
+    {"running", "max"}, "repos": [...], "runs": [...], "needs": [...]}`.
+    `runs`: every run with a task dossier (plans, tasks, reviews; open and finished), newest `created`
+    first, at most 5000, each with `id`, `kind` (plan / task / review: a title starting "Independent
+    review"), `title`, `status` (as `board` shows it), `open`, `project` (the repo's basename, "other"
+    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast, mac, race), `plan`,
+    `inferred_plan` (without a `plan`: the one plan on the same repo created before the task and not
+    finished before it, else null), `links`, `done` / `total` (checklist problems), `q` / `v` / `p`
+    (open questions / candidates to verify / proposed problems), `job` (`id`, `state`, `elapsed_s`),
+    `ctx` (null for now), `queued_reason`, `created` / `updated` / `finished` (from `task.json`, never
+    file times), `duration_s` (finished, or now, minus created), `graph`, `data`. For an open run
+    `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
+    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds. The counts are null for a run without `graph.json` (an
+    older beacon). `repos`: one per project, newest activity first, with its run / running / needs
+    counts, open plans, last run and runs created per day over the last 14 days. `needs`: what waits for
+    the orchestrator (`question`, `verify`, `proposal`, `finish` when all problems are settled,
+    `job_ended`), each with `run`, `project`, `node` and a short `text`.
+  - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it next to `graph.html`) unchanged;
+    404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
+    16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
+  - JSON answers are `no-cache` with a strong `ETag` (`If-None-Match` -> 304); no CORS headers. `/` and
+    `/web/*` carry a strict `Content-Security-Policy`. Built from plain file reads, cached per file: no
+    subprocess per request; of a `graph.json` only what runs.json uses (counts, open questions, problem
+    statuses) stays in memory.
+- **Plan links.** `task new --plan PLAN` records the plan in the task's `task.json`; `plan link PLAN P<n>
+  TASK` records `links["P<n>"] = TASK` in the plan (and the task's plan when it has none; a task already
+  in another plan is refused, exit 2); `--clear` removes a link. A task that loses its step (cleared, or
+  the step re-pointed to another task) leaves the plan when no other step of that plan links it. Each is
+  logged in the plan's
+  `decisions.md`; `task show` prints a task's plan and a plan's links.
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
 - **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,
@@ -352,7 +398,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new ... --race N` / `race RACE_ID\|TASK` | N workers race on one task in separate worktrees; the first whose problems all pass wins / the race's workers and winner |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
-| `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL |
+| `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
+| `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |

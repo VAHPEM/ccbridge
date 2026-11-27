@@ -28,6 +28,12 @@ def cmd_task_new(args):
             orchestrator.race_check_args(race, args.worktree, holds)
         except orchestrator.OrchestratorError as e:
             raise UsageError(str(e))
+    plan = None
+    if getattr(args, "plan", None):
+        try:
+            plan = orchestrator.plan_of(args.plan).id
+        except (orchestrator.OrchestratorError, LookupError) as e:
+            raise UsageError(str(e))
     cfg = config.load()
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
@@ -37,8 +43,10 @@ def cmd_task_new(args):
             cfg, args.repo, title, spec, checklist, race, worktree_mode=args.worktree, links=args.link or [],
             model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
             sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window,
-            mast_policy=args.mast)
+            mast_policy=args.mast, plan=plan)
         print("\n".join(lines))
+        for sid in (rec or {}).get("siblings") or []:
+            print(f"  board {orchestrator.board_url(cfg, sid)}")
         if args.wait:
             return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
         return 0
@@ -46,9 +54,10 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=args.mast)
+        holds=holds, mast_policy=args.mast, plan=plan)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
+    print(f"  board {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
     return 0
@@ -84,6 +93,13 @@ def cmd_task_show(args):
           + (" (was wired before)" if d.get("pre_wired") else ""))
     if d.get("graph_url"):
         print(f"graph {d['graph_url']}")
+    print(f"board {orchestrator.board_url(cfg, t.id)}")
+    if d.get("plan"):
+        print(f"plan {d['plan']}")
+    links = d.get("links") if isinstance(d.get("links"), dict) else {}
+    if d.get("mode") == "plan":
+        print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
+            links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
     holds = list(d.get("holds") or [])
     print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \

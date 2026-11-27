@@ -1,14 +1,67 @@
 # -*- coding: utf-8 -*-
-"""The local graph server (`python -m ccbridge.graphserver PORT ROOT`): serves beacon_runs on 127.0.0.1:PORT
-for the browser, and only to requests whose Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`,
-`[::1]:PORT`); any other Host, or none, gets 403, so a web page cannot read the runs through DNS rebinding (its
-requests carry the attacker's host name). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server`
-tells this server from another program on the port by it). Standard library only."""
+"""The local graph server (`python -m ccbridge.graphserver PORT ROOT [WEB_DIR]`): serves beacon_runs on
+127.0.0.1:PORT for the browser, plus the run board (`webapi`: `/`, `/web/*`, `/api/*`), and only to requests whose
+Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`); any other Host, or none, gets
+403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
+GET and HEAD (any other method: 405); nothing changes state. Every answer carries `X-Ccbridge-Graph: 1`
+(`ledgerio.ensure_server` tells this server from another program on the port by it) and `X-Ccbridge-Code`, the
+fingerprint of the code it started from (`ensure_server` replaces a server whose code differs from the checkout's).
+Standard library only."""
 import functools
+import hashlib
 import http.server
 import sys
+from pathlib import Path
 
 MARK = "X-Ccbridge-Graph"
+CODE = "X-Ccbridge-Code"
+PKG = Path(__file__).resolve().parent
+
+
+def fingerprint(pkg=PKG):
+    """sha256 (16 hex) over every `ccbridge/*.py` (name + bytes): any change in the package changes it."""
+    h = hashlib.sha256()
+    for f in sorted(Path(pkg).glob("*.py")):
+        try:
+            data = f.read_bytes()
+        except OSError:
+            continue
+        h.update(f.name.encode() + b"\0" + data + b"\0")
+    return h.hexdigest()[:16]
+
+
+def pid_command(pidfile):
+    """(the pid in graph-server.pid, its command line from `ps`) or (None, "")."""
+    import subprocess
+    try:
+        pid = int(Path(pidfile).read_text().split()[0])
+        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None, ""
+    return pid, cmd.strip()
+
+
+def own_server(pidfile, port):
+    """The pid in graph-server.pid when that process runs `-m ccbridge.graphserver PORT ...` (ccbridge's own server,
+    replaced by `ledgerio.ensure_server` when its code is stale), else None: a server the pid file does not name, or
+    a pid now reused by another program, is never stopped."""
+    pid, cmd = pid_command(pidfile)
+    return pid if pid and f" -m ccbridge.graphserver {port} " in f" {cmd} " else None
+
+
+def main_checkout(cfg, root=None):
+    """True when this package runs from a main git checkout (`.git` is a directory: Ve's ~/ccbridge, the one
+    `bin/ccbridge` runs) outside worktrees_dir; False for a linked worktree (`.git` is a file), a copy without git
+    or a checkout under worktrees_dir. Only the main checkout replaces a running server (`ensure_server`), so a
+    worker's or another checkout's code never takes over the live board."""
+    import os
+    root = os.path.realpath(root or PKG.parent)
+    if not os.path.isdir(os.path.join(root, ".git")):
+        return False
+    wt = cfg.get("worktrees_dir") or ""
+    wt = os.path.realpath(os.path.expanduser(wt)) if wt else ""
+    return not (wt and (root == wt or root.startswith(wt + os.sep)))
 
 
 def allowed_hosts(port):
@@ -17,6 +70,8 @@ def allowed_hosts(port):
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     port = 0
+    code = ""
+    web_dir = None
 
     def host_ok(self):
         host = (self.headers.get("Host") or "").strip().lower()
@@ -24,27 +79,78 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header(MARK, "1")
+        if self.code:
+            self.send_header(CODE, self.code)
+        if getattr(self, "static", False):        # webapi's answers send their own nosniff
+            self.send_header("X-Content-Type-Options", "nosniff")
         super().end_headers()
+
+    def send_head(self):
+        """Static run files: only a file whose realpath stays inside the runs root (no symlink out), else 404."""
+        import os
+        base = os.path.realpath(self.directory)
+        real = os.path.realpath(self.translate_path(self.path))
+        if real != base and not real.startswith(base + os.sep):
+            self.send_error(404, "File not found")
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        self.send_error(404, "File not found")    # never a directory listing of the runs root
+        return None
 
     def refuse(self):
         self.send_error(403, "Forbidden: unknown Host")
 
     def do_GET(self):
+        from . import webapi
         if not self.host_ok():
             return self.refuse()
+        if webapi.route(self):
+            return None
+        self.static = True
         return super().do_GET()
 
     def do_HEAD(self):
+        from . import webapi
         if not self.host_ok():
             return self.refuse()
+        if webapi.route(self, head=True):
+            return None
+        self.static = True
         return super().do_HEAD()
 
+    def not_allowed(self):
+        if not self.host_ok():
+            return self.refuse()
+        self.send_response(405)
+        self.send_header("Allow", "GET, HEAD")
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", "19")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(b"method not allowed\n")
+        return None
 
-def serve(port, root, bind="127.0.0.1"):
-    handler = functools.partial(type("H", (Handler,), {"port": int(port)}), directory=root)
-    with http.server.ThreadingHTTPServer((bind, int(port)), handler) as srv:
+    def __getattr__(self, name):
+        # BaseHTTPRequestHandler dispatches to do_<METHOD>: every method but GET / HEAD answers 405 (not 501)
+        if name.startswith("do_"):
+            return self.not_allowed
+        raise AttributeError(name)
+
+
+def make_server(port, root, bind="127.0.0.1", web_dir=None):
+    """The server object (tests run it on a thread with a temp web dir); `serve` runs it forever."""
+    cls = type("H", (Handler,), {"port": int(port), "code": fingerprint(),
+                                 "web_dir": str(web_dir) if web_dir else None})
+    handler = functools.partial(cls, directory=str(root))
+    return http.server.ThreadingHTTPServer((bind, int(port)), handler)
+
+
+def serve(port, root, bind="127.0.0.1", web_dir=None):
+    with make_server(port, root, bind, web_dir) as srv:
         srv.serve_forever()
 
 
 if __name__ == "__main__":
-    serve(sys.argv[1], sys.argv[2])
+    serve(sys.argv[1], sys.argv[2], web_dir=sys.argv[3] if len(sys.argv) > 3 else None)

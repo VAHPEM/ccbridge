@@ -120,6 +120,14 @@ def main(argv):
                         p["status"] = "done"
                 why = "gate_no_open_problems"
             ledger.save(run, data)
+        # a test seam: the ledger already holds this session's outcome (a question, a candidate) but the job has not
+        # ended yet (a loaded Mac between beacon's write and its exit); held until the test creates this file
+        after = os.environ.get("FAKE_BEACON_AFTER_SAVE_HOLD")
+        if after and not os.path.exists(after):
+            with open(after + ".waiting", "a") as fh:
+                fh.write(f"{os.getpid()}\n")
+        while after and not os.path.exists(after) and not stop["v"]:
+            time.sleep(0.05)
         with open(os.path.join(run, "watch.jsonl"), "a") as fh:
             fh.write(json.dumps({"event": "session", "n": n, "result": {"subtype": "success", "cost_usd": 0.5},
                                  "gate": {"action": "allow", "why": why}}) + "\n")

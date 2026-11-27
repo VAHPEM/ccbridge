@@ -10,6 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
 
 hermetic_env.scrub(os.environ, sys.path)
+from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
 
 import pytest  # noqa: E402

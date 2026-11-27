@@ -44,8 +44,28 @@ class TaskBase(Base):
                       "--checklist", str(self.ck), *more, extra_env=extra_env).stdout
         return tasks.resolve(), out
 
+    SETTLING = ("ask", "pending", "propose")     # fake-beacon scenarios whose session ends by itself after its write
+    HOLDS = ("FAKE_BEACON_WAIT_FILE", "FAKE_BEACON_PROPOSE_FILE", "FAKE_BEACON_AFTER_SAVE_HOLD", "FAKE_BEACON_SLEEP")
+
     def tick(self, wait=120, extra_env=None):
-        return self.cc("tick", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
+        """`tick --wait`; in a scenario whose session ends by itself (no hold seam), then also until no beacon job
+        still runs: the tick wakes on the question / candidate / proposed problem, which beacon writes before its
+        session ends, and the next command (`continue`, `finish`, `run` in the same checkout) needs the job ended."""
+        p = self.cc("tick", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
+        env = dict(self.env, **(extra_env or {}))
+        if env.get("FAKE_BEACON_SCENARIO") in self.SETTLING and not any(env.get(k) for k in self.HOLDS):
+            self.settle_all()
+        return p
+
+    def settle_all(self, within=120):
+        """Until no beacon job of this test's home runs (each fake beacon session ends by itself)."""
+        from ccbridge import jobs
+        end = time.time() + within
+        while time.time() < end:
+            if not [j for j in jobs.active_jobs() if j.meta.get("kind") == "beacon"]:
+                return
+            time.sleep(0.05)
+        self.fail(f"a beacon job still runs after {within} s")
 
     # --- a `tick --wait` in the background, observed through events instead of fixed sleeps ----------------------
     def start_tick(self, wait=120, extra_env=None, interval="0.2"):
@@ -74,6 +94,18 @@ class TaskBase(Base):
         out, err = p.communicate(timeout=within)
         return p.returncode, out + err
 
+    def settle(self, t, within=120):
+        """Until the task's job has ended (status no longer `running`) -> the task re-read. `tick --wait` returns as
+        soon as the ledger holds a question or a candidate, which beacon writes before its session ends: a
+        `continue` / `finish` right after the tick would see `running` on a loaded Mac."""
+        end = time.time() + within
+        while time.time() < end:
+            cur = tasks.resolve(t.id)
+            if cur.status() != "running":
+                return cur
+            time.sleep(0.05)
+        self.fail(f"task {t.id} still running after {within} s")
+
     def ledger(self, t):
         return json.loads((Path(t.data["beacon_run"]) / "ledger.db").read_text())
 
@@ -88,6 +120,7 @@ class TestTaskFlow(TaskBase):
         self.assertIn("NEEDS YOU", p.stdout)
         self.assertIn("1 open question", p.stdout)
         self.assertIn("ctx 42k", p.stdout)
+        self.settle(t)
         q = self.cc("questions", t.id).stdout
         self.assertIn("#1 [need_info] on P1: Which name?", q)
         self.cc("answer", t.id, "1", "Ada", "--why", "spec: Ve answered name = Ada")
@@ -132,10 +165,12 @@ class TestTaskFlow(TaskBase):
         p = self.tick(extra_env=env)
         self.assertIn("1 candidate(s) to verify", p.stdout)
         self.assertIn("candidate: the answer is 42", self.cc("questions", t.id).stdout)
+        self.settle(t)
         self.cc("verify", t.id, "P1", "--reject", "wrong format", "--why", "spec wants a sentence")
         self.assertEqual(self.ledger(t)["problems"][0]["status"], "in_progress")
         self.cc("task", "continue", t.id, extra_env=env)
         self.tick(extra_env=env)
+        self.settle(t)
         self.cc("verify", t.id, "P1", "--accept", "--why", "checked it myself")
         self.assertEqual(self.ledger(t)["problems"][0]["status"], "done")
         self.assertIn("reject P1", t.read("decisions.md"))
@@ -149,6 +184,7 @@ class TestTaskFlow(TaskBase):
         env = {"FAKE_BEACON_SCENARIO": "ask"}
         t, _ = self.new_task(extra_env=env)
         self.tick(extra_env=env)
+        self.settle(t)
         p = self.cc("task", "continue", t.id, check=False, extra_env=env)
         self.assertEqual(p.returncode, 2)
         self.assertIn("answer #1 first", p.stderr)
@@ -166,9 +202,59 @@ class TestTaskFlow(TaskBase):
     def test_finish_refuses_open_problems(self):
         t, _ = self.new_task(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
         self.tick(extra_env={"FAKE_BEACON_SCENARIO": "ask"})
+        self.settle(t)
         p = self.cc("task", "finish", t.id, check=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("problems not done: P1 blocked", p.stderr)
+
+
+class TestUnderLoad(TaskBase):
+    """The loaded-Mac window made deterministic: beacon has written the question / candidate to the ledger, so
+    `tick --wait` returns, but its session has not ended yet (FAKE_BEACON_AFTER_SAVE_HOLD keeps it there until the
+    test releases it). Without `settle` the `continue` / `finish` meets `running`."""
+
+    def held(self, scenario):
+        """The tick takes its baseline before beacon writes the question / candidate (a loaded Mac: the job's start
+        is slow), so that write is what wakes the tick, while the job still runs after it."""
+        go, hold = self.tmp / f"go-{scenario}", self.tmp / f"after-save-{scenario}"
+        env = {"FAKE_BEACON_SCENARIO": scenario, "FAKE_BEACON_WAIT_FILE": str(go),
+               "FAKE_BEACON_AFTER_SAVE_HOLD": str(hold)}
+        t, _ = self.new_task(extra_env=env)
+        p = self.start_tick(wait=60, extra_env=env)
+        self.wait_marks(p, p.baseline)                                # the event: the tick's baseline is taken
+        go.write_text("go\n")                                        # now beacon writes the ledger
+        rc, out = self.end_tick(p)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("NEEDS YOU", out)
+        self.wait_text(Path(str(hold) + ".waiting"), "")              # the job sits after the write
+        self.assertEqual(tasks.resolve(t.id).status(), "running")     # the window the race lived in
+        return t, hold, {"FAKE_BEACON_SCENARIO": scenario}
+
+    def test_under_load_continue_refused_until_the_question_is_answered(self):
+        t, hold, env = self.held("ask")
+        early = self.cc("task", "continue", t.id, check=False, extra_env=env)
+        self.assertIn(f"task {t.id} is running", early.stderr)          # what the old test saw under load
+        hold.write_text("go\n")
+        self.settle(t)
+        p = self.cc("task", "continue", t.id, check=False, extra_env=env)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("answer #1 first", p.stderr)
+
+    def test_under_load_finish_refuses_open_problems(self):
+        t, hold, _ = self.held("ask")
+        hold.write_text("go\n")
+        self.settle(t)
+        p = self.cc("task", "finish", t.id, check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("problems not done: P1 blocked", p.stderr)
+
+    def test_under_load_verify_then_continue_after_a_candidate(self):
+        t, hold, env = self.held("pending")
+        hold.write_text("go\n")
+        self.settle(t)
+        self.cc("verify", t.id, "P1", "--reject", "wrong format", "--why", "spec wants a sentence")
+        self.cc("task", "continue", t.id, extra_env=env)
+        self.assertEqual(self.settle(t).status(), "needs_orchestrator")
 
 
 class TestParallel(TaskBase):

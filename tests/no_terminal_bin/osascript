@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test shim (tests/no_real_terminal.py puts this directory first on PATH): a test never reaches the real
+# osascript / open, so no Terminal window, notification or Apple Events prompt comes from the suite.
+if [ -n "$CCBRIDGE_TEST_TERMINAL_LOG" ]; then
+    printf '%s %s\n' "$(basename "$0")" "$*" >> "$CCBRIDGE_TEST_TERMINAL_LOG"
+fi
+echo "$(basename "$0"): blocked by the ccbridge test suite (tests never open real Terminal windows)" >&2
+exit 1

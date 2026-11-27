@@ -259,6 +259,21 @@ class TestMastRev3Policy(Rev3Unit):
 
 
 class TestMastRev3BareJob(MastTaskBase):
+    def cleanup_without_terminal(self):
+        """`ccbridge cleanup` in this process with its window part answered by a stub: the real one opens a helper
+        Terminal window (`open -a Terminal`) and waits up to 120 s for it (tests never open real windows, see
+        tests/no_real_terminal.py); its own tests are test_windows' TestCleanup*."""
+        import io
+        from contextlib import redirect_stdout
+        from ccbridge import cli, windows
+        buf = io.StringIO()
+        nothing = {"closed": [], "would_close": [], "kept": [], "errors": []}
+        with mock.patch.object(windows, "cleanup", lambda dry_run=False: dict(nothing)), \
+                mock.patch.dict(os.environ, {k: v for k, v in self.env.items() if k.startswith(("CCBRIDGE_", "FAKE_"))}), redirect_stdout(buf):
+            rc = cli.main(["cleanup"])
+        self.assertEqual(rc, 0, buf.getvalue())
+        return buf.getvalue()
+
     def bare(self, d, *extra, check=True):
         return self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--allow-labhand", *extra,
                        "--no-window", check=check)
@@ -292,7 +307,7 @@ class TestMastRev3BareJob(MastTaskBase):
         rec, _ = mast.wire(str(d), str(self.tmp / "oldrun2"), {"policy": str(self.policy), "bin": self.mast_bin},
                            None, lambda r: None)
         old2.update(mast_wiring=rec, status="done")
-        out = self.cc("cleanup").stdout
+        out = self.cleanup_without_terminal()
         self.assertIn(f"job {old2.id}: its wiring stripped", out)
         self.assertFalse((Path(d) / MCP).exists() and "mast" in self.files(d)[0].get("mcpServers", {}))
         # (3) a plain --allow-labhand start warns when mcp__labhand is denied there

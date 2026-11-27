@@ -51,6 +51,12 @@ class RateLimitBase(TaskBase):
     def board(self, extra_env=None):
         return self.cc("board", extra_env=extra_env).stdout
 
+    def warnings(self, out):
+        """The board's WARNING lines, less the leftover-process line (jobstray.summary): that one lists every orphan
+        of this user started while a test's job ran, so on a loaded Mac (other test workers, other Claude Code jobs)
+        it shows up in any test; its own tests are test_stray_noise / test_mast_rev5."""
+        return [ln for ln in out.splitlines() if "WARNING" in ln and "process(es) left after a job ended" not in ln]
+
     def needs(self, out):
         return out.split("NEEDS YOU", 1)[1] if "NEEDS YOU" in out else ""
 
@@ -152,7 +158,7 @@ class TestBoardRateLimit(RateLimitBase):
         self.assertIn(f"{t.id}: ended at the usage limit (resets {hm(until)} (9pm (Asia/Saigon))): "
                       f"`ccbridge task continue {t.id}` after the reset resumes it", out)
         self.assertNotIn("waiting for the usage limit", out)       # it no longer waits: it ended
-        self.assertNotIn("WARNING", out)
+        self.assertEqual(self.warnings(out), [], out)
         dig = self.cc("digest", t.last_job.id).stdout
         self.assertIn("USAGE LIMIT: ended at the usage limit", dig)
         self.assertIn(f"ccbridge task continue {t.id}", dig)
@@ -213,7 +219,7 @@ class TestBoardRateLimitHeader(RateLimitBase):
         other = self.tmp / "other"
         other.mkdir()
         u = self.running_task(repo=other)
-        self.assertNotIn("WARNING", self.board())
+        self.assertEqual(self.warnings(self.board()), [])
         until = time.time() + 3600
         self.wait_event(t, until=until, reset="1pm (Asia/Saigon)")
         out = self.board()
@@ -238,7 +244,7 @@ class TestBoardRateLimitHeader(RateLimitBase):
     def _header_gone_after_the_reset(self, board_env=None):
         t = self.running_task()
         self.wait_event(t, until=time.time() + 600)
-        self.assertIn("WARNING", self.board(board_env))
+        self.assertTrue(self.warnings(self.board(board_env)))
         # the clock passes the reset: the same event, its `until` now behind the wall clock (no fixed sleep racing a
         # slow board render against a 2 s reset)
         watch = Path(t.data["beacon_run"]) / "watch.jsonl"
@@ -247,7 +253,7 @@ class TestBoardRateLimitHeader(RateLimitBase):
         self.assertEqual(ev["event"], "wait")
         ev["until"] = time.time() - 1
         watch.write_text("\n".join(lines[:-1] + [json.dumps(ev)]) + "\n")
-        self.assertNotIn("WARNING", self.board(board_env))
+        self.assertEqual(self.warnings(self.board(board_env)), [])
 
     def test_board_ratelimit_header_doctor_warns(self):
         t = self.running_task()
@@ -261,3 +267,46 @@ class TestBoardRateLimitHeader(RateLimitBase):
         self.go.write_text("go\n")
         self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         self.assertNotIn("usage limit", self.cc("doctor", check=False).stdout)
+
+
+class TestBoardRateLimitUnderLoad(RateLimitBase):
+    """A loaded Mac: some other process of this user (another test worker's, another Claude Code job's) is orphaned
+    while this test's job runs. The job's end sweep lists it (jobstray: outside the job's dir, not killed) and
+    `board` adds the leftover-process WARNING line, which the usage-limit test used to take for its own."""
+
+    def foreign_orphan(self):
+        p = subprocess.Popen(["/bin/sh", "-c", "sleep 300 >/dev/null 2>&1 & echo $!"], cwd="/tmp",
+                             stdout=subprocess.PIPE, text=True, start_new_session=True)
+        pid = int(p.communicate(timeout=30)[0].split()[0])
+        self.addCleanup(self._kill, pid)
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:          # the event: launchd adopted it (ppid 1)
+            r = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
+            if r.stdout.strip() == "1":
+                return pid
+            time.sleep(0.05)
+        self.fail(f"pid {pid} never became an orphan")
+
+    @staticmethod
+    def _kill(pid):
+        import os
+        import signal
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+
+    def test_under_load_board_ratelimit_ended_usage_limit_with_a_foreign_orphan(self):
+        until = time.time() + 7 * 3600
+        env = {"FAKE_BEACON_SCENARIO": "usage_limit", "FAKE_BEACON_UNTIL": str(until)}
+        t, _ = self.new_task(extra_env=env)
+        t = tasks.resolve(t.id)
+        self.wait_text(Path(str(self.go) + ".waiting"), "")         # the job's child runs (its start is `since`)
+        pid = self.foreign_orphan()
+        self.go.write_text("go\n")
+        self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
+        out = self.board()
+        self.assertIn(pid, [s[0] for s in tasks.resolve(t.id).last_job.meta.get("stray") or []], out)
+        self.assertIn("process(es) left after a job ended", out)    # the line that broke the old assertion
+        self.assertIn(f"{t.id}: ended at the usage limit", out)
+        self.assertEqual(self.warnings(out), [], out)

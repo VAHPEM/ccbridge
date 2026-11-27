@@ -172,10 +172,11 @@ class CspStatic(unittest.TestCase):
         self.assertIn("review", {r["kind"] for r in doc["runs"]})
         self.assertTrue(any(r["inferred_plan"] == PLAN for r in doc["runs"]))
         for x in doc["repos"]:
-            self.assertEqual(set(x), {"project", "repo", "runs", "running", "needs", "updated", "active_plans", "last_run", "activity"})
+            self.assertEqual(set(x), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator", "updated",
+                                      "active_plans", "last_run", "activity"})
             self.assertEqual(len(x["activity"]), 14)
         for n in doc["needs"]:
-            self.assertEqual(set(n), {"run", "project", "kind", "node", "text"})
+            self.assertEqual(set(n), {"run", "project", "kind", "node", "text", "who"})
         with open(os.path.join(FIX, "task_graph.json"), encoding="utf-8") as f:
             g = json.load(f)
         self.assertEqual(g["schema"], "beacon.graph/1")
@@ -232,7 +233,7 @@ class Logic(unittest.TestCase):
         self.assertTrue(out["sorted"])
         self.assertEqual(out["repos"], ["ccbridge", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe", "other"])
         self.assertNotIn("../x", out["needs"])
-        self.assertEqual(len(out["needs"]), 4)
+        self.assertEqual(len(out["needs"]), 2)               # Ve's decisions only; Claude's four go to `handling`
         self.assertEqual(out["slots"], {"running": 4, "max": 8})
         self.assertEqual(out["bad"], ["threw"] * 5)
         m = out["m"]
@@ -297,7 +298,7 @@ class Logic(unittest.TestCase):
           const ids = (q) => B.repoRuns(n.runs, n.needs, B.parseRoute("#/r/ccbridge?" + q)).map((r) => r.id);
           return {all: R(""), running: R("side=running"), needs: ids("side=needs"), noplan: R("side=noplan"),
                   done: R("status=done"), review: R("kind=review"), plan: ids("plan=%s"), none: R("plan=none"),
-                  q: ids("q=board%%20polish"), qstatus: R("q=queued"), counts: B.sideCounts(n.runs, n.needs, "ccbridge"),
+                  q: ids("q=board%%20polish"), qstatus: R("q=queued"), counts: B.sideCounts(n.runs, n.needs, "ccbridge", n.handling),
                   other: B.repoRuns(n.runs, n.needs, B.parseRoute("#/r/nope")).length};
         """ % PLAN)
         self.assertEqual(out["all"], 63)
@@ -311,7 +312,8 @@ class Logic(unittest.TestCase):
         self.assertIn(INFER, out["plan"])
         self.assertEqual(out["q"], [INFER])
         self.assertEqual(out["qstatus"], 1)
-        self.assertEqual(out["counts"], {"all": 63, "running": 3, "needs": 2, "noplan": 58, "plans": 1, "needItems": 4})
+        self.assertEqual(out["counts"], {"all": 63, "running": 3, "needs": 2, "noplan": 58, "plans": 1, "needItems": 2,
+                                         "claude": 2})
         self.assertEqual(out["other"], 0)
 
     def test_v3_route_parse_serialize(self):
@@ -436,16 +438,16 @@ class App(unittest.TestCase):
         self.assertEqual(out["cls"], "dash")
         self.assertEqual(out["crumb"], "ccbridge")
         self.assertEqual(out["nav"], "Repositories7")
-        self.assertEqual(out["tab"], "(4) ccbridge")
-        self.assertEqual(out["names"], ["ccbridge4 need you", "mast", "labhand", "trafficforge"])   # "other": grouped
+        self.assertEqual(out["tab"], "(2) ccbridge")
+        self.assertEqual(out["names"], ["ccbridge2 need you", "mast", "labhand", "trafficforge"])   # "other": grouped
         self.assertEqual(out["line0"], "Plan in progress: Run board: one page for a whole run · 2 of 7 steps")
         self.assertEqual(out["meta0"], " 3 running63 runsupdated 1 min ago")
         self.assertEqual(out["line2"], "Last run: beacon — write graph.json next to graph.html (done)")
         self.assertEqual(len(out["bars"]), 14)
         self.assertTrue(all(re.fullmatch(r"h(10|[0-9])", b) for b in out["bars"]))
-        self.assertEqual(len(out["needs"]), 4)
-        self.assertEqual(out["needs"][0], ["Question waiting on P1.S1: ccbridge — the run board page (one tab for a whole run: "
-                                           "plan + all its tasks)", PAGE_URL + "?p=P1.S1"])
+        self.assertEqual(len(out["needs"]), 2)
+        self.assertEqual(out["needs"][0], ["Your decision: ccbridge — the run board page (one tab for a whole run: "
+                                           "plan + all its tasks)", PAGE_URL])
         self.assertEqual(len(out["live"]), 5)               # 4 running jobs + the queued task
         self.assertTrue(out["live"][-1].endswith("queued"))
         self.assertTrue(out["slots"])
@@ -499,8 +501,8 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["hash"], "#/r/ccbridge?page=4")
         self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
-        self.assertEqual(out["nav"], "Runs63Plans1Needs you4")
-        self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Run board: one page for a whole run5",
+        self.assertEqual(out["nav"], "Runs63Plans1Needs you2")
+        self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Run board: one page for a whole run5",
                                        "Tasks without a plan58"])
         self.assertEqual(out["title"], "All runs")
         self.assertEqual(out["head"], "63 runs")
@@ -516,7 +518,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["pushes"], ["#/r/ccbridge?page=4", "#/r/ccbridge?kind=review"])   # a filter resets the page
         self.assertTrue(out["reviews"] and set(out["reviews"]) == {"Review"})
         self.assertEqual(out["plans"], [PLAN_URL])
-        self.assertEqual(out["needs"], 4)
+        self.assertEqual(out["needs"], 2)
         self.assertEqual(out["noplan"], "58 runs")
 
     def test_v3_plan_wave_graph(self):
@@ -538,7 +540,7 @@ class App(unittest.TestCase):
                   other: txt(page).includes("Other tasks"), paths: [...new Set(t.srv.log.map((l) => l.path))]};
         """ % json.dumps(PLAN_URL))
         self.assertEqual(out["title"], "Run board: one page for a whole run plan")
-        self.assertEqual(out["sum"], "StatusIn progressStartedtoday 09:00Duration3h 00mSteps2 of 7 doneTasks5 · 3 runningNeeds you4")
+        self.assertEqual(out["sum"], "StatusIn progressStartedtoday 09:00Duration3h 00mSteps2 of 7 doneTasks5 · 3 runningNeeds you2")
         self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
         self.assertEqual(out["links"], 2)
         w1 = out["jobs"][0]
@@ -873,7 +875,7 @@ class App(unittest.TestCase):
           return {home, tab: t.doc.title, task: txt(u.$("page")), repos: cls(u.$("page"), "repo").length};
         """)
         self.assertIn("No runs yet.", out["home"])
-        self.assertIn("Nothing waits for you.", out["home"])
+        self.assertIn("Nothing needs your decision.", out["home"])
         self.assertIn("Nothing runs.", out["home"])
         self.assertEqual(out["tab"], "ccbridge")
         self.assertIn("No checklist problems yet.", out["task"])
@@ -959,21 +961,21 @@ class Round3(unittest.TestCase):
     def test_plain_needs_rendered(self):
         out = app(js("""
           const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
-          body.needs.push({run: $BEACON, project: "labhand", kind: "finish", node: null,
+          body.needs.push({run: $BEACON, project: "labhand", kind: "finish", node: null, who: "ve",
                            text: "all problems settled: `ccbridge task finish " + $BEACON + "`"});
           const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
           const rows = cls(t.$("page"), "nrow");
           const fin = rows.find((a) => txt(cls(a, "tt")[0]).startsWith("Ready to finish"));
           await t.go("#/r/labhand/needs");
           return {fin: [txt(cls(fin, "tt")[0]), txt(cls(fin, "sub")[0]), fin.getAttribute("title")],
-                  q: [txt(cls(rows[0], "tt")[0]), txt(cls(rows[0], "sub")[0])],
+                  q: [txt(cls(rows[1], "tt")[0]), txt(cls(rows[1], "sub")[0])],
                   tick: txt(t.$("page")).includes("`"), cli: txt(t.$("page")).includes("ccbridge task"),
                   repoNeeds: cls(t.$("page"), "nrow").map((a) => txt(cls(a, "tt")[0]))};
         """, BEACON=BEACON))
         self.assertEqual(out["fin"], ["Ready to finish: beacon — write graph.json next to graph.html", "labhand",
                                       "all problems settled: `ccbridge task finish %s`" % BEACON])
-        self.assertTrue(out["q"][0].startswith("Question waiting on P1.S1: ccbridge — the run board page"))
-        self.assertEqual(out["q"][1], "ccbridge · fake DOM or jsdom for the node tests?")   # plain text stays as context
+        self.assertEqual(out["q"][0], "Your decision: Independent review — run board API: Host check, ETag and the 405 path")
+        self.assertEqual(out["q"][1], "ccbridge · Delete the old review data outside the repo?")   # plain text stays as context
         self.assertFalse(out["tick"])
         self.assertFalse(out["cli"])
         self.assertEqual(out["repoNeeds"], ["Ready to finish: beacon — write graph.json next to graph.html"])
@@ -1002,9 +1004,9 @@ class Round3(unittest.TestCase):
           await t.go("#/?q=wb-tmp");
           return {before, opened, filtered: names(), closedAgain: cls(t.$("page"), "grp")[0].getAttribute("aria-expanded")};
         """)
-        self.assertEqual(out["before"], [["ccbridge4 need you", "mast", "labhand", "trafficforge"],
+        self.assertEqual(out["before"], [["ccbridge2 need you", "mast", "labhand", "trafficforge"],
                                          "▸Other repositories (3) small, idle for a day", "false", True])
-        self.assertEqual(out["opened"], [["ccbridge4 need you", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe",
+        self.assertEqual(out["opened"], [["ccbridge2 need you", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe",
                                           "other"], "true", True])
         self.assertEqual(out["filtered"], ["wb-tmp"])            # a filter opens the group
         self.assertEqual(out["closedAgain"], "true")
@@ -1364,6 +1366,92 @@ class Round3(unittest.TestCase):
         self.assertEqual(out["task"]["tabs"], ["Steps5", "Timeline8"])
         self.assertTrue(out["noplan"]["bc"].startswith("ccbridge/"))
         self.assertEqual(out["noplan"]["bc"].count("/"), 1)
+
+
+class NeedsSplit(unittest.TestCase):
+    """"Needs you" is Ve's: only NEED items with who == "ve"; Claude's (the orchestrator's) items sit in a quiet panel."""
+
+    def test_needs_split_normalize(self):
+        out = run_node("""
+          const doc = {runs: [], needs: [
+            {run: "a", project: "p", kind: "decision", who: "ve", text: "push?"},
+            {run: "b", project: "p", kind: "finish", who: "orchestrator", text: "x"},
+            {run: "c", project: "p", kind: "question", text: "no who"},
+            {run: "d", project: "p", kind: "verify", who: "VE", text: "not exactly ve"}]};
+          const n = B.normalizeRuns(doc);
+          return {needs: n.needs.map((x) => [x.run, x.kind, x.who]), handling: n.handling.map((x) => [x.run, x.who]),
+                  tab: B.tabTitle(n.needs)};
+        """)
+        self.assertEqual(out["needs"], [["a", "decision", "ve"]])
+        self.assertEqual(out["handling"], [["b", "orchestrator"], ["c", "orchestrator"], ["d", "orchestrator"]])
+        self.assertEqual(out["tab"], "(1) ccbridge")
+
+    def test_needs_split_sentences(self):
+        out = run_node("""
+          const n = (kind, node) => ({run: "r1", project: "p", kind, node: node || null, text: "x"});
+          return [B.handlingSentence(n("finish")), B.handlingSentence(n("question", "P1")), B.handlingSentence(n("verify", "P3")),
+                  B.handlingSentence(n("proposal", "P5")), B.handlingSentence(n("job_ended")),
+                  B.handlingChip(["finish"]), B.handlingChip(["verify", "finish"]), B.handlingChip(["job_ended"])];
+        """)
+        self.assertEqual(out, ["Ready to merge — Claude is checking it", "Claude answers a worker question",
+                               "Claude verifies P3", "Proposed problem P5 waits for Claude",
+                               "Job ended — Claude decides the next step", "ready to merge", "Claude reviewing",
+                               "Claude reviewing"])
+
+    def test_needs_split_home_two_panels(self):
+        out = app("""
+          const t = await H.boot();
+          const page = t.$("page");
+          const aside = page.findAll((e) => e.tagName === "ASIDE")[0];
+          const boxes = cls(aside, "box");
+          const quiet = boxes.find((b) => b.hasClass("quiet"));
+          return {heads: boxes.map((b) => txt(cls(b, "bh")[0])), tab: t.doc.title,
+                  ve: cls(aside, "nrow").map((a) => txt(cls(a, "tt")[0])),
+                  orch: cls(quiet, "hrow").map((a) => [txt(cls(a, "tt")[0]), txt(cls(a, "sub")[0]), a.getAttribute("href")]),
+                  purple: cls(quiet, "need").length + cls(quiet, "i-need").length + cls(quiet, "nrow").length,
+                  quietAfterNeeds: boxes.indexOf(quiet) === 1};
+        """)
+        self.assertEqual(out["heads"][:2], ["Needs you2", "Claude is handling (4)"])
+        self.assertEqual(out["tab"], "(2) ccbridge")
+        self.assertTrue(all(v.startswith("Your decision: ") for v in out["ve"]) and len(out["ve"]) == 2)
+        self.assertEqual([o[0] for o in out["orch"]], ["Claude answers a worker question", "Claude verifies P2",
+                                                       "Proposed problem P4 waits for Claude",
+                                                       "Job ended — Claude decides the next step"])
+        self.assertTrue(out["orch"][0][1].startswith("ccbridge — the run board page"))     # the run's title
+        self.assertEqual(out["orch"][0][2], PAGE_URL + "?p=P1.S1")                         # a click opens the run
+        self.assertEqual(out["purple"], 0)
+        self.assertTrue(out["quietAfterNeeds"])
+
+    def test_needs_split_only_orchestrator_items(self):
+        """Ve's report: two `finish` items for settled runs showed as "Needs you"; they are Claude's."""
+        out = app(js("""
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          body.needs = [{run: $PAGE, project: "ccbridge", kind: "finish", node: null, text: "settled"},
+                        {run: $API, project: "ccbridge", kind: "finish", node: null, who: "orchestrator", text: "settled"}];
+          body.repos.forEach((x) => { x.needs = 0; });
+          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
+          const home = {text: txt(t.$("page")), nrow: cls(t.$("page"), "nrow").length, tab: t.doc.title,
+                        orch: cls(t.$("page"), "hrow").map((a) => txt(cls(a, "tt")[0])), badges: cls(t.$("page"), "need").map(txt)};
+          await t.go("#/r/ccbridge/needs");
+          const tabPage = {text: txt(t.$("page")), nav: txt(t.$("nav"))};
+          await t.go("#/r/ccbridge?side=claude");
+          const side = cls(t.$("page"), "side")[0].findAll((e) => e.tagName === "A").map(txt);
+          const rows = cls(t.$("page"), "row").filter((r) => !r.hasClass("nrow"));
+          return {home, tabPage, side, title: txt(cls(t.$("page"), "title")[0]),
+                  chips: rows.map((r) => txt(cls(r, "chip")[0])), purple: rows.map((r) => cls(r, "need").length)};
+        """, PAGE=PAGE, API=API))
+        self.assertEqual(out["home"]["nrow"], 0)
+        self.assertIn("Nothing needs your decision.", out["home"]["text"])
+        self.assertEqual(out["home"]["tab"], "ccbridge")
+        self.assertEqual(out["home"]["orch"], ["Ready to merge — Claude is checking it"] * 2)
+        self.assertEqual(out["home"]["badges"], ["0"])                    # the Needs you header count only
+        self.assertIn("Nothing needs your decision.", out["tabPage"]["text"])
+        self.assertEqual(out["tabPage"]["nav"], "Runs63Plans1Needs you0")
+        self.assertIn("Needs you0", out["side"])
+        self.assertIn("Waiting on Claude2", out["side"])
+        self.assertEqual(out["title"], "Waiting on Claude")
+        self.assertEqual(out["chips"], ["ready to merge", "ready to merge"])
+        self.assertEqual(out["purple"], [0, 0])
 
 
 if __name__ == "__main__":

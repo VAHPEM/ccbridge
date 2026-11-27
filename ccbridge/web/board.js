@@ -24,9 +24,10 @@
   const MORPH_ATTRS = ["class", "role", "title", "href", "type", "data-k", "aria-label", "aria-hidden", "aria-expanded",
     "aria-current", "tabindex", "disabled"];
   const KINDS = ["plan", "task", "review"];
-  const SIDES = ["all", "running", "needs", "noplan"];
+  const SIDES = ["all", "running", "needs", "claude", "noplan"];
+  // NEED kinds; `who` says whose they are: only "ve" items are "Needs you", the rest is Claude's (the orchestrator's) queue
   const NEED_KINDS = { question: "Question", verify: "Verify", proposal: "Proposed problem", finish: "Ready to finish",
-    job_ended: "Job ended" };
+    job_ended: "Job ended", decision: "Decision" };
   // status -> icon class (ccbridge run statuses and beacon node statuses, ~/labhand/beacon/board.py)
   const ICON = {
     done: "ok", verified: "ok", running: "run", in_progress: "run", starting: "run", queued: "queue", new: "queue",
@@ -111,13 +112,13 @@
     const lr = isObj(x.last_run) && validRunId(x.last_run.id)
       ? { id: x.last_run.id, title: str(x.last_run.title) || x.last_run.id, status: str(x.last_run.status) } : null;
     return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0, running: count(x.running) || 0,
-      needs: count(x.needs) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act };
+      needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act };
   }
   function normalizeNeed(x) {
     if (!isObj(x) || !validRunId(x.run)) return null;
     return { run: x.run, project: validProject(x.project) ? x.project : "other",
       kind: hasOwn(NEED_KINDS, x.kind) ? x.kind : "question", node: validProblemId(x.node) ? x.node : null,
-      text: str(x.text) || "needs you" };
+      text: str(x.text) || "needs you", who: x.who === "ve" ? "ve" : "orchestrator" };   // no `who`: never an alarm
   }
   function uniq(list) {
     const seen = new Set();
@@ -129,7 +130,7 @@
     for (const r of runs) {
       let x = m.get(r.project);
       if (!x) {
-        x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, updated: "", active_plans: [],
+        x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0) };
         m.set(r.project, x);
       }
@@ -140,7 +141,8 @@
     }
     return [...m.values()].sort((a, b) => timeOf(b.updated) - timeOf(a.updated));
   }
-  /** runs.json -> {runs, repos, needs, slots, generated}; throws on a body that is not the contract's shape. */
+  /** runs.json -> {runs, repos, needs (Ve's), handling (Claude's), slots, generated}; throws on a body that is not the
+   *  contract's shape. */
   function normalizeRuns(doc) {
     if (!isObj(doc) || !Array.isArray(doc.runs)) throw new Error("malformed runs.json");
     const runs = uniq(doc.runs.slice(0, MAX_RUNS).map(normalizeRun))
@@ -148,9 +150,11 @@
     const seen = new Set();
     const repos = Array.isArray(doc.repos)
       ? doc.repos.map(normalizeRepo).filter((x) => x && !seen.has(x.project) && seen.add(x.project)) : deriveRepos(runs);
-    const needs = (Array.isArray(doc.needs) ? doc.needs : []).map(normalizeNeed).filter(Boolean);
+    const all = (Array.isArray(doc.needs) ? doc.needs : []).map(normalizeNeed).filter(Boolean);
+    const needs = all.filter((n) => n.who === "ve");
+    const handling = all.filter((n) => n.who !== "ve");
     const sl = isObj(doc.slots) ? doc.slots : {};
-    return { runs, repos, needs, slots: { running: count(sl.running), max: count(sl.max) },
+    return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
       generated: num(doc.generated) };
   }
   /** graph.json -> the parts the page shows; tolerant of missing keys. */
@@ -222,11 +226,13 @@
   }
   function runMatches(r, q) { return matchText([r.title, r.id, r.status, r.kind].concat(r.labels), q); }
   /** One repo's run list after the sidebar choice, the Status / Kind / Plan filters and the text filter. */
-  function repoRuns(runs, needs, route) {
+  function repoRuns(runs, needs, route, handling) {
     const nb = needsByRun(needs);
+    const hb = needsByRun(handling || []);
     return runs.filter((r) => r.project === route.project).filter((r) => {
       if (route.side === "running" && !isRunning(r)) return false;
       if (route.side === "needs" && !nb.get(r.id)) return false;
+      if (route.side === "claude" && !hb.get(r.id)) return false;
       if (route.side === "noplan" && (r.kind === "plan" || planOf(r))) return false;
       if (route.status && r.status !== route.status) return false;
       if (route.kind && r.kind !== route.kind) return false;
@@ -235,12 +241,13 @@
       return runMatches(r, route.q);
     });
   }
-  function sideCounts(runs, needs, project) {
+  function sideCounts(runs, needs, project, handling) {
     const mine = runs.filter((r) => r.project === project);
     const nb = needsByRun(needs);
+    const hb = needsByRun(handling || []);
     return { all: mine.length, running: mine.filter(isRunning).length, needs: mine.filter((r) => nb.get(r.id)).length,
       noplan: mine.filter((r) => r.kind !== "plan" && !planOf(r)).length, plans: mine.filter((r) => r.kind === "plan").length,
-      needItems: needs.filter((n) => n.project === project).length };
+      needItems: needs.filter((n) => n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
   }
   /** A NEED as a plain sentence from its kind and the run's title; the raw `text` (often a CLI hint) is the tooltip. */
   function needSentence(n, title) {
@@ -252,9 +259,24 @@
       case "proposal": return "Proposed problem" + node + ": " + t;
       case "finish": return "Ready to finish: " + t;
       case "job_ended": return "Job ended: " + t;
+      case "decision": return "Your decision: " + t;
       default: return "Waiting: " + t;
     }
   }
+  /** An item of Claude's queue as a quiet plain sentence (the run's title goes on the line under it). */
+  function handlingSentence(n) {
+    const node = n.node ? " " + n.node : "";
+    switch (n.kind) {
+      case "finish": return "Ready to merge — Claude is checking it";
+      case "question": return "Claude answers a worker question";
+      case "verify": return "Claude verifies" + (node || " a candidate");
+      case "proposal": return "Proposed problem" + node + " waits for Claude";
+      case "job_ended": return "Job ended — Claude decides the next step";
+      default: return "Claude is handling it";
+    }
+  }
+  /** The neutral chip on a run row whose only open items are Claude's. */
+  function handlingChip(kinds) { return kinds.length && kinds.every((k) => k === "finish") ? "ready to merge" : "Claude reviewing"; }
   function isCliHint(text) { return CLI_HINT_RE.test(str(text)); }
   /** Home: small idle repos (at most 3 runs, none in the last 24 h) go to "Other repositories", order kept. */
   function splitRepos(repos, nowMs) {
@@ -464,7 +486,7 @@
     safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, unlinkedTasks,
     repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
-    isCliHint, splitRepos, pageOf, pagerItems, liveDur, PAGE_ROWS,
+    handlingSentence, handlingChip, isCliHint, splitRepos, pageOf, pagerItems, liveDur, PAGE_ROWS,
   };
 
   // ---------------------------------------------------------------- the app
@@ -473,7 +495,7 @@
     const win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
-      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], slots: { running: null, max: null },
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
@@ -597,7 +619,7 @@
         S.cache.delete("/api/runs.json");
         throw e;
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.slots]);
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots]);
       S.loaded = true;
       if (sig === S.sig) return;          // only `generated` moved
       S.sig = sig;
@@ -605,6 +627,7 @@
       S.byId = new Map(n.runs.map((x) => [x.id, x]));
       S.repos = n.repos;
       S.needs = n.needs;
+      S.handling = n.handling;
       S.slots = n.slots;
       S.dirty = true;
     }
@@ -766,10 +789,18 @@
       if (rest) sub.append(el("span", null, " · " + rest));
       return sub;
     }
-    function runRow(r, nb) {
+    /** run id -> the kinds of Claude's open items on it */
+    function handlingByRun() {
+      const m = new Map();
+      for (const n of S.handling) m.set(n.run, (m.get(n.run) || []).concat(n.kind));
+      return m;
+    }
+    function runRow(r, nb, hb) {
       const a = anchor(runRoute(r), "row");
       const mid = el("div", "mid");
-      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0));
+      const hk = (hb && hb.get(r.id)) || [];
+      const chip = !nb.get(r.id) && hk.length ? el("span", "chip", handlingChip(hk)) : null;
+      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), chip);
       add(mid, tt, runSub(r));
       add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
       return a;
@@ -806,6 +837,15 @@
       add(a, icon("i-need"), mid);
       return a;
     }
+    /** One item of Claude's queue: neutral, a plain sentence and the run's title; a click opens the run. */
+    function handlingLine(n) {
+      const r = S.byId.get(n.run);
+      const a = anchor(r ? runRoute(r, n.node) : routeHash({ view: "run", project: n.project, id: n.run, p: n.node }), "row hrow");
+      if (n.text) a.setAttribute("title", n.text);
+      add(a, icon("i-todo"), add(el("div", "mid"), el("div", "tt", handlingSentence(n)),
+        el("div", "sub", [stripTitle(r ? r.title : "") || n.run, n.project].join(" · "))));
+      return a;
+    }
     /** `‹ Previous 1 2 3 … 9 Next ›` under a paged list; null for a single page. */
     function pager(r, pg) {
       if (pg.pages <= 1) return null;
@@ -833,7 +873,8 @@
     function runList(b, list, r, emptyText) {
       const pg = pageOf(list, r.page);
       const nbr = needsByRun(S.needs);
-      for (const x of pg.rows) b.append(runRow(x, nbr));
+      const hbr = handlingByRun();
+      for (const x of pg.rows) b.append(runRow(x, nbr, hbr));
       if (!list.length) b.append(empty(emptyText));
       const frag = el("div", "listw");
       add(frag, b, pager(r, pg));
@@ -936,7 +977,11 @@
       const aside = el("aside");
       const nb = box("Needs you", [el("span", "need", String(S.needs.length))], "i-need");
       for (const n of S.needs) nb.append(needsLine(n));
-      if (!S.needs.length) nb.append(empty("Nothing waits for you."));
+      if (!S.needs.length) nb.append(empty("Nothing needs your decision."));
+      const hb = box("Claude is handling (" + S.handling.length + ")", null, null);
+      hb.className = "box mt quiet";
+      for (const n of S.handling) hb.append(handlingLine(n));
+      if (!S.handling.length) hb.append(empty("Nothing waits on Claude."));
       const live = S.runs.filter((r) => r.open && (isRunning(r) || r.status === "queued"))   // not a job that ended
         .sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0));
       const sl = S.slots.max !== null ? (S.slots.running || 0) + " of " + S.slots.max + " slots" : "";
@@ -949,13 +994,13 @@
         rb.append(a);
       }
       if (!live.length) rb.append(empty("Nothing runs."));
-      add(aside, nb, rb);
+      add(aside, nb, hb, rb);
       add(page, main, aside);
     }
 
     // ---- the repo's left column: the same on the repo, plan and task pages; only the highlight moves
     function repoSide(project, r) {
-      const c = sideCounts(S.runs, S.needs, project);
+      const c = sideCounts(S.runs, S.needs, project, S.handling);
       const side = el("aside", "side");
       const base = { view: "repo", project, tab: "runs" };
       const on = (s) => r.view === "repo" && r.tab === "runs" && r.side === s && !r.plan;
@@ -964,7 +1009,8 @@
       add(side, el("h4", null, "Runs"),
         sideLink(routeHash(base), "All runs", c.all, on("all"), "i-play"),
         sideLink(routeHash(Object.assign({}, base, { side: "running" })), "Running", c.running, on("running")),
-        sideLink(routeHash(Object.assign({}, base, { side: "needs" })), "Needs you", c.needs, on("needs")));
+        sideLink(routeHash(Object.assign({}, base, { side: "needs" })), "Needs you", c.needs, on("needs")),
+        sideLink(routeHash(Object.assign({}, base, { side: "claude" })), "Waiting on Claude", c.claude, on("claude")));
       const plans = S.runs.filter((x) => x.project === project && x.kind === "plan");
       if (plans.length) side.append(el("h4", null, "Plans"));
       for (const p of plans) {
@@ -998,17 +1044,18 @@
         const b = box(null);
         const items = S.needs.filter((n) => n.project === r.project);
         for (const n of items) b.append(needsLine(n));
-        if (!items.length) b.append(empty("Nothing waits for you in " + r.project + "."));
+        if (!items.length) b.append(empty("Nothing needs your decision."));
         main.append(b);
       } else if (r.tab === "plans") {
         main.append(titleRow(null, "Plans"));
         const plans = S.runs.filter((x) => x.project === r.project && x.kind === "plan");
         main.append(runList(box(null), plans, r, "No plans in " + r.project + "."));
       } else {
-        const label = { all: "All runs", running: "Running", needs: "Needs you", noplan: "Tasks without a plan" }[r.side];
+        const label = { all: "All runs", running: "Running", needs: "Needs you", claude: "Waiting on Claude",
+          noplan: "Tasks without a plan" }[r.side];
         main.append(titleRow(null, label));
         const mine = S.runs.filter((x) => x.project === r.project);
-        const list = repoRuns(S.runs, S.needs, r);
+        const list = repoRuns(S.runs, S.needs, r, S.handling);
         const statuses = [...new Set(mine.map((x) => x.status))].sort();
         const plans = mine.filter((x) => x.kind === "plan");
         const set = (k) => (v) => navigate(Object.assign({}, r, { [k]: v, p: null, page: 1 }), true);   // filters: page 1
@@ -1235,7 +1282,7 @@
           const u = keyed(box("Not linked to a step", [el("span", "c", String(loose.length))]), "unlinked");
           u.className = "box mt unlinked";
           const nbr = needsByRun(S.needs);
-          for (const t of loose) u.append(runRow(t, nbr));
+          for (const t of loose) u.append(runRow(t, nbr, handlingByRun()));
           main.append(u);
         }
         if (g) { const c = stepsBox(plan.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }

@@ -280,11 +280,16 @@ def _cut(s):
 
 
 def needs_of(run, g, t):
-    """The items of one open run waiting for the orchestrator (Contract B v2 NEED)."""
+    """The items of one open run waiting for someone (Contract B v2 NEED): `who` "ve" only for the decision
+    `ccbridge task ask-ve` flags in task.json `needs_ve`; every other kind is the orchestrator's queue."""
     if not run["open"]:
         return []
     base = {"run": run["id"], "project": run["project"]}
     out = []
+    ve = t["d"].get("needs_ve")
+    if isinstance(ve, dict) and _str(ve.get("question")).strip():
+        out.append(dict(base, kind="decision", node=None, text=_cut(_str(ve.get("question"))), who="ve"))
+    base = dict(base, who="orchestrator")
     for q in _list(g.get("questions")) if isinstance(g, dict) else []:
         if isinstance(q, dict):
             out.append(dict(base, kind="question", node=_str(q.get("node")) or None,
@@ -300,7 +305,7 @@ def needs_of(run, g, t):
                                       f"{_str(n.get('title'))}")))
     st = run["status"]
     settled = bool(probs) and all(n.get("status") in SETTLED for n in probs)
-    if not out and (st == "review" or (st in ("plan", "needs_orchestrator") and settled)):
+    if not any(n["who"] == "orchestrator" for n in out) and (st == "review" or (st in ("plan", "needs_orchestrator") and settled)):
         out.append(dict(base, kind="finish", node=None,
                         text="all problems settled: check the work, then `ccbridge task finish " + run["id"] + "`"))
     elif st in ("needs_orchestrator", "failed_to_start"):
@@ -338,7 +343,9 @@ def repos_of(runs, helpers, needs, now):
                     act[ACTIVITY_DAYS - 1 - age] += 1
         out.append((upd, {"project": proj, "repo": next((r["repo"] for r in rs if r["repo"]), ""),
                           "runs": len(rs), "running": sum(1 for r in rs if r["status"] == "running"),
-                          "needs": sum(1 for n in needs if n["project"] == proj), "updated": iso(upd),
+                          "needs": sum(1 for n in needs if n["project"] == proj and n["who"] == "ve"),
+                          "waiting_on_orchestrator": sum(1 for n in needs if n["project"] == proj
+                                                         and n["who"] == "orchestrator"), "updated": iso(upd),
                           "active_plans": [{"id": r["id"], "title": r["title"], "done": r["done"],
                                             "total": r["total"]} for r in rs if r["kind"] == "plan" and r["open"]],
                           "last_run": {"id": rs[0]["id"], "title": rs[0]["title"], "status": rs[0]["status"]},

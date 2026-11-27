@@ -430,3 +430,13 @@ def set_holds(t, holds=(), clear=False, why=""):
     else:
         out.append("takes effect for its next job")
     return out
+
+
+def ask_ve(t, question=None, clear=False):
+    """`ccbridge task ask-ve TASK "QUESTION"` / `--clear`: flag (or unflag) a decision only Ve can make (the run
+    board's "Needs you": NEED kind `decision`, who "ve"), logged in decisions.md (`Task.ask_ve`). -> lines."""
+    refuse_inside_worker()
+    try:
+        return t.ask_ve(question, clear)
+    except ValueError as e:
+        raise OrchestratorError(str(e))

@@ -11,7 +11,8 @@
    "repo": "/Users/ve/ccbridge",
    "runs": 63,
    "running": 3,
-   "needs": 4,
+   "needs": 2,
+   "waiting_on_orchestrator": 4,
    "updated": "2026-11-27T11:59:00Z",
    "active_plans": [
     {
@@ -49,6 +50,7 @@
    "runs": 23,
    "running": 1,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-27T11:59:00Z",
    "active_plans": [
     {
@@ -86,6 +88,7 @@
    "runs": 15,
    "running": 0,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-27T10:20:00Z",
    "active_plans": [],
    "last_run": {
@@ -116,6 +119,7 @@
    "runs": 11,
    "running": 0,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-24T09:00:00Z",
    "active_plans": [],
    "last_run": {
@@ -146,6 +150,7 @@
    "runs": 1,
    "running": 0,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-22T12:08:00Z",
    "active_plans": [],
    "last_run": {
@@ -176,6 +181,7 @@
    "runs": 2,
    "running": 0,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-18T13:04:00Z",
    "active_plans": [],
    "last_run": {
@@ -206,6 +212,7 @@
    "runs": 1,
    "running": 0,
    "needs": 0,
+   "waiting_on_orchestrator": 0,
    "updated": "2026-11-01T12:30:00Z",
    "active_plans": [],
    "last_run": {
@@ -3793,36 +3800,57 @@
   {
    "run": "t1127-090533-ccbridge-run-board-page",
    "project": "ccbridge",
+   "kind": "decision",
+   "node": null,
+   "who": "ve",
+   "text": "Publish the board page on GitHub Pages?"
+  },
+  {
+   "run": "t1127-101500-review-run-board-api",
+   "project": "ccbridge",
+   "kind": "decision",
+   "node": null,
+   "who": "ve",
+   "text": "Delete the old review data outside the repo?"
+  },
+  {
+   "run": "t1127-090533-ccbridge-run-board-page",
+   "project": "ccbridge",
    "kind": "question",
    "node": "P1.S1",
-   "text": "fake DOM or jsdom for the node tests?"
+   "text": "fake DOM or jsdom for the node tests?",
+   "who": "orchestrator"
   },
   {
    "run": "t1127-090533-ccbridge-run-board-page",
    "project": "ccbridge",
    "kind": "verify",
    "node": "P2",
-   "text": "P2 waits for verification: security checks"
+   "text": "P2 waits for verification: security checks",
+   "who": "orchestrator"
   },
   {
    "run": "t1127-090533-ccbridge-run-board-page",
    "project": "ccbridge",
    "kind": "proposal",
    "node": "P4",
-   "text": "Proposed problem: flaky timing tests under load"
+   "text": "Proposed problem: flaky timing tests under load",
+   "who": "orchestrator"
   },
   {
    "run": "t1127-101500-review-run-board-api",
    "project": "ccbridge",
    "kind": "job_ended",
    "node": null,
-   "text": "the review job ended and needs you"
+   "text": "the review job ended and needs you",
+   "who": "orchestrator"
   },
   {
    "run": "../x",
    "project": "ccbridge",
    "kind": "question",
    "node": null,
+   "who": "ve",
    "text": "dropped"
   }
  ]

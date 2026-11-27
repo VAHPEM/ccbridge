@@ -73,6 +73,9 @@ border-top:1px solid var(--bdm);color:var(--fg)}
 .lbls .lbl{margin-left:0}
 .need{color:var(--needfg);background:#a371f71f;border:1px solid #a371f766;border-radius:2em;padding:0 8px;font-size:12px;
 font-weight:500;white-space:nowrap}
+/* Claude's (the orchestrator's) queue: neutral, never purple */
+.chip{color:var(--mu);border:1px solid var(--bd);border-radius:2em;padding:0 8px;font-size:12px;font-weight:400;white-space:nowrap;margin-left:6px}
+.quiet .bh b{font-weight:500;color:var(--mu)}.hrow .tt{font-weight:400}
 .empty{padding:16px;color:var(--mu)}
 h1{font-size:20px;font-weight:600;margin:0;overflow-wrap:anywhere}
 .title{display:flex;align-items:center;gap:10px;margin-bottom:16px}.mu{color:var(--mu);font-weight:400}

@@ -341,10 +341,13 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     `#/r/<project>/plan|run/<id>`), `data`. For an open run
     `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
     changes at most once a minute while nothing on disk changes; finished runs keep exact seconds. The counts are null for a run without `graph.json` (an
-    older beacon). `repos`: one per project, newest activity first, with its run / running / needs
-    counts, open plans, last run and runs created per day over the last 14 days. `needs`: what waits for
-    the orchestrator (`question`, `verify`, `proposal`, `finish` when all problems are settled,
-    `job_ended`), each with `run`, `project`, `node` and a short `text`.
+    older beacon). `repos`: one per project, newest activity first, with its run / running counts,
+    `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
+    open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
+    run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
+    `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
+    answers, verifies and merges all of these), `"ve"` only for `decision`, the question flagged by
+    `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
   - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
@@ -352,6 +355,23 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     `/web/*` carry a strict `Content-Security-Policy`. Built from plain file reads, cached per file: no
     subprocess per request; of a `graph.json` only what runs.json uses (counts, open questions, problem
     statuses) stays in memory.
+- **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
+  "(N) ccbridge", a repository's "Needs you" tab and sidebar entry, the "N needs you" badge on runs) counts
+  and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
+  orchestrator (Claude, in its own session) is working through sits in a quiet panel under it on the home
+  page, "Claude is handling (N)", in neutral colours with plain sentences ("Ready to merge — Claude is
+  checking it", "Claude answers a worker question", "Claude verifies P3", "Proposed problem P5 waits for
+  Claude", "Job ended — Claude decides the next step") and the run's title; a click opens the run. A
+  repository's sidebar has "Waiting on Claude (N)" next to "Needs you", and a run row whose open items are
+  all the orchestrator's shows a small neutral chip ("ready to merge", "Claude reviewing") instead of the
+  purple badge.
+- **`ccbridge task ask-ve TASK "QUESTION"`** flags a decision only you can make (a stop condition: push or
+  publish, spending money, deleting data outside a repo, a change of the agreed scope, an irreversible
+  either-way choice): `task.json` gets `needs_ve` = `{"question", "since"}` (under the task.json flock), the
+  run board lists it under "Needs you" (kind `decision`, `who` "ve"), `task show` prints it as `NEEDS VE:`,
+  and the task's `decisions.md` logs it. Asking again replaces the question. `ccbridge task ask-ve TASK
+  --clear` removes it once you have decided (logged too; nothing to clear changes nothing). Refused inside
+  a worker, like every command that writes; refused for a finished task.
 - **Plan links.** `task new --plan PLAN` records the plan in the task's `task.json`; `plan link PLAN P<n>
   TASK` records `links["P<n>"] = TASK` in the plan (and the task's plan when it has none; a task already
   in another plan is refused, exit 2); `--clear` removes a link. A task that loses its step (cleared, or
@@ -399,6 +419,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new ... --race N` / `race RACE_ID\|TASK` | N workers race on one task in separate worktrees; the first whose problems all pass wins / the race's workers and winner |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
+| `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |

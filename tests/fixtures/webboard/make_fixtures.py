@@ -116,7 +116,8 @@ def runs_doc():
         last = mine[0]
         repos.append({"project": proj, "repo": mine[0]["repo"], "runs": len(mine),
                       "running": sum(1 for r in mine if r["job"] and r["job"]["state"] == "running"),
-                      "needs": 4 if proj == "ccbridge" else 0, "updated": max(r["updated"] for r in mine),
+                      "needs": 2 if proj == "ccbridge" else 0,
+                      "waiting_on_orchestrator": 4 if proj == "ccbridge" else 0, "updated": max(r["updated"] for r in mine),
                       "active_plans": [{"id": r["id"], "title": r["title"], "done": r["done"], "total": r["total"]} for r in plans],
                       "last_run": {"id": last["id"], "title": last["title"], "status": last["status"]}, "activity": act})
     repos.sort(key=lambda r: r["updated"], reverse=True)
@@ -126,10 +127,16 @@ def runs_doc():
         {"run": PAGE, "project": "ccbridge", "kind": "proposal", "node": "P4", "text": "Proposed problem: flaky timing tests under load"},
         {"run": REVIEW, "project": "ccbridge", "kind": "job_ended", "node": None, "text": "the review job ended and needs you"},
     ]
+    for n in needs:
+        n["who"] = "orchestrator"
+    needs = [{"run": PAGE, "project": "ccbridge", "kind": "decision", "node": None, "who": "ve",
+              "text": "Publish the board page on GitHub Pages?"},
+             {"run": REVIEW, "project": "ccbridge", "kind": "decision", "node": None, "who": "ve",
+              "text": "Delete the old review data outside the repo?"}] + needs
     # hostile rows the page must drop: bad ids, a need pointing nowhere valid
     rs.append(dict(rs[-1], id="../etc/passwd"))
     rs.append(dict(rs[-1], id="javascript:alert(1)"))
-    needs.append({"run": "../x", "project": "ccbridge", "kind": "question", "node": None, "text": "dropped"})
+    needs.append({"run": "../x", "project": "ccbridge", "kind": "question", "node": None, "who": "ve", "text": "dropped"})
     return {"schema": "ccbridge.runs/2", "generated": GEN, "slots": {"running": 4, "max": 8}, "repos": repos,
             "runs": rs, "needs": needs}
 

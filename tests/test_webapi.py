@@ -173,9 +173,10 @@ class TestRuns(WebBase):
         self.assertEqual(set(repos), {"alpha", "beta", "other"})
         self.assertEqual(doc["repos"][0]["project"], "alpha")                 # updated newest first
         al = repos["alpha"]
-        self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "updated", "active_plans",
-                                   "last_run", "activity"})
-        self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"]), ("/x/alpha", 3, 1, 1))
+        self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
+                                   "updated", "active_plans", "last_run", "activity"})
+        self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"], al["waiting_on_orchestrator"]),
+                         ("/x/alpha", 3, 1, 0, 1))
         self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])
         self.assertEqual(al["last_run"], {"id": "a-run", "title": "a-run", "status": "running"})
         self.assertEqual(len(al["activity"]), 14)
@@ -202,10 +203,42 @@ class TestRuns(WebBase):
         self.assertEqual(got, [("t-end", "job_ended", None), ("t-plan", "finish", None), ("t-q", "proposal", "P2"),
                                ("t-q", "question", "P1"), ("t-q", "verify", "P1"), ("t-rev", "finish", None)])
         for n in needs:
-            self.assertEqual(set(n), {"run", "project", "kind", "node", "text"})
+            self.assertEqual(set(n), {"run", "project", "kind", "node", "text", "who"})
             self.assertEqual(n["project"], "repo")
             self.assertTrue(0 < len(n["text"]) <= 200)
         self.assertIn("max_turns", next(n["text"] for n in needs if n["kind"] == "job_ended"))
+
+    def test_needs_split_kinds_to_who(self):
+        """Every existing kind is the orchestrator's; only task.json `needs_ve` makes a `decision` for Ve."""
+        self.task("t-q", status="started", jobs=["jq"])
+        self.job("jq", "running", pid=os.getpid())
+        (self.runs / "t-q" / "graph.json").write_text(json.dumps(graph(["pending_verification", "proposed"], 1)))
+        self.task("t-rev", status="started", jobs=["jr"])
+        self.job("jr", "done", ended_ts=time.time())
+        self.task("t-end", status="started", jobs=["je"])
+        self.job("je", "failed")
+        needs = self.runs_json()["needs"]
+        self.assertEqual({n["kind"]: n["who"] for n in needs}, {"question": "orchestrator", "verify": "orchestrator",
+                                                                 "proposal": "orchestrator", "finish": "orchestrator",
+                                                                 "job_ended": "orchestrator"})
+
+    def test_needs_split_decision_and_counts(self):
+        ask = {"question": "Push   to GitHub\nnow?", "since": "2026-11-27T21:00:00+0100"}
+        self.task("t-ve", status="started", jobs=["jr"], needs_ve=ask)
+        self.job("jr", "done", ended_ts=time.time())          # review: a finish item stays the orchestrator's
+        self.task("t-ve2", status="queued", repo="/y/beta", needs_ve=ask)
+        self.task("t-gone", status="done", needs_ve=ask)      # a closed run needs nobody
+        self.task("t-blank", status="queued", needs_ve={"question": "  "})
+        self.task("t-bad", status="queued", needs_ve="yes")
+        doc = self.runs_json()
+        got = sorted((n["run"], n["kind"], n["who"]) for n in doc["needs"])
+        self.assertEqual(got, [("t-ve", "decision", "ve"), ("t-ve", "finish", "orchestrator"),
+                               ("t-ve2", "decision", "ve")])
+        dec = next(n for n in doc["needs"] if n["run"] == "t-ve" and n["kind"] == "decision")
+        self.assertEqual((dec["text"], dec["node"], dec["project"]), ("Push to GitHub now?", None, "repo"))
+        repos = {r["project"]: r for r in doc["repos"]}
+        self.assertEqual((repos["repo"]["needs"], repos["repo"]["waiting_on_orchestrator"]), (1, 1))
+        self.assertEqual((repos["beta"]["needs"], repos["beta"]["waiting_on_orchestrator"]), (1, 0))
 
     def test_v2_slots_count_live_jobs_and_config_max(self):
         self.job("j1", "running", pid=os.getpid())

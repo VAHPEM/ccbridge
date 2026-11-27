@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `task new/list/show/continue/finish/abandon/hold/note`."""
+"""CLI: `task new/list/show/continue/finish/abandon/hold/ask-ve/note`."""
 import argparse
 import os
 
@@ -98,6 +98,9 @@ def cmd_task_show(args):
     if d.get("mode") == "plan":
         print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(
             links.items(), key=lambda kv: (len(kv[0]), kv[0]))) if links else "none") + " (`ccbridge plan link`)")
+    ve = d.get("needs_ve") if isinstance(d.get("needs_ve"), dict) else None
+    if ve:
+        print(f"NEEDS VE: {ve.get('question')} (since {ve.get('since')}; `ccbridge task ask-ve {t.id} --clear`)")
     holds = list(d.get("holds") or [])
     print("holds " + (", ".join(holds) if holds else "nothing") + " (exclusive resources, for each new job)")
     access = (["labhand (the lab VMs)"] if d.get("allow_labhand") else []) + \
@@ -158,6 +161,12 @@ def cmd_task_abandon(args):
 def cmd_task_hold(args):
     t = tasks.resolve(args.task)
     print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "")))
+    return 0
+
+
+def cmd_task_ask_ve(args):
+    t = tasks.resolve(args.task)
+    print("\n".join(orchestrator.ask_ve(t, args.question, clear=args.clear)))
     return 0
 
 

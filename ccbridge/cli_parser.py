@@ -21,7 +21,7 @@ from .cli_plans import (
 )
 from .cli_tasks import (
     cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
-    cmd_task_note, cmd_task_show
+    cmd_task_note, cmd_task_show, cmd_task_ask_ve
 )
 
 
@@ -142,6 +142,11 @@ def build_parser():
     p.add_argument("--clear", action="store_true", help="hold nothing")
     p.add_argument("--why")
     p.set_defaults(fn=cmd_task_hold)
+    p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
+    p.add_argument("task")
+    p.add_argument("question", nargs="?")
+    p.add_argument("--clear", action="store_true", help="Ve decided: remove the flag")
+    p.set_defaults(fn=cmd_task_ask_ve)
     p = tsub.add_parser("note", help="append to the task's progress.md")
     p.add_argument("task")
     p.add_argument("text")

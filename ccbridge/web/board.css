@@ -96,8 +96,17 @@ border-radius:0 0 6px 6px}
 /* ::-webkit-scrollbar (and no scrollbar-color / -width, which would switch Chrome back to overlay bars): always visible */
 .graph::-webkit-scrollbar{height:12px}.graph::-webkit-scrollbar-track{background:var(--sub)}
 .graph::-webkit-scrollbar-thumb{background:var(--bd);border-radius:6px;border:2px solid var(--sub)}
-.col{display:flex;flex-direction:column;gap:12px;flex:0 0 240px;width:240px}
-.col h5{margin:0 0 2px;font-size:12px;color:var(--mu);font-weight:600}
+.col{display:flex;flex-direction:column;gap:12px;flex:0 0 auto}
+.col h5,.nowave h5{margin:0 0 2px;font-size:12px;color:var(--mu);font-weight:600}
+/* a wave of more than 6 boxes wraps into sub-columns of at most 6 (board.js COL_MAX) */
+.wcols{display:flex;gap:12px;align-items:flex-start}
+.wcol{display:flex;flex-direction:column;gap:12px;flex:0 0 240px;width:240px}
+/* no wave labels: the steps wrap left to right in plan order; "Steps without a wave" below a waved graph */
+.sgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px;align-items:start}
+.graph.sgrid{display:grid;overflow-x:visible}
+.graph:has(+ .nowave){border-radius:0}
+.nowave{padding:16px;background:var(--sub);border-top:1px solid var(--bd);border-radius:0 0 6px 6px;display:flex;
+flex-direction:column;gap:12px}
 .link{width:32px;flex:none;position:relative}.link::before{content:"";position:absolute;left:0;right:0;top:50%;border-top:2px solid var(--bd)}
 .job{display:flex;align-items:flex-start;gap:8px;background:var(--bg);border:1px solid var(--bd);border-radius:6px;padding:9px 12px;
 font-size:13px;color:var(--fg)}

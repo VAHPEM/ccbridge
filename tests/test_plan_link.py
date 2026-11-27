@@ -49,15 +49,18 @@ class PlanLinkBase(TaskBase):
 class TestTaskNewPlan(PlanLinkBase):
     def test_plan_link_task_new_plan_stored_and_urls_printed(self):
         p, out = self.plan()
-        self.assertIn(f"board {self.link('plan', p.id)}", out)
+        self.assertIn(f"run board: {self.link('plan', p.id)}", out)
         t, out = self.new_task(None, None, "--plan", p.id)
         self.assertEqual(self.data(t.id)["plan"], p.id)
-        self.assertIn(f"board {self.link('run', t.id)} (plan {p.id})", out)
+        self.assertIn(f"run board: {self.link('run', t.id)} (plan {p.id})", out)
         show = self.cc("task", "show", t.id).stdout
         self.assertIn(f"plan {p.id}", show)
-        self.assertIn(f"board {self.link('run', t.id)}", show)
+        self.assertIn(f"run board: {self.link('run', t.id)}", show)
         g = self.cc("graph", p.id).stdout
-        self.assertIn(f"board {self.link('plan', p.id)}", g)
+        self.assertIn(f"run board: {self.link('plan', p.id)}", g)
+        for text in (out, show, g, self.plan()[1]):        # P4: a plain link, no "open it with Claude in Chrome"
+            self.assertNotIn("Chrome", text)
+            self.assertNotRegex(text, r"(?m)^\s*board ")
 
     def test_plan_link_task_new_plan_must_be_a_plan(self):
         p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
@@ -79,7 +82,7 @@ class TestTaskNewPlan(PlanLinkBase):
         self.assertEqual(len(sibs), 2)
         for t in sibs:
             self.assertEqual(t.data["plan"], p.id)
-            self.assertIn(f"board {self.link('run', t.id)}", out)
+            self.assertIn(f"run board: {self.link('run', t.id)}", out)
 
 
 class TestPlanLink(PlanLinkBase):

@@ -24,7 +24,7 @@ DEFAULTS = {
     # them; root-relative, "dir/" = an untracked directory holding no tracked file, else one untracked file
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
-    "graph_port": 8765,                 # localhost port serving the run board (for Claude in Chrome)
+    "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy

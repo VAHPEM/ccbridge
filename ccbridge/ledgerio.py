@@ -326,7 +326,7 @@ def state(beacon_python, beacon_home, run):
 
 
 # --- the run board in a browser --------------------------------------------------------------------
-# Claude in Chrome does not open file:// pages, so the run board is served on localhost only.
+# The run board is served on localhost only (a plain link Ve opens in his browser), never as file:// pages.
 def server_url(cfg):
     return f"http://127.0.0.1:{int(cfg['graph_port'])}"
 

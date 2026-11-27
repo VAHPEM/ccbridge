@@ -47,7 +47,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         lines.append(f"beacon run {run}")
     url = write_graph(cfg, t) or board_url(cfg, t)
     t.update(graph_url=url)
-    lines.append(f"board {url}  (the run board: open it with Claude in Chrome)")
+    lines.append(f"run board: {url}")
     return t, lines
 
 

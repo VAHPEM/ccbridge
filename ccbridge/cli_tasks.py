@@ -46,7 +46,7 @@ def cmd_task_new(args):
             mast_policy=args.mast, plan=plan)
         print("\n".join(lines))
         for sid in (rec or {}).get("siblings") or []:
-            print(f"  board {orchestrator.board_url(cfg, sid)}")
+            print(f"  run board: {orchestrator.board_url(cfg, sid)}")
         if args.wait:
             return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
         return 0
@@ -57,7 +57,7 @@ def cmd_task_new(args):
         holds=holds, mast_policy=args.mast, plan=plan)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
-    print(f"  board {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
+    print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
     return 0
@@ -91,7 +91,7 @@ def cmd_task_show(args):
              if d.get("worktree") else ""))
     print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
-    print(f"board {orchestrator.board_url(cfg, t.id)}")
+    print(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
         print(f"plan {d['plan']}")
     links = d.get("links") if isinstance(d.get("links"), dict) else {}

@@ -290,7 +290,7 @@ after the other.
 
 The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
 anything, it writes a checklist (one `- [ ] P1 …` per step, `verify:` commands where a step can be
-checked by a command), makes it a **plan**, and opens the plan on the run board in Chrome.
+checked by a command), makes it a **plan**, and prints the plan's `run board:` link (Ve opens it himself).
 
 ```bash
 ccbridge plan new --checklist plan.md --workdir ~/repo   # ledger + graph; prints the run board link
@@ -300,6 +300,7 @@ ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
 ccbridge plan close PLAN S5 done --evidence 12
 ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
 ccbridge graph [TASK]              # rewrite any task's / plan's graph, serve the run board, print its link
+ccbridge refresh-graphs [--all]    # graph.json for old runs that have none, from a copy of each ledger
 ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ```
@@ -309,7 +310,7 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   run `beacon graph --run RUN --no-open`, start a local server (`python3 -m ccbridge.graphserver` on
   `127.0.0.1:graph_port`, default 8765, reading `beacon_runs`; pid in `~/.ccbridge/graph-server.pid`) and
   print the run's link on the run board (below); `task.json` keeps it as `graph_url`. A server, not
-  `file://`: Claude in Chrome does not open local files. The server serves only the run board (`/`,
+  `file://`: one link that works in any browser tab. The server serves only the run board (`/`,
   `/web/<name>`, `/api/...`); every other path answers 404 with `X-Content-Type-Options: nosniff`: no
   run file, no directory listing, no symlink under the runs directory. It answers only requests whose `Host` header is `127.0.0.1:<port>`, `localhost:<port>` or
   `[::1]:<port>`; any other Host, or none, gets 403, so a web page cannot read the runs through DNS
@@ -321,11 +322,28 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   `~/.ccbridge/graph-server.pid` names it and that pid runs `-m ccbridge.graphserver <port>`. `graph`
   is refused inside a worker session, like every command that writes or starts. An older ccbridge's plain `http.server` named in the pid file is replaced too; another program on the port,
   or a ccbridge server the pid file does not name, is left alone and reported.
+- **Old runs without `graph.json`.** beacon writes `graph.json` only on a ledger change since its graph
+  update, so older runs have none and the board knows no steps for them. `ccbridge refresh-graphs` makes it
+  for every run directory under `beacon_runs` that has a `ledger.db` but no `graph.json` (`--all`: every run
+  directory with a ledger, rewriting existing ones): it copies `ledger.db` (and `-wal` / `-shm` when present)
+  into a temp dir, runs `beacon graph --run <tmp> --no-open` there through beacon's own python (beacon never
+  opens the real ledger), and writes the result atomically to `<run>/graph.json` with its `dir` set to the
+  real run directory; nothing else in the run directory is touched. A run that fails is reported and skipped;
+  the last line is `made N, skipped N, failed N` (`-v` also lists the skipped ones; exit 1 when one failed).
+  Refused inside a worker; it takes no task lock.
 - **The run board** at `http://127.0.0.1:8765/` is one tab for every run: a home page of repositories,
   each repository's whole run history, plans with their tasks, tasks with their problems, live (the page
   is `ccbridge/web/`); `task new`, `plan new`, `task show` and `graph` print a run's deep link
   `http://127.0.0.1:8765/#/r/<project>/plan/<id>` for a plan, `.../#/r/<project>/run/<id>` for a task
   (project and id as runs.json names them: the repo's basename, the run's directory). It is read-only: decisions still go through the ledger commands.
+  A plan's Summary lays out its steps by their titles' `P<n>: wave <k>:` labels. With waves: one column per
+  wave, and a wave of more than 6 boxes wraps into sub-columns (no column is taller than 6); steps without a
+  wave label go into a wrapped row "Steps without a wave" below the graph, never a column. Without any wave
+  label: the steps flow left to right in plan order (P1, P2, ...) in a wrapping grid of cards about 260 px
+  wide, the same cards (status, the linked task's title or "waits", duration). A plan without `graph.json`
+  shows one "Tasks" column of its tasks (wrapped the same way; `ccbridge refresh-graphs` gives it its steps).
+  The plan's tasks that no step links are listed under "Not linked to a step", 20 per page with the same
+  numbered pager as the run lists.
   The page reads a JSON API, which you can also read yourself:
   - `GET /api/runs.json` (Contract B v2): `{"schema": "ccbridge.runs/2", "generated", "slots":
     {"running", "max"}, "repos": [...], "runs": [...], "needs": [...]}`.
@@ -431,6 +449,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
+| `refresh-graphs [--all] [-v]` | write `<run>/graph.json` for every run under `beacon_runs` with a ledger and no `graph.json` (`--all`: every run with a ledger), built by `beacon graph --no-open` from a temp copy of the ledger (the real one is never opened by beacon), `dir` set to the real run dir; per-run failures reported and skipped, summary `made / skipped / failed` (exit 1 when one failed); refused inside a worker |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |

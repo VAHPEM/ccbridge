@@ -17,7 +17,7 @@ from .cli_ledger import (
 )
 from .cli_plans import (
     cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_link, cmd_plan_new, cmd_plan_propose,
-    cmd_plan_start
+    cmd_plan_start, cmd_refresh_graphs
 )
 from .cli_tasks import (
     cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
@@ -279,6 +279,11 @@ def build_parser():
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")
     p.set_defaults(fn=cmd_graph)
+    p = sub.add_parser("refresh-graphs", help="write graph.json for runs that have none, built from a copy of "
+                       "each run's ledger (beacon never opens the real one)")
+    p.add_argument("--all", action="store_true", help="every run dir, also those that already have a graph.json")
+    p.add_argument("--verbose", "-v", action="store_true", help="also list the skipped run dirs")
+    p.set_defaults(fn=cmd_refresh_graphs)
 
     p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
     p.set_defaults(fn=cmd_resources)

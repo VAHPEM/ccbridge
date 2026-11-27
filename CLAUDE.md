@@ -39,6 +39,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `ccbridge/orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
 | `ccbridge/orch_race.py` | race mode (`task new --race N`): record, settle, declare, finish / abandon hooks |
+| `ccbridge/orch_graphs.py` | `refresh-graphs`: graph.json for runs without one, beacon run on a temp copy of the ledger |
 | `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, decisions, progress), locked updates |
 | `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), run board server start |

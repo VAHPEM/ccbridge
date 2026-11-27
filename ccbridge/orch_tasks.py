@@ -236,7 +236,7 @@ def start_task(t, cfg, window=True):
     out.append(f"job {job.id} started (runner pid {pid}) · cwd {wd} · run {run}"
                + (f" · holds {', '.join(job.meta.get('holds'))}" if job.meta.get("holds") else ""))
     if url:
-        out.append(f"board {url}")
+        out.append(f"run board: {url}")
     if cfg.get("window") and window:
         ok, why = view.open_window(job)
         out.append("Terminal window opened" if ok else f"(no Terminal window: {why})")

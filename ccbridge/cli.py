@@ -30,7 +30,7 @@ from .cli_ledger import (  # noqa: F401
 )
 from .cli_plans import (  # noqa: F401
     cmd_plan_new, _ledger, cmd_plan_start, cmd_plan_add, cmd_plan_evidence, cmd_plan_close, cmd_plan_propose,
-    stream_one_line, cmd_graph, cmd_plan_link
+    stream_one_line, cmd_graph, cmd_plan_link, cmd_refresh_graphs
 )
 from .cli_board import (  # noqa: F401
     cmd_resources, cmd_board, cmd_tick, _tick_baseline

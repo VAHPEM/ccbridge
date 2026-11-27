@@ -17,6 +17,7 @@
   const MAX_BACKOFF_MS = 30000;
   const MAX_RUNS = 5000;
   const PAGE_ROWS = 20;
+  const COL_MAX = 6;           // boxes per wave sub-column: a longer wave wraps into more sub-columns
   const DAY_MS = 86400000;
   const CLI_HINT_RE = /`|\bccbridge\s/;
   // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
@@ -208,6 +209,26 @@
     if (noWave.length) cols.push({ label: "No wave", steps: noWave, tasks: [] });
     return cols;
   }
+  /**
+   * How the plan page lays out its steps. No step with a wave label: `grid` holds every step in plan order (a
+   * wrapping grid, no columns). With waves: `cols` are the wave columns and `loose` the steps without a wave (a
+   * wrapped row "Steps without a wave" below the graph, never a column). No graph: one "Tasks" column of the plan's
+   * tasks. Every column is cut into sub-columns of at most COL_MAX boxes when drawn (chunk).
+   */
+  function planLayout(plan, g, runs) {
+    if (!g) return { grid: null, cols: [{ label: "Tasks", steps: [], tasks: tasksOfPlan(runs, plan) }], loose: [] };
+    const cols = waveColumns(plan, g, runs);
+    const waved = cols.filter((c) => c.label !== "No wave");
+    const loose = cols.length > waved.length ? cols[cols.length - 1].steps : [];
+    if (!waved.length) return { grid: loose.length ? loose : null, cols: [], loose: [] };
+    return { grid: null, cols: waved, loose };
+  }
+  /** `list` cut into pieces of at most `n` (at least one piece, maybe empty). */
+  function chunk(list, n) {
+    const out = [];
+    for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n));
+    return out.length ? out : [[]];
+  }
   /** Tasks of the plan (by `plan` or `inferred_plan`) that no step of it links: shown below the wave graph. */
   function unlinkedTasks(plan, runs) {
     const linked = new Set(Object.values(plan.links));
@@ -372,7 +393,7 @@
       if (SIDES.includes(r.side) && r.side !== "all") q.push("side=" + e(r.side));
     }
     if ((r.view === "repo" || r.view === "home") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
-    const paged = r.view === "repo" || (r.view === "plan" && r.tab === "tasks");
+    const paged = r.view === "repo" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));
     if (paged && Number.isInteger(r.page) && r.page > 1 && r.page < 100000) q.push("page=" + r.page);
     return q.length ? path + "?" + q.join("&") : path;
   }
@@ -483,7 +504,7 @@
 
   const LOGIC = {
     validRunId, validProblemId, validProject, iconClass, runIcon, nodeWord, parseWave, stripTitle, runApi,
-    safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, unlinkedTasks,
+    safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, COL_MAX, unlinkedTasks,
     repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
     handlingSentence, handlingChip, isCliHint, splitRepos, pageOf, pagerItems, liveDur, PAGE_ROWS,
@@ -1214,22 +1235,38 @@
       return a;
     }
     function waveGraph(plan, g) {
+      const lay = planLayout(plan, g, S.runs);
+      if (lay.grid) {                     // no wave labels: a wrapping grid in plan order, no columns
+        const grid = el("div", "graph sgrid");
+        for (const s of lay.grid) grid.append(stepBox(s));
+        return [grid];
+      }
       const graph = el("div", "graph");
-      const cols = g ? waveColumns(plan, g, S.runs) : [{ label: "Tasks", steps: [], tasks: tasksOfPlan(S.runs, plan) }];
-      cols.forEach((c, i) => {
+      lay.cols.forEach((c, i) => {
         if (i) graph.append(el("div", "link"));
+        const boxes = c.steps.map(stepBox).concat(c.tasks.map(taskBox));
         const col = add(keyed(el("div", "col"), "col:" + c.label), el("h5", null, c.label));
-        for (const s of c.steps) col.append(stepBox(s));
-        for (const t of c.tasks) {
-          const a = anchor(runRoute(t), "job" + (isRunning(t) ? " on" : ""));
-          add(a, icon(runIcon(t)), add(el("span", "jt"), el("span", "jn", stripTitle(t.title))), el("span", "d", taskDur(t)));
-          a.setAttribute("title", stripTitle(t.title));
-          col.append(a);
-        }
-        if (!c.steps.length && !c.tasks.length) col.append(empty("no steps"));
-        graph.append(col);
+        const subs = keyed(el("div", "wcols"), "wcols");
+        chunk(boxes, COL_MAX).forEach((part, k) => {
+          const sub = keyed(el("div", "wcol"), "wcol:" + k);
+          for (const b of part) sub.append(b);
+          subs.append(sub);
+        });
+        if (!boxes.length) subs.childNodes[0].append(empty("no steps"));
+        graph.append(add(col, subs));
       });
-      return graph;
+      if (!lay.loose.length) return [graph];
+      const row = add(keyed(el("div", "nowave"), "nowave"), el("h5", null, "Steps without a wave"));
+      const grid = el("div", "sgrid");
+      for (const s of lay.loose) grid.append(stepBox(s));
+      return [graph, add(row, grid)];
+    }
+    /** A task of the plan as a graph box (the "Tasks" column of a plan without graph.json). */
+    function taskBox(t) {
+      const a = anchor(runRoute(t), "job" + (isRunning(t) ? " on" : ""));
+      add(a, icon(runIcon(t)), add(el("span", "jt"), el("span", "jn", stripTitle(t.title))), el("span", "d", taskDur(t)));
+      a.setAttribute("title", stripTitle(t.title));
+      return a;
     }
     function planTabs(plan, id, project, r, g) {
       const base = { view: "plan", project, id };
@@ -1275,15 +1312,17 @@
         kv("Steps", plan.total !== null ? (plan.done || 0) + " of " + plan.total + " done" : "—");
         kv("Tasks", tasks.length + " · " + tasks.filter(isRunning).length + " running");
         kv("Needs you", nNeeds ? String(nNeeds) : "nothing");
-        add(b, sum, waveGraph(plan, g));
+        add(b, sum, ...waveGraph(plan, g));
         main.append(b);
         const loose = g ? unlinkedTasks(plan, S.runs) : [];
-        if (loose.length) {               // below the graph, never a column of it
+        if (loose.length) {               // below the graph, never a column of it; paged like the run lists
           const u = keyed(box("Not linked to a step", [el("span", "c", String(loose.length))]), "unlinked");
           u.className = "box mt unlinked";
+          const pg = pageOf(loose, r.page);
           const nbr = needsByRun(S.needs);
-          for (const t of loose) u.append(runRow(t, nbr, handlingByRun()));
-          main.append(u);
+          const hbr = handlingByRun();
+          for (const t of pg.rows) u.append(runRow(t, nbr, hbr));
+          add(main, u, pager(r, pg));
         }
         if (g) { const c = stepsBox(plan.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
         else { const m = missingNote(plan, r.id, gs); m.className = "box mt"; main.append(m); }

@@ -361,7 +361,7 @@ class TestPlans(TaskBase):
         self.assertEqual(t.status(), "plan")
         url = t.data["graph_url"]            # the run board's link to the plan
         base = f"http://127.0.0.1:{self.env['CCBRIDGE_GRAPH_PORT']}"
-        self.assertIn(f"board {url}", out)
+        self.assertIn(f"run board: {url}", out)
         self.assertEqual(url, f"{base}/#/r/{self.repo.name}/plan/{t.id}")
         end = time.time() + 60               # the graph server `plan new` started may still be coming up (loaded Mac)
         while True:

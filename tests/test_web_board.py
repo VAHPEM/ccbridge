@@ -1062,7 +1062,7 @@ class Round3(unittest.TestCase):
         rule = lambda sel: re.search(r"(?:^|})" + re.escape(sel) + r"\{([^}]*)\}", css, re.M).group(1)
         self.assertIn("overflow-x:auto", rule(".graph"))               # every column reachable, never cut off
         self.assertIn(".graph::-webkit-scrollbar{height:12px}", css)   # a visible scrollbar (macOS hides overlay ones)
-        self.assertIn("flex:0 0 240px", rule(".col"))                  # columns keep their width instead of shrinking
+        self.assertIn("flex:0 0 240px", rule(".wcol"))                 # (sub-)columns keep their width instead of shrinking
         jn = rule(".job .jn,.job .js")
         self.assertIn("-webkit-line-clamp:2", jn)
         self.assertIn("white-space:normal", jn)
@@ -1287,7 +1287,7 @@ class Round3(unittest.TestCase):
         self.assertEqual((out["p9"], out["p0"]), (3, 1))
         self.assertEqual(out["none"], {"rows": [], "page": 1, "pages": 1})
         self.assertEqual(out["route"], [3, 1, 1, "#/r/x?side=noplan&page=2", "#/r/x", "#/r/x/plan/p1/tasks?page=2",
-                                        "#/r/x/plan/p1"])
+                                        "#/r/x/plan/p1?page=2"])   # the summary pages its unlinked tasks (nowave_grid)
 
     def test_pager_every_list(self):
         out = app(js("""
@@ -1452,6 +1452,141 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["title"], "Waiting on Claude")
         self.assertEqual(out["chips"], ["ready to merge", "ready to merge"])
         self.assertEqual(out["purple"], [0, 0])
+
+
+# JS: boot the plan page with plan_graph.json changed by `edit(g)` (and runs.json by `editRuns(body)`)
+NOWAVE_BOOT = """
+const bootWith = async (hash, edit, editRuns) => {
+  const g = JSON.parse(JSON.stringify(H.fixture("plan_graph.json")));
+  const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+  edit(g); if (editRuns) editRuns(body);
+  const t = await H.boot({hash, routes: {"/api/runs.json": {status: 200, body},
+                                         ["/api/run/" + $PLAN + ".json"]: {status: 200, body: g}}});
+  await t.timers.fire();
+  return t;
+};
+const step = (id, title, status) => ({id, kind: "problem", title, status: status || "todo", parent: null});
+const unwave = (g) => { for (const n of g.nodes) if (n.kind === "problem") n.title = n.title.replace(/^(P\\d+:)\\s*wave \\d+:/i, "$1"); };
+const card = (j) => [txt(cls(j, "jn")[0]), txt(cls(j, "d")[0]), j.className, j.getAttribute("href")];
+"""
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class NoWaveGrid(unittest.TestCase):
+    """A plan without wave labels shows its steps as a wrapping grid in plan order; a wave of more than 6 boxes
+    wraps into sub-columns; unlabeled steps of a waved plan go into a "Steps without a wave" row below the graph;
+    the "Not linked to a step" section is paged (20 rows) like the run lists."""
+
+    def test_nowave_grid_layout_logic(self):
+        out = run_node("""
+          const n = B.normalizeRuns(H.fixture("runs.json"));
+          const plan = n.runs.find((r) => r.id === %s);
+          const nodes = [10, 2, 1, 9, 3].map((i) => ({id: "P" + i, kind: "problem", title: "P" + i + ": step " + i, status: "todo"}));
+          const flat = B.planLayout(plan, B.normalizeGraph({nodes}), n.runs);
+          const mixed = B.planLayout(plan, B.normalizeGraph(H.fixture("plan_graph.json")), n.runs);
+          const g2 = H.fixture("plan_graph.json"); g2.nodes.push({id: "P8", kind: "problem", title: "P8: no label", status: "todo"});
+          const loose = B.planLayout(plan, B.normalizeGraph(g2), n.runs);
+          return {flat: [flat.grid.map((s) => s.pid), flat.cols.length, flat.loose.length],
+                  mixed: [mixed.grid, mixed.cols.map((c) => c.label), mixed.loose.length],
+                  loose: [loose.grid, loose.cols.map((c) => c.label), loose.loose.map((s) => s.pid)],
+                  none: B.planLayout(plan, null, n.runs).cols.map((c) => c.label),
+                  empty: B.planLayout(plan, B.normalizeGraph({nodes: []}), n.runs),
+                  chunks: [B.chunk([1, 2, 3, 4, 5, 6, 7, 8], B.COL_MAX), B.chunk([1, 2, 3, 4, 5, 6], 6), B.chunk([], 6)]};
+        """ % json.dumps(PLAN))
+        self.assertEqual(out["flat"], [["P1", "P2", "P3", "P9", "P10"], 0, 0])        # plan order, numeric
+        self.assertEqual(out["mixed"], [None, ["Wave 1", "Wave 2", "Wave 3"], 0])
+        self.assertEqual(out["loose"], [None, ["Wave 1", "Wave 2", "Wave 3"], ["P8"]])  # never a "No wave" column
+        self.assertEqual(out["none"], ["Tasks"])
+        self.assertEqual(out["empty"], {"grid": None, "cols": [], "loose": []})
+        self.assertEqual(out["chunks"], [[[1, 2, 3, 4, 5, 6], [7, 8]], [[1, 2, 3, 4, 5, 6]], [[]]])
+
+    def test_nowave_grid_renders_grid_in_plan_order(self):
+        out = app(js(NOWAVE_BOOT + """
+          const t = await bootWith($PLAN_URL, (g) => {
+            unwave(g);
+            for (let i = 8; i <= 11; i++) g.nodes.push(step("P" + i, "P" + i + ": extra step " + i));
+          });
+          const graph = cls(t.$("page"), "graph")[0];
+          return {cls: graph.className, cols: cls(graph, "col").length, links: cls(graph, "link").length,
+                  nowave: cls(t.$("page"), "nowave").length,
+                  ids: cls(graph, "job").map((j) => (txt(cls(j, "js")[0]) || txt(cls(j, "jn")[0])).split(" · ")[0]),
+                  cards: cls(graph, "job").map(card)};
+        """, PLAN=PLAN, PLAN_URL=PLAN_URL))
+        self.assertEqual(out["cls"], "graph sgrid")
+        self.assertEqual((out["cols"], out["links"], out["nowave"]), (0, 0, 0))       # no columns at all
+        self.assertEqual(out["ids"], ["P%d" % i for i in range(1, 12)])               # P1 ... P11, plan order
+        # the same card content as the wave boxes: linked task title + duration, "waits" for an unlinked step
+        self.assertEqual(out["cards"][0], ["ccbridge — the run board API (read-only JSON for the page)", "2h 56m",
+                                           "job on", "#/r/ccbridge/run/" + API])
+        self.assertEqual(out["cards"][4], ["P5 · merge API + page, live check on 8765", "waits", "job ghost", None])
+        self.assertEqual(out["cards"][6][:3], ["P7 · Ve approves the screenshots", "done", "job"])
+
+    def test_nowave_grid_wave_wraps_past_six(self):
+        out = app(js(NOWAVE_BOOT + """
+          const t = await bootWith($PLAN_URL, (g) => {
+            for (let i = 8; i <= 12; i++) g.nodes.push(step("P" + i, "P" + i + ": wave 1: more " + i));     // wave 1: 8 boxes
+            for (let i = 13; i <= 18; i++) g.nodes.push(step("P" + i, "P" + i + ": wave 3: more " + i));    // wave 3: 2 + 6 = 8 boxes
+          });
+          const graph = cls(t.$("page"), "graph")[0];
+          return {cls: graph.className,
+                  cols: cls(graph, "col").map((c) => [txt(c.childNodes[0]), cls(c, "wcol").map((w) => cls(w, "job").length)]),
+                  ids: cls(cls(graph, "col")[0], "job").map((j) => (txt(cls(j, "js")[0]) || txt(cls(j, "jn")[0])).split(" · ")[0])};
+        """, PLAN=PLAN, PLAN_URL=PLAN_URL))
+        self.assertEqual(out["cls"], "graph")
+        self.assertEqual(out["cols"], [["Wave 1", [6, 2]], ["Wave 2", [2]], ["Wave 3", [6, 2]]])
+        self.assertTrue(all(n <= 6 for _, subs in out["cols"] for n in subs))       # no column taller than 6
+        self.assertEqual(out["ids"], ["P1", "P2", "P3", "P8", "P9", "P10", "P11", "P12"])  # top to bottom, then over
+
+    def test_nowave_grid_unlabeled_steps_row(self):
+        out = app(js(NOWAVE_BOOT + """
+          const t = await bootWith($PLAN_URL, (g) => {
+            g.nodes.push(step("P9", "P9: tidy the README"), step("P8", "P8: no label either", "done"));
+          });
+          const page = t.$("page");
+          const graph = cls(page, "graph")[0];
+          const row = cls(page, "nowave")[0];
+          const box = graph.parentNode;
+          return {cols: cls(graph, "col").map((c) => txt(c.childNodes[0])),
+                  head: txt(row.childNodes[0]), grid: row.childNodes[1].className,
+                  ids: cls(row, "job").map((j) => txt(cls(j, "jn")[0])),
+                  below: box.childNodes.indexOf(row) === box.childNodes.indexOf(graph) + 1,
+                  inGraph: cls(graph, "job").some((j) => txt(j).includes("tidy the README"))};
+        """, PLAN=PLAN, PLAN_URL=PLAN_URL))
+        self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])                 # no "No wave" column
+        self.assertEqual(out["head"], "Steps without a wave")
+        self.assertEqual(out["grid"], "sgrid")
+        self.assertEqual(out["ids"], ["P8 · no label either", "P9 · tidy the README"])
+        self.assertTrue(out["below"])
+        self.assertFalse(out["inGraph"])
+
+    def test_nowave_grid_unlinked_section_pager(self):
+        out = app(js(NOWAVE_BOOT + """
+          const extra = (body) => {
+            const tpl = body.runs.find((r) => r.id === $INFER);
+            for (let i = 0; i < 24; i++) body.runs.push(Object.assign({}, tpl, {id: "t1120-0000" + String(i).padStart(2, "0") + "-loose",
+                                                         title: "loose " + i, open: false, status: "done", job: null}));
+          };
+          const t = await bootWith($PLAN_URL, () => {}, extra);
+          const sec = () => cls(t.$("page"), "unlinked")[0];
+          const pg = () => { const p = cls(t.$("page"), "pager")[0]; return p ? txt(p) : null; };
+          const res = {p1: [cls(sec(), "row").length, txt(cls(sec(), "bh")[0]), pg()]};
+          cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:2").click(); await t.settle(); await t.timers.fire();
+          res.p2 = [t.win.location.hash, cls(sec(), "row").length, cls(t.$("page"), "graph").length];
+          await t.go($PLAN_URL);
+          res.back = cls(sec(), "row").length;
+          return res;
+        """, PLAN=PLAN, PLAN_URL=PLAN_URL, INFER=INFER))
+        self.assertEqual(out["p1"], [20, "Not linked to a step25", "‹ Previous12Next ›"])
+        self.assertEqual(out["p2"], [PLAN_URL + "?page=2", 5, 1])                     # the graph stays
+        self.assertEqual(out["back"], 20)
+
+    def test_nowave_grid_css(self):
+        css = read("board.css")
+        rule = lambda sel: re.search(r"(?:^|})" + re.escape(sel) + r"\{([^}]*)\}", css, re.M).group(1)
+        self.assertIn("grid-template-columns:repeat(auto-fill,minmax(260px,1fr))", rule(".sgrid"))
+        self.assertIn("display:grid", rule(".graph.sgrid"))                            # beats .graph's flex
+        self.assertIn("flex:0 0 240px", rule(".wcol"))
+        self.assertIn("display:flex", rule(".wcols"))
 
 
 if __name__ == "__main__":

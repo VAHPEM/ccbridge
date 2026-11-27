@@ -1,0 +1,280 @@
+{
+ "schema": "beacon.graph/1",
+ "title": "ccbridge run board page",
+ "dir": "/x/t1127-090533-ccbridge-run-board-page",
+ "generated": 1795780800.0,
+ "integrity": {
+  "ok": true,
+  "why": ""
+ },
+ "paused": false,
+ "next": "P2",
+ "nodes": [
+  {
+   "id": "P1",
+   "kind": "problem",
+   "parent": null,
+   "title": "P1: the page implements the layout <script>alert(1)</script>",
+   "status": "done",
+   "source": "orchestrator",
+   "priority": 0,
+   "rationale": "the four v3 views",
+   "reason": "exit 0; its output (last lines):\n39 passed in 0.99s",
+   "assumption": "",
+   "candidate": "Run board page in ccbridge/web/",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 2,
+   "ev_unique": 2,
+   "evidence": [
+    {
+     "id": 1,
+     "summary": "Page implemented + tests",
+     "ref": "tests/test_web_board.py",
+     "dup": null,
+     "kind": "output",
+     "ts": 1795773600.0,
+     "content": "line 1 of the suite output ....................\nline 2 of the suite output ....................\nline 3 of the suite output ....................\nline 4 of the suite output ....................\nline 5 of the suite output ....................\nline 6 of the suite output ....................\nline 7 of the suite output ....................\nline 8 of the suite output ....................\nline 9 of the suite output ....................\nline 10 of the suite output ....................\nline 11 of the suite output ....................\nline 12 of the suite output ....................\nline 13 of the suite output ....................\nline 14 of the suite output ....................\nline 15 of the suite output ....................\nline 16 of the suite output ....................\nline 17 of the suite output ....................\nline 18 of the suite output ....................\nline 19 of the suite output ....................\nline 20 of the suite output ....................\nline 21 of the suite output ....................\nline 22 of the suite output ....................\nline 23 of the suite output ....................\nline 24 of the suite output ....................\nline 25 of the suite output ....................\nline 26 of the suite output ....................\nline 27 of the suite output ....................\nline 28 of the suite output ....................\nline 29 of the suite output ....................\nline 30 of the suite output ....................\nline 31 of the suite output ....................\nline 32 of the suite output ....................\nline 33 of the suite output ....................\nline 34 of the suite output ....................\nline 35 of the suite output ....................\nline 36 of the suite output ....................\nline 37 of the suite output ....................\nline 38 of the suite output ....................\nline 39 of the suite output ....................\nline 40 of the suite output ....................",
+     "truncated": true
+    },
+    {
+     "id": 2,
+     "summary": "<img src=x onerror=alert(1)>",
+     "ref": "",
+     "dup": null,
+     "kind": "note",
+     "ts": 1795774200.0,
+     "content": "hostile <b>text</b>",
+     "truncated": false
+    }
+   ]
+  },
+  {
+   "id": "P1.S1",
+   "kind": "solution",
+   "parent": "P1",
+   "title": "Single-file board.js with injected env",
+   "status": "done",
+   "source": "worker",
+   "priority": 0,
+   "rationale": "testable under node",
+   "reason": "",
+   "assumption": "",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 1,
+   "ev_unique": 1,
+   "evidence": [
+    {
+     "id": 3,
+     "summary": "fake DOM harness",
+     "ref": "",
+     "dup": null,
+     "kind": "output",
+     "ts": 1795773000.0,
+     "content": "harness.js 150 lines",
+     "truncated": false
+    }
+   ]
+  },
+  {
+   "id": "P1.S1.A1",
+   "kind": "approach",
+   "parent": "P1.S1",
+   "title": "fake DOM in harness.js",
+   "status": "done",
+   "source": "worker",
+   "priority": 0,
+   "rationale": "",
+   "reason": "",
+   "assumption": "",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 0,
+   "ev_unique": 0,
+   "evidence": []
+  },
+  {
+   "id": "P1.S2",
+   "kind": "solution",
+   "parent": "P1",
+   "title": "jsdom",
+   "status": "dead_end",
+   "source": "worker",
+   "priority": 0,
+   "rationale": "",
+   "reason": "no npm allowed",
+   "assumption": "npm may be used",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 0,
+   "ev_unique": 0,
+   "evidence": []
+  },
+  {
+   "id": "P2",
+   "kind": "problem",
+   "parent": null,
+   "title": "P2: security: no HTML sinks, CSP",
+   "status": "pending_verification",
+   "source": "orchestrator",
+   "priority": 0,
+   "rationale": "",
+   "reason": "",
+   "assumption": "",
+   "candidate": "all sinks gone; tests -k csp pass",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 1,
+   "ev_unique": 1,
+   "evidence": [
+    {
+     "id": 4,
+     "summary": "csp tests: 11 passed",
+     "ref": "",
+     "dup": null,
+     "kind": "output",
+     "ts": null,
+     "content": "11 passed",
+     "truncated": false
+    }
+   ]
+  },
+  {
+   "id": "P3",
+   "kind": "problem",
+   "parent": null,
+   "title": "P3: wave 2: CLAUDE.md row",
+   "status": "in_progress",
+   "source": "orchestrator",
+   "priority": 0,
+   "rationale": "",
+   "reason": "",
+   "assumption": "",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 0,
+   "ev_unique": 0,
+   "evidence": []
+  },
+  {
+   "id": "P4",
+   "kind": "problem",
+   "parent": null,
+   "title": "P4: flaky timing tests under load",
+   "status": "proposed",
+   "source": "worker",
+   "priority": 0,
+   "rationale": "found while verifying P3",
+   "reason": "",
+   "assumption": "",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 0,
+   "ev_unique": 0,
+   "evidence": []
+  },
+  {
+   "id": "P9",
+   "kind": "problem",
+   "parent": null,
+   "title": "P9: weird status",
+   "status": "<b>odd</b>",
+   "source": "worker",
+   "priority": 0,
+   "rationale": "",
+   "reason": "",
+   "assumption": "",
+   "candidate": "",
+   "remaining": [],
+   "near": 0,
+   "blocked_by": null,
+   "ev": 0,
+   "ev_unique": 0,
+   "evidence": []
+  }
+ ],
+ "questions": [
+  {
+   "id": 4,
+   "kind": "approach_choice",
+   "node": "P1.S1",
+   "question": "fake DOM or jsdom? <b>x</b>"
+  }
+ ],
+ "gate": {
+  "stops": 1
+ },
+ "hard": null,
+ "stops": [
+  {
+   "ts": 1795777200.0,
+   "said": "P1 done, starting P2",
+   "verdict": "continue:workable nodes remain",
+   "reply": "Work P2 next."
+  }
+ ],
+ "decisions": [],
+ "events": [
+  {
+   "ts": 1795770300.0,
+   "actor": "orchestrator",
+   "op": "add_node",
+   "node": "P1",
+   "verdict": "lead",
+   "why": "from spec"
+  },
+  {
+   "ts": 1795775400.0,
+   "actor": "worker",
+   "op": "propose_done",
+   "node": "P1",
+   "verdict": "proposed",
+   "why": "Run board page"
+  },
+  {
+   "ts": 1795775460.0,
+   "actor": "beacon",
+   "op": "verify",
+   "node": "P1",
+   "verdict": "accepted",
+   "why": "exit 0"
+  },
+  {
+   "ts": 1795776000.0,
+   "actor": "worker",
+   "op": "status",
+   "node": "P1.S2",
+   "verdict": "dead_end",
+   "why": "no npm allowed | assumption: npm may be used"
+  },
+  {
+   "ts": 1795778400.0,
+   "actor": "orchestrator",
+   "op": "answer",
+   "node": "P3",
+   "verdict": "answered",
+   "why": "keep it one line"
+  },
+  {
+   "ts": 1795779600.0,
+   "actor": "worker",
+   "op": "propose_problem",
+   "node": "P4",
+   "verdict": "proposed",
+   "why": "flaky timing tests"
+  }
+ ]
+}

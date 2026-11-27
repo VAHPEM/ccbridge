@@ -1,0 +1,1370 @@
+# -*- coding: utf-8 -*-
+"""The run board page (ccbridge/web/): static CSP / sink checks on the three files, and node-driven tests of
+board.js's pure logic and of the app itself (fake DOM, fake server, fake timers in tests/fixtures/webboard/harness.js)
+against Contract B v2 fixtures (tests/fixtures/webboard/make_fixtures.py writes them)."""
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WEB = os.path.join(ROOT, "ccbridge", "web")
+FIX = os.path.join(ROOT, "tests", "fixtures", "webboard")
+HARNESS = os.path.join(FIX, "harness.js")
+PLAN = "t1127-085000-plan-run-board"
+PAGE = "t1127-090533-ccbridge-run-board-page"
+API = "t1127-090504-ccbridge-run-board-api"
+BEACON = "t1127-090510-beacon-graph-json"
+INFER = "t1127-093000-ccbridge-board-css-polish"
+NOPLAN = "t1126-020200-ccbridge-2"
+PAGE_URL = "#/r/ccbridge/run/" + PAGE
+PLAN_URL = "#/r/ccbridge/plan/" + PLAN
+
+
+def read(name):
+    with open(os.path.join(WEB, name), encoding="utf-8") as f:
+        return f.read()
+
+
+def node_bin():
+    found = shutil.which("node")
+    if found:
+        return found
+    return "/usr/local/bin/node" if os.path.exists("/usr/local/bin/node") else None
+
+
+NODE = node_bin()
+
+
+def code_only(js):
+    """board.js without // and /* */ comments (string contents kept; good enough for these regexes)."""
+    js = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
+    return re.sub(r"(?m)^\s*//.*$", "", js)
+
+
+def run_node(body, timeout=60):
+    """Run an async JS body with H = harness and B = board.js (TZ=UTC); the body returns a JSON-able value."""
+    script = ("const H = require(%s); const B = H.board;\n(async () => {\n%s\n})().then("
+              "(v) => { process.stdout.write(JSON.stringify(v === undefined ? null : v)); },"
+              "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n") % (json.dumps(HARNESS), body)
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "t.js")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(script)
+        env = dict(os.environ, TZ="UTC")
+        p = subprocess.run([NODE, path], capture_output=True, text=True, timeout=timeout, cwd=d, env=env)
+    if p.returncode != 0:
+        raise AssertionError("node failed:\n" + p.stderr[-3000:])
+    return json.loads(p.stdout)
+
+
+# JS helpers shared by the app tests (prepended to their bodies)
+JS = """
+const txt = (e) => (e ? e.textContent : null);
+const cls = (root, c) => root.byClass(c);
+const hrefs = (root) => root.findAll((e) => e.tagName === "A" && e.getAttribute("href")).map((a) => a.getAttribute("href"));
+"""
+
+
+def app(body, **kw):
+    return run_node(JS + body, **kw)
+
+
+# ---------------------------------------------------------------------------------------------- static checks
+class CspStatic(unittest.TestCase):
+    def test_csp_files_exist(self):
+        for name in ("index.html", "board.js", "board.css"):
+            self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)
+            self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
+
+    def test_sink_none_in_board_js(self):
+        js = code_only(read("board.js"))
+        forbidden = [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write",
+                     r"\beval\s*\(", r"\bnew\s+Function\b", r"\bFunction\s*\(", r"set(Timeout|Interval)\s*\(\s*[\"'`]",
+                     r"\bsetInterval\b", r"\.style\s*[.=\[]", r"\bcreateContextualFragment\b", r"\bDOMParser\b",
+                     r"\bsrcdoc\b", r"\bimport\s*\(", r"\bwindow\.open\b", r"\blocation\s*\.\s*(href|assign|replace)\b",
+                     r"\blocation\s*=", r"\bon[a-z]+\s*=\s*", r"\bsetAttributeNS\b", r"\bhttps?://", r"\bcreateElementNS\b"]
+        for pat in forbidden:
+            self.assertIsNone(re.search(pat, js), "forbidden in board.js: " + pat)
+
+    def test_sink_setattribute_fixed_names(self):
+        js = code_only(read("board.js"))
+        calls = re.findall(r"setAttribute\(\s*([^,]+),", js)
+        self.assertTrue(calls)
+        # one exception: the DOM patcher copies attributes by name, the names taken from the literal MORPH_ATTRS list
+        self.assertEqual([c for c in calls if c.strip() == "name"], ["name"])
+        self.assertIn("for (const name of MORPH_ATTRS) {", js)
+        names = json.loads(re.search(r"const MORPH_ATTRS = (\[[^\]]*\]);", js).group(1).replace("\n", ""))
+        for n in names:
+            self.assertRegex(n, r"^[a-z-]+$")
+            self.assertFalse(n.startswith("on") or n in ("style", "srcdoc", "src", "id"), n)
+        calls = [c for c in calls if c.strip() != "name"]
+        for arg in calls:
+            m = re.fullmatch(r'"([a-z-]+)"', arg.strip())
+            self.assertIsNotNone(m, "setAttribute with a non-literal name: " + arg)
+            self.assertFalse(m.group(1).startswith("on") or m.group(1) in ("style", "srcdoc", "src"), m.group(1))
+        # href is set in one place only, behind safeHref (fixed shape: "#/..." routes only)
+        self.assertEqual(re.findall(r'setAttribute\("href",\s*([^)]+)\)', js), ["href"])
+        self.assertIn('if (safeHref(href)) a.setAttribute("href", href);', js)
+
+    def test_csp_index_html_no_inline(self):
+        html = read("index.html")
+        self.assertIsNone(re.search(r"<style", html, re.I))
+        self.assertIsNone(re.search(r"\son[a-z]+\s*=", html, re.I))
+        self.assertIsNone(re.search(r"\sstyle\s*=", html, re.I))
+        scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.I | re.S)
+        self.assertEqual(len(scripts), 1)
+        self.assertEqual(scripts[0][1].strip(), "", "inline script body")
+        refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
+        self.assertEqual(sorted(refs), ["/web/board.css", "/web/board.js"])
+        self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
+        self.assertIsNone(re.search(r"javascript:", html, re.I))
+        self.assertIsNone(re.search(r"<svg|<img", html, re.I))
+
+    def test_csp_css_no_external(self):
+        css = read("board.css")
+        for pat in (r"@import", r"@font-face", r"url\(", r"https?://", r"expression\("):
+            self.assertIsNone(re.search(pat, css, re.I), pat)
+        self.assertIn("prefers-color-scheme: light", css)
+        for color in ("#0d1117", "#161b22", "#30363d", "#e6edf3", "#7d8590", "#d29922", "#3fb950", "#a371f7", "#f85149"):
+            self.assertIn(color, css, "mockup v3 palette: " + color)
+
+    def test_csp_fetch_only_api(self):
+        js = code_only(read("board.js"))
+        sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
+        self.assertEqual(sites, ["path"], "the only fetch call is fetchJSON's env.fetch(path, ...)")
+        self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
+        self.assertIn("window.fetch.bind(window)", js)
+        for arg in re.findall(r"\bfetchJSON\(([^)]*)\)", js):
+            arg = arg.strip()
+            if arg == "path" or arg.startswith("path,"):
+                continue                       # the definition and pollGraph's path = runApi(id)
+            self.assertRegex(arg, r'^"/api/[a-z.]+"$')
+        self.assertIn("const path = runApi(id);", js)
+
+    def test_csp_ids_used_exist_in_index(self):
+        js = read("board.js")
+        html = read("index.html")
+        used = set(re.findall(r'\$\("([a-z-]+)"\)', js))
+        self.assertTrue(used)
+        for i in used:
+            self.assertRegex(html, r'\sid="%s"' % re.escape(i), i)
+        with open(HARNESS, encoding="utf-8") as f:
+            harness_ids = set(json.loads(re.search(r"const IDS = (\[.*?\]);", f.read(), re.S).group(1).replace("\n", "")))
+        self.assertEqual(used, harness_ids)
+
+    def test_csp_fixtures_follow_contract_b_v2(self):
+        with open(os.path.join(FIX, "runs.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        self.assertEqual(doc["schema"], "ccbridge.runs/2")
+        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs"})
+        run_keys = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan", "inferred_plan",
+                    "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created", "updated", "finished",
+                    "duration_s", "graph", "data"}
+        for r in doc["runs"]:
+            self.assertEqual(set(r), run_keys, r["id"])
+        finished = [r for r in doc["runs"] if not r["open"]]
+        self.assertGreaterEqual(len(finished), 60)
+        self.assertGreaterEqual(len({r["project"] for r in doc["runs"]}), 3)
+        self.assertIn("review", {r["kind"] for r in doc["runs"]})
+        self.assertTrue(any(r["inferred_plan"] == PLAN for r in doc["runs"]))
+        for x in doc["repos"]:
+            self.assertEqual(set(x), {"project", "repo", "runs", "running", "needs", "updated", "active_plans", "last_run", "activity"})
+            self.assertEqual(len(x["activity"]), 14)
+        for n in doc["needs"]:
+            self.assertEqual(set(n), {"run", "project", "kind", "node", "text"})
+        with open(os.path.join(FIX, "task_graph.json"), encoding="utf-8") as f:
+            g = json.load(f)
+        self.assertEqual(g["schema"], "beacon.graph/1")
+        self.assertTrue(any(e["truncated"] for n in g["nodes"] for e in n["evidence"]))
+        self.assertTrue(g["events"] and g["stops"] and g["questions"])
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class NodeCheck(unittest.TestCase):
+    def test_node_check_syntax(self):
+        p = subprocess.run([NODE, "--check", os.path.join(WEB, "board.js")], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+
+# ---------------------------------------------------------------------------------------------- pure logic
+@unittest.skipIf(NODE is None, "node not installed")
+class Logic(unittest.TestCase):
+    def test_sink_v3_id_validation(self):
+        out = run_node("""
+          const ids = ["t1127-090533-a.b_c", "a", "A".repeat(128), "A".repeat(129), "../x", ".hidden", "-x", "a/b",
+                       "a b", "a%2e", "", null, 5, "javascript:alert(1)", "x\\n"];
+          const pids = ["P1", "P1.S2.A3", "p.1", "P-1", "P1/..", "", "P".repeat(64), "P".repeat(65), "<b>"];
+          const projs = ["mast", "my repo", "a.b", "", ".", "..", "a/b", "a\\\\b", "x\\u0000", "P".repeat(129)];
+          return {runs: ids.map(B.validRunId), probs: pids.map(B.validProblemId), projs: projs.map(B.validProject),
+                  api: [B.runApi("t1.x"), B.runApi("../etc"), typeof B.graphHref],
+                  href: ["#/r/a%20b/run/t1?p=P1", "/t1/graph.html", "javascript:alert(1)", "#/\\"x", "//evil/x", "/a/b/graph.html",
+                         "#/r/x y"].map(B.safeHref),
+                  route: B.routeHash({view: "run", project: "my repo", id: "../x"})};
+        """)
+        self.assertEqual(out["runs"], [True, True, True, False, False, False, False, False, False, False, False,
+                                       False, False, False, False])
+        self.assertEqual(out["probs"], [True, True, True, False, False, False, True, False, False])
+        self.assertEqual(out["projs"], [True, True, True, False, False, False, False, False, False, False])
+        self.assertEqual(out["api"], ["/api/run/t1.x.json", None, "undefined"])
+        self.assertEqual(out["href"], [True, False, False, False, False, False, False])  # no graph.html links (R3g)
+        self.assertEqual(out["route"], "#/r/my%20repo")
+
+    def test_v3_normalize_runs(self):
+        out = run_node("""
+          const n = B.normalizeRuns(H.fixture("runs.json"));
+          const bad = [null, [], {}, {runs: "x"}, "str"].map((d) => { try { B.normalizeRuns(d); return "ok"; } catch (e) { return "threw"; } });
+          const minimal = B.normalizeRuns({runs: [{id: "t1", kind: "weird", labels: ["a", 5, "x".repeat(41)], project: "a/b",
+                                                   plan: "p1", inferred_plan: "p2"}]});
+          const many = B.normalizeRuns({runs: Array.from({length: 5100}, (_, i) => ({id: "t" + i}))}).runs.length;
+          const created = n.runs.map((r) => Date.parse(r.created));
+          return {ids: n.runs.map((r) => r.id), sorted: created.every((t, i) => i === 0 || created[i - 1] >= t),
+                  repos: n.repos.map((x) => x.project), needs: n.needs.map((x) => x.run), slots: n.slots, bad,
+                  m: minimal.runs[0], derived: minimal.repos, many,
+                  plan: n.runs.find((r) => r.id === %s).links};
+        """ % json.dumps(PLAN))
+        self.assertNotIn("../etc/passwd", out["ids"])
+        self.assertNotIn("javascript:alert(1)", out["ids"])
+        self.assertEqual(len(out["ids"]), 116)
+        self.assertTrue(out["sorted"])
+        self.assertEqual(out["repos"], ["ccbridge", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe", "other"])
+        self.assertNotIn("../x", out["needs"])
+        self.assertEqual(len(out["needs"]), 4)
+        self.assertEqual(out["slots"], {"running": 4, "max": 8})
+        self.assertEqual(out["bad"], ["threw"] * 5)
+        m = out["m"]
+        self.assertEqual((m["kind"], m["status"], m["open"], m["project"], m["labels"], m["plan"], m["inferred_plan"], m["job"]),
+                         ("task", "unknown", True, "other", ["a"], "p1", None, None))
+        self.assertEqual([x["project"] for x in out["derived"]], ["other"])
+        self.assertEqual(out["many"], 5000)
+        self.assertEqual(sorted(out["plan"]), ["P1", "P2", "P3", "P4"])
+
+    def test_v3_icons_and_words(self):
+        out = run_node("""
+          const st = ["done", "running", "in_progress", "queued", "needs_orchestrator", "pending_verification", "proposed",
+                      "failed", "dead_end", "abandoned", "superseded", "todo", "plan", "<b>x</b>", null];
+          const n = (kind, status) => B.nodeWord({kind, status});
+          return {ic: st.map(B.iconClass),
+                  words: [n("problem", "done"), n("solution", "done"), n("problem", "pending_verification"),
+                          n("approach", "dead_end"), n("problem", "<b>odd_x</b>"), n("problem", "")],
+                  runIcon: [B.runIcon({kind: "plan", open: true, status: "plan"}), B.runIcon({kind: "plan", open: false, status: "done"}),
+                            B.runIcon({kind: "task", status: "needs_orchestrator", job: {state: "running"}})]};
+        """)
+        self.assertEqual(out["ic"], ["i-ok", "i-run", "i-run", "i-queue", "i-need", "i-need", "i-need", "i-bad", "i-bad",
+                                     "i-skip", "i-skip", "i-todo", "i-todo", "i-todo", "i-todo"])
+        self.assertEqual(out["words"], ["verified", "done", "awaiting verification", "dead end", "<b>odd x</b>", "unknown"])
+        self.assertEqual(out["runIcon"], ["i-run", "i-ok", "i-run"])
+
+    def test_v3_strip_title_and_wave(self):
+        out = run_node("""
+          const ts = ["P1: wave 2: do x", "p12 : WAVE 3 : y", "P3: plain", "wave 1: z", "no prefix", "P4:", "", null,
+                      "P5: wave two: q"];
+          return {strip: ts.map(B.stripTitle), wave: ts.map(B.parseWave)};
+        """)
+        self.assertEqual(out["strip"], ["do x", "y", "plain", "z", "no prefix", "P4:", "", "", "wave two: q"])
+        self.assertEqual(out["wave"], [2, 3, None, None, None, None, None, None, None])
+
+    def test_v3_wave_columns(self):
+        out = run_node("""
+          const n = B.normalizeRuns(H.fixture("runs.json"));
+          const plan = n.runs.find((r) => r.id === %s);
+          const g = B.normalizeGraph(H.fixture("plan_graph.json"));
+          const cols = B.waveColumns(plan, g, n.runs);
+          const g2 = B.normalizeGraph({nodes: [{id: "P1", kind: "problem", title: "no wave here", status: "todo"}]});
+          return {labels: cols.map((c) => c.label),
+                  steps: cols.map((c) => c.steps.map((s) => [s.pid, s.taskId, s.task ? s.task.status : null])),
+                  loose: cols.map((c) => c.tasks.map((t) => t.id)),
+                  nowave: B.waveColumns(Object.assign({}, plan, {links: {}}), g2, []).map((c) => c.label),
+                  empty: B.waveColumns(plan, B.normalizeGraph(null), n.runs).map((c) => c.label),
+                  unlinked: B.unlinkedTasks(plan, n.runs).map((t) => t.id)};
+        """ % json.dumps(PLAN))
+        self.assertEqual(out["labels"], ["Wave 1", "Wave 2", "Wave 3"])
+        self.assertEqual(out["steps"][0], [["P1", API, "running"], ["P2", PAGE, "running"], ["P3", BEACON, "done"]])
+        self.assertEqual([s[0] for s in out["steps"][1]], ["P4", "P5"])
+        self.assertEqual(out["steps"][1][1], ["P5", None, None])
+        self.assertEqual(out["loose"], [[], [], []])
+        self.assertEqual(out["nowave"], ["No wave"])
+        self.assertEqual(out["empty"], [])
+        self.assertEqual(out["unlinked"], [INFER])
+
+    def test_v3_repo_runs_filters(self):
+        out = run_node("""
+          const n = B.normalizeRuns(H.fixture("runs.json"));
+          const R = (q) => B.repoRuns(n.runs, n.needs, B.parseRoute("#/r/ccbridge?" + q)).length;
+          const ids = (q) => B.repoRuns(n.runs, n.needs, B.parseRoute("#/r/ccbridge?" + q)).map((r) => r.id);
+          return {all: R(""), running: R("side=running"), needs: ids("side=needs"), noplan: R("side=noplan"),
+                  done: R("status=done"), review: R("kind=review"), plan: ids("plan=%s"), none: R("plan=none"),
+                  q: ids("q=board%%20polish"), qstatus: R("q=queued"), counts: B.sideCounts(n.runs, n.needs, "ccbridge"),
+                  other: B.repoRuns(n.runs, n.needs, B.parseRoute("#/r/nope")).length};
+        """ % PLAN)
+        self.assertEqual(out["all"], 63)
+        self.assertEqual(out["running"], 3)
+        self.assertEqual(sorted(out["needs"]), sorted([PAGE, "t1127-101500-review-run-board-api"]))
+        self.assertEqual(out["noplan"], 58)
+        self.assertEqual(out["none"], 58)
+        self.assertGreater(out["done"], 40)
+        self.assertGreater(out["review"], 3)
+        self.assertEqual(len(out["plan"]), 5)            # the plan itself + its 4 ccbridge tasks (incl. the inferred one)
+        self.assertIn(INFER, out["plan"])
+        self.assertEqual(out["q"], [INFER])
+        self.assertEqual(out["qstatus"], 1)
+        self.assertEqual(out["counts"], {"all": 63, "running": 3, "needs": 2, "noplan": 58, "plans": 1, "needItems": 4})
+        self.assertEqual(out["other"], 0)
+
+    def test_v3_route_parse_serialize(self):
+        out = run_node("""
+          const P = (h) => { const r = B.parseRoute(h); return [r.view, r.project, r.id, r.tab, r.p, r.status, r.kind, r.plan, r.side, r.q]; };
+          const hs = ["", "#", "#/", "#/r/mast", "#/r/mast/plans", "#/r/mast/needs", "#/r/mast/plan/t1", "#/r/mast/plan/t1/timeline",
+                      "#/r/mast/plan/t1/checklist", "#/r/mast/run/t1", "#/r/mast/run/t1/timeline?p=P1.S2",
+                      "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b",
+                      "#/r/my%20repo/run/t2", "#/r/..%2f/run/t1", "#/r/mast/run/..%2fx", "#/r/mast/run/t1?p=%3Cb%3E&kind=evil&side=x",
+                      "#/r/%E0%A4%A", "#run=t1&p=P2", "#run=../x", "#/r/mast/bogus"];
+          const rt = ["#/", "#/r/mast", "#/r/mast/plans", "#/r/mast/plan/t1/timeline", "#/r/mast/run/t1?p=P1.S2",
+                      "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/?q=x"];
+          return {p: hs.map(P), rt: rt.map((h) => B.routeHash(B.parseRoute(h))),
+                  run: [B.runRoute({kind: "plan", project: "mast", id: "t1"}), B.runRoute({kind: "review", project: "mast", id: "t2"}, "P3")]};
+        """)
+        p = out["p"]
+        home = ["home", None, None, "", None, "", "", "", "all", ""]
+        self.assertEqual(p[0], home)
+        self.assertEqual(p[1], home)
+        self.assertEqual(p[2], home)
+        self.assertEqual(p[3][:4], ["repo", "mast", None, "runs"])
+        self.assertEqual(p[4][3], "plans")
+        self.assertEqual(p[5][3], "needs")
+        self.assertEqual(p[6][:4], ["plan", "mast", "t1", "summary"])
+        self.assertEqual(p[7][3], "timeline")
+        self.assertEqual(p[8][3], "checklist")
+        self.assertEqual(p[9][:4], ["run", "mast", "t1", "steps"])
+        self.assertEqual(p[10][3:5], ["timeline", "P1.S2"])
+        self.assertEqual(p[11][5:], ["done", "review", "none", "running", "a b"])
+        self.assertEqual(p[12][:3], ["run", "my repo", "t2"])
+        self.assertEqual(p[13][0], "home")                 # "../" project
+        self.assertEqual(p[14][:3], ["repo", "mast", None])  # bad run id
+        self.assertEqual(p[15][4:9], [None, "", "", "", "all"])
+        self.assertEqual(p[16][0], "home")                 # bad percent-encoding
+        self.assertEqual(p[17][:5], ["legacy", None, "t1", "", "P2"])
+        self.assertEqual(p[18][0], "home")
+        self.assertEqual(p[19][:4], ["repo", "mast", None, "runs"])
+        self.assertEqual(out["rt"], ["#/", "#/r/mast", "#/r/mast/plans", "#/r/mast/plan/t1/timeline", "#/r/mast/run/t1?p=P1.S2",
+                                     "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/?q=x"])
+        self.assertEqual(out["run"], ["#/r/mast/plan/t1", "#/r/mast/run/t2?p=P3"])
+
+    def test_v3_formatting(self):
+        out = run_node("""
+          const now = Date.UTC(2026, 10, 27, 12, 0, 0);
+          const iso = (d, h, m) => new Date(Date.UTC(2026, 10, 27 - d, h, m)).toISOString();
+          return {dur: [0, 59, 60, 3659, 3661, 86399, 90000, null, -5, "x"].map(B.fmtDur),
+                  when: [iso(0, 8, 48), iso(1, 23, 0), iso(9, 1, 2), "2025-03-04T00:00:00Z", "", "junk"].map((x) => B.fmtWhen(x, now)),
+                  ago: [iso(0, 11, 59), iso(0, 11, 58), iso(0, 9, 0), iso(1, 9, 0), iso(4, 9, 0), iso(30, 9, 0), ""].map((x) => B.fmtAgo(x, now)),
+                  ctx: [0, 999, 1000, 138400, 1250000, null].map(B.fmtCtx),
+                  spark: [B.sparkLevels([0, 1, 2, 5, 10, 0, 0, 0, 0, 0, 0, 0, 0, 3]), B.sparkLevels(new Array(14).fill(0))],
+                  home: [B.shortHome("/Users/ve/ccbridge"), B.shortHome("/home/x/r"), B.shortHome("/opt/r")],
+                  tab: [B.tabTitle([]), B.tabTitle([1, 2, 3])],
+                  prog: [B.progressText({done: 2, total: 7}, "steps"), B.progressText({done: null, total: 3}, "problems"),
+                         B.progressText({done: 1, total: null}, "steps")]};
+        """)
+        self.assertEqual(out["dur"], ["0s", "59s", "1m", "1h 00m", "1h 01m", "23h 59m", "1d 1h", "", "", ""])
+        self.assertEqual(out["when"], ["today 08:48", "yesterday 23:00", "Nov 18", "Mar 4 2025", "", ""])
+        self.assertEqual(out["ago"], ["1 min ago", "2 min ago", "3 h ago", "yesterday", "4 days ago", "Oct 28", ""])
+        self.assertEqual(out["ctx"], ["0", "999", "1k", "138k", "1.3M", ""])
+        self.assertEqual(out["spark"][0], [0, 1, 2, 5, 10, 0, 0, 0, 0, 0, 0, 0, 0, 3])
+        self.assertEqual(out["spark"][1], [0] * 14)
+        self.assertEqual(out["home"], ["~/ccbridge", "~/r", "/opt/r"])
+        self.assertEqual(out["tab"], ["ccbridge", "(3) ccbridge"])
+        self.assertEqual(out["prog"], ["2 of 7 steps", "0 of 3 problems", ""])
+
+    def test_task_details_node_log(self):
+        out = run_node("""
+          const g = B.normalizeGraph(H.fixture("task_graph.json"));
+          const node = (id) => g.nodes.find((n) => n.id === id);
+          const now = Date.UTC(2026, 10, 27, 12, 0, 0);
+          const lines = (id) => B.nodeLog(g, node(id)).map((l) => [l.k, l.t]);
+          const tl = B.timelineItems(g);
+          return {p1: lines("P1"), s1: lines("P1.S1"), s2: lines("P1.S2"), p2: lines("P2"),
+                  ev: B.nodeLog(g, node("P1")).filter((l) => l.k === "evidence").map((l) => [l.ev.id, l.ev.truncated, l.ev.content.length]),
+                  dec: B.nodeDecisions(g, "P1", now).map((l) => l.t),
+                  tl: tl.map((x) => [x.type, x.op || x.verdict || x.kind]),
+                  sorted: tl.filter((x) => x.ts !== null).every((x, i, a) => i === 0 || a[i - 1].ts <= x.ts),
+                  bare: B.normalizeGraph({nodes: [{id: "P1"}, {id: 5}, {id: "X", parent: "X"}], events: [{}], stops: "x"})};
+        """)
+        p1 = out["p1"]
+        self.assertEqual(p1[0], ["note", "note: the four v3 views"])
+        self.assertEqual(p1[1], ["reason", "verify: exit 0; its output (last lines):"])
+        self.assertEqual(p1[2], ["reason", "  39 passed in 0.99s"])
+        self.assertEqual(p1[3], ["candidate", "candidate: Run board page in ccbridge/web/"])
+        self.assertEqual(p1[4], ["evidence", "evidence #1 output Page implemented + tests"])
+        self.assertEqual(p1[5], ["evidence", "evidence #2 note <img src=x onerror=alert(1)>"])
+        self.assertEqual(out["ev"][0][:2], [1, True])
+        self.assertGreater(out["ev"][0][2], 1000)
+        self.assertIn(["question", "question #4 (approach_choice): fake DOM or jsdom? <b>x</b>"], out["s1"])
+        self.assertEqual(out["s2"], [["reason", "reason: no npm allowed"], ["assumption", "assumption: npm may be used"]])
+        self.assertIn(["candidate", "candidate: all sinks gone; tests -k csp pass"], out["p2"])
+        self.assertEqual(out["dec"], ["today 09:05 orchestrator add_node lead — from spec",
+                                      "today 10:30 worker propose_done proposed — Run board page",
+                                      "today 10:31 beacon verify accepted — exit 0"])
+        self.assertEqual([x[0] for x in out["tl"]], ["event"] * 4 + ["stop"] + ["event"] * 2 + ["question"])
+        self.assertTrue(out["sorted"])
+        b = out["bare"]
+        self.assertEqual([n["id"] for n in b["nodes"]], ["P1", "X"])
+        self.assertIsNone(b["nodes"][1]["parent"])           # a self-parent is dropped
+        self.assertEqual((b["nodes"][0]["status"], b["nodes"][0]["evidence"], b["stops"]), ("unknown", [], []))
+        self.assertEqual(b["events"][0]["actor"], "beacon")
+
+
+# ---------------------------------------------------------------------------------------------- the app
+@unittest.skipIf(NODE is None, "node not installed")
+class App(unittest.TestCase):
+    def test_v3_home(self):
+        out = app("""
+          const t = await H.boot();
+          const page = t.$("page");
+          const repos = cls(page, "repo");
+          return {cls: page.className, crumb: txt(t.$("crumb")), nav: txt(t.$("nav")), tab: t.doc.title,
+                  names: repos.map((r) => txt(r.findAll((e) => e.tagName === "H3")[0])),
+                  line0: txt(repos[0].findAll((e) => e.tagName === "P")[0]), meta0: txt(cls(repos[0], "m")[0]),
+                  line2: txt(repos[2].findAll((e) => e.tagName === "P")[0]),
+                  bars: cls(repos[0], "spark")[0].childNodes.map((i) => i.className),
+                  needs: cls(page, "nrow").map((a) => [txt(cls(a, "tt")[0]), a.getAttribute("href")]),
+                  live: cls(page, "lrow").map((a) => txt(a)), slots: txt(page).includes("4 of 8 slots"),
+                  hrefs: hrefs(page).slice(0, 3), owner: txt(page).includes("VAHPEM"),
+                  paths: t.srv.log.map((l) => l.path)};
+        """)
+        self.assertEqual(out["cls"], "dash")
+        self.assertEqual(out["crumb"], "ccbridge")
+        self.assertEqual(out["nav"], "Repositories7")
+        self.assertEqual(out["tab"], "(4) ccbridge")
+        self.assertEqual(out["names"], ["ccbridge4 need you", "mast", "labhand", "trafficforge"])   # "other": grouped
+        self.assertEqual(out["line0"], "Plan in progress: Run board: one page for a whole run · 2 of 7 steps")
+        self.assertEqual(out["meta0"], " 3 running63 runsupdated 1 min ago")
+        self.assertEqual(out["line2"], "Last run: beacon — write graph.json next to graph.html (done)")
+        self.assertEqual(len(out["bars"]), 14)
+        self.assertTrue(all(re.fullmatch(r"h(10|[0-9])", b) for b in out["bars"]))
+        self.assertEqual(len(out["needs"]), 4)
+        self.assertEqual(out["needs"][0], ["Question waiting on P1.S1: ccbridge — the run board page (one tab for a whole run: "
+                                           "plan + all its tasks)", PAGE_URL + "?p=P1.S1"])
+        self.assertEqual(len(out["live"]), 5)               # 4 running jobs + the queued task
+        self.assertTrue(out["live"][-1].endswith("queued"))
+        self.assertTrue(out["slots"])
+        self.assertEqual(out["hrefs"], ["#/r/ccbridge", "#/r/mast", "#/r/labhand"])
+        self.assertFalse(out["owner"])
+        self.assertEqual(out["paths"], ["/api/runs.json"])
+
+    def test_v3_running_now_skips_ended_jobs(self):
+        out = app("""
+          const runs = H.fixture("runs.json");
+          const r = runs.runs.find((x) => x.id === %s);
+          r.status = "needs_orchestrator"; r.job = {id: "j", state: "exited", elapsed_s: 60};
+          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body: runs}}});
+          return cls(t.$("page"), "lrow").map((a) => a.getAttribute("href"));
+        """ % json.dumps(API))
+        self.assertEqual(len(out), 4)
+        self.assertNotIn("#/r/ccbridge/run/" + API, out)
+
+    def test_v3_repo_history(self):
+        out = app("""
+          const t = await H.boot();
+          await t.follow(t.linkTo("ccbridge", t.$("page")));
+          const page = t.$("page");
+          const side = cls(page, "side")[0];
+          const rows = () => cls(page, "row");
+          const first = rows().length;
+          const subs = rows().map((r) => txt(cls(r, "sub")[0]));
+          const pg = (k) => cls(page, "pg").find((b) => b.getAttribute("data-k") === "pg:" + k);
+          const pagerText = txt(cls(page, "pager")[0]);
+          const meta0 = txt(cls(rows()[0], "meta")[0]), lbl0 = txt(cls(rows()[0], "lbls")[0]);
+          pg("4").click();
+          const after = rows().length;
+          const lastHash = t.win.location.hash;
+          const noMore = pg("next").getAttribute("disabled") !== null;
+          const out = {hash: t.win.location.hash, crumb: txt(t.$("crumb")), nav: txt(t.$("nav")),
+                       side: side.findAll((e) => e.tagName === "A").map(txt), title: txt(cls(page, "title")[0]),
+                       head: txt(cls(page, "bh")[0].childNodes[0]), first, after, noMore, subs: subs.slice(0, 5),
+                       meta: meta0, lbl: lbl0, pagerText};
+          // the Kind filter: a select change pushes a new hash and filters the list
+          const sel = page.findAll((e) => e.tagName === "SELECT");
+          sel[1].value = "review"; sel[1].dispatch("change");
+          out.kindHash = t.win.location.hash; out.pushes = t.win.pushes.slice(); out.lastHash = lastHash;
+          out.reviews = cls(t.$("page"), "row").map((r) => txt(cls(r, "sub")[0]).split(" ")[0]);
+          await t.go("#/r/ccbridge/plans");
+          out.plans = cls(t.$("page"), "row").map((r) => r.getAttribute("href"));
+          await t.go("#/r/ccbridge/needs");
+          out.needs = cls(t.$("page"), "nrow").length;
+          await t.go("#/r/ccbridge?side=noplan");
+          out.noplan = txt(cls(t.$("page"), "bh")[0].childNodes[0]);
+          return out;
+        """)
+        self.assertEqual(out["hash"], "#/r/ccbridge?page=4")
+        self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
+        self.assertEqual(out["nav"], "Runs63Plans1Needs you4")
+        self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Run board: one page for a whole run5",
+                                       "Tasks without a plan58"])
+        self.assertEqual(out["title"], "All runs")
+        self.assertEqual(out["head"], "63 runs")
+        self.assertEqual((out["first"], out["after"], out["noMore"]), (20, 3, True))   # 20 per page, 63 = 3 pages + 3
+        self.assertEqual(out["subs"][0], "Review in Run board: one page for a whole run · 1 of 3 problems")
+        self.assertEqual(out["subs"][1], "Task in Run board: one page for a whole run · 0 of 2 problems · queued: max_parallel 8 reached")
+        self.assertIn("Plan · 2 of 7 steps · 5 tasks", out["subs"])
+        self.assertEqual(out["meta"], "today 11:1545m")
+        self.assertEqual(out["lbl"], "checkout")
+        self.assertEqual(out["pagerText"], "‹ Previous1234Next ›")
+        self.assertEqual(out["kindHash"], "#/r/ccbridge?kind=review")
+        self.assertEqual(out["lastHash"], "#/r/ccbridge?page=4")
+        self.assertEqual(out["pushes"], ["#/r/ccbridge?page=4", "#/r/ccbridge?kind=review"])   # a filter resets the page
+        self.assertTrue(out["reviews"] and set(out["reviews"]) == {"Review"})
+        self.assertEqual(out["plans"], [PLAN_URL])
+        self.assertEqual(out["needs"], 4)
+        self.assertEqual(out["noplan"], "58 runs")
+
+    def test_v3_plan_wave_graph(self):
+        out = app("""
+          const t = await H.boot({hash: %s});
+          await t.timers.fire();
+          const page = t.$("page");
+          const graph = cls(page, "graph")[0];
+          const cols = cls(graph, "col");
+          return {title: txt(cls(page, "title")[0]), sum: txt(cls(page, "sum")[0]),
+                  cols: cols.map((c) => txt(c.childNodes[0])),
+                  jobs: cols.map((c) => cls(c, "job").map((j) => [txt(cls(j, "jn")[0]), txt(cls(j, "d")[0]), j.className,
+                                                                 j.getAttribute("href"), txt(cls(j, "js")[0]), j.getAttribute("title")])),
+                  tabs: cls(page, "subnav")[0].findAll((e) => e.tagName === "A").map((a) => [txt(a), a.getAttribute("href")]),
+                  bc: txt(cls(page, "bc")[0]),
+                  links: cls(graph, "link").length,
+                  checklist: cls(page, "st").map((s) => [txt(cls(s, "id")[0]), txt(cls(s, "stt")[0]), txt(cls(s, "r")[0])]),
+                  side: cls(page, "side")[0].findAll((e) => e.tagName === "A").map((a) => [txt(a), a.getAttribute("href")]),
+                  other: txt(page).includes("Other tasks"), paths: [...new Set(t.srv.log.map((l) => l.path))]};
+        """ % json.dumps(PLAN_URL))
+        self.assertEqual(out["title"], "Run board: one page for a whole run plan")
+        self.assertEqual(out["sum"], "StatusIn progressStartedtoday 09:00Duration3h 00mSteps2 of 7 doneTasks5 · 3 runningNeeds you4")
+        self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
+        self.assertEqual(out["links"], 2)
+        w1 = out["jobs"][0]
+        # a linked step shows the TASK title, the step text muted under it and as the tooltip (wave_box)
+        self.assertEqual(w1[0][:3], ["ccbridge — the run board API (read-only JSON for the page)", "2h 56m", "job on"])
+        self.assertEqual(w1[0][3:], ["#/r/ccbridge/run/" + API, "P1 · run board API (read-only JSON, ETag, CSP)",
+                                     "P1 · run board API (read-only JSON, ETag, CSP)"])
+        self.assertEqual(w1[2][1:5], ["1h 10m", "job", "#/r/labhand/run/" + BEACON, "P3 · beacon writes graph.json"])
+        self.assertEqual(out["jobs"][1][1][:4], ["P5 · merge API + page, live check on 8765", "waits", "job ghost", None])
+        self.assertEqual(out["jobs"][2][1][:4], ["P7 · Ve approves the screenshots", "done", "job", None])
+        self.assertEqual(len(out["checklist"]), 7)
+        self.assertEqual(out["checklist"][2], ["P3", "beacon writes graph.json", "verified"])
+        self.assertEqual(out["side"][0], ["All runs63", "#/r/ccbridge"])            # the repo's column (fixed_sidebar)
+        self.assertIn(["Run board: one page for a whole run5", PLAN_URL], out["side"])
+        self.assertEqual(out["tabs"][:4], [["Summary", PLAN_URL], ["Tasks5", PLAN_URL + "/tasks"],
+                                           ["Checklist2/7", PLAN_URL + "/checklist"], ["Timeline2", PLAN_URL + "/timeline"]])
+        self.assertEqual(len(out["tabs"]), 4)                     # no classic graph link (R3g)
+        self.assertEqual(out["bc"], "ccbridge/Run board: one page for a whole run")
+        self.assertFalse(out["other"])
+        self.assertEqual(out["paths"], ["/api/runs.json", "/api/run/" + PLAN + ".json"])
+
+    def test_v3_task_steps(self):
+        out = app("""
+          const t = await H.boot({hash: %s});
+          await t.timers.fire();
+          const page = t.$("page");
+          const steps = cls(page, "st");
+          return {title: txt(cls(page, "title")[0]), head: txt(cls(cls(page, "steps")[0], "bh")[0]),
+                  steps: steps.map((s) => [txt(cls(s, "chev")[0]), txt(cls(s, "id")[0]), txt(cls(s, "stt")[0]), txt(cls(s, "r")[0]),
+                                           s.getAttribute("aria-expanded"), cls(s, "ico")[0].className]),
+                  logs: cls(page, "log").length, subnav: txt(cls(page, "subnav")[0]),
+                  crumb: txt(t.$("crumb")), filter: t.$("filter").className};
+        """ % json.dumps(PAGE_URL))
+        self.assertEqual(out["title"], "ccbridge — the run board page (one tab for a whole run: plan + all its tasks) "
+                                       "task in Run board: one page for a whole run")
+        self.assertTrue(out["head"].endswith("running for 41m · context 138k · worktree"))
+        self.assertEqual(out["steps"][0], ["▸", "P1", "the page implements the layout <script>alert(1)</script>", "verified",
+                                           "false", "ico i-ok"])
+        self.assertEqual(out["steps"][1][1:4], ["P2", "security: no HTML sinks, CSP", "awaiting verification"])
+        self.assertEqual(out["steps"][2][2], "CLAUDE.md row")        # "P3: wave 2:" stripped
+        self.assertEqual(out["steps"][4][3:], ["<b>odd</b>", "false", "ico i-todo"])
+        self.assertEqual(len(out["steps"]), 5)                       # problems only until expanded
+        self.assertEqual(out["logs"], 0)
+        self.assertEqual(out["subnav"], "Steps5Timeline8")
+        self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
+        self.assertEqual(out["filter"], "filter hidden")
+
+    def test_task_details_expand(self):
+        out = app("""
+          const t = await H.boot({hash: %s});
+          await t.timers.fire();
+          const page = () => t.$("page");
+          const step = (id) => cls(page(), "st").find((s) => s.getAttribute("data-k") === id);
+          step("P1").click();
+          const wrap = step("P1").parentNode;
+          const logs = cls(wrap, "log");
+          const lines = (lg) => cls(lg, "ln").map((l) => [txt(cls(l, "no")[0]), txt(cls(l, "lt")[0])]);
+          const first = lines(logs[0]);
+          const subs = cls(wrap, "st").map((s) => s.getAttribute("data-k"));
+          const dec = lines(logs[logs.length - 1]);
+          // evidence #1: expand to its content, truncated note at the end
+          cls(page(), "k-evidence")[0].click();
+          const content = cls(page(), "k-content").map((l) => txt(cls(l, "lt")[0]));
+          // the dead end shows its assumption
+          step("P1.S2").click();
+          const dead = cls(step("P1.S2").parentNode, "log").flatMap((lg) => lines(lg)).map((x) => x[1]);
+          // a node without anything recorded
+          step("P1.S1").click();
+          step("P1.S1.A1").click();
+          const bare = lines(cls(step("P1.S1.A1").parentNode, "log")[0]);
+          return {first, subs, dec, content: [content.length, content[0], content[content.length - 1]], dead, bare,
+                  expanded: step("P1").getAttribute("aria-expanded"), chev: txt(cls(step("P1"), "chev")[0])};
+        """ % json.dumps(PAGE_URL))
+        f = out["first"]
+        self.assertEqual(f[0], ["1", "note: the four v3 views"])
+        self.assertEqual(f[1], ["2", "verify: exit 0; its output (last lines):"])
+        self.assertEqual(f[3], ["4", "candidate: Run board page in ccbridge/web/"])
+        self.assertEqual(f[4], ["5", "evidence #1 output Page implemented + tests"])
+        self.assertEqual(out["subs"], ["P1", "P1.S1", "P1.S2"])
+        self.assertEqual(out["dec"][0], ["7", "today 09:05 orchestrator add_node lead — from spec"])
+        self.assertEqual(len(out["dec"]), 3)
+        n, c0, last = out["content"]
+        self.assertEqual(n, 41)
+        self.assertTrue(c0.startswith("line 1 of the suite output"))
+        self.assertEqual(last, "… truncated: the full output is at tests/test_web_board.py")
+        self.assertEqual(out["dead"][:2], ["reason: no npm allowed", "assumption: npm may be used"])
+        self.assertIn("today 10:40 worker status dead_end — no npm allowed | assumption: npm may be used", out["dead"])
+        self.assertEqual(out["bare"], [["1", "nothing recorded yet"]])
+        self.assertEqual((out["expanded"], out["chev"]), ("true", "▾"))
+
+    def test_task_details_classes_do_not_collide_with_css(self):
+        # a log line of kind "note" once got .note's box padding, a selected step .sel's <select> look
+        css = read("board.css")
+        standalone = set(re.findall(r"(?:^|[}\s,])\.([a-z][\w-]*)\s*[{,]", css)) - {"ln", "st"}
+        out = app("""
+          const t = await H.boot({hash: %s + "?p=P1.S1"});
+          await t.timers.fire();
+          cls(t.$("page"), "k-evidence")[0].click();
+          const toks = new Set();
+          for (const e of t.$("page").findAll((x) => x.hasClass("ln") || x.hasClass("st"))) for (const c of e.className.split(/\\s+/)) toks.add(c);
+          return [...toks];
+        """ % json.dumps(PAGE_URL))
+        self.assertIn("k-note", out)
+        self.assertIn("cur", out)
+        self.assertEqual(sorted(set(out) & standalone), [])
+
+    def test_task_details_timeline(self):
+        out = app("""
+          const t = await H.boot({hash: %s + "/timeline"});
+          await t.timers.fire();
+          const items = cls(t.$("page"), "tl");
+          return {items: items.map((i) => [i.className, txt(cls(i, "tlh")[0]), cls(i, "tlb").map(txt)]),
+                  on: cls(t.$("page"), "subnav")[0].findAll((e) => e.className === "on").map(txt)};
+        """ % json.dumps(PAGE_URL))
+        it = out["items"]
+        self.assertEqual(len(it), 8)
+        self.assertEqual(it[0], ["tl event", "orchestrator add node P1leadtoday 09:05", ["from spec"]])
+        self.assertEqual(it[4][0], "tl stop")
+        self.assertEqual(it[4][2], ["said: P1 done, starting P2", "reply: Work P2 next."])
+        self.assertIn("continue:workable nodes remain", it[4][1])
+        self.assertEqual(it[5][1], "orchestrator answer P3answeredtoday 11:20")
+        self.assertEqual(it[7][0], "tl question")
+        self.assertEqual(it[7][2], ["fake DOM or jsdom? <b>x</b>"])
+        self.assertEqual(out["on"], ["Timeline8"])
+
+    def test_v3_deep_link_scroll(self):
+        out = app("""
+          const t = await H.boot({hash: %s + "?p=P1.S1.A1"});
+          await t.timers.fire();
+          const open = cls(t.$("page"), "st").filter((s) => s.getAttribute("aria-expanded") === "true").map((s) => s.getAttribute("data-k"));
+          const sel = cls(t.$("page"), "cur").map((s) => s.getAttribute("data-k"));
+          await t.timers.fire();
+          return {open, sel, scrolled: t.doc.scrolled};
+        """ % json.dumps(PAGE_URL))
+        self.assertEqual(out["open"], ["P1", "P1.S1", "P1.S1.A1"])
+        self.assertEqual(out["sel"], ["P1.S1.A1"])
+        self.assertEqual(out["scrolled"], ["P1.S1.A1"])             # once, on an attached element
+
+    def test_v3_missing_graph_fallback(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/labhand/run/%s"});
+          await t.timers.fire();
+          const page = t.$("page");
+          const p1 = txt(page);
+          await t.go(%s);
+          return {p1, hrefs: hrefs(page), plan: txt(t.$("page")).includes("Wave 1")};
+        """ % (BEACON, json.dumps("#/r/labhand/run/" + BEACON)))
+        self.assertIn("detailed data appears once beacon writes graph.json", out["p1"])
+        self.assertIn("statusdone", out["p1"])
+        self.assertFalse([h for h in out["hrefs"] if not h.startswith("#/")])   # no graph.html link (R3g)
+
+    def test_v3_malformed_graph(self):
+        out = app("""
+          const routes = {"/api/runs.json": {status: 200, body: H.fixture("runs.json")},
+                          "/api/run/%s.json": {status: 200, body: "{not json"}};
+          const t = await H.boot({routes, hash: %s});
+          await t.timers.fire();
+          return {text: txt(t.$("page")), banner: t.$("banner").className};
+        """ % (PAGE, json.dumps(PAGE_URL)))
+        self.assertIn("graph.json is not valid JSON", out["text"])
+        self.assertEqual(out["banner"], "banner hidden")
+
+    def test_v3_unknown_run_and_project(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/nowhere"});
+          const a = txt(t.$("page"));
+          await t.go("#/r/ccbridge/run/t9999-nope");
+          const b = txt(t.$("page"));
+          await t.go("#/r/ccbridge/plan/t9999-nope");
+          return {a, b, c: txt(t.$("page"))};
+        """)
+        self.assertIn("No runs for nowhere.", out["a"])
+        self.assertIn("detailed data appears once beacon writes graph.json", out["b"])
+        self.assertIn("detailed data appears once beacon writes graph.json", out["c"])
+
+    def test_v3_etag_304_skips_render(self):
+        out = app("""
+          const t = await H.boot({hash: %s});
+          await t.timers.fire();
+          const before = t.$("page").childNodes[0];
+          const n = t.srv.log.length;
+          await t.timers.fire();
+          const second = t.srv.log.slice(n);
+          const same304 = before === t.$("page").childNodes[0];
+          t.routes["/api/runs.json"].body = Object.assign({}, t.runs, {generated: 99});
+          await t.timers.fire();
+          const sameGen = before === t.$("page").childNodes[0];
+          const m0 = t.doc.mutations;
+          await t.timers.fire();
+          const quiet = t.doc.mutations - m0;
+          const r2 = JSON.parse(JSON.stringify(t.runs)); r2.runs.find((x) => x.id === %s).title = "renamed task";
+          t.routes["/api/runs.json"].body = r2;
+          await t.timers.fire();
+          return {inm: second.map((l) => [l.path, !!l.inm]), same304, sameGen, quiet, kept: before === t.$("page").childNodes[0],
+                  renamed: txt(t.$("page")).includes("renamed task"), opts: second[0].opts.cache, pending: t.timers.pending.size};
+        """ % (json.dumps(PAGE_URL), json.dumps(PAGE)))
+        self.assertEqual(out["inm"], [["/api/runs.json", True], ["/api/run/" + PAGE + ".json", True]])
+        self.assertTrue(out["same304"])
+        self.assertTrue(out["sameGen"])
+        self.assertEqual(out["quiet"], 0)        # a 304 poll touches nothing in the document
+        self.assertTrue(out["kept"])             # a change patches the page in place (keep_dom)
+        self.assertTrue(out["renamed"])
+        self.assertEqual(out["opts"], "no-store")
+        self.assertEqual(out["pending"], 1)
+
+    def test_v3_expanded_state_survives_update(self):
+        out = app("""
+          const t = await H.boot({hash: %s});
+          await t.timers.fire();
+          const step = (id) => cls(t.$("page"), "st").find((s) => s.getAttribute("data-k") === id);
+          step("P1").click();
+          cls(t.$("page"), "k-evidence")[0].click();
+          const g = JSON.parse(JSON.stringify(t.fixture("task_graph.json"))); g.nodes[4].title = "P2: changed";
+          t.routes["/api/run/%s.json"].body = g;
+          await t.timers.fire();
+          return {p1: step("P1").getAttribute("aria-expanded"), content: cls(t.$("page"), "k-content").length,
+                  p2: txt(cls(step("P2"), "stt")[0]), hash: t.win.location.hash};
+        """ % (json.dumps(PAGE_URL), PAGE))
+        self.assertEqual(out["p1"], "true")
+        self.assertEqual(out["content"], 41)
+        self.assertEqual(out["p2"], "changed")
+        self.assertEqual(out["hash"], PAGE_URL)
+
+    def test_v3_hidden_pauses_polling(self):
+        out = app("""
+          const t = await H.boot();
+          t.doc.hidden = true; t.doc.dispatch("visibilitychange");
+          const pendingHidden = t.timers.pending.size;
+          const n = t.srv.log.length;
+          await t.app.tick();
+          const fetchedHidden = t.srv.log.length - n;
+          t.doc.hidden = false; t.doc.dispatch("visibilitychange");
+          await t.timers.fire();
+          return {pendingHidden, fetchedHidden, resumed: t.srv.log.length > n, pending: t.timers.pending.size};
+        """)
+        self.assertEqual(out["pendingHidden"], 0)
+        self.assertEqual(out["fetchedHidden"], 0)
+        self.assertTrue(out["resumed"])
+        self.assertEqual(out["pending"], 1)
+
+    def test_v3_error_banner_and_backoff(self):
+        out = app("""
+          const t = await H.boot();
+          t.srv.down = true;
+          await t.timers.fire();
+          const b1 = [t.$("banner").className, txt(t.$("banner")), t.timers.delays()];
+          await t.timers.fire();
+          const d2 = t.timers.delays();
+          for (let i = 0; i < 6; i++) await t.timers.fire();
+          const dmax = t.timers.delays();
+          const kept = cls(t.$("page"), "repo").length;
+          t.srv.down = false;
+          await t.timers.fire();
+          return {b1, d2, dmax, kept, after: [t.$("banner").className, t.timers.delays()]};
+        """)
+        self.assertEqual(out["b1"], ["banner", "server unreachable, retrying in 5 s", [5000]])
+        self.assertEqual(out["d2"], [10000])
+        self.assertEqual(out["dmax"], [30000])
+        self.assertEqual(out["kept"], 4)                      # the last good data stays on screen
+        self.assertEqual(out["after"], ["banner hidden", [2500]])
+
+    def test_v3_wrong_shape_runs_keeps_banner(self):
+        out = app("""
+          const t = await H.boot();
+          t.routes["/api/runs.json"].body = {schema: "x", runs: "nope"};
+          await t.timers.fire();
+          const b1 = t.$("banner").className;
+          await t.timers.fire();
+          return {b1, b2: t.$("banner").className, kept: cls(t.$("page"), "repo").length};
+        """)
+        self.assertEqual((out["b1"], out["b2"], out["kept"]), ("banner", "banner", 4))
+
+    def test_v3_hashchange_back_forward(self):
+        out = app("""
+          const t = await H.boot();
+          await t.go("#/r/mast");
+          const a = txt(t.$("crumb"));
+          await t.go(%s);
+          const b = txt(cls(t.$("page"), "title")[0]);
+          await t.go("#/");                      // "back"
+          const c = t.$("page").className;
+          t.win.location.hash = "#/r/mast"; t.win.fire("popstate"); await t.settle();
+          return {a, b, c, d: txt(t.$("crumb"))};
+        """ % json.dumps(PLAN_URL))
+        self.assertEqual(out["a"], "ccbridge/mast~/mast")
+        self.assertTrue(out["b"].startswith("Run board: one page"))
+        self.assertEqual(out["c"], "dash")
+        self.assertEqual(out["d"], "ccbridge/mast~/mast")
+
+    def test_v3_legacy_hash_redirect(self):
+        out = app("""
+          const t = await H.boot({hash: "#run=%s&p=P2"});
+          await t.timers.fire();
+          const a = [t.win.location.hash, t.win.replaces.slice()];
+          const u = await H.boot({hash: "#run=t9999-gone"});
+          return {a, b: u.win.location.hash};
+        """ % PAGE)
+        self.assertEqual(out["a"][0], PAGE_URL + "?p=P2")
+        # start() keys the first history entry (same URL), then the redirect replaces it
+        self.assertEqual(out["a"][1], ["#run=%s&p=P2" % PAGE, PAGE_URL + "?p=P2"])
+        self.assertEqual(out["b"], "#/")
+
+    def test_v3_filter_keys(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/ccbridge"});
+          const f = t.$("filter");
+          t.doc.dispatch("keydown", {key: "/", target: t.doc.body});
+          const focused = t.doc.activeElement === f;
+          f.value = "board polish"; f.dispatch("input");
+          await t.settle();
+          const filtered = [t.win.location.hash, cls(t.$("page"), "row").length];
+          t.doc.dispatch("keydown", {key: "Escape", target: f});
+          await t.go("#/?q=mast");
+          const home = cls(t.$("page"), "repo").length;
+          return {focused, filtered, cleared: [f.value, cls(t.$("page"), "row").length], home, blurred: t.doc.activeElement !== f};
+        """)
+        self.assertTrue(out["focused"])
+        self.assertEqual(out["filtered"], ["#/r/ccbridge?q=board%20polish", 1])
+        self.assertEqual(out["home"], 1)
+        self.assertTrue(out["blurred"])
+
+    def test_v3_zero_runs_and_zero_problems(self):
+        out = app("""
+          const routes = {"/api/runs.json": {status: 200, body: {schema: "ccbridge.runs/2", runs: [], repos: [], needs: []}}};
+          const t = await H.boot({routes});
+          const home = txt(t.$("page"));
+          const r2 = {"/api/runs.json": {status: 200, body: {schema: "ccbridge.runs/2",
+                        runs: [{id: "t1", kind: "task", title: "empty", status: "running", project: "p"}]}},
+                      "/api/run/t1.json": {status: 200, body: {schema: "beacon.graph/1", nodes: []}}};
+          const u = await H.boot({routes: r2, hash: "#/r/p/run/t1"});
+          await u.timers.fire();
+          return {home, tab: t.doc.title, task: txt(u.$("page")), repos: cls(u.$("page"), "repo").length};
+        """)
+        self.assertIn("No runs yet.", out["home"])
+        self.assertIn("Nothing waits for you.", out["home"])
+        self.assertIn("Nothing runs.", out["home"])
+        self.assertEqual(out["tab"], "ccbridge")
+        self.assertIn("No checklist problems yet.", out["task"])
+
+    def test_sink_v3_hostile_text_stays_text(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/trafficforge"});
+          const a = txt(t.$("page"));
+          await t.go(%s);
+          const step = cls(t.$("page"), "st")[0]; step.click();
+          cls(t.$("page"), "k-evidence")[1].click();
+          const tags = new Set(t.doc.body.findAll(() => true).map((e) => e.tagName));
+          return {a: a.includes("<img src=x onerror=alert(1)> pcap <script>x</script>"),
+                  b: txt(t.$("page")).includes("hostile <b>text</b>"), tags: [...tags].sort(),
+                  hrefs: t.doc.body.findAll((e) => e.getAttribute("href")).map((e) => e.getAttribute("href"))
+                           .filter((h) => !B.safeHref(h))};
+        """ % json.dumps(PAGE_URL))
+        self.assertTrue(out["a"])
+        self.assertTrue(out["b"])
+        for bad in ("SCRIPT", "IMG", "IFRAME", "STYLE"):
+            self.assertNotIn(bad, out["tags"])
+        self.assertEqual(out["hrefs"], [])
+
+    def test_csp_v3_fetch_paths_runtime(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/x/run/..%%2f..%%2fetc"});
+          await t.timers.fire();
+          await t.go(%s);
+          await t.go("#/r/ccbridge/plan/" + encodeURIComponent("a b"));
+          return t.srv.log.map((l) => [l.path, l.opts.credentials, l.opts.redirect]);
+        """ % json.dumps(PLAN_URL))
+        for path, cred, redirect in out:
+            self.assertRegex(path, r"^/api/(runs\.json|run/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)$")
+            self.assertEqual((cred, redirect), ("same-origin", "error"))
+        self.assertNotIn("etc", " ".join(p for p, _, _ in out))
+
+    def test_v3_no_timer_leak_and_single_inflight(self):
+        out = app("""
+          const t = await H.boot();
+          let maxPending = 0;
+          for (let i = 0; i < 5; i++) {
+            await t.go(i %% 2 ? "#/r/mast" : %s);
+            maxPending = Math.max(maxPending, t.timers.pending.size);
+          }
+          const p1 = t.app.tick(); const p2 = t.app.tick();
+          await Promise.all([p1, p2]); await t.settle();
+          const inflight = t.timers.pending.size;
+          t.app.stop();
+          return {maxPending, inflight, stopped: t.timers.pending.size, graphs: [...t.app.state.graphs.keys()],
+                  cache: [...t.app.state.cache.keys()]};
+        """ % json.dumps(PLAN_URL))
+        self.assertLessEqual(out["maxPending"], 1)
+        self.assertLessEqual(out["inflight"], 1)
+        self.assertEqual(out["stopped"], 0)
+        self.assertEqual(out["graphs"], [PLAN])               # only the shown run's graph is kept
+        self.assertEqual(sorted(out["cache"]), ["/api/run/" + PLAN + ".json", "/api/runs.json"])
+
+
+def js(body, **subs):
+    """A JS body with $NAME placeholders replaced by JSON literals (no % formatting, so JS can use % freely)."""
+    for k in sorted(subs, key=len, reverse=True):          # $PLAN_URL before $PLAN
+        body = body.replace("$" + k, json.dumps(subs[k]))
+    return body
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class Round3(unittest.TestCase):
+    # ---- R3a: plain Needs-you sentences, Other repositories
+    def test_plain_needs_sentence_logic(self):
+        out = run_node("""
+          const n = (kind, node) => ({run: "r1", project: "p", kind, node: node || null, text: "x"});
+          return [B.needSentence(n("question"), "P2: wave 1: Fix it"), B.needSentence(n("question", "P1.S1"), "T"),
+                  B.needSentence(n("verify", "P3"), "T"), B.needSentence(n("proposal", "P5"), "T"),
+                  B.needSentence(n("finish"), "ccbridge run board page"), B.needSentence(n("job_ended"), ""),
+                  B.needSentence(n("weird"), "T"),
+                  B.isCliHint("run `ccbridge task finish t1`"), B.isCliHint("ccbridge answer t1 3 yes"),
+                  B.isCliHint("fake DOM or jsdom?")];
+        """)
+        self.assertEqual(out, ["Question waiting: Fix it", "Question waiting on P1.S1: T", "Verify P3: T",
+                               "Proposed problem P5: T", "Ready to finish: ccbridge run board page", "Job ended: r1",
+                               "Waiting: T", True, True, False])
+
+    def test_plain_needs_rendered(self):
+        out = app(js("""
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          body.needs.push({run: $BEACON, project: "labhand", kind: "finish", node: null,
+                           text: "all problems settled: `ccbridge task finish " + $BEACON + "`"});
+          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
+          const rows = cls(t.$("page"), "nrow");
+          const fin = rows.find((a) => txt(cls(a, "tt")[0]).startsWith("Ready to finish"));
+          await t.go("#/r/labhand/needs");
+          return {fin: [txt(cls(fin, "tt")[0]), txt(cls(fin, "sub")[0]), fin.getAttribute("title")],
+                  q: [txt(cls(rows[0], "tt")[0]), txt(cls(rows[0], "sub")[0])],
+                  tick: txt(t.$("page")).includes("`"), cli: txt(t.$("page")).includes("ccbridge task"),
+                  repoNeeds: cls(t.$("page"), "nrow").map((a) => txt(cls(a, "tt")[0]))};
+        """, BEACON=BEACON))
+        self.assertEqual(out["fin"], ["Ready to finish: beacon — write graph.json next to graph.html", "labhand",
+                                      "all problems settled: `ccbridge task finish %s`" % BEACON])
+        self.assertTrue(out["q"][0].startswith("Question waiting on P1.S1: ccbridge — the run board page"))
+        self.assertEqual(out["q"][1], "ccbridge · fake DOM or jsdom for the node tests?")   # plain text stays as context
+        self.assertFalse(out["tick"])
+        self.assertFalse(out["cli"])
+        self.assertEqual(out["repoNeeds"], ["Ready to finish: beacon — write graph.json next to graph.html"])
+
+    def test_other_repos_split_logic(self):
+        out = run_node("""
+          const now = Date.UTC(2026, 10, 27, 12);
+          const r = (project, runs, hoursAgo) => ({project, runs, updated: new Date(now - hoursAgo * 3600e3).toISOString()});
+          const s = B.splitRepos([r("big", 40, 100), r("fresh", 1, 2), r("old", 3, 30), r("four", 4, 300), r("none", 0, 0.5),
+                                  {project: "noupd", runs: 1, updated: null}], now);
+          return [s.main.map((x) => x.project), s.other.map((x) => x.project)];
+        """)
+        self.assertEqual(out, [["big", "fresh", "four", "none"], ["old", "noupd"]])
+
+    def test_other_repos_home_group(self):
+        out = app("""
+          const t = await H.boot();
+          const page = t.$("page");
+          const names = () => cls(page, "repo").map((r) => txt(r.findAll((e) => e.tagName === "H3")[0]));
+          const grp = cls(page, "grp")[0];
+          const before = [names(), txt(grp), grp.getAttribute("aria-expanded"), page.childNodes[0].childNodes.slice(-1)[0] === grp];
+          grp.focus();
+          t.app.onKey({key: "Enter", target: grp, preventDefault() {}});
+          const opened = [names(), grp.getAttribute("aria-expanded"), grp.isConnected];
+          grp.click();
+          await t.go("#/?q=wb-tmp");
+          return {before, opened, filtered: names(), closedAgain: cls(t.$("page"), "grp")[0].getAttribute("aria-expanded")};
+        """)
+        self.assertEqual(out["before"], [["ccbridge4 need you", "mast", "labhand", "trafficforge"],
+                                         "▸Other repositories (3) small, idle for a day", "false", True])
+        self.assertEqual(out["opened"], [["ccbridge4 need you", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe",
+                                          "other"], "true", True])
+        self.assertEqual(out["filtered"], ["wb-tmp"])            # a filter opens the group
+        self.assertEqual(out["closedAgain"], "true")
+
+    # ---- R3b: wave boxes
+    def test_wave_box_task_title_two_lines(self):
+        out = app(js("""
+          const t = await H.boot({hash: $PLAN_URL});
+          await t.timers.fire();
+          const cols = cls(cls(t.$("page"), "graph")[0], "col");
+          const show = (j) => [txt(cls(j, "jn")[0]), txt(cls(j, "js")[0]), j.getAttribute("title")];
+          const box = (c, i) => show(cls(cols[c], "job")[i]);
+          const mine = cls(cols[0], "job").find((j) => j.getAttribute("href") === $PAGE_URL);
+          return {cols: cols.map((c) => txt(c.childNodes[0])), w2: show(mine), ghost: box(1, 1)};
+        """, PLAN_URL=PLAN_URL, PAGE_URL=PAGE_URL))
+        self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
+        self.assertEqual(out["w2"][0], "ccbridge — the run board page (one tab for a whole run: plan + all its tasks)")
+        self.assertEqual(out["w2"][1], out["w2"][2])
+        self.assertTrue(out["w2"][1].startswith("P2 · "))
+        self.assertEqual(out["ghost"][1], None)
+
+    # ---- R3f: tasks not linked to a step, in a section below the graph
+    def test_unlinked_section_below_graph(self):
+        out = app(js("""
+          const t = await H.boot({hash: $PLAN_URL});
+          await t.timers.fire();
+          const main = t.$("page").findAll((e) => e.tagName === "MAIN")[0];
+          const kids = main.childNodes.filter((e) => e.className);
+          const graphBox = kids.findIndex((e) => cls(e, "graph").length);
+          const sec = kids.findIndex((e) => e.className === "box mt unlinked");
+          const u = kids[sec];
+          const res = {graphBox, sec, head: txt(cls(u, "bh")[0]),
+                       rows: cls(u, "row").map((r) => [r.getAttribute("href"), txt(cls(r, "tx")[0])]),
+                       inGraph: cls(cls(t.$("page"), "graph")[0], "job").some((j) => j.getAttribute("href") === $INFER_URL),
+                       cols: cls(cls(t.$("page"), "graph")[0], "col").map((c) => txt(c.childNodes[0]))};
+          // the plan links every task: no section at all
+          t.app.state.runs.find((r) => r.id === $PLAN).links.P9 = $INFER;
+          t.app.state.dirty = true; t.app.render();
+          res.after = cls(t.$("page"), "unlinked").length;
+          return res;
+        """, PLAN_URL=PLAN_URL, PLAN=PLAN, INFER=INFER, INFER_URL="#/r/ccbridge/run/" + INFER))
+        self.assertGreaterEqual(out["graphBox"], 0)
+        self.assertEqual(out["sec"], out["graphBox"] + 1)        # right below the wave graph's box
+        self.assertEqual(out["head"], "Not linked to a step1")
+        self.assertEqual(out["rows"], [["#/r/ccbridge/run/" + INFER,
+                                        "ccbridge — board.css polish for the run board (spacing, focus ring)"]])
+        self.assertFalse(out["inGraph"])
+        self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
+        self.assertEqual(out["after"], 0)
+
+    def test_wave_box_css_wraps_and_scrolls(self):
+        css = read("board.css")
+        rule = lambda sel: re.search(r"(?:^|})" + re.escape(sel) + r"\{([^}]*)\}", css, re.M).group(1)
+        self.assertIn("overflow-x:auto", rule(".graph"))               # every column reachable, never cut off
+        self.assertIn(".graph::-webkit-scrollbar{height:12px}", css)   # a visible scrollbar (macOS hides overlay ones)
+        self.assertIn("flex:0 0 240px", rule(".col"))                  # columns keep their width instead of shrinking
+        jn = rule(".job .jn,.job .js")
+        self.assertIn("-webkit-line-clamp:2", jn)
+        self.assertIn("white-space:normal", jn)
+        self.assertNotIn("nowrap", jn)
+
+    # ---- R3c: the DOM is patched, never rebuilt
+    def test_keep_dom_unchanged_render_touches_nothing(self):
+        out = app(js("""
+          const t = await H.boot();
+          const res = {};
+          for (const h of ["#/", "#/r/ccbridge?side=noplan&page=2", $PLAN_URL, $PAGE_URL + "?p=P1.S1", $PLAN_URL + "/timeline"]) {
+            await t.go(h); await t.timers.fire();
+            const m0 = t.doc.mutations;
+            t.app.state.dirty = true; t.app.render();             // same data: the patcher finds nothing to change
+            const body = JSON.parse(JSON.stringify(t.routes["/api/runs.json"].body)); body.generated += 7;
+            t.routes["/api/runs.json"] = {status: 200, body};       // a new ETag, only `generated` moved
+            await t.timers.fire();
+            res[h] = t.doc.mutations - m0;
+          }
+          return res;
+        """, PLAN_URL=PLAN_URL, PAGE_URL=PAGE_URL))
+        self.assertEqual(set(out.values()), {0}, out)
+
+    def test_keep_dom_live_fields_keep_focus(self):
+        # F1: the API's duration_s / job.elapsed_s move while runs are open; the page patches the texts in place
+        out = app(js("""
+          const t = await H.boot({hash: $PAGE_URL});
+          await t.timers.fire();
+          const page = t.$("page");
+          const st = cls(page, "st")[1];
+          st.click();                                              // expanded
+          const st0 = cls(page, "st")[0];
+          st0.focus();
+          const head = txt(cls(cls(page, "steps")[0], "bh")[0]);
+          const body = JSON.parse(JSON.stringify(t.routes["/api/runs.json"].body));
+          for (const r of body.runs) if (r.open) { r.duration_s = (r.duration_s || 0) + 120; if (r.job) r.job.elapsed_s += 120; }
+          t.routes["/api/runs.json"] = {status: 200, body};
+          const m0 = t.doc.mutations;
+          await t.timers.fire();
+          return {kept: st0.isConnected && st.isConnected && t.doc.activeElement === st0, expanded: st.getAttribute("aria-expanded"),
+                  head, head2: txt(cls(cls(page, "steps")[0], "bh")[0]), touched: t.doc.mutations - m0};
+        """, PAGE_URL=PAGE_URL))
+        self.assertTrue(out["kept"])
+        self.assertEqual(out["expanded"], "true")
+        self.assertIn("running for 41m", out["head"])
+        self.assertIn("running for 43m", out["head2"])           # the changed text is updated in place
+        self.assertGreater(out["touched"], 0)
+        self.assertLess(out["touched"], 10)                       # one text node, not the page
+
+    def test_keep_dom_keyboard_keeps_focus(self):
+        # F3: Enter / Space on a step row, an evidence row or a pager button keeps that element focused
+        out = app(js("""
+          const t = await H.boot({hash: $PAGE_URL});
+          await t.timers.fire();
+          const page = t.$("page");
+          const key = (e, k) => { e.focus(); t.app.onKey({key: k, target: e, preventDefault() {}}); };
+          const st = cls(page, "st")[0];
+          key(st, "Enter");
+          const ev = cls(page, "k-evidence")[0];
+          key(ev, " ");
+          const res = {step: [st.isConnected, st.getAttribute("aria-expanded")], ev: [ev.isConnected, ev.getAttribute("aria-expanded")]};
+          key(st, "Enter");
+          res.collapsed = [st.isConnected, st.getAttribute("aria-expanded"), t.doc.activeElement === st];
+          await t.go("#/r/ccbridge");
+          const two = cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:2");
+          two.focus(); two.click(); await t.settle();
+          const next = cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:next");
+          res.pager = [two.isConnected, two.className, t.doc.activeElement === two, t.win.location.hash];
+          next.focus(); next.click(); next.click(); await t.settle();
+          res.next = [next.isConnected, t.win.location.hash, next.getAttribute("disabled")];
+          return res;
+        """, PAGE_URL=PAGE_URL))
+        self.assertEqual(out["step"], [True, "true"])
+        self.assertEqual(out["ev"], [True, "true"])
+        self.assertEqual(out["collapsed"], [True, "false", True])
+        self.assertEqual(out["pager"], [True, "pg on", True, "#/r/ccbridge?page=2"])
+        self.assertEqual(out["next"], [True, "#/r/ccbridge?page=4", ""])
+
+    def test_keep_dom_tab_scroll_select(self):
+        out = app(js("""
+          const t = await H.boot({hash: $PLAN_URL});
+          await t.timers.fire();
+          const graph = cls(t.$("page"), "graph")[0];
+          graph.scrollLeft = 300;
+          const body = JSON.parse(JSON.stringify(t.routes["/api/runs.json"].body));
+          body.runs.find((r) => r.id === $API).status = "done";
+          t.routes["/api/runs.json"] = {status: 200, body};
+          await t.timers.fire();
+          const res = {graph: [graph.isConnected, graph.scrollLeft]};
+          await t.go($PLAN_URL + "/checklist");
+          const tab = cls(t.$("page"), "subnav")[0].findAll((a) => a.getAttribute("aria-current") === "page")[0];
+          body.runs.find((r) => r.id === $API).status = "failed";
+          t.routes["/api/runs.json"] = {status: 200, body: JSON.parse(JSON.stringify(body))};
+          await t.timers.fire();
+          res.tab = [tab.isConnected, txt(tab), t.win.location.hash.endsWith("/checklist")];
+          await t.go("#/r/ccbridge");
+          const sel = t.$("page").findAll((e) => e.tagName === "SELECT")[0];
+          sel.focus();
+          body.runs[0].title = "something else";
+          t.routes["/api/runs.json"] = {status: 200, body: JSON.parse(JSON.stringify(body))};
+          await t.timers.fire();
+          res.select = [sel.isConnected, t.doc.activeElement === sel, txt(t.$("page")).includes("something else")];
+          return res;
+        """, PLAN_URL=PLAN_URL, API=API))
+        self.assertEqual(out["graph"], [True, 300])
+        self.assertEqual(out["tab"], [True, "Checklist2/7", True])
+        self.assertEqual(out["select"], [True, True, True])
+
+    def test_keep_dom_graph_413(self):
+        # F2: 413 is an answer (graph.json too large), not an outage: no banner, no back-off, a fallback with the link
+        out = app(js("""
+          const t = await H.boot({hash: $PAGE_URL});
+          t.routes["/api/run/" + $PAGE + ".json"] = {status: 413, body: {error: "graph.json is larger than 16777216 bytes"}};
+          t.app.state.graphs.clear(); t.app.state.cache.delete("/api/run/" + $PAGE + ".json");
+          const n = t.srv.log.length;
+          for (let i = 0; i < 3; i++) await t.timers.fire();
+          const runsPolls = t.srv.log.slice(n).filter((l) => l.path === "/api/runs.json").length;
+          const res = {banner: [t.$("banner").className, txt(t.$("banner"))], delays: t.timers.delays(), runsPolls,
+                       note: txt(cls(t.$("page"), "note")[0]), link: hrefs(t.$("page")).some((h) => !h.startsWith("#/")),
+                       kv: cls(t.$("page"), "kv").length};
+          t.routes["/api/run/" + $PAGE + ".json"] = {status: 500, body: "boom"};
+          t.app.state.graphs.clear(); t.app.state.cache.delete("/api/run/" + $PAGE + ".json");
+          await t.timers.fire();
+          res.err500 = [t.$("banner").className, t.timers.delays()];
+          return res;
+        """, PAGE_URL=PAGE_URL, PAGE=PAGE))
+        self.assertEqual(out["banner"], ["banner hidden", ""])
+        self.assertEqual(out["delays"], [2500])
+        self.assertEqual(out["runsPolls"], 3)
+        self.assertEqual(out["note"], "graph too large to show here.")
+        self.assertFalse(out["link"])                             # no classic graph link (R3g)
+        self.assertEqual(out["kv"], 1)                            # the run summary from runs.json
+        self.assertEqual(out["err500"], ["banner", [5000]])      # a server error still backs off
+
+    def test_keep_dom_scroll_top_on_link(self):
+        # F4: following a link opens the new page at its top; back restores the old offset
+        out = app("""
+          const t = await H.boot();
+          t.win.scrollY = 300;
+          t.linkTo("ccbridge", t.$("page")).click(); await t.settle(); await t.timers.fire();
+          const y0 = t.win.scrollY;
+          t.win.scrollY = 1500;
+          const row = cls(t.$("page"), "row")[5];
+          const href = row.getAttribute("href");
+          const ev = row.click(); await t.settle(); await t.timers.fire();
+          const res = {prevented: !!ev.defaultPrevented, hash: t.win.location.hash === href, y: t.win.scrollY, y0};
+          t.win.scrollY = 40;
+          t.win.history.go(-1); await t.settle();
+          res.back = [t.win.location.hash, t.win.scrollY];
+          t.win.history.go(1); await t.settle();
+          res.fwd = [t.win.location.hash === href, t.win.scrollY];
+          res.classic = t.links(t.$("page")).every((a) => a.getAttribute("href").startsWith("#/"));   // no graph.html (R3g)
+          const n = t.win.pushes.length;
+          res.newTab = !t.doc.dispatch("click", {target: t.links(t.$("page"))[0], metaKey: true}).defaultPrevented && t.win.pushes.length === n;
+          t.win.history.go(-2); await t.settle();
+          res.home = [t.win.location.hash, t.win.scrollY];
+          return res;
+        """)
+        self.assertEqual(out["prevented"], True)
+        self.assertTrue(out["hash"])
+        self.assertEqual((out["y0"], out["y"]), (0, 0))
+        self.assertEqual(out["back"], ["#/r/ccbridge", 1500])
+        self.assertEqual(out["fwd"], [True, 40])
+        self.assertEqual(out["home"], ["#/", 300])
+        self.assertTrue(out["classic"])
+        self.assertTrue(out["newTab"])
+
+    def test_keep_dom_rebinds_and_select_value(self):
+        # review fixes: a reused element built without a listener gets one (the pager's "‹ Previous" was disabled on
+        # page 1), and a <select> keeps its value when the patcher moves one of its new options into the document
+        out = app(js("""
+          const t = await H.boot();
+          await t.go("#/r/ccbridge");
+          const pg = (k) => cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:" + k);
+          const prev = pg("prev");
+          const wasDisabled = prev.getAttribute("disabled");
+          pg("2").click(); await t.settle();
+          const enabled = [prev.isConnected, prev.getAttribute("disabled")];
+          prev.click(); await t.settle();
+          const back = t.win.location.hash;
+          const body = JSON.parse(JSON.stringify(t.routes["/api/runs.json"].body));
+          const statuses = [...new Set(body.runs.filter((r) => r.project === "ccbridge").map((r) => r.status))].sort();
+          const last = statuses[statuses.length - 1];
+          await t.go("#/r/ccbridge?status=" + last);
+          const sel = t.$("page").findAll((e) => e.tagName === "SELECT")[0];
+          const before = sel.value;
+          body.runs.push(Object.assign({}, body.runs.find((r) => r.id === $PAGE), {id: "t1127-110000-new-status", status: "aaa_new"}));
+          t.routes["/api/runs.json"] = {status: 200, body};
+          await t.timers.fire();
+          const loading = await H.boot({hash: "#/r/ccbridge/run/t9999-not-there"});
+          const onLoading = cls(loading.$("page"), "side")[0].findAll((e) => e.tagName === "A" && e.className === "on").length;
+          return {wasDisabled, enabled, back, last, before, after: [sel.isConnected, sel.value], onLoading};
+        """, PAGE=PAGE))
+        self.assertEqual(out["wasDisabled"], "")
+        self.assertEqual(out["enabled"], [True, None])
+        self.assertEqual(out["back"], "#/r/ccbridge")
+        self.assertEqual(out["before"], out["last"])
+        self.assertEqual(out["after"], [True, out["last"]])
+        self.assertEqual(out["onLoading"], 0)                    # an unknown run highlights nothing
+
+    def test_keep_dom_live_duration_logic(self):
+        # the API rounds open durations down to whole minutes: an open run under one minute shows "<1m", not "0s"
+        out = run_node("""return [B.liveDur(0, true), B.liveDur(59, true), B.liveDur(30, false), B.liveDur(120, true),
+                                  B.liveDur(null, true), B.liveDur(3700, true)];""")
+        self.assertEqual(out, ["<1m", "<1m", "30s", "2m", "", "1h 01m"])
+
+    # ---- R3d: numbered pages
+    def test_pager_items_logic(self):
+        out = run_node("""
+          const L = Array.from({length: 45}, (_, i) => i);
+          return {items: [[1, 1], [2, 3], [1, 9], [4, 9], [5, 9], [6, 9], [9, 9], [3, 7]].map(([c, p]) => B.pagerItems(c, p)),
+                  rows: B.PAGE_ROWS, p3: B.pageOf(L, 3), p9: B.pageOf(L, 9).page, p0: B.pageOf(L, 0).page, none: B.pageOf([], 4),
+                  route: [B.parseRoute("#/r/x?page=3").page, B.parseRoute("#/r/x?page=0").page, B.parseRoute("#/r/x?page=x").page,
+                          B.routeHash(B.parseRoute("#/r/x?side=noplan&page=2")), B.routeHash(B.parseRoute("#/r/x?page=1")),
+                          B.routeHash(B.parseRoute("#/r/x/plan/p1/tasks?page=2")), B.routeHash(B.parseRoute("#/r/x/plan/p1?page=2"))]};
+        """)
+        self.assertEqual(out["items"], [[1], [1, 2, 3], [1, 2, 3, 4, 5, "…", 9], [1, 2, 3, 4, 5, "…", 9],
+                                        [1, "…", 4, 5, 6, "…", 9], [1, "…", 5, 6, 7, 8, 9], [1, "…", 5, 6, 7, 8, 9],
+                                        [1, 2, 3, 4, 5, 6, 7]])
+        self.assertEqual(out["rows"], 20)
+        self.assertEqual(out["p3"], {"rows": list(range(40, 45)), "page": 3, "pages": 3})
+        self.assertEqual((out["p9"], out["p0"]), (3, 1))
+        self.assertEqual(out["none"], {"rows": [], "page": 1, "pages": 1})
+        self.assertEqual(out["route"], [3, 1, 1, "#/r/x?side=noplan&page=2", "#/r/x", "#/r/x/plan/p1/tasks?page=2",
+                                        "#/r/x/plan/p1"])
+
+    def test_pager_every_list(self):
+        out = app(js("""
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const tpl = body.runs.find((r) => r.id === $PAGE);
+          for (let i = 0; i < 22; i++) body.runs.push(Object.assign({}, tpl, {id: "t1120-0000" + String(i).padStart(2, "0") + "-extra", open: false,
+                                                       status: "done", job: null, created: "2026-11-20T00:00:00Z", plan: $PLAN}));
+          const t = await H.boot({hash: "#/r/ccbridge?page=2", routes: {"/api/runs.json": {status: 200, body}}});
+          const page = t.$("page");
+          const rows = () => cls(t.$("page"), "row").map((a) => a.getAttribute("href"));
+          const pagerTxt = () => { const p = cls(t.$("page"), "pager")[0]; return p ? txt(p) : null; };
+          const cur = () => txt(cls(t.$("page"), "pg").find((b) => b.className === "pg on"));
+          const res = {deep: [rows().length, pagerTxt(), cur()]};
+          const p2 = rows();
+          cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:3").click(); await t.settle();
+          const p3 = [t.win.location.hash, JSON.stringify(rows()) !== JSON.stringify(p2)];
+          t.win.history.go(-1); await t.settle();
+          res.back = [t.win.location.hash, JSON.stringify(rows()) === JSON.stringify(p2)].concat(p3);
+          await t.go("#/r/ccbridge?side=noplan");
+          res.noplan = pagerTxt();
+          await t.go("#/r/ccbridge?side=running");
+          res.running = pagerTxt();
+          await t.go($PLAN_URL + "/tasks");
+          res.planTasks = [rows().length, pagerTxt()];
+          await t.go($PLAN_URL + "/tasks?page=2");
+          res.planTasks2 = rows().length;
+          await t.go("#/r/ccbridge?page=99");
+          res.clamped = [rows().length, cur()];
+          await t.go("#/r/ccbridge?page=3");
+          const f = t.$("filter"); f.value = "extra"; f.dispatch("input"); await t.settle();
+          res.filter = t.win.location.hash;
+          await t.go("#/r/ccbridge/plans");
+          res.plans = pagerTxt();
+          return res;
+        """, PAGE=PAGE, PLAN=PLAN, PLAN_URL=PLAN_URL))
+        self.assertEqual(out["deep"], [20, "‹ Previous12345Next ›", "2"])        # 85 runs: 5 pages
+        self.assertEqual(out["back"], ["#/r/ccbridge?page=2", True, "#/r/ccbridge?page=3", True])
+        self.assertEqual(out["noplan"], "‹ Previous123Next ›")                    # 58 tasks without a plan
+        self.assertIsNone(out["running"])                                         # one page: no pager
+        self.assertEqual(out["planTasks"], [20, "‹ Previous12Next ›"])            # 5 + 22 tasks of the plan
+        self.assertEqual(out["planTasks2"], 7)
+        self.assertEqual(out["clamped"], [5, "5"])
+        self.assertEqual(out["filter"], "#/r/ccbridge?q=extra")                   # the filter resets to page 1
+        self.assertIsNone(out["plans"])
+
+    # ---- R3e: the repo's left column stays
+    def test_fixed_sidebar(self):
+        out = app(js("""
+          const t = await H.boot();
+          const side = () => { const s = cls(t.$("page"), "side")[0]; return s.findAll((e) => e.tagName === "A").map((a) => a.getAttribute("href")); };
+          const on = () => cls(t.$("page"), "side")[0].findAll((e) => e.tagName === "A" && e.className === "on").map((a) => txt(cls(a, "t")[0]));
+          const res = {};
+          for (const [k, h] of [["repo", "#/r/ccbridge"], ["plan", $PLAN_URL], ["planTasks", $PLAN_URL + "/tasks"],
+                                ["task", $PAGE_URL], ["taskTl", $PAGE_URL + "/timeline"], ["loose", "#/r/ccbridge/run/" + $INFER],
+                                ["noplan", "#/r/ccbridge/run/" + $NOPLAN]]) {
+            await t.go(h); await t.timers.fire();
+            res[k] = {side: side(), on: on(), bc: cls(t.$("page"), "bc").length ? txt(cls(t.$("page"), "bc")[0]) : null,
+                      tabs: cls(t.$("page"), "subnav").length ? cls(t.$("page"), "subnav")[0].findAll((e) => e.tagName === "A").map(txt) : null};
+          }
+          return res;
+        """, PLAN_URL=PLAN_URL, PAGE_URL=PAGE_URL, INFER=INFER, NOPLAN=NOPLAN))
+        base = out["repo"]["side"]
+        for k in ("plan", "planTasks", "task", "taskTl", "loose", "noplan"):
+            self.assertEqual(out[k]["side"], base, k)            # the same column everywhere
+        self.assertEqual(out["repo"]["on"], ["All runs"])
+        self.assertEqual(out["plan"]["on"], ["Run board: one page for a whole run"])
+        self.assertEqual(out["planTasks"]["on"], ["Run board: one page for a whole run"])
+        self.assertEqual(out["task"]["on"], ["Run board: one page for a whole run"])    # a task highlights its plan
+        self.assertEqual(out["loose"]["on"], ["Run board: one page for a whole run"])   # inferred_plan counts too
+        self.assertEqual(out["noplan"]["on"], ["Tasks without a plan"])
+        self.assertIsNone(out["repo"]["bc"])
+        self.assertEqual(out["plan"]["bc"], "ccbridge/Run board: one page for a whole run")
+        self.assertEqual(out["task"]["bc"], "ccbridge/Run board: one page for a whole run/ccbridge — the run board page "
+                                            "(one tab for a whole run: plan + all its tasks)")
+        self.assertEqual(out["plan"]["tabs"], ["Summary", "Tasks5", "Checklist2/7", "Timeline2"])
+        self.assertEqual(out["task"]["tabs"], ["Steps5", "Timeline8"])
+        self.assertTrue(out["noplan"]["bc"].startswith("ccbridge/"))
+        self.assertEqual(out["noplan"]["bc"].count("/"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

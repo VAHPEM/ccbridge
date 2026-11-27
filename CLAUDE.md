@@ -57,6 +57,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary: the `sandbox` settings object (Seatbelt, deny read / write / lab hosts + CIDR) + Read / Edit denies; what runs unsandboxed (write-denied, a checkout holding it refused) and the lab networks |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (copy and source policy sha256, taint store high-water, wiring drift incl. additions), bare-job wiring strip / takeover; policy copy check (tomllib or the mast CLI's python) |
 | `ccbridge/jobkill.py` / `jobstray.py` | a job's whole process tree (kill tag in the env, watched descendants, process-group mates, orphans in the job's dir) killed at stop / job end, logged to `runner.log`; other strays listed once per process with their kill-tag attribution (`doctor`, `stray list`; `board`: count), acknowledged in `~/.ccbridge/stray_ack.json` |
+| `ccbridge/web/` | run board page (`index.html`, `board.js`, `board.css`): repos, paged runs, plan waves, task steps from `/api/`, DOM patched in place |
 | `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
 
 **Group modules.** `cli.py` and `orchestrator.py` are facades. A new command goes into its group's `cli_*` module

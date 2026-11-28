@@ -327,8 +327,9 @@
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
+  //              #/terminal[/<repo key>]  (the Terminal tab: term.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1 };
+    side: "all", q: "", page: 1, term: null };
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
@@ -355,6 +356,11 @@
       return r;
     }
     const parts = path.split("/").filter(Boolean).map(safeDecode);
+    if (parts[0] === "terminal" && parts.length <= 2) {
+      r.view = "terminal";
+      r.term = validProject(parts[1]) ? parts[1] : null;
+      return r;
+    }
     if (parts[0] === "r" && validProject(parts[1])) {
       r.view = "repo"; r.project = parts[1]; r.tab = "runs";
       if ((parts[2] === "plans" || parts[2] === "needs") && parts.length === 3) r.tab = parts[2];
@@ -375,6 +381,7 @@
   }
   function routeHash(r) {
     const e = encodeURIComponent;
+    if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
     let path = "#/";
     if (r.project && validProject(r.project) && r.view !== "home") {
       path += "r/" + e(r.project);
@@ -597,7 +604,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
-      usage: { total_7d: null }, dlg: null,
+      usage: { total_7d: null }, dlg: null, lastTerm: null,
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
@@ -1034,7 +1041,12 @@
       }
       const nav = el("div");
       if (!project) {
-        add(nav, add(anchor("#/", "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length))));
+        const term = r.view === "terminal";
+        const tc = T && T.repoCount() !== null ? T.repoCount() : S.repos.length;
+        const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+        const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
+          el("span", null, "Terminal"), el("span", "c", String(tc)));
+        add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
       } else {
         const c = sideCounts(S.runs, S.needs, project);
         const tab = r.view === "repo" ? r.tab : "runs";
@@ -1604,6 +1616,30 @@
       add(page, repoSide(project, r), main);
     }
 
+    // ---- #/terminal[/<key>]: term.js (loaded on the first visit) owns T.host; the patcher never looks inside it
+    let T = null;
+    let Tfail = false;
+    let Tloading = false;
+    function loadTerm() {
+      if (T || Tfail || Tloading) return;
+      if (!env.loadTerm) { Tfail = true; return; }
+      Tloading = true;
+      Promise.resolve().then(env.loadTerm).then((mod) => {
+        if (!mod || typeof mod.createTerm !== "function") throw new Error("no createTerm");
+        T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
+          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); } }));
+      }).catch(() => { Tfail = true; }).then(() => { Tloading = false; S.dirty = true; render(); });
+    }
+    /** true when the Terminal view is on the page (else the caller renders the loading / failure note). */
+    function termPage(page) {
+      loadTerm();
+      if (!T) return false;
+      setClass(page, "tpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== T.host) page.replaceChildren(T.host);
+      T.show(S.route.term);
+      return true;
+    }
+
     function render() {
       if (!S.dirty) return;
       S.dirty = false;
@@ -1613,14 +1649,20 @@
         navigate(run ? Object.assign(parseRoute(runRoute(run, r.p))) : parseRoute("#/"), false);
         return;
       }
+      if (r.view === "terminal" && r.term) S.lastTerm = r.term;
       renderTop();
       const page = $("page");
+      if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
+      if (T) T.hide();
       const next = el("div");
       if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
-      else renderHome(next);
+      else if (r.view === "terminal") {
+        next.className = "tpage";
+        next.append(keyed(empty(Tfail ? "The terminal view could not be loaded (/web/term.js)." : "Loading terminal…"), "tload"));
+      } else renderHome(next);
       setClass(page, next.className);
       morphKids(page, next);
       renderDlg();
@@ -1648,6 +1690,7 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (S.route.view === "terminal") return;          // keys there belong to the panes (the filter is hidden)
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
@@ -1682,9 +1725,30 @@
     module.exports = Object.assign({ createApp }, LOGIC);
     return;
   }
+  // the Terminal tab's files, loaded on its first visit (fixed same-origin paths only; a missing one rejects)
+  const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css"];
+  const assets = new Map();
+  function loadAsset(url) {
+    if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));
+    if (!assets.has(url)) {
+      assets.set(url, new Promise((resolve, reject) => {
+        const css = url.endsWith(".css");
+        const e = document.createElement(css ? "link" : "script");
+        e.addEventListener("load", () => resolve(), { once: true });
+        e.addEventListener("error", () => { if (e.parentNode) e.parentNode.removeChild(e); reject(new Error("missing " + url)); }, { once: true });
+        if (css) { e.rel = "stylesheet"; e.href = url; } else { e.async = false; e.src = url; }
+        document.head.append(e);
+      }));
+    }
+    return assets.get(url);
+  }
   const boot = () => createApp({
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
+    loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
+    termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
+      confirm: (t) => window.confirm(t), getComputedStyle: (e) => window.getComputedStyle(e),
+    },
   }).start();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();

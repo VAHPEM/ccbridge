@@ -438,7 +438,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["cls"], "dash")
         self.assertEqual(out["crumb"], "ccbridge")
-        self.assertEqual(out["nav"], "Repositories7")
+        self.assertEqual(out["nav"], "Repositories7Terminal7")   # the Terminal tab (T3) next to Repositories
         self.assertEqual(out["tab"], "(2) ccbridge")
         self.assertEqual(out["names"], ["ccbridge2 need youburning fast", "mast", "labhandlow cache reuse", "trafficforge",
                                         "wb-tmp", "scratch-probe", "other"])   # API order, one page

@@ -2,11 +2,12 @@
 :root{--bg:#0d1117;--sub:#161b22;--inset:#010409;--bd:#30363d;--bdm:#21262d;--fg:#e6edf3;--mu:#7d8590;--ac:#4493f8;
 --ok:#3fb950;--run:#d29922;--bad:#f85149;--need:#a371f7;--needfg:#d2a8ff;--hover:#15191f;--on:#1f242c;--btn:#21262d;
 --logfg:#c9d1d9;--lineno:#6e7681;--spark:#2ea04366;--lbl:#388bfd1a;
+--tsel:#4493f866;--tcyan:#39c5cf;
 --f:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;
 --m:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;color-scheme:dark}
 @media (prefers-color-scheme: light){:root{--bg:#ffffff;--sub:#f6f8fa;--inset:#f6f8fa;--bd:#d0d7de;--bdm:#d8dee4;
 --fg:#1f2328;--mu:#59636e;--ac:#0969da;--ok:#1a7f37;--run:#9a6700;--bad:#cf222e;--need:#8250df;--needfg:#8250df;
---hover:#f3f4f6;--on:#eaeef2;--btn:#f6f8fa;--logfg:#1f2328;--lineno:#8c959f;--spark:#2da44e88;--lbl:#ddf4ff;color-scheme:light}}
+--hover:#f3f4f6;--on:#eaeef2;--btn:#f6f8fa;--logfg:#1f2328;--lineno:#8c959f;--spark:#2da44e88;--lbl:#ddf4ff;--tsel:#0969da40;--tcyan:#1b7c83;color-scheme:light}}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--f);min-width:800px}
 a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}
@@ -42,6 +43,7 @@ main{min-width:0}
 .i-repo,.i-play,.i-plan,.i-bell{border-radius:3px;border:1.4px solid var(--mu)}
 .i-play{border-radius:50%}.i-play::after{content:"▶";color:var(--fg);font-size:7px;line-height:13px}
 .i-plan::after{content:"≡";color:var(--fg);font-size:11px;line-height:13px}
+.i-term{border-radius:3px;border:1.4px solid var(--mu)}.i-term::after{content:">";color:var(--fg);font:bold 9px/13px var(--m)}
 .i-bell{border-radius:50% 50% 3px 3px}.i-repo::after{content:"";inset:2px 3px 4px 3px;border-left:1.4px solid var(--mu)}
 /* sidebar */
 .side h4{font-size:12px;color:var(--mu);font-weight:600;margin:16px 8px 6px;overflow-wrap:anywhere}
@@ -200,3 +202,37 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .dalert{border:1px solid var(--run);border-radius:8px;padding:10px 12px;margin-top:8px}
 .dak{color:var(--run);font-weight:600}.dat{margin:2px 0 4px}
 .dsec{padding:8px 0}
+/* Terminal tab (term.js): a repo column like the Claude app's conversation list, a 2x2 grid of pane cards; board colours only */
+.tpage{padding:16px 32px;max-width:none}
+.term{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;height:calc(100vh - 140px);min-height:420px}
+.tside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--bdm);padding-right:16px}
+.thd{font-size:12px;color:var(--mu);font-weight:600;margin:0 8px 8px}
+.tfilter{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;font:13px var(--f);margin-bottom:8px}
+.tlist{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
+.trepo{display:flex;flex-direction:column;padding:6px 10px;border-radius:6px;color:var(--fg);min-width:0}
+.trepo:hover{background:var(--hover);text-decoration:none}
+.trepo.on{background:var(--on);box-shadow:inset 3px 0 0 #f78166}.trepo.on .tn{font-weight:600}
+.trepo .tn,.trepo .tp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trepo .tp{color:var(--mu);font:12px var(--m)}
+.tempty{padding:12px 8px;color:var(--mu)}.tempty.terr{color:var(--bad)}.tempty.tbig{padding:48px 16px;text-align:center}
+.tmain{display:flex;flex-direction:column;min-width:0;min-height:0}
+.ttitle{display:flex;align-items:center;gap:12px;margin-bottom:12px;min-width:0}
+.ttitle .pill{font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);white-space:nowrap;
+overflow:hidden;text-overflow:ellipsis}
+.tgrid{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px;min-height:0}
+.tgrid.max{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.tgrid.max .tcard{display:none}.tgrid.max .tcard.on{display:flex}
+.tcard{display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:8px;background:var(--bg);min-height:0;min-width:0;overflow:hidden}
+.tch{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--sub);border-bottom:1px solid var(--bd);min-width:0}
+.tch .tt{font-weight:600;white-space:nowrap}.tch .tst{color:var(--mu);font-size:12px;white-space:nowrap}
+.tdot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--mu)}
+.tdot.s-running{background:var(--ok)}.tdot.s-exited{background:var(--bad)}.tdot.s-stopped{background:var(--mu)}
+.tb{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;padding:1px 8px;font:12px var(--f);cursor:pointer;white-space:nowrap}
+.tb:hover{background:var(--hover)}.tb[disabled]{opacity:.45;cursor:default}
+.tmsg{padding:4px 10px;font-size:12px;color:var(--run);border-bottom:1px solid var(--bdm)}
+.tbody{flex:1;min-height:0;padding:4px 0 0 6px;background:var(--bg);overflow:hidden}
+.tnone{padding:16px;color:var(--mu);font-size:13px}
+@media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}
+.tside{border-right:0;padding-right:0;max-height:240px}
+.tgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:360px}
+.tgrid.max{grid-auto-rows:70vh}}

@@ -1,0 +1,161 @@
+// Drives board.js + term.js under plain node for tests/test_web_terminal.py: the webboard harness's fake DOM /
+// history / timers, plus a fake Contract A server (/api/term/*), a fake WebSocket, a fake xterm.js (window.Terminal,
+// window.FitAddon) and a fake ResizeObserver. Anything not implemented throws loudly.
+"use strict";
+const path = require("path");
+const W = require(path.join(__dirname, "..", "webboard", "harness.js"));
+const term = require(path.join(__dirname, "..", "..", "..", "ccbridge", "web", "term.js"));
+
+const TOKEN = "ab".repeat(32);
+const TOKEN2 = "cd".repeat(32);
+// the board's CSS variables (dark), as getComputedStyle would give them (leading space as browsers do)
+const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--tsel": " #4493f866", "--bd": " #30363d",
+  "--bad": " #f85149", "--ok": " #3fb950", "--run": " #d29922", "--need": " #a371f7", "--tcyan": " #39c5cf",
+  "--logfg": " #c9d1d9", "--mu": " #7d8590", "--needfg": " #d2a8ff", "--m": " ui-monospace, Menlo, monospace" };
+
+/** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code}] x4. */
+function makeTermServer(opts) {
+  const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [] };
+  ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; for (const r of w) r(); };
+  for (const r of ts.repos) ts.panes[r.key] = [0, 1, 2, 3].map(() => ({ state: "stopped", exit_code: null }));
+  Object.assign(ts.panes, opts.panes || {});
+  const answer = (status, body) => ({ status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
+  ts.handle = async (p, o) => {
+    const method = (o && o.method) || "GET";
+    const headers = (o && o.headers) || {};
+    const body = o && o.body ? JSON.parse(o.body) : null;
+    ts.log.push({ method, path: p, token: headers["X-CCB-Token"] || null, body });
+    if (ts.down) throw new TypeError("Failed to fetch");
+    const u = new URL("http://x" + p);
+    if ((u.pathname === "/api/term/start" && ts.hold) || (u.pathname === "/api/term/panes" && ts.holdPanes)) {
+      await new Promise((r) => ts.waiters.push(r));
+    }
+    if (u.pathname === "/api/term/token") return answer(200, { token: ts.token });
+    if (u.pathname === "/api/term/repos") return answer(200, { repos: ts.repos });
+    if (headers["X-CCB-Token"] !== ts.token || ts.refuseOnce > 0) {
+      if (ts.refuseOnce > 0) ts.refuseOnce--;
+      return answer(403, { error: "bad token" });
+    }
+    if (u.pathname === "/api/term/panes") {
+      const key = u.searchParams.get("repo");
+      if (!ts.panes[key]) return answer(404, { error: "unknown repo" });
+      return answer(200, { repo: key, panes: ts.panes[key].map((x, i) => ({ pane: i, kind: i ? "claude" : "shell", state: x.state, exit_code: x.exit_code })) });
+    }
+    if (u.pathname === "/api/term/start" || u.pathname === "/api/term/stop") {
+      if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
+      if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
+      const x = ts.panes[body.repo][body.pane];
+      if (u.pathname.endsWith("start")) { if (x.state !== "running") { x.state = "running"; x.fresh = !!body.fresh; } }
+      else x.state = "stopped";
+      return answer(200, { pane: body.pane, state: x.state });
+    }
+    return answer(404, { error: "no such path" });
+  };
+  return ts;
+}
+
+/** A fake browser WebSocket: every instance in FakeWS.all; tests drive open / recv / drop. */
+function makeWS() {
+  class FakeWS {
+    constructor(url) {
+      this.url = url; this.readyState = 0; this.sent = []; this.listeners = {}; this.binaryType = "blob"; this.closedByClient = false;
+      FakeWS.all.push(this);
+    }
+    addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+    fire(t, ev) { for (const fn of this.listeners[t] || []) fn(ev || {}); }
+    send(s) { if (this.readyState !== 1) throw new Error("send on a socket that is not open"); this.sent.push(JSON.parse(s)); }
+    close() { if (this.readyState === 3) return; this.closedByClient = true; this.readyState = 3; this.fire("close", { code: 1000 }); }
+    open() { this.readyState = 1; this.fire("open"); }
+    recv(text) { this.fire("message", { data: text }); }                                    // a text frame
+    bin(s) { this.fire("message", { data: new Uint8Array(Buffer.from(s, "utf8")).buffer }); }  // a binary frame
+    drop() { this.readyState = 3; this.fire("close", { code: 1006 }); }
+  }
+  FakeWS.all = [];
+  FakeWS.live = () => FakeWS.all.filter((w) => w.readyState !== 3);
+  return FakeWS;
+}
+
+/** A fake xterm.js: window.Terminal and window.FitAddon (UMD globals), the documented calls only. */
+function makeXterm(win) {
+  const made = [];
+  class Terminal {
+    constructor(o) { this.o = o; this.options = { theme: o.theme }; this.cols = 80; this.rows = 24; this.out = []; this.resets = 0; this.data = []; this.disposed = false; made.push(this); }
+    loadAddon(a) { a.t = this; }
+    open(e) { this.el = e; e._xterm = this; }
+    write(b) { if (!(b instanceof Uint8Array)) throw new Error("write expects bytes"); this.out.push(Buffer.from(b).toString("utf8")); }
+    onData(fn) { this.data.push(fn); return { dispose: () => { this.data = this.data.filter((f) => f !== fn); } }; }
+    reset() { this.resets++; this.out = []; }
+    focus() { this.focused = true; }
+    dispose() { this.disposed = true; }
+    type(s) { for (const fn of this.data) fn(s); }
+    text() { return this.out.join(""); }
+  }
+  class FitAddon { fit() { this.t.fits = (this.t.fits || 0) + 1; const s = this.t.el && this.t.el._size; if (s) { this.t.cols = s[0]; this.t.rows = s[1]; } } }
+  win.Terminal = Terminal;
+  win.FitAddon = { FitAddon };
+  return made;
+}
+
+function makeRO() {
+  class FakeRO {
+    constructor(fn) { this.fn = fn; this.els = []; this.off = false; FakeRO.all.push(this); }
+    observe(e) { this.els.push(e); }
+    disconnect() { this.off = true; this.els = []; }
+    trigger() { if (!this.off) this.fn([]); }
+  }
+  FakeRO.all = [];
+  return FakeRO;
+}
+
+const REPOS = [
+  { key: "ccbridge", name: "ccbridge", path: "/Users/ve/ccbridge" },
+  { key: "mast", name: "mast", path: "/Users/ve/work/mast" },
+  { key: "labhand", name: "labhand", path: "/opt/labhand" },
+];
+
+/** The board app (board.js createApp) with term.js wired in; opts: hash, xterm (default true), repos, panes,
+ *  confirm (default true), noTerm (loadTerm rejects). */
+async function boot(opts) {
+  opts = opts || {};
+  const doc = W.makeDoc();
+  const win = W.makeWin(opts.hash);
+  win.location.host = "127.0.0.1:8765";
+  win.location.protocol = "http:";
+  const runs = W.fixture("runs.json");
+  const srv = W.makeServer({ "/api/runs.json": { status: 200, body: runs } });
+  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes });
+  const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
+  const timers = W.makeTimers();
+  const WS = makeWS();
+  const RO = makeRO();
+  const xterms = opts.xterm === false ? [] : null;
+  const assets = [];
+  const confirms = [];
+  let made = xterms;
+  const loadAsset = async (url) => {
+    assets.push(url);
+    if (opts.xterm === false) throw new Error("404 " + url);
+    if (url.endsWith("addon-fit.js") && !made) made = makeXterm(win);
+  };
+  const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0),
+    loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
+    termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset,
+      confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },
+      getComputedStyle: () => ({ getPropertyValue: (n) => VARS[n] || "" }) } });
+  app.start();
+  await W.settle();
+  const $ = (id) => doc.getElementById(id);
+  const go = async (hash) => { win.location.hash = hash; win.fire("hashchange"); await W.settle(); };
+  const page = () => $("page");
+  const cards = () => page().byClass("tcard");
+  const btn = (card, label) => card.findAll((e) => e.tagName === "BUTTON" && e.textContent === label)[0];
+  const xt = () => made || [];
+  const liveX = () => xt().filter((x) => !x.disposed);
+  /** Open every socket not yet opened. */
+  const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
+  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, $, go, page, cards, btn, xt, liveX, openAll,
+    settle: W.settle, TOKEN, TOKEN2 };
+}
+
+module.exports = { boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2 };

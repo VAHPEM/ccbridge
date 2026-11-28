@@ -31,7 +31,13 @@ ULA = "fc00::/7"
 _CMD = re.compile(r"^\s*command\s*=\s*\"([^\"]*)\"", re.M)
 _EXEC = re.compile(r"^\s*exec\s+(\S+)", re.M)
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
-             "graph-server.log", "briefs", "reviews", "evidence")
+             "graph-server.log", "briefs", "reviews", "evidence", "term")
+
+
+def term_paths():
+    """The run board's Terminal secrets dir (<CCBRIDGE_HOME>/term: login secret, pane token, overrides, pane state
+    incl. replay.bin) and its real path: no worker may read or write it (`mast_sandbox.term_secret_rules`)."""
+    return both(str(config.home() / "term"))
 
 
 def _x(p):

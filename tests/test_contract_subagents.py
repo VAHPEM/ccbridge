@@ -5,6 +5,7 @@ Facts behind them (Claude Code 2.1.325, a ccbridge task session, 2026-11-16; REA
 workflows in worker sessions"): beacon's PreToolUse hook and a deny rule apply inside a subagent and a
 workflow step; the Workflow tool runs headless in auto mode without an allow rule.
 """
+import json
 import os
 import sys
 import unittest
@@ -70,20 +71,29 @@ class ContractSubagentsRunnerArgs(unittest.TestCase):
     META = {"beacon_python": "/b/py", "beacon_home": "/b", "beacon_run": "/runs/r", "cwd": "/w",
             "permission_mode": "auto", "claude": "claude", "session_id": "s"}
     LOOSENING = ("--allowedTools", "--allowed-tools", "--dangerously-skip-permissions",
-                 "--disallowedTools", "--disallowed-tools", "--settings", "bypassPermissions")
+                 "--disallowedTools", "--disallowed-tools", "bypassPermissions")
+
+    def assert_deny_only(self, cmd):
+        # the one --settings ccbridge passes holds deny rules only (the Terminal secrets dir): no allow, no mode
+        self.assertEqual(cmd.count("--settings"), 1)
+        st = json.loads(cmd[cmd.index("--settings") + 1])
+        self.assertEqual(list(st), ["permissions"])
+        self.assertEqual(list(st["permissions"]), ["deny"])
 
     def test_contract_subagents_runner_adds_no_permission_rule(self):
         append = contract.beacon_prompt("t9", "spec")
         cmd = runner.beacon_command(self.META, append)
         for flag in self.LOOSENING:
             self.assertNotIn(flag, cmd)
-        self.assertEqual(cmd[-3:], ["--extra", "--append-system-prompt", append])
+        self.assertEqual(cmd[-2:], ["--append-system-prompt", append])
+        self.assert_deny_only(cmd)
         self.assertEqual(cmd[cmd.index("--permission-mode") + 1], "auto")
 
     def test_contract_subagents_single_job_adds_no_permission_rule(self):
         cmd = runner.claude_command(self.META, {}, "brief")
         for flag in self.LOOSENING:
             self.assertNotIn(flag, cmd)
+        self.assert_deny_only(cmd)
 
 
 if __name__ == "__main__":

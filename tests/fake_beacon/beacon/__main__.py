@@ -54,9 +54,10 @@ def main(argv):
         if os.environ.get("FAKE_BEACON_ENV"):
             with open(os.environ["FAKE_BEACON_ENV"], "w") as fh:
                 json.dump({"PYTHONPATH": os.environ.get("PYTHONPATH"), "argv": argv}, fh)
-        if os.environ.get("FAKE_BEACON_EXTRA_LOG") and "--extra" in argv:
+        extra = argv[argv.index("--extra") + 1:] if "--extra" in argv else []
+        if os.environ.get("FAKE_BEACON_EXTRA_LOG") and "--append-system-prompt" in extra:
             with open(os.environ["FAKE_BEACON_EXTRA_LOG"], "w") as fh:
-                fh.write(argv[argv.index("--extra") + 2])
+                fh.write(extra[extra.index("--append-system-prompt") + 1])
         stop = {"v": False}
         signal.signal(signal.SIGINT, lambda *_: stop.__setitem__("v", True))
         os.makedirs(os.path.join(run, "sessions"), exist_ok=True)

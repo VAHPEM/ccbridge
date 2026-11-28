@@ -4,6 +4,7 @@ import argparse
 
 from . import __version__, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
+from .cli_autostart import cmd_autostart, cmd_serve
 from .cli_board import cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
@@ -376,6 +377,19 @@ def build_parser():
     t.add_argument("--print", action="store_true", help="only print the URL, do not open the browser")
     t.add_argument("--rotate", action="store_true", help="make a new secret: every old cookie stops working")
     p.set_defaults(fn=cmd_term)
+
+    p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "
+                       "code changed) and exit; what the login LaunchAgent runs")
+    p.set_defaults(fn=cmd_serve)
+
+    p = sub.add_parser("autostart", help="the login LaunchAgent that runs `ccbridge serve` at every login "
+                       "(com.vahpem.ccbridge.board)")
+    asub = p.add_subparsers(dest="op", required=True)
+    asub.add_parser("install", help="write ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist and load it "
+                    "(launchctl bootstrap gui/<uid>; starts the board now)")
+    asub.add_parser("uninstall", help="unload it (launchctl bootout) and remove the plist; the board keeps running")
+    asub.add_parser("status", help="whether the plist exists, is loaded, and whether the board answers")
+    p.set_defaults(fn=cmd_autostart)
 
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")

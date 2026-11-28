@@ -454,7 +454,10 @@ assembled by plain code (no model call) from:
    repo's CLAUDE.md), the board link, where its notes and reports go. Claude Code reads the repo's own CLAUDE.md
    itself.
 3. Optional, yours: `~/.ccbridge/term/overrides/<repo folder name>.md` (appended last, up to 16000 characters), for
-   what only you want one repo's orchestrators to know.
+   what only you want one repo's orchestrators to know. It comes after the rules and has lower precedence: notes
+   that add to them, never a way to switch one off. Anything running as you can write it (your shell, an editor,
+   a non-`--mast` worker's Bash: see Security, "Workers and `~/.ccbridge/term/`"), so keep nothing in it you
+   would not want a pane to read and check it when a pane acts oddly.
 
 To change the rules for every repo, edit the files in `ccbridge/orchestrator_rules/` (they are code: commit
 them); for one repo, write its override file. A running pane keeps the instructions it started with: Stop / Start
@@ -493,6 +496,13 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   the token itself is served only with the own `Origin` or `Sec-Fetch-Site: same-origin`; the WebSocket requires
   the Origin and carries no token in its URL (cookie + Origin authenticate it).
 - **Logs**: the board server's request log never holds a query string, and `~/.ccbridge/graph-server.log` is 0600.
+- **Workers and `~/.ccbridge/term/`** (the login secret, the pane token, the overrides, each pane's state and its
+  terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read and
+  write there, and Read / Edit deny rules cover Claude Code's own file tools; every other worker (single jobs,
+  beacon tasks) is started with `--settings` deny rules for Read / Edit (Write included) of that folder. **The
+  limit:** a deny rule matches Claude Code's file tools, not what a shell command does, so a non-`--mast` worker's
+  Bash (`cat ~/.ccbridge/term/board.secret`), or any other non-sandboxed process running as you, can still read and
+  write those files; only `--mast`'s OS sandbox stops that. Run work you do not trust with `--mast`.
 What remains: a program running as you that reads `board.secret` (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
 the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
 Third-party code); its inline styles are the one relaxation (docs/ARCHITECTURE.md "Terminal tab" explains it).
@@ -530,6 +540,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term open [--port N] [--print] [--rotate]` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print); the secret is created on first use, `--rotate` makes a new one (old browser cookies stop working); refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
+| `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
+| `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
@@ -594,7 +606,8 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand --mast           
   teardown): `enabled: true`, `failIfUnavailable: true` (no sandbox: the session does not start),
   `allowUnsandboxedCommands: false` (no `dangerouslyDisableSandbox` escape); `filesystem.denyRead` of labhand's key
   dir and key file and its `.env*` files (from the policy's `[upstreams.labhand]`, the labhand server of
-  `~/.claude.json` and `~/labhand`) and beacon_home's `.env` / `.ssh_keys` links, each with its real path;
+  `~/.claude.json` and `~/labhand`), beacon_home's `.env` / `.ssh_keys` links and the run board's Terminal secrets
+  folder `~/.ccbridge/term/` (also in `denyWrite`), each with its real path;
   `filesystem.denyWrite` of `<run>/mast` (policy copy, audit log, taint stores), `.mcp.json` and both project
   settings files, and of everything that runs OUTSIDE the sandbox (`mast_protect`, pol-rev5 F1): beacon_home (its
   `py` wrapper runs every beacon hook), the venv root of `beacon_python`'s interpreter and of each `command` of the
@@ -778,6 +791,22 @@ such rules in their contract. Tests: `tests/test_contract_subagents.py`.
 ln -s ~/ccbridge/bin/ccbridge ~/bin/ccbridge     # or call ~/ccbridge/bin/ccbridge directly
 ccbridge doctor
 ```
+
+**The run board at every login (autostart).** Install the LaunchAgent once:
+
+```bash
+ccbridge autostart install     # writes ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist, loads it
+ccbridge autostart status      # plist there? loaded? does 127.0.0.1:8765 answer?
+ccbridge autostart uninstall   # unload and remove it (a running board keeps running)
+```
+
+From then on, after every boot and login, Chrome can open `http://127.0.0.1:8765/` straight away: launchd runs
+`~/ccbridge/bin/ccbridge serve` once at login, which starts the board (the same `ensure_server` every ccbridge
+command uses, so a board running old code is still replaced from the main checkout) and exits; launchd never
+restarts or fights it (`RunAtLoad`, no `KeepAlive`). Output goes to `~/.ccbridge/autostart.log` (0600). The
+agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. The
+Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 30 days); the rest of the
+board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 
 ## Third-party code
 

@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobkill, jobs, proctree, stream
+from . import config, jobkill, jobs, mast_sandbox, proctree, stream
 from .contract import CONTRACT
 
 
@@ -35,6 +35,7 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--max-budget-usd", str(meta["max_budget_usd"])]
     for d in meta.get("add_dirs") or []:
         cmd += ["--add-dir", d]
+    cmd += ["--settings", mast_sandbox.worker_settings()]      # deny-only: the Terminal secrets dir
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -60,8 +61,11 @@ def beacon_command(meta, append_prompt=None):
         cmd += ["--permission-mode", meta["permission_mode"]]
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
-    if append_prompt:   # beacon passes everything after --extra to claude; it must come last
-        cmd += ["--extra", "--append-system-prompt", append_prompt]
+    # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
+    # the Terminal secrets dir (`mast_sandbox.worker_settings`); beacon itself passes no --settings.
+    cmd += ["--extra", "--settings", mast_sandbox.worker_settings()]
+    if append_prompt:
+        cmd += ["--append-system-prompt", append_prompt]
     return cmd
 
 

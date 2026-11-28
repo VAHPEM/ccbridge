@@ -138,12 +138,14 @@ def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=N
     source policy (default: config `mast_policy`); `mast_bin`: the CLI (its write denies come from `mast.parts`)."""
     src = lab_sources(policy_text, beacon_home)
     sdirs, sfiles = secrets(src)
+    tdirs = mast_protect.term_paths()                           # Terminal secrets: no read, no write
+    sdirs = list(dict.fromkeys(sdirs + tdirs))
     hosts = lab_hosts(src)
     nets, net_notes = mast_protect.lab_nets(hosts)
     pdirs, pfiles = mast_protect.targets(project, policy_text, beacon_home, policy_path, src["dirs"])
     cdirs, cfiles = mast_protect.cli_paths(mast_bin)
     held = mast_protect.contained_in(project, pdirs + pfiles + cdirs + cfiles)
-    wdirs = list(dict.fromkeys(_both(os.path.join(run, "mast")) + mast_protect.keep_project(pdirs, project)))
+    wdirs = list(dict.fromkeys(_both(os.path.join(run, "mast")) + mast_protect.keep_project(pdirs + tdirs, project)))
     wfiles = mast_protect.keep_project(pfiles, project)
     for rel in (".mcp.json", os.path.join(".claude", "settings.local.json"), os.path.join(".claude", "settings.json")):
         wfiles += _both(os.path.join(project, rel))
@@ -173,6 +175,22 @@ def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=N
                      + ": those commands run outside the sandbox (ccbridge does not remove a setting of yours)")
     return {"sandbox": sb, "deny": list(dict.fromkeys(deny)), "hosts": hosts, "nets": nets, "held": held,
             "project": project, "notes": notes}
+
+
+def term_secret_rules():
+    """Read / Edit deny rules for the Terminal secrets dir (`mast_protect.term_paths`), every spelling; Claude Code's
+    Edit rules cover every built-in file-editing tool (Write included). Bash is not covered: a non-sandboxed worker
+    running as Ve can still read the files (README says so)."""
+    out = []
+    for d in mast_protect.term_paths():
+        for r in _rule_paths(d):
+            out += [f"Read({r})", f"Read({r}/**)", f"Edit({r})", f"Edit({r}/**)"]
+    return list(dict.fromkeys(out))
+
+
+def worker_settings():
+    """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode."""
+    return json.dumps({"permissions": {"deny": term_secret_rules()}}, separators=(",", ":"))
 
 
 def write_guard(dirs, files, project=None):

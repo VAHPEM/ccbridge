@@ -5,8 +5,8 @@ Pane state lives under `~/.ccbridge/term/` (`config.home()`, mode 0700): one dir
 hash of (key, pane) (mode 0700) holding `s` (the host's socket, 0600), state.json, replay.bin and host.log. Nothing
 is kept in memory: after a board server restart a pane whose socket accepts a connection is running (re-attached),
 one whose host is gone reads its state.json; a host that died without recording its end reads as "exited" with
-exit code null. `start` is idempotent (a running pane is left alone, `fresh` ignored); the child's command comes
-from `termlaunch.pane_command` when that module imports, else the fallback (every pane: login shell in the repo).
+exit code null. `start` is idempotent (a running pane is left alone, `fresh` ignored); the child's command always
+comes from `termlaunch.pane_command` (`fresh` passed); a launcher that does not import is a TermError, not a shell.
 Standard library only."""
 import fcntl
 import hashlib
@@ -59,19 +59,13 @@ def sock_path(d):
     return p
 
 
-def fallback_command(repo_path, pane, *, fresh=False):
-    """Contract B's fallback until `termlaunch` exists: every pane is the login shell in the repo."""
-    if pane not in PANES or not os.path.isdir(repo_path):
-        raise ValueError("bad pane or repo path")
-    sh = os.environ.get("SHELL") or "/bin/zsh"
-    return {"argv": [sh, "-l"], "cwd": str(repo_path), "env": dict(os.environ, TERM="xterm-256color")}
-
-
 def pane_command(repo_path, pane, *, fresh=False):
+    """Contract B: the pane's argv / cwd / env from `termlaunch.pane_command` (always; no fallback). A launcher
+    that does not import is a TermError (the start endpoint answers 500 with its text), never a silent shell."""
     try:
         from . import termlaunch
-    except ImportError:
-        return fallback_command(repo_path, pane, fresh=fresh)
+    except Exception as e:  # noqa: BLE001 - ImportError, SyntaxError, ...: all mean "no launcher"
+        raise TermError(f"Terminal launcher unavailable (ccbridge.termlaunch: {type(e).__name__}: {e})") from e
     return termlaunch.pane_command(repo_path, pane, fresh=fresh)
 
 

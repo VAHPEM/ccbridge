@@ -1,13 +1,12 @@
 # -*- coding: utf-8 -*-
 """Contract A end to end on the board server: /api/term/repos (same keys and order as the board's repos, existing
 directories only), panes, start (idempotent, fresh passed through), stop, the WebSocket (replay, live output, input,
-resize, exit), re-attach after a board server restart, `termlaunch.pane_command` used when importable (else the
-fallback), and the existing board paths unchanged. Harmless children only (never `claude`), temp home."""
+resize, exit), re-attach after a board server restart, `termlaunch.pane_command` always used (`fresh` passed; an
+import failure is a 500 naming the launcher, never a silent shell), and the existing board paths unchanged.
+Harmless children only (never `claude`), temp home."""
 import json
-import os
 import sys
 import threading
-import types
 import unittest
 from unittest import mock
 
@@ -170,29 +169,43 @@ class TestRaces(ServerBase):
 
 
 class TestLauncher(ServerBase):
-    def test_termlaunch_used_when_importable(self):
+    def test_launcher_termlaunch_always_used_fresh_passed(self):
+        from ccbridge import termlaunch
         calls = []
-        fake = types.ModuleType("ccbridge.termlaunch")
 
-        def pane_command(repo_path, pane, *, fresh=False):
+        def fake(repo_path, pane, *, fresh=False):
             calls.append((repo_path, pane, fresh))
             return {"argv": ["/bin/cat"], "cwd": repo_path, "env": {"PATH": "/usr/bin:/bin"}}
-        fake.pane_command = pane_command
         termsess.pane_command = REAL_PANE_COMMAND
-        with mock.patch.dict(sys.modules, {"ccbridge.termlaunch": fake}):
+        with mock.patch.object(termlaunch, "pane_command", fake):
             self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 3, "fresh": True}),
                              (200, {"pane": 3, "state": "running"}))
-        import ccbridge
-        if getattr(ccbridge, "termlaunch", None) is fake:
-            del ccbridge.termlaunch
-        self.assertEqual(calls, [(str(self.repo), 3, True)])
+            self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 0}),
+                             (200, {"pane": 0, "state": "running"}))
+        self.assertEqual(calls, [(str(self.repo), 3, True), (str(self.repo), 0, False)])
 
-    def test_fallback_when_termlaunch_missing(self):
-        with mock.patch.dict(sys.modules, {"ccbridge.termlaunch": None}), \
-                mock.patch.dict(os.environ, {"SHELL": "/bin/bash"}):
-            c = REAL_PANE_COMMAND(str(self.repo), 1, fresh=True)
-        self.assertEqual((c["argv"], c["cwd"]), (["/bin/bash", "-l"], str(self.repo)))
-        self.assertEqual(c["env"]["TERM"], "xterm-256color")
+    def test_launcher_real_pane0_is_termlaunch_shell(self):
+        from ccbridge import termlaunch
+        self.assertEqual(REAL_PANE_COMMAND(str(self.repo), 0)["argv"],
+                         termlaunch.pane_command(str(self.repo), 0)["argv"])
+
+    def test_launcher_import_failure_is_visible_error_not_shell(self):
+        import ccbridge
+        termsess.pane_command = REAL_PANE_COMMAND
+        saved = ccbridge.__dict__.pop("termlaunch", None)
+        try:
+            with mock.patch.dict(sys.modules, {"ccbridge.termlaunch": None}):
+                with self.assertRaises(termsess.TermError) as cm:
+                    REAL_PANE_COMMAND(str(self.repo), 0)
+                self.assertIn("launcher unavailable", str(cm.exception))
+                st, doc = self.post("/api/term/start", {"repo": "repo", "pane": 0})
+        finally:
+            if saved is not None:
+                ccbridge.termlaunch = saved
+        self.assertEqual(st, 500)
+        self.assertIn("launcher unavailable", doc["error"])
+        st, _, body = self.req("/api/term/panes?repo=repo", headers=self.auth())
+        self.assertEqual(json.loads(body)["panes"][0]["state"], "stopped")
 
 
 class TestBoardUnchanged(ServerBase):

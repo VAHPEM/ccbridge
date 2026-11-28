@@ -136,6 +136,25 @@ class TestPtyHost(TermBase):
         self.assertEqual(st["state"], "stopped")
         self.assertIsInstance(st["exit_code"], int)
 
+    def test_stop_flood_child_exits_promptly_with_exit_code(self):
+        """A killed child whose output fills the PTY stays stuck in exit (macOS state `Es`) until the master is
+        drained: stop must keep draining while it reaps, so it ends fast and records the exit code."""
+        termsess.pane_command = sh("echo flooding; exec yes flood-flood-flood-flood")
+        self.start()
+        d = termsess.pane_dir("repo", 0)
+        r = self.attach()
+        r.until(lambda x: x.out.count(b"flood-flood") > 100)
+        time.sleep(0.3)
+        child = termsess.read_state(d)["child_pid"]
+        t0 = time.time()
+        self.assertEqual(termsess.stop("repo", 0), "stopped")
+        took = time.time() - t0
+        st = termsess.status("repo", 0)
+        self.assertEqual(st["state"], "stopped")
+        self.assertIsInstance(st["exit_code"], int, st)
+        self.assertLess(took, 3.0)
+        self.assertTrue(wait_until(lambda: not alive(child), timeout=2))
+
     def test_stop_kills_double_forked_descendant(self):
         """A descendant re-parented to launchd (its parent exited) is found by the kill tag in its environment."""
         termsess.pane_command = lambda p, n, fresh=False: {
@@ -236,16 +255,6 @@ class TestPtyHost(TermBase):
         self.assertEqual(termsess.status("repo", 1), {"pane": 1, "kind": "claude", "state": "stopped",
                                                        "exit_code": None})
         self.assertEqual(termsess.status("repo", 0)["kind"], "shell")
-
-    def test_fallback_command_login_shell(self):
-        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
-            c = termsess.fallback_command(str(self.repo), 2)
-        self.assertEqual(c["argv"], ["/bin/zsh", "-l"])
-        self.assertEqual(c["cwd"], str(self.repo))
-        with self.assertRaises(ValueError):
-            termsess.fallback_command(str(self.repo), 4)
-        with self.assertRaises(ValueError):
-            termsess.fallback_command(str(self.repo / "nope"), 0)
 
 
 if __name__ == "__main__":

@@ -422,6 +422,61 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   the problem is pending). Tests can change both limits with `CCBRIDGE_LEDGER_TIMEOUT` /
   `CCBRIDGE_LEDGER_VERIFY_MARGIN` (seconds).
 
+## Terminal tab (run board)
+
+The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab** next to the Repositories tab
+(`#/terminal`, `#/terminal/<repo>`). On the left a column of repositories (the board's own repos that exist on this
+Mac); click one and four panes open on the right, ready at once (every pane that does not run is started):
+
+- **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
+- **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
+  they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude
+  Code workers through ccbridge (`task new`, answers, verify, finish), and edit files themselves only when that is
+  cheaper than a worker (like the Cowork orchestrator did). They may run ccbridge's orchestrator commands (see
+  Security); workers still cannot.
+
+Each pane has **Start**, **Stop**, **Maximize**, and on Claude Code panes **New conversation** (stop, then start a
+new conversation instead of resuming).
+
+**Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
+assembled by plain code (no model call) from:
+1. `ccbridge/orchestrator_rules/` in this checkout, the single source for every repo: `rules.md` (the role and the
+   rules), `repos.json` (known repos by folder name: standard check, notes), `plugin/` (the `ccbridge-orchestrate`
+   skill the pane loads: commands, dossier templates, review rounds).
+2. Facts detected at launch: repo name and path, which pane it is, the standard check (from `repos.json`, else the
+   repo's CLAUDE.md), the board link, where its notes and reports go. Claude Code reads the repo's own CLAUDE.md
+   itself.
+3. Optional, yours: `~/.ccbridge/term/overrides/<repo folder name>.md` (appended last, up to 16000 characters), for
+   what only you want one repo's orchestrators to know.
+
+To change the rules for every repo, edit the files in `ccbridge/orchestrator_rules/` (they are code: commit
+them); for one repo, write its override file. A running pane keeps the instructions it started with: Stop / Start
+it (or New conversation) to use the new ones. `ccbridge term prompt REPO [--pane N]` prints what a pane gets.
+
+**First launch in a repo.** Claude Code asks once per folder whether you trust it (its folder-trust dialog):
+answer it in each Claude Code pane the first time. Nothing else needs setting up.
+
+**Sessions persist.** Panes are processes on your Mac, not in the browser: closing the tab or the browser, or a
+board server restart, leaves them running; opening the repo again re-attaches and shows the last 256 KiB of each
+pane's output. After a Mac restart the processes are gone: opening the repo starts them again, and each Claude Code
+pane resumes its previous conversation (each pane of each repo keeps its own) unless you pick New conversation.
+
+**Stopping.** Stop kills the pane's whole process tree (the shell or Claude Code and everything it started) and
+shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. Panes never stop by themselves when
+you leave the page.
+
+**Security.** The panes run as you, with your rights, so the endpoints that start them and type into them are
+guarded: the board server answers only a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]` with its port:
+against DNS rebinding); the page fetches a random token (new at every server start) from `/api/term/token`, and
+every start / stop / pane request and the WebSocket need it; a request whose `Origin` is not the board's own
+(`http://127.0.0.1:<port>` / `http://localhost:<port>`) or whose `Sec-Fetch-Site` is not same-origin is refused, and the
+WebSocket requires the Origin. So another web page open in your browser cannot drive a pane. A program running as
+you on this Mac can (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
+the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
+Third-party code); its inline styles are the one relaxation (docs/ARCHITECTURE.md "Terminal tab" explains it).
+A Claude Code pane carries a token (`~/.ccbridge/term/orchestrator.token`) that lets it run ccbridge's
+orchestrator commands, which `refuse_inside_worker` otherwise refuses inside Claude Code; workers never get it.
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
@@ -451,6 +506,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `refresh-graphs [--all] [-v]` | write `<run>/graph.json` for every run under `beacon_runs` with a ledger and no `graph.json` (`--all`: every run with a ledger), built by `beacon graph --no-open` from a temp copy of the ledger (the real one is never opened by beacon), `dir` set to the real run dir; per-run failures reported and skipped, summary `made / skipped / failed` (exit 1 when one failed); refused inside a worker |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
+| `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
@@ -699,6 +755,16 @@ such rules in their contract. Tests: `tests/test_contract_subagents.py`.
 ln -s ~/ccbridge/bin/ccbridge ~/bin/ccbridge     # or call ~/ccbridge/bin/ccbridge directly
 ccbridge doctor
 ```
+
+## Third-party code
+
+- **xterm.js** (`@xterm/xterm` 6.0.0) and **@xterm/addon-fit** (0.11.0), MIT licence, vendored in
+  `ccbridge/web/vendor/xterm/` (`xterm.js`, `xterm.css`, `addon-fit.js`, the licence text in `LICENSE`, package
+  versions and sha256s of the tarballs and files in `VERSIONS.txt`). The board serves them from this checkout
+  only, never from a CDN. To update: `npm pack` the new versions, copy the same three files, regenerate
+  `VERSIONS.txt`; `tests/test_term_vendor.py` checks the hashes and the globals the Terminal tab reads.
+  ccbridge runs from its checkout (`bin/ccbridge`); `pyproject.toml` ships no package data, so nothing else
+  lists these files.
 
 ## Notes and limits
 

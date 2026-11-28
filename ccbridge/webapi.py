@@ -5,6 +5,8 @@ GET /api/runs.json       Contract B v2 (`webruns.runs_doc`): slots, repos, every
 GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes it; 404 when it has none yet,
                          413 with a JSON error above `webread.JSON_MAX`)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
+GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
+                         every other path under /web/vendor/ is 404
 
 runs.json comes from plain file reads only (`webruns`: cached per (mtime_ns, size), no subprocess per request; a
 file being rewritten reads as missing: null fields, never a 500).
@@ -23,8 +25,14 @@ from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
 TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
          "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+VENDOR_PREFIX = "/web/vendor/xterm/"
+VENDOR = {"xterm.js": TYPES["js"], "addon-fit.js": TYPES["js"], "xterm.css": TYPES["css"]}
 JSON_TYPE = "application/json; charset=utf-8"
-CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+# xterm.js (Terminal tab) injects <style> elements (theme, cell size) and sets style="" on cells for 24-bit
+# colours: style-src-elem / style-src-attr allow exactly those inline styles, everything else stays 'self';
+# scripts stay 'self' only (no inline, no eval). Measured in Chrome, reasons in docs/ARCHITECTURE.md (webapi).
+CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
+       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 
@@ -86,6 +94,20 @@ def web_file(web_dir, name):
         return 404, b"not found\n", "text/plain; charset=utf-8"
 
 
+def vendor_file(web_dir, name):
+    """-> (status, body, content type) for one of the vendored xterm files (`VENDOR`, exact names only)."""
+    ctype = VENDOR.get(name)
+    d = contained(web_dir, "vendor", "xterm")
+    p = contained(d, name) if ctype and d else None
+    if p is None or os.path.dirname(p) != d or not os.path.isfile(p):
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+    try:
+        with open(p, "rb") as fh:
+            return 200, fh.read(), ctype
+    except OSError:
+        return 404, b"not found\n", "text/plain; charset=utf-8"
+
+
 def etag(body):
     return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
 
@@ -127,6 +149,11 @@ def route(h, head=False):
         return True
     if path.startswith("/api/"):
         _send(h, 404, b'{"error": "unknown endpoint"}', JSON_TYPE, (), head)
+        return True
+    if path.startswith("/web/vendor/"):
+        name = path[len(VENDOR_PREFIX):] if path.startswith(VENDOR_PREFIX) else ""
+        st, body, ctype = vendor_file(web, name)
+        _send(h, st, body, ctype, (("Content-Security-Policy", CSP),), head)
         return True
     if path == "/" or path.startswith("/web/"):
         st, body, ctype = web_file(web, "index.html" if path == "/" else path[len("/web/"):])

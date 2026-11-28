@@ -273,27 +273,16 @@ class Host:
 
     def read_master(self):
         """Read what the PTY has; False once the master reports EOF / EIO (no slave open any more)."""
-        while self.master is not None:
-            try:
-                data = os.read(self.master, CHUNK)
-            except (BlockingIOError, InterruptedError):
-                return True
-            except OSError:
-                data = b""
-            if not data:
-                self.sel.unregister(self.master)
-                os.close(self.master)
-                self.master = None
-                return False
-            self.output(data)
-        return False
+        while self.master is not None and self.drain():
+            pass
+        return self.master is not None
 
     # ---- the end
     def reap(self, block=False):
         """The child's exit code once it is gone (reaped here), else None."""
         if self.child.returncode is not None:
             return self.child.returncode
-        deadline = time.time() + (5 if block else 0)
+        deadline = time.time() + (5 if block else 0)   # block: drain the master while waiting (stop)
         while True:
             try:
                 pid, status = os.waitpid(self.pid, os.WNOHANG)
@@ -305,7 +294,30 @@ class Host:
                 return self.child.returncode
             if time.time() >= deadline:
                 return None
-            time.sleep(0.02)
+            if not (block and self.drain()):
+                time.sleep(0.02)
+
+    def drain(self, rounds=16):
+        """Read a bounded amount of pending PTY output (a killed child whose output fills the PTY stays stuck in
+        exit on macOS until the master is read). -> True when something was read."""
+        got = False
+        for _ in range(rounds):
+            if self.master is None:
+                break
+            try:
+                data = os.read(self.master, CHUNK)
+            except (BlockingIOError, InterruptedError):
+                break
+            except OSError:
+                data = b""
+            if not data:                                  # EOF / EIO: no slave open any more
+                self.sel.unregister(self.master)
+                os.close(self.master)
+                self.master = None
+                break
+            self.output(data)
+            got = True
+        return got
 
     def stop(self):
         proctree.kill_tree(self.child, self.tag)

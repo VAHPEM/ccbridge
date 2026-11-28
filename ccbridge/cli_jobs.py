@@ -19,6 +19,14 @@ def _busy_text(busy, cwd):
             "use `ccbridge task new --worktree yes` for parallel work in one repo)")
 
 
+def _model(cfg, explicit, kept=None):
+    """--model, else (`resume`) the parent job's model `kept`, else config worker_model; "" = Claude Code's own."""
+    try:
+        return config.check_model(explicit or kept) if kept is not None else config.worker_model(cfg, explicit)
+    except ValueError as e:
+        raise UsageError(f"--model: {e}")
+
+
 def _new_job(title, kind, holds=None, **fields):
     """A single job's meta.json, written under the start lock (`resources.lock()`, the one every job start takes:
     task jobs in `orch_tasks._new_task_job`) right after its checks: one job per working tree, and with `holds`
@@ -47,6 +55,7 @@ def launch(job, cfg, args):
     m = job.meta
     print(f"job {job.id} started (runner pid {pid})")
     print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"
+          + f" · model {m.get('model') or 'default'}"
           + (f" · session {m['session_id']}" if m.get("session_id") else "")
           + (f" · run {m['beacon_run']}" if m.get("beacon_run") else ""))
     print(f"  files {job.dir}")
@@ -75,7 +84,7 @@ def cmd_run(args):
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
     job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
-                       permission_mode=mode, model=args.model or cfg["model"], session_id=str(uuid.uuid4()),
+                       permission_mode=mode, model=_model(cfg, args.model), session_id=str(uuid.uuid4()),
                        resume=False, parent=None, max_budget_usd=args.max_budget_usd,
                        add_dirs=[config.expand(d) for d in args.add_dir or []], contract=not args.no_contract)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
@@ -106,7 +115,8 @@ def cmd_resume(args):
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
     _refuse_mac_leak(pm["cwd"])
     job = _new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
-                       cwd=pm["cwd"], claude=claude, permission_mode=mode, model=args.model or pm.get("model") or "",
+                       cwd=pm["cwd"], claude=claude, permission_mode=mode,
+                       model=_model(cfg, args.model, pm.get("model") or ""),
                        session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
                        add_dirs=pm.get("add_dirs") or [], contract=pm.get("contract", True) and not args.no_contract)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
@@ -136,7 +146,7 @@ def cmd_beacon(args):
     checklist_text = read_text_arg(args.checklist, "checklist") if args.checklist else ""
     title = args.title or title_of(checklist_text, os.path.basename(project))
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
-                  model=args.model or cfg["model"], session_id=None, allow_labhand=bool(args.allow_labhand),
+                  model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)))
     try:
         fields["mast"] = orchestrator.check_mast(cfg, getattr(args, "mast", None), args.allow_labhand)
@@ -151,7 +161,8 @@ def cmd_beacon(args):
     steps = []
     if not existing:
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-        steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set))
+        steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set,
+                                             defaults=config.beacon_default_sets(cfg)))
     if not args.no_setup:
         steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"],
                                              fields["allow_mac"]))

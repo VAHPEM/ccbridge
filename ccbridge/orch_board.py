@@ -28,7 +28,7 @@ def task_view(cfg, t, held=None, queued=None, st=None):
     waiting = ""
     if st == "queued" and holds:
         waiting = resources.reason(resources.blockers(t.id, holds, held, queued))
-    v = {"holds": holds, "waiting": waiting, "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+    v = {"holds": holds, "waiting": waiting, "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -149,6 +149,7 @@ def _line(v, indent="  "):
             + (f" · lost to {v['lost_to']}" if v.get("lost_to") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
+            + (f" · model {v['model']}" if v.get("model") else "")    # "" = Claude Code's own default
             + (" · mac" if v.get("mac") else "")       # --allow-mac: the labhand-mac tools (this Mac's desktop)
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")

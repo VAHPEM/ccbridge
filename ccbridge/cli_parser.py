@@ -7,6 +7,7 @@ from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_board import cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
+from .cli_term import cmd_term
 from .cli_jobs import (
     cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
     cmd_wait, cmd_window
@@ -357,6 +358,19 @@ def build_parser():
     s.add_argument("--force", action="store_true", help="also one that carries a job's kill tag or whose "
                    "attribution cannot be read (refused without it)")
     p.set_defaults(fn=cmd_stray)
+
+    p = sub.add_parser("term", help="the run board Terminal tab's launcher: generated orchestrator instructions, "
+                       "a pane's argv")
+    tsub = p.add_subparsers(dest="op", required=True)
+    t = tsub.add_parser("prompt", help="print the orchestrator instructions generated for a repo's pane (1-3)")
+    t.add_argument("repo", metavar="REPO_PATH")
+    t.add_argument("--pane", type=int, default=1, choices=(1, 2, 3), help="orchestrator pane (default 1)")
+    t = tsub.add_parser("argv", help="print a pane's argv and cwd (JSON) and the env keys removed / added "
+                        "(never values); pane 0 = login shell, 1-3 = claude orchestrators")
+    t.add_argument("repo", metavar="REPO_PATH")
+    t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
+    t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
+    p.set_defaults(fn=cmd_term)
 
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")

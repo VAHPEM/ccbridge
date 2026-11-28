@@ -31,6 +31,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
 | `ccbridge/cli_stray.py` | `stray list` / `stray ack` (leftover processes: one line each, attribution, ack by pid + start), `doctor`'s stray rows |
 | `ccbridge/cli_frozen.py` | `refresh-frozen`: copies `beacon/` + `labhand/` into beacon_home under the start lock |
+| `ccbridge/cli_term.py` | `term prompt REPO [--pane N]` (generated orchestrator instructions) / `term argv REPO PANE [--fresh]` (argv, cwd, env keys removed / added, never values; guarded) |
 | `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name; the CLI calls only `orchestrator.X` |
 | `ccbridge/orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
 | `ccbridge/orch_tasks.py` | task lifecycle: create, start (queue, start lock), continue, holds |
@@ -57,6 +58,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
 | `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
+| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (pane 0 login shell, 1-3 interactive claude orchestrators), `build_prompt` = `orchestrator_rules/rules.md` + launch facts + override, stable session per pane, pane env + token |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway wired in front of the lab tools, exact strip / taint marking of `digest`, `result` via the `mast` CLI |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary: the `sandbox` settings object (Seatbelt, deny read / write / lab hosts + CIDR) + Read / Edit denies; what runs unsandboxed (write-denied, a checkout holding it refused) and the lab networks |

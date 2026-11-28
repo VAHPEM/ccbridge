@@ -26,8 +26,17 @@ def refuse_inside_worker():
     """The orchestrator's commands act for Ve; a Claude Code session (the worker) must not reach them."""
     for var in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE"):
         if os.environ.get(var):
+            if var == "CLAUDECODE" and _orchestrator_pane():
+                continue
             raise OrchestratorError(f"refused: {var} is set, so this runs inside a Claude Code session; the "
                                     "orchestrator's commands (answer, verify, task finish, ...) are not for the worker")
+
+
+def _orchestrator_pane():
+    """A run board orchestrator pane (`termlaunch.pane_command`: an interactive claude, so CLAUDECODE is set) acts for
+    Ve: it carries the machine's pane token and no job marker (a ccbridge job's kill tag)."""
+    from . import proctree, termlaunch
+    return not os.environ.get(proctree.TAG_VAR) and termlaunch.is_orchestrator_pane()
 
 
 def beacon_paths(cfg):

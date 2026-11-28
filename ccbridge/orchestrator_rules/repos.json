@@ -1,0 +1,16 @@
+{
+  "_comment": "Known repositories by name (the basename of the repo path, as the run board keys them): the standard check and short notes. Any other repo: the orchestrator reads its CLAUDE.md and asks Ve once if it names none.",
+  "labhand": {
+    "check": "~/venvs/lab/bin/python -m pytest -q -p no:cacheprovider tests",
+    "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali + Windows lab VMs over SSH and UTM power, never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
+  },
+  "ccbridge": {
+    "check": "python3 -m pytest tests -q",
+    "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from ~/ccbridge."
+  },
+  "mast": {
+    "check": "~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests",
+    "check_note": "about 30 min: run it in the background",
+    "notes": "Deterministic MCP gateway against prompt injection from hostile samples. PUBLIC on GitHub (VAHPEM/mast): nothing secret or private may be committed (keys, .env, lab IPs, home paths, raw bench transcripts). Its live bench needs labhand + the lab VMs."
+  }
+}

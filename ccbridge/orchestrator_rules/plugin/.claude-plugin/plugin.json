@@ -1,0 +1,5 @@
+{
+  "name": "ccbridge-orchestrator",
+  "version": "1.0.0",
+  "description": "ccbridge orchestrator mechanics, loaded only by the run board's orchestrator panes (--plugin-dir)."
+}

@@ -82,7 +82,7 @@ def child_env():
     used, no model calls are billed) and minus ccbridge's own checkout on PYTHONPATH (put there by
     bin/ccbridge and spawn_runner), so the worker's Python never sees it."""
     env = dict(os.environ)
-    for key in API_KEYS:
+    for key in API_KEYS + ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE"):   # a pane's token never reaches a worker
         env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))
     keep = [e for e in env.get("PYTHONPATH", "").split(os.pathsep) if e and os.path.realpath(e) != root]

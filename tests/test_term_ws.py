@@ -20,11 +20,11 @@ MiB = 1024 * 1024
 class WSBase(ServerBase):
     def setUp(self):
         super().setUp()
-        st, doc = self.post("/api/term/start", {"repo": "repo", "pane": 0})
+        st, doc = self.post("/api/term/start", {"repo": self.key, "pane": 0})
         self.assertEqual((st, doc), (200, {"pane": 0, "state": "running"}))
 
     def open(self, pane=0):
-        c = self.ws(f"/api/term/ws?repo=repo&pane={pane}&token={self.token}")
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane={pane}&token={self.token}")
         self.addCleanup(c.close_sock)
         self.assertEqual(c.status, 101, c.head)
         return c
@@ -42,7 +42,7 @@ class TestHandshake(WSBase):
         self.assertEqual(termws.accept_key("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
     def test_bad_version_426_bad_key_400(self):
-        q = f"/api/term/ws?repo=repo&pane=0&token={self.token}"
+        q = f"/api/term/ws?repo={self.key}&pane=0&token={self.token}"
         for hdrs, want in (({"Sec-WebSocket-Version": "8"}, 426), ({"Sec-WebSocket-Key": "short"}, 400)):
             st, h, body = self.req(q, headers=dict({"Origin": self.origin, "Upgrade": "websocket",
                                                     "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
@@ -95,12 +95,12 @@ class TestFrames(WSBase):
         self.assertEqual(c.close_code(), 1000)
 
     def test_resize_message(self):
-        st, doc = self.post("/api/term/stop", {"repo": "repo", "pane": 0})
+        st, doc = self.post("/api/term/stop", {"repo": self.key, "pane": 0})
         self.assertEqual(st, 200)
         from ccbridge import termsess
         from term_helpers import sh
         termsess.pane_command = sh("while read l; do stty size; done")
-        self.post("/api/term/start", {"repo": "repo", "pane": 1})
+        self.post("/api/term/start", {"repo": self.key, "pane": 1})
         c = self.open(1)
         c.text({"type": "resize", "cols": 77, "rows": 22})
         c.text({"type": "resize", "cols": 5000, "rows": 22})          # out of range: ignored
@@ -111,7 +111,7 @@ class TestFrames(WSBase):
 
     def test_exit_text_frame(self):
         c = self.open()
-        self.post("/api/term/stop", {"repo": "repo", "pane": 0})
+        self.post("/api/term/stop", {"repo": self.key, "pane": 0})
         out, ex = c.read_until(lambda o: False)
         self.assertIsNotNone(ex)
         self.assertEqual(ex["type"], "exit")

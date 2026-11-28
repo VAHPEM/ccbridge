@@ -8,10 +8,14 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
+import term_guard  # noqa: E402
 
+_INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
 hermetic_env.scrub(os.environ, sys.path)
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
+term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
+_REAL_TERM = term_guard.real_entries()
 
 import pytest  # noqa: E402
 
@@ -22,3 +26,17 @@ def _no_host_bridges(monkeypatch):
     (a test that wants some passes ifconfig text or patches `_ifconfig` itself)."""
     from ccbridge import mast_protect
     monkeypatch.setattr(mast_protect, "_ifconfig", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def _term_real_home_guard():
+    """L1: no test leaves a pane host running (each host a test started is stopped, and the test fails), and no test
+    adds anything to the real `~/.ccbridge/term/` (the test fails loudly)."""
+    from ccbridge import termsess
+    with term_guard.Recorder(termsess) as rec:
+        yield
+    left = rec.leftovers()
+    new = term_guard.real_entries() - _REAL_TERM
+    if left or new:
+        pytest.fail(f"Terminal guard (L1): pane hosts left running {left}; new entries in the real "
+                    f"~/.ccbridge/term {sorted(new)}", pytrace=False)

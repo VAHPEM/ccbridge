@@ -15,6 +15,7 @@ absent, `same-origin` or `none`. Tokens compared in constant time (`hmac.compare
 sent, so a page on another site can neither read the token nor send the token header (a custom header needs a
 preflight it never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
 Errors: JSON {"error"} with 400 / 403 / 404 / 405 / 413."""
+import hashlib
 import hmac
 import json
 import os
@@ -59,12 +60,23 @@ def token_ok(h, given):
 
 
 def repos(root):
-    """The board's repositories (key = project, same order) whose path is an existing directory."""
-    out = []
-    for r in webruns.runs_doc(root).get("repos") or []:
-        key, path = r.get("project"), r.get("repo")
-        if isinstance(key, str) and key and isinstance(path, str) and path and os.path.isdir(path):
-            out.append({"key": key, "name": key, "path": path})
+    """The board's repositories whose path is an existing directory, one entry per distinct real path (project order,
+    then newest run first): key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes),
+    name = the basename (display only)."""
+    doc, out, seen = webruns.runs_doc(root), [], set()
+    paths = {}
+    for r in doc.get("runs") or []:
+        if isinstance(r.get("project"), str) and isinstance(r.get("repo"), str) and r["repo"]:
+            paths.setdefault(r["project"], []).append(r["repo"])
+    for r in doc.get("repos") or []:
+        for path in paths.get(r.get("project"), []) + [r.get("repo")]:
+            if not isinstance(path, str) or not path or not os.path.isdir(path):
+                continue
+            real = os.path.realpath(path)
+            key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+            if key not in seen:
+                seen.add(key)
+                out.append({"key": key, "name": os.path.basename(os.path.normpath(path)) or real, "path": path})
     return out
 
 

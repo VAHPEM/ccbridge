@@ -34,9 +34,12 @@ def refuse_inside_worker():
 
 def _orchestrator_pane():
     """A run board orchestrator pane (`termlaunch.pane_command`: an interactive claude, so CLAUDECODE is set) acts for
-    Ve: it carries the machine's pane token and no job marker (a ccbridge job's kill tag)."""
-    from . import proctree, termlaunch
-    return not os.environ.get(proctree.TAG_VAR) and termlaunch.is_orchestrator_pane()
+    Ve: it carries the machine's pane token and no job marker. A kill tag counts as a job marker unless it is exactly
+    the pane's own PTY host tag (`ptyhost.HOST_TAG_VAR`, set by the host next to its tag): a job started from a pane
+    gets the pane variables stripped (`runner.child_env`) and its own tag appended, so it is still refused."""
+    from . import proctree, ptyhost, termlaunch
+    tag, host_tag = os.environ.get(proctree.TAG_VAR), os.environ.get(ptyhost.HOST_TAG_VAR)
+    return (not tag or tag == host_tag) and termlaunch.is_orchestrator_pane()
 
 
 def beacon_paths(cfg):

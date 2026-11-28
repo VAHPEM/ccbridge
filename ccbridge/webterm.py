@@ -1,0 +1,283 @@
+# -*- coding: utf-8 -*-
+"""The Terminal tab's endpoints (Contract A), mounted on the board server (`graphserver.Handler` calls `route` for
+every `/api/term/...` path after its loopback-Host check).
+
+GET  /api/term/token                     {"token"}; no-store; Origin + Sec-Fetch-Site rule
+GET  /api/term/repos                     {"repos": [{"key", "name", "path"}]}: the board's repos (same keys, same
+                                         order: `webruns.runs_doc`) whose path is an existing directory
+GET  /api/term/panes?repo=K              X-CCB-Token + Origin rule: the 4 panes' kind / state / exit code
+POST /api/term/start {"repo","pane","fresh"}   X-CCB-Token + Origin rule: `termsess.start` (idempotent)
+POST /api/term/stop  {"repo","pane"}           X-CCB-Token + Origin rule: `termsess.stop` (whole tree)
+GET  /api/term/ws?repo=K&pane=N&token=T  WebSocket; Origin REQUIRED and own; replay, live output, exit frame
+
+Origin rule: no Origin header, or exactly `http://127.0.0.1:<port>` / `http://localhost:<port>`; and Sec-Fetch-Site
+absent, `same-origin` or `none`. Tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever
+sent, so a page on another site can neither read the token nor send the token header (a custom header needs a
+preflight it never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
+Errors: JSON {"error"} with 400 / 403 / 404 / 405 / 413."""
+import hmac
+import json
+import os
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+from . import termsess, termws, webruns
+
+JSON_TYPE = "application/json; charset=utf-8"
+BODY_MAX = 4096
+ENDPOINTS = {"/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
+             "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET"}
+
+
+def send_json(h, status, doc, head=False, store=False):
+    body = json.dumps(doc).encode("utf-8")
+    h.send_response(status)
+    h.send_header("Content-Type", JSON_TYPE)
+    h.send_header("Content-Length", str(len(body)))
+    h.send_header("Cache-Control", "no-store" if store else "no-cache")
+    h.send_header("X-Content-Type-Options", "nosniff")
+    if status == 405:
+        h.send_header("Allow", ENDPOINTS.get(h.path.split("?", 1)[0], "GET"))
+    h.end_headers()
+    if not head:
+        h.wfile.write(body)
+
+
+def origin_ok(h, required=False):
+    origin = h.headers.get("Origin")
+    if origin is None:
+        if required:
+            return False
+    elif origin not in (f"http://127.0.0.1:{h.port}", f"http://localhost:{h.port}"):
+        return False
+    return h.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+
+
+def token_ok(h, given):
+    want = getattr(h, "term_token", "") or ""
+    return bool(want) and isinstance(given, str) and hmac.compare_digest(given.encode(), want.encode())
+
+
+def repos(root):
+    """The board's repositories (key = project, same order) whose path is an existing directory."""
+    out = []
+    for r in webruns.runs_doc(root).get("repos") or []:
+        key, path = r.get("project"), r.get("repo")
+        if isinstance(key, str) and key and isinstance(path, str) and path and os.path.isdir(path):
+            out.append({"key": key, "name": key, "path": path})
+    return out
+
+
+def repo_path(h, key):
+    if not isinstance(key, str):
+        return None
+    return next((r["path"] for r in repos(h.directory) if r["key"] == key), None)
+
+
+def pane_of(v):
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str) and v.isdigit() and len(v) == 1:
+        v = int(v)
+    return v if isinstance(v, int) and v in termsess.PANES else None
+
+
+def read_body(h):
+    """-> the JSON object in the request body, or (status, reason) when it is not one."""
+    try:
+        n = int(h.headers.get("Content-Length") or "")
+    except ValueError:
+        return 400, "Content-Length required"
+    if n < 0:
+        return 400, "bad Content-Length"
+    if n > BODY_MAX:
+        return 413, "body too large"
+    try:
+        doc = json.loads(h.rfile.read(n).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return 400, "body is not JSON"
+    return doc if isinstance(doc, dict) else (400, "body must be a JSON object")
+
+
+def route(h, method, head=False):
+    """Answer an `/api/term/...` request -> True; False for any other path (the caller goes on as before)."""
+    url = urlsplit(h.path)
+    path = url.path
+    if not path.startswith("/api/term/"):
+        return False
+    if method == "POST":
+        h.close_connection = True
+    if path not in ENDPOINTS:
+        if method == "POST":
+            return False                               # 405 like every other POST
+        send_json(h, 404, {"error": "unknown endpoint"}, head)
+        return True
+    if method != ENDPOINTS[path] or head:
+        send_json(h, 405, {"error": "method not allowed"}, head)
+        return True
+    q = parse_qs(url.query)
+    one = lambda k: (q.get(k) or [None])[-1]   # noqa: E731
+    if path == "/api/term/repos":
+        try:
+            send_json(h, 200, {"repos": repos(h.directory)})
+        except Exception as e:  # noqa: BLE001 - never a traceback page
+            send_json(h, 500, {"error": f"repos failed: {type(e).__name__}"})
+        return True
+    if not origin_ok(h, required=path == "/api/term/ws"):
+        send_json(h, 403, {"error": "forbidden origin"})
+        return True
+    if path == "/api/term/token":
+        if not getattr(h, "term_token", ""):
+            send_json(h, 403, {"error": "terminal disabled"}, store=True)
+        else:
+            send_json(h, 200, {"token": h.term_token}, store=True)
+        return True
+    if not token_ok(h, one("token") if path == "/api/term/ws" else h.headers.get("X-CCB-Token")):
+        send_json(h, 403, {"error": "bad token"})
+        return True
+    if path == "/api/term/ws":
+        return websocket(h, one("repo"), one("pane"))
+    if path == "/api/term/panes":
+        key = one("repo")
+        if not key:
+            send_json(h, 400, {"error": "repo required"})
+        elif repo_path(h, key) is None:
+            send_json(h, 404, {"error": "unknown repo"})
+        else:
+            try:
+                send_json(h, 200, {"repo": key, "panes": [termsess.status(key, p) for p in termsess.PANES]})
+            except (termsess.TermError, OSError) as e:
+                send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
+        return True
+    doc = read_body(h)
+    if isinstance(doc, tuple):
+        send_json(h, doc[0], {"error": doc[1]})
+        return True
+    pane, key = pane_of(doc.get("pane")), doc.get("repo")
+    if not isinstance(key, str) or not key or pane is None or not isinstance(doc.get("fresh", False), bool):
+        send_json(h, 400, {"error": "repo (string) and pane (0..3) required"})
+        return True
+    rp = repo_path(h, key)
+    if rp is None:
+        send_json(h, 404, {"error": "unknown repo"})
+        return True
+    try:
+        if path == "/api/term/start":
+            state = termsess.start(key, rp, pane, fresh=doc.get("fresh", False))
+        else:
+            state = termsess.stop(key, pane)
+    except (termsess.TermError, ValueError, OSError) as e:
+        send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
+        return True
+    send_json(h, 200, {"pane": pane, "state": state})
+    return True
+
+
+def websocket(h, key, pane_s):
+    pane = pane_of(pane_s)
+    if not key or pane is None:
+        send_json(h, 400, {"error": "repo and pane (0..3) required"})
+        return True
+    if repo_path(h, key) is None:
+        send_json(h, 404, {"error": "unknown repo"})
+        return True
+    err = termws.handshake_error(h.headers)
+    if err:
+        send_json(h, err[0], {"error": err[1]})
+        return True
+    h.close_connection = True
+    h.send_response(101, "Switching Protocols")
+    h.send_header("Upgrade", "websocket")
+    h.send_header("Connection", "Upgrade")
+    h.send_header("Sec-WebSocket-Accept", termws.accept_key(h.headers["Sec-WebSocket-Key"].strip()))
+    h.end_headers()
+    h.wfile.flush()
+    ws = termws.WebSocket(h.rfile, h.wfile)
+    bridge(h, ws, key, pane)
+    return True
+
+
+def _exit_frame(ws, st):
+    try:
+        ws.send_text(json.dumps({"type": "exit", "code": st.get("exit_code")}))
+    except termws.Closed:
+        pass
+
+
+def bridge(h, ws, key, pane):
+    """Pump the pane's host <-> the WebSocket until either side ends."""
+    from . import ptyhost
+    conn = termsess.attach(key, pane)
+    if conn is None:                                  # not running: what it left, its end, then close
+        try:
+            data = termsess.replay(key, pane)
+            if data:
+                ws.send_binary(data)
+        except termws.Closed:
+            pass
+        _exit_frame(ws, termsess.status(key, pane))
+        ws.close(1000)
+        return
+    done = threading.Event()
+
+    def host_to_ws():
+        rd, ended = ptyhost.MsgReader(), False
+        try:
+            while True:
+                data = conn.recv(65536)
+                if not data:
+                    break
+                for kind, payload in rd.feed(data):
+                    if kind == b"o":
+                        ws.send_binary(payload)
+                    elif kind == b"x":
+                        try:
+                            code = json.loads(payload).get("code")
+                        except ValueError:
+                            code = None
+                        ws.send_text(json.dumps({"type": "exit", "code": code}))
+                        ended = True
+            st = {} if ended else termsess.status(key, pane)
+            if st and st["state"] != "running":   # the host ended before its exit message reached us
+                _exit_frame(ws, st)               # (still running: this client was dropped, no exit)
+        except (OSError, ValueError, termws.Closed):
+            pass
+        finally:
+            done.set()
+            ws.close(1000)
+            _shutdown(h.connection)               # wakes the reader below
+
+    t = threading.Thread(target=host_to_ws, daemon=True)
+    t.start()
+    try:
+        while not done.is_set():
+            msg = ws.recv()
+            if msg is None:
+                break
+            if msg[0] != "text":
+                continue
+            try:
+                d = json.loads(msg[1])
+            except ValueError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if d.get("type") == "input" and isinstance(d.get("data"), str):
+                ptyhost.send_msg(conn, b"i", d["data"].encode("utf-8", "replace"))
+            elif d.get("type") == "resize":
+                c, r = d.get("cols"), d.get("rows")
+                if all(isinstance(x, int) and not isinstance(x, bool) and 2 <= x <= 1000 for x in (c, r)):
+                    ptyhost.send_msg(conn, b"r", json.dumps({"cols": c, "rows": r}).encode())
+    except OSError:
+        pass
+    finally:
+        _shutdown(conn)
+        t.join(5)
+        conn.close()
+
+
+def _shutdown(s):
+    try:
+        s.shutdown(2)
+    except OSError:
+        pass

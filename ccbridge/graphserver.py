@@ -4,12 +4,15 @@
 404 with nosniff: no static run files, no directory listing), and only to requests whose
 Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`); any other Host, or none, gets
 403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
-GET and HEAD (any other method: 405); nothing changes state. Every answer carries `X-Ccbridge-Graph: 1`
-(`ledgerio.ensure_server` tells this server from another program on the port by it) and `X-Ccbridge-Code`, the
-fingerprint of the code it started from (`ensure_server` replaces a server whose code differs from the checkout's).
+GET and HEAD (any other method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`:
+`/api/term/*`, Contract A, POST for start / stop, a WebSocket, behind a per-start token `term_token`; a POST to any
+other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
+another program on the port by it) and `X-Ccbridge-Code`, the fingerprint of the code it started from
+(`ensure_server` replaces a server whose code differs from the checkout's).
 Standard library only."""
 import hashlib
 import http.server
+import secrets
 import sys
 from pathlib import Path
 
@@ -75,6 +78,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     code = ""
     web_dir = None
     directory = ""                                # the runs root (`webapi.route` reads it)
+    term_token = ""                               # the Terminal tab's token (`make_server`: random per start)
 
     def host_ok(self):
         host = (self.headers.get("Host") or "").strip().lower()
@@ -100,9 +104,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi
+        from . import webapi, webterm
         if not self.host_ok():
             return self.refuse()
+        if webterm.route(self, "HEAD" if head else "GET", head=head):
+            return None
         if not webapi.route(self, head=head):
             self.not_found(head)
         return None
@@ -112,6 +118,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         return self.answer(True)
+
+    def do_POST(self):
+        from . import webterm
+        if self.host_ok() and webterm.route(self, "POST"):
+            return None
+        return self.not_allowed()
 
     def not_allowed(self):
         if not self.host_ok():
@@ -135,7 +147,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def make_server(port, root, bind="127.0.0.1", web_dir=None):
     """The server object (tests run it on a thread with a temp web dir); `serve` runs it forever."""
     cls = type("H", (Handler,), {"port": int(port), "code": fingerprint(), "directory": str(root),
-                                 "web_dir": str(web_dir) if web_dir else None})
+                                 "web_dir": str(web_dir) if web_dir else None,
+                                 "term_token": secrets.token_hex(32)})
     return http.server.ThreadingHTTPServer((bind, int(port)), cls)
 
 

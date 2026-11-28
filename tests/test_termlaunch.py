@@ -86,7 +86,7 @@ class TestPrompt(TermBase):
         self.assertIn("/#/r/a%20b%23c", termlaunch.build_prompt(str(odd), 1))
 
     def test_prompt_override_appended(self):
-        self.assertNotIn("Override for", termlaunch.build_prompt(str(self.repo), 1))
+        self.assertNotIn("Repo notes from Ve", termlaunch.build_prompt(str(self.repo), 1))
         o = self.home / "term" / "overrides" / "myrepo.md"
         o.parent.mkdir(parents=True)
         o.write_text("Always use worktrees here. XYZZY\n")
@@ -260,8 +260,8 @@ class TestSettings(TermBase):
 
     def test_settings_edits_allowed_rules_say_when(self):
         p = " ".join(termlaunch.build_prompt(str(self.repo), 1).split())
-        self.assertIn("Edit directly only when it is needed", p)
-        for phrase in ("small fix", "too broken to start a worker", "Never inside a worktree a worker is using",
+        self.assertIn("Direct edits: the only exceptions", p)
+        for phrase in ("small fix", "too broken to start a worker", "never inside a worktree a worker",
                        "never on files an open task touches"):
             self.assertIn(phrase, p)
         self.assertNotIn("You do not edit repository files", p)

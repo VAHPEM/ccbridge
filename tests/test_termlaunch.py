@@ -190,7 +190,7 @@ class TestEnv(TermBase):
                 d = termlaunch.describe(str(self.repo), pane)
                 env = d["command"]["env"]
                 for k in self.LEAKS:
-                    if pane == 1 and k in ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE"):
+                    if pane == 1 and k == "CCBRIDGE_TERM_PANE":
                         continue
                     self.assertNotIn(k, env, (pane, k))
                     self.assertIn(k, d["removed"])
@@ -199,30 +199,27 @@ class TestEnv(TermBase):
                 self.assertEqual(env["CCBRIDGE_HOME"], str(self.home))
                 self.assertTrue(env.get("TERM"))
 
-    def test_env_claude_pane_token(self):
+    def test_env_claude_pane_label_no_token(self):
         env = termlaunch.pane_command(str(self.repo), 3)["env"]
-        tok = env["CCBRIDGE_TERM_TOKEN"]
-        self.assertRegex(tok, r"^[0-9a-f]{64}$")
+        self.assertNotIn("CCBRIDGE_TERM_TOKEN", env)
         self.assertEqual(env["CCBRIDGE_TERM_PANE"], "myrepo:3")
-        path = self.home / "term" / "orchestrator.token"
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(stat.S_IMODE((self.home / "term").stat().st_mode), 0o700)
-        self.assertEqual(termlaunch.pane_command(str(self.repo), 1)["env"]["CCBRIDGE_TERM_TOKEN"], tok)
         self.assertNotIn("CCBRIDGE_TERM_TOKEN", termlaunch.pane_command(str(self.repo), 0)["env"])
 
-    def test_env_ccbridge_commands_allowed_in_pane(self):
-        """Claude Code sets CLAUDECODE for its Bash commands: a pane's env plus that must pass the worker guard."""
+    def test_env_pane_env_alone_is_no_exemption(self):
+        """R2 A01: a pane's env plus CLAUDECODE, with no pane host above, is refused (the real pane passes by
+        ancestry: test_term_pane_exemption)."""
         env = termlaunch.pane_command(str(self.repo), 1)["env"]
         with mock.patch.dict(os.environ, dict(env, CLAUDECODE="1"), clear=True):
-            orch_base.refuse_inside_worker()                     # does not raise
+            with self.assertRaises(orch_base.OrchestratorError):
+                orch_base.refuse_inside_worker()
 
     def test_env_worker_still_refused(self):
         env = termlaunch.pane_command(str(self.repo), 1)["env"]
         cases = [dict(env, CLAUDECODE="1", **{proctree.TAG_VAR: "job"}),           # a ccbridge job
                  dict(env, CLAUDECODE="1", BEACON_WATCHDOG="1"),                     # a beacon worker
                  dict(env, CLAUDECODE="1", **{"BEACON_" + "RUN": "run-1"}),          # a beacon-run session
-                 dict(env, CLAUDECODE="1", CCBRIDGE_TERM_TOKEN="0" * 64),            # a wrong token
-                 {k: v for k, v in dict(env, CLAUDECODE="1").items() if k != "CCBRIDGE_TERM_TOKEN"}]
+                 dict(env, CLAUDECODE="1", CCBRIDGE_TERM_TOKEN="0" * 64)]            # a (retired) token
         for e in cases:
             with mock.patch.dict(os.environ, e, clear=True):
                 with self.assertRaises(orch_base.OrchestratorError):

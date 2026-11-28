@@ -373,11 +373,12 @@ def build_parser():
     t.add_argument("repo", metavar="REPO_PATH")
     t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
     t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
-    t = tsub.add_parser("open", help="print and open the Terminal tab's login URL (the secret in the fragment; "
-                        "the board keeps a 30-day cookie)")
+    t = tsub.add_parser("open", help="open (in a plain shell also print) the Terminal tab's login URL (the secret "
+                        "in the fragment; a 7-day cookie per login). Never prints it in a pane or Claude Code session")
     t.add_argument("--port", type=int, default=None, help="board port (default: config graph_port)")
     t.add_argument("--print", action="store_true", help="only print the URL, do not open the browser")
-    t.add_argument("--rotate", action="store_true", help="make a new secret: every old cookie stops working")
+    t.add_argument("--rotate", action="store_true", help="make a new secret: every login and open terminal ends")
+    tsub.add_parser("logout", help="revoke every Terminal tab login and close every open terminal connection")
     p.set_defaults(fn=cmd_term)
 
     p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "

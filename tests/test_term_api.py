@@ -12,7 +12,7 @@ from unittest import mock
 
 from term_helpers import ServerBase, alive, free_port, key_of, sh, wait_until
 
-from ccbridge import graphserver, termsess
+from ccbridge import graphserver, termauth, termsess
 
 REAL_PANE_COMMAND = termsess.pane_command          # before TermBase patches it
 
@@ -124,6 +124,9 @@ class TestWebSocketEndToEnd(ServerBase):
         threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         self.srv, self.port, self.origin = srv, port, f"http://127.0.0.1:{port}"
+        st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
+        self.assertEqual(st, 401)                                    # R2 A02: a login is bound to its port
+        self.cookie = f"{termauth.cookie_name(port)}={termauth.new_login(port, self.secret)}"
         st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(json.loads(body)["panes"][2]["state"], "running")
         c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")

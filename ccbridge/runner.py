@@ -35,7 +35,7 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--max-budget-usd", str(meta["max_budget_usd"])]
     for d in meta.get("add_dirs") or []:
         cmd += ["--add-dir", d]
-    cmd += ["--settings", mast_sandbox.worker_settings()]      # deny-only: the Terminal secrets dir
+    cmd += ["--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -62,11 +62,16 @@ def beacon_command(meta, append_prompt=None):
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
-    # the Terminal secrets dir (`mast_sandbox.worker_settings`); beacon itself passes no --settings.
-    cmd += ["--extra", "--settings", mast_sandbox.worker_settings()]
+    # the Terminal secrets dir and desktop / file MCP tools (`mast_sandbox.worker_settings`); beacon passes none itself.
+    cmd += ["--extra", "--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
     return cmd
+
+
+def mcp_opt_in(meta):
+    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
+    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
 
 
 def append_prompt_of(job):

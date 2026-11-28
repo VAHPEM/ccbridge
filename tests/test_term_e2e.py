@@ -113,7 +113,7 @@ class TestTermE2E(unittest.TestCase):
         self.assertEqual(st, 200, raw)
         attrs = [a.strip() for a in set_cookie.split(";")]
         self.assertEqual(sorted(attrs[1:]), sorted(["HttpOnly", "SameSite=Strict", "Path=/api/term",
-                                                    "Max-Age=2592000"]))
+                                                    "Max-Age=604800"]))
         self.assertNotIn(secret, set_cookie)
         return attrs[0]
 

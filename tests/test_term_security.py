@@ -63,7 +63,8 @@ class TestToken(SecBase):
         real = webterm.hmac.compare_digest
         with mock.patch.object(webterm.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b)):
             st, _, _ = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
-        self.assertEqual((st, len(calls)), (200, 2))          # the cookie, then the token
+        self.assertEqual(st, 200)
+        self.assertGreaterEqual(len(calls), 3)                # the cookie's record (digest, secret), the token
 
 
 class TestPostAndPanes(SecBase):

@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
-"""Review R1 fixes in the Terminal tab launcher: F10 (bad token file healed), F11 (bad pane token refused
-cleanly), F12 (one direct-edit rule in rules.md, the skill and the generated prompt), N1 (override precedence)."""
+"""Review R1 / R2 fixes in the Terminal tab launcher: R2 A01 (no pane token at all; it replaced R1 F10 / F11), F12 (one direct-edit rule in rules.md, the skill and the generated prompt), N1 (override precedence)."""
 import os
 import re
-import stat
 import sys
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -14,74 +11,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_termlaunch import TermBase  # noqa: E402
 from ccbridge import orch_base, termlaunch  # noqa: E402
 
-HEX64 = r"^[0-9a-f]{64}$"
+class TestNoPaneToken(TermBase):
+    def test_pane_env_carries_no_token_and_none_is_written(self):
+        """R2 A01: no secret in a pane's environment (ps -Eww shows it); the token file is never created."""
+        for pane in (0, 1, 3):
+            env = termlaunch.pane_command(str(self.repo), pane)["env"]
+            self.assertNotIn(termlaunch.TOKEN_VAR, env)
+            self.assertFalse([v for v in env.values() if re.fullmatch(r"[0-9a-f]{64}", v)])
+        self.assertFalse((self.home / "term" / "orchestrator.token").exists())
 
-
-class TestTokenFile(TermBase):
-    def token_path(self):
-        return self.home / "term" / "orchestrator.token"
-
-    def write_token_file(self, content, mode=0o600):
-        p = self.token_path()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_bytes(content)
-        p.chmod(mode)
-        return p
-
-    def test_bad_token_file_healed(self):
-        for bad in (b"", b"\n", b"None\n", b"abc\n", b"G" * 64, "é".encode() * 64, b"\xff\xfe\x00"):
-            with self.subTest(bad=bad):
-                p = self.write_token_file(bad)
-                env = termlaunch.pane_command(str(self.repo), 1)["env"]
-                tok = env[termlaunch.TOKEN_VAR]
-                self.assertRegex(tok, HEX64)
-                self.assertEqual(p.read_text().strip(), tok)
-                self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
-                with mock.patch.dict(os.environ, dict(env, CLAUDECODE="1"), clear=True):
-                    orch_base.refuse_inside_worker()                 # the healed token passes the guard
-                self.assertEqual([x.name for x in p.parent.iterdir() if ".tmp" in x.name], [])
-
-    def test_valid_token_file_kept_and_mode_tightened(self):
-        p = self.write_token_file(b"ab" * 32 + b"\n", mode=0o644)
-        self.assertEqual(termlaunch.term_token(), "ab" * 32)
-        self.assertEqual(stat.S_IMODE(p.stat().st_mode), 0o600)
-
-    def test_no_create_never_writes(self):
-        self.write_token_file(b"")
-        self.assertIsNone(termlaunch.term_token(create=False))
-        self.assertEqual(self.token_path().read_bytes(), b"")
-
-    def test_concurrent_heal_agrees(self):
-        self.write_token_file(b"")
-        out, errs = [], []
-
-        def go():
-            try:
-                out.append(termlaunch.term_token())
-            except Exception as e:      # pragma: no cover
-                errs.append(e)
-        ts = [threading.Thread(target=go) for _ in range(8)]
-        for t in ts:
-            t.start()
-        for t in ts:
-            t.join()
-        self.assertEqual(errs, [])
-        self.assertEqual(len(set(out)), 1)
-        self.assertEqual(self.token_path().read_text().strip(), out[0])
-
-
-class TestBadPaneToken(TermBase):
-    def test_bad_pane_token_refused_cleanly(self):
+    def test_inherited_token_never_passes_the_guard(self):
+        """A claude session carrying a token in its env (e.g. read from ps) and no pane host above it: refused."""
         env = termlaunch.pane_command(str(self.repo), 1)["env"]
-        good = env[termlaunch.TOKEN_VAR]
-        for bad in ("é" * 64, "é", good.upper(), good + "0", " " + good, good[:-1] + "é"):
-            with self.subTest(bad=bad):
-                self.assertFalse(termlaunch.is_orchestrator_pane({termlaunch.TOKEN_VAR: bad}))
-                with mock.patch.dict(os.environ, dict(env, CLAUDECODE="1", **{termlaunch.TOKEN_VAR: bad}),
+        for tok in ("a" * 64, "é" * 64, ""):
+            with self.subTest(tok=tok):
+                with mock.patch.dict(os.environ, dict(env, CLAUDECODE="1", **{termlaunch.TOKEN_VAR: tok}),
                                      clear=True):
                     with self.assertRaises(orch_base.OrchestratorError):
                         orch_base.refuse_inside_worker()
-        self.assertTrue(termlaunch.is_orchestrator_pane({termlaunch.TOKEN_VAR: good}))
 
 
 class TestOneDirectEditRule(TermBase):

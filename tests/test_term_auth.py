@@ -17,7 +17,7 @@ from unittest import mock
 
 from term_helpers import ServerBase, TermBase
 
-from ccbridge import cli, cli_term, graphserver, termauth, termsess, webterm
+from ccbridge import cli, cli_term, graphserver, orch_base, termauth, termsess, webterm
 
 
 def mode(p):
@@ -60,21 +60,66 @@ class TestTermAuthSecret(TermBase):
         self.assertEqual(termauth.read_secret(), b)
         self.assertEqual(mode(termauth.secret_path()), 0o600)
 
-    def test_term_auth_cookie_is_hmac_never_the_secret(self):
+    def test_term_auth_cookie_random_per_login_port_bound(self):
+        """R2 A02: a random value per login, recorded server-side (only its sha256), valid on its port only."""
         s = termauth.ensure_secret()
-        v = termauth.cookie_value(s)
-        self.assertNotEqual(v, s)
-        self.assertEqual(v, hmac.new(s.encode(), termauth.COOKIE_LABEL, hashlib.sha256).hexdigest())
-        self.assertTrue(termauth.cookie_ok(f"a=1; ccb_term={v}; b=2"))
-        self.assertTrue(termauth.cookie_ok(f"ccb_term=junk; ccb_term={v}"))  # a stale twin does not hide it
-        for bad in (None, "", f"ccb_term={s}", f"ccb_term={v[:-1]}", f"ccb_term={v.upper()}", f"xccb_term={v}",
-                    "ccb_term=" + "é" * 64):
-            self.assertFalse(termauth.cookie_ok(bad), bad)
+        a, b = termauth.new_login(9000, s), termauth.new_login(9000, s)
+        self.assertNotEqual(a, b)
+        self.assertNotIn(s, (a, b))
+        self.assertEqual(termauth.cookie_name(9000), "ccb_term_9000")
+        self.assertTrue(termauth.cookie_ok(f"a=1; ccb_term_9000={a}; b=2", 9000))
+        self.assertTrue(termauth.cookie_ok(f"ccb_term_9000=junk; ccb_term_9000={b}", 9000))  # a stale twin
+        self.assertFalse(termauth.cookie_ok(f"ccb_term_9001={a}", 9001))                    # another port
+        self.assertFalse(termauth.cookie_ok(f"ccb_term={a}", 9000))
+        for bad in (None, "", f"ccb_term_9000={s}", f"ccb_term_9000={a[:-1]}", f"ccb_term_9000={a.upper()}",
+                    f"xccb_term_9000={a}", "ccb_term_9000=" + "é" * 64, "ccb_term_9000=" + "0" * 64):
+            self.assertFalse(termauth.cookie_ok(bad, 9000), bad)
+        logins = self.home / "term" / "logins.json"
+        self.assertEqual(mode(logins), 0o600)
+        self.assertNotIn(a, logins.read_text())
+        self.assertTrue(termauth.still_valid(a, 9000))
+
+    def test_term_auth_login_expires_after_7_days(self):
+        s = termauth.ensure_secret()
+        v = termauth.new_login(9000, s)
+        later = time.time() + termauth.MAX_AGE + 1
+        with mock.patch.object(termauth.time, "time", return_value=later):
+            self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={v}", 9000))
+
+    def test_term_auth_logout_and_rotate_revoke_every_login(self):
+        s = termauth.ensure_secret()
+        a, b = termauth.new_login(9000, s), termauth.new_login(9001, s)
+        termauth.revoke_all()
+        self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={a}", 9000))
+        self.assertFalse(termauth.cookie_ok(f"ccb_term_9001={b}", 9001))
+        c = termauth.new_login(9000, s)
+        termauth.rotate()
+        self.assertFalse(termauth.still_valid(c, 9000))
+        d = termauth.new_login(9000, s)                     # minted under the old secret (a racing login)
+        self.assertFalse(termauth.still_valid(d, 9000))
+
+    def test_term_auth_malformed_logins_file_refuses_never_raises(self):
+        s = termauth.ensure_secret()
+        v = termauth.new_login(9000, s)
+        path = self.home / "term" / "logins.json"
+        doc = json.loads(path.read_text())
+        for bad in ({k: dict(r, exp="soon") for k, r in doc.items()}, {k: dict(r, port="9000") for k, r in doc.items()},
+                    {k: "x" for k in doc}, [1], {"é": {}}):
+            with self.subTest(bad=bad):
+                path.write_text(json.dumps(bad))
+                self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={v}", 9000))
+        self.assertTrue(termauth.still_valid(termauth.new_login(9000, s), 9000))   # a login heals the file
+
+    def test_term_auth_logins_capped(self):
+        s = termauth.ensure_secret()
+        vals = [termauth.new_login(9000, s) for _ in range(termauth.MAX_LOGINS + 3)]
+        self.assertTrue(termauth.still_valid(vals[-1], 9000))
+        self.assertEqual(len(json.loads((self.home / "term" / "logins.json").read_text())), termauth.MAX_LOGINS)
 
     def test_term_auth_no_secret_file_nothing_accepted(self):
         self.assertIsNone(termauth.read_secret())
-        self.assertFalse(termauth.cookie_ok("ccb_term=" + "0" * 64))
-        self.assertIsNone(termauth.login_cookie("0" * 64))
+        self.assertFalse(termauth.cookie_ok("ccb_term_9000=" + "0" * 64, 9000))
+        self.assertIsNone(termauth.login_cookie("0" * 64, 9000))
         self.assertFalse((self.home / "term" / "board.secret").exists())    # the server side never creates it
 
 
@@ -101,7 +146,7 @@ class TestTermAuthServer(ServerBase):
     def test_term_auth_no_cookie_401_websocket(self):
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
         for q in (f"/api/term/ws?repo={self.key}&pane=0", f"/api/term/ws?repo={self.key}&pane=0&token={self.token}"):
-            for cookie in (None, "ccb_term=" + "0" * 64, f"ccb_term={self.secret}"):
+            for cookie in (None, f"ccb_term_{self.port}=" + "0" * 64, f"ccb_term_{self.port}={self.secret}"):
                 c = self.ws(q, cookie=cookie, headers={"X-CCB-Token": self.token})
                 try:
                     self.assertEqual(c.status, 401, (q, cookie, c.head))
@@ -110,7 +155,8 @@ class TestTermAuthServer(ServerBase):
                     c.close_sock()
 
     def test_term_auth_wrong_cookie_refused(self):
-        for cookie in ("ccb_term=" + "0" * 64, f"ccb_term={self.secret}", "ccb_term=", "other=1"):
+        name = f"ccb_term_{self.port}="
+        for cookie in (name + "0" * 64, name + self.secret, name, "ccb_term=" + "0" * 64, "other=1"):
             st, _, body = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": cookie})
             self.assert_locked(st, body)
 
@@ -122,9 +168,11 @@ class TestTermAuthServer(ServerBase):
         st, h, body = self.login(self.secret)
         self.assertEqual((st, json.loads(body)), (200, {"ok": True}))
         parts = [p.strip() for p in h["set-cookie"].split(";")]
-        self.assertEqual(parts[0], self.cookie)
+        self.assertTrue(parts[0].startswith(f"ccb_term_{self.port}="), parts[0])
+        self.assertNotEqual(parts[0], self.cookie)                             # a new value on every login
+        self.assertNotEqual(parts[0], self.login(self.secret)[1]["set-cookie"].split(";")[0])
         self.assertEqual(sorted(parts[1:]), sorted(["HttpOnly", "SameSite=Strict", "Path=/api/term",
-                                                    f"Max-Age={30 * 24 * 3600}"]))
+                                                    f"Max-Age={7 * 24 * 3600}"]))
         self.assertNotIn(self.secret, h["set-cookie"])
         self.assertEqual(h["cache-control"], "no-store")
         st, _, body = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": parts[0]})
@@ -173,6 +221,44 @@ class TestTermAuthServer(ServerBase):
         st, _, _ = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": new})
         self.assertEqual(st, 200)
 
+    def test_term_auth_rotate_and_logout_close_open_websockets(self):
+        """R2 A05: an open terminal WebSocket ends (1008) when its login is revoked; no input reaches the pane."""
+        for revoke in (termauth.rotate, termauth.revoke_all):
+            with self.subTest(revoke=revoke.__name__):
+                secret = termauth.ensure_secret()
+                self.cookie = f"{termauth.cookie_name(self.port)}={termauth.new_login(self.port, secret)}"
+                self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
+                c = self.ws(f"/api/term/ws?repo={self.key}&pane=0")
+                try:
+                    self.assertEqual(c.status, 101)
+                    c.text({"type": "input", "data": "before\n"})
+                    out, _ = c.read_until(lambda o: b"before" in o)
+                    self.assertIn(b"before", out)
+                    revoke()
+                    with mock.patch.object(webterm, "REVOKE_CHECK", 0.05):
+                        self.assertEqual(c.close_code(timeout=webterm.REVOKE_CHECK + 10), 1008)
+                finally:
+                    c.close_sock()
+                self.post("/api/term/stop", {"repo": self.key, "pane": 0}, Cookie=self.relogin())
+
+    def relogin(self):
+        self.cookie = f"{termauth.cookie_name(self.port)}={termauth.new_login(self.port, termauth.ensure_secret())}"
+        return self.cookie
+
+    def test_term_auth_input_after_revoke_not_forwarded(self):
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=0")
+        try:
+            self.assertEqual(c.status, 101)
+            with mock.patch.object(webterm, "REVOKE_CHECK", 3600):       # only the per-input check
+                termauth.revoke_all()
+                c.text({"type": "input", "data": "afterrevoke\n"})
+                self.assertEqual(c.close_code(), 1008)
+        finally:
+            c.close_sock()
+        self.assertNotIn(b"afterrevoke", termsess.replay(self.key, 0) or b"")
+        self.relogin()
+
     def test_term_auth_compares_constant_time(self):
         calls = []
         real = hmac.compare_digest
@@ -180,7 +266,8 @@ class TestTermAuthServer(ServerBase):
             self.assertEqual(self.login(self.secret)[0], 200)
             self.assertEqual(len(calls), 1)
             st, _, _ = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": self.cookie})
-            self.assertEqual((st, len(calls)), (200, 2))
+            self.assertEqual(st, 200)
+            self.assertGreater(len(calls), 1)                                  # digest vs records, fingerprint
         self.assertEqual(set(calls), {(bytes, bytes)})
 
 
@@ -303,6 +390,80 @@ class TestTermOpen(TermBase):
         self.assertIn("refused", err)
         self.assertEqual(out, "")
         self.assertFalse(termauth.secret_path().exists())
+
+    def run_in_pane(self, *argv, claude=True, browser=None):
+        runs = []
+
+        def fake_run(a, **kw):
+            runs.append((a, kw.get("input")))
+            return mock.Mock(returncode=0 if browser is None else 1, stderr=browser or "")
+        env = {"CLAUDECODE": "1"} if claude else {}
+        with mock.patch.object(orch_base, "pane_host_ancestor", return_value="h" * 32), \
+                mock.patch.dict(os.environ, env), mock.patch.object(cli_term.subprocess, "run", fake_run):
+            rc, out, err = self.run_cli(*argv)
+        return rc, out, err, runs
+
+    def test_term_open_no_secret_print_refused_in_pane(self):
+        """R2 A04: `--print` in a claude pane (or pane 0's shell) is refused, the secret never printed."""
+        for claude in (True, False):
+            with self.subTest(claude=claude):
+                rc, out, err, runs = self.run_in_pane("term", "open", "--print", "--port", "9126", claude=claude)
+                self.assertEqual(rc, 2)
+                self.assertIn("refused", err)
+                self.assertEqual(runs, [])
+                s = termauth.read_secret()
+                for text in (out, err):
+                    self.assertNotIn("?k=", text)
+                    if s:
+                        self.assertNotIn(s, text)
+
+    def test_term_open_no_secret_in_pane_opens_browser_only(self):
+        for claude in (True, False):
+            with self.subTest(claude=claude):
+                rc, out, err, runs = self.run_in_pane("term", "open", "--port", "9127", claude=claude)
+                s = termauth.read_secret()
+                self.assertEqual(rc, 0)
+                self.assertNotIn(s, out + err)
+                self.assertNotIn("?k=", out + err)
+                self.assertEqual(runs, [(["osascript", "-"],
+                                         f'open location "http://127.0.0.1:9127/#/terminal?k={s}"\n')])
+        rc, out, err, _ = self.run_in_pane("term", "open", "--rotate", "--port", "9127")
+        self.assertEqual(rc, 0)
+        self.assertNotIn(termauth.read_secret(), out + err)
+        rc, out, err, _ = self.run_in_pane("term", "open", "--port", "9127", browser="no GUI")
+        self.assertEqual(rc, 1)
+        self.assertIn("no GUI", out)
+        self.assertNotIn(termauth.read_secret(), out + err)
+
+    def test_term_open_no_secret_claude_session_outside_pane_refused(self):
+        with mock.patch.object(orch_base, "pane_host_ancestor", return_value=None), \
+                mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            rc, out, err = self.run_cli("term", "open")
+        self.assertEqual(rc, 2)
+        self.assertEqual(out, "")
+        self.assertFalse(termauth.secret_path().exists())
+
+    def test_term_open_no_secret_plain_shell_unchanged(self):
+        """Ve's own shell (no CLAUDECODE, no pane host above it: real ancestry check) still prints the URL."""
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertFalse(cli_term.in_session())
+            rc, out, _ = self.run_cli("term", "open", "--print", "--port", "9128")
+        self.assertEqual(rc, 0)
+        self.assertEqual(out.splitlines()[0], f"http://127.0.0.1:9128/#/terminal?k={termauth.read_secret()}")
+
+    def test_term_logout_revokes_every_login(self):
+        s = termauth.ensure_secret()
+        v = termauth.new_login(9000, s)
+        with mock.patch.dict(os.environ, {"CLAUDECODE": "1"}):
+            rc, _, err = self.run_cli("term", "logout")                         # a worker: refused, kept
+        self.assertEqual(rc, 2)
+        self.assertTrue(termauth.still_valid(v, 9000))
+        rc, out, _ = self.run_cli("term", "logout")
+        self.assertEqual(rc, 0)
+        self.assertIn("revoked", out)
+        self.assertFalse(termauth.still_valid(v, 9000))
+        self.assertEqual(termauth.read_secret(), s)                             # the secret itself is kept
 
     def test_term_open_bad_port(self):
         rc, _, err = self.run_cli("term", "open", "--print", "--port", "0")

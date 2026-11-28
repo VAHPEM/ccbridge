@@ -137,7 +137,7 @@ class ServerBase(TermBase):
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
         self.origin = f"http://127.0.0.1:{self.port}"
         self.secret = termauth.ensure_secret()     # the browser of these tests is logged in (R1 F1)
-        self.cookie = f"{termauth.COOKIE}={termauth.cookie_value(self.secret)}"
+        self.cookie = f"{termauth.cookie_name(self.port)}={termauth.new_login(self.port, self.secret)}"
 
     def task(self, tid, repo, ts=1_700_000_010):
         d = {"id": tid, "title": tid, "status": "new", "jobs": [], "created_ts": ts,

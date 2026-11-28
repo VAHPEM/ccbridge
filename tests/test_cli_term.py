@@ -72,9 +72,9 @@ class CliTermTest(unittest.TestCase):
         self.assertIn("--session-id", d["argv"])
         self.assertEqual(d["cwd"], str(self.repo))
         self.assertIn("ANTHROPIC_API_KEY", d["env_removed"])
-        self.assertIn("CCBRIDGE_TERM_TOKEN", d["env_added"])
+        self.assertIn("CCBRIDGE_TERM_PANE", d["env_added"])
+        self.assertNotIn("CCBRIDGE_TERM_TOKEN", d["env_added"])
         self.assertNotIn("sk-secret-value", out)
-        self.assertNotIn(termlaunch.term_token(), out)
 
     def test_term_argv_shell_pane_and_fresh(self):
         rc, out, _ = self.run_cli("term", "argv", str(self.repo), "0")

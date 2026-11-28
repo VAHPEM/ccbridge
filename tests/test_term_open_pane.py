@@ -1,0 +1,72 @@
+# -*- coding: utf-8 -*-
+"""R2 A04: `ccbridge term open` in a REAL pane (pane 0's login-shell environment from `termlaunch.pane_command`, run
+under a real PTY host, argv swapped for a python probe, CLAUDECODE unset): the pane is recognised by ancestry alone,
+`--print` is refused and the browser is opened through a fake `osascript` on PATH; the secret never reaches the pane's
+output. The CLAUDECODE cases (mocked ancestry) and the plain shell are in `test_term_auth.TestTermOpen`."""
+import os
+import sys
+import unittest
+
+from term_helpers import ROOT, TermBase, wait_until
+
+from ccbridge import termauth, termlaunch, termsess
+
+CAP = 120   # seconds; the wait ends on the host's exit event, this only bounds a hang
+
+PROBE = r"""
+import contextlib, io, os, sys, time
+sys.path.insert(0, sys.argv[1])
+from ccbridge import cli, orch_base
+for _ in range(500):                      # the host writes state.json just after it forks us
+    if os.getppid() in orch_base._known_pane_hosts():
+        break
+    time.sleep(0.02)
+print("CLAUDECODE", bool(os.environ.get("CLAUDECODE")))
+print("ANCESTRY", orch_base.pane_host_ancestor() is not None)
+for argv in (["term", "open", "--print", "--port", "9141"], ["term", "open", "--port", "9141"]):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        try:
+            rc = cli.main(argv)
+        except SystemExit as e:
+            rc = e.code
+    print("RC", " ".join(argv), rc)
+    print("OUT<<", out.getvalue(), ">>ERR<<", err.getvalue(), ">>")
+print("PROBE_END")
+"""
+
+FAKE_OSASCRIPT = "#!/bin/sh\ncat > \"$(dirname \"$0\")/osascript.stdin\"\n"
+
+
+class TestTermOpenRealPane(TermBase):
+    def test_term_open_no_secret_real_pane_by_ancestry(self):
+        bindir = self.tmp / "bin"
+        bindir.mkdir()
+        (bindir / "osascript").write_text(FAKE_OSASCRIPT)
+        (bindir / "osascript").chmod(0o755)
+        real = termlaunch.pane_command(str(self.repo), 0, fresh=True)
+        penv = {k: v for k, v in real["env"].items() if k != "CLAUDECODE"}
+        penv.update(PATH=f"{bindir}:/usr/bin:/bin", CCBRIDGE_HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+
+        def cmd(repo_path, pane, *, fresh=False):
+            return {"argv": [sys.executable, "-c", PROBE, str(ROOT)], "cwd": real["cwd"], "env": penv}
+        termsess.start("probe", str(self.repo), 0, command=cmd)
+        d = termsess.pane_dir("probe", 0)
+        ended = wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=CAP)
+        text = (wait_until(lambda: termsess.replay("probe", 0), timeout=5) or b"").decode(errors="replace")
+        self.assertTrue(ended, f"probe host did not end in {CAP} s: {termsess.read_state(d)} {text!r}")
+        self.assertIn("PROBE_END", text)
+        self.assertIn("CLAUDECODE False", text)
+        self.assertIn("ANCESTRY True", text)
+        self.assertIn("RC term open --print --port 9141 2", text)              # refused
+        self.assertIn("RC term open --port 9141 0", text)                      # browser only
+        s = termauth.read_secret()
+        self.assertTrue(s)
+        self.assertNotIn(s, text)
+        self.assertNotIn("?k=", text)
+        self.assertEqual((bindir / "osascript.stdin").read_text(),
+                         f'open location "http://127.0.0.1:9141/#/terminal?k={s}"\n')
+
+
+if __name__ == "__main__":
+    unittest.main()

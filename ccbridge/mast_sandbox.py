@@ -179,8 +179,8 @@ def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=N
 
 def term_secret_rules():
     """Read / Edit deny rules for the Terminal secrets dir (`mast_protect.term_paths`), every spelling; Claude Code's
-    Edit rules cover every built-in file-editing tool (Write included). Bash is not covered: a non-sandboxed worker
-    running as Ve can still read the files (README says so)."""
+    Edit rules cover every built-in file-editing tool (Write included). Bash: `mast_protect.term_bash_rules`, best
+    effort only; a non-sandboxed worker running as Ve can still read the files (README says so)."""
     out = []
     for d in mast_protect.term_paths():
         for r in _rule_paths(d):
@@ -188,9 +188,12 @@ def term_secret_rules():
     return list(dict.fromkeys(out))
 
 
-def worker_settings():
-    """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode."""
-    return json.dumps({"permissions": {"deny": term_secret_rules()}}, separators=(",", ":"))
+def worker_settings(mcp_opt_in=False):
+    """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
+    Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`mast_protect.worker_mcp_rules`,
+    R2 N1) unless the job opted in."""
+    deny = term_secret_rules() + mast_protect.term_bash_rules() + mast_protect.worker_mcp_rules(opt_in=mcp_opt_in)
+    return json.dumps({"permissions": {"deny": deny}}, separators=(",", ":"))
 
 
 def write_guard(dirs, files, project=None):

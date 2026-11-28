@@ -10,16 +10,15 @@
   the Cowork orchestrator; the rules say when), and one stable conversation per (repo, pane):
   `--session-id <uuid>` the first time, `--resume <uuid>` once Claude Code has stored that conversation.
 - env: ours minus API keys, beacon / ccbridge job markers, Claude Code session markers of a parent session and
-  beacon_home / ccbridge's checkout on PYTHONPATH; a claude pane gets `CCBRIDGE_TERM_TOKEN` (the machine's pane
-  token, `orch_base.refuse_inside_worker` lets ccbridge's orchestrator commands run there) and `CCBRIDGE_TERM_PANE`.
-State lives under `~/.ccbridge/term/` (0700): `sessions.json` (+ its flock `sessions.lock`), `orchestrator.token`
-(0600, + its flock `orchestrator.lock`; a missing / empty / malformed file is rewritten atomically)."""
+  beacon_home / ccbridge's checkout on PYTHONPATH; a claude pane gets `CCBRIDGE_TERM_PANE` (a label, no secret).
+  No secret goes into any pane's environment (`ps -Eww` shows it to every process of the user, R2 A01): a pane is
+  recognised by process ancestry (`orch_base.pane_host_ancestor`: its PTY host, identity-checked against the pane's
+  state.json).
+State lives under `~/.ccbridge/term/` (0700): `sessions.json` (+ its flock `sessions.lock`)."""
 import fcntl
-import hmac
 import json
 import os
 import re
-import secrets
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -31,7 +30,7 @@ PLUGIN_DIR = RULES_DIR / "plugin"
 SKILL = "ccbridge-orchestrate"
 PERMISSION_MODE = "auto"
 OVERRIDE_MAX = 16000                  # characters of the per-repo override kept (the prompt stays small)
-TOKEN_VAR = "CCBRIDGE_TERM_TOKEN"
+TOKEN_VAR = "CCBRIDGE_TERM_TOKEN"   # retired pane token (R2 A01): only stripped, never set
 PANE_VAR = "CCBRIDGE_TERM_PANE"
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
 # beacon / ccbridge job markers (refuse_inside_worker, the job kill tag, a verify's env) and the markers a parent
@@ -185,7 +184,7 @@ def settings():
     return {"permissions": {"allow": _rules(("Edit",), allow)}}
 
 
-# --- sessions and token -------------------------------------------------------------------------
+# --- sessions -------------------------------------------------------------------------------
 def _claude_config_dir(env=None):
     env = os.environ if env is None else env
     return Path(env.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"))
@@ -227,50 +226,6 @@ def session_for(repo_path, pane, fresh=False, env=None):
             data[key] = sid
             _write_json(d / "sessions.json", data)
     return sid, conversation_exists(sid, env)
-
-
-_TOKEN = re.compile(r"[0-9a-f]{64}")
-
-
-def term_token(create=True):
-    """The machine's orchestrator-pane token (64 hex, `~/.ccbridge/term/orchestrator.token`, 0600); None if absent.
-    With `create`, a missing, empty or malformed file is (re)written under the flock `orchestrator.lock`: a new
-    token in a 0600 temp file, renamed into place (never a half-written file); raises OSError if that fails."""
-    if not create:
-        tok = _read(config.home() / "term" / "orchestrator.token")
-        return tok if _TOKEN.fullmatch(tok) else None
-    d = term_dir()
-    path = d / "orchestrator.token"
-    with open(d / "orchestrator.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        tok = _read(path)
-        if _TOKEN.fullmatch(tok):
-            if os.stat(path).st_mode & 0o077:
-                os.chmod(path, 0o600)
-            return tok
-        tok = secrets.token_hex(32)
-        tmp = d / f"orchestrator.token.tmp{os.getpid()}"
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(tok + "\n")
-            os.chmod(tmp, 0o600)
-            os.replace(tmp, path)
-        except BaseException:
-            os.unlink(tmp)
-            raise
-        return tok
-
-
-def is_orchestrator_pane(environ=None):
-    """True when `environ` carries this machine's pane token (a claude pane launched by pane_command). Any other
-    value (absent, malformed, non-ASCII) is False, never an exception."""
-    environ = os.environ if environ is None else environ
-    got = environ.get(TOKEN_VAR)
-    if not (isinstance(got, str) and _TOKEN.fullmatch(got)):
-        return False
-    want = term_token(create=False)
-    return bool(want) and hmac.compare_digest(got.encode(), want.encode())
 
 
 # --- the launch ---------------------------------------------------------------------------------
@@ -337,7 +292,6 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
         argv += ["--resume", sid] if resume else ["--session-id", sid]
         argv += ["--model", model] if model else []
         argv += [EFFORT_FLAG, effort] if effort and EFFORT_FLAG else []
-        env[TOKEN_VAR] = term_token()
         env[PANE_VAR] = f"{name}:{pane}"
-        added += [TOKEN_VAR, PANE_VAR]
+        added += [PANE_VAR]
     return {"command": {"argv": argv, "cwd": repo, "env": env}, "removed": removed, "added": sorted(added)}

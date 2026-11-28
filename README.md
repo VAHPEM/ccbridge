@@ -443,10 +443,12 @@ first commit, and opens it at once (Terminal and Claude Code 1 start). Rename it
 
 **Open it with `ccbridge term open`.** The first time (and in any new browser) run `ccbridge term open` in a terminal:
 it opens `http://127.0.0.1:<port>/#/terminal?k=<secret>` in your default browser (and prints it; `--print` only
-prints, `--port N` for another board port). The page takes the secret out of the address bar and the history at
-once and trades it for a cookie that this browser keeps for 30 days; from then on the plain board link works. Without
-the cookie the Terminal tab shows a short note with the command instead of panes. `ccbridge term open --rotate` makes
-a new secret: every browser logged in before is locked out until it opens the new link.
+prints, `--port N` for another board port). Inside a board pane or any Claude Code session it only opens the browser
+and never prints the link (`--print` is refused there): a pane's output lands in its Claude transcript. The page takes
+the secret out of the address bar and the history at once and trades it for a cookie that this browser keeps for 7
+days; from then on the plain board link works. Without the cookie the Terminal tab shows a short note with the
+command instead of panes. `ccbridge term logout` ends every login (every browser, and every open terminal
+connection closes within seconds); `ccbridge term open --rotate` also makes a new secret.
 
 - **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
 - **Claude Code 1-6** (panes 1-6): interactive Claude Code sessions in the repo that act as **orchestrators**:
@@ -505,10 +507,15 @@ leave running only if nothing but your own browser can reach it. Anything on thi
 - **A secret only your browser holds.** `~/.ccbridge/term/board.secret` (file 0600, folder 0700), created by the
   first `ccbridge term open` (a guarded command: a worker job is refused). It reaches the browser only in the URL
   fragment (`#...`), which browsers never send to a server; the page POSTs it once to `/api/term/login` (own
-  `Origin` required, so another site cannot log you in), which answers with the cookie `ccb_term`: an HMAC of the
-  secret (never the secret itself), `HttpOnly` (no script reads it), `SameSite=Strict` (never sent by another
-  site's page), `Path=/api/term`, 30 days. `--rotate` invalidates every old cookie at once (the server re-reads the
-  secret on every request). Secret, cookie and token are compared in constant time.
+  `Origin` required, so another site cannot log you in), which answers with the cookie `ccb_term_<port>`: a random
+  value new at every login (never the secret, never derived from it), recorded server-side (only its SHA-256, in
+  `~/.ccbridge/term/logins.json`) with its port and its expiry, valid only on that port, `HttpOnly` (no script reads
+  it), `SameSite=Strict` (never sent by another site's page), `Path=/api/term`, 7 days. `ccbridge term logout` and
+  `--rotate` revoke every login at once, and every open terminal WebSocket is closed (1008) within about a second
+  (the server re-checks its login every second and before each keystroke it forwards). Secret, cookie and token are
+  compared in constant time. **The limit:** browsers send a `127.0.0.1` cookie to every port of that address, so a
+  local program on another port that gets your browser to visit it receives the cookie and could replay it here
+  until it expires or you log out; the port in the name does not stop that.
 - **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop / close,
   model / effort choices, New repository and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
   rest of the board) is public.
@@ -522,18 +529,26 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   pinged every 30 s and closed when nothing (not even a pong) comes back for 75 s, and a send that blocks gives up
   after a bounded time, so a stuck client cannot hold the server. The page reconnects by itself.
 - **Logs**: the board server's request log never holds a query string, and `~/.ccbridge/graph-server.log` is 0600.
-- **Workers and `~/.ccbridge/term/`** (the login secret, the pane token, the overrides, each pane's state and its
-  terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read and
-  write there, and Read / Edit deny rules cover Claude Code's own file tools; every other worker (single jobs,
-  beacon tasks) is started with `--settings` deny rules for Read / Edit (Write included) of that folder. **The
-  limit:** a deny rule matches Claude Code's file tools, not what a shell command does, so a non-`--mast` worker's
-  Bash (`cat ~/.ccbridge/term/board.secret`), or any other non-sandboxed process running as you, can still read and
-  write those files; only `--mast`'s OS sandbox stops that. Run work you do not trust with `--mast`.
+- **Workers and `~/.ccbridge/term/`** (the login secret, the login records, the overrides, each pane's state and
+  its terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read
+  and write there, and Read / Edit deny rules cover Claude Code's own file tools; every other worker (single jobs,
+  beacon tasks) is started with `--settings` deny rules for Read / Edit (Write included) of that folder and for Bash
+  command lines that name it (`~/.ccbridge/term`, `$HOME/...`, its absolute path, `board.secret`). Those Bash rules
+  are a speed bump: Claude Code matches them against the command text, so a command that builds the path another way
+  gets through. Every worker's settings also deny the tools of local desktop-control / file MCP servers that would
+  read the folder past those rules (`desktop-commander`, also plugin-provided, and `filesystem`; config
+  `worker_mcp_deny` replaces the list, `worker_mcp_allow` keeps named servers; a job started with `--allow-mac` keeps
+  them). **The limit, plainly:** only `--mast` jobs have an OS boundary; any other process running as you (a
+  non-`--mast` worker included) can read any file it can name. Run work you do not trust with `--mast`.
 What remains: a program running as you that reads `board.secret` (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
 the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
 Third-party code); its inline styles are the one relaxation (docs/ARCHITECTURE.md "Terminal tab" explains it).
-A Claude Code pane carries a token (`~/.ccbridge/term/orchestrator.token`) that lets it run ccbridge's
-orchestrator commands, which `refuse_inside_worker` otherwise refuses inside Claude Code; workers never get it.
+A Claude Code pane may run ccbridge's orchestrator commands, which `refuse_inside_worker` otherwise refuses inside
+Claude Code. A pane is recognised by process ancestry, not by a secret in its environment (`ps -Eww` shows every
+environment of your processes to each of them): the command must run below the live PTY host of a known pane (pid
+and start time checked against that pane's `state.json`), with no job kill tag on the way (a worker job, even one
+started from a pane, carries its own). A worker job never has a pane host as an ancestor. Older versions kept a pane
+token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 
 ## Single jobs (no beacon)
 
@@ -564,7 +579,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `refresh-graphs [--all] [-v]` | write `<run>/graph.json` for every run under `beacon_runs` with a ledger and no `graph.json` (`--all`: every run with a ledger), built by `beacon graph --no-open` from a temp copy of the ledger (the real one is never opened by beacon), `dir` set to the real run dir; per-run failures reported and skipped, summary `made / skipped / failed` (exit 1 when one failed); refused inside a worker |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
-| `term open [--port N] [--print] [--rotate]` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print); the secret is created on first use, `--rotate` makes a new one (old browser cookies stop working); refused inside a worker |
+| `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker |
@@ -849,7 +864,7 @@ From then on, after every boot and login, Chrome can open `http://127.0.0.1:8765
 command uses, so a board running old code is still replaced from the main checkout) and exits; launchd never
 restarts or fights it (`RunAtLoad`, no `KeepAlive`). Output goes to `~/.ccbridge/autostart.log` (0600). The
 agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. The
-Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 30 days); the rest of the
+Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 
 ## Third-party code

@@ -22,8 +22,9 @@ POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"k
 GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
                                          is logged); replay, live output, exit frame
 
-Cookie (review R1 F1): every endpoint but repos / login answers 401 {"error": "locked"} without the cookie of the
-current secret (`termauth.cookie_ok`, re-read per request: a rotation locks old cookies out at once), on top of the
+Cookie (review R1 F1, R2 A02): every endpoint but repos / login answers 401 {"error": "locked"} without the cookie of
+a live login on this port (`termauth.session`, re-read per request: rotate / logout lock every cookie out at once;
+an open WebSocket re-checks its login every REVOKE_CHECK s and before each input, closing 1008: R2 A05), on top of the
 header rules, which stop only browsers. Origin rule: no Origin header, or exactly `http://127.0.0.1:<port>` /
 `http://localhost:<port>`; and Sec-Fetch-Site absent, `same-origin` or `none`. Token rule: the Origin rule, but
 without an Origin header Sec-Fetch-Site must be present and `same-origin` (a same-origin GET fetch sends no Origin).
@@ -45,6 +46,7 @@ from . import termauth, termctx, termsess, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
+REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-checks (R2 A05)
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
              "/api/term/prefs": "POST", "/api/term/repos/new": "POST"}
@@ -196,7 +198,8 @@ def route(h, method, head=False):
     if not ok:
         send_json(h, 403, {"error": "forbidden origin"}, store=True)
         return True
-    if not termauth.cookie_ok(h.headers.get("Cookie")):
+    sess = termauth.session(h.headers.get("Cookie"), h.port)
+    if sess is None:
         send_json(h, 401, {"error": "locked"}, store=True)
         return True
     if path == "/api/term/token":
@@ -206,7 +209,7 @@ def route(h, method, head=False):
             send_json(h, 200, {"token": h.term_token}, store=True)
         return True
     if path == "/api/term/ws":                      # cookie + own Origin; the token never in a URL
-        return websocket(h, one("repo"), one("pane"))
+        return websocket(h, one("repo"), one("pane"), sess)
     if not token_ok(h, h.headers.get("X-CCB-Token")):
         send_json(h, 403, {"error": "bad token"})
         return True
@@ -309,7 +312,7 @@ def login(h):
     if isinstance(doc, tuple):
         send_json(h, doc[0], {"error": doc[1]}, store=True)
         return True
-    cookie = termauth.login_cookie(doc.get("secret"))
+    cookie = termauth.login_cookie(doc.get("secret"), h.port)
     if not cookie:
         send_json(h, 403, {"error": "bad secret"}, store=True)
         return True
@@ -317,7 +320,7 @@ def login(h):
     return True
 
 
-def websocket(h, key, pane_s):
+def websocket(h, key, pane_s, sess=None):
     pane = pane_of(pane_s)
     if not key or pane is None:
         send_json(h, 400, {"error": "repo and pane (0..6) required"})
@@ -340,7 +343,7 @@ def websocket(h, key, pane_s):
     ws = termws.WebSocket(h.rfile, h.wfile)
     ws.start_keepalive(h.connection, every=termws.PING_EVERY, idle=termws.IDLE_TIMEOUT)
     try:
-        bridge(h, ws, key, pane)
+        bridge(h, ws, key, pane, lambda: termauth.still_valid(sess, h.port))
     finally:
         ws.close(1000)                                       # ends the keepalive thread too
     return True
@@ -353,8 +356,9 @@ def _exit_frame(ws, st):
         pass
 
 
-def bridge(h, ws, key, pane):
-    """Pump the pane's host <-> the WebSocket until either side ends."""
+def bridge(h, ws, key, pane, logged_in=lambda: True):
+    """Pump the pane's host <-> the WebSocket until either side ends, or the login ends (`logged_in()` false: close
+    1008, checked every REVOKE_CHECK s and before each input)."""
     from . import ptyhost
     conn = termsess.attach(key, pane)
     if conn is None:                                  # not running: what it left, its end, then close
@@ -396,12 +400,25 @@ def bridge(h, ws, key, pane):
             ws.close(1000)
             _shutdown(h.connection)               # wakes the reader below
 
+    def revoked():
+        if logged_in():
+            return False
+        ws.close(1008, "logged out")
+        done.set()
+        _shutdown(h.connection)
+        _shutdown(conn)
+        return True
+
+    def watch():
+        while not done.wait(REVOKE_CHECK) and not revoked():
+            pass
     t = threading.Thread(target=host_to_ws, daemon=True)
     t.start()
+    threading.Thread(target=watch, daemon=True).start()
     try:
         while not done.is_set():
             msg = ws.recv()
-            if msg is None:
+            if msg is None or revoked():
                 break
             if msg[0] != "text":
                 continue

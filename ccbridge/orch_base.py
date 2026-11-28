@@ -34,12 +34,50 @@ def refuse_inside_worker():
 
 def _orchestrator_pane():
     """A run board orchestrator pane (`termlaunch.pane_command`: an interactive claude, so CLAUDECODE is set) acts for
-    Ve: it carries the machine's pane token and no job marker. A kill tag counts as a job marker unless it is exactly
-    the pane's own PTY host tag (`ptyhost.HOST_TAG_VAR`, set by the host next to its tag): a job started from a pane
-    gets the pane variables stripped (`runner.child_env`) and its own tag appended, so it is still refused."""
-    from . import proctree, ptyhost, termlaunch
-    tag, host_tag = os.environ.get(proctree.TAG_VAR), os.environ.get(ptyhost.HOST_TAG_VAR)
-    return (not tag or tag == host_tag) and termlaunch.is_orchestrator_pane()
+    Ve. It is recognised by process ancestry, never by a secret in its environment (R2 A01: `ps -Eww` shows every
+    environment of the user's processes): `pane_host_ancestor()` must find the pane's PTY host above us, and our
+    own kill tags may only be that host's tag (a job started from a pane appends its own: refused)."""
+    from . import proctree
+    host_tag = pane_host_ancestor()
+    tags = [t for t in os.environ.get(proctree.TAG_VAR, "").split(",") if t]
+    return bool(host_tag) and all(t == host_tag for t in tags)
+
+
+def _known_pane_hosts():
+    """{host pid: (pane dir, host's tag, host start)} of every pane state.json under `<CCBRIDGE_HOME>/term` that says
+    running and whose host still runs as recorded (`termsess.host_alive`: pid, `-m ccbridge.ptyhost <dir>`, start)."""
+    from . import termsess
+    hosts = {}
+    for st_path in (config.home() / "term").glob("*/state.json"):
+        st = termsess.read_state(st_path.parent)
+        tag = st.get("tag")
+        if st.get("host_start") and isinstance(tag, str) and tag and termsess.host_alive(st, st_path.parent):
+            hosts[st["host_pid"]] = (st_path.parent, tag, st["host_start"])
+    return hosts
+
+
+def pane_host_ancestor(snapshot=None):
+    """-> the kill tag of the live pane PTY host that is an ancestor of this process, or None. Walks the whole ppid
+    chain (one `ps` snapshot; the host's start time checked against its pane's state.json). None when any process on
+    the chain, the host included, carries a kill tag other than that host's own: a worker job's claude and the job's
+    other children carry their job's tag, and a real host carries none (`termsess.start` drops it). A worker job
+    never has a real pane host as an ancestor (hosts are double-forked: their parent is launchd)."""
+    from . import proctree
+    hosts = _known_pane_hosts()
+    if not hosts:
+        return None
+    table = (snapshot or proctree.ps_table)() or {}
+    chain, pid = [], os.getpid()
+    while pid in table and pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = table[pid][0]
+    found = [p for p in chain if p in hosts and proctree._start(table[p]) == hosts[p][2]]
+    if len(found) != 1:
+        return None
+    tag = hosts[found[0]][1]
+    if any(t != tag for p in chain for t in (table[p][3] if len(table[p]) > 3 else ())):
+        return None
+    return tag
 
 
 def beacon_paths(cfg):

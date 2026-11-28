@@ -121,6 +121,8 @@ class TestNewRepo(V2Base):
             return {"name": made.name, "path": str(made)}
         mod.create = create or _create
         mod.extra_repos = extra or (lambda: [{"name": made.name, "path": str(made)}] if made.exists() else [])
+        from ccbridge import termrepos
+        mod.page_fields = termrepos.page_fields
         import ccbridge
         for p in (mock.patch.dict(sys.modules, {"ccbridge.termrepos": mod}),
                   mock.patch.object(ccbridge, "termrepos", mod, create=True)):   # `from . import` reads this first

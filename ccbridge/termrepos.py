@@ -12,6 +12,7 @@ status, `rename_status`). `rename` itself lives in `termrename` (checks here: `_
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -93,6 +94,20 @@ def extra_repos():
         out.append(row)
     out.sort(key=lambda x: (-x.get("created_ts", 0), -x["_i"]))       # newest first; later rows are newer
     return [{k: v for k, v in x.items() if k != "_i"} for x in out]
+
+
+def page_fields(path, rows):
+    """What `GET /api/term/repos` adds to the entry of `path` (`rows`: its `extra_repos` rows, none for a repo outside
+    the registry), each only when present: `created_ts` from the registry, and, for any repo, `rename` cut to the keys
+    web/term.js reads (state, reason, old_path). A broken status record adds no `rename`."""
+    out = {"created_ts": r["created_ts"] for r in rows if "created_ts" in r}
+    try:
+        rn = rename_status(path)
+    except Exception:  # noqa: BLE001 - the listing is never lost to one bad record
+        rn = None
+    if isinstance(rn, dict):
+        out["rename"] = {k: str(rn.get(k) or "")[:1000] for k in ("state", "reason", "old_path")}
+    return out
 
 
 # --- create -------------------------------------------------------------------------------------
@@ -322,8 +337,14 @@ def rename_status(path):
     if rec and rec.get("state") == "renaming" and not (isinstance(rec.get("pid"), int) and _alive(rec["pid"])):
         rec = dict(rec, state="failed", reason=f"the rename process (pid {rec.get('pid')}) died mid-rename: "
                    f"check {rec.get('old_path')} and {rec.get('path')} and the rename log")
-    if rec and rec.get("state") == "renamed" and time.time() - rec.get("ts", 0) > STATUS_KEEP:
-        return None
+    if rec and rec.get("state") == "renamed":
+        try:
+            ts = rec.get("ts", 0)
+            expired = not math.isfinite(ts) or time.time() - ts > STATUS_KEEP
+        except (TypeError, OverflowError):                  # a hand-edited / corrupted ts reads like a missing one
+            expired = True
+        if expired:
+            return None
     return rec
 
 

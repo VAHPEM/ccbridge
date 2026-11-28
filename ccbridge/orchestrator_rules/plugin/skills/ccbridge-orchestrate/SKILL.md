@@ -11,6 +11,8 @@ file is how to do each step. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `
 
 ## 0. Tools
 - Run ccbridge from your Bash tool directly. Filter its output (`| tail -n 20`, `board | grep -E ...`).
+- Repo work goes to workers. Editing a file yourself: only the two exceptions in rules section 1 (broken bridge;
+  a really small fix outside every open task's files), never in a worker's worktree; nothing here relaxes that.
 - `ccbridge doctor` checks claude, login, paths, config and beacon. `ccbridge view <job>` / `tail <job>` show what a
   job's Terminal window shows; prefer them over screenshots.
 - Your notes file (path in the facts block) is your external memory: plan id, task ids you created + state,

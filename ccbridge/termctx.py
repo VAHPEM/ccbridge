@@ -72,9 +72,13 @@ def _feed(c, line, today):
         return
     m = d["message"]
     u = m.get("usage")
-    if not isinstance(u, dict):
+    if not isinstance(u, dict) or m.get("model") == "<synthetic>":
+        return                              # API errors / interruptions: zero usage, not the context (review R2 D02)
+    ctx = _num(u, "input_tokens") + _num(u, "cache_creation_input_tokens") + _num(u, "cache_read_input_tokens")
+    if not ctx and not _num(u, "output_tokens"):
         return
-    c["ctx"] = _num(u, "input_tokens") + _num(u, "cache_creation_input_tokens") + _num(u, "cache_read_input_tokens")
+    if d.get("isSidechain") is not True:    # a subagent's turn is its own context, not the pane's
+        c["ctx"] = ctx
     if _local_day(d.get("timestamp")) != today:
         return
     mid = m.get("id") if isinstance(m.get("id"), str) else None
@@ -82,7 +86,7 @@ def _feed(c, line, today):
         if mid in c["ids"]:
             return
         c["ids"].add(mid)
-    c["today"] += c["ctx"] + _num(u, "output_tokens")
+    c["today"] += ctx + _num(u, "output_tokens")
 
 
 def read_usage(path, today=None):

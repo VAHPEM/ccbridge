@@ -2,8 +2,10 @@
    then two columns: the Terminal (pane 0, a plain shell) and the Claude Code column, a tab strip
    "Claude Code 1 | ... | +" over one card per Claude pane (1-6; "+" starts the next free one, a tab's x closes pane
    2-6 after an in-page confirm). Opening a repo starts panes 0 and 1 only. Each Claude card has a model / effort
-   selector (remembered on the server, typed as /model, /effort into a running pane), a context meter (ctx tokens,
-   amber / red thresholds) and Compact. The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal route and hands it a persistent host element that its DOM
+   selector (remembered on the server and applied at the pane's next start; the page never types into a running pane,
+   review R2 D01: a slash command plus Enter could answer a permission dialog, so the card shows the command to type,
+   `/model <x>` / `/effort <x>`, with a Copy button), a context meter (ctx tokens, amber / red thresholds) and
+   "Copy /compact" (the same copy-able hint). A repo whose rename failed / ended shows its status (N2). The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal route and hands it a persistent host element that its DOM
    patcher never touches. xterm.js is reached through an adapter (window.Terminal + window.FitAddon, loaded from
    /web/vendor/xterm/); without it every pane says so and the rest keeps working. Every text from the server goes
    into the DOM with textContent / setAttribute on fixed names. The token lives in memory only: never in a URL
@@ -31,13 +33,13 @@
   const CTX_RED = 300000;
   const CTX_TIP = "/compact, or New conversation with a short handoff";
   const POLL_MS = 15000;                 // context meters refreshed while a repo is open
-  const ENTER_MS = 80;                   // a typed slash command, then its Enter
   const STATES = ["running", "exited", "stopped"];
   const RETRY_MIN_MS = 500;
   const RETRY_MAX_MS = 15000;
   const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
   const REPOS_RETRY_MS = 5000;
   const TOKEN_RE = /^[0-9a-f]{64}$/;
+  const RENAME_STATES = ["renaming", "renamed", "failed", "partial"];
   const SECRET_RE = /^[0-9a-f]{64}$/;
   const OPEN_CMD = "ccbridge term open";
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
@@ -71,9 +73,29 @@
     for (const x of (j && Array.isArray(j.repos) ? j.repos : []).slice(0, 2000)) {
       if (!x || !validKey(x.key) || seen.has(x.key)) continue;
       seen.add(x.key);
-      out.push({ key: x.key, name: str(x.name).slice(0, 200) || x.key, path: str(x.path).slice(0, 1000) });
+      const created = Number.isFinite(x.created_ts) && x.created_ts > 0 ? x.created_ts : null;
+      const rn = x.rename && typeof x.rename === "object" && RENAME_STATES.includes(x.rename.state)
+        ? { state: x.rename.state, reason: str(x.rename.reason).slice(0, 400), old_path: str(x.rename.old_path).slice(0, 1000) } : null;
+      out.push({ key: x.key, name: str(x.name).slice(0, 200) || x.key, path: str(x.path).slice(0, 1000), created, rename: rn });
     }
     return out;
+  }
+  /** The sidebar order: repos created from the Terminal tab first, newest first (their `created` time, or the time
+   *  this page made them: `made`, key -> ms), then the board's repos in the server's order. */
+  function orderRepos(repos, made) {
+    const when = (r) => (r.created !== null && r.created !== undefined ? r.created * 1000 : (made && made[r.key]) || null);
+    const mine = repos.filter((r) => when(r) !== null);
+    const rest = repos.filter((r) => when(r) === null);
+    return mine.map((r, i) => [r, i]).sort((a, b) => when(b[0]) - when(a[0]) || a[1] - b[1]).map((x) => x[0]).concat(rest);
+  }
+  /** A repo's rename status line (N2): [text, "ok" | "bad" | ""], or null. */
+  function renameLine(rn) {
+    if (!rn) return null;
+    const why = rn.reason ? ": " + rn.reason : "";
+    if (rn.state === "renamed") return ["renamed from " + (shortPath(rn.old_path) || "?") + (rn.reason ? " (" + rn.reason + ")" : ""), "ok"];
+    if (rn.state === "renaming") return ["renaming…", ""];
+    if (rn.state === "partial") return ["rename failed, partially rolled back" + why, "bad"];
+    return ["rename failed" + why, "bad"];
   }
   function filterRepos(repos, q) {
     const s = str(q).trim().toLowerCase();
@@ -158,7 +180,7 @@
   }
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
-    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, filterRepos, normalizePanes, paneState, fmtTokens,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   // ---------------------------------------------------------------- the Terminal view
@@ -170,7 +192,7 @@
     const win = env.window || {};
     const WS = env.WebSocket || win.WebSocket;
     const RO = env.ResizeObserver || win.ResizeObserver || null;
-    const S = { repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
+    const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
       locked: false, loginP: null, loginErr: "", sel: 1, grid: null, tabs: null, col: null, plus: null, dlg: null,
       pollTimer: null, newBusy: false, newErr: "", ready: false };
@@ -294,7 +316,7 @@
         const res = await env.fetch("/api/term/repos", { cache: "no-store", credentials: "same-origin", redirect: "error" });
         if (res.status !== 200) throw new Error("HTTP " + res.status);
         const before = S.repos ? S.repos.length : null;
-        S.repos = normalizeRepos(JSON.parse(await res.text()));
+        S.repos = orderRepos(normalizeRepos(JSON.parse(await res.text())), S.made);
         S.reposErr = "";
         if (before !== S.repos.length && env.onChange) env.onChange();
       } catch (e) {
@@ -314,6 +336,7 @@
       try {
         const j = await api("POST", "/api/term/repos/new", {});
         if (!j || !validKey(j.key)) throw new Error("bad answer");
+        S.made[j.key] = env.now ? env.now() : Date.now();
         await loadRepos(true);
         if (env.go) env.go(j.key); else show(j.key);
       } catch (e) {
@@ -376,6 +399,12 @@
           a.setAttribute("title", r.path || r.name);
           if (on) a.setAttribute("aria-current", "page");
           a.append(el("span", "tn", r.name), el("span", "tp", shortPath(r.path)));
+          const rl = renameLine(r.rename);
+          if (rl) {
+            const st = el("span", rl[1] ? "trst " + rl[1] : "trst", rl[0]);
+            st.setAttribute("title", rl[0]);
+            a.append(st);
+          }
           kids.push(a);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
@@ -400,7 +429,6 @@
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.tdot) p.tdot.className = "tdot s-" + p.state;
       if (p.bClose) setDisabled(p.bClose, p.busy);
-      if (p.bCompact) setDisabled(p.bCompact, !run || p.busy);
     }
     function paintMeter(p) {
       if (!p.ctxEl) return;
@@ -444,20 +472,27 @@
     function clearTimers(p) {
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
-      if (p.enterTimer !== null) { env.clearTimeout(p.enterTimer); p.enterTimer = null; }
     }
     function send(p, obj) {
       const ws = p.ws;
       if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
       return false;
     }
-    /** Type a slash command into a running Claude pane: the text, then Enter on its own a moment later (one chunk
-     *  with the Enter in it would read as a paste). -> false when the pane has no open socket. */
-    function typeLine(p, text) {
-      if (!send(p, { type: "input", data: text })) return false;
-      if (p.enterTimer !== null) env.clearTimeout(p.enterTimer);
-      p.enterTimer = env.setTimeout(() => { p.enterTimer = null; if (alive(p)) send(p, { type: "input", data: "\r" }); }, ENTER_MS);
-      return true;
+    /** Copy a text to the clipboard (never typed into a pane); the button says "Copied" once it worked. */
+    function copyText(text, btn) {
+      const cb = env.clipboard || (win.navigator && win.navigator.clipboard) || null;
+      if (cb && cb.writeText) Promise.resolve(cb.writeText(text)).then(() => { if (btn) btn.textContent = "Copied"; }, () => {});
+    }
+    /** The card's hint row: a lead text, then (optional) a command to type yourself with its Copy button. */
+    function showHint(p, lead, cmd) {
+      if (!p.hint) return;
+      const kids = [el("span", null, lead)];
+      if (cmd) {
+        const copy = button("tcopy", "Copy", "copy " + cmd, () => copyText(cmd, copy));
+        kids.push(el("code", "tcmd", cmd), copy);
+      }
+      p.hint.replaceChildren(...kids);
+      p.hint.className = "thint";
     }
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened) return;
@@ -545,6 +580,7 @@
         p.state = "running";
         p.exitCode = null;
         setMsg(p, "");
+        if (p.hint) p.hint.className = "thint hidden";   // the saved model / effort now applies
         return true;
       } catch (e) {
         if (alive(p)) setMsg(p, "Start failed: " + String(e && e.message || e));
@@ -683,14 +719,14 @@
       if (!alive(p)) return;
       p.model = next.model;
       p.effort = next.effort;
-      if (p.state !== "running") { setMsg(p, ""); return; }
-      if (what === "effort" && v === null) { setMsg(p, "Effort default: applies at the next start."); return; }
-      const ok = typeLine(p, "/" + what + " " + (v || "default"));
-      setMsg(p, ok ? "" : "Not connected: the " + what + " applies at the next start.");
+      setMsg(p, "");
+      const word = what === "model" ? "Model" : "Effort";
+      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }
+      showHint(p, word + " saved: applies at the next start. To switch now, type in the pane:", "/" + what + " " + (v || "default"));
     }
     function onCompact(p) {
-      if (p.busy || p.state !== "running") return;
-      if (!typeLine(p, "/compact")) setMsg(p, "Not connected: Compact needs the pane's connection.");
+      showHint(p, "Type in the pane when it waits for you:", "/compact");
+      copyText("/compact", null);
     }
     function choice(cls, label, values, value, fn) {
       const s = el("select", cls);
@@ -706,7 +742,7 @@
     }
     function buildPane(def, key, gen) {
       const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, ws: null, opened: false, retries: 0, seq: 0,
-        timer: null, fitTimer: null, enterTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
+        timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
         model: null, effort: null, ctx: null, today: 0 };
       p.card = el("div", "tcard");
       p.card.setAttribute("data-k", "pane" + def.pane);
@@ -718,10 +754,12 @@
       p.bStart = button("tb", "Start", "start " + def.title, () => onStart(p));
       p.bStop = button("tb", "Stop", "stop " + def.title, () => onStop(p));
       if (def.kind === "claude") {
-        p.selModel = choice("tsel", "model of " + def.title, MODELS, null, () => { onChoice(p, "model"); });
-        p.selEffort = choice("tsel", "effort of " + def.title, EFFORTS, null, () => { onChoice(p, "effort"); });
+        p.selModel = choice("tsel", "model of " + def.title + " (applies at the next start)", MODELS, null, () => { onChoice(p, "model"); });
+        p.selEffort = choice("tsel", "effort of " + def.title + " (applies at the next start)", EFFORTS, null, () => { onChoice(p, "effort"); });
+        p.selModel.setAttribute("title", "model: applies at the next start");
+        p.selEffort.setAttribute("title", "effort: applies at the next start");
         p.ctxEl = el("span", "tctx hidden");
-        p.bCompact = button("tb", "Compact", "compact the conversation of " + def.title, () => onCompact(p));
+        p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         hd.append(p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
         p.tabw = el("div", "ttabw");
@@ -744,8 +782,9 @@
       hd.append(p.bMax);
       p.msg = el("div", "tmsg hidden");
       p.msg.setAttribute("role", "status");
+      p.hint = def.kind === "claude" ? el("div", "thint hidden") : null;
       p.body = el("div", "tbody");
-      p.card.append(hd, p.msg, p.body);
+      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body);
       paint(p);
       paintMeter(p);
       return p;
@@ -882,10 +921,7 @@
       closeRepo();
       const box = el("div", "tempty tbig tlocked");
       const cmd = el("code", "tcmd", OPEN_CMD);
-      const copy = button("tcopy", "Copy", "copy the command", () => {
-        const cb = env.clipboard || (win.navigator && win.navigator.clipboard) || null;
-        if (cb && cb.writeText) Promise.resolve(cb.writeText(OPEN_CMD)).then(() => { copy.textContent = "Copied"; }, () => {});
-      });
+      const copy = button("tcopy", "Copy", "copy the command", () => copyText(OPEN_CMD, copy));
       const row = el("div", "tcmdrow");
       row.append(cmd, copy);
       box.append(el("p", null, LOCKED), row);

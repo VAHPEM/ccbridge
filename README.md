@@ -438,8 +438,15 @@ exited and was not closed with **x**.
 
 **+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
-first commit, and opens it at once (Terminal and Claude Code 1 start). Rename it later with `ccbridge repo rename`.
-(Needs the `termrepos` module; without it the button shows `termrepos missing`.)
+first commit, and opens it at once (Terminal and Claude Code 1 start). Repositories made this way are listed first,
+newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
+(kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
+happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
+notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). The
+outcome shows on the repo in the sidebar (`renamed from ...`, `rename failed: <reason>`, or `partially rolled back`
+when an undo step failed too) and in `ccbridge repo list`; the log is `~/.ccbridge/term/rename.log`. Panes are not
+restarted: start them again (in the new path, or in the old one after a failure). While a rename runs, the repo's
+panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
 
 **Open it with `ccbridge term open`.** The first time (and in any new browser) run `ccbridge term open` in a terminal:
 it opens `http://127.0.0.1:<port>/#/terminal?k=<secret>` in your default browser (and prints it; `--print` only
@@ -461,11 +468,15 @@ instead of resuming; asks first in the page).
 
 **Saving tokens, per Claude Code pane.** The header of every Claude Code pane has:
 - **Model** (`default`, `opus`, `sonnet`, `haiku`, `fable`) and **Effort** (`default`, `low`, `medium`, `high`,
-  `xhigh`, `max`). The choice is remembered on the server per repo and pane (not in the browser). A pane started
-  later gets it as `--model` / `--effort`; a running pane gets `/model <x>` or `/effort <x>` typed into it.
+  `xhigh`, `max`). The choice is remembered on the server per repo and pane (not in the browser) and **applies at
+  the pane's next start** (`--model` / `--effort`). The page never types into a running pane (a command plus Enter
+  could answer a permission dialog the page cannot see): for a running pane the card shows the command to type
+  yourself, `/model <x>` or `/effort <x>`, with a **Copy** button.
 - **Context meter** `ctx 84k`: how full the pane's conversation is (from its Claude Code transcript: the last
   answer's input + cache tokens), with today's total tokens in the tooltip. It turns amber from 150k and red from
-  300k: then `/compact`, or New conversation with a short handoff. **Compact** types `/compact` into the pane.
+  300k: then `/compact`, or New conversation with a short handoff. **Copy /compact** copies `/compact` and shows it
+  on the card: paste it into the pane yourself when Claude Code waits for you. Messages without real usage (API
+  errors, interruptions) and subagent turns do not move the meter.
   Refreshed every 15 s while the repo is open.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,

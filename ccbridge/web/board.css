@@ -251,6 +251,11 @@ border:1px solid var(--bd);border-radius:8px;padding:12px 16px;box-shadow:0 8px 
 .tb{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;padding:1px 8px;font:12px var(--f);cursor:pointer;white-space:nowrap}
 .tb:hover{background:var(--hover)}.tb[disabled]{opacity:.45;cursor:default}
 .tmsg{padding:4px 10px;font-size:12px;color:var(--run);border-bottom:1px solid var(--bdm)}
+.thint{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:4px 10px;font-size:12px;color:var(--mu);border-bottom:1px solid var(--bdm)}
+.tcmd{font:12px var(--m);color:var(--fg);background:var(--sub);border:1px solid var(--bdm);border-radius:4px;padding:0 6px}
+.tcopy{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;padding:0 8px;font:12px var(--f);cursor:pointer}
+.tcopy:hover{background:var(--hover)}
+.trst{display:block;font-size:11px;color:var(--mu);white-space:normal}.trst.bad{color:var(--bad)}.trst.ok{color:var(--ok)}
 .tbody{flex:1;min-height:0;padding:4px 0 0 6px;background:var(--bg);overflow:hidden}
 .tnone{padding:16px;color:var(--mu);font-size:13px}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}

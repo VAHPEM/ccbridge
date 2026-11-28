@@ -5,15 +5,10 @@
 Registry: `~/.ccbridge/term/repos.json` (`{"repos": [{"name", "path"}]}`, 0600, written atomically) under the flock
 `repos.lock` next to it; `create` and `rename` hold that flock, so two calls never pick the same folder.
 
-`rename` checks everything first (kebab-case name, destination free, a registered / known repo, no open ccbridge
-task, no live job, no other git worktree), then stops the repo's panes (`termsess.stop`, every key form the pane
-manager may use: sha256(real path)[:12] or the real path), moves the folder and migrates what is keyed by its path or
-name: the registry, `sessions.json` (`termlaunch.session_for`: one conversation id per real path + pane), the pane
-directories, Claude Code's conversation folder (`<config dir>/projects/<path, non-alphanumerics as '-'>`), the
-per-repo override / notes / reports. Each step has an undo; a failing step undoes the ones before it. Called from a
-Terminal pane (`CCBRIDGE_TERM_PANE` set, or the working directory inside the repo) the stop + move + migrate run in
-a detached helper after the calling command has returned (stopping the panes kills the caller's own tree). Every
-outcome is logged to `~/.ccbridge/term/rename.log`. Errors are `ValueError`. Standard library only."""
+Rows carry `created_ts` (the Terminal tab lists them first, newest first) and, after a rename, `rename` (its
+status, `rename_status`). `rename` itself lives in `termrename` (checks here: `_refusal`); its states go to
+`term/rename_status.json` (renaming | renamed | failed | partial + reason) and every outcome to
+`~/.ccbridge/term/rename.log`. Errors are `ValueError`. Standard library only."""
 import fcntl
 import hashlib
 import json
@@ -35,7 +30,8 @@ AUTHOR_NAME, AUTHOR_EMAIL = "Ve (VAHPEM)", "ve0912084386@gmail.com"
 PANE_VAR = "CCBRIDGE_TERM_PANE"           # = termlaunch.PANE_VAR (set in every pane)
 HELPER_WAIT = 30.0                        # seconds the helper waits for the calling command to end
 HELPER_GRACE = 2.0                        # then this long, so the caller's pane can show the command's output
-PANES = range(4)
+STATUS_KEEP = 86400                       # a "renamed" status is shown this long (failures until the next rename)
+from .termsess import PANES  # noqa: E402,F401 - one pane range for every module (review R2 B01)
 
 
 # --- registry -----------------------------------------------------------------------------------
@@ -82,8 +78,21 @@ def _write_registry(rows):
 
 
 def extra_repos():
-    """Registered repos whose folder still exists: [{"name", "path"}]."""
-    return [{"name": r["name"], "path": r["path"]} for r in _read_registry() if os.path.isdir(r["path"])]
+    """Registered repos whose folder still exists, newest created first: [{"name", "path", "created_ts"?,
+    "rename"?}] (`rename`: the repo's rename status, see `rename_status`)."""
+    out = []
+    for i, r in enumerate(_read_registry()):
+        if not os.path.isdir(r["path"]):
+            continue
+        row = {"name": r["name"], "path": r["path"], "_i": i}
+        if isinstance(r.get("created_ts"), (int, float)) and not isinstance(r.get("created_ts"), bool):
+            row["created_ts"] = int(r["created_ts"])
+        st = rename_status(r["path"])
+        if st:
+            row["rename"] = st
+        out.append(row)
+    out.sort(key=lambda x: (-x.get("created_ts", 0), -x["_i"]))       # newest first; later rows are newer
+    return [{k: v for k, v in x.items() if k != "_i"} for x in out]
 
 
 # --- create -------------------------------------------------------------------------------------
@@ -121,7 +130,7 @@ def create(parent="~"):
             _git(path, "init", "-q")
             _git(path, "commit", "-q", "--allow-empty", "-m", "Initial commit")
             rows = [r for r in _read_registry() if os.path.realpath(r["path"]) != path]
-            _write_registry(rows + [{"name": name, "path": path}])
+            _write_registry(rows + [{"name": name, "path": path, "created_ts": int(time.time())}])
         except BaseException:
             shutil.rmtree(path, ignore_errors=True)        # only the folder this call made
             raise
@@ -153,10 +162,15 @@ def _task_repos():
         return []
 
 
+def known_paths():
+    """Real paths of every registered repo, ccbridge task repo and orchestrator pane conversation's repo."""
+    paths = [r["path"] for r in _read_registry()] + _task_repos() + [k.rsplit("#", 1)[0] for k in _sessions()]
+    return {os.path.realpath(p) for p in paths if isinstance(p, str) and p}
+
+
 def known(real):
     """A registered repo, a ccbridge task's repo, or one with an orchestrator pane conversation."""
-    paths = [r["path"] for r in _read_registry()] + _task_repos() + [k.rsplit("#", 1)[0] for k in _sessions()]
-    return any(isinstance(p, str) and p and os.path.realpath(p) == real for p in paths)
+    return real in known_paths()
 
 
 def resolve(ref):
@@ -226,118 +240,6 @@ def project_slug(path):
     return re.sub(r"[^a-zA-Z0-9]", "-", path)
 
 
-def _stop_panes(real):
-    from . import termsess
-    for key in pane_keys(real):
-        for pane in PANES:
-            if pane_dir_path(key, pane).is_dir():
-                termsess.stop(key, pane)
-
-
-def _move_tree(src, dst):
-    """Move `src` to `dst`; when `dst` exists merge the files into it (never overwriting one). -> undo."""
-    src, dst = Path(src), Path(dst)
-    if not dst.exists():
-        os.rename(src, dst)
-        return lambda: os.rename(dst, src)
-    moved = []
-    for item in sorted(src.iterdir()):
-        target = dst / item.name
-        if not target.exists():
-            os.rename(item, target)
-            moved.append((item, target))
-
-    def undo():
-        for a, b in reversed(moved):
-            os.rename(b, a)
-    return undo
-
-
-def _set_sessions(old, new):
-    from . import termlaunch
-    d = term_dir()
-    with open(d / "sessions.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
-        data = _sessions()
-        before = dict(data)
-        for k in list(data):
-            path, sep, pane = k.rpartition("#")
-            if sep and path == old:
-                data[f"{new}#{pane}"] = data.pop(k)
-        if data != before:
-            termlaunch._write_json(d / "sessions.json", data)
-    return before != data
-
-
-def _migrate_pane_dirs(old, new):
-    undos = []
-    for ok, nk in zip(pane_keys(old), pane_keys(new)):
-        for pane in PANES:
-            src, dst = pane_dir_path(ok, pane), pane_dir_path(nk, pane)
-            if not src.is_dir() or dst.exists():
-                continue
-            try:
-                os.unlink(src / "s")                       # a stopped host's stale socket
-            except OSError:
-                pass
-            os.rename(src, dst)
-            undos.append(lambda s=src, d=dst: os.rename(d, s))
-            for fname in ("state.json", "spec.json"):
-                p = dst / fname
-                try:
-                    doc = json.loads(p.read_text())
-                    if isinstance(doc, dict) and doc.get("repo") == old:
-                        from . import ptyhost
-                        ptyhost.write_json(str(p), dict(doc, repo=new))
-                except (OSError, ValueError):
-                    pass
-    return undos
-
-
-def _do_rename(real, new_name, log=None):
-    """Stop the panes, move, migrate (all or nothing). Holds the registry flock. -> result dict."""
-    with _locked():
-        why = _refusal(real, new_name)
-        if why:
-            raise ValueError(f"rename refused: {why}")
-        old_name, dest = os.path.basename(real), os.path.join(os.path.dirname(real), new_name)
-        _stop_panes(real)
-        undo = []
-        try:
-            os.rename(real, dest)
-            undo.append(lambda: os.rename(dest, real))
-            rows = _read_registry()
-            aliases = {real} | {os.path.abspath(r["path"]) for r in rows if os.path.realpath(r["path"]) == real}
-            _write_registry([r for r in rows if os.path.realpath(r["path"]) not in (real, dest)]
-                            + [{"name": new_name, "path": dest}])
-            undo.append(lambda: _write_registry(rows))
-            if _set_sessions(real, dest):
-                undo.append(lambda: _set_sessions(dest, real))
-            undo.extend(_migrate_pane_dirs(real, dest))
-            proj = claude_projects()
-            for src_path in sorted(aliases):            # the path the panes ran in, as given and real
-                src = proj / project_slug(src_path)
-                if src.is_dir():
-                    undo.append(_move_tree(src, proj / project_slug(dest)))
-            home = config.home()
-            pairs = [(home / "term" / "overrides" / f"{old_name}.md", home / "term" / "overrides" / f"{new_name}.md"),
-                     (home / "reports" / old_name, home / "reports" / new_name)]
-            pairs += [(home / "scratch" / "orchestrator" / f"{old_name}-pane{p}.md",
-                       home / "scratch" / "orchestrator" / f"{new_name}-pane{p}.md") for p in range(1, 4)]
-            for a, b in pairs:
-                if a.exists() and not b.exists():
-                    os.rename(a, b)
-                    undo.append(lambda a=a, b=b: os.rename(b, a))
-        except BaseException as e:
-            for u in reversed(undo):
-                try:
-                    u()
-                except Exception as ue:  # noqa: BLE001 - keep undoing; the log names what stayed
-                    _log(f"undo failed after rename {real} -> {dest}: {type(ue).__name__}: {ue}")
-            raise ValueError(f"rename failed, rolled back: {type(e).__name__}: {e}") from e
-    return {"name": new_name, "path": dest, "old_path": real}
-
-
 def _log(line):
     try:
         with open(term_dir() / "rename.log", "a", encoding="utf-8") as f:
@@ -367,34 +269,40 @@ def helper_env():
     return env
 
 
-def rename(path, new_name, *, detach=None):
-    """Rename a registered / known repo to `new_name` (same parent). -> {"name", "path", "old_path"} (+ "detached":
-    True when a helper does the work after this command has returned; its outcome goes to rename.log)."""
-    check_name(new_name)
-    real = resolve(path)
+
+
+# --- rename status (N2): what the Terminal tab and `repo list` show on a repo --------------------
+def status_path():
+    return term_dir() / "rename_status.json"
+
+
+def _read_status():
+    try:
+        with open(status_path(), encoding="utf-8") as f:
+            doc = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+
+def put_status(where, **rec):
+    """Record a rename's state on the repo at `path` (the old path while renaming / after a failure, the new path
+    once renamed): renaming | renamed | failed | partial, with a reason. Drops the old path's record on success.
+    The caller holds `_locked()` (`set_status` takes it)."""
+    doc = _read_status()
+    if rec.get("state") == "renamed" and rec.get("old_path"):
+        doc.pop(rec["old_path"], None)
+    doc[where] = dict(rec, ts=int(time.time()))
+    tmp = f"{status_path()}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        json.dump(doc, f, indent=1)
+    os.replace(tmp, status_path())
+
+
+def set_status(where, **rec):
     with _locked():
-        why = _refusal(real, new_name)
-    if why:
-        raise ValueError(f"rename refused: {why}")
-    dest = os.path.join(os.path.dirname(real), new_name)
-    if detach is None:
-        detach = from_pane(real)
-    if not detach:
-        try:
-            out = _do_rename(real, new_name)
-        except ValueError as e:
-            _log(f"FAILED {real} -> {dest}: {e}")
-            raise
-        _log(f"ok {real} -> {dest}")
-        return out
-    root = str(Path(__file__).resolve().parent.parent)
-    os.makedirs(os.path.dirname(registry_path()), exist_ok=True)
-    with open(term_dir() / "rename.log", "ab") as log:
-        subprocess.Popen([sys.executable, "-m", "ccbridge.termrepos", "--helper", str(os.getpid()), real, new_name],
-                         cwd=root, env=helper_env(), stdin=subprocess.DEVNULL, stdout=log, stderr=log,
-                         start_new_session=True, close_fds=True)
-    _log(f"scheduled {real} -> {dest} (detached helper; panes stop and restart in the new path)")
-    return {"name": new_name, "path": dest, "old_path": real, "detached": True}
+        put_status(where, **rec)
 
 
 def _alive(pid):
@@ -402,29 +310,34 @@ def _alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
-    except PermissionError:
-        return True
+    except (PermissionError, OverflowError, TypeError):
+        return isinstance(pid, int)
     return True
 
 
+def rename_status(path):
+    """The rename record of the repo at `path`, or None. A "renaming" whose process died (SIGKILL mid-rename) reads
+    as "failed": nothing restored it, so the reason says to check both paths."""
+    rec = _read_status().get(os.path.realpath(path)) if isinstance(path, str) else None
+    if rec and rec.get("state") == "renaming" and not (isinstance(rec.get("pid"), int) and _alive(rec["pid"])):
+        rec = dict(rec, state="failed", reason=f"the rename process (pid {rec.get('pid')}) died mid-rename: "
+                   f"check {rec.get('old_path')} and {rec.get('path')} and the rename log")
+    if rec and rec.get("state") == "renamed" and time.time() - rec.get("ts", 0) > STATUS_KEEP:
+        return None
+    return rec
+
+
+def renaming(path):
+    """True while a live rename owns the repo at `path` (termsess.start refuses its panes meanwhile)."""
+    rec = rename_status(path)
+    return bool(rec) and rec.get("state") == "renaming"
+
+
+def rename(path, new_name, *, detach=None):
+    from . import termrename
+    return termrename.rename(path, new_name, detach=detach)
+
+
 def helper_main(caller, real, new_name, wait=HELPER_WAIT, grace=HELPER_GRACE):
-    deadline = time.time() + wait
-    while caller > 1 and time.time() < deadline and _alive(caller):
-        time.sleep(0.05)
-    time.sleep(grace)
-    dest = os.path.join(os.path.dirname(real), new_name)
-    try:
-        _do_rename(real, new_name)
-    except Exception as e:  # noqa: BLE001 - the log is the only reader
-        _log(f"FAILED {real} -> {dest}: {e}")
-        return 1
-    _log(f"ok {real} -> {dest}")
-    return 0
-
-
-if __name__ == "__main__":
-    if len(sys.argv) == 5 and sys.argv[1] == "--helper":
-        sys.exit(helper_main(int(sys.argv[2]), sys.argv[3], sys.argv[4],
-                             wait=float(os.environ.get("CCBRIDGE_RENAME_WAIT", HELPER_WAIT)),
-                             grace=float(os.environ.get("CCBRIDGE_RENAME_GRACE", HELPER_GRACE))))
-    sys.exit("usage: python -m ccbridge.termrepos --helper CALLER_PID PATH NEW_NAME")
+    from . import termrename
+    return termrename.helper_main(caller, real, new_name, wait=wait, grace=grace)

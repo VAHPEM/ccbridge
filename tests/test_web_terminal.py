@@ -257,6 +257,44 @@ class Sidebar(unittest.TestCase):
         self.assertFalse(out["img"])
         self.assertEqual(out["parsed"], "a b?&#x")
 
+    def test_sidebar_new_repo_first_newest_first(self):
+        out = run_node("""
+          const repos = [{key: "board1", name: "board1", path: "/b/1"},
+                         {key: "old", name: "old", path: "/t/old", created_ts: 100},
+                         {key: "board2", name: "board2", path: "/b/2"},
+                         {key: "newer", name: "newer", path: "/t/newer", created_ts: 200}];
+          const t = await H.boot({hash: "#/terminal", repos, newRepo: {key: "fresh", name: "new-repository", path: "/t/new-repository"}});
+          const names = () => t.page().byClass("trepo").map((a) => txt(a.byClass("tn")[0]));
+          const first = names();
+          t.page().byClass("tnew")[0].click(); await t.settle();          // made by this page, no created_ts from the server
+          return {first, after: names(),
+                  pure: T.orderRepos(T.normalizeRepos({repos: [{key: "a", name: "a"}, {key: "b", name: "b", created_ts: 5}]}), {}).map((r) => r.key)};
+        """)
+        self.assertEqual(out["first"], ["newer", "old", "board1", "board2"])
+        self.assertEqual(out["after"], ["new-repository", "newer", "old", "board1", "board2"])
+        self.assertEqual(out["pure"], ["b", "a"])
+
+    def test_sidebar_rename_status_on_repo(self):
+        out = run_node("""
+          const evil = "<b>x</b>";
+          const repos = [{key: "ok1", name: "renamed", path: "/t/renamed", created_ts: 3,
+                          rename: {state: "renamed", reason: "", old_path: "/t/new-repository"}},
+                         {key: "bad1", name: "foo", path: "/t/foo", rename: {state: "failed", reason: "rename refused: " + evil}},
+                         {key: "par1", name: "bar", path: "/t/bar", rename: {state: "partial", reason: "undo failed: x"}},
+                         {key: "run1", name: "baz", path: "/t/baz", rename: {state: "renaming"}},
+                         {key: "odd1", name: "qux", path: "/t/qux", rename: {state: "<script>"}}];
+          const t = await H.boot({hash: "#/terminal", repos});
+          const tags = new Set(t.page().findAll(() => true).map((e) => e.tagName));
+          return {rows: t.page().byClass("trepo").map((a) => a.byClass("trst").map((e) => [txt(e), e.className])), bold: tags.has("B")};
+        """)
+        self.assertEqual(out["rows"], [
+            [["renamed from /t/new-repository", "trst ok"]],
+            [["rename failed: rename refused: <b>x</b>", "trst bad"]],
+            [["rename failed, partially rolled back: undo failed: x", "trst bad"]],
+            [["renaming…", "trst"]],
+            []])
+        self.assertFalse(out["bold"])
+
     def test_sidebar_repos_error_retries(self):
         out = run_node("""
           const t = await H.boot({hash: "#/"});
@@ -287,7 +325,7 @@ class Panes(unittest.TestCase):
         """)
         self.assertEqual(out["titles"], ["Terminal", "Claude Code 1", "Claude Code 2", "Claude Code 3"])
         self.assertEqual(out["buttons"][0], ["Start", "Stop", "Maximize"])
-        self.assertEqual(out["buttons"][1], ["Compact", "Start", "Stop", "New conversation", "Maximize"])
+        self.assertEqual(out["buttons"][1], ["Copy /compact", "Start", "Stop", "New conversation", "Maximize"])
         self.assertEqual(out["selects"], [0, 2, 2, 2])
         # panes 0 and 1 run (1 was restarted); 2 (stopped) and 3 (running) were left as they were
         self.assertEqual([s[1] for s in out["states"]], ["running", "running", "stopped", "running"])
@@ -571,7 +609,7 @@ class ClaudeTabs(unittest.TestCase):
         self.assertEqual(out["hash"], "#/terminal/mast")
         self.assertIsNone(out["dis"])
 
-    def test_pane_model_selector_saves_and_types(self):
+    def test_pane_model_selector_saves_and_never_types(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [{state: "running", exit_code: null},
             {state: "running", exit_code: null, model: "sonnet", effort: "high"}]}});
@@ -582,21 +620,28 @@ class ClaudeTabs(unittest.TestCase):
           const init = [sm.value, se.value];
           sm.value = "opus"; sm.dispatch("change"); await t.settle();
           const ws = t.WS.all[1];
-          const typed = ws.sent.filter((m) => m.type === "input").map((m) => m.data);
           await t.timers.fire();
-          const entered = ws.sent.filter((m) => m.type === "input").map((m) => m.data);
+          const typed = ws.sent.filter((m) => m.type === "input").map((m) => m.data);
+          const hint = c.byClass("thint")[0];
+          const hintText = [txt(hint.byClass("tcmd")[0]), hint.className, txt(hint.findAll((e) => e.tagName === "SPAN")[0])];
+          hint.findAll((e) => e.tagName === "BUTTON")[0].click(); await t.settle();
+          const copiedBtn = txt(hint.findAll((e) => e.tagName === "BUTTON")[0]);
           se.value = "default"; se.dispatch("change"); await t.settle();
-          const effMsg = txt(c.byClass("tmsg")[0]);
+          const effHint = txt(c.byClass("thint")[0].byClass("tcmd")[0]);
+          const title = sm.getAttribute("title");
           t.ts.fail["/api/term/prefs"] = "nope";
           sm.value = "haiku"; sm.dispatch("change"); await t.settle();
-          return {opts, init, typed, entered, effMsg, reverted: sm.value, failMsg: txt(c.byClass("tmsg")[0]),
+          return {opts, init, typed, hintText, copied: t.copied, copiedBtn, effHint, title, reverted: sm.value, failMsg: txt(c.byClass("tmsg")[0]),
                   saved: t.ts.log.filter((l) => l.path === "/api/term/prefs").map((l) => l.body), server: [t.ts.panes.mast[1].model, t.ts.panes.mast[1].effort]};
         """)
         self.assertEqual(out["opts"], [["default", "opus", "sonnet", "haiku", "fable"], ["default", "low", "medium", "high", "xhigh", "max"]])
         self.assertEqual(out["init"], ["sonnet", "high"])                   # remembered on the server
-        self.assertEqual(out["typed"], ["/model opus"])
-        self.assertEqual(out["entered"], ["/model opus", "\r"])            # Enter on its own, a moment later
-        self.assertEqual(out["effMsg"], "Effort default: applies at the next start.")
+        self.assertEqual(out["typed"], [])                                  # never typed into the pane (R2 D01)
+        self.assertEqual(out["hintText"], ["/model opus", "thint",
+                                           "Model saved: applies at the next start. To switch now, type in the pane:"])
+        self.assertEqual((out["copied"], out["copiedBtn"]), (["/model opus"], "Copied"))
+        self.assertEqual(out["effHint"], "/effort default")
+        self.assertEqual(out["title"], "model: applies at the next start")
         self.assertEqual(out["reverted"], "opus")
         self.assertEqual(out["failMsg"], "Could not save the model: nope")
         self.assertEqual(out["saved"][:2], [{"repo": "mast", "pane": 1, "model": "opus", "effort": "high"},
@@ -610,9 +655,12 @@ class ClaudeTabs(unittest.TestCase):
           t.btn(t.cards()[1], "Stop").click(); await t.settle();
           const sm = t.cards()[1].findAll((e) => e.tagName === "SELECT")[0];
           sm.value = "haiku"; sm.dispatch("change"); await t.settle(); await t.timers.fire();
-          return {sent: t.WS.all.map((w) => w.sent.filter((m) => m.type === "input").length), saved: t.ts.panes.mast[1].model};
+          const hint = t.cards()[1].byClass("thint")[0];
+          return {sent: t.WS.all.map((w) => w.sent.filter((m) => m.type === "input").length), saved: t.ts.panes.mast[1].model,
+                  hint: [txt(hint), hint.byClass("tcmd").length]};
         """)
         self.assertEqual(out["sent"], [0, 0])
+        self.assertEqual(out["hint"], ["Model saved: applies at the next start.", 0])
         self.assertEqual(out["saved"], "haiku")
 
     def test_context_meter_tab_thresholds_and_compact(self):
@@ -624,8 +672,9 @@ class ClaudeTabs(unittest.TestCase):
           const tip = t.tabs()[0].w.byClass("tctx")[0].getAttribute("title");
           const he = t.cards()[1].byClass("tctx")[0];
           const head = [txt(he), he.className];
-          t.btn(t.cards()[1], "Compact").click(); await t.settle(); await t.timers.fire();
-          const compact = t.WS.all[1].sent.filter((m) => m.type === "input").map((m) => m.data);
+          t.btn(t.cards()[1], "Copy /compact").click(); await t.settle(); await t.timers.fire();
+          const compact = [t.WS.all[1].sent.filter((m) => m.type === "input").map((m) => m.data), t.copied.slice(),
+                           txt(t.cards()[1].byClass("thint")[0].byClass("tcmd")[0])];
           t.ts.panes.mast[1].context_tokens = 310000;
           await t.timers.fire();                                  // the poll: meters again
           return {tabs, tip, head, compact, polled: t.tabs()[0].ctxClass,
@@ -634,7 +683,7 @@ class ClaudeTabs(unittest.TestCase):
         self.assertEqual(out["tabs"], [["ctx 84k", "tctx"], ["ctx 150k", "tctx amber"], ["ctx 300k", "tctx red"], ["", "tctx hidden"]])
         self.assertEqual(out["tip"], "/compact, or New conversation with a short handoff (today: 1.5M tokens)")
         self.assertEqual(out["head"], ["ctx 84k", "tctx"])
-        self.assertEqual(out["compact"], ["/compact", "\r"])
+        self.assertEqual(out["compact"], [[], ["/compact"], "/compact"])     # copied and shown, never typed
         self.assertEqual(out["polled"], "tctx red")
         self.assertEqual(out["unit"], ["999", "84k", "1.3M"])
         self.assertEqual(out["lv"], ["", "amber", "red", ""])

@@ -172,6 +172,7 @@ async function boot(opts) {
   const xterms = opts.xterm === false ? [] : null;
   const assets = [];
   const confirms = [];
+  const copied = [];
   let made = xterms;
   const loadAsset = async (url) => {
     assets.push(url);
@@ -181,7 +182,7 @@ async function boot(opts) {
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0),
     loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
-    termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset,
+    termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
       confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },
       getComputedStyle: () => ({ getPropertyValue: (n) => VARS[n] || "" }) } });
   app.start();
@@ -207,7 +208,7 @@ async function boot(opts) {
     d.findAll((e) => e.tagName === "BUTTON")[yes ? 0 : 1].click();
     await W.settle();
   };
-  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, $, go, page, cards, btn, xt, liveX, openAll, tabs, plus, dialog, answerDialog,
+  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, tabs, plus, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

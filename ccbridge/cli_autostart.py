@@ -1,13 +1,15 @@
 # -*- coding: utf-8 -*-
 """`ccbridge serve` (start the run board once, `ledgerio.ensure_server`, then exit) and `ccbridge autostart
 install|uninstall|status`: a user LaunchAgent (~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist) that runs
-`~/ccbridge/bin/ccbridge serve` at every login, so the board on 127.0.0.1:graph_port is up without a ccbridge call.
+`<this checkout>/bin/ccbridge serve` at every login, so the board on 127.0.0.1:graph_port is up without a ccbridge
+call: the checkout that ran `install` (review R2 C03), refused when that file is not executable.
 
 The agent has RunAtLoad and no KeepAlive: `serve` exits after one `ensure_server`, which keeps owning the server
 (fingerprint restart from the main checkout, the graph-server lock); launchd never restarts or fights it.
 AbandonProcessGroup: the detached server (its own session) is not killed when `serve` exits. Its PATH holds the
-dirs of the python3 and git found at install time plus the system dirs; stdout / stderr go to
-<CCBRIDGE_HOME>/autostart.log (0600). Loading: `launchctl bootstrap|bootout gui/<uid>`; launchctl is
+dirs of the python3 and git found at install time, ~/.local/bin (where the pane's agent CLI is usually
+installed) and the system dirs; CCBRIDGE_HOME, when set, is written resolved (launchd would resolve a relative one
+against $HOME); stdout / stderr go to <CCBRIDGE_HOME>/autostart.log (0600). Loading: `launchctl bootstrap|bootout gui/<uid>`; launchctl is
 $CCBRIDGE_LAUNCHCTL when set (tests: a fake), else /bin/launchctl."""
 import os
 import plistlib
@@ -31,17 +33,19 @@ def plist_path():
 
 
 def program():
-    return str(Path(os.path.expanduser("~")) / "ccbridge" / "bin" / "ccbridge")
+    return str(config.repo_root() / "bin" / "ccbridge")
 
 
 def log_path():
-    return config.home() / "autostart.log"
+    return config.home().resolve() / "autostart.log"
 
 
 def agent_path():
-    """PATH for the agent: the dirs of the python3 and git on this PATH first, then the system dirs, no duplicates."""
+    """PATH for the agent: the dirs of the python3 and git on this PATH first, ~/.local/bin, then the system dirs,
+    no duplicates."""
     found = [os.path.dirname(w) for w in (shutil.which("python3"), shutil.which("git")) if w]
-    return ":".join(dict.fromkeys(found + list(SYSTEM_PATH)))
+    local = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    return ":".join(dict.fromkeys(found + [local] + list(SYSTEM_PATH)))
 
 
 def plist_dict():
@@ -49,7 +53,7 @@ def plist_dict():
     log = str(log_path())
     env = {"PATH": agent_path(), "HOME": home}
     if os.environ.get("CCBRIDGE_HOME"):          # the agent serves the same ccbridge home as the installing shell
-        env["CCBRIDGE_HOME"] = str(config.home())
+        env["CCBRIDGE_HOME"] = str(config.home().resolve())
     return {"Label": LABEL, "ProgramArguments": [program(), "serve"], "RunAtLoad": True,
             "AbandonProcessGroup": True, "ProcessType": "Background", "WorkingDirectory": home,
             "EnvironmentVariables": env,
@@ -82,7 +86,12 @@ def _make_log():
 
 
 def install():
-    """Write the plist (atomically, 0644), reload it if it was loaded, bootstrap it. -> exit code."""
+    """Write the plist (atomically, 0644), reload it if it was loaded, bootstrap it. -> exit code (2: refused, this
+    checkout's bin/ccbridge is not an executable file; nothing written)."""
+    if not (os.path.isfile(program()) and os.access(program(), os.X_OK)):
+        print(f"ccbridge: refused: {program()} is not an executable file (the agent would fail at every login)",
+              file=sys.stderr)
+        return 2
     _make_log()
     path = plist_path()
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -92,8 +101,6 @@ def install():
     os.chmod(tmp, 0o644)
     os.replace(tmp, path)
     print(f"wrote {path} (runs {program()} serve at login; log {log_path()})")
-    if not os.access(program(), os.X_OK):
-        print(f"warning: {program()} is not an executable file: the agent will fail until it is", file=sys.stderr)
     if loaded():
         rc, out = _launchctl("bootout", f"{_domain()}/{LABEL}")
         if rc:

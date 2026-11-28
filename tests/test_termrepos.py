@@ -18,8 +18,13 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import config, jobs, tasks, termlaunch, termrepos, termsess  # noqa: E402
+from ccbridge import config, jobs, tasks, termlaunch, termrename, termrepos, termsess  # noqa: E402
 from term_helpers import key_of, sh, wait_until  # noqa: E402
+
+
+def plain(rows):
+    """extra_repos() rows without the created_ts / rename status fields."""
+    return [{k: v for k, v in r.items() if k in ("name", "path")} for r in rows]
 
 
 class Base(unittest.TestCase):
@@ -54,7 +59,7 @@ class TestTermreposCreate(Base):
         self.assertEqual(log.strip(), "Ve (VAHPEM) <ve0912084386@gmail.com>|Ve (VAHPEM) <ve0912084386@gmail.com>|"
                          "Initial commit")
         self.assertEqual(self.git(a["path"], "status", "--porcelain"), "")
-        self.assertEqual(termrepos.extra_repos(), [a, b])
+        self.assertEqual(plain(termrepos.extra_repos()), [b, a])                 # newest first
 
     def test_termrepos_create_default_parent_is_home(self):
         r = termrepos.create()
@@ -111,7 +116,7 @@ class TestTermreposCreate(Base):
         a = termrepos.create(str(self.work))
         termrepos.create(str(self.work))
         subprocess.run(["rm", "-rf", str(self.work / "new-repository-2")])
-        self.assertEqual(termrepos.extra_repos(), [a])
+        self.assertEqual(plain(termrepos.extra_repos()), [a])
         (self.home / "term" / "repos.json").write_text("not json")
         self.assertEqual(termrepos.extra_repos(), [])
 
@@ -128,7 +133,7 @@ class TestTermreposRename(Base):
         self.assertEqual(out, {"name": "my-product", "path": new, "old_path": self.old})
         self.assertFalse(os.path.exists(self.old))
         self.assertEqual(self.git(new, "log", "--format=%s").strip(), "Initial commit")
-        self.assertEqual(termrepos.extra_repos(), [{"name": "my-product", "path": new}])
+        self.assertEqual(plain(termrepos.extra_repos()), [{"name": "my-product", "path": new}])
         self.assertIn(f"ok {self.old} -> {new}", (self.home / "term" / "rename.log").read_text())
 
     def test_termrepos_rename_by_registered_name(self):
@@ -240,12 +245,12 @@ class TestTermreposRename(Base):
 
     def test_termrepos_rename_rolls_back_on_failure(self):
         sid, _ = termlaunch.session_for(self.old, 1)
-        with mock.patch.object(termrepos, "_migrate_pane_dirs", side_effect=OSError("boom")):
+        with mock.patch.object(termrename, "_migrate_pane_dirs", side_effect=OSError("boom")):
             with self.assertRaisesRegex(ValueError, "rolled back"):
                 termrepos.rename(self.old, "p", detach=False)
         self.assertTrue(os.path.isdir(self.old))
         self.assertFalse((self.work / "p").exists())
-        self.assertEqual(termrepos.extra_repos(), [self.r])
+        self.assertEqual(plain(termrepos.extra_repos()), [self.r])
         self.assertEqual(json.loads((self.home / "term" / "sessions.json").read_text()), {f"{self.old}#1": sid})
         self.assertIn("FAILED", (self.home / "term" / "rename.log").read_text())
 

@@ -26,6 +26,12 @@ from ccbridge import graphserver, ptyhost, termauth, termsess  # noqa: E402
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
 
+def key_of(path):
+    """The Terminal's repo key of `path` (`webterm.repos`: sha256 of the real path, 12 hex)."""
+    import hashlib
+    return hashlib.sha256(os.path.realpath(str(path)).encode()).hexdigest()[:12]
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -123,6 +129,7 @@ class ServerBase(TermBase):
             d.mkdir(parents=True)
         (self.web / "index.html").write_text("<!doctype html><title>board</title>")
         self.task("t-a", self.repo)
+        self.key = key_of(self.repo)
         self.port = free_port()
         self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
         th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)

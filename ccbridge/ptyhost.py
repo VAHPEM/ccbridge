@@ -26,6 +26,7 @@ import selectors
 import signal
 import socket
 import struct
+import subprocess
 import sys
 import termios
 import time
@@ -37,6 +38,7 @@ MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
 OUT_MAX = 8 * 1024 * 1024         # a client that falls this far behind is dropped
 IN_MAX = 4 * 1024 * 1024          # input waiting for the PTY beyond this is dropped
 CHUNK = 64 * 1024
+HOST_TAG_VAR = "CCBRIDGE_TERM_HOST_TAG"   # = the host's kill tag: a pane's own tag is no job marker (orch_base)
 
 
 def send_msg(sock, kind, payload=b""):
@@ -85,7 +87,21 @@ def write_bytes(path, data):
 
 
 def winsize(cols, rows):
+    if not all(isinstance(v, int) and not isinstance(v, bool) for v in (cols, rows)):
+        raise ValueError("cols and rows must be integers")      # 1e999, "x", True: never a dead host (R1 F5)
     return struct.pack("HHHH", max(2, min(int(rows), 1000)), max(2, min(int(cols), 1000)), 0, 0)
+
+
+def proc_info(pid):
+    """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, errors="replace", timeout=10,
+                           env=dict(os.environ, LC_ALL="C"))
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    f = r.stdout.strip().split(None, 5) if r.returncode == 0 else []
+    return (" ".join(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
 
 
 def spawn(argv, cwd, env, cols, rows):
@@ -126,7 +142,7 @@ class Host:
         self.clients = {}                  # socket -> {"rd": MsgReader, "out": bytearray}
         self.pending_in = bytearray()
         self.code = None
-        self.term = False
+        self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
         self.sel = selectors.DefaultSelector()
 
     def p(self, name):
@@ -135,15 +151,17 @@ class Host:
     def start(self):
         s = self.spec
         self.tag = proctree.new_tag()
-        env = {str(k): str(v) for k, v in s["env"].items() if k != proctree.TAG_VAR}   # only its own tag
-        env = proctree.tagged_env(env, self.tag)
+        env = {str(k): str(v) for k, v in s["env"].items() if k not in (proctree.TAG_VAR, HOST_TAG_VAR)}
+        env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag})   # only its own tag
         self.pid, self.master = spawn([str(a) for a in s["argv"]], s["cwd"], env, s.get("cols", 80),
                                       s.get("rows", 24))
         self.child = Shim(self.pid)
         os.set_blocking(self.master, False)
         # state.json before the socket: a client that connects can read it
         table = proctree.ps_table() or {}                  # the child's identity: a dead host's leftovers
-        self.state = {"state": "running", "exit_code": None, "host_pid": os.getpid(), "child_pid": self.pid,
+        me = proc_info(os.getpid())
+        self.state = {"state": "running", "exit_code": None, "host_pid": os.getpid(), "host_start": me and me[0],
+                      "repo": s.get("repo"), "child_pid": self.pid,
                       "child_start": proctree._start(table[self.pid]) if self.pid in table else None,
                       "tag": self.tag, "started": time.time(), "ended": None}
         write_json(self.p("state.json"), self.state)
@@ -158,6 +176,7 @@ class Host:
         finally:
             os.umask(old)
         os.chmod(s["sock"], 0o600)
+        self.sock_ino = os.stat(s["sock"]).st_ino   # finish unlinks only this file, never a newer host's socket
         self.lsock.listen(16)
         self.lsock.setblocking(False)
         self.sel.register(self.lsock, selectors.EVENT_READ, "listen")
@@ -203,7 +222,11 @@ class Host:
     def accept(self):
         try:
             c, _ = self.lsock.accept()
-        except OSError:
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:                      # EMFILE / ENFILE: the listener stays readable; pause it (no spin)
+            self.sel.unregister(self.lsock)
+            self.paused = time.time() + 0.5
             return
         c.setblocking(False)
         self.clients[c] = {"rd": MsgReader(), "out": bytearray()}
@@ -257,7 +280,7 @@ class Host:
         try:
             d = json.loads(payload)
             ws = winsize(d["cols"], d["rows"])
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, OverflowError):
             return
         if self.master is None:
             return
@@ -336,7 +359,8 @@ class Host:
         write_json(self.p("state.json"), self.state)
         msg = frame(b"x", json.dumps({"code": self.child.returncode, "state": state}).encode())
         try:
-            os.unlink(self.spec["sock"])
+            if os.stat(self.spec["sock"]).st_ino == self.sock_ino:
+                os.unlink(self.spec["sock"])
         except OSError:
             pass
         self.lsock.close()
@@ -357,11 +381,21 @@ class Host:
         raise SystemExit(0)
 
     def loop(self):
-        signal.signal(signal.SIGTERM, lambda *_: setattr(self, "term", True))
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)
+        """Serve until the child ends or a stop; any unexpected error still kills the tree and records the end."""
+        try:
+            self._loop()
+        except Exception:  # noqa: BLE001 - never die unrecorded with the child alive (R1 F5 / F6)
+            import traceback
+            traceback.print_exc()
+            self.finish("exited")                         # kills the tree (identity-checked) first
+
+    def _loop(self):
         while True:
-            if self.term:
+            if TERM["got"]:
                 self.stop()
+            if self.paused and time.time() >= self.paused:
+                self.paused = 0.0
+                self.sel.register(self.lsock, selectors.EVENT_READ, "listen")
             for key, ev in self.sel.select(timeout=0.2):
                 what = key.data
                 if what == "listen":
@@ -382,7 +416,12 @@ class Host:
                 self.finish("exited")
 
 
+TERM = {"got": False}       # SIGTERM seen: handled from before the spawn on (no orphan child), by `loop`
+
+
 def main(pane_dir):
+    signal.signal(signal.SIGTERM, lambda *_: TERM.update(got=True))
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     spec_path = os.path.join(pane_dir, "spec.json")
     with open(spec_path) as fh:
         spec = json.load(fh)

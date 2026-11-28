@@ -244,12 +244,13 @@ def _kill_group(p):
 
 
 CHECK_TAIL = 15      # lines of a pre-check's output shown
+PANE_VARS = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG")   # a pane's: never a verify's
 
 
 def helper_env(beacon_home, base=None):
     """The helper's environment (and so that of a verify command beacon runs inside it, `plan propose`): ours
-    (or `base`) with PYTHONPATH = beacon_home."""
-    env = dict(os.environ if base is None else base)
+    (or `base`) with PYTHONPATH = beacon_home, without a Terminal pane's variables (`PANE_VARS`)."""
+    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in PANE_VARS}
     env["PYTHONPATH"] = beacon_home
     return env
 
@@ -260,7 +261,8 @@ def run_check(cmd, cwd, timeout, env=None):
     (the environment beacon's verify will get; ours by default), in its own session with a kill tag; on timeout its whole process
     group and tree are killed and reaped (`_kill_group`) and the output written so far is kept (beacon: "its output so far").
     -> {"exit": int or None, "timed_out": bool, "tail": last CHECK_TAIL lines, "seconds": float}."""
-    env = dict(os.environ if env is None else env, BEACON_CANDIDATE="")
+    env = {k: v for k, v in (os.environ if env is None else env).items() if k not in PANE_VARS}
+    env["BEACON_CANDIDATE"] = ""
     t0 = time.monotonic()
     p = _popen_tagged(cmd, env, shell=True, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                       stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")

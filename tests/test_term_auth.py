@@ -90,17 +90,17 @@ class TestTermAuthServer(ServerBase):
     def test_term_auth_no_cookie_401_token_panes_start_stop(self):
         for hdrs in ({"Origin": self.origin}, {"Sec-Fetch-Site": "same-origin"}):
             self.assert_locked(*self.req("/api/term/token", headers=hdrs)[::2])
-        self.assert_locked(*self.req("/api/term/panes?repo=repo", headers=self.no_cookie())[::2])
+        self.assert_locked(*self.req(f"/api/term/panes?repo={self.key}", headers=self.no_cookie())[::2])
         for path in ("/api/term/start", "/api/term/stop"):
-            st, _, body = self.req(path, "POST", headers=self.no_cookie(), body={"repo": "repo", "pane": 0})
+            st, _, body = self.req(path, "POST", headers=self.no_cookie(), body={"repo": self.key, "pane": 0})
             self.assert_locked(st, body)
-        self.assertEqual(termsess.status("repo", 0)["state"], "stopped")      # nothing started
+        self.assertEqual(termsess.status(self.key, 0)["state"], "stopped")      # nothing started
         st, _, body = self.req("/api/term/repos")                              # stays public, read-only
         self.assertEqual(st, 200)
 
     def test_term_auth_no_cookie_401_websocket(self):
-        self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 0})[0], 200)
-        for q in ("/api/term/ws?repo=repo&pane=0", f"/api/term/ws?repo=repo&pane=0&token={self.token}"):
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
+        for q in (f"/api/term/ws?repo={self.key}&pane=0", f"/api/term/ws?repo={self.key}&pane=0&token={self.token}"):
             for cookie in (None, "ccb_term=" + "0" * 64, f"ccb_term={self.secret}"):
                 c = self.ws(q, cookie=cookie, headers={"X-CCB-Token": self.token})
                 try:
@@ -162,7 +162,7 @@ class TestTermAuthServer(ServerBase):
         termauth.rotate()                                                       # no server restart
         st, _, body = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": old_cookie})
         self.assert_locked(st, body)                                            # replay of the old cookie
-        c = self.ws("/api/term/ws?repo=repo&pane=0", cookie=old_cookie)
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=0", cookie=old_cookie)
         self.assertEqual(c.status, 401)
         c.close_sock()
         self.assertEqual(self.login(old_secret)[0], 403)                        # the old secret too
@@ -188,18 +188,18 @@ class TestLogQuery(ServerBase):
     def test_log_query_request_log_has_no_query_string(self):
         log = io.StringIO()
         with mock.patch.object(sys, "stderr", log):
-            self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 0})[0], 200)
-            c = self.ws(f"/api/term/ws?repo=repo&pane=0&token={self.token}&k={self.secret}")
+            self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
+            c = self.ws(f"/api/term/ws?repo={self.key}&pane=0&token={self.token}&k={self.secret}")
             self.assertEqual(c.status, 101)
             c.close_sock()
-            self.req(f"/api/term/panes?repo=repo&secret={self.secret}", headers=self.auth())
+            self.req(f"/api/term/panes?repo={self.key}&secret={self.secret}", headers=self.auth())
             self.req(f"/nothing?k={self.secret}")
             self.req(f"/api/term/token?x={self.secret}", host="evil.example")
             time.sleep(0.3)
         text = log.getvalue()
         self.assertIn('"GET /api/term/ws?- HTTP/1.1" 101', text)
         self.assertIn('"GET /api/term/panes?- HTTP/1.1" 200', text)
-        for leak in (self.secret, self.token, "repo=repo", "pane=0", "k="):
+        for leak in (self.secret, self.token, f"repo={self.key}", "pane=0", "k="):
             self.assertNotIn(leak, text)
 
     def test_log_query_bad_request_line_scrubbed(self):

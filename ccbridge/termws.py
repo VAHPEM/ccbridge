@@ -6,19 +6,33 @@ Sec-WebSocket-Accept. `WebSocket(rfile, wfile)` then reads and writes frames on 
 - every client frame must be masked (else close 1002); RSV bits, unknown opcodes, a fragmented or long (> 125)
   control frame, a continuation without a start or a new data frame inside a fragmented message: close 1002;
 - text and binary messages, fragmented or not, are reassembled; a message larger than `MAX_MESSAGE` (1 MiB; checked
-  on the declared length before the payload is read, and on the sum of the fragments): close 1009;
+  on a frame's declared length plus what the message already holds, before the payload is read) or of more than
+  `MAX_FRAGMENTS` data frames: close 1009;
 - a text message that is not valid UTF-8: close 1007;
 - ping -> pong with the same payload; close -> the close echoed (its code when valid), the connection ends.
 `recv()` -> ("text", str) | ("binary", bytes) | None once closed. Sends are serialised by a lock (several threads
-may send). Server frames are never masked."""
+may send). Server frames are never masked.
+
+Keepalive (R1 F9; the caller wires them after the upgrade): `set_timeouts(sock, SEND_TIMEOUT)` bounds every blocking
+send and read on the socket (a stalled peer cannot hold a writer, and with it `lock`, forever; a timeout ends the
+connection: read / write errors -> `Closed`); `ws.start_keepalive(sock, every=PING_EVERY, idle=IDLE_TIMEOUT)` starts
+a daemon thread that pings every `every` s and, when no frame arrived for `idle` s (no pong either), sends close
+1001 and shuts the socket down so a blocked reader wakes (`recv` -> None). It ends when the connection closes;
+`ws.idle_for()` = seconds since the last frame read."""
 import base64
 import hashlib
 import struct
+import socket
 import threading
+import time
 
 GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 1024 * 1024
+MAX_FRAGMENTS = 1024              # data frames of one message (R1 F8: tiny / empty fragments cost heap, not bytes)
 OP_CONT, OP_TEXT, OP_BIN, OP_CLOSE, OP_PING, OP_PONG = 0x0, 0x1, 0x2, 0x8, 0x9, 0xA
+PING_EVERY = 30.0                 # server ping interval (R1 F9)
+IDLE_TIMEOUT = 75.0               # no frame (not even a pong) for this long -> close 1001
+SEND_TIMEOUT = 30.0               # per blocking socket operation
 VALID_CLOSE = set(range(1000, 1004)) | set(range(1007, 1012)) | set(range(3000, 5000))
 
 
@@ -58,6 +72,9 @@ class WebSocket:
         self.lock = threading.Lock()
         self.closed = False            # a close frame was sent
         self.close_code = None         # the code we closed with (or echoed)
+        self.last_rx = time.monotonic()  # when the last frame was read
+        self._done = threading.Event()   # set when the connection ends (stops the keepalive)
+        self.keepalive = None            # the keepalive thread, once started
 
     # ---- writing
     def _send(self, op, payload):
@@ -91,6 +108,7 @@ class WebSocket:
 
     def close(self, code=1000, reason=""):
         """Send a close frame once (later calls do nothing)."""
+        self._done.set()
         if self.closed:
             return
         self.close_code = code
@@ -99,9 +117,34 @@ class WebSocket:
         except Closed:
             pass
 
+    # ---- keepalive (R1 F9)
+    def idle_for(self):
+        return time.monotonic() - self.last_rx
+
+    def start_keepalive(self, sock, every=PING_EVERY, idle=IDLE_TIMEOUT):
+        """Ping every `every` s; no frame read for `idle` s -> close 1001 + shut `sock` down. -> the thread."""
+        def run():
+            while not self._done.wait(every):
+                if self.idle_for() >= idle:
+                    self.close(1001, "idle")
+                    _shutdown(sock)
+                    return
+                try:
+                    self.ping(b"ka")
+                except Closed:
+                    _shutdown(sock)
+                    return
+        self.keepalive = threading.Thread(target=run, name="ws-keepalive", daemon=True)
+        self.keepalive.start()
+        return self.keepalive
+
     # ---- reading
     def _read(self, n):
-        b = self.rfile.read(n) if n else b""
+        try:
+            b = self.rfile.read(n) if n else b""
+        except (OSError, ValueError) as e:     # timeout (socket.timeout is an OSError), reset, closed file
+            self._done.set()
+            raise Closed() from e
         if b is None or len(b) < n:
             raise Closed()
         return b
@@ -110,7 +153,9 @@ class WebSocket:
         self.close(code, reason)
         raise Closed()
 
-    def _frame(self):
+    def _frame(self, room=None):
+        """-> (fin, op, data); a data frame longer than `room` (what is left of the message cap) is 1009 before its
+        payload is read."""
         b1, b2 = self._read(2)
         fin, rsv, op = b1 & 0x80, b1 & 0x70, b1 & 0x0F
         masked, n = b2 & 0x80, b2 & 0x7F
@@ -128,10 +173,11 @@ class WebSocket:
                 self._fail(1002, "bad length")
         if op >= 0x8 and (n > 125 or not fin):
             self._fail(1002, "bad control frame")
-        if op < 0x8 and n > self.max:
+        if op < 0x8 and n > (self.max if room is None else room):
             self._fail(1009, "message too big")
         mask = self._read(4)
         data = self._read(n)
+        self.last_rx = time.monotonic()
         if n:
             k = int.from_bytes((mask * (n // 4 + 1))[:n], "big")
             data = (int.from_bytes(data, "big") ^ k).to_bytes(n, "big")
@@ -139,10 +185,10 @@ class WebSocket:
 
     def recv(self):
         """The next data message, or None when the connection closed (a close sent or received, or EOF)."""
-        msg_op, parts, size = None, [], 0
+        msg_op, buf, frags = None, bytearray(), 0
         try:
             while True:
-                fin, op, data = self._frame()
+                fin, op, data = self._frame(self.max - len(buf))
                 if op == OP_PING:
                     self._send(OP_PONG, data)
                     continue
@@ -157,12 +203,12 @@ class WebSocket:
                     self._fail(1002, "new message inside a fragmented one")
                 else:
                     msg_op = op
-                size += len(data)
-                if size > self.max:
-                    self._fail(1009, "message too big")
-                parts.append(data)
+                frags += 1
+                if frags > MAX_FRAGMENTS:
+                    self._fail(1009, "too many fragments")
+                buf += data
                 if fin:
-                    payload = b"".join(parts)
+                    payload = bytes(buf)
                     if msg_op == OP_BIN:
                         return "binary", payload
                     try:
@@ -170,6 +216,7 @@ class WebSocket:
                     except UnicodeDecodeError:
                         self._fail(1007, "text is not UTF-8")
         except Closed:
+            self._done.set()
             return None
 
     def _on_close(self, data):
@@ -185,3 +232,15 @@ class WebSocket:
                 code = 1007
         self.close(code)
         return None
+
+
+def set_timeouts(sock, seconds=SEND_TIMEOUT):
+    """Bound every blocking send / read on `sock` (R1 F9): a stalled peer ends the connection instead of a thread."""
+    sock.settimeout(seconds)
+
+
+def _shutdown(sock):
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass

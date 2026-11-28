@@ -46,6 +46,10 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
 | `ccbridge/graphserver.py` | local server of the run board only (`/`, `/web/*`, `/api/*`; every other path 404, no run files), answers only a loopback `Host` |
+| `ccbridge/ptyhost.py` | Terminal tab: detached PTY host of one pane (socket 0600 in `~/.ccbridge/term/`, 256 KiB replay, resize, exit code, tree kill) |
+| `ccbridge/termsess.py` | Terminal tab: (repo key, pane 0..3) -> PTY host; idempotent `start`, re-attach after a server restart |
+| `ccbridge/termws.py` | RFC 6455 WebSocket server side (masking, fragments, ping, close, 1 MiB cap -> 1009) |
+| `ccbridge/webterm.py` | Terminal tab endpoints (Contract A, `/api/term/*`): token / Origin / Sec-Fetch-Site checks, WebSocket bridge |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | the run board's read-only API (`/api/runs.json`, `/api/run/<id>.json`) and web files (`/`, `/web/*`) / runs.json's data (Contract B v2) / its capped, cached file reads / token usage per run and repo + cache / burn alerts from the sessions' stream-json |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |

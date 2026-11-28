@@ -29,7 +29,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/cli_plans.py` | `plan ...` and `graph` |
 | `ccbridge/cli_board.py` | `resources`, `board`, `tick` |
 | `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
-| `ccbridge/cli_stray.py` | `stray list` / `stray ack` (leftover processes, attribution, ack by pid + start), `doctor`'s stray rows |
+| `ccbridge/cli_stray.py` | `stray list` / `stray ack` (leftover processes, ack by pid + start), `doctor`'s stray rows |
 | `ccbridge/cli_frozen.py` | `refresh-frozen`: copies `beacon/` + `labhand/` into beacon_home under the start lock |
 | `ccbridge/cli_term.py` | `term open` (login URL) / `term prompt` (pane instructions) / `term argv` (argv, cwd, env names) |
 | `ccbridge/cli_autostart.py` | `serve` (one `ensure_server`), `autostart install\|uninstall\|status` (login LaunchAgent) |
@@ -44,32 +44,32 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/orch_graphs.py` | `refresh-graphs`: graph.json for runs without one, beacon run on a temp copy of the ledger |
 | `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, decisions, progress), locked updates |
-| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), run board server start |
+| `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), board server start |
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
-| `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*` incl. `/api/term/*`; else 404, no run files), loopback `Host` only |
+| `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*` incl. `/api/term/*`; else 404), loopback `Host` only |
 | `ccbridge/ptyhost.py` | Terminal tab: one pane's detached PTY host (socket 0600, 256 KiB replay, resize, exit code, kill) |
 | `ccbridge/termsess.py` / `termctx.py` | Terminal tab: (repo key, pane 0..6) -> PTY host, idempotent `start`; ctx meter |
 | `ccbridge/termws.py` | RFC 6455 WebSocket server side (masking, fragments, ping, close, 1 MiB cap -> 1009) |
 | `ccbridge/webterm.py` | Terminal tab endpoints (`/api/term/*`): login, cookie / token / Origin checks, WebSocket bridge |
 | `ccbridge/termauth.py` | Terminal login secret (0600) + HMAC cookie, rotate |
-| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | board read API, web files (`/`, `/web/*`, xterm), CSP / runs.json data / cached reads / token usage + burn alerts |
+| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | board read API, web files, CSP / runs.json data / cached reads / token usage + burn alerts |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `ccbridge/stream.py` | stream-json parsing |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
-| `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
-| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (pane 0 login shell, 1-6 claude orchestrators), prompt = `orchestrator_rules/rules.md` + launch facts + override, pane env + token |
+| `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
+| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (0 login shell, 1-6 claude), prompt from `orchestrator_rules/rules.md`, pane env + token |
 | `ccbridge/termrepos.py` / `cli_repo.py` | Terminal repos (Contract C) / `repo ...` |
 | `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway before the lab tools, taint marking of `digest`, `result` |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
-| `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (policy sha256s, taint store high-water, wiring drift), bare-job wiring strip / takeover; policy copy check |
-| `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / job end / other strays listed, acked in `~/.ccbridge/stray_ack.json` |
+| `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (policy sha256s, taint high-water, wiring drift), bare-job wiring strip / takeover; policy copy check |
+| `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / job end / other strays listed, acked in `stray_ack.json` |
 | `ccbridge/web/` | run board page (`index.html`, `board.js`, `board.css`, Terminal tab `term.js`, xterm.js in `vendor/xterm/`) |
-| `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
+| `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; list in `docs/ARCHITECTURE.md` |
 
 **Group modules.** `cli.py` and `orchestrator.py` are facades. A new command goes into its group's `cli_*` module
 (`cmd_*` handler there, subparser in `cli_parser.build_parser` in help order), re-exported from `cli.py`; a new

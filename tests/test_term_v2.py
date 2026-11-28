@@ -8,6 +8,7 @@ import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 import threading
 import time
@@ -103,6 +104,14 @@ class TestClosePane(V2Base):
 
 # ------------------------------------------------------------------------------------------------ new repository
 class TestNewRepo(V2Base):
+    def setUp(self):
+        super().setUp()
+        self.home_dir = self.tmp / "home"                      # `create(parent="~")`: never the real home
+        self.home_dir.mkdir()
+        p = mock.patch.dict(os.environ, {"HOME": str(self.home_dir)})
+        p.start()
+        self.addCleanup(p.stop)
+
     def fake(self, create=None, extra=None):
         mod = types.ModuleType("ccbridge.termrepos")
         made = self.tmp / "new-repository"
@@ -112,9 +121,11 @@ class TestNewRepo(V2Base):
             return {"name": made.name, "path": str(made)}
         mod.create = create or _create
         mod.extra_repos = extra or (lambda: [{"name": made.name, "path": str(made)}] if made.exists() else [])
-        p = mock.patch.dict(sys.modules, {"ccbridge.termrepos": mod})
-        p.start()
-        self.addCleanup(p.stop)
+        import ccbridge
+        for p in (mock.patch.dict(sys.modules, {"ccbridge.termrepos": mod}),
+                  mock.patch.object(ccbridge, "termrepos", mod, create=True)):   # `from . import` reads this first
+            p.start()
+            self.addCleanup(p.stop)
         return made
 
     def repos(self):
@@ -123,6 +134,16 @@ class TestNewRepo(V2Base):
         return json.loads(body)["repos"]
 
     def test_new_repo_missing_module_is_501(self):
+        import ccbridge
+        from ccbridge import termrepos                         # on main now: hide it, as before it merged
+        with mock.patch.dict(sys.modules, {"ccbridge.termrepos": None}):
+            delattr(ccbridge, "termrepos")                     # `from . import` would find the attribute
+            try:
+                self._missing_is_501()
+            finally:
+                ccbridge.termrepos = termrepos
+
+    def _missing_is_501(self):
         self.assertIsNone(webterm.termrepos_mod())
         self.assertEqual(self.post("/api/term/repos/new", {}), (501, {"error": "termrepos missing"}))
         self.assertEqual([r["key"] for r in self.repos()], [self.key])     # the list ignores it
@@ -134,6 +155,22 @@ class TestNewRepo(V2Base):
         self.assertEqual(doc, {"key": key_of(made), "name": "new-repository", "path": str(made)})
         self.assertEqual([r["key"] for r in self.repos()], [self.key, doc["key"]])
         self.assertEqual(self.ids(doc["key"]), [0, 1])                     # its panes are reachable
+        self.assertEqual(self.post("/api/term/start", {"repo": doc["key"], "pane": 0})[0], 200)
+
+    def test_new_repo_real_termrepos_end_to_end(self):
+        from ccbridge import termrepos
+        self.assertIs(webterm.termrepos_mod(), termrepos)
+        home = self.home_dir
+        st, doc = self.post("/api/term/repos/new", {})
+        self.assertEqual(st, 200, doc)
+        made = os.path.realpath(home / "new-repository")
+        self.assertEqual(doc, {"key": key_of(made), "name": "new-repository", "path": made})
+        self.assertTrue(os.path.isdir(os.path.join(made, ".git")))
+        self.assertEqual(subprocess.run(["git", "-C", made, "rev-list", "--count", "HEAD"],
+                                       capture_output=True, text=True).stdout.strip(), "1")
+        self.assertEqual([r["key"] for r in self.repos()], [self.key, doc["key"]])
+        st, doc2 = self.post("/api/term/repos/new", {})
+        self.assertEqual((st, doc2["name"]), (200, "new-repository-2"))
         self.assertEqual(self.post("/api/term/start", {"repo": doc["key"], "pane": 0})[0], 200)
 
     def test_new_repo_extra_list_deduplicated_and_broken_ignored(self):

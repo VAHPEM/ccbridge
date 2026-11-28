@@ -10,7 +10,7 @@ import threading
 import unittest
 from unittest import mock
 
-from term_helpers import ServerBase, alive, free_port, sh, wait_until
+from term_helpers import ServerBase, alive, free_port, key_of, sh, wait_until
 
 from ccbridge import graphserver, termsess
 
@@ -29,10 +29,11 @@ class TestRepos(ServerBase):
         self.assertEqual(st, 200)
         self.assertEqual(h["content-type"], "application/json; charset=utf-8")
         repos = json.loads(body)["repos"]
-        self.assertEqual([r["key"] for r in repos], [k for k in board if k != "gone"])
-        by = {r["key"]: r for r in repos}
-        self.assertEqual(by["other"], {"key": "other", "name": "other", "path": str(other)})
+        self.assertEqual([r["name"] for r in repos], [k for k in board if k != "gone"])
+        by = {r["name"]: r for r in repos}
+        self.assertEqual(by["other"], {"key": key_of(other), "name": "other", "path": str(other)})
         self.assertEqual(by["repo"]["path"], str(self.repo))
+        self.assertEqual(by["repo"]["key"], self.key)
         self.assertNotIn("gone", [r["key"] for r in repos])
         st, doc = self.post("/api/term/start", {"repo": "gone", "pane": 0})
         self.assertEqual(st, 404)
@@ -40,29 +41,29 @@ class TestRepos(ServerBase):
 
 class TestPanes(ServerBase):
     def panes(self):
-        st, _, body = self.req("/api/term/panes?repo=repo", headers=self.auth())
+        st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(st, 200, body)
         doc = json.loads(body)
-        self.assertEqual(doc["repo"], "repo")
+        self.assertEqual(doc["repo"], self.key)
         return doc["panes"]
 
     def test_panes_lifecycle(self):
         p = self.panes()
         self.assertEqual([(x["pane"], x["kind"], x["state"], x["exit_code"]) for x in p],
                          [(0, "shell", "stopped", None)] + [(i, "claude", "stopped", None) for i in (1, 2, 3)])
-        self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 1}),
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "running"}))
         self.assertEqual(self.panes()[1]["state"], "running")
-        self.assertEqual(self.post("/api/term/stop", {"repo": "repo", "pane": 1}),
+        self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "stopped"}))
         p = self.panes()[1]
         self.assertEqual(p["state"], "stopped")
         self.assertIsInstance(p["exit_code"], int)
         termsess.pane_command = sh("exit 5")
-        self.post("/api/term/start", {"repo": "repo", "pane": 2})
+        self.post("/api/term/start", {"repo": self.key, "pane": 2})
         self.assertTrue(wait_until(lambda: self.panes()[2]["state"] == "exited"))
         self.assertEqual(self.panes()[2]["exit_code"], 5)
-        self.assertEqual(self.post("/api/term/stop", {"repo": "repo", "pane": 3}),
+        self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 3}),
                          (200, {"pane": 3, "state": "stopped"}))           # a pane never started
 
     def test_start_idempotent_fresh_passed_through(self):
@@ -72,31 +73,31 @@ class TestPanes(ServerBase):
             seen.append((n, fresh))
             return sh("exec cat")(p, n, fresh=fresh)
         termsess.pane_command = cmd
-        self.post("/api/term/start", {"repo": "repo", "pane": 1, "fresh": False})
-        host = termsess.read_state(termsess.pane_dir("repo", 1))["host_pid"]
-        self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 1, "fresh": True}),
+        self.post("/api/term/start", {"repo": self.key, "pane": 1, "fresh": False})
+        host = termsess.read_state(termsess.pane_dir(self.key, 1))["host_pid"]
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 1, "fresh": True}),
                          (200, {"pane": 1, "state": "running"}))
-        self.assertEqual(termsess.read_state(termsess.pane_dir("repo", 1))["host_pid"], host)
-        self.post("/api/term/stop", {"repo": "repo", "pane": 1})
-        self.assertFalse(alive(host) and termsess.status("repo", 1)["state"] == "running")
-        self.post("/api/term/start", {"repo": "repo", "pane": 1, "fresh": True})
+        self.assertEqual(termsess.read_state(termsess.pane_dir(self.key, 1))["host_pid"], host)
+        self.post("/api/term/stop", {"repo": self.key, "pane": 1})
+        self.assertFalse(alive(host) and termsess.status(self.key, 1)["state"] == "running")
+        self.post("/api/term/start", {"repo": self.key, "pane": 1, "fresh": True})
         self.assertEqual(seen, [(1, False), (1, True)])
 
     def test_stop_kills_whole_tree(self):
         termsess.pane_command = sh("sleep 300 & echo $! > gc.pid; sleep 300")
-        self.post("/api/term/start", {"repo": "repo", "pane": 0})
+        self.post("/api/term/start", {"repo": self.key, "pane": 0})
         pidf = self.repo / "gc.pid"
         self.assertTrue(wait_until(lambda: pidf.exists() and pidf.read_text().strip()))
         gc = int(pidf.read_text())
-        self.post("/api/term/stop", {"repo": "repo", "pane": 0})
+        self.post("/api/term/stop", {"repo": self.key, "pane": 0})
         self.assertTrue(wait_until(lambda: not alive(gc), timeout=5))
 
 
 class TestWebSocketEndToEnd(ServerBase):
     def test_ws_session(self):
         termsess.pane_command = sh("stty size; while read l; do echo \"got:$l\"; stty size; done; exit 3")
-        self.post("/api/term/start", {"repo": "repo", "pane": 0})
-        c = self.ws(f"/api/term/ws?repo=repo&pane=0&token={self.token}")
+        self.post("/api/term/start", {"repo": self.key, "pane": 0})
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=0&token={self.token}")
         self.addCleanup(c.close_sock)
         self.assertEqual(c.status, 101)
         out, _ = c.read_until(lambda o: b"24 80" in o)              # replay: the first output
@@ -111,8 +112,8 @@ class TestWebSocketEndToEnd(ServerBase):
         self.assertEqual(c.close_code(), 1000)
 
     def test_reattach_after_server_restart(self):
-        self.post("/api/term/start", {"repo": "repo", "pane": 2})
-        c = self.ws(f"/api/term/ws?repo=repo&pane=2&token={self.token}")
+        self.post("/api/term/start", {"repo": self.key, "pane": 2})
+        c = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
         c.text({"type": "input", "data": "kept\n"})
         c.read_until(lambda o: o.count(b"kept") >= 2)
         self.srv.shutdown()
@@ -123,9 +124,9 @@ class TestWebSocketEndToEnd(ServerBase):
         threading.Thread(target=srv.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (srv.shutdown(), srv.server_close()))
         self.srv, self.port, self.origin = srv, port, f"http://127.0.0.1:{port}"
-        st, _, body = self.req("/api/term/panes?repo=repo", headers=self.auth())
+        st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(json.loads(body)["panes"][2]["state"], "running")
-        c2 = self.ws(f"/api/term/ws?repo=repo&pane=2&token={self.token}")
+        c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
         self.addCleanup(c2.close_sock)
         out, _ = c2.read_until(lambda o: o.count(b"kept") >= 2)
         self.assertGreaterEqual(out.count(b"kept"), 2)
@@ -136,12 +137,12 @@ class TestRaces(ServerBase):
         """attach() reached a host that then ended before its b"x" message (closed at once): the client still gets
         the exit frame, with the code from state.json."""
         import socket as so
-        d = termsess.pane_dir("repo", 1)
+        d = termsess.pane_dir(self.key, 1)
         termsess.ptyhost.write_json(str(d / "state.json"), {"state": "exited", "exit_code": 9})
         a, b = so.socketpair()
         b.close()
         with mock.patch.object(termsess, "attach", lambda key, pane: a):
-            c = self.ws(f"/api/term/ws?repo=repo&pane=1&token={self.token}")
+            c = self.ws(f"/api/term/ws?repo={self.key}&pane=1&token={self.token}")
             self.addCleanup(c.close_sock)
             _, ex = c.read_until(lambda o: False)
         self.assertEqual(ex, {"type": "exit", "code": 9})
@@ -149,21 +150,21 @@ class TestRaces(ServerBase):
     def test_dropped_client_of_running_pane_gets_no_exit(self):
         """The host dropped this client (too far behind) but the pane runs on: closed without an exit frame."""
         import socket as so
-        self.post("/api/term/start", {"repo": "repo", "pane": 2})
+        self.post("/api/term/start", {"repo": self.key, "pane": 2})
         a, b = so.socketpair()
         b.close()
         with mock.patch.object(termsess, "attach", lambda key, pane: a):
-            c = self.ws(f"/api/term/ws?repo=repo&pane=2&token={self.token}")
+            c = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
             self.addCleanup(c.close_sock)
             _, ex = c.read_until(lambda o: False)
         self.assertIsNone(ex)
-        self.assertEqual(termsess.status("repo", 2)["state"], "running")
+        self.assertEqual(termsess.status(self.key, 2)["state"], "running")
 
     def test_panes_error_answers_500(self):
         def boom(key, pane):
             raise PermissionError("term dir not writable")
         with mock.patch.object(termsess, "status", boom):
-            st, _, body = self.req("/api/term/panes?repo=repo", headers=self.auth())
+            st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(st, 500)
         self.assertIn("PermissionError", json.loads(body)["error"])
 
@@ -178,9 +179,9 @@ class TestLauncher(ServerBase):
             return {"argv": ["/bin/cat"], "cwd": repo_path, "env": {"PATH": "/usr/bin:/bin"}}
         termsess.pane_command = REAL_PANE_COMMAND
         with mock.patch.object(termlaunch, "pane_command", fake):
-            self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 3, "fresh": True}),
+            self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 3, "fresh": True}),
                              (200, {"pane": 3, "state": "running"}))
-            self.assertEqual(self.post("/api/term/start", {"repo": "repo", "pane": 0}),
+            self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0}),
                              (200, {"pane": 0, "state": "running"}))
         self.assertEqual(calls, [(str(self.repo), 3, True), (str(self.repo), 0, False)])
 
@@ -198,13 +199,13 @@ class TestLauncher(ServerBase):
                 with self.assertRaises(termsess.TermError) as cm:
                     REAL_PANE_COMMAND(str(self.repo), 0)
                 self.assertIn("launcher unavailable", str(cm.exception))
-                st, doc = self.post("/api/term/start", {"repo": "repo", "pane": 0})
+                st, doc = self.post("/api/term/start", {"repo": self.key, "pane": 0})
         finally:
             if saved is not None:
                 ccbridge.termlaunch = saved
         self.assertEqual(st, 500)
         self.assertIn("launcher unavailable", doc["error"])
-        st, _, body = self.req("/api/term/panes?repo=repo", headers=self.auth())
+        st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(json.loads(body)["panes"][0]["state"], "stopped")
 
 

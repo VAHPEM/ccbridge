@@ -25,6 +25,7 @@ PANES = range(4)
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
+FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"   # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
 
@@ -38,7 +39,11 @@ def kind(pane):
 
 
 def term_dir():
-    d = config.home() / "term"
+    home = config.home()
+    forbid = [p for p in os.environ.get(FORBID_VAR, "").split(os.pathsep) if p]
+    if any(os.path.realpath(home) == os.path.realpath(p) for p in forbid):
+        raise TermError(f"refused: no pane state under {home} ({FORBID_VAR}: the test suite never uses the real home)")
+    d = home / "term"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -95,18 +100,17 @@ def read_state(d):
         return {}
 
 
-def host_alive(st):
-    """True while the host state.json names still runs (its pid running `-m ccbridge.ptyhost`): a host busy
+def host_alive(st, d):
+    """True while the host state.json (of pane dir `d`) names still runs: its pid runs `-m ccbridge.ptyhost <d>` and
+    started when state.json says (`host_start`; a reused pid, another pane's host, is not it: R1 F7). A host busy
     ending (killing its tree, its socket's backlog full) refuses connections but has not recorded its end yet."""
     pid = st.get("host_pid") if st.get("state") == "running" else None
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return False
-    try:
-        r = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, errors="replace", timeout=10)
-    except (OSError, subprocess.SubprocessError):
+    info = ptyhost.proc_info(pid)
+    if info is None or not info[1].endswith(f"-m ccbridge.ptyhost {d}"):
         return False
-    return r.returncode == 0 and "-m ccbridge.ptyhost" in r.stdout
+    return not st.get("host_start") or info[0] == st["host_start"]
 
 
 def _lock(key, pane):
@@ -138,7 +142,7 @@ def status(key, pane):
         s.close()
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     st = read_state(d)
-    if host_alive(st):
+    if host_alive(st, d):
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     state = st.get("state")
     if state not in ("exited", "stopped"):
@@ -154,11 +158,13 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
         d = pane_dir(key, pane)
         with _Flock(d):
             s = connect(d)
-            if s is not None:
-                s.close()
-                return "running"
-            if host_alive(read_state(d)):
-                return "running"                      # busy (ending or backlog full): never a second host
+            old = read_state(d)
+            if s is not None or host_alive(old, d):   # busy (ending or backlog full): never a second host
+                if s is not None:
+                    s.close()
+                return _same_repo(old, repo_path)
+            if old.get("state") == "running":
+                kill_leftovers(old)                   # its host died unrecorded: its tree first (R1 F6)
             sock = sock_path(d)
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh))
             for name in ("state.json", "s", "replay.bin"):
@@ -168,6 +174,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
                     pass
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
+                                                      "repo": os.path.realpath(str(repo_path)),
                                                       "cols": cols, "rows": rows})
             env = dict(os.environ)
             root = str(Path(__file__).resolve().parent.parent)
@@ -194,6 +201,14 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
             raise TermError(f"pane host did not start: {_tail(d / 'host.log')}")
 
 
+def _same_repo(st, repo_path):
+    """A running pane serves the repo it was started for (state.json `repo`): another path is a TermError (R1 F3)."""
+    rec, want = st.get("repo"), os.path.realpath(str(repo_path))
+    if rec and rec != want:
+        raise TermError(f"pane runs in {rec}, not in {want}: stop it first")
+    return "running"
+
+
 def _tail(p, n=400):
     try:
         return Path(p).read_bytes()[-n:].decode("utf-8", "replace").strip()
@@ -207,23 +222,24 @@ def stop(key, pane):
         d = pane_dir(key, pane)
         with _Flock(d):
             s = connect(d)
+            deadline = time.time() + STOP_WAIT        # one deadline for the whole stop (R1 N2)
             if s is not None:
                 try:
                     s.settimeout(STOP_WAIT)
                     ptyhost.send_msg(s, b"k")
-                    while s.recv(65536):              # until the host closes (it ended)
-                        pass
+                    while time.time() < deadline and s.recv(65536):   # until the host closes (it ended)
+                        s.settimeout(max(0.01, deadline - time.time()))
                 except OSError:
                     pass
                 finally:
                     s.close()
-            elif host_alive(read_state(d)):           # it refuses connections: SIGTERM makes it stop
+            if host_alive(read_state(d), d):          # it refuses connections or never ended: SIGTERM
                 try:
                     os.kill(read_state(d)["host_pid"], 15)
                 except OSError:
                     pass
-                deadline = time.time() + STOP_WAIT
-                while time.time() < deadline and host_alive(read_state(d)):
+                deadline = max(deadline, time.time() + 5)
+                while time.time() < deadline and host_alive(read_state(d), d):
                     time.sleep(0.05)
             st = read_state(d)
             if st.get("state") == "running":           # its host died unrecorded: kill what it left
@@ -256,6 +272,13 @@ def replay(key, pane):
         return b""
 
 
-def attach(key, pane):
-    """A socket to the pane's running host (it first sends the replay, then live output), or None."""
-    return connect(pane_dir(key, pane))
+def attach(key, pane, repo_path=None):
+    """A socket to the pane's running host (it first sends the replay, then live output), or None; with `repo_path`
+    None too when the pane was started for another repo (state.json `repo`)."""
+    d = pane_dir(key, pane)
+    if repo_path is not None:
+        try:
+            _same_repo(read_state(d), repo_path)
+        except TermError:
+            return None
+    return connect(d)

@@ -2,8 +2,9 @@
 """The Terminal tab's endpoints (Contract A), mounted on the board server (`graphserver.Handler` calls `route` for
 every `/api/term/...` path after its loopback-Host check).
 
-GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: the board's repos (same keys,
-                                         same order: `webruns.runs_doc`) whose path is an existing directory
+GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: the board's repos (order of
+                                         `webruns.runs_doc`) whose path is an existing directory; key = sha256 of
+                                         the real path [:12] (one per distinct path, F3), name = basename
 POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of `termauth` (from the page's URL
                                          fragment) -> 200 + Set-Cookie `ccb_term` (HMAC of the secret); wrong: 403
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
@@ -22,6 +23,7 @@ Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). N
 page on another site can neither read the token nor send the token header (a custom header needs a preflight it
 never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
 Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
+import hashlib
 import hmac
 import json
 import os
@@ -75,12 +77,23 @@ def token_ok(h, given):
 
 
 def repos(root):
-    """The board's repositories (key = project, same order) whose path is an existing directory."""
-    out = []
-    for r in webruns.runs_doc(root).get("repos") or []:
-        key, path = r.get("project"), r.get("repo")
-        if isinstance(key, str) and key and isinstance(path, str) and path and os.path.isdir(path):
-            out.append({"key": key, "name": key, "path": path})
+    """The board's repositories whose path is an existing directory, one entry per distinct real path (project order,
+    then newest run first): key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes),
+    name = the basename (display only)."""
+    doc, out, seen = webruns.runs_doc(root), [], set()
+    paths = {}
+    for r in doc.get("runs") or []:
+        if isinstance(r.get("project"), str) and isinstance(r.get("repo"), str) and r["repo"]:
+            paths.setdefault(r["project"], []).append(r["repo"])
+    for r in doc.get("repos") or []:
+        for path in paths.get(r.get("project"), []) + [r.get("repo")]:
+            if not isinstance(path, str) or not path or not os.path.isdir(path):
+                continue
+            real = os.path.realpath(path)
+            key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+            if key not in seen:
+                seen.add(key)
+                out.append({"key": key, "name": os.path.basename(os.path.normpath(path)) or real, "path": path})
     return out
 
 

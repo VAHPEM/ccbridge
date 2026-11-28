@@ -4,7 +4,7 @@ inspect the state), 2 usage or refused (UsageError, OrchestratorError, an unknow
 nothing was changed), 3 still running / nothing needs you yet (EXIT_RUNNING).
 
 Each command's handler lives in its group module (cli_jobs, cli_tasks, cli_ledger, cli_plans, cli_board,
-cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart; shared helpers in cli_base), its parser in cli_parser. This module
+cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart, cli_repo, cli_watch; shared helpers in cli_base), its parser in cli_parser. This module
 re-exports every name (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
 import sys
@@ -49,6 +49,12 @@ from .cli_term import (  # noqa: F401
 )
 from .cli_autostart import (  # noqa: F401
     cmd_autostart, cmd_serve
+)
+from .cli_repo import (  # noqa: F401
+    cmd_repo
+)
+from .cli_watch import (  # noqa: F401
+    cmd_watch, watch, event_line
 )
 from .cli_parser import (  # noqa: F401
     build_parser

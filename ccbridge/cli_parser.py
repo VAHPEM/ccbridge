@@ -9,6 +9,8 @@ from .cli_board import cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
+from .cli_repo import cmd_repo
+from .cli_watch import cmd_watch
 from .cli_jobs import (
     cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
     cmd_wait, cmd_window
@@ -419,4 +421,26 @@ def build_parser():
     p = sub.add_parser("_runner", help=argparse.SUPPRESS)
     p.add_argument("job_dir")
     p.set_defaults(fn=lambda a: __import__("ccbridge.runner", fromlist=["main"]).main(a.job_dir))
+
+    p = sub.add_parser("repo", help="Terminal tab repos: new (new-repository[-N], git init, Ve's empty commit), list, "
+                       "rename (once Ve agreed the product's name; restarts that repo's panes once)")
+    rsub = p.add_subparsers(dest="op", required=True)
+    r = rsub.add_parser("new", help="create the first free DIR/new-repository[-N] and register it")
+    r.add_argument("--parent", default="~", help="the folder to create it in (default: ~)")
+    r = rsub.add_parser("list", help="the registered repos whose folder exists")
+    r.add_argument("--json", action="store_true", help="as JSON: [{name, path}]")
+    r = rsub.add_parser("rename", help="rename a registered / known repo (kebab-case; refused while an open task or "
+                        "a live job uses it); from its own pane the move runs detached after the command returns")
+    r.add_argument("repo", help="its path, or the name of a registered repo")
+    r.add_argument("new_name", help="the new kebab-case name (same parent folder)")
+    p.set_defaults(fn=cmd_repo)
+
+    p = sub.add_parser("watch", help="for Monitor: one line per event that needs the orchestrator, silent otherwise, "
+                       "never twice; starts queued tasks like tick; exits when every watched task finished")
+    p.add_argument("--task", action="append", help="watch only this task (repeatable)")
+    p.add_argument("--plan", action="append", help="watch this plan and its tasks (repeatable)")
+    p.add_argument("--interval", type=float, default=10, metavar="SECONDS")
+    p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
+    p.add_argument("--no-window", action="store_true")
+    p.set_defaults(fn=cmd_watch)
     return ap

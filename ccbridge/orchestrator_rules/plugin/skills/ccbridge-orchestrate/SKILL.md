@@ -81,9 +81,12 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   `--race`; the spec says "read `~/labhand/skills/mac-host/SKILL.md` first; load only the tools the step needs").
 
 ## 4. Supervise until done
-- Wake on events (Monitor): watch a loop such as
-  `while :; do ~/ccbridge/bin/ccbridge tick --wait 170; rc=$?; [ $rc -ne 3 ] && echo "tick rc=$rc"; sleep 5; done`
-  filtered to your task ids; fallback `/loop` or a one-time reminder. Session-scoped: re-arm after a resume.
+- Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`
+  (only your own ids). It prints ONE line per event that needs you (open question, candidate to verify, proposed
+  problem, job ended / needs orchestrator, stall, task done), nothing otherwise, never the same event twice, and
+  starts queued tasks like `tick`. Each line wakes you once: act on it (`task show`, `questions`, `problems`,
+  `digest`), then go back to waiting. No `/loop`, reminders or `tick --wait` loops while idle. Monitor is
+  session-scoped: re-arm it after a resume or restart (your notes say which ids). Stop it before the final report.
 - **Before touching a task, re-read its dossier**: `ccbridge task show <task>` (only your own tasks). Never carry a fact
   from one task to another unless the spec says so.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
@@ -129,8 +132,15 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   fix round the same demos must fail (require the exact exit code: `test $? -eq 1`). Close it with `--no-commit`.
 
 ## 7. Token discipline
-- Your context is shared by every task you supervise: one `board` line per task, its questions and verification
-  results. Keep reasoning in your notes, `task note` and the plan ledger, not in the conversation; never read raw logs.
+- Every turn re-reads your whole context: keep it small. Wait with Monitor + `ccbridge watch` (silence costs nothing);
+  read digests, `questions`, `problems` and one `board` line per task; never raw logs or whole files; filter every
+  command's output (`| tail -n 20`, `grep`); long reading (a diff review, a log hunt) is a worker task.
+- Past about 150k tokens: `/compact` with a short note of what matters, or start a new conversation (the tab's New
+  conversation) after writing a handoff into your notes file (plan id, task ids + state, next actions).
+- Worker model per task size: `ccbridge task new --model <model>` where available (small, mechanical tasks a smaller
+  model; hard design / debugging the default). The generated rules stay byte-stable (prompt cache): never ask for
+  timestamps or changing lists in them.
+- Keep reasoning in your notes, `task note` and the plan ledger, not in the conversation.
 - Read ledger state cheaply: `sqlite3 ~/beacon-runs/<task>/ledger.db "select id,status from nodes where kind='problem'"`.
 - Long checks: scripts under `~/.ccbridge/briefs/checks/`, output under `~/.ccbridge/scratch/` (not `/tmp`).
 - Workers: watch `ctx` on `board`; far above the rotation limit, `stop` at a checkpoint and `task continue`. A task
@@ -147,3 +157,30 @@ Quick one-off: a brief (Goal / Context / Scope and constraints / Targets / Done 
 `failed` -> the digest shows stderr; `lost` (runner killed, reboot) -> `task continue`; after a Mac restart check the
 lab VMs, Colima and jobs ended `failed`. A worker failure that looks like the bridge's (environment, wiring, MCP
 config) is yours to diagnose; the fix is still a worker task unless the bridge cannot start workers at all.
+
+## 10. Detail behind the rules
+- **Direct edits**: check `ccbridge board` / `task list` before the small fix; anything bigger, or any doubt, goes to a
+  worker; finish commits as Ve, you never commit.
+- **Verifies**: keep task verifies under `verify_timeout` (100 s) or raise it (`ccbridge config <task>
+  verify_timeout=...`); a whole-suite verify under load needs ~900.
+- **Merge**: re-run verifies, tests both ways, `git diff --stat`, the deciding files, which targets ran; a whole-suite
+  merge check on current main in the background; clear `.codex/`, `AGENTS.md`, `.agents/`; read-only tasks finish
+  with `--no-commit`.
+- **Report** file name: `~/.ccbridge/reports/<repo name>/<yyyy-mm-dd>-<slug>.md`; short never means incomplete.
+- **Targets**: ARM64 Kali, ARM64 Windows, x86-64 via Windows-on-ARM emulation or a `linux/amd64` Colima container;
+  ccbridge and beacon need only the Mac. Long detail goes into the report file.
+- **Lab**: workers use it through `--allow-labhand` (`~/labhand/CLAUDE.md`). UTM power needs macOS Automation
+  permission (else `utmctl` OSStatus -1743: start the VMs in the UTM window); after a Mac restart start the lab VMs
+  and Colima before a worker that needs them continues. Workers analysing a target or triaging a crash read
+  `~/labhand/skills/binary-analysis/SKILL.md` and `~/labhand/skills/vuln-research/SKILL.md` first.
+
+## 11. Terminal repos: `new-repository` and the rename
+- The Terminal tab's **New repo** (or `ccbridge repo new [--parent DIR]`) makes the first free `~/new-repository[-N]`:
+  git init, one empty commit as Ve, registered (`ccbridge repo list`). The name is a placeholder.
+- When Ve and you have agreed what the product is, propose the final name (kebab-case, short, says what it is; never
+  `app`, `repo`, `scratch`, `sandbox-...`, a user name) and wait for Ve's yes. Then
+  `ccbridge repo rename <path-or-name> <new-name>`: refused while an open task or a live job uses the repo (finish
+  them first) or when the name is taken. Run from this repo's own pane it returns at once and a detached helper
+  stops the repo's panes (yours too: the session ends here), moves the folder and migrates the pane state and the
+  conversations; when the pane is started again it resumes the same conversation in the new path. Write the rename
+  into your notes BEFORE running it; the outcome is in `~/.ccbridge/term/rename.log`.

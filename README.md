@@ -426,7 +426,20 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
 
 The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab** next to the Repositories tab
 (`#/terminal`, `#/terminal/<repo>`). On the left a column of repositories (the board's own repos that exist on this
-Mac); click one and four panes open on the right, ready at once (every pane that does not run is started).
+Mac, plus the repos made with **+ New**); click one and the right side shows two big columns: the **Terminal** on the
+left (about 40%) and the **Claude Code** column on the right (about 60%), both full height. Opening a repo starts
+only the Terminal and Claude Code 1 (each only if it does not run yet).
+
+**Claude Code tabs.** Above the Claude Code column a tab strip: `Claude Code 1 | Claude Code 2 | ... | +`. Click **+**
+to start the next free Claude Code pane and switch to its tab (at most 6 per repo; **+** is greyed out when all 6
+exist). Every tab except Claude Code 1 has a **x**: it asks first (in the page), then stops that pane and forgets it
+(its number becomes free again). Opening the repo again shows a tab for every Claude Code pane that runs or has
+exited and was not closed with **x**.
+
+**+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
+home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
+first commit, and opens it at once (Terminal and Claude Code 1 start). Rename it later with `ccbridge repo rename`.
+(Needs the `termrepos` module; without it the button shows `termrepos missing`.)
 
 **Open it with `ccbridge term open`.** The first time (and in any new browser) run `ccbridge term open` in a terminal:
 it opens `http://127.0.0.1:<port>/#/terminal?k=<secret>` in your default browser (and prints it; `--print` only
@@ -436,14 +449,24 @@ the cookie the Terminal tab shows a short note with the command instead of panes
 a new secret: every browser logged in before is locked out until it opens the new link.
 
 - **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
-- **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
+- **Claude Code 1-6** (panes 1-6): interactive Claude Code sessions in the repo that act as **orchestrators**:
   they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude
   Code workers through ccbridge (`task new`, answers, verify, finish), and edit files themselves only when that is
   cheaper than a worker (like the Cowork orchestrator did). They may run ccbridge's orchestrator commands (see
   Security); workers still cannot.
 
-Each pane has **Start**, **Stop**, **Maximize**, and on Claude Code panes **New conversation** (stop, then start a
-new conversation instead of resuming).
+Each pane has **Start**, **Stop**, **Maximize** (the Terminal or the Claude Code column fills the whole area;
+**Restore** brings both back), and on Claude Code panes **New conversation** (stop, then start a new conversation
+instead of resuming; asks first in the page).
+
+**Saving tokens, per Claude Code pane.** The header of every Claude Code pane has:
+- **Model** (`default`, `opus`, `sonnet`, `haiku`, `fable`) and **Effort** (`default`, `low`, `medium`, `high`,
+  `xhigh`, `max`). The choice is remembered on the server per repo and pane (not in the browser). A pane started
+  later gets it as `--model` / `--effort`; a running pane gets `/model <x>` or `/effort <x>` typed into it.
+- **Context meter** `ctx 84k`: how full the pane's conversation is (from its Claude Code transcript: the last
+  answer's input + cache tokens), with today's total tokens in the tooltip. It turns amber from 150k and red from
+  300k: then `/compact`, or New conversation with a short handoff. **Compact** types `/compact` into the pane.
+  Refreshed every 15 s while the repo is open.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
@@ -486,8 +509,8 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   secret (never the secret itself), `HttpOnly` (no script reads it), `SameSite=Strict` (never sent by another
   site's page), `Path=/api/term`, 30 days. `--rotate` invalidates every old cookie at once (the server re-reads the
   secret on every request). Secret, cookie and token are compared in constant time.
-- **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop and the
-  WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
+- **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop / close,
+  model / effort choices, New repository and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
   rest of the board) is public.
 - **On top of the cookie, the browser rules**: the board server answers only a loopback `Host` (`127.0.0.1`,
   `localhost`, `[::1]` with its port: against DNS rebinding); every start / stop / pane request carries a random
@@ -495,6 +518,9 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   (`http://127.0.0.1:<port>` / `http://localhost:<port>`) or whose `Sec-Fetch-Site` is not same-origin is refused;
   the token itself is served only with the own `Origin` or `Sec-Fetch-Site: same-origin`; the WebSocket requires
   the Origin and carries no token in its URL (cookie + Origin authenticate it).
+- **Timeouts**: a request that stalls (half sent, never read) ends after 30 s; the long-lived WebSocket of a pane is
+  pinged every 30 s and closed when nothing (not even a pong) comes back for 75 s, and a send that blocks gives up
+  after a bounded time, so a stuck client cannot hold the server. The page reconnects by itself.
 - **Logs**: the board server's request log never holds a query string, and `~/.ccbridge/graph-server.log` is 0600.
 - **Workers and `~/.ccbridge/term/`** (the login secret, the pane token, the overrides, each pane's state and its
   terminal output `replay.bin`), as far as ccbridge controls it: a `--mast` job's sandbox denies Bash every read and

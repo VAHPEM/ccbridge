@@ -1,17 +1,21 @@
 # -*- coding: utf-8 -*-
-"""The Terminal tab's session manager: (repo key, pane 0..3) -> its PTY host (`ptyhost`).
+"""The Terminal tab's session manager: (repo key, pane 0..6) -> its PTY host (`ptyhost`).
 
 Pane state lives under `~/.ccbridge/term/` (`config.home()`, mode 0700): one directory per pane named by a short
 hash of (key, pane) (mode 0700) holding `s` (the host's socket, 0600), state.json, replay.bin and host.log. Nothing
 is kept in memory: after a board server restart a pane whose socket accepts a connection is running (re-attached),
 one whose host is gone reads its state.json; a host that died without recording its end reads as "exited" with
 exit code null. `start` is idempotent (a running pane is left alone, `fresh` ignored); the child's command always
-comes from `termlaunch.pane_command` (`fresh` passed); a launcher that does not import is a TermError, not a shell.
+comes from `termlaunch.pane_command` (`fresh` passed, and the pane's remembered model / effort); a launcher that
+does not import is a TermError, not a shell. `listed(key)`: panes 0 and 1 always, panes 2-6 only while they have a
+state.json (started once and not forgotten); `forget(key, pane)` (pane >= 2): stop, then remove the pane's directory.
+`prefs` / `set_prefs`: the pane's model / effort choice in its `prefs.json` (kept across starts, gone on forget).
 Standard library only."""
 import fcntl
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,7 +25,8 @@ from pathlib import Path
 
 from . import config, proctree, ptyhost
 
-PANES = range(4)
+PANES = range(7)                   # pane 0 the shell, 1-6 Claude Code
+ALWAYS = (0, 1)                    # listed even before their first start
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
@@ -49,9 +54,13 @@ def term_dir():
     return d
 
 
+def pane_path(key, pane):
+    """The pane's directory, not created."""
+    return term_dir() / hashlib.sha256(f"{key}\0{int(pane)}".encode()).hexdigest()[:16]
+
+
 def pane_dir(key, pane):
-    h = hashlib.sha256(f"{key}\0{int(pane)}".encode()).hexdigest()[:16]
-    d = term_dir() / h
+    d = pane_path(key, pane)
     d.mkdir(mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -64,14 +73,14 @@ def sock_path(d):
     return p
 
 
-def pane_command(repo_path, pane, *, fresh=False):
+def pane_command(repo_path, pane, *, fresh=False, **choice):
     """Contract B: the pane's argv / cwd / env from `termlaunch.pane_command` (always; no fallback). A launcher
     that does not import is a TermError (the start endpoint answers 500 with its text), never a silent shell."""
     try:
         from . import termlaunch
     except Exception as e:  # noqa: BLE001 - ImportError, SyntaxError, ...: all mean "no launcher"
         raise TermError(f"Terminal launcher unavailable (ccbridge.termlaunch: {type(e).__name__}: {e})") from e
-    return termlaunch.pane_command(repo_path, pane, fresh=fresh)
+    return termlaunch.pane_command(repo_path, pane, fresh=fresh, **choice)
 
 
 def connect(d, timeout=2.0):
@@ -166,7 +175,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
             if old.get("state") == "running":
                 kill_leftovers(old)                   # its host died unrecorded: its tree first (R1 F6)
             sock = sock_path(d)
-            cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh))
+            choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
+            cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
             for name in ("state.json", "s", "replay.bin"):
                 try:
                     os.unlink(d / name)
@@ -282,3 +292,64 @@ def attach(key, pane, repo_path=None):
         except TermError:
             return None
     return connect(d)
+
+
+def listed(key):
+    """The panes the page shows: 0 and 1, and every other pane with a state.json (started, not forgotten)."""
+    return [p for p in PANES if p in ALWAYS or (pane_path(key, p) / "state.json").exists()]
+
+
+def forget(key, pane):
+    """Close pane >= 2: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten"."""
+    if not isinstance(pane, int) or isinstance(pane, bool) or pane not in PANES or pane in ALWAYS:
+        raise ValueError(f"only panes {PANES[len(ALWAYS)]}..{PANES[-1]} can be closed, got {pane!r}")
+    stop(key, pane)
+    with _lock(key, pane):
+        d = pane_path(key, pane)
+        if d.is_dir():
+            with _Flock(d):
+                if connect(d) is not None:            # started again meanwhile (another client): keep it
+                    raise TermError("the pane was started again; close it again")
+                for name in os.listdir(d):
+                    if name != "lock":
+                        _remove(d / name)
+            _remove(d)
+    return "forgotten"
+
+
+def _remove(p):
+    try:
+        if os.path.isdir(p) and not os.path.islink(p):
+            shutil.rmtree(p)
+        else:
+            os.unlink(p)
+    except FileNotFoundError:
+        pass
+
+
+def prefs_in(d):
+    try:
+        with open(Path(d) / "prefs.json") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return {"model": None, "effort": None}
+    doc = doc if isinstance(doc, dict) else {}
+    return {k: doc.get(k) if isinstance(doc.get(k), str) else None for k in ("model", "effort")}
+
+
+def prefs(key, pane):
+    """The pane's remembered {"model", "effort"} (None = Claude Code's default); never creates its directory."""
+    return prefs_in(pane_path(key, pane))
+
+
+def set_prefs(key, pane, model=None, effort=None):
+    """Remember a claude pane's model / effort (validated by `termlaunch.check_choice`); used on its next start."""
+    from . import termlaunch
+    if pane not in PANES or kind(pane) != "claude":
+        raise ValueError("only a Claude Code pane has a model / effort")
+    termlaunch.check_choice(model, effort)
+    with _lock(key, pane):
+        d = pane_dir(key, pane)
+        with _Flock(d):
+            ptyhost.write_json(str(d / "prefs.json"), {"model": model, "effort": effort})
+    return {"model": model, "effort": effort}

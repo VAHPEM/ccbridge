@@ -14,13 +14,15 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
   "--bad": " #f85149", "--ok": " #3fb950", "--run": " #d29922", "--need": " #a371f7", "--tcyan": " #39c5cf",
   "--logfg": " #c9d1d9", "--mu": " #7d8590", "--needfg": " #d2a8ff", "--m": " ui-monospace, Menlo, monospace" };
 
-/** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code}] x4.
+/** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
+ *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 always exist). newRepo: the answer of
+ *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
  *  cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, cookie: !opts.locked, logins: [] };
+    secret: SECRET, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; for (const r of w) r(); };
-  for (const r of ts.repos) ts.panes[r.key] = [0, 1, 2, 3].map(() => ({ state: "stopped", exit_code: null }));
+  for (const r of ts.repos) ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
   const answer = (status, body) => ({ status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
   ts.handle = async (p, o) => {
@@ -49,12 +51,41 @@ function makeTermServer(opts) {
     if (u.pathname === "/api/term/panes") {
       const key = u.searchParams.get("repo");
       if (!ts.panes[key]) return answer(404, { error: "unknown repo" });
-      return answer(200, { repo: key, panes: ts.panes[key].map((x, i) => ({ pane: i, kind: i ? "claude" : "shell", state: x.state, exit_code: x.exit_code })) });
+      const out = [];
+      ts.panes[key].forEach((x, i) => {
+        if (!x) return;
+        const e = { pane: i, kind: i ? "claude" : "shell", state: x.state, exit_code: x.exit_code };
+        if (i) Object.assign(e, { model: x.model || null, effort: x.effort || null,
+          context_tokens: x.context_tokens === undefined ? null : x.context_tokens, tokens_today: x.tokens_today || 0 });
+        out.push(e);
+      });
+      return answer(200, { repo: key, panes: out });
+    }
+    if (u.pathname === "/api/term/repos/new") {
+      if (method !== "POST") return answer(405, { error: "method not allowed" });
+      if (!ts.newRepo) return answer(501, { error: "termrepos missing" });
+      if (ts.fail[u.pathname]) return answer(400, { error: ts.fail[u.pathname] });
+      const r = ts.newRepo;
+      if (!ts.repos.some((x) => x.key === r.key)) { ts.repos = ts.repos.concat([r]); ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null })); }
+      return answer(200, r);
+    }
+    if (u.pathname === "/api/term/close" || u.pathname === "/api/term/prefs") {
+      if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
+      if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
+      if (u.pathname.endsWith("close")) {
+        if (!(body.pane >= 2 && body.pane <= 6)) return answer(400, { error: "pane cannot be closed" });
+        ts.panes[body.repo][body.pane] = null;
+        return answer(200, { pane: body.pane, state: "forgotten" });
+      }
+      const x = ts.panes[body.repo][body.pane] || (ts.panes[body.repo][body.pane] = { state: "stopped", exit_code: null });
+      x.model = body.model; x.effort = body.effort;
+      return answer(200, { pane: body.pane, model: body.model, effort: body.effort });
     }
     if (u.pathname === "/api/term/start" || u.pathname === "/api/term/stop") {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
-      const x = ts.panes[body.repo][body.pane];
+      const list = ts.panes[body.repo];
+      const x = list[body.pane] || (list[body.pane] = { state: "stopped", exit_code: null });
       if (u.pathname.endsWith("start")) { if (x.state !== "running") { x.state = "running"; x.fresh = !!body.fresh; } }
       else x.state = "stopped";
       return answer(200, { pane: body.pane, state: x.state });
@@ -133,7 +164,7 @@ async function boot(opts) {
   win.location.protocol = "http:";
   const runs = W.fixture("runs.json");
   const srv = W.makeServer({ "/api/runs.json": { status: 200, body: runs } });
-  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked });
+  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
@@ -164,7 +195,19 @@ async function boot(opts) {
   const liveX = () => xt().filter((x) => !x.disposed);
   /** Open every socket not yet opened. */
   const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
-  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, $, go, page, cards, btn, xt, liveX, openAll,
+  /** The Claude tab strip: [{label, on, close (button or undefined), ctx (text)}], and the "+" button. */
+  const tabs = () => page().byClass("ttabw").map((w) => ({ w, label: w.byClass("ttab")[0].textContent, on: w.className.includes("on"),
+    close: w.byClass("tx")[0], ctx: w.byClass("tctx")[0].textContent, ctxClass: w.byClass("tctx")[0].className }));
+  const plus = () => page().byClass("tplus")[0];
+  const dialog = () => page().byClass("tconfirm")[0] || null;
+  /** Answer the in-page confirm (true: its OK button). */
+  const answerDialog = async (yes) => {
+    const d = dialog();
+    if (!d) throw new Error("no confirm on the page");
+    d.findAll((e) => e.tagName === "BUTTON")[yes ? 0 : 1].click();
+    await W.settle();
+  };
+  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, $, go, page, cards, btn, xt, liveX, openAll, tabs, plus, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

@@ -1,6 +1,9 @@
-/* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left, four panes on the right
-   (pane 0 a plain terminal, panes 1-3 Claude Code), the browser side of Contract A (/api/term/*, one WebSocket per
-   pane). board.js loads this file only on the Terminal route and hands it a persistent host element that its DOM
+/* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
+   then two columns: the Terminal (pane 0, a plain shell) and the Claude Code column, a tab strip
+   "Claude Code 1 | ... | +" over one card per Claude pane (1-6; "+" starts the next free one, a tab's x closes pane
+   2-6 after an in-page confirm). Opening a repo starts panes 0 and 1 only. Each Claude card has a model / effort
+   selector (remembered on the server, typed as /model, /effort into a running pane), a context meter (ctx tokens,
+   amber / red thresholds) and Compact. The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal route and hands it a persistent host element that its DOM
    patcher never touches. xterm.js is reached through an adapter (window.Terminal + window.FitAddon, loaded from
    /web/vendor/xterm/); without it every pane says so and the rest keeps working. Every text from the server goes
    into the DOM with textContent / setAttribute on fixed names. The token lives in memory only: never in a URL
@@ -16,12 +19,19 @@
   // ---------------------------------------------------------------- pure logic (exported for the node tests)
   const VENDOR_CSS = "/web/vendor/xterm/xterm.css";
   const VENDOR_JS = ["/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js"];
-  const PANES = [
-    { pane: 0, kind: "shell", title: "Terminal" },
-    { pane: 1, kind: "claude", title: "Claude Code 1" },
-    { pane: 2, kind: "claude", title: "Claude Code 2" },
-    { pane: 3, kind: "claude", title: "Claude Code 3" },
-  ];
+  const MAX_CLAUDE = 6;                  // Claude panes 1..6 per repo
+  function paneDef(n) {
+    return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" } : { pane: n, kind: "claude", title: "Claude Code " + n };
+  }
+  const AUTOSTART = [0, 1];              // opening a repo starts these (when not running); the rest only via "+"
+  const PANES = AUTOSTART.map(paneDef);
+  const MODELS = ["default", "opus", "sonnet", "haiku", "fable"];
+  const EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
+  const CTX_AMBER = 150000;
+  const CTX_RED = 300000;
+  const CTX_TIP = "/compact, or New conversation with a short handoff";
+  const POLL_MS = 15000;                 // context meters refreshed while a repo is open
+  const ENTER_MS = 80;                   // a typed slash command, then its Enter
   const STATES = ["running", "exited", "stopped"];
   const RETRY_MIN_MS = 500;
   const RETRY_MAX_MS = 15000;
@@ -70,15 +80,29 @@
     if (!s) return repos;
     return repos.filter((r) => [r.name, r.key, r.path].some((t) => t.toLowerCase().includes(s)));
   }
+  const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
+  function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
+  /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6), in pane order. */
   function normalizePanes(j) {
-    const out = PANES.map((d) => ({ pane: d.pane, state: "stopped", exit_code: null }));
-    for (const x of (j && Array.isArray(j.panes) ? j.panes : [])) {
-      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > 3) continue;
-      out[x.pane] = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
-        exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null };
+    const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
+    for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
+      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > MAX_CLAUDE) continue;
+      by.set(x.pane, { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
+        exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null,
+        model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
+        effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null,
+        context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 });
     }
-    return out;
+    return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
   }
+  function paneState(list, n) { return list.find((x) => x.pane === n) || blankPane(n); }
+  function fmtTokens(n) {
+    if (!Number.isFinite(n) || n < 0) return "";
+    if (n < 1000) return String(Math.round(n));
+    if (n < 1000000) return Math.round(n / 1000) + "k";
+    return (n / 1000000).toFixed(1) + "M";
+  }
+  function ctxLevel(n) { return n === null || !Number.isFinite(n) ? "" : n >= CTX_RED ? "red" : n >= CTX_AMBER ? "amber" : ""; }
   function retryDelay(n) { return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * Math.pow(2, Math.max(0, n))); }
   function clampSize(n) {
     const v = Math.floor(Number(n));
@@ -133,12 +157,14 @@
     };
   }
 
-  const LOGIC = { PANES, NOT_INSTALLED, LOCKED, OPEN_CMD, THEME_VARS, validKey, termHash, shortPath, normalizeRepos, filterRepos,
-    normalizePanes, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, filterRepos, normalizePanes, paneState, fmtTokens,
+    ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   // ---------------------------------------------------------------- the Terminal view
   /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
-   *  confirm(text) -> bool, getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab). */
+   *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
+   *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
     const doc = env.document;
     const win = env.window || {};
@@ -146,7 +172,8 @@
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
-      locked: false, loginP: null, loginErr: "" };
+      locked: false, loginP: null, loginErr: "", sel: 1, grid: null, tabs: null, col: null, plus: null, dlg: null,
+      pollTimer: null, newBusy: false, newErr: "", ready: false };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -178,7 +205,11 @@
     filt.setAttribute("aria-label", "filter repositories");
     const list = el("nav", "tlist");
     list.setAttribute("aria-label", "repositories");
-    side.append(el("div", "thd", "Repositories"), filt, list);
+    const thd = el("div", "thd");
+    const bNewRepo = button("tb tnew", "+ New", "new repository", () => { onNewRepo(); });
+    bNewRepo.setAttribute("title", "Create a new repository (new-repository) and open it");
+    thd.append(el("span", null, "Repositories"), el("span", "sp"), bNewRepo);
+    side.append(thd, filt, list);
     const main = el("section", "tmain");
     host.append(side, main);
     filt.addEventListener("input", () => { S.q = String(filt.value).slice(0, 200); renderList(); });
@@ -255,8 +286,8 @@
       }
       return j || {};
     }
-    async function loadRepos() {
-      if (S.reposBusy) return;
+    async function loadRepos(force) {
+      if (S.reposBusy && !force) return;
       S.reposBusy = true;
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }
       try {
@@ -273,6 +304,25 @@
         S.reposBusy = false;
       }
       if (S.shown) { renderList(); sync(); }
+    }
+    /** "+ New": POST /api/term/repos/new, then the list again and the new repository opened (panes 0 and 1 start). */
+    async function onNewRepo() {
+      if (S.newBusy || S.locked) return;
+      S.newBusy = true;
+      S.newErr = "";
+      setDisabled(bNewRepo, true);
+      try {
+        const j = await api("POST", "/api/term/repos/new", {});
+        if (!j || !validKey(j.key)) throw new Error("bad answer");
+        await loadRepos(true);
+        if (env.go) env.go(j.key); else show(j.key);
+      } catch (e) {
+        if (!(e && e.status === 401)) S.newErr = "New repository failed: " + String(e && e.message || e).slice(0, 200);
+      } finally {
+        S.newBusy = false;
+        setDisabled(bNewRepo, false);
+        if (S.shown) renderList();
+      }
     }
 
     // ---- the xterm adapter, loaded once
@@ -314,6 +364,7 @@
     // ---- sidebar
     function renderList() {
       const kids = [];
+      if (S.newErr) kids.push(el("div", "tempty terr", S.newErr));
       if (S.repos === null) kids.push(el("div", "tempty", S.reposErr || "Loading…"));
       else {
         if (S.reposErr) kids.push(el("div", "tempty terr", S.reposErr));
@@ -332,8 +383,10 @@
       list.replaceChildren(...kids);
     }
 
-    // ---- panes
+    // ---- panes: the Terminal card (pane 0) on the left, the Claude column (tab strip + one card per pane) on the right
     function alive(p) { return !p.dead && p.gen === S.gen; }
+    function claudePanes() { return S.panes.filter((p) => p.def.kind === "claude"); }
+    function paneBy(n) { return S.panes.find((p) => p.def.pane === n) || null; }
     function setMsg(p, text) {
       if (p.msg.textContent !== text) p.msg.textContent = text;
       p.msg.className = text ? "tmsg" : "tmsg hidden";
@@ -345,16 +398,41 @@
       setDisabled(p.bStart, run || p.busy);
       setDisabled(p.bStop, !run || p.busy);
       if (p.bNew) setDisabled(p.bNew, p.busy);
+      if (p.tdot) p.tdot.className = "tdot s-" + p.state;
+      if (p.bClose) setDisabled(p.bClose, p.busy);
+      if (p.bCompact) setDisabled(p.bCompact, !run || p.busy);
+    }
+    function paintMeter(p) {
+      if (!p.ctxEl) return;
+      const lv = ctxLevel(p.ctx);
+      const text = p.ctx === null ? "" : "ctx " + fmtTokens(p.ctx);
+      const tip = CTX_TIP + (p.today ? " (today: " + fmtTokens(p.today) + " tokens)" : "");
+      for (const e of [p.ctxEl, p.tctx]) {
+        e.textContent = text;
+        e.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
+        e.setAttribute("title", tip);
+      }
     }
     function paintGrid() {
       if (!S.grid) return;
-      S.grid.className = S.max === null ? "tgrid" : "tgrid max";
+      S.grid.className = S.max === null ? "tgrid" : "tgrid max m" + S.max;
       for (const p of S.panes) {
-        const on = S.max === p.def.pane;
-        p.card.className = on ? "tcard on" : "tcard";
+        const side = p.def.kind === "shell" ? "term" : "claude";
+        const on = S.max === side;
         p.bMax.textContent = on ? "Restore" : "Maximize";
-        p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
+        p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + (side === "term" ? "the terminal" : "the Claude Code column"));
       }
+    }
+    function paintTabs() {
+      if (!S.tabs) return;
+      const cl = claudePanes();
+      for (const p of cl) {
+        const on = p.def.pane === S.sel;
+        p.tabw.className = on ? "ttabw on" : "ttabw";
+        p.tab.setAttribute("aria-selected", on ? "true" : "false");
+        p.card.className = on ? "tcard" : "tcard off";
+      }
+      setDisabled(S.plus, !S.ready || cl.length >= MAX_CLAUDE || freePane() === null);   // ready: panes list read
     }
     function closeWs(p) {
       const ws = p.ws;
@@ -366,10 +444,20 @@
     function clearTimers(p) {
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
+      if (p.enterTimer !== null) { env.clearTimeout(p.enterTimer); p.enterTimer = null; }
     }
     function send(p, obj) {
       const ws = p.ws;
-      if (ws && p.opened && ws.readyState === 1) ws.send(JSON.stringify(obj));
+      if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+      return false;
+    }
+    /** Type a slash command into a running Claude pane: the text, then Enter on its own a moment later (one chunk
+     *  with the Enter in it would read as a paste). -> false when the pane has no open socket. */
+    function typeLine(p, text) {
+      if (!send(p, { type: "input", data: text })) return false;
+      if (p.enterTimer !== null) env.clearTimeout(p.enterTimer);
+      p.enterTimer = env.setTimeout(() => { p.enterTimer = null; if (alive(p)) send(p, { type: "input", data: "\r" }); }, ENTER_MS);
+      return true;
     }
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened) return;
@@ -400,7 +488,7 @@
     async function reconnect(p) {
       if (!alive(p)) return;
       let st;
-      try { st = normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)))[p.def.pane]; }
+      try { st = paneState(normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key))), p.def.pane); }
       catch (e) { if (alive(p)) scheduleReconnect(p); return; }
       if (!alive(p) || p.busy) return;
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); paint(p); return; }
@@ -438,7 +526,7 @@
           else if (ArrayBuffer.isView(d)) p.term.write(d);
         });
         ws.addEventListener("close", () => {
-          if (p.ws !== ws) return;                  // closed on purpose (stop, repo switch, leaving the tab)
+          if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
           const opened = p.opened;
           p.ws = null;
           p.opened = false;
@@ -499,20 +587,127 @@
     async function onNew(p) {
       if (p.busy) return;
       if (p.state === "running") {
-        const ask = env.confirm || (win.confirm ? win.confirm.bind(win) : null);
-        if (!ask || !ask("Stop " + p.def.title + " and start a new conversation?")) return;
-        if (!(await doStop(p)) || !alive(p)) return;
+        if (!(await ask("Stop " + p.def.title + " and start a new conversation?", "New conversation")) || !alive(p)) return;
+        if (p.busy || !(await doStop(p)) || !alive(p)) return;
       }
       if (await doStart(p, true)) reattach(p);
     }
     function onMax(p) {
-      S.max = S.max === p.def.pane ? null : p.def.pane;
+      const side = p.def.kind === "shell" ? "term" : "claude";
+      S.max = S.max === side ? null : side;
       paintGrid();
-      if (S.max !== null && p.term) p.term.focus();
+      const f = side === "term" ? p : paneBy(S.sel);
+      for (const q of S.panes) scheduleFit(q);
+      if (S.max !== null && f && f.term) f.term.focus();
+    }
+    /** The in-page confirm (never window.confirm): one at a time, a newer one or closing the repo answers false. */
+    function ask(text, okLabel) {
+      dropAsk();
+      return new Promise((resolve) => {
+        const box = el("div", "tconfirm");
+        box.setAttribute("role", "alertdialog");
+        box.setAttribute("aria-label", text);
+        const done = (v) => { if (S.dlg !== d) return; S.dlg = null; if (box.parentNode) box.parentNode.removeChild(box); resolve(v); };
+        const ok = button("tb tok", okLabel, null, () => done(true));
+        const no = button("tb", "Cancel", null, () => done(false));
+        const row = el("div", "trow");
+        row.append(ok, no);
+        box.append(el("p", null, text), row);
+        const d = { box, done };
+        S.dlg = d;
+        main.append(box);
+        try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }
+      });
+    }
+    function dropAsk() { if (S.dlg) S.dlg.done(false); }
+    function freePane() {
+      for (let n = 2; n <= MAX_CLAUDE; n++) if (!paneBy(n)) return n;
+      return null;
+    }
+    function select(n) {
+      const p = paneBy(n);
+      if (!p || p.def.kind !== "claude") return;
+      S.sel = n;
+      paintTabs();
+      scheduleFit(p);
+      if (p.term) p.term.focus();
+    }
+    /** "+": the next free Claude pane gets a tab, is selected and started (its number is taken at once, so a
+     *  double click or a close in flight never hands out one number twice). */
+    function onPlus() {
+      const n = freePane();
+      if (n === null || S.open === null || !S.ready) return;   // before the list: a known pane would be mounted twice
+      const p = buildPane(paneDef(n), S.open, S.gen);
+      addPane(p);
+      select(n);
+      ensureAdapter().then((ad) => {
+        if (!alive(p)) return;
+        mount(p, ad);
+        p.busy = false;
+        paint(p);
+        doStart(p, false).then((ok) => { if (ok) attach(p); });
+      });
+    }
+    async function onClose(p) {
+      if (p.busy || !alive(p) || p.def.pane < 2) return;
+      if (!(await ask("Close " + p.def.title + "? Its session is stopped and its tab forgotten.", "Close")) || !alive(p) || p.busy) return;
+      p.busy = true;
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      closeWs(p);
+      paint(p);
+      try {
+        await api("POST", "/api/term/close", { repo: p.key, pane: p.def.pane });
+      } catch (e) {
+        if (!alive(p)) return;
+        p.busy = false;
+        setMsg(p, "Close failed: " + String(e && e.message || e));
+        paint(p);
+        if (p.state === "running") attach(p);
+        return;
+      }
+      if (alive(p)) removePane(p);
+    }
+    async function onChoice(p, what) {
+      const sel = what === "model" ? p.selModel : p.selEffort;
+      const v = sel.value === "default" ? null : sel.value;
+      const before = { model: p.model, effort: p.effort };
+      const next = Object.assign({}, before, { [what]: v });
+      try {
+        await api("POST", "/api/term/prefs", { repo: p.key, pane: p.def.pane, model: next.model, effort: next.effort });
+      } catch (e) {
+        if (!alive(p)) return;
+        sel.value = before[what] || "default";
+        setMsg(p, "Could not save the " + what + ": " + String(e && e.message || e));
+        return;
+      }
+      if (!alive(p)) return;
+      p.model = next.model;
+      p.effort = next.effort;
+      if (p.state !== "running") { setMsg(p, ""); return; }
+      if (what === "effort" && v === null) { setMsg(p, "Effort default: applies at the next start."); return; }
+      const ok = typeLine(p, "/" + what + " " + (v || "default"));
+      setMsg(p, ok ? "" : "Not connected: the " + what + " applies at the next start.");
+    }
+    function onCompact(p) {
+      if (p.busy || p.state !== "running") return;
+      if (!typeLine(p, "/compact")) setMsg(p, "Not connected: Compact needs the pane's connection.");
+    }
+    function choice(cls, label, values, value, fn) {
+      const s = el("select", cls);
+      s.setAttribute("aria-label", label);
+      for (const v of values) {
+        const o = el("option", null, v);
+        o.setAttribute("value", v);
+        s.append(o);
+      }
+      s.value = value || "default";
+      s.addEventListener("change", fn);
+      return s;
     }
     function buildPane(def, key, gen) {
       const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, ws: null, opened: false, retries: 0, seq: 0,
-        timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false };
+        timer: null, fitTimer: null, enterTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
+        model: null, effort: null, ctx: null, today: 0 };
       p.card = el("div", "tcard");
       p.card.setAttribute("data-k", "pane" + def.pane);
       const hd = el("div", "tch");
@@ -522,44 +717,130 @@
       hd.append(p.dot, el("b", "tt", def.title), p.word, el("span", "sp"));
       p.bStart = button("tb", "Start", "start " + def.title, () => onStart(p));
       p.bStop = button("tb", "Stop", "stop " + def.title, () => onStop(p));
-      hd.append(p.bStart, p.bStop);
       if (def.kind === "claude") {
+        p.selModel = choice("tsel", "model of " + def.title, MODELS, null, () => { onChoice(p, "model"); });
+        p.selEffort = choice("tsel", "effort of " + def.title, EFFORTS, null, () => { onChoice(p, "effort"); });
+        p.ctxEl = el("span", "tctx hidden");
+        p.bCompact = button("tb", "Compact", "compact the conversation of " + def.title, () => onCompact(p));
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
-        hd.append(p.bNew);
-      } else p.bNew = null;
-      p.bMax = button("tb", "Maximize", "maximize " + def.title, () => onMax(p));
+        hd.append(p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+        p.tabw = el("div", "ttabw");
+        p.tdot = el("span", "tdot s-stopped");
+        p.tdot.setAttribute("aria-hidden", "true");
+        p.tab = button("ttab", null, null, () => select(def.pane));
+        p.tab.setAttribute("role", "tab");
+        p.tab.append(p.tdot, el("span", null, def.title));
+        p.tctx = el("span", "tctx hidden");
+        p.tabw.append(p.tab, p.tctx);
+        if (def.pane >= 2) {
+          p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
+          p.tabw.append(p.bClose);
+        }
+      } else {
+        hd.append(p.bStart, p.bStop);
+        p.bNew = null;
+      }
+      p.bMax = button("tb", "Maximize", null, () => onMax(p));
       hd.append(p.bMax);
       p.msg = el("div", "tmsg hidden");
       p.msg.setAttribute("role", "status");
       p.body = el("div", "tbody");
       p.card.append(hd, p.msg, p.body);
       paint(p);
+      paintMeter(p);
       return p;
+    }
+    /** A Claude pane into S.panes, its tab and card into the column, all in pane order. */
+    function addPane(p) {
+      const after = S.panes.find((q) => q.def.pane > p.def.pane) || null;
+      S.panes.splice(after ? S.panes.indexOf(after) : S.panes.length, 0, p);
+      S.tabs.insertBefore(p.tabw, after ? after.tabw : S.plus);
+      S.col.insertBefore(p.card, after ? after.card : null);
+      paintGrid();
+      paintTabs();
+    }
+    function mount(p, ad) {
+      if (ad) {
+        try { p.term = ad.create(p.body, theme(), font()); } catch (e) { p.term = null; }
+      }
+      if (p.term) {
+        p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
+        if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
+      } else p.body.append(el("div", "tnone", NOT_INSTALLED));
+    }
+    function dispose(p) {
+      p.dead = true;
+      closeWs(p);
+      clearTimers(p);
+      if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
+      if (p.offData) { p.offData(); p.offData = null; }
+      if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
+    }
+    function removePane(p) {
+      dispose(p);
+      S.panes = S.panes.filter((q) => q !== p);
+      for (const e of [p.tabw, p.card]) if (e && e.parentNode) e.parentNode.removeChild(e);
+      if (S.sel === p.def.pane) {
+        const left = claudePanes().filter((q) => q.def.pane < p.def.pane);
+        select(left.length ? left[left.length - 1].def.pane : 1);
+      } else paintTabs();
+    }
+    function apply(p, s) {
+      p.model = s.model;
+      p.effort = s.effort;
+      p.ctx = s.context_tokens;
+      p.today = s.tokens_today;
+      if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }
+      paintMeter(p);
+    }
+    /** Every POLL_MS while a repo is open: the context meters (and remembered choices) again. */
+    function schedulePoll() {
+      if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
+      const gen = S.gen;
+      S.pollTimer = env.setTimeout(() => {
+        S.pollTimer = null;
+        if (gen !== S.gen || S.open === null) return;
+        api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
+          if (gen !== S.gen) return;
+          const st = normalizePanes(j);
+          for (const p of S.panes) if (p.def.kind === "claude") apply(p, paneState(st, p.def.pane));
+        }, () => null).then(() => { if (gen === S.gen) schedulePoll(); });
+      }, POLL_MS);
     }
     function closeRepo() {
       S.gen++;
-      for (const p of S.panes) {
-        p.dead = true;
-        closeWs(p);
-        clearTimers(p);
-        if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
-        if (p.offData) { p.offData(); p.offData = null; }
-        if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
-      }
+      dropAsk();
+      if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
+      for (const p of S.panes) dispose(p);
       S.panes = [];
       S.grid = null;
+      S.tabs = null;
+      S.col = null;
+      S.plus = null;
       S.open = null;
       S.max = null;
+      S.sel = 1;
+      S.ready = false;
     }
     function openRepo(repo) {
       closeRepo();
       const gen = S.gen;
       S.open = repo.key;
-      const panes = PANES.map((d) => buildPane(d, repo.key, gen));
-      S.panes = panes;
       const grid = el("div", "tgrid");
       S.grid = grid;
-      for (const p of panes) grid.append(p.card);
+      S.col = el("div", "tcol");
+      S.tabs = el("div", "ttabs");
+      S.tabs.setAttribute("role", "tablist");
+      S.tabs.setAttribute("aria-label", "Claude Code sessions");
+      S.plus = button("tplus", "+", "new Claude Code session", () => onPlus());
+      S.plus.setAttribute("title", "New Claude Code session");
+      S.tabs.append(S.plus);
+      S.col.append(S.tabs);
+      const shell = buildPane(paneDef(0), repo.key, gen);
+      shell.card.className = "tcard tterm";
+      S.panes = [shell];
+      grid.append(shell.card, S.col);
+      addPane(buildPane(paneDef(1), repo.key, gen));
       const title = el("div", "ttitle");
       title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)));
       main.replaceChildren(title, grid);
@@ -567,30 +848,30 @@
       const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key)).then(normalizePanes, (e) => ({ error: e }));
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
-        const th = ad ? theme() : null;
-        const fnt = ad ? font() : "";
-        for (const p of panes) {
-          if (ad) {
-            try { p.term = ad.create(p.body, th, fnt); } catch (e) { p.term = null; }
-          }
-          if (p.term) {
-            p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
-            if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
-          } else p.body.append(el("div", "tnone", NOT_INSTALLED));
+        if (!st.error) {      // every Claude pane the server still knows (running or exited, not forgotten) gets its tab
+          for (const s of st) if (s.pane >= 2 && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
         }
+        const panes = S.panes.slice();
+        for (const p of panes) mount(p, ad);
+        S.ready = true;
+        paintTabs();
         if (st.error) {
           for (const p of panes) { p.busy = false; setMsg(p, "Could not read the panes: " + String(st.error.message || st.error)); paint(p); }
           return;
         }
         for (const p of panes) {
-          const s = st[p.def.pane];
+          const s = paneState(st, p.def.pane);
           p.state = s.state;
           p.exitCode = s.exit_code;
           p.busy = false;
+          if (p.def.kind === "claude") apply(p, s);
           paint(p);
-          // ready at once: every pane that does not run is started, then each gets its socket
-          (p.state === "running" ? Promise.resolve(true) : doStart(p, false)).then((ok) => { if (ok) attach(p); });
+          // panes 0 and 1 start when they do not run; others (2-6) only via "+" or their own Start
+          const go = p.state === "running" ? Promise.resolve(true)
+            : AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
+          go.then((ok) => { if (ok) attach(p); });
         }
+        schedulePoll();
       });
     }
     function placeholder(text) {
@@ -619,7 +900,7 @@
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
       if (repo) { if (S.open !== repo.key) openRepo(repo); return; }
       if (S.key) placeholder("Unknown repository: " + S.key);
-      else placeholder(S.repos.length ? "Pick a repository on the left: four panes open there, a terminal and three Claude Code sessions." : "No repositories.");
+      else placeholder(S.repos.length ? "Pick a repository on the left: a terminal and a Claude Code session open there (+ adds more sessions)." : "No repositories.");
     }
 
     /** The Terminal route shows `key` (null: none picked). Idempotent: the board calls it on every render. */

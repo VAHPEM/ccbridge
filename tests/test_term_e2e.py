@@ -144,8 +144,7 @@ class TestTermE2E(unittest.TestCase):
         self.assertEqual(self.api("/api/term/start", {"repo": key, "pane": 0})[0], 403)   # no token: refused
         st, doc = self.api(f"/api/term/panes?repo={key}", token=token)
         self.assertEqual([(p["pane"], p["kind"], p["state"]) for p in doc["panes"]],
-                         [(0, "shell", "stopped"), (1, "claude", "stopped"), (2, "claude", "stopped"),
-                          (3, "claude", "stopped")])
+                         [(0, "shell", "stopped"), (1, "claude", "stopped")])   # 2..6 only once they have state
 
         self.assertEqual(self.api("/api/term/start", {"repo": key, "pane": 0}, token),
                          (200, {"pane": 0, "state": "running"}))
@@ -175,7 +174,7 @@ class TestTermE2E(unittest.TestCase):
         ws.close_sock()
         st, doc = self.api(f"/api/term/panes?repo={key}", token=token)
         self.assertEqual((doc["panes"][0]["state"], [p["state"] for p in doc["panes"][1:]]),
-                         ("stopped", ["stopped"] * 3))
+                         ("stopped", ["stopped"]))
 
         self.assertEqual(self.api("/api/term/start", {"repo": key, "pane": 0}, token),
                          (200, {"pane": 0, "state": "running"}))

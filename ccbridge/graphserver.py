@@ -98,6 +98,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     code = ""
     web_dir = None
     directory = ""                                # the runs root (`webapi.route` reads it)
+    timeout = 30                                  # R1 F9: a request that stalls (half sent, never read) ends
     term_token = ""                               # the Terminal tab's token (`make_server`: random per start)
 
     def host_ok(self):

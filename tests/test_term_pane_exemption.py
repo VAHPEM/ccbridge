@@ -12,6 +12,8 @@ from term_helpers import ROOT, TermBase, wait_until
 
 from ccbridge import ledgerio, ptyhost, termlaunch, termsess
 
+PROBE_CAP = 120   # seconds; the wait ends on the host's exit event, this only bounds a hang
+
 PROBE = r"""
 import os, sys
 sys.path.insert(0, sys.argv[1])
@@ -44,9 +46,14 @@ class TestPaneExemption(TermBase):
         def cmd(repo_path, pane, *, fresh=False):
             return {"argv": [sys.executable, "-c", PROBE, str(ROOT)], "cwd": real["cwd"], "env": penv}
         termsess.start("probe", str(self.repo), 1, command=cmd)
-        out = wait_until(lambda: b"PROBE_END" in termsess.replay("probe", 1) and termsess.replay("probe", 1),
-                         timeout=20) or b""
+        # replay.bin is written only when the host ends: wait on that event (state.json leaves "running"); the
+        # cap only bounds a hang (under load ~40 the probe's imports + host shutdown took over 20 s)
+        d = termsess.pane_dir("probe", 1)
+        ended = wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=PROBE_CAP)
+        out = wait_until(lambda: termsess.replay("probe", 1), timeout=5) or b""
         text = out.decode(errors="replace")
+        self.assertTrue(ended, f"probe host did not end in {PROBE_CAP} s: {termsess.read_state(d)} {text!r}")
+        self.assertIn("PROBE_END", text, f"state {termsess.read_state(d)}")
         self.assertIn("HAS_HOST_TAG True", text)
         self.assertIn("PANE ALLOWED", text)
         self.assertIn("JOB_TAGGED REFUSED", text)

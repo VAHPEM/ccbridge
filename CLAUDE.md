@@ -49,7 +49,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
 | `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*` incl. `/api/term/*`; else 404, no run files), loopback `Host` only |
 | `ccbridge/ptyhost.py` | Terminal tab: one pane's detached PTY host (socket 0600, 256 KiB replay, resize, exit code, kill) |
-| `ccbridge/termsess.py` | Terminal tab: (repo key, pane 0..3) -> PTY host, command from `termlaunch`; idempotent `start` |
+| `ccbridge/termsess.py` / `termctx.py` | Terminal tab: (repo key, pane 0..6) -> PTY host, idempotent `start`; ctx meter |
 | `ccbridge/termws.py` | RFC 6455 WebSocket server side (masking, fragments, ping, close, 1 MiB cap -> 1009) |
 | `ccbridge/webterm.py` | Terminal tab endpoints (`/api/term/*`): login, cookie / token / Origin checks, WebSocket bridge |
 | `ccbridge/termauth.py` | Terminal login secret (0600) + HMAC cookie, rotate |
@@ -60,7 +60,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
 | `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
-| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (pane 0 login shell, 1-3 claude orchestrators), prompt = `orchestrator_rules/rules.md` + launch facts + override, pane env + token |
+| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (pane 0 login shell, 1-6 claude orchestrators), prompt = `orchestrator_rules/rules.md` + launch facts + override, pane env + token |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway before the lab tools, taint marking of `digest`, `result` |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |

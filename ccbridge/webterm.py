@@ -3,14 +3,22 @@
 every `/api/term/...` path after its loopback-Host check).
 
 GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: the board's repos (order of
-                                         `webruns.runs_doc`) whose path is an existing directory; key = sha256 of
-                                         the real path [:12] (one per distinct path, F3), name = basename
+                                         `webruns.runs_doc`), then `termrepos.extra_repos()`, whose path is an
+                                         existing directory; key = sha256 of the real path [:12] (one per distinct
+                                         path, F3), name = basename
 POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of `termauth` (from the page's URL
                                          fragment) -> 200 + Set-Cookie `ccb_term` (HMAC of the secret); wrong: 403
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
-GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: the 4 panes' kind / state / exit code
+GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0, 1, and
+                                         2-6 while not forgotten): kind / state / exit code; a claude pane also
+                                         model / effort (`termsess.prefs`) and context_tokens / tokens_today
+                                         (`termctx.usage`)
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent)
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
+POST /api/term/close {"repo","pane"}           same rules; pane 2..6: `termsess.forget` (stop + forget the pane)
+POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
+POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501
+                                         {"error": "termrepos missing"} while that module does not import
 GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
                                          is logged); replay, live output, exit frame
 
@@ -21,7 +29,10 @@ header rules, which stop only browsers. Origin rule: no Origin header, or exactl
 without an Origin header Sec-Fetch-Site must be present and `same-origin` (a same-origin GET fetch sends no Origin).
 Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever sent, so a
 page on another site can neither read the token nor send the token header (a custom header needs a preflight it
-never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
+never gets). Repo keys only from the repo list (else 404), pane only 0..6 (else 400).
+Timeouts (R1 F9): `graphserver.Handler.timeout` ends a request that stalls; after the WebSocket upgrade the socket
+gets `ws_io_timeout()` (>= 2 ping intervals: a quiet live browser never trips it; a stalled send ends) and the
+`termws` keepalive (ping every `termws.PING_EVERY` s, close 1001 after `termws.IDLE_TIMEOUT` s without a frame).
 Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
 import hashlib
 import hmac
@@ -30,12 +41,33 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termsess, termws, webruns
+from . import termauth, termctx, termsess, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
-             "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET"}
+             "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
+             "/api/term/prefs": "POST", "/api/term/repos/new": "POST"}
+PANE_POSTS = ("/api/term/start", "/api/term/stop", "/api/term/close", "/api/term/prefs")
+
+
+def ws_io_timeout():
+    """Per blocking operation on an upgraded socket: two ping intervals at least (a live browser answers every ping,
+    so its reads never time out), and a stalled send ends after it."""
+    return max(termws.SEND_TIMEOUT, 2 * termws.PING_EVERY)
+
+
+def termrepos_mod():
+    """`ccbridge.termrepos` (Contract C, a parallel task), or None while it is missing or does not import."""
+    try:
+        from . import termrepos
+    except Exception:  # noqa: BLE001 - ImportError, SyntaxError, ...: all mean "not there yet"
+        return None
+    return termrepos
+
+
+def repo_key(path):
+    return hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
 def send_json(h, status, doc, head=False, store=False, cookie=None):
@@ -85,15 +117,21 @@ def repos(root):
     for r in doc.get("runs") or []:
         if isinstance(r.get("project"), str) and isinstance(r.get("repo"), str) and r["repo"]:
             paths.setdefault(r["project"], []).append(r["repo"])
-    for r in doc.get("repos") or []:
+    extra = []
+    mod = termrepos_mod()
+    if mod is not None:
+        try:
+            extra = [x.get("path") for x in mod.extra_repos() if isinstance(x, dict)]
+        except Exception:  # noqa: BLE001 - a broken extra list never hides the board's repos
+            extra = []
+    for r in list(doc.get("repos") or []) + [{"repo": x} for x in extra]:
         for path in paths.get(r.get("project"), []) + [r.get("repo")]:
             if not isinstance(path, str) or not path or not os.path.isdir(path):
                 continue
-            real = os.path.realpath(path)
-            key = hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12]
+            key = repo_key(path)
             if key not in seen:
                 seen.add(key)
-                out.append({"key": key, "name": os.path.basename(os.path.normpath(path)) or real, "path": path})
+                out.append({"key": key, "name": os.path.basename(os.path.normpath(path)) or path, "path": path})
     return out
 
 
@@ -174,13 +212,14 @@ def route(h, method, head=False):
         return True
     if path == "/api/term/panes":
         key = one("repo")
+        rp = repo_path(h, key) if key else None
         if not key:
             send_json(h, 400, {"error": "repo required"})
-        elif repo_path(h, key) is None:
+        elif rp is None:
             send_json(h, 404, {"error": "unknown repo"})
         else:
             try:
-                send_json(h, 200, {"repo": key, "panes": [termsess.status(key, p) for p in termsess.PANES]})
+                send_json(h, 200, {"repo": key, "panes": [pane_entry(key, rp, p) for p in termsess.listed(key)]})
             except (termsess.TermError, OSError) as e:
                 send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True
@@ -188,23 +227,76 @@ def route(h, method, head=False):
     if isinstance(doc, tuple):
         send_json(h, doc[0], {"error": doc[1]})
         return True
+    if path == "/api/term/repos/new":
+        return new_repo(h)
+    return pane_post(h, path, doc)
+
+
+def pane_entry(key, rp, p):
+    """One entry of GET /api/term/panes: `termsess.status`, plus prefs and the context meter for a claude pane."""
+    st = termsess.status(key, p)
+    if st["kind"] == "claude":
+        st.update(termsess.prefs(key, p))
+        try:
+            st.update(termctx.usage(rp, p))
+        except (OSError, ValueError):
+            st.update(context_tokens=None, tokens_today=0)
+    return st
+
+
+def pane_post(h, path, doc):
+    """POST start / stop / close / prefs {"repo", "pane", ...}."""
     pane, key = pane_of(doc.get("pane")), doc.get("repo")
     if not isinstance(key, str) or not key or pane is None or not isinstance(doc.get("fresh", False), bool):
-        send_json(h, 400, {"error": "repo (string) and pane (0..3) required"})
+        send_json(h, 400, {"error": "repo (string) and pane (0..6) required"})
+        return True
+    if path == "/api/term/close" and pane in termsess.ALWAYS:
+        send_json(h, 400, {"error": f"pane {pane} cannot be closed"})
+        return True
+    choice = {k: doc.get(k) for k in ("model", "effort")}
+    if path == "/api/term/prefs" and (termsess.kind(pane) != "claude" or
+                                      not all(v is None or isinstance(v, str) for v in choice.values())):
+        send_json(h, 400, {"error": "a Claude Code pane and model / effort (string or null) required"})
         return True
     rp = repo_path(h, key)
     if rp is None:
         send_json(h, 404, {"error": "unknown repo"})
         return True
     try:
+        if path == "/api/term/prefs":
+            send_json(h, 200, dict(termsess.set_prefs(key, pane, **choice), pane=pane))
+            return True
         if path == "/api/term/start":
             state = termsess.start(key, rp, pane, fresh=doc.get("fresh", False))
+        elif path == "/api/term/close":
+            state = termsess.forget(key, pane)
         else:
             state = termsess.stop(key, pane)
-    except (termsess.TermError, ValueError, OSError) as e:
+    except ValueError as e:
+        send_json(h, 400 if path == "/api/term/prefs" else 500, {"error": f"{type(e).__name__}: {e}"[:300]})
+        return True
+    except (termsess.TermError, OSError) as e:
         send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True
     send_json(h, 200, {"pane": pane, "state": state})
+    return True
+
+
+def new_repo(h):
+    """POST /api/term/repos/new: `termrepos.create()` -> 200 {"key", "name", "path"}; 501 while it is missing."""
+    mod = termrepos_mod()
+    if mod is None:
+        send_json(h, 501, {"error": "termrepos missing"})
+        return True
+    try:
+        made = mod.create()
+        path = made["path"]
+        if not isinstance(path, str) or not os.path.isdir(path):
+            raise ValueError(f"created repository is not a directory: {path!r}")
+    except (ValueError, KeyError, TypeError, OSError) as e:
+        send_json(h, 400 if isinstance(e, ValueError) else 500, {"error": f"{type(e).__name__}: {e}"[:300]})
+        return True
+    send_json(h, 200, {"key": repo_key(path), "name": str(made.get("name") or os.path.basename(path)), "path": path})
     return True
 
 
@@ -228,7 +320,7 @@ def login(h):
 def websocket(h, key, pane_s):
     pane = pane_of(pane_s)
     if not key or pane is None:
-        send_json(h, 400, {"error": "repo and pane (0..3) required"})
+        send_json(h, 400, {"error": "repo and pane (0..6) required"})
         return True
     if repo_path(h, key) is None:
         send_json(h, 404, {"error": "unknown repo"})
@@ -244,8 +336,13 @@ def websocket(h, key, pane_s):
     h.send_header("Sec-WebSocket-Accept", termws.accept_key(h.headers["Sec-WebSocket-Key"].strip()))
     h.end_headers()
     h.wfile.flush()
+    termws.set_timeouts(h.connection, ws_io_timeout())       # R1 F9: no blocking op on it waits forever
     ws = termws.WebSocket(h.rfile, h.wfile)
-    bridge(h, ws, key, pane)
+    ws.start_keepalive(h.connection, every=termws.PING_EVERY, idle=termws.IDLE_TIMEOUT)
+    try:
+        bridge(h, ws, key, pane)
+    finally:
+        ws.close(1000)                                       # ends the keepalive thread too
     return True
 
 

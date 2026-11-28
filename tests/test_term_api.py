@@ -50,7 +50,7 @@ class TestPanes(ServerBase):
     def test_panes_lifecycle(self):
         p = self.panes()
         self.assertEqual([(x["pane"], x["kind"], x["state"], x["exit_code"]) for x in p],
-                         [(0, "shell", "stopped", None)] + [(i, "claude", "stopped", None) for i in (1, 2, 3)])
+                         [(0, "shell", "stopped", None), (1, "claude", "stopped", None)])   # 2-6 only once started
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "running"}))
         self.assertEqual(self.panes()[1]["state"], "running")

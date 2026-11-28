@@ -1653,6 +1653,7 @@
         if (!mod || typeof mod.createTerm !== "function") throw new Error("no createTerm");
         T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
           setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
+          go: (key) => navigate({ view: "terminal", term: key }, true),
           loginSecret: termSecret }));
         termSecret = null;
       }).catch(() => { Tfail = true; }).then(() => { Tloading = false; S.dirty = true; render(); });

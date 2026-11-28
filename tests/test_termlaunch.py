@@ -56,8 +56,8 @@ class TestPrompt(TermBase):
             self.assertIn(phrase.lower(), p.lower(), phrase)
         self.assertIn("**myrepo**", p)
         self.assertIn(f"`{self.repo}`", p)
-        self.assertIn("pane **2** of 3", p)
-        self.assertIn("panes 1, 3 may run", p)
+        self.assertIn("pane **2** of up to 6", p)
+        self.assertIn("panes (1, 3, 4, 5, 6) may run", p)
         self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
         self.assertIn("There is no `send_later` here", p)
@@ -107,7 +107,7 @@ class TestPrompt(TermBase):
             self.assertIn(f"`{self.repo}`", termlaunch.build_prompt("~/myrepo", 1))
 
     def test_prompt_bad_pane_or_path(self):
-        for pane in (0, 4, -1, "1", True):
+        for pane in (0, 7, -1, "1", True):
             with self.assertRaises(ValueError):
                 termlaunch.build_prompt(str(self.repo), pane)
         with self.assertRaises(ValueError):
@@ -149,7 +149,7 @@ class TestArgv(TermBase):
         self.assertIn("--session-id", a)
 
     def test_argv_bad_pane_or_path(self):
-        for pane in (4, -1, None, 1.0):
+        for pane in (7, -1, None, 1.0):
             with self.assertRaises(ValueError):
                 termlaunch.pane_command(str(self.repo), pane)
         f = self.repo / "file.txt"

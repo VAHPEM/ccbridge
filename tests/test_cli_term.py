@@ -51,9 +51,9 @@ class CliTermTest(unittest.TestCase):
         rc, out, _ = self.run_cli("term", "prompt", str(self.repo), "--pane", "2")
         self.assertEqual(rc, 0)
         self.assertEqual(out, termlaunch.build_prompt(str(self.repo), 2))
-        self.assertIn("orchestrator pane **2** of 3", out)
+        self.assertIn("orchestrator pane **2** of up to 6", out)
         rc, out, _ = self.run_cli("term", "prompt", str(self.repo))
-        self.assertIn("pane **1** of 3", out)
+        self.assertIn("pane **1** of up to 6", out)
 
     def test_term_prompt_bad_pane_or_repo(self):
         rc, _, _ = self.run_cli("term", "prompt", str(self.repo), "--pane", "0")

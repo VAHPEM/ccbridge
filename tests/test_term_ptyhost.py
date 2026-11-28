@@ -151,8 +151,13 @@ class TestPtyHost(TermBase):
         took = time.time() - t0
         st = termsess.status("repo", 0)
         self.assertEqual(st["state"], "stopped")
+        # The discriminator is the exit code, an event, not a wall clock: without draining, ptyhost.reap(block=True)
+        # gives up at its own 5 s deadline with the child unreaped, so exit_code stays None. An int here means the
+        # child was reaped before that deadline, however loaded the machine is (the fixed path took 0.7-3 s alone,
+        # 3.35 s and 5.5 s on whole-suite runs at load averages around 40, so no wall bound near 5 s separates the
+        # two). The wall bound left only catches a hang: stop's own limit, termsess.STOP_WAIT.
         self.assertIsInstance(st["exit_code"], int, st)
-        self.assertLess(took, 3.0)
+        self.assertLess(took, termsess.STOP_WAIT)
         self.assertTrue(wait_until(lambda: not alive(child), timeout=2))
 
     def test_stop_kills_double_forked_descendant(self):

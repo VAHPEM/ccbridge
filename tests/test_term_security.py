@@ -102,7 +102,7 @@ class TestPostAndPanes(SecBase):
             self.assertEqual(st, 404 if key else 400, key)
             st, _, _ = self.req(f"/api/term/panes?repo={key}", headers=self.auth())
             self.assertEqual(st, 404 if key else 400, key)
-        for pane in (4, -1, "x", True, None, 1.0, "01"):
+        for pane in (7, -1, "x", True, None, 1.0, "01"):
             st, doc = self.post("/api/term/start", {"repo": self.key, "pane": pane})
             self.assertEqual(st, 400, pane)
             self.assertIn("error", doc)
@@ -146,7 +146,7 @@ class TestWebSocket(SecBase):
         self.ws_refused(q, cookie=None, want=401)                           # the token is no key (R1 F1)
         self.ws_refused(f"/api/term/ws?repo={self.key}&pane=0", cookie=None, headers={"X-CCB-Token": self.token}, want=401)
         self.ws_refused(f"/api/term/ws?repo=nope&pane=0&token={self.token}", want=404)
-        self.ws_refused(f"/api/term/ws?repo={self.key}&pane=4&token={self.token}", want=400)
+        self.ws_refused(f"/api/term/ws?repo={self.key}&pane=7&token={self.token}", want=400)
         self.ws_refused(f"/api/term/ws?repo={self.key}&pane=x&token={self.token}", want=400)
         ok = self.ws(q)
         self.assertEqual(ok.status, 101)

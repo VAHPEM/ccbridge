@@ -202,11 +202,12 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .dalert{border:1px solid var(--run);border-radius:8px;padding:10px 12px;margin-top:8px}
 .dak{color:var(--run);font-weight:600}.dat{margin:2px 0 4px}
 .dsec{padding:8px 0}
-/* Terminal tab (term.js): a repo column like the Claude app's conversation list, a 2x2 grid of pane cards; board colours only */
+/* Terminal tab (term.js): a repo column like the Claude app's conversation list, then the Terminal (40%) and the Claude Code
+   column (60%: a tab strip over one card per session); board colours only */
 .tpage{padding:16px 32px;max-width:none}
 .term{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;height:calc(100vh - 140px);min-height:420px}
 .tside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--bdm);padding-right:16px}
-.thd{font-size:12px;color:var(--mu);font-weight:600;margin:0 8px 8px}
+.thd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--mu);font-weight:600;margin:0 8px 8px}.thd .sp{flex:1}
 .tfilter{background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;font:13px var(--f);margin-bottom:8px}
 .tlist{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
 .trepo{display:flex;flex-direction:column;padding:6px 10px;border-radius:6px;color:var(--fg);min-width:0}
@@ -215,15 +216,35 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .trepo .tn,.trepo .tp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trepo .tp{color:var(--mu);font:12px var(--m)}
 .tempty{padding:12px 8px;color:var(--mu)}.tempty.terr{color:var(--bad)}.tempty.tbig{padding:48px 16px;text-align:center}
-.tmain{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tmain{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
 .ttitle{display:flex;align-items:center;gap:12px;margin-bottom:12px;min-width:0}
 .ttitle .pill{font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis}
-.tgrid{flex:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-template-rows:repeat(2,minmax(0,1fr));gap:12px;min-height:0}
-.tgrid.max{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
-.tgrid.max .tcard{display:none}.tgrid.max .tcard.on{display:flex}
+.tgrid{flex:1;display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);grid-template-rows:minmax(0,1fr);gap:12px;min-height:0}
+.tgrid.max{grid-template-columns:minmax(0,1fr)}
+.tgrid.mterm .tcol,.tgrid.mclaude .tterm{display:none}
+.tcol{display:flex;flex-direction:column;min-width:0;min-height:0}
+.tcol .tcard{flex:1}.tcol .tcard.off{display:none}
+.ttabs{display:flex;align-items:flex-end;gap:2px;min-width:0;overflow-x:auto;border-bottom:1px solid var(--bd);margin-bottom:-1px}
+.ttabw{display:flex;align-items:center;gap:4px;padding:4px 6px 4px 10px;border:1px solid transparent;border-bottom:0;
+border-radius:6px 6px 0 0;color:var(--mu);white-space:nowrap}
+.ttabw:hover{background:var(--hover)}
+.ttabw.on{background:var(--sub);border-color:var(--bd);color:var(--fg);box-shadow:inset 0 2px 0 #f78166}
+.ttab{display:flex;align-items:center;gap:6px;border:0;background:none;color:inherit;font:13px var(--f);cursor:pointer;padding:0}
+.ttabw.on .ttab{font-weight:600}
+.tx{border:0;background:none;color:var(--mu);font:14px var(--f);line-height:1;cursor:pointer;padding:0 2px;border-radius:4px}
+.tx:hover{color:var(--fg);background:var(--hover)}.tx[disabled]{opacity:.45;cursor:default}
+.tplus{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;font:14px var(--f);line-height:1;
+padding:2px 9px;margin:0 0 4px 6px;cursor:pointer}
+.tplus:hover{background:var(--hover)}.tplus[disabled]{opacity:.45;cursor:default}
+.tctx{font:11px var(--m);color:var(--mu);border:1px solid var(--bdm);border-radius:2em;padding:0 6px;white-space:nowrap}
+.tctx.amber{color:var(--run);border-color:var(--run)}.tctx.red{color:var(--bad);border-color:var(--bad)}.tctx.hidden{display:none}
+.tsel{background:var(--btn);color:var(--fg);border:1px solid var(--bd);border-radius:6px;font:12px var(--f);padding:0 4px;max-width:90px}
+.tconfirm{position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:5;max-width:420px;background:var(--sub);
+border:1px solid var(--bd);border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px var(--shadow,rgba(0,0,0,.4))}
+.tconfirm p{margin:0 0 10px}.tconfirm .trow{display:flex;gap:8px;justify-content:flex-end}.tconfirm .tok{border-color:var(--bad);color:var(--bad)}
 .tcard{display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:8px;background:var(--bg);min-height:0;min-width:0;overflow:hidden}
-.tch{display:flex;align-items:center;gap:8px;padding:6px 10px;background:var(--sub);border-bottom:1px solid var(--bd);min-width:0}
+.tch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--sub);border-bottom:1px solid var(--bd);min-width:0}
 .tch .tt{font-weight:600;white-space:nowrap}.tch .tst{color:var(--mu);font-size:12px;white-space:nowrap}
 .tdot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--mu)}
 .tdot.s-running{background:var(--ok)}.tdot.s-exited{background:var(--bad)}.tdot.s-stopped{background:var(--mu)}
@@ -234,5 +255,5 @@ overflow:hidden;text-overflow:ellipsis}
 .tnone{padding:16px;color:var(--mu);font-size:13px}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}
 .tside{border-right:0;padding-right:0;max-height:240px}
-.tgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:360px}
-.tgrid.max{grid-auto-rows:70vh}}
+.tgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:minmax(360px,auto)}
+.tgrid.max{grid-auto-rows:70vh}.tcol .tcard{min-height:320px}}

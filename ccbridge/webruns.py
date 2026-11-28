@@ -12,7 +12,7 @@ import os
 import re
 import time
 
-from . import config, resources
+from . import config, resources, webusage
 from .webread import graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -411,5 +411,7 @@ def runs_doc(root, now=None):
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t)
-    return {"schema": "ccbridge.runs/2", "slots": slots(ts), "repos": repos_of(runs, helpers, needs, now),
-            "runs": runs, "needs": needs}
+    repos = repos_of(runs, helpers, needs, now)
+    usage = webusage.annotate(root, runs, repos, now)
+    return {"schema": "ccbridge.runs/2", "slots": slots(ts), "repos": repos, "runs": runs, "needs": needs,
+            "usage": usage}

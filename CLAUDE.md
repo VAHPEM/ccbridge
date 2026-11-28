@@ -46,7 +46,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
 | `ccbridge/graphserver.py` | local server of the run board only (`/`, `/web/*`, `/api/*`; every other path 404, no run files), answers only a loopback `Host` |
-| `ccbridge/webapi.py` / `webruns.py` / `webread.py` | the run board's read-only API (`/api/runs.json`, `/api/run/<id>.json`) and web files (`/`, `/web/*`) / runs.json's data (Contract B v2) / its capped, cached file reads |
+| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | the run board's read-only API (`/api/runs.json`, `/api/run/<id>.json`) and web files (`/`, `/web/*`) / runs.json's data (Contract B v2) / its capped, cached file reads / token usage per run and repo + cache / burn alerts from the sessions' stream-json |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `ccbridge/stream.py` | stream-json parsing |

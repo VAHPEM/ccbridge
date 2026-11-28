@@ -160,10 +160,10 @@ class CspStatic(unittest.TestCase):
         with open(os.path.join(FIX, "runs.json"), encoding="utf-8") as f:
             doc = json.load(f)
         self.assertEqual(doc["schema"], "ccbridge.runs/2")
-        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs"})
+        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs", "usage"})
         run_keys = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan", "inferred_plan",
                     "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created", "updated", "finished",
-                    "duration_s", "graph", "data"}
+                    "duration_s", "graph", "data", "tokens"}
         for r in doc["runs"]:
             self.assertEqual(set(r), run_keys, r["id"])
         finished = [r for r in doc["runs"] if not r["open"]]
@@ -173,7 +173,8 @@ class CspStatic(unittest.TestCase):
         self.assertTrue(any(r["inferred_plan"] == PLAN for r in doc["runs"]))
         for x in doc["repos"]:
             self.assertEqual(set(x), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator", "updated",
-                                      "active_plans", "last_run", "activity"})
+                                      "active_plans", "last_run", "activity", "tokens", "tokens_7d", "tokens_24h",
+                                      "alerts"})
             self.assertEqual(len(x["activity"]), 14)
         for n in doc["needs"]:
             self.assertEqual(set(n), {"run", "project", "kind", "node", "text", "who"})
@@ -439,9 +440,10 @@ class App(unittest.TestCase):
         self.assertEqual(out["crumb"], "ccbridge")
         self.assertEqual(out["nav"], "Repositories7")
         self.assertEqual(out["tab"], "(2) ccbridge")
-        self.assertEqual(out["names"], ["ccbridge2 need you", "mast", "labhand", "trafficforge"])   # "other": grouped
+        self.assertEqual(out["names"], ["ccbridge2 need youburning fast", "mast", "labhandlow cache reuse", "trafficforge",
+                                        "wb-tmp", "scratch-probe", "other"])   # API order, one page
         self.assertEqual(out["line0"], "Plan in progress: Run board: one page for a whole run · 2 of 7 steps")
-        self.assertEqual(out["meta0"], " 3 running63 runsupdated 1 min ago")
+        self.assertEqual(out["meta0"], " 3 running63 runs4.8B tokensupdated 1 min ago")
         self.assertEqual(out["line2"], "Last run: beacon — write graph.json next to graph.html (done)")
         self.assertEqual(len(out["bars"]), 14)
         self.assertTrue(all(re.fullmatch(r"h(10|[0-9])", b) for b in out["bars"]))
@@ -510,7 +512,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["subs"][0], "Review in Run board: one page for a whole run · 1 of 3 problems")
         self.assertEqual(out["subs"][1], "Task in Run board: one page for a whole run · 0 of 2 problems · queued: max_parallel 8 reached")
         self.assertIn("Plan · 2 of 7 steps · 5 tasks", out["subs"])
-        self.assertEqual(out["meta"], "today 11:1545m")
+        self.assertEqual(out["meta"], "today 11:1545m24M")
         self.assertEqual(out["lbl"], "checkout")
         self.assertEqual(out["pagerText"], "‹ Previous1234Next ›")
         self.assertEqual(out["kindHash"], "#/r/ccbridge?kind=review")
@@ -799,7 +801,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["b1"], ["banner", "server unreachable, retrying in 5 s", [5000]])
         self.assertEqual(out["d2"], [10000])
         self.assertEqual(out["dmax"], [30000])
-        self.assertEqual(out["kept"], 4)                      # the last good data stays on screen
+        self.assertEqual(out["kept"], 7)                      # the last good data stays on screen
         self.assertEqual(out["after"], ["banner hidden", [2500]])
 
     def test_v3_wrong_shape_runs_keeps_banner(self):
@@ -811,7 +813,7 @@ class App(unittest.TestCase):
           await t.timers.fire();
           return {b1, b2: t.$("banner").className, kept: cls(t.$("page"), "repo").length};
         """)
-        self.assertEqual((out["b1"], out["b2"], out["kept"]), ("banner", "banner", 4))
+        self.assertEqual((out["b1"], out["b2"], out["kept"]), ("banner", "banner", 7))
 
     def test_v3_hashchange_back_forward(self):
         out = app("""
@@ -943,7 +945,7 @@ def js(body, **subs):
 
 @unittest.skipIf(NODE is None, "node not installed")
 class Round3(unittest.TestCase):
-    # ---- R3a: plain Needs-you sentences, Other repositories
+    # ---- R3a: plain Needs-you sentences, home repository pages
     def test_plain_needs_sentence_logic(self):
         out = run_node("""
           const n = (kind, node) => ({run: "r1", project: "p", kind, node: node || null, text: "x"});
@@ -980,36 +982,125 @@ class Round3(unittest.TestCase):
         self.assertFalse(out["cli"])
         self.assertEqual(out["repoNeeds"], ["Ready to finish: beacon — write graph.json next to graph.html"])
 
-    def test_other_repos_split_logic(self):
-        out = run_node("""
-          const now = Date.UTC(2026, 10, 27, 12);
-          const r = (project, runs, hoursAgo) => ({project, runs, updated: new Date(now - hoursAgo * 3600e3).toISOString()});
-          const s = B.splitRepos([r("big", 40, 100), r("fresh", 1, 2), r("old", 3, 30), r("four", 4, 300), r("none", 0, 0.5),
-                                  {project: "noupd", runs: 1, updated: null}], now);
-          return [s.main.map((x) => x.project), s.other.map((x) => x.project)];
-        """)
-        self.assertEqual(out, [["big", "fresh", "four", "none"], ["old", "noupd"]])
+    # 18 repos: the fixture's 7 plus idle01..idle11 (cloned from wb-tmp) -> pages of 8, 8, 2
+    REPOS18 = """
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const tpl = body.repos.find((x) => x.project === "wb-tmp");
+          for (let i = 1; i <= 11; i++) {
+            const n = "idle" + String(i).padStart(2, "0");
+            body.repos.push(Object.assign({}, tpl, {project: n, repo: "/Users/ve/" + n}));
+          }
+          const boot18 = (hash) => H.boot({hash, routes: {"/api/runs.json": {status: 200, body}}});
+          const names = (t) => cls(t.$("page"), "repo").map((r) => r.getAttribute("data-k").slice(5));
+          const pagerTxt = (t) => { const p = cls(t.$("page"), "pager")[0]; return p ? txt(p) : null; };
+          const cur = (t) => { const b = cls(t.$("page"), "pg").find((b) => b.className === "pg on"); return b ? txt(b) : null; };
+          const pgBtn = (t, k) => cls(t.$("page"), "pg").find((b) => b.getAttribute("data-k") === "pg:" + k);
+    """
+    FIX7 = ["ccbridge", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe", "other"]
+    IDLE = ["idle%02d" % i for i in range(1, 12)]
 
-    def test_other_repos_home_group(self):
-        out = app("""
-          const t = await H.boot();
-          const page = t.$("page");
-          const names = () => cls(page, "repo").map((r) => txt(r.findAll((e) => e.tagName === "H3")[0]));
-          const grp = cls(page, "grp")[0];
-          const before = [names(), txt(grp), grp.getAttribute("aria-expanded"), page.childNodes[0].childNodes.slice(-1)[0] === grp];
-          grp.focus();
-          t.app.onKey({key: "Enter", target: grp, preventDefault() {}});
-          const opened = [names(), grp.getAttribute("aria-expanded"), grp.isConnected];
-          grp.click();
-          await t.go("#/?q=wb-tmp");
-          return {before, opened, filtered: names(), closedAgain: cls(t.$("page"), "grp")[0].getAttribute("aria-expanded")};
+    def test_home_repo_pages_logic(self):
+        out = run_node("""
+          const l = Array.from({length: 18}, (_, i) => i);
+          const p = (n) => { const r = B.pageOf(l, n, B.HOME_ROWS); return [r.rows, r.page, r.pages]; };
+          const rt = (h) => { const r = B.parseRoute(h); return [r.page, r.op === undefined, B.routeHash(r)]; };
+          return {eight: B.HOME_ROWS, p1: p(1), p3: p(3), hi: p(9), lo: p(0), exact: B.pageOf(l.slice(0, 8), 2, 8).pages,
+                  home: rt("#/?page=3"), homeQ: rt("#/?q=x&page=2"), p1h: rt("#/?page=1"), op: rt("#/?op=3"),
+                  opPage: rt("#/?op=3&page=2"), split: B.splitRepos === undefined, other: B.OTHER_ROWS === undefined};
         """)
-        self.assertEqual(out["before"], [["ccbridge2 need you", "mast", "labhand", "trafficforge"],
-                                         "▸Other repositories (3) small, idle for a day", "false", True])
-        self.assertEqual(out["opened"], [["ccbridge2 need you", "mast", "labhand", "trafficforge", "wb-tmp", "scratch-probe",
-                                          "other"], "true", True])
-        self.assertEqual(out["filtered"], ["wb-tmp"])            # a filter opens the group
-        self.assertEqual(out["closedAgain"], "true")
+        self.assertEqual(out["eight"], 8)
+        self.assertEqual(out["p1"], [list(range(8)), 1, 3])
+        self.assertEqual(out["p3"], [[16, 17], 3, 3])
+        self.assertEqual(out["hi"], [[16, 17], 3, 3])
+        self.assertEqual(out["lo"], [list(range(8)), 1, 3])
+        self.assertEqual(out["exact"], 1)
+        self.assertEqual(out["home"], [3, True, "#/?page=3"])
+        self.assertEqual(out["homeQ"], [2, True, "#/?q=x&page=2"])
+        self.assertEqual(out["p1h"], [1, True, "#/"])
+        self.assertEqual(out["op"], [1, True, "#/"])               # an old `op` is ignored and dropped
+        self.assertEqual(out["opPage"], [2, True, "#/?page=2"])
+        self.assertTrue(out["split"])
+        self.assertTrue(out["other"])
+
+    def test_home_repo_pages_pager(self):
+        out = app(self.REPOS18 + """
+          const t = await boot18("#/");
+          const page = t.$("page");
+          const full = (r) => [r.className, r.findAll((e) => e.tagName === "P").length, cls(r, "m").length, cls(r, "spark").length];
+          const res = {p1: [names(t), pagerTxt(t), cur(t), pgBtn(t, "prev").getAttribute("disabled"),
+                            cls(page, "repo").map(full).every((f) => JSON.stringify(f) === JSON.stringify(["repo", 1, 1, 1])),
+                            txt(page).includes("Other repositories"), cls(page, "grp").length, cls(page, "cmp").length]};
+          const n2 = pgBtn(t, "2");
+          n2.click(); await t.settle();
+          res.p2 = [t.win.location.hash, names(t), cur(t), pgBtn(t, "2") === n2, n2.getAttribute("aria-current")];
+          pgBtn(t, "next").click(); await t.settle();
+          res.p3 = [t.win.location.hash, names(t), cur(t), pgBtn(t, "next").getAttribute("disabled")];
+          t.win.history.go(-1); await t.settle();
+          res.back = [t.win.location.hash, cur(t)];
+          t.win.history.go(-1); await t.settle();
+          res.back2 = [t.win.location.hash, cur(t)];
+          t.win.history.go(1); await t.settle();
+          res.fwd = [t.win.location.hash, cur(t)];
+          await t.go("#/?page=99");
+          res.clamped = [names(t), cur(t)];
+          await t.go("#/?op=2");
+          res.op = [names(t).length, cur(t), txt(t.$("page")).includes("Other repositories")];
+          const t7 = await H.boot();
+          res.small = [names(t7), pagerTxt(t7), txt(t7.$("page")).includes("Other repositories")];
+          return res;
+        """)
+        f7, idle = self.FIX7, self.IDLE
+        self.assertEqual(out["p1"], [f7 + idle[:1], "‹ Previous123Next ›", "1", "", True, False, 0, 0])
+        self.assertEqual(out["p2"], ["#/?page=2", idle[1:9], "2", True, "page"])
+        self.assertEqual(out["p3"], ["#/?page=3", idle[9:], "3", ""])
+        self.assertEqual(out["back"], ["#/?page=2", "2"])
+        self.assertEqual(out["back2"], ["#/", "1"])
+        self.assertEqual(out["fwd"], ["#/?page=2", "2"])
+        self.assertEqual(out["clamped"], [idle[9:], "3"])
+        self.assertEqual(out["op"], [8, "1", False])                # `op` ignored: page 1
+        self.assertEqual(out["small"], [f7, None, False])          # 7 repos: one page, no pager
+
+    def test_home_repo_pages_filter_and_polling(self):
+        out = app(self.REPOS18 + """
+          const t = await boot18("#/?page=2");
+          const res = {};
+          // a repo page, then back home: the home page is where it was
+          const link = t.links(t.$("page")).find((a) => a.getAttribute("href") === "#/r/idle02");
+          t.app.onDocClick({target: link, button: 0, preventDefault() {}}); await t.settle(); await t.timers.fire();
+          res.repo = t.win.location.hash;
+          t.win.history.go(-1); await t.settle();
+          res.backHome = [t.win.location.hash, cur(t)];
+          // live polling: same nodes, focus kept on the pager button
+          const b = pgBtn(t, "2"); b.focus();
+          const rows = cls(t.$("page"), "repo");
+          await t.timers.fire(); await t.timers.fire();
+          res.stable = [pgBtn(t, "2") === b, t.doc.activeElement === b, cls(t.$("page"), "repo").every((r, i) => r === rows[i])];
+          // filter: the whole list filtered, paged, back at page 1
+          await t.go("#/?page=3");
+          const f = t.$("filter"); f.value = "idle"; f.dispatch("input"); await t.settle();
+          res.filter = [t.win.location.hash, names(t), pagerTxt(t), cur(t)];
+          pgBtn(t, "2").click(); await t.settle();
+          res.filterP2 = [t.win.location.hash, names(t)];
+          f.value = "idle0"; f.dispatch("input"); await t.settle();
+          res.refilter = [t.win.location.hash, cur(t), names(t)];
+          f.value = "zzz-none"; f.dispatch("input"); await t.settle();
+          res.none = [names(t), pagerTxt(t), txt(t.$("page")).includes("No repository matches the filter.")];
+          // the list shrinks under page 3: the page clamps to the new last page
+          await t.go("#/?page=3");
+          body.repos = body.repos.filter((x) => !/^idle(0[6-9]|1[01])$/.test(x.project));
+          await t.timers.fire();
+          res.shrunk = [names(t), cur(t), pagerTxt(t)];
+          return res;
+        """)
+        idle = self.IDLE
+        self.assertEqual(out["filter"], ["#/?q=idle", idle[:8], "‹ Previous12Next ›", "1"])
+        self.assertEqual(out["filterP2"], ["#/?q=idle&page=2", idle[8:]])
+        self.assertEqual(out["refilter"], ["#/?q=idle0", "1", idle[:8]])     # a changed filter: page 1 again
+        self.assertEqual(out["none"], [[], None, True])
+        self.assertEqual(out["repo"], "#/r/idle02")
+        self.assertEqual(out["backHome"], ["#/?page=2", "2"])
+        self.assertEqual(out["stable"], [True, True, True])
+        self.assertEqual(out["shrunk"], [idle[1:5], "2", "‹ Previous12Next ›"])
 
     # ---- R3b: wave boxes
     def test_wave_box_task_title_two_lines(self):
@@ -1422,6 +1513,33 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["purple"], 0)
         self.assertTrue(out["quietAfterNeeds"])
 
+    def test_handling_line_layout(self):
+        """Live check: handling lines used `.row`'s 4-column grid (text squeezed to a word per line, run line clipped)."""
+        css = read("board.css")
+        cols = {}
+        for sels, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            m = re.search(r"grid-template-columns:([^;]+)", body)
+            for sel in (x.strip() for x in sels.split(",")):
+                if m:
+                    cols[sel] = m.group(1).strip()
+        self.assertEqual(cols.get(".row.hrow"), cols.get(".row.nrow"))
+        self.assertEqual(cols.get(".row.hrow"), "20px minmax(0,1fr)")
+        out = app("""
+          const t = await H.boot();
+          const aside = t.$("page").findAll((e) => e.tagName === "ASIDE")[0];
+          const els = (e) => e.childNodes.filter((c) => c.nodeType === 1);
+          const shape = (a) => els(a).map((c) => c.className + ":" + els(c).map((d) => d.className).join(","));
+          const quiet = cls(aside, "box").find((b) => b.hasClass("quiet"));
+          return {need: shape(cls(aside, "nrow")[0]), hand: cls(quiet, "hrow").map(shape),
+                  subs: cls(quiet, "hrow").map((a) => txt(cls(a, "sub")[0]))};
+        """)
+        self.assertEqual(out["need"][1], "mid:tt,sub")
+        self.assertTrue(out["hand"])
+        for h in out["hand"]:
+            self.assertEqual(len(h), 2)
+            self.assertEqual(h[1], out["need"][1])
+        self.assertTrue(all(" · " in s and s.split(" · ")[0] for s in out["subs"]))
+
     def test_needs_split_only_orchestrator_items(self):
         """Ve's report: two `finish` items for settled runs showed as "Needs you"; they are Claude's."""
         out = app(js("""
@@ -1587,6 +1705,287 @@ class NoWaveGrid(unittest.TestCase):
         self.assertIn("display:grid", rule(".graph.sgrid"))                            # beats .graph's flex
         self.assertIn("flex:0 0 240px", rule(".wcol"))
         self.assertIn("display:flex", rule(".wcols"))
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class TokenUsage(unittest.TestCase):
+    """Round 4: tokens per repo (meta line + tooltip), alert chips, the home page's Token usage box, run row tokens."""
+
+    def test_token_usage_format_logic(self):
+        out = run_node("""
+          const f = [0, 950, 999.6, 8200, 12345, 404e6, 1.4e9, 9960, 999960, 84e6, 310000, 9.96e9, null, "x"].map(B.fmtTokens);
+          const t = B.normTokens({input: 1200, cache_write: 3.4e6, cache_read: 1.2e9, output: 50000, total: 1203451200,
+                                  usd: 12.345, sessions: 3});
+          const rows = B.usageRows([{project: "a", tokens_7d: {total: 100}}, {project: "b", tokens_7d: {total: 400}},
+            {project: "c", tokens_7d: {total: 0}}, {project: "d", tokens_7d: null}, {project: "e", tokens_7d: {total: 1}}], 2);
+          const seven = B.usageRows(Array.from({length: 9}, (_, i) => ({project: "p" + i, tokens_7d: {total: i + 1}}))).length;
+          return {f, t, parts: B.tokenParts(t).map((p) => [p.label, p.pct, p.level]), hit: B.fmtPct(B.cacheHit(t)),
+                  ints: [B.fmtInt(1203451200), B.fmtInt(950), B.fmtInt(null)],
+                  pcts: [0, 0.0004, 0.0412, 0.123, 1, 2, null].map(B.fmtPct), nohit: B.cacheHit(B.normTokens({output: 5})),
+                  bad: [B.normTokens(null), B.normTokens({input: -5, total: "x"}).total],
+                  rows, seven, chips: B.ALERT_CHIP};
+        """)
+        self.assertEqual(out["f"], ["0", "950", "1.0k", "8.2k", "12k", "404M", "1.4B", "10k", "1.0M", "84M", "310k",
+                                    "10B", "", ""])
+        self.assertEqual(out["t"]["total"], 1203451200)
+        self.assertEqual(out["parts"], [["Input", "0%", 1], ["Cache write", "0.3%", 1], ["Cache read", "100%", 20],
+                                        ["Output", "0%", 1]])
+        self.assertEqual(out["hit"], "100%")
+        self.assertEqual(out["ints"], ["1,203,451,200", "950", ""])
+        self.assertEqual(out["pcts"], ["0%", "0%", "4.1%", "12%", "100%", "100%", ""])
+        self.assertIsNone(out["nohit"])
+        self.assertEqual(out["bad"], [None, 0])
+        self.assertEqual(out["rows"], [{"project": "b", "total": 400, "level": 20}, {"project": "a", "total": 100, "level": 5}])
+        self.assertEqual(out["seven"], 6)
+        self.assertEqual(out["chips"], {"cache": "low cache reuse", "burn": "burning fast"})
+
+    def test_token_usage_repo_row_and_chips(self):
+        out = app("""
+          const t = await H.boot();
+          const repos = cls(t.$("page"), "repo");
+          const row = (k) => repos.find((r) => r.getAttribute("data-k") === "repo:" + k);
+          const chips = (r) => cls(r, "warn").map((c) => [txt(c), c.getAttribute("title"), c.className]);
+          const tok = (r) => { const e = cls(r, "tok")[0]; return e ? [txt(e), e.getAttribute("title")] : null; };
+          const h3 = (r) => r.findAll((e) => e.tagName === "H3")[0];
+          return {cc: chips(row("ccbridge")), lab: chips(row("labhand")), mast: chips(row("mast")),
+                  ccTok: tok(row("ccbridge")), mastTok: tok(row("mast")), wb: tok(row("wb-tmp")),
+                  chipInH3: cls(h3(row("labhand")), "warn").length,
+                  meta: txt(cls(row("mast"), "m")[0])};
+        """)
+        self.assertEqual(out["cc"], [["burning fast", None, "tokb chip warn"]])        # Round 5: no tooltip, a button
+        self.assertEqual(out["lab"], [["low cache reuse", None, "tokb chip warn"]])
+        self.assertEqual(out["mast"], [])
+        self.assertEqual(out["chipInH3"], 1)                                   # right after the name
+        self.assertEqual(out["mastTok"][0], "1.4B tokens")
+        self.assertIsNone(out["mastTok"][1])
+        self.assertEqual(out["ccTok"][0], "4.8B tokens")
+        self.assertEqual(out["wb"][0], "4.3M tokens")
+        self.assertEqual(out["meta"], " 1 running23 runs1.4B tokensupdated 1 min ago")   # after the run count
+        css = read("board.css")
+        rule = lambda sel: re.search(r"(?:^|})" + re.escape(sel) + r"\{([^}]*)\}", css, re.M).group(1)
+        self.assertIn("color:var(--run)", rule(".chip.warn"))                 # amber, the theme's own colour
+
+    def test_token_usage_box(self):
+        out = app("""
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
+          const box = () => cls(t.$("page"), "usage")[0];
+          const b = box();
+          const heads = cls(t.$("page"), "bh").map((h) => txt(h));
+          const res = {order: heads.slice(-2), head: txt(cls(b, "bh")[0]),
+                       alerts: cls(b, "ualert").map((a) => [txt(a), a.getAttribute("href"), a.getAttribute("title")]),
+                       rows: cls(b, "urow").map((a) => [txt(cls(a, "un")[0]), cls(a, "ubar")[0].childNodes[0].className,
+                                                        txt(cls(a, "uv")[0]), a.getAttribute("href")]),
+                       tip: cls(b, "uv")[0].getAttribute("title"),
+                       inAside: b.parentNode.tagName};
+          const row0 = cls(b, "urow")[0];
+          await t.timers.fire(); await t.timers.fire();
+          res.stable = [box() === b, cls(box(), "urow")[0] === row0];
+          body.repos[0].alerts.push({kind: "burn", level: "warn", value: 310000, text: "job context 310k per turn"});
+          await t.timers.fire();
+          res.two = [cls(box(), "ualert").map((a) => a.getAttribute("data-k")), cls(t.$("page"), "warn").length];
+          for (const x of body.repos) { x.tokens_7d = Object.assign({}, x.tokens_7d, {total: 0}); x.alerts = []; }
+          body.usage.total_7d.total = 0;
+          await t.timers.fire();
+          res.empty = [txt(cls(box(), "bh")[0]), txt(cls(box(), "empty")[0]), cls(box(), "urow").length];
+          delete body.usage;
+          for (const x of body.repos) { delete x.tokens; delete x.tokens_7d; delete x.alerts; }
+          await t.timers.fire();
+          res.old = [txt(cls(box(), "bh")[0]), txt(cls(box(), "empty")[0]), cls(t.$("page"), "tok").length];
+          return res;
+        """)
+        self.assertEqual(out["order"], ["Running now4 of 8 slots", "Token usageLast 7 days · 4.0B"])
+        self.assertEqual(out["inAside"], "ASIDE")
+        self.assertEqual(out["alerts"], [
+            ["ccbridge burning fast: 84M tokens in 24 h, 4.1x its usual day", "#/r/ccbridge", None],
+            ["labhand low cache reuse: cache hit 82% (7 d), below 90%", "#/r/labhand", None]])
+        self.assertEqual(out["rows"], [["ccbridge", "w20", "2.4B", "#/r/ccbridge"], ["mast", "w7", "865M", "#/r/mast"],
+                                       ["labhand", "w4", "456M", "#/r/labhand"],
+                                       ["trafficforge", "w2", "259M", "#/r/trafficforge"],
+                                       ["wb-tmp", "w1", "4.3M", "#/r/wb-tmp"]])
+        self.assertIsNone(out["tip"])
+        self.assertEqual(out["stable"], [True, True])
+        self.assertEqual(out["two"], [["ua:ccbridge:0", "ua:ccbridge:1", "ua:labhand:0"], 2])   # one chip per kind
+        self.assertEqual(out["empty"], ["Token usageLast 7 days · 0", "No sessions in the last 7 days.", 0])
+        self.assertEqual(out["old"], ["Token usageLast 7 days · 0", "No sessions in the last 7 days.", 0])
+
+    def test_token_usage_run_rows(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/mast"});
+          const rows = cls(t.$("page"), "row").filter((a) => cls(a, "meta").length);
+          const toks = rows.map((a) => cls(cls(a, "meta")[0], "tok")[0]).filter(Boolean);
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const r0 = body.runs.find((r) => r.project === "mast");
+          return {n: [rows.length, toks.length], first: [txt(toks[0]), toks[0].getAttribute("title")],
+                  want: r0.tokens.total};
+        """)
+        self.assertGreater(out["n"][0], 0)
+        self.assertEqual(out["n"][0], out["n"][1])                             # every run row with sessions
+        self.assertIsNone(out["first"][1])
+        self.assertRegex(out["first"][0], r"^[0-9.]+[kMB]?$")
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class TokenDetails(unittest.TestCase):
+    """Round 5: every token count and alert chip is a button opening one large details dialog (no tooltips)."""
+    PRE = """
+      const dlgs = (t) => cls(t.doc.body, "dlgbk");
+      const panel = (t) => cls(t.doc.body, "dlg")[0];
+      const btn = (t, k) => cls(t.$("page"), "tokb").find((b) => b.getAttribute("data-k") === k);
+      const texts = (root, c) => cls(root, c).map(txt);
+    """
+
+    def test_token_details_open_on_click_content(self):
+        out = app(self.PRE + """
+          const t = await H.boot();
+          const b = btn(t, "tk:repo:ccbridge");
+          const shape = [b.tagName, b.getAttribute("type"), b.getAttribute("aria-haspopup"), b.getAttribute("aria-expanded"),
+                         txt(b), b.className];
+          const ev = b.click();
+          await t.settle();
+          const p = panel(t);
+          const b2 = btn(t, "tk:repo:ccbridge");
+          return {shape, prevented: !!ev.defaultPrevented, hash: t.win.location.hash, n: dlgs(t).length,
+                  inBody: dlgs(t)[0].parentNode === t.doc.body,
+                  role: [p.getAttribute("role"), p.getAttribute("aria-modal"), p.getAttribute("aria-label")],
+                  title: texts(p, "dtitle"), big: texts(p, "dbig"), exact: txt(cls(cls(p, "dtot")[0], "dmu")[0]),
+                  parts: cls(p, "dpart").map((r) => [txt(cls(r, "dl")[0]), txt(cls(r, "dn")[0]),
+                                                     cls(r, "ubar")[0].childNodes[0].className, txt(cls(r, "dpc")[0])]),
+                  facts: cls(cls(p, "dfacts")[0], "dfacts")[0] ? null : cls(p, "dfacts")[0].childNodes.map(txt),
+                  wins: cls(p, "dwin").map((r) => [txt(cls(r, "dl")[0]), txt(cls(r, "dn")[0]), txt(cls(r, "dmu")[0])]),
+                  alerts: cls(p, "dalert").map((a) => [txt(cls(a, "dak")[0]), txt(cls(a, "dat")[0]), txt(cls(a, "dmu")[0])]),
+                  expanded: [b2 === b, b.getAttribute("aria-expanded")],
+                  focus: t.doc.activeElement && t.doc.activeElement.className};
+        """)
+        self.assertEqual(out["shape"], ["BUTTON", "button", "dialog", "false", "4.8B tokens", "tokb tok"])
+        self.assertTrue(out["prevented"])                                     # inside no link, still no navigation
+        self.assertEqual(out["hash"], "#/")
+        self.assertEqual((out["n"], out["inBody"]), (1, True))
+        self.assertEqual(out["role"], ["dialog", "true", "Token usage: ccbridge"])
+        self.assertEqual(out["title"], ["ccbridge"])
+        self.assertEqual(out["big"], ["4.8B tokens"])
+        self.assertRegex(out["exact"], r"^[0-9,]+ in total$")
+        self.assertEqual([r[0] for r in out["parts"]], ["Input", "Cache write", "Cache read", "Output"])
+        self.assertTrue(all(re.match(r"^[0-9.]+[kMB]?$", r[1]) and re.match(r"^w\d+$", r[2]) and r[3].endswith("%")
+                            for r in out["parts"]), out["parts"])
+        self.assertTrue(out["facts"][0].startswith("Cache hit ") and out["facts"][0].endswith("%"))
+        self.assertRegex(out["facts"][1], r"^\d+ sessions?$")
+        self.assertRegex(out["facts"][2], r"^≈ \$[0-9.]+ at API prices \(subscription: not billed\)$")
+        self.assertEqual([w[:2] for w in out["wins"]], [["Last 7 days", "2.4B"], ["Last 24 hours", "393M"]])
+        self.assertIn("9 sessions", out["wins"][1][2])
+        self.assertEqual(out["alerts"][0][:2], ["burning fast", "84M tokens in 24 h, 4.1x its usual day"])
+        self.assertIn("rotate", out["alerts"][0][2])
+        self.assertEqual(out["expanded"], [True, "true"])
+        self.assertEqual(out["focus"], "dclose dfoc")                         # focus moves into the dialog
+
+    def test_token_details_enter_esc_close_backdrop_focus(self):
+        out = app(self.PRE + """
+          const t = await H.boot();
+          const res = {};
+          const b = btn(t, "al:labhand:cache");
+          b.focus();
+          const k = t.doc.dispatch("keydown", {key: "Enter", target: b});
+          await t.settle();
+          res.enter = [!!k.defaultPrevented, dlgs(t).length, texts(panel(t), "dtitle"), texts(panel(t), "dak"),
+                       t.doc.activeElement.className];
+          t.doc.dispatch("keydown", {key: "/", target: t.doc.activeElement});           // modal: no filter shortcut
+          const tab = t.doc.dispatch("keydown", {key: "Tab", target: t.doc.activeElement});
+          res.trap = [t.doc.activeElement.className, !!tab.defaultPrevented];
+          t.$("filter").focus();                                                      // focus escaped: Tab brings it back
+          t.doc.dispatch("keydown", {key: "Tab", shiftKey: true, target: t.$("filter")});
+          res.back = t.doc.activeElement.className;
+          t.doc.dispatch("keydown", {key: "Escape", target: t.doc.activeElement});
+          await t.settle();
+          res.esc = [dlgs(t).length, t.doc.activeElement === btn(t, "al:labhand:cache"), b.getAttribute("aria-expanded")];
+          const r = btn(t, "tk:repo:mast");
+          r.focus();
+          t.doc.dispatch("keydown", {key: " ", target: r});
+          await t.settle();
+          res.space = texts(panel(t), "dtitle");
+          cls(panel(t), "dclose")[0].click();
+          await t.settle();
+          res.x = [dlgs(t).length, t.doc.activeElement === btn(t, "tk:repo:mast")];
+          const u = btn(t, "tk:u7:trafficforge");
+          u.click(); await t.settle();
+          const bk = dlgs(t)[0];
+          bk.dispatch("click", {target: panel(t)});                                  // a click inside the panel
+          res.inside = dlgs(t).length;
+          bk.dispatch("click", {target: bk});                                        // on the backdrop
+          await t.settle();
+          res.bk = [dlgs(t).length, t.doc.activeElement === btn(t, "tk:u7:trafficforge")];
+          btn(t, "tk:repo:mast").click(); await t.settle();
+          const p1 = panel(t);
+          btn(t, "tk:repo:labhand").click(); await t.settle();                         // another count replaces it
+          res.replace = [dlgs(t).length, panel(t) === p1, texts(panel(t), "dtitle"),
+                         btn(t, "tk:repo:mast").getAttribute("aria-expanded"), btn(t, "tk:repo:labhand").getAttribute("aria-expanded")];
+          return res;
+        """)
+        self.assertEqual(out["enter"], [True, 1, ["labhand"], ["low cache reuse"], "dclose dfoc"])
+        self.assertEqual(out["trap"], ["dclose dfoc", True])
+        self.assertEqual(out["back"], "dclose dfoc")
+        self.assertEqual(out["esc"], [0, True, "false"])
+        self.assertEqual(out["space"], ["mast"])
+        self.assertEqual(out["x"], [0, True])
+        self.assertEqual(out["inside"], 1)
+        self.assertEqual(out["bk"], [0, True])
+        self.assertEqual(out["replace"], [1, True, ["labhand"], "false", "true"])
+
+    def test_token_details_survives_poll_closes_on_navigation(self):
+        out = app(self.PRE + """
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
+          btn(t, "tk:repo:mast").click(); await t.settle();
+          const p = panel(t), bk = dlgs(t)[0], x = cls(p, "dclose")[0], big = cls(p, "dbig")[0];
+          const before = txt(big);
+          const m = body.repos.find((r) => r.project === "mast");
+          m.tokens = Object.assign({}, m.tokens, {total: 2.5e9});
+          const muts = t.doc.mutations;
+          await t.timers.fire(); await t.timers.fire();
+          const res = {before, after: txt(cls(panel(t), "dbig")[0]),
+                       same: [dlgs(t)[0] === bk, panel(t) === p, cls(panel(t), "dclose")[0] === x, cls(panel(t), "dbig")[0] === big],
+                       focus: t.doc.activeElement === x, row: txt(btn(t, "tk:repo:mast"))};
+          await t.go("#/?q=mast");                                                    // same page, filtered
+          res.filtered = dlgs(t).length;
+          await t.go("#/r/mast");                                                     // another page: closed
+          res.nav = dlgs(t).length;
+          const rb = cls(t.$("page"), "tokb").find((b) => (b.getAttribute("data-k") || "").startsWith("tk:run:"));
+          const rowLink = rb.parentNode.parentNode;
+          const ev = rb.click(); await t.settle();
+          res.run = [rowLink.tagName, !!ev.defaultPrevented, t.win.location.hash, texts(panel(t), "dtitle").length,
+                     txt(cls(cls(panel(t), "dht")[0], "dmu")[0]), cls(panel(t), "dwin").length, cls(panel(t), "dpart").length];
+          return res;
+        """)
+        self.assertEqual(out["before"], "1.4B tokens")
+        self.assertEqual(out["after"], "2.5B tokens")                         # updated in place
+        self.assertEqual(out["same"], [True, True, True, True])
+        self.assertTrue(out["focus"])
+        self.assertEqual(out["row"], "2.5B tokens")
+        self.assertEqual(out["filtered"], 1)
+        self.assertEqual(out["nav"], 0)
+        self.assertEqual(out["run"][:4], ["A", True, "#/r/mast", 1])           # the row link does not navigate
+        self.assertEqual(out["run"][4:], ["Run in mast", 0, 4])
+
+    def test_token_details_no_title_left(self):
+        out = app(self.PRE + """
+          const t = await H.boot();
+          const bad = (root) => root.findAll((e) => (e.hasClass("tokb") || e.hasClass("ualert") || e.hasClass("tok") ||
+            e.hasClass("warn") || e.hasClass("uv")) && e.getAttribute("title") !== null).length;
+          const home = [bad(t.$("page")), cls(t.$("page"), "tokb").length];
+          await t.go("#/r/ccbridge");
+          return {home, repo: [bad(t.$("page")), cls(t.$("page"), "tokb").length],
+                  nonButton: cls(t.$("page"), "tok").filter((e) => e.tagName !== "BUTTON").length};
+        """)
+        self.assertEqual(out["home"][0], 0)
+        self.assertGreater(out["home"][1], 5)
+        self.assertEqual(out["repo"][0], 0)
+        self.assertGreater(out["repo"][1], 0)
+        self.assertEqual(out["nonButton"], 0)
+        js_src = read("board.js")
+        self.assertNotIn("tokenTip", js_src)
+        css = read("board.css")
+        self.assertNotIn("cursor:help", css)
+        self.assertRegex(css, r"\.tokb:focus-visible\{outline:2px solid")
+        self.assertRegex(css, r"\.dlg\{width:520px;max-width:100%")
 
 
 if __name__ == "__main__":

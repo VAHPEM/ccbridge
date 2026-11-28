@@ -5,7 +5,7 @@ const fs = require("fs");
 const path = require("path");
 
 const IDS = ["crumb", "nav", "filter", "banner", "page"];
-const ATTR_OK = /^(class|id|role|title|href|type|value|data-k|aria-label|aria-hidden|aria-expanded|aria-current|tabindex|disabled)$/;
+const ATTR_OK = /^(class|id|role|title|href|type|value|data-k|aria-label|aria-hidden|aria-expanded|aria-current|aria-haspopup|aria-modal|tabindex|disabled)$/;
 
 /** Like the browser's NodeList: indexable, length, forEach, iterable; no map / filter. */
 class NodeList {

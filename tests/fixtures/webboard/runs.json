@@ -42,6 +42,41 @@
     5,
     4,
     5
+   ],
+   "tokens": {
+    "input": 47854800,
+    "cache_write": 232095780,
+    "cache_read": 4409819820,
+    "output": 95709600,
+    "total": 4785480000,
+    "usd": 2871.3,
+    "sessions": 125
+   },
+   "tokens_7d": {
+    "input": 23841000,
+    "cache_write": 115628850,
+    "cache_read": 2196948150,
+    "output": 47682000,
+    "total": 2384100000,
+    "usd": 1430.46,
+    "sessions": 63
+   },
+   "tokens_24h": {
+    "input": 3931200,
+    "cache_write": 19066320,
+    "cache_read": 362260080,
+    "output": 7862400,
+    "total": 393120000,
+    "usd": 235.87,
+    "sessions": 9
+   },
+   "alerts": [
+    {
+     "kind": "burn",
+     "level": "warn",
+     "value": 84000000,
+     "text": "84M tokens in 24 h, 4.1x its usual day"
+    }
    ]
   },
   {
@@ -80,7 +115,35 @@
     1,
     2,
     3
-   ]
+   ],
+   "tokens": {
+    "input": 14000000,
+    "cache_write": 67900000,
+    "cache_read": 1290100000,
+    "output": 28000000,
+    "total": 1400000000,
+    "usd": 840.0,
+    "sessions": 40
+   },
+   "tokens_7d": {
+    "input": 8650800,
+    "cache_write": 41956380,
+    "cache_read": 797171220,
+    "output": 17301600,
+    "total": 865080000,
+    "usd": 519.05,
+    "sessions": 23
+   },
+   "tokens_24h": {
+    "input": 2203200,
+    "cache_write": 10685520,
+    "cache_read": 203024880,
+    "output": 4406400,
+    "total": 220320000,
+    "usd": 132.19,
+    "sessions": 5
+   },
+   "alerts": []
   },
   {
    "project": "labhand",
@@ -111,6 +174,41 @@
     1,
     2,
     1
+   ],
+   "tokens": {
+    "input": 8267400,
+    "cache_write": 40096890,
+    "cache_read": 761840910,
+    "output": 16534800,
+    "total": 826740000,
+    "usd": 496.04,
+    "sessions": 30
+   },
+   "tokens_7d": {
+    "input": 4563000,
+    "cache_write": 22130550,
+    "cache_read": 420480450,
+    "output": 9126000,
+    "total": 456300000,
+    "usd": 273.78,
+    "sessions": 14
+   },
+   "tokens_24h": {
+    "input": 378000,
+    "cache_write": 1833300,
+    "cache_read": 34832700,
+    "output": 756000,
+    "total": 37800000,
+    "usd": 22.68,
+    "sessions": 2
+   },
+   "alerts": [
+    {
+     "kind": "cache",
+     "level": "warn",
+     "value": 0.82,
+     "text": "cache hit 82% (7 d), below 90%"
+    }
    ]
   },
   {
@@ -142,7 +240,35 @@
     0,
     0,
     0
-   ]
+   ],
+   "tokens": {
+    "input": 8451000,
+    "cache_write": 40987350,
+    "cache_read": 778759650,
+    "output": 16902000,
+    "total": 845100000,
+    "usd": 507.05,
+    "sessions": 22
+   },
+   "tokens_7d": {
+    "input": 2586600,
+    "cache_write": 12545010,
+    "cache_read": 238355190,
+    "output": 5173200,
+    "total": 258660000,
+    "usd": 155.19,
+    "sessions": 8
+   },
+   "tokens_24h": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "alerts": []
   },
   {
    "project": "wb-tmp",
@@ -173,7 +299,35 @@
     0,
     0,
     0
-   ]
+   ],
+   "tokens": {
+    "input": 43200,
+    "cache_write": 209520,
+    "cache_read": 3980880,
+    "output": 86400,
+    "total": 4320000,
+    "usd": 2.59,
+    "sessions": 2
+   },
+   "tokens_7d": {
+    "input": 43200,
+    "cache_write": 209520,
+    "cache_read": 3980880,
+    "output": 86400,
+    "total": 4320000,
+    "usd": 2.59,
+    "sessions": 2
+   },
+   "tokens_24h": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "alerts": []
   },
   {
    "project": "scratch-probe",
@@ -204,7 +358,35 @@
     0,
     0,
     0
-   ]
+   ],
+   "tokens": {
+    "input": 86400,
+    "cache_write": 419040,
+    "cache_read": 7961760,
+    "output": 172800,
+    "total": 8640000,
+    "usd": 5.19,
+    "sessions": 4
+   },
+   "tokens_7d": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "tokens_24h": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "alerts": []
   },
   {
    "project": "other",
@@ -235,7 +417,35 @@
     0,
     0,
     0
-   ]
+   ],
+   "tokens": {
+    "input": 162000,
+    "cache_write": 785700,
+    "cache_read": 14928300,
+    "output": 324000,
+    "total": 16200000,
+    "usd": 9.72,
+    "sessions": 2
+   },
+   "tokens_7d": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "tokens_24h": {
+    "input": 0,
+    "cache_write": 0,
+    "cache_read": 0,
+    "output": 0,
+    "total": 0,
+    "usd": 0.0,
+    "sessions": 0
+   },
+   "alerts": []
   }
  ],
  "runs": [
@@ -271,7 +481,16 @@
    "finished": null,
    "duration_s": 2700,
    "graph": "/t1127-101500-review-run-board-api/graph.html",
-   "data": "/api/run/t1127-101500-review-run-board-api.json"
+   "data": "/api/run/t1127-101500-review-run-board-api.json",
+   "tokens": {
+    "input": 243000,
+    "cache_write": 1178550,
+    "cache_read": 22392450,
+    "output": 486000,
+    "total": 24300000,
+    "usd": 14.58,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-093000-ccbridge-board-css-polish",
@@ -301,7 +520,16 @@
    "finished": null,
    "duration_s": 9000,
    "graph": "/t1127-093000-ccbridge-board-css-polish/graph.html",
-   "data": "/api/run/t1127-093000-ccbridge-board-css-polish.json"
+   "data": "/api/run/t1127-093000-ccbridge-board-css-polish.json",
+   "tokens": {
+    "input": 810000,
+    "cache_write": 3928500,
+    "cache_read": 74641500,
+    "output": 1620000,
+    "total": 81000000,
+    "usd": 48.6,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-090510-beacon-graph-json",
@@ -332,7 +560,16 @@
    "finished": "2026-11-27T10:20:00Z",
    "duration_s": 4200,
    "graph": "/t1127-090510-beacon-graph-json/graph.html",
-   "data": "/api/run/t1127-090510-beacon-graph-json.json"
+   "data": "/api/run/t1127-090510-beacon-graph-json.json",
+   "tokens": {
+    "input": 378000,
+    "cache_write": 1833300,
+    "cache_read": 34832700,
+    "output": 756000,
+    "total": 37800000,
+    "usd": 22.68,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-090504-ccbridge-run-board-api",
@@ -366,7 +603,16 @@
    "finished": null,
    "duration_s": 10560,
    "graph": "/t1127-090504-ccbridge-run-board-api/graph.html",
-   "data": "/api/run/t1127-090504-ccbridge-run-board-api.json"
+   "data": "/api/run/t1127-090504-ccbridge-run-board-api.json",
+   "tokens": {
+    "input": 950400,
+    "cache_write": 4609440,
+    "cache_read": 87579360,
+    "output": 1900800,
+    "total": 95040000,
+    "usd": 57.02,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-090533-ccbridge-run-board-page",
@@ -400,7 +646,16 @@
    "finished": null,
    "duration_s": 10620,
    "graph": "/t1127-090533-ccbridge-run-board-page/graph.html",
-   "data": "/api/run/t1127-090533-ccbridge-run-board-page.json"
+   "data": "/api/run/t1127-090533-ccbridge-run-board-page.json",
+   "tokens": {
+    "input": 955800,
+    "cache_write": 4635630,
+    "cache_read": 88076970,
+    "output": 1911600,
+    "total": 95580000,
+    "usd": 57.35,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-085000-plan-run-board",
@@ -433,7 +688,16 @@
    "finished": null,
    "duration_s": 10800,
    "graph": "/t1127-085000-plan-run-board/graph.html",
-   "data": "/api/run/t1127-085000-plan-run-board.json"
+   "data": "/api/run/t1127-085000-plan-run-board.json",
+   "tokens": {
+    "input": 972000,
+    "cache_write": 4714200,
+    "cache_read": 89569800,
+    "output": 1944000,
+    "total": 97200000,
+    "usd": 58.32,
+    "sessions": 1
+   }
   },
   {
    "id": "t1127-084820-mast-prepub-audit",
@@ -463,7 +727,16 @@
    "finished": "2026-11-27T09:11:00Z",
    "duration_s": 1380,
    "graph": "/t1127-084820-mast-prepub-audit/graph.html",
-   "data": "/api/run/t1127-084820-mast-prepub-audit.json"
+   "data": "/api/run/t1127-084820-mast-prepub-audit.json",
+   "tokens": {
+    "input": 124200,
+    "cache_write": 602370,
+    "cache_read": 11445030,
+    "output": 248400,
+    "total": 12420000,
+    "usd": 7.45,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-084810-mast-readme-for-github",
@@ -498,7 +771,16 @@
    "finished": null,
    "duration_s": 11520,
    "graph": "/t1127-084810-mast-readme-for-github/graph.html",
-   "data": "/api/run/t1127-084810-mast-readme-for-github.json"
+   "data": "/api/run/t1127-084810-mast-readme-for-github.json",
+   "tokens": {
+    "input": 1036800,
+    "cache_write": 5028480,
+    "cache_read": 95541120,
+    "output": 2073600,
+    "total": 103680000,
+    "usd": 62.21,
+    "sessions": 2
+   }
   },
   {
    "id": "t1127-084800-plan-publish-mast",
@@ -529,7 +811,16 @@
    "finished": null,
    "duration_s": 11580,
    "graph": "/t1127-084800-plan-publish-mast/graph.html",
-   "data": "/api/run/t1127-084800-plan-publish-mast.json"
+   "data": "/api/run/t1127-084800-plan-publish-mast.json",
+   "tokens": {
+    "input": 1042200,
+    "cache_write": 5054670,
+    "cache_read": 96038730,
+    "output": 2084400,
+    "total": 104220000,
+    "usd": 62.53,
+    "sessions": 1
+   }
   },
   {
    "id": "t1126-020200-ccbridge-2",
@@ -559,7 +850,16 @@
    "finished": "2026-11-26T12:00:00Z",
    "duration_s": 5640,
    "graph": "/t1126-020200-ccbridge-2/graph.html",
-   "data": "/api/run/t1126-020200-ccbridge-2.json"
+   "data": "/api/run/t1126-020200-ccbridge-2.json",
+   "tokens": {
+    "input": 507600,
+    "cache_write": 2461860,
+    "cache_read": 46775340,
+    "output": 1015200,
+    "total": 50760000,
+    "usd": 30.46,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-040400-ccbridge-4",
@@ -589,7 +889,16 @@
    "finished": "2026-11-26T12:40:00Z",
    "duration_s": 10080,
    "graph": "/t1126-040400-ccbridge-4/graph.html",
-   "data": "/api/run/t1126-040400-ccbridge-4.json"
+   "data": "/api/run/t1126-040400-ccbridge-4.json",
+   "tokens": {
+    "input": 907200,
+    "cache_write": 4399920,
+    "cache_read": 83598480,
+    "output": 1814400,
+    "total": 90720000,
+    "usd": 54.43,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-060600-labhand-6",
@@ -619,7 +928,16 @@
    "finished": "2026-11-26T12:20:00Z",
    "duration_s": 14520,
    "graph": "/t1126-060600-labhand-6/graph.html",
-   "data": "/api/run/t1126-060600-labhand-6.json"
+   "data": "/api/run/t1126-060600-labhand-6.json",
+   "tokens": {
+    "input": 1306800,
+    "cache_write": 6337980,
+    "cache_read": 120421620,
+    "output": 2613600,
+    "total": 130680000,
+    "usd": 78.41,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-080800-mast-8",
@@ -649,7 +967,16 @@
    "finished": "2026-11-26T09:00:00Z",
    "duration_s": 4560,
    "graph": "/t1126-080800-mast-8/graph.html",
-   "data": "/api/run/t1126-080800-mast-8.json"
+   "data": "/api/run/t1126-080800-mast-8.json",
+   "tokens": {
+    "input": 410400,
+    "cache_write": 1990440,
+    "cache_read": 37818360,
+    "output": 820800,
+    "total": 41040000,
+    "usd": 24.62,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-010100-ccbridge-1",
@@ -679,7 +1006,16 @@
    "finished": "2026-11-26T07:40:00Z",
    "duration_s": 3420,
    "graph": "/t1126-010100-ccbridge-1/graph.html",
-   "data": "/api/run/t1126-010100-ccbridge-1.json"
+   "data": "/api/run/t1126-010100-ccbridge-1.json",
+   "tokens": {
+    "input": 307800,
+    "cache_write": 1492830,
+    "cache_read": 28363770,
+    "output": 615600,
+    "total": 30780000,
+    "usd": 18.47,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-030300-ccbridge-3",
@@ -709,7 +1045,16 @@
    "finished": "2026-11-26T07:20:00Z",
    "duration_s": 7860,
    "graph": "/t1126-030300-ccbridge-3/graph.html",
-   "data": "/api/run/t1126-030300-ccbridge-3.json"
+   "data": "/api/run/t1126-030300-ccbridge-3.json",
+   "tokens": {
+    "input": 707400,
+    "cache_write": 3430890,
+    "cache_read": 65186910,
+    "output": 1414800,
+    "total": 70740000,
+    "usd": 42.44,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-050500-labhand-5",
@@ -739,7 +1084,16 @@
    "finished": "2026-11-26T08:00:00Z",
    "duration_s": 12300,
    "graph": "/t1126-050500-labhand-5/graph.html",
-   "data": "/api/run/t1126-050500-labhand-5.json"
+   "data": "/api/run/t1126-050500-labhand-5.json",
+   "tokens": {
+    "input": 1107000,
+    "cache_write": 5368950,
+    "cache_read": 102010050,
+    "output": 2214000,
+    "total": 110700000,
+    "usd": 66.42,
+    "sessions": 2
+   }
   },
   {
    "id": "t1126-070700-mast-7",
@@ -769,7 +1123,16 @@
    "finished": "2026-11-26T03:40:00Z",
    "duration_s": 2340,
    "graph": "/t1126-070700-mast-7/graph.html",
-   "data": "/api/run/t1126-070700-mast-7.json"
+   "data": "/api/run/t1126-070700-mast-7.json",
+   "tokens": {
+    "input": 210600,
+    "cache_write": 1021410,
+    "cache_read": 19406790,
+    "output": 421200,
+    "total": 21060000,
+    "usd": 12.64,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-090900-ccbridge-9",
@@ -799,7 +1162,16 @@
    "finished": null,
    "duration_s": 6780,
    "graph": "/t1125-090900-ccbridge-9/graph.html",
-   "data": "/api/run/t1125-090900-ccbridge-9.json"
+   "data": "/api/run/t1125-090900-ccbridge-9.json",
+   "tokens": {
+    "input": 610200,
+    "cache_write": 2959470,
+    "cache_read": 56229930,
+    "output": 1220400,
+    "total": 61020000,
+    "usd": 36.61,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-111100-ccbridge-11",
@@ -829,7 +1201,16 @@
    "finished": "2026-11-25T14:00:00Z",
    "duration_s": 11220,
    "graph": "/t1125-111100-ccbridge-11/graph.html",
-   "data": "/api/run/t1125-111100-ccbridge-11.json"
+   "data": "/api/run/t1125-111100-ccbridge-11.json",
+   "tokens": {
+    "input": 1009800,
+    "cache_write": 4897530,
+    "cache_read": 93053070,
+    "output": 2019600,
+    "total": 100980000,
+    "usd": 60.59,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-131300-ccbridge-13",
@@ -859,7 +1240,16 @@
    "finished": "2026-11-25T09:40:00Z",
    "duration_s": 1260,
    "graph": "/t1125-131300-ccbridge-13/graph.html",
-   "data": "/api/run/t1125-131300-ccbridge-13.json"
+   "data": "/api/run/t1125-131300-ccbridge-13.json",
+   "tokens": {
+    "input": 113400,
+    "cache_write": 549990,
+    "cache_read": 10449810,
+    "output": 226800,
+    "total": 11340000,
+    "usd": 6.8,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-151500-mast-15",
@@ -889,7 +1279,16 @@
    "finished": "2026-11-25T10:20:00Z",
    "duration_s": 5700,
    "graph": "/t1125-151500-mast-15/graph.html",
-   "data": "/api/run/t1125-151500-mast-15.json"
+   "data": "/api/run/t1125-151500-mast-15.json",
+   "tokens": {
+    "input": 513000,
+    "cache_write": 2488050,
+    "cache_read": 47272950,
+    "output": 1026000,
+    "total": 51300000,
+    "usd": 30.78,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-101000-ccbridge-10",
@@ -919,7 +1318,16 @@
    "finished": "2026-11-25T08:40:00Z",
    "duration_s": 9000,
    "graph": "/t1125-101000-ccbridge-10/graph.html",
-   "data": "/api/run/t1125-101000-ccbridge-10.json"
+   "data": "/api/run/t1125-101000-ccbridge-10.json",
+   "tokens": {
+    "input": 810000,
+    "cache_write": 3928500,
+    "cache_read": 74641500,
+    "output": 1620000,
+    "total": 81000000,
+    "usd": 48.6,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-121200-ccbridge-12",
@@ -949,7 +1357,16 @@
    "finished": "2026-11-25T09:20:00Z",
    "duration_s": 13440,
    "graph": "/t1125-121200-ccbridge-12/graph.html",
-   "data": "/api/run/t1125-121200-ccbridge-12.json"
+   "data": "/api/run/t1125-121200-ccbridge-12.json",
+   "tokens": {
+    "input": 1209600,
+    "cache_write": 5866560,
+    "cache_read": 111464640,
+    "output": 2419200,
+    "total": 120960000,
+    "usd": 72.58,
+    "sessions": 2
+   }
   },
   {
    "id": "t1125-141400-labhand-14",
@@ -979,7 +1396,16 @@
    "finished": "2026-11-25T05:00:00Z",
    "duration_s": 3480,
    "graph": "/t1125-141400-labhand-14/graph.html",
-   "data": "/api/run/t1125-141400-labhand-14.json"
+   "data": "/api/run/t1125-141400-labhand-14.json",
+   "tokens": {
+    "input": 313200,
+    "cache_write": 1519020,
+    "cache_read": 28861380,
+    "output": 626400,
+    "total": 31320000,
+    "usd": 18.79,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-181800-ccbridge-18",
@@ -1009,7 +1435,16 @@
    "finished": "2026-11-24T15:20:00Z",
    "duration_s": 12360,
    "graph": "/t1124-181800-ccbridge-18/graph.html",
-   "data": "/api/run/t1124-181800-ccbridge-18.json"
+   "data": "/api/run/t1124-181800-ccbridge-18.json",
+   "tokens": {
+    "input": 1112400,
+    "cache_write": 5395140,
+    "cache_read": 102507660,
+    "output": 2224800,
+    "total": 111240000,
+    "usd": 66.74,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-202000-ccbridge-20",
@@ -1039,7 +1474,16 @@
    "finished": "2026-11-24T11:00:00Z",
    "duration_s": 2400,
    "graph": "/t1124-202000-ccbridge-20/graph.html",
-   "data": "/api/run/t1124-202000-ccbridge-20.json"
+   "data": "/api/run/t1124-202000-ccbridge-20.json",
+   "tokens": {
+    "input": 216000,
+    "cache_write": 1047600,
+    "cache_read": 19904400,
+    "output": 432000,
+    "total": 21600000,
+    "usd": 12.96,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-222200-mast-22",
@@ -1069,7 +1513,16 @@
    "finished": "2026-11-24T11:40:00Z",
    "duration_s": 6840,
    "graph": "/t1124-222200-mast-22/graph.html",
-   "data": "/api/run/t1124-222200-mast-22.json"
+   "data": "/api/run/t1124-222200-mast-22.json",
+   "tokens": {
+    "input": 615600,
+    "cache_write": 2985660,
+    "cache_read": 56727540,
+    "output": 1231200,
+    "total": 61560000,
+    "usd": 36.94,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-080000-trafficforge-hostile",
@@ -1099,7 +1552,16 @@
    "finished": "2026-11-24T09:00:00Z",
    "duration_s": 3600,
    "graph": "/t1124-080000-trafficforge-hostile/graph.html",
-   "data": "/api/run/t1124-080000-trafficforge-hostile.json"
+   "data": "/api/run/t1124-080000-trafficforge-hostile.json",
+   "tokens": {
+    "input": 324000,
+    "cache_write": 1571400,
+    "cache_read": 29856600,
+    "output": 648000,
+    "total": 32400000,
+    "usd": 19.44,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-171700-ccbridge-17",
@@ -1129,7 +1591,16 @@
    "finished": "2026-11-24T10:00:00Z",
    "duration_s": 10140,
    "graph": "/t1124-171700-ccbridge-17/graph.html",
-   "data": "/api/run/t1124-171700-ccbridge-17.json"
+   "data": "/api/run/t1124-171700-ccbridge-17.json",
+   "tokens": {
+    "input": 912600,
+    "cache_write": 4426110,
+    "cache_read": 84096090,
+    "output": 1825200,
+    "total": 91260000,
+    "usd": 54.76,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-191900-ccbridge-19",
@@ -1159,7 +1630,16 @@
    "finished": null,
    "duration_s": 14580,
    "graph": "/t1124-191900-ccbridge-19/graph.html",
-   "data": "/api/run/t1124-191900-ccbridge-19.json"
+   "data": "/api/run/t1124-191900-ccbridge-19.json",
+   "tokens": {
+    "input": 1312200,
+    "cache_write": 6364170,
+    "cache_read": 120919230,
+    "output": 2624400,
+    "total": 131220000,
+    "usd": 78.73,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-212100-ccbridge-21",
@@ -1189,7 +1669,16 @@
    "finished": "2026-11-24T06:20:00Z",
    "duration_s": 4620,
    "graph": "/t1124-212100-ccbridge-21/graph.html",
-   "data": "/api/run/t1124-212100-ccbridge-21.json"
+   "data": "/api/run/t1124-212100-ccbridge-21.json",
+   "tokens": {
+    "input": 415800,
+    "cache_write": 2016630,
+    "cache_read": 38315970,
+    "output": 831600,
+    "total": 41580000,
+    "usd": 24.95,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-232300-mast-23",
@@ -1219,7 +1708,16 @@
    "finished": "2026-11-24T07:00:00Z",
    "duration_s": 9060,
    "graph": "/t1124-232300-mast-23/graph.html",
-   "data": "/api/run/t1124-232300-mast-23.json"
+   "data": "/api/run/t1124-232300-mast-23.json",
+   "tokens": {
+    "input": 815400,
+    "cache_write": 3954690,
+    "cache_read": 75139110,
+    "output": 1630800,
+    "total": 81540000,
+    "usd": 48.92,
+    "sessions": 2
+   }
   },
   {
    "id": "t1124-161600-ccbridge-16",
@@ -1249,7 +1747,16 @@
    "finished": "2026-11-24T05:40:00Z",
    "duration_s": 7920,
    "graph": "/t1124-161600-ccbridge-16/graph.html",
-   "data": "/api/run/t1124-161600-ccbridge-16.json"
+   "data": "/api/run/t1124-161600-ccbridge-16.json",
+   "tokens": {
+    "input": 712800,
+    "cache_write": 3457080,
+    "cache_read": 65684520,
+    "output": 1425600,
+    "total": 71280000,
+    "usd": 42.77,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-032700-labhand-27",
@@ -1279,7 +1786,16 @@
    "finished": "2026-11-23T12:20:00Z",
    "duration_s": 3540,
    "graph": "/t1123-032700-labhand-27/graph.html",
-   "data": "/api/run/t1123-032700-labhand-27.json"
+   "data": "/api/run/t1123-032700-labhand-27.json",
+   "tokens": {
+    "input": 318600,
+    "cache_write": 1545210,
+    "cache_read": 29358990,
+    "output": 637200,
+    "total": 31860000,
+    "usd": 19.12,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-052900-mast-29",
@@ -1309,7 +1825,16 @@
    "finished": null,
    "duration_s": 7980,
    "graph": "/t1123-052900-mast-29/graph.html",
-   "data": "/api/run/t1123-052900-mast-29.json"
+   "data": "/api/run/t1123-052900-mast-29.json",
+   "tokens": {
+    "input": 718200,
+    "cache_write": 3483270,
+    "cache_read": 66182130,
+    "output": 1436400,
+    "total": 71820000,
+    "usd": 43.09,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-002400-ccbridge-24",
@@ -1339,7 +1864,16 @@
    "finished": "2026-11-23T11:20:00Z",
    "duration_s": 11280,
    "graph": "/t1123-002400-ccbridge-24/graph.html",
-   "data": "/api/run/t1123-002400-ccbridge-24.json"
+   "data": "/api/run/t1123-002400-ccbridge-24.json",
+   "tokens": {
+    "input": 1015200,
+    "cache_write": 4923720,
+    "cache_read": 93550680,
+    "output": 2030400,
+    "total": 101520000,
+    "usd": 60.91,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-022600-ccbridge-26",
@@ -1369,7 +1903,16 @@
    "finished": "2026-11-23T08:00:00Z",
    "duration_s": 1320,
    "graph": "/t1123-022600-ccbridge-26/graph.html",
-   "data": "/api/run/t1123-022600-ccbridge-26.json"
+   "data": "/api/run/t1123-022600-ccbridge-26.json",
+   "tokens": {
+    "input": 118800,
+    "cache_write": 576180,
+    "cache_read": 10947420,
+    "output": 237600,
+    "total": 11880000,
+    "usd": 7.13,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-042800-labhand-28",
@@ -1399,7 +1942,16 @@
    "finished": "2026-11-23T07:40:00Z",
    "duration_s": 5760,
    "graph": "/t1123-042800-labhand-28/graph.html",
-   "data": "/api/run/t1123-042800-labhand-28.json"
+   "data": "/api/run/t1123-042800-labhand-28.json",
+   "tokens": {
+    "input": 518400,
+    "cache_write": 2514240,
+    "cache_read": 47770560,
+    "output": 1036800,
+    "total": 51840000,
+    "usd": 31.1,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-063000-trafficforge-30",
@@ -1429,7 +1981,16 @@
    "finished": "2026-11-23T08:20:00Z",
    "duration_s": 10200,
    "graph": "/t1123-063000-trafficforge-30/graph.html",
-   "data": "/api/run/t1123-063000-trafficforge-30.json"
+   "data": "/api/run/t1123-063000-trafficforge-30.json",
+   "tokens": {
+    "input": 918000,
+    "cache_write": 4452300,
+    "cache_read": 84593700,
+    "output": 1836000,
+    "total": 91800000,
+    "usd": 55.08,
+    "sessions": 2
+   }
   },
   {
    "id": "t1123-012500-ccbridge-25",
@@ -1459,7 +2020,16 @@
    "finished": "2026-11-23T07:40:00Z",
    "duration_s": 13500,
    "graph": "/t1123-012500-ccbridge-25/graph.html",
-   "data": "/api/run/t1123-012500-ccbridge-25.json"
+   "data": "/api/run/t1123-012500-ccbridge-25.json",
+   "tokens": {
+    "input": 1215000,
+    "cache_write": 5892750,
+    "cache_read": 111962250,
+    "output": 2430000,
+    "total": 121500000,
+    "usd": 72.9,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-100000-wb-tmp",
@@ -1489,7 +2059,16 @@
    "finished": "2026-11-22T12:08:00Z",
    "duration_s": 480,
    "graph": "/t1122-100000-wb-tmp/graph.html",
-   "data": "/api/run/t1122-100000-wb-tmp.json"
+   "data": "/api/run/t1122-100000-wb-tmp.json",
+   "tokens": {
+    "input": 43200,
+    "cache_write": 209520,
+    "cache_read": 3980880,
+    "output": 86400,
+    "total": 4320000,
+    "usd": 2.59,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-123600-mast-36",
@@ -1519,7 +2098,16 @@
    "finished": "2026-11-22T14:20:00Z",
    "duration_s": 9120,
    "graph": "/t1122-123600-mast-36/graph.html",
-   "data": "/api/run/t1122-123600-mast-36.json"
+   "data": "/api/run/t1122-123600-mast-36.json",
+   "tokens": {
+    "input": 820800,
+    "cache_write": 3980880,
+    "cache_read": 75636720,
+    "output": 1641600,
+    "total": 82080000,
+    "usd": 49.25,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-143800-trafficforge-38",
@@ -1549,7 +2137,16 @@
    "finished": "2026-11-22T14:00:00Z",
    "duration_s": 13560,
    "graph": "/t1122-143800-trafficforge-38/graph.html",
-   "data": "/api/run/t1122-143800-trafficforge-38.json"
+   "data": "/api/run/t1122-143800-trafficforge-38.json",
+   "tokens": {
+    "input": 1220400,
+    "cache_write": 5918940,
+    "cache_read": 112459860,
+    "output": 2440800,
+    "total": 122040000,
+    "usd": 73.22,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-073100-ccbridge-31",
@@ -1579,7 +2176,16 @@
    "finished": "2026-11-22T12:40:00Z",
    "duration_s": 12420,
    "graph": "/t1122-073100-ccbridge-31/graph.html",
-   "data": "/api/run/t1122-073100-ccbridge-31.json"
+   "data": "/api/run/t1122-073100-ccbridge-31.json",
+   "tokens": {
+    "input": 1117800,
+    "cache_write": 5421330,
+    "cache_read": 103005270,
+    "output": 2235600,
+    "total": 111780000,
+    "usd": 67.07,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-093300-ccbridge-33",
@@ -1609,7 +2215,16 @@
    "finished": "2026-11-22T09:20:00Z",
    "duration_s": 2460,
    "graph": "/t1122-093300-ccbridge-33/graph.html",
-   "data": "/api/run/t1122-093300-ccbridge-33.json"
+   "data": "/api/run/t1122-093300-ccbridge-33.json",
+   "tokens": {
+    "input": 221400,
+    "cache_write": 1073790,
+    "cache_read": 20402010,
+    "output": 442800,
+    "total": 22140000,
+    "usd": 13.28,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-113500-labhand-35",
@@ -1639,7 +2254,16 @@
    "finished": "2026-11-22T09:00:00Z",
    "duration_s": 6900,
    "graph": "/t1122-113500-labhand-35/graph.html",
-   "data": "/api/run/t1122-113500-labhand-35.json"
+   "data": "/api/run/t1122-113500-labhand-35.json",
+   "tokens": {
+    "input": 621000,
+    "cache_write": 3011850,
+    "cache_read": 57225150,
+    "output": 1242000,
+    "total": 62100000,
+    "usd": 37.26,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-133700-mast-37",
@@ -1669,7 +2293,16 @@
    "finished": "2026-11-22T09:40:00Z",
    "duration_s": 11340,
    "graph": "/t1122-133700-mast-37/graph.html",
-   "data": "/api/run/t1122-133700-mast-37.json"
+   "data": "/api/run/t1122-133700-mast-37.json",
+   "tokens": {
+    "input": 1020600,
+    "cache_write": 4949910,
+    "cache_read": 94048290,
+    "output": 2041200,
+    "total": 102060000,
+    "usd": 61.24,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-153900-trafficforge-39",
@@ -1699,7 +2332,16 @@
    "finished": null,
    "duration_s": 1380,
    "graph": "/t1122-153900-trafficforge-39/graph.html",
-   "data": "/api/run/t1122-153900-trafficforge-39.json"
+   "data": "/api/run/t1122-153900-trafficforge-39.json",
+   "tokens": {
+    "input": 124200,
+    "cache_write": 602370,
+    "cache_read": 11445030,
+    "output": 248400,
+    "total": 12420000,
+    "usd": 7.45,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-083200-ccbridge-32",
@@ -1729,7 +2371,16 @@
    "finished": "2026-11-22T09:00:00Z",
    "duration_s": 14640,
    "graph": "/t1122-083200-ccbridge-32/graph.html",
-   "data": "/api/run/t1122-083200-ccbridge-32.json"
+   "data": "/api/run/t1122-083200-ccbridge-32.json",
+   "tokens": {
+    "input": 1317600,
+    "cache_write": 6390360,
+    "cache_read": 121416840,
+    "output": 2635200,
+    "total": 131760000,
+    "usd": 79.06,
+    "sessions": 2
+   }
   },
   {
    "id": "t1122-103400-ccbridge-34",
@@ -1759,7 +2410,16 @@
    "finished": "2026-11-22T04:40:00Z",
    "duration_s": 4680,
    "graph": "/t1122-103400-ccbridge-34/graph.html",
-   "data": "/api/run/t1122-103400-ccbridge-34.json"
+   "data": "/api/run/t1122-103400-ccbridge-34.json",
+   "tokens": {
+    "input": 421200,
+    "cache_write": 2042820,
+    "cache_read": 38813580,
+    "output": 842400,
+    "total": 42120000,
+    "usd": 25.27,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-214500-mast-45",
@@ -1789,7 +2449,16 @@
    "finished": "2026-11-21T15:20:00Z",
    "duration_s": 14700,
    "graph": "/t1121-214500-mast-45/graph.html",
-   "data": "/api/run/t1121-214500-mast-45.json"
+   "data": "/api/run/t1121-214500-mast-45.json",
+   "tokens": {
+    "input": 1323000,
+    "cache_write": 6416550,
+    "cache_read": 121914450,
+    "output": 2646000,
+    "total": 132300000,
+    "usd": 79.38,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-164000-ccbridge-40",
@@ -1819,7 +2488,16 @@
    "finished": "2026-11-21T10:40:00Z",
    "duration_s": 3600,
    "graph": "/t1121-164000-ccbridge-40/graph.html",
-   "data": "/api/run/t1121-164000-ccbridge-40.json"
+   "data": "/api/run/t1121-164000-ccbridge-40.json",
+   "tokens": {
+    "input": 324000,
+    "cache_write": 1571400,
+    "cache_read": 29856600,
+    "output": 648000,
+    "total": 32400000,
+    "usd": 19.44,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-184200-ccbridge-42",
@@ -1849,7 +2527,16 @@
    "finished": "2026-11-21T10:20:00Z",
    "duration_s": 8040,
    "graph": "/t1121-184200-ccbridge-42/graph.html",
-   "data": "/api/run/t1121-184200-ccbridge-42.json"
+   "data": "/api/run/t1121-184200-ccbridge-42.json",
+   "tokens": {
+    "input": 723600,
+    "cache_write": 3509460,
+    "cache_read": 66679740,
+    "output": 1447200,
+    "total": 72360000,
+    "usd": 43.42,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-204400-ccbridge-44",
@@ -1879,7 +2566,16 @@
    "finished": "2026-11-21T11:00:00Z",
    "duration_s": 12480,
    "graph": "/t1121-204400-ccbridge-44/graph.html",
-   "data": "/api/run/t1121-204400-ccbridge-44.json"
+   "data": "/api/run/t1121-204400-ccbridge-44.json",
+   "tokens": {
+    "input": 1123200,
+    "cache_write": 5447520,
+    "cache_read": 103502880,
+    "output": 2246400,
+    "total": 112320000,
+    "usd": 67.39,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-174100-ccbridge-41",
@@ -1909,7 +2605,16 @@
    "finished": "2026-11-21T06:00:00Z",
    "duration_s": 5820,
    "graph": "/t1121-174100-ccbridge-41/graph.html",
-   "data": "/api/run/t1121-174100-ccbridge-41.json"
+   "data": "/api/run/t1121-174100-ccbridge-41.json",
+   "tokens": {
+    "input": 523800,
+    "cache_write": 2540430,
+    "cache_read": 48268170,
+    "output": 1047600,
+    "total": 52380000,
+    "usd": 31.43,
+    "sessions": 2
+   }
   },
   {
    "id": "t1121-194300-ccbridge-43",
@@ -1939,7 +2644,16 @@
    "finished": "2026-11-21T06:40:00Z",
    "duration_s": 10260,
    "graph": "/t1121-194300-ccbridge-43/graph.html",
-   "data": "/api/run/t1121-194300-ccbridge-43.json"
+   "data": "/api/run/t1121-194300-ccbridge-43.json",
+   "tokens": {
+    "input": 923400,
+    "cache_write": 4478490,
+    "cache_read": 85091310,
+    "output": 1846800,
+    "total": 92340000,
+    "usd": 55.4,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-065400-mast-54",
@@ -1969,7 +2683,16 @@
    "finished": "2026-11-20T13:20:00Z",
    "duration_s": 5880,
    "graph": "/t1120-065400-mast-54/graph.html",
-   "data": "/api/run/t1120-065400-mast-54.json"
+   "data": "/api/run/t1120-065400-mast-54.json",
+   "tokens": {
+    "input": 529200,
+    "cache_write": 2566620,
+    "cache_read": 48765780,
+    "output": 1058400,
+    "total": 52920000,
+    "usd": 31.75,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-234700-ccbridge-47",
@@ -1999,7 +2722,16 @@
    "finished": "2026-11-20T12:00:00Z",
    "duration_s": 4740,
    "graph": "/t1120-234700-ccbridge-47/graph.html",
-   "data": "/api/run/t1120-234700-ccbridge-47.json"
+   "data": "/api/run/t1120-234700-ccbridge-47.json",
+   "tokens": {
+    "input": 426600,
+    "cache_write": 2069010,
+    "cache_read": 39311190,
+    "output": 853200,
+    "total": 42660000,
+    "usd": 25.6,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-085600-trafficforge-56",
@@ -2029,7 +2761,16 @@
    "finished": "2026-11-20T13:00:00Z",
    "duration_s": 10320,
    "graph": "/t1120-085600-trafficforge-56/graph.html",
-   "data": "/api/run/t1120-085600-trafficforge-56.json"
+   "data": "/api/run/t1120-085600-trafficforge-56.json",
+   "tokens": {
+    "input": 928800,
+    "cache_write": 4504680,
+    "cache_read": 85588920,
+    "output": 1857600,
+    "total": 92880000,
+    "usd": 55.73,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-014900-ccbridge-49",
@@ -2059,7 +2800,16 @@
    "finished": null,
    "duration_s": 9180,
    "graph": "/t1120-014900-ccbridge-49/graph.html",
-   "data": "/api/run/t1120-014900-ccbridge-49.json"
+   "data": "/api/run/t1120-014900-ccbridge-49.json",
+   "tokens": {
+    "input": 826200,
+    "cache_write": 4007070,
+    "cache_read": 76134330,
+    "output": 1652400,
+    "total": 82620000,
+    "usd": 49.57,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-035100-ccbridge-51",
@@ -2089,7 +2839,16 @@
    "finished": "2026-11-20T12:20:00Z",
    "duration_s": 13620,
    "graph": "/t1120-035100-ccbridge-51/graph.html",
-   "data": "/api/run/t1120-035100-ccbridge-51.json"
+   "data": "/api/run/t1120-035100-ccbridge-51.json",
+   "tokens": {
+    "input": 1225800,
+    "cache_write": 5945130,
+    "cache_read": 112957470,
+    "output": 2451600,
+    "total": 122580000,
+    "usd": 73.55,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-055300-labhand-53",
@@ -2119,7 +2878,16 @@
    "finished": "2026-11-20T09:00:00Z",
    "duration_s": 3660,
    "graph": "/t1120-055300-labhand-53/graph.html",
-   "data": "/api/run/t1120-055300-labhand-53.json"
+   "data": "/api/run/t1120-055300-labhand-53.json",
+   "tokens": {
+    "input": 329400,
+    "cache_write": 1597590,
+    "cache_read": 30354210,
+    "output": 658800,
+    "total": 32940000,
+    "usd": 19.76,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-224600-ccbridge-46",
@@ -2149,7 +2917,16 @@
    "finished": "2026-11-20T07:40:00Z",
    "duration_s": 2520,
    "graph": "/t1120-224600-ccbridge-46/graph.html",
-   "data": "/api/run/t1120-224600-ccbridge-46.json"
+   "data": "/api/run/t1120-224600-ccbridge-46.json",
+   "tokens": {
+    "input": 226800,
+    "cache_write": 1099980,
+    "cache_read": 20899620,
+    "output": 453600,
+    "total": 22680000,
+    "usd": 13.61,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-075500-mast-55",
@@ -2179,7 +2956,16 @@
    "finished": "2026-11-20T08:40:00Z",
    "duration_s": 8100,
    "graph": "/t1120-075500-mast-55/graph.html",
-   "data": "/api/run/t1120-075500-mast-55.json"
+   "data": "/api/run/t1120-075500-mast-55.json",
+   "tokens": {
+    "input": 729000,
+    "cache_write": 3535650,
+    "cache_read": 67177350,
+    "output": 1458000,
+    "total": 72900000,
+    "usd": 43.74,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-004800-ccbridge-48",
@@ -2209,7 +2995,16 @@
    "finished": "2026-11-20T07:20:00Z",
    "duration_s": 6960,
    "graph": "/t1120-004800-ccbridge-48/graph.html",
-   "data": "/api/run/t1120-004800-ccbridge-48.json"
+   "data": "/api/run/t1120-004800-ccbridge-48.json",
+   "tokens": {
+    "input": 626400,
+    "cache_write": 3038040,
+    "cache_read": 57722760,
+    "output": 1252800,
+    "total": 62640000,
+    "usd": 37.58,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-025000-ccbridge-50",
@@ -2239,7 +3034,16 @@
    "finished": "2026-11-20T08:00:00Z",
    "duration_s": 11400,
    "graph": "/t1120-025000-ccbridge-50/graph.html",
-   "data": "/api/run/t1120-025000-ccbridge-50.json"
+   "data": "/api/run/t1120-025000-ccbridge-50.json",
+   "tokens": {
+    "input": 1026000,
+    "cache_write": 4976100,
+    "cache_read": 94545900,
+    "output": 2052000,
+    "total": 102600000,
+    "usd": 61.56,
+    "sessions": 2
+   }
   },
   {
    "id": "t1120-045200-labhand-52",
@@ -2269,7 +3073,16 @@
    "finished": "2026-11-20T03:40:00Z",
    "duration_s": 1440,
    "graph": "/t1120-045200-labhand-52/graph.html",
-   "data": "/api/run/t1120-045200-labhand-52.json"
+   "data": "/api/run/t1120-045200-labhand-52.json",
+   "tokens": {
+    "input": 129600,
+    "cache_write": 628560,
+    "cache_read": 11942640,
+    "output": 259200,
+    "total": 12960000,
+    "usd": 7.78,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-150300-trafficforge-63",
@@ -2299,7 +3112,16 @@
    "finished": "2026-11-19T14:20:00Z",
    "duration_s": 11460,
    "graph": "/t1119-150300-trafficforge-63/graph.html",
-   "data": "/api/run/t1119-150300-trafficforge-63.json"
+   "data": "/api/run/t1119-150300-trafficforge-63.json",
+   "tokens": {
+    "input": 1031400,
+    "cache_write": 5002290,
+    "cache_read": 95043510,
+    "output": 2062800,
+    "total": 103140000,
+    "usd": 61.88,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-105800-ccbridge-58",
@@ -2329,7 +3151,16 @@
    "finished": "2026-11-19T13:40:00Z",
    "duration_s": 14760,
    "graph": "/t1119-105800-ccbridge-58/graph.html",
-   "data": "/api/run/t1119-105800-ccbridge-58.json"
+   "data": "/api/run/t1119-105800-ccbridge-58.json",
+   "tokens": {
+    "input": 1328400,
+    "cache_write": 6442740,
+    "cache_read": 122412060,
+    "output": 2656800,
+    "total": 132840000,
+    "usd": 79.7,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-120000-labhand-60",
@@ -2359,7 +3190,16 @@
    "finished": "2026-11-19T10:20:00Z",
    "duration_s": 4800,
    "graph": "/t1119-120000-labhand-60/graph.html",
-   "data": "/api/run/t1119-120000-labhand-60.json"
+   "data": "/api/run/t1119-120000-labhand-60.json",
+   "tokens": {
+    "input": 432000,
+    "cache_write": 2095200,
+    "cache_read": 39808800,
+    "output": 864000,
+    "total": 43200000,
+    "usd": 25.92,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-140200-trafficforge-62",
@@ -2389,7 +3229,16 @@
    "finished": "2026-11-19T10:00:00Z",
    "duration_s": 9240,
    "graph": "/t1119-140200-trafficforge-62/graph.html",
-   "data": "/api/run/t1119-140200-trafficforge-62.json"
+   "data": "/api/run/t1119-140200-trafficforge-62.json",
+   "tokens": {
+    "input": 831600,
+    "cache_write": 4033260,
+    "cache_read": 76631940,
+    "output": 1663200,
+    "total": 83160000,
+    "usd": 49.9,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-095700-ccbridge-57",
@@ -2419,7 +3268,16 @@
    "finished": "2026-11-19T09:20:00Z",
    "duration_s": 12540,
    "graph": "/t1119-095700-ccbridge-57/graph.html",
-   "data": "/api/run/t1119-095700-ccbridge-57.json"
+   "data": "/api/run/t1119-095700-ccbridge-57.json",
+   "tokens": {
+    "input": 1128600,
+    "cache_write": 5473710,
+    "cache_read": 104000490,
+    "output": 2257200,
+    "total": 112860000,
+    "usd": 67.72,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-115900-ccbridge-59",
@@ -2449,7 +3307,16 @@
    "finished": null,
    "duration_s": 2580,
    "graph": "/t1119-115900-ccbridge-59/graph.html",
-   "data": "/api/run/t1119-115900-ccbridge-59.json"
+   "data": "/api/run/t1119-115900-ccbridge-59.json",
+   "tokens": {
+    "input": 232200,
+    "cache_write": 1126170,
+    "cache_read": 21397230,
+    "output": 464400,
+    "total": 23220000,
+    "usd": 13.93,
+    "sessions": 2
+   }
   },
   {
    "id": "t1119-130100-mast-61",
@@ -2479,7 +3346,16 @@
    "finished": "2026-11-19T05:40:00Z",
    "duration_s": 7020,
    "graph": "/t1119-130100-mast-61/graph.html",
-   "data": "/api/run/t1119-130100-mast-61.json"
+   "data": "/api/run/t1119-130100-mast-61.json",
+   "tokens": {
+    "input": 631800,
+    "cache_write": 3064230,
+    "cache_read": 58220370,
+    "output": 1263600,
+    "total": 63180000,
+    "usd": 37.91,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-150000-scratch-probe-2",
@@ -2509,7 +3385,16 @@
    "finished": null,
    "duration_s": 240,
    "graph": "/t1118-150000-scratch-probe-2/graph.html",
-   "data": "/api/run/t1118-150000-scratch-probe-2.json"
+   "data": "/api/run/t1118-150000-scratch-probe-2.json",
+   "tokens": {
+    "input": 21600,
+    "cache_write": 104760,
+    "cache_read": 1990440,
+    "output": 43200,
+    "total": 2160000,
+    "usd": 1.3,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-140000-scratch-probe-1",
@@ -2539,7 +3424,16 @@
    "finished": "2026-11-18T12:12:00Z",
    "duration_s": 720,
    "graph": "/t1118-140000-scratch-probe-1/graph.html",
-   "data": "/api/run/t1118-140000-scratch-probe-1.json"
+   "data": "/api/run/t1118-140000-scratch-probe-1.json",
+   "tokens": {
+    "input": 64800,
+    "cache_write": 314280,
+    "cache_read": 5971320,
+    "output": 129600,
+    "total": 6480000,
+    "usd": 3.89,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-170500-ccbridge-65",
@@ -2569,7 +3463,16 @@
    "finished": "2026-11-18T11:00:00Z",
    "duration_s": 1500,
    "graph": "/t1118-170500-ccbridge-65/graph.html",
-   "data": "/api/run/t1118-170500-ccbridge-65.json"
+   "data": "/api/run/t1118-170500-ccbridge-65.json",
+   "tokens": {
+    "input": 135000,
+    "cache_write": 654750,
+    "cache_read": 12440250,
+    "output": 270000,
+    "total": 13500000,
+    "usd": 8.1,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-190700-ccbridge-67",
@@ -2599,7 +3502,16 @@
    "finished": "2026-11-18T10:40:00Z",
    "duration_s": 5940,
    "graph": "/t1118-190700-ccbridge-67/graph.html",
-   "data": "/api/run/t1118-190700-ccbridge-67.json"
+   "data": "/api/run/t1118-190700-ccbridge-67.json",
+   "tokens": {
+    "input": 534600,
+    "cache_write": 2592810,
+    "cache_read": 49263390,
+    "output": 1069200,
+    "total": 53460000,
+    "usd": 32.08,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-210900-mast-69",
@@ -2629,7 +3541,16 @@
    "finished": null,
    "duration_s": 10380,
    "graph": "/t1118-210900-mast-69/graph.html",
-   "data": "/api/run/t1118-210900-mast-69.json"
+   "data": "/api/run/t1118-210900-mast-69.json",
+   "tokens": {
+    "input": 934200,
+    "cache_write": 4530870,
+    "cache_read": 86086530,
+    "output": 1868400,
+    "total": 93420000,
+    "usd": 56.05,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-160400-ccbridge-64",
@@ -2659,7 +3580,16 @@
    "finished": "2026-11-18T10:40:00Z",
    "duration_s": 13680,
    "graph": "/t1118-160400-ccbridge-64/graph.html",
-   "data": "/api/run/t1118-160400-ccbridge-64.json"
+   "data": "/api/run/t1118-160400-ccbridge-64.json",
+   "tokens": {
+    "input": 1231200,
+    "cache_write": 5971320,
+    "cache_read": 113455080,
+    "output": 2462400,
+    "total": 123120000,
+    "usd": 73.87,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-180600-ccbridge-66",
@@ -2689,7 +3619,16 @@
    "finished": "2026-11-18T06:20:00Z",
    "duration_s": 3720,
    "graph": "/t1118-180600-ccbridge-66/graph.html",
-   "data": "/api/run/t1118-180600-ccbridge-66.json"
+   "data": "/api/run/t1118-180600-ccbridge-66.json",
+   "tokens": {
+    "input": 334800,
+    "cache_write": 1623780,
+    "cache_read": 30851820,
+    "output": 669600,
+    "total": 33480000,
+    "usd": 20.09,
+    "sessions": 2
+   }
   },
   {
    "id": "t1118-200800-mast-68",
@@ -2719,7 +3658,16 @@
    "finished": "2026-11-18T07:00:00Z",
    "duration_s": 8160,
    "graph": "/t1118-200800-mast-68/graph.html",
-   "data": "/api/run/t1118-200800-mast-68.json"
+   "data": "/api/run/t1118-200800-mast-68.json",
+   "tokens": {
+    "input": 734400,
+    "cache_write": 3561840,
+    "cache_read": 67674960,
+    "output": 1468800,
+    "total": 73440000,
+    "usd": 44.06,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-001200-ccbridge-72",
@@ -2749,7 +3697,16 @@
    "finished": "2026-11-17T12:20:00Z",
    "duration_s": 2640,
    "graph": "/t1117-001200-ccbridge-72/graph.html",
-   "data": "/api/run/t1117-001200-ccbridge-72.json"
+   "data": "/api/run/t1117-001200-ccbridge-72.json",
+   "tokens": {
+    "input": 237600,
+    "cache_write": 1152360,
+    "cache_read": 21894840,
+    "output": 475200,
+    "total": 23760000,
+    "usd": 14.26,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-021400-ccbridge-74",
@@ -2779,7 +3736,16 @@
    "finished": "2026-11-17T12:00:00Z",
    "duration_s": 7080,
    "graph": "/t1117-021400-ccbridge-74/graph.html",
-   "data": "/api/run/t1117-021400-ccbridge-74.json"
+   "data": "/api/run/t1117-021400-ccbridge-74.json",
+   "tokens": {
+    "input": 637200,
+    "cache_write": 3090420,
+    "cache_read": 58717980,
+    "output": 1274400,
+    "total": 63720000,
+    "usd": 38.23,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-041600-labhand-76",
@@ -2809,7 +3775,16 @@
    "finished": "2026-11-17T12:40:00Z",
    "duration_s": 11520,
    "graph": "/t1117-041600-labhand-76/graph.html",
-   "data": "/api/run/t1117-041600-labhand-76.json"
+   "data": "/api/run/t1117-041600-labhand-76.json",
+   "tokens": {
+    "input": 1036800,
+    "cache_write": 5028480,
+    "cache_read": 95541120,
+    "output": 2073600,
+    "total": 103680000,
+    "usd": 62.21,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-061800-trafficforge-78",
@@ -2839,7 +3814,16 @@
    "finished": "2026-11-17T09:20:00Z",
    "duration_s": 1560,
    "graph": "/t1117-061800-trafficforge-78/graph.html",
-   "data": "/api/run/t1117-061800-trafficforge-78.json"
+   "data": "/api/run/t1117-061800-trafficforge-78.json",
+   "tokens": {
+    "input": 140400,
+    "cache_write": 680940,
+    "cache_read": 12937860,
+    "output": 280800,
+    "total": 14040000,
+    "usd": 8.42,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-231100-ccbridge-71",
@@ -2869,7 +3853,16 @@
    "finished": "2026-11-17T12:00:00Z",
    "duration_s": 14820,
    "graph": "/t1117-231100-ccbridge-71/graph.html",
-   "data": "/api/run/t1117-231100-ccbridge-71.json"
+   "data": "/api/run/t1117-231100-ccbridge-71.json",
+   "tokens": {
+    "input": 1333800,
+    "cache_write": 6468930,
+    "cache_read": 122909670,
+    "output": 2667600,
+    "total": 133380000,
+    "usd": 80.03,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-011300-ccbridge-73",
@@ -2899,7 +3892,16 @@
    "finished": "2026-11-17T07:40:00Z",
    "duration_s": 4860,
    "graph": "/t1117-011300-ccbridge-73/graph.html",
-   "data": "/api/run/t1117-011300-ccbridge-73.json"
+   "data": "/api/run/t1117-011300-ccbridge-73.json",
+   "tokens": {
+    "input": 437400,
+    "cache_write": 2121390,
+    "cache_read": 40306410,
+    "output": 874800,
+    "total": 43740000,
+    "usd": 26.24,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-031500-labhand-75",
@@ -2929,7 +3931,16 @@
    "finished": "2026-11-17T08:20:00Z",
    "duration_s": 9300,
    "graph": "/t1117-031500-labhand-75/graph.html",
-   "data": "/api/run/t1117-031500-labhand-75.json"
+   "data": "/api/run/t1117-031500-labhand-75.json",
+   "tokens": {
+    "input": 837000,
+    "cache_write": 4059450,
+    "cache_read": 77129550,
+    "output": 1674000,
+    "total": 83700000,
+    "usd": 50.22,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-051700-mast-77",
@@ -2959,7 +3970,16 @@
    "finished": "2026-11-17T08:00:00Z",
    "duration_s": 13740,
    "graph": "/t1117-051700-mast-77/graph.html",
-   "data": "/api/run/t1117-051700-mast-77.json"
+   "data": "/api/run/t1117-051700-mast-77.json",
+   "tokens": {
+    "input": 1236600,
+    "cache_write": 5997510,
+    "cache_read": 113952690,
+    "output": 2473200,
+    "total": 123660000,
+    "usd": 74.2,
+    "sessions": 2
+   }
   },
   {
    "id": "t1117-221000-ccbridge-70",
@@ -2989,7 +4009,16 @@
    "finished": "2026-11-17T06:40:00Z",
    "duration_s": 12600,
    "graph": "/t1117-221000-ccbridge-70/graph.html",
-   "data": "/api/run/t1117-221000-ccbridge-70.json"
+   "data": "/api/run/t1117-221000-ccbridge-70.json",
+   "tokens": {
+    "input": 1134000,
+    "cache_write": 5499900,
+    "cache_read": 104498100,
+    "output": 2268000,
+    "total": 113400000,
+    "usd": 68.04,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-092100-ccbridge-81",
@@ -3019,7 +4048,16 @@
    "finished": "2026-11-16T13:20:00Z",
    "duration_s": 8220,
    "graph": "/t1116-092100-ccbridge-81/graph.html",
-   "data": "/api/run/t1116-092100-ccbridge-81.json"
+   "data": "/api/run/t1116-092100-ccbridge-81.json",
+   "tokens": {
+    "input": 739800,
+    "cache_write": 3588030,
+    "cache_read": 68172570,
+    "output": 1479600,
+    "total": 73980000,
+    "usd": 44.39,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-112300-ccbridge-83",
@@ -3049,7 +4087,16 @@
    "finished": "2026-11-16T14:00:00Z",
    "duration_s": 12660,
    "graph": "/t1116-112300-ccbridge-83/graph.html",
-   "data": "/api/run/t1116-112300-ccbridge-83.json"
+   "data": "/api/run/t1116-112300-ccbridge-83.json",
+   "tokens": {
+    "input": 1139400,
+    "cache_write": 5526090,
+    "cache_read": 104995710,
+    "output": 2278800,
+    "total": 113940000,
+    "usd": 68.36,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-132500-labhand-85",
@@ -3079,7 +4126,16 @@
    "finished": "2026-11-16T10:40:00Z",
    "duration_s": 2700,
    "graph": "/t1116-132500-labhand-85/graph.html",
-   "data": "/api/run/t1116-132500-labhand-85.json"
+   "data": "/api/run/t1116-132500-labhand-85.json",
+   "tokens": {
+    "input": 243000,
+    "cache_write": 1178550,
+    "cache_read": 22392450,
+    "output": 486000,
+    "total": 24300000,
+    "usd": 14.58,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-152700-mast-87",
@@ -3109,7 +4165,16 @@
    "finished": "2026-11-16T10:20:00Z",
    "duration_s": 7140,
    "graph": "/t1116-152700-mast-87/graph.html",
-   "data": "/api/run/t1116-152700-mast-87.json"
+   "data": "/api/run/t1116-152700-mast-87.json",
+   "tokens": {
+    "input": 642600,
+    "cache_write": 3116610,
+    "cache_read": 59215590,
+    "output": 1285200,
+    "total": 64260000,
+    "usd": 38.56,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-172900-trafficforge-89",
@@ -3139,7 +4204,16 @@
    "finished": null,
    "duration_s": 11580,
    "graph": "/t1116-172900-trafficforge-89/graph.html",
-   "data": "/api/run/t1116-172900-trafficforge-89.json"
+   "data": "/api/run/t1116-172900-trafficforge-89.json",
+   "tokens": {
+    "input": 1042200,
+    "cache_write": 5054670,
+    "cache_read": 96038730,
+    "output": 2084400,
+    "total": 104220000,
+    "usd": 62.53,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-082000-ccbridge-80",
@@ -3169,7 +4243,16 @@
    "finished": "2026-11-16T09:00:00Z",
    "duration_s": 6000,
    "graph": "/t1116-082000-ccbridge-80/graph.html",
-   "data": "/api/run/t1116-082000-ccbridge-80.json"
+   "data": "/api/run/t1116-082000-ccbridge-80.json",
+   "tokens": {
+    "input": 540000,
+    "cache_write": 2619000,
+    "cache_read": 49761000,
+    "output": 1080000,
+    "total": 54000000,
+    "usd": 32.4,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-102200-ccbridge-82",
@@ -3199,7 +4282,16 @@
    "finished": "2026-11-16T09:40:00Z",
    "duration_s": 10440,
    "graph": "/t1116-102200-ccbridge-82/graph.html",
-   "data": "/api/run/t1116-102200-ccbridge-82.json"
+   "data": "/api/run/t1116-102200-ccbridge-82.json",
+   "tokens": {
+    "input": 939600,
+    "cache_write": 4557060,
+    "cache_read": 86584140,
+    "output": 1879200,
+    "total": 93960000,
+    "usd": 56.38,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-122400-ccbridge-84",
@@ -3229,7 +4321,16 @@
    "finished": "2026-11-16T09:20:00Z",
    "duration_s": 14880,
    "graph": "/t1116-122400-ccbridge-84/graph.html",
-   "data": "/api/run/t1116-122400-ccbridge-84.json"
+   "data": "/api/run/t1116-122400-ccbridge-84.json",
+   "tokens": {
+    "input": 1339200,
+    "cache_write": 6495120,
+    "cache_read": 123407280,
+    "output": 2678400,
+    "total": 133920000,
+    "usd": 80.35,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-142600-mast-86",
@@ -3259,7 +4360,16 @@
    "finished": "2026-11-16T06:00:00Z",
    "duration_s": 4920,
    "graph": "/t1116-142600-mast-86/graph.html",
-   "data": "/api/run/t1116-142600-mast-86.json"
+   "data": "/api/run/t1116-142600-mast-86.json",
+   "tokens": {
+    "input": 442800,
+    "cache_write": 2147580,
+    "cache_read": 40804020,
+    "output": 885600,
+    "total": 44280000,
+    "usd": 26.57,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-071900-ccbridge-79",
@@ -3289,7 +4399,16 @@
    "finished": null,
    "duration_s": 3780,
    "graph": "/t1116-071900-ccbridge-79/graph.html",
-   "data": "/api/run/t1116-071900-ccbridge-79.json"
+   "data": "/api/run/t1116-071900-ccbridge-79.json",
+   "tokens": {
+    "input": 340200,
+    "cache_write": 1649970,
+    "cache_read": 31349430,
+    "output": 680400,
+    "total": 34020000,
+    "usd": 20.41,
+    "sessions": 2
+   }
   },
   {
    "id": "t1116-162800-trafficforge-88",
@@ -3319,7 +4438,16 @@
    "finished": "2026-11-16T05:40:00Z",
    "duration_s": 9360,
    "graph": "/t1116-162800-trafficforge-88/graph.html",
-   "data": "/api/run/t1116-162800-trafficforge-88.json"
+   "data": "/api/run/t1116-162800-trafficforge-88.json",
+   "tokens": {
+    "input": 842400,
+    "cache_write": 4085640,
+    "cache_read": 77627160,
+    "output": 1684800,
+    "total": 84240000,
+    "usd": 50.54,
+    "sessions": 2
+   }
   },
   {
    "id": "t1115-183000-ccbridge-90",
@@ -3349,7 +4477,16 @@
    "finished": "2026-11-15T15:20:00Z",
    "duration_s": 13800,
    "graph": "/t1115-183000-ccbridge-90/graph.html",
-   "data": "/api/run/t1115-183000-ccbridge-90.json"
+   "data": "/api/run/t1115-183000-ccbridge-90.json",
+   "tokens": {
+    "input": 1242000,
+    "cache_write": 6023700,
+    "cache_read": 114450300,
+    "output": 2484000,
+    "total": 124200000,
+    "usd": 74.52,
+    "sessions": 2
+   }
   },
   {
    "id": "t1115-203200-ccbridge-92",
@@ -3379,7 +4516,16 @@
    "finished": "2026-11-15T12:00:00Z",
    "duration_s": 3840,
    "graph": "/t1115-203200-ccbridge-92/graph.html",
-   "data": "/api/run/t1115-203200-ccbridge-92.json"
+   "data": "/api/run/t1115-203200-ccbridge-92.json",
+   "tokens": {
+    "input": 345600,
+    "cache_write": 1676160,
+    "cache_read": 31847040,
+    "output": 691200,
+    "total": 34560000,
+    "usd": 20.74,
+    "sessions": 2
+   }
   },
   {
    "id": "t1115-193100-ccbridge-91",
@@ -3409,7 +4555,16 @@
    "finished": "2026-11-15T06:40:00Z",
    "duration_s": 1620,
    "graph": "/t1115-193100-ccbridge-91/graph.html",
-   "data": "/api/run/t1115-193100-ccbridge-91.json"
+   "data": "/api/run/t1115-193100-ccbridge-91.json",
+   "tokens": {
+    "input": 145800,
+    "cache_write": 707130,
+    "cache_read": 13435470,
+    "output": 291600,
+    "total": 14580000,
+    "usd": 8.75,
+    "sessions": 2
+   }
   },
   {
    "id": "t1115-213300-mast-93",
@@ -3439,7 +4594,16 @@
    "finished": "2026-11-15T07:20:00Z",
    "duration_s": 6060,
    "graph": "/t1115-213300-mast-93/graph.html",
-   "data": "/api/run/t1115-213300-mast-93.json"
+   "data": "/api/run/t1115-213300-mast-93.json",
+   "tokens": {
+    "input": 545400,
+    "cache_write": 2645190,
+    "cache_read": 50258610,
+    "output": 1090800,
+    "total": 54540000,
+    "usd": 32.72,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-033900-labhand-99",
@@ -3469,7 +4633,16 @@
    "finished": null,
    "duration_s": 4980,
    "graph": "/t1114-033900-labhand-99/graph.html",
-   "data": "/api/run/t1114-033900-labhand-99.json"
+   "data": "/api/run/t1114-033900-labhand-99.json",
+   "tokens": {
+    "input": 448200,
+    "cache_write": 2173770,
+    "cache_read": 41301630,
+    "output": 896400,
+    "total": 44820000,
+    "usd": 26.89,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-054100-mast-101",
@@ -3499,7 +4672,16 @@
    "finished": "2026-11-14T13:00:00Z",
    "duration_s": 9420,
    "graph": "/t1114-054100-mast-101/graph.html",
-   "data": "/api/run/t1114-054100-mast-101.json"
+   "data": "/api/run/t1114-054100-mast-101.json",
+   "tokens": {
+    "input": 847800,
+    "cache_write": 4111830,
+    "cache_read": 78124770,
+    "output": 1695600,
+    "total": 84780000,
+    "usd": 50.87,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-223400-ccbridge-94",
@@ -3529,7 +4711,16 @@
    "finished": "2026-11-14T11:40:00Z",
    "duration_s": 8280,
    "graph": "/t1114-223400-ccbridge-94/graph.html",
-   "data": "/api/run/t1114-223400-ccbridge-94.json"
+   "data": "/api/run/t1114-223400-ccbridge-94.json",
+   "tokens": {
+    "input": 745200,
+    "cache_write": 3614220,
+    "cache_read": 68670180,
+    "output": 1490400,
+    "total": 74520000,
+    "usd": 44.71,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-003600-ccbridge-96",
@@ -3559,7 +4750,16 @@
    "finished": "2026-11-14T12:20:00Z",
    "duration_s": 12720,
    "graph": "/t1114-003600-ccbridge-96/graph.html",
-   "data": "/api/run/t1114-003600-ccbridge-96.json"
+   "data": "/api/run/t1114-003600-ccbridge-96.json",
+   "tokens": {
+    "input": 1144800,
+    "cache_write": 5552280,
+    "cache_read": 105493320,
+    "output": 2289600,
+    "total": 114480000,
+    "usd": 68.69,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-023800-labhand-98",
@@ -3589,7 +4789,16 @@
    "finished": "2026-11-14T08:00:00Z",
    "duration_s": 2760,
    "graph": "/t1114-023800-labhand-98/graph.html",
-   "data": "/api/run/t1114-023800-labhand-98.json"
+   "data": "/api/run/t1114-023800-labhand-98.json",
+   "tokens": {
+    "input": 248400,
+    "cache_write": 1204740,
+    "cache_read": 22890060,
+    "output": 496800,
+    "total": 24840000,
+    "usd": 14.9,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-044000-mast-100",
@@ -3619,7 +4828,16 @@
    "finished": "2026-11-14T08:40:00Z",
    "duration_s": 7200,
    "graph": "/t1114-044000-mast-100/graph.html",
-   "data": "/api/run/t1114-044000-mast-100.json"
+   "data": "/api/run/t1114-044000-mast-100.json",
+   "tokens": {
+    "input": 648000,
+    "cache_write": 3142800,
+    "cache_read": 59713200,
+    "output": 1296000,
+    "total": 64800000,
+    "usd": 38.88,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-064200-trafficforge-102",
@@ -3649,7 +4867,16 @@
    "finished": "2026-11-14T08:20:00Z",
    "duration_s": 11640,
    "graph": "/t1114-064200-trafficforge-102/graph.html",
-   "data": "/api/run/t1114-064200-trafficforge-102.json"
+   "data": "/api/run/t1114-064200-trafficforge-102.json",
+   "tokens": {
+    "input": 1047600,
+    "cache_write": 5080860,
+    "cache_read": 96536340,
+    "output": 2095200,
+    "total": 104760000,
+    "usd": 62.86,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-233500-ccbridge-95",
@@ -3679,7 +4906,16 @@
    "finished": "2026-11-14T07:00:00Z",
    "duration_s": 10500,
    "graph": "/t1114-233500-ccbridge-95/graph.html",
-   "data": "/api/run/t1114-233500-ccbridge-95.json"
+   "data": "/api/run/t1114-233500-ccbridge-95.json",
+   "tokens": {
+    "input": 945000,
+    "cache_write": 4583250,
+    "cache_read": 87081750,
+    "output": 1890000,
+    "total": 94500000,
+    "usd": 56.7,
+    "sessions": 2
+   }
   },
   {
    "id": "t1114-013700-ccbridge-97",
@@ -3709,7 +4945,16 @@
    "finished": "2026-11-14T07:40:00Z",
    "duration_s": 14940,
    "graph": "/t1114-013700-ccbridge-97/graph.html",
-   "data": "/api/run/t1114-013700-ccbridge-97.json"
+   "data": "/api/run/t1114-013700-ccbridge-97.json",
+   "tokens": {
+    "input": 1344600,
+    "cache_write": 6521310,
+    "cache_read": 123904890,
+    "output": 2689200,
+    "total": 134460000,
+    "usd": 80.68,
+    "sessions": 2
+   }
   },
   {
    "id": "t1101-120000-old-unknown-repo",
@@ -3737,7 +4982,16 @@
    "finished": "2026-11-01T12:30:00Z",
    "duration_s": 1800,
    "graph": "/t1101-120000-old-unknown-repo/graph.html",
-   "data": "/api/run/t1101-120000-old-unknown-repo.json"
+   "data": "/api/run/t1101-120000-old-unknown-repo.json",
+   "tokens": {
+    "input": 162000,
+    "cache_write": 785700,
+    "cache_read": 14928300,
+    "output": 324000,
+    "total": 16200000,
+    "usd": 9.72,
+    "sessions": 2
+   }
   },
   {
    "id": "../etc/passwd",
@@ -3765,7 +5019,16 @@
    "finished": "2026-11-01T12:30:00Z",
    "duration_s": 1800,
    "graph": "/t1101-120000-old-unknown-repo/graph.html",
-   "data": "/api/run/t1101-120000-old-unknown-repo.json"
+   "data": "/api/run/t1101-120000-old-unknown-repo.json",
+   "tokens": {
+    "input": 162000,
+    "cache_write": 785700,
+    "cache_read": 14928300,
+    "output": 324000,
+    "total": 16200000,
+    "usd": 9.72,
+    "sessions": 2
+   }
   },
   {
    "id": "javascript:alert(1)",
@@ -3793,7 +5056,16 @@
    "finished": "2026-11-01T12:30:00Z",
    "duration_s": 1800,
    "graph": "/t1101-120000-old-unknown-repo/graph.html",
-   "data": "/api/run/t1101-120000-old-unknown-repo.json"
+   "data": "/api/run/t1101-120000-old-unknown-repo.json",
+   "tokens": {
+    "input": 162000,
+    "cache_write": 785700,
+    "cache_read": 14928300,
+    "output": 324000,
+    "total": 16200000,
+    "usd": 9.72,
+    "sessions": 2
+   }
   }
  ],
  "needs": [
@@ -3853,5 +5125,46 @@
    "who": "ve",
    "text": "dropped"
   }
- ]
+ ],
+ "usage": {
+  "total_7d": {
+   "input": 39684600,
+   "cache_write": 192470310,
+   "cache_read": 3656935890,
+   "output": 79369200,
+   "total": 3968460000,
+   "usd": 2381.07,
+   "sessions": 110
+  },
+  "by_repo": [
+   {
+    "project": "ccbridge",
+    "total_7d": 2384100000
+   },
+   {
+    "project": "mast",
+    "total_7d": 865080000
+   },
+   {
+    "project": "labhand",
+    "total_7d": 456300000
+   },
+   {
+    "project": "trafficforge",
+    "total_7d": 258660000
+   },
+   {
+    "project": "wb-tmp",
+    "total_7d": 4320000
+   },
+   {
+    "project": "scratch-probe",
+    "total_7d": 0
+   },
+   {
+    "project": "other",
+    "total_7d": 0
+   }
+  ]
+ }
 }

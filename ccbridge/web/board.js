@@ -17,13 +17,13 @@
   const MAX_BACKOFF_MS = 30000;
   const MAX_RUNS = 5000;
   const PAGE_ROWS = 20;
+  const HOME_ROWS = 8;                  // home: repositories per page (key `page`)
   const COL_MAX = 6;           // boxes per wave sub-column: a longer wave wraps into more sub-columns
-  const DAY_MS = 86400000;
   const CLI_HINT_RE = /`|\bccbridge\s/;
   // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
   // fixed names the builders set (never on*, style, src); href only ever comes from anchor() behind safeHref
   const MORPH_ATTRS = ["class", "role", "title", "href", "type", "data-k", "aria-label", "aria-hidden", "aria-expanded",
-    "aria-current", "tabindex", "disabled"];
+    "aria-current", "aria-haspopup", "tabindex", "disabled"];
   const KINDS = ["plan", "task", "review"];
   const SIDES = ["all", "running", "needs", "claude", "noplan"];
   // NEED kinds; `who` says whose they are: only "ve" items are "Needs you", the rest is Claude's (the orchestrator's) queue
@@ -101,7 +101,7 @@
       done: count(r.done), total: count(r.total), q: count(r.q), v: count(r.v), p: count(r.p), job, ctx: count(r.ctx),
       queued_reason: isStr(r.queued_reason) && r.queued_reason ? r.queued_reason : null,
       created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
-      duration_s: count(r.duration_s),
+      duration_s: count(r.duration_s), tokens: normTokens(r.tokens),
     };
   }
   function normalizeRepo(x) {
@@ -113,7 +113,9 @@
     const lr = isObj(x.last_run) && validRunId(x.last_run.id)
       ? { id: x.last_run.id, title: str(x.last_run.title) || x.last_run.id, status: str(x.last_run.status) } : null;
     return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0, running: count(x.running) || 0,
-      needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act };
+      needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act,
+      tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
+      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4) };
   }
   function normalizeNeed(x) {
     if (!isObj(x) || !validRunId(x.run)) return null;
@@ -132,7 +134,8 @@
       let x = m.get(r.project);
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
-          last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0) };
+          last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
+          tokens: null, tokens_7d: null, tokens_24h: null, alerts: [] };
         m.set(r.project, x);
       }
       x.runs++;
@@ -155,8 +158,9 @@
     const needs = all.filter((n) => n.who === "ve");
     const handling = all.filter((n) => n.who !== "ve");
     const sl = isObj(doc.slots) ? doc.slots : {};
+    const u = isObj(doc.usage) ? doc.usage : {};
     return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated) };
+      generated: num(doc.generated), usage: { total_7d: normTokens(u.total_7d) } };
   }
   /** graph.json -> the parts the page shows; tolerant of missing keys. */
   function normalizeGraph(j) {
@@ -299,16 +303,12 @@
   /** The neutral chip on a run row whose only open items are Claude's. */
   function handlingChip(kinds) { return kinds.length && kinds.every((k) => k === "finish") ? "ready to merge" : "Claude reviewing"; }
   function isCliHint(text) { return CLI_HINT_RE.test(str(text)); }
-  /** Home: small idle repos (at most 3 runs, none in the last 24 h) go to "Other repositories", order kept. */
-  function splitRepos(repos, nowMs) {
-    const small = (x) => x.runs <= 3 && nowMs - timeOf(x.updated) > DAY_MS;
-    return { main: repos.filter((x) => !small(x)), other: repos.filter(small) };
-  }
   /** One page of a list (pages from 1, clamped) and the pager's entries: numbers and "…" for long ranges. */
-  function pageOf(list, page) {
-    const pages = Math.max(1, Math.ceil(list.length / PAGE_ROWS));
+  function pageOf(list, page, size) {
+    const n = size || PAGE_ROWS;
+    const pages = Math.max(1, Math.ceil(list.length / n));
     const cur = Math.min(Math.max(1, page || 1), pages);
-    return { rows: list.slice((cur - 1) * PAGE_ROWS, cur * PAGE_ROWS), page: cur, pages };
+    return { rows: list.slice((cur - 1) * n, cur * n), page: cur, pages };
   }
   function pagerItems(cur, pages) {
     if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
@@ -326,7 +326,7 @@
   function tabTitle(needs) { return needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge"; }
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
-  //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q
+  //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
     side: "all", q: "", page: 1 };
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
@@ -393,7 +393,7 @@
       if (SIDES.includes(r.side) && r.side !== "all") q.push("side=" + e(r.side));
     }
     if ((r.view === "repo" || r.view === "home") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
-    const paged = r.view === "repo" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));
+    const paged = r.view === "repo" || r.view === "home" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));
     if (paged && Number.isInteger(r.page) && r.page > 1 && r.page < 100000) q.push("page=" + r.page);
     return q.length ? path + "?" + q.join("&") : path;
   }
@@ -453,6 +453,85 @@
     if (n >= 1000) return Math.round(n / 1000) + "k";
     return String(n);
   }
+  /** Token counts: 1.4B / 404M / 8.2k / 950 (one decimal under 10, none above; 999.96k reads 1.0M). */
+  function fmtTokens(n) {
+    n = num(n);
+    if (n === null) return "";
+    const units = [[1e9, "B"], [1e6, "M"], [1e3, "k"]];
+    for (let i = 0; i < units.length; i++) {
+      const [div, suf] = units[i];
+      if (Math.abs(n) < div) continue;
+      const v = n / div;
+      let t = v.toFixed(1);
+      if (Math.abs(Number(t)) >= 10) t = String(Math.round(v));
+      if (Math.abs(Number(t)) >= 1000 && i > 0) return fmtTokens(Math.sign(n) * units[i - 1][0]);
+      return t + suf;
+    }
+    const r = Math.round(n);
+    return Math.abs(r) >= 1000 ? "1.0k" : String(r);
+  }
+  const TOKEN_KEYS = ["input", "cache_write", "cache_read", "output"];
+  /** runs.json's tokens object -> {input, cache_write, cache_read, output, total, usd, sessions} or null. */
+  function normTokens(x) {
+    if (!isObj(x)) return null;
+    const t = {};
+    for (const k of TOKEN_KEYS) t[k] = count(x[k]) || 0;
+    const tot = count(x.total);
+    t.total = tot !== null ? tot : TOKEN_KEYS.reduce((a, k) => a + t[k], 0);
+    t.usd = Math.max(0, num(x.usd) || 0);
+    t.sessions = count(x.sessions) || 0;
+    return t;
+  }
+  const TOKEN_LABEL = { input: "Input", cache_write: "Cache write", cache_read: "Cache read", output: "Output" };
+  /** 1234567 -> "1,234,567" (the details dialog's exact count under the compact one). */
+  function fmtInt(n) {
+    n = num(n);
+    return n === null ? "" : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  /** A share 0..1 -> "0.4%" / "12%" / "100%" (one decimal under 10). */
+  function fmtPct(x) {
+    x = num(x);
+    if (x === null) return "";
+    const v = Math.max(0, Math.min(1, x)) * 100;
+    return (v < 10 && v > 0 ? v.toFixed(1).replace(/\.0$/, "") : String(Math.round(v))) + "%";
+  }
+  /** cache_read / (input + cache_write + cache_read), or null without any input side. */
+  function cacheHit(t) {
+    if (!t) return null;
+    const d = t.input + t.cache_write + t.cache_read;
+    return d > 0 ? t.cache_read / d : null;
+  }
+  /** The details dialog's four counters: [{key, label, n, share, pct, level 0..20}] (share of the total). */
+  function tokenParts(t) {
+    if (!t) return [];
+    const sum = TOKEN_KEYS.reduce((a, k) => a + t[k], 0);
+    return TOKEN_KEYS.map((k) => {
+      const share = sum > 0 ? t[k] / sum : 0;
+      return { key: k, label: TOKEN_LABEL[k], n: t[k], share, pct: fmtPct(share),
+        level: t[k] > 0 ? Math.max(1, Math.round(share * 20)) : 0 };
+    });
+  }
+  const ALERT_CHIP = { cache: "low cache reuse", burn: "burning fast" };
+  function normAlert(a) {
+    if (!isObj(a) || !hasOwn(ALERT_CHIP, a.kind) || !isStr(a.text) || !a.text) return null;
+    return { kind: a.kind, level: str(a.level, "warn") || "warn", text: a.text.slice(0, 200), value: num(a.value) };
+  }
+  /** What to do about an alert, under its text in the details dialog. */
+  const ALERT_ADVICE = {
+    cache: "Use fewer, longer sessions and avoid idling past the prompt cache lifetime (about 5 minutes), so each "
+      + "turn re-reads the cached context instead of writing it again.",
+    burn: "Check this repository's running jobs; rotate (end and resume) sessions whose context per turn is large, "
+      + "since every turn re-reads that whole context.",
+  };
+  /** The Token usage box's rows: repos with tokens in the 7 days, largest first, top `n`, each with a bar level
+   *  0..20 scaled to the largest. */
+  function usageRows(repos, n) {
+    const rows = repos.filter((x) => x.tokens_7d && x.tokens_7d.total > 0)
+      .map((x) => ({ project: x.project, total: x.tokens_7d.total }))
+      .sort((a, b) => b.total - a.total || a.project.localeCompare(b.project)).slice(0, n || 6);
+    const max = rows.length ? rows[0].total : 1;
+    return rows.map((r) => Object.assign(r, { level: Math.max(1, Math.round((r.total * 20) / max)) }));
+  }
   /** 14 activity counts -> bar levels 0..10 (0 only for an empty day). */
   function sparkLevels(act) {
     const max = Math.max(1, ...act);
@@ -507,7 +586,8 @@
     safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, COL_MAX, unlinkedTasks,
     repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
-    handlingSentence, handlingChip, isCliHint, splitRepos, pageOf, pagerItems, liveDur, PAGE_ROWS,
+    handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
+    fmtTokens, normTokens, usageRows, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
   };
 
   // ---------------------------------------------------------------- the app
@@ -517,6 +597,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
+      usage: { total_7d: null }, dlg: null,
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
@@ -640,7 +721,7 @@
         S.cache.delete("/api/runs.json");
         throw e;
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots]);
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage]);
       S.loaded = true;
       if (sig === S.sig) return;          // only `generated` moved
       S.sig = sig;
@@ -650,6 +731,7 @@
       S.needs = n.needs;
       S.handling = n.handling;
       S.slots = n.slots;
+      S.usage = n.usage;
       S.dirty = true;
     }
     async function pollGraph(id) {
@@ -760,6 +842,7 @@
       const prev = S.route;
       const r = parseRoute(win.location.hash);
       S.route = r;
+      if (S.dlg && S.dlg.from !== pageOfRoute(r)) { S.dlg = null; if (D) { if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk); D = null; } }
       if (r.p && r.id && (r.p !== prev.p || r.id !== prev.id)) {      // a deep link opens the node and its parents
         let id = r.p;
         for (let i = 0; i < 64 && id; i++) { S.open.add(nodeKey(r.id, id)); id = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : null; }
@@ -779,6 +862,19 @@
     }
 
     // ---- shared pieces
+    /** A compact token total as a button: a click (or Enter / Space) opens the token details dialog of `src`
+     *  ({kind: "repo"|"run", key}). Inside a row link: the click is the button's own (no navigation). */
+    function dlgButton(cls, text, src, k) {
+      const b = keyed(el("button", cls, text), k);
+      b.setAttribute("type", "button");
+      b.setAttribute("aria-haspopup", "dialog");
+      b.setAttribute("aria-expanded", S.dlg && S.dlg.btn === k ? "true" : "false");
+      return onClick(b, (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); openDlg(src, k); });
+    }
+    function tokSpan(t, cls, suffix, src, k) { return dlgButton("tokb " + cls, fmtTokens(t.total) + suffix, src, k); }
+    function alertChip(a, project) {
+      return dlgButton("tokb chip warn", ALERT_CHIP[a.kind], { kind: "repo", key: project }, "al:" + project + ":" + a.kind);
+    }
     function needBadge(n) { return n > 0 ? el("span", "need", n + (n === 1 ? " needs you" : " need you")) : null; }
     function labelsOf(r) {
       const box = el("div", "lbls");
@@ -788,6 +884,7 @@
     function meta(r) {
       const m = el("div", "meta");
       add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
+      if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", { kind: "run", key: r.id }, "tk:run:" + r.id));
       return m;
     }
     function runSub(r) {
@@ -876,7 +973,7 @@
         const b = keyed(el("button", cls || "pg", text), "pg:" + k);
         b.setAttribute("type", "button");
         if (page === null) b.setAttribute("disabled", "");
-        else onClick(b, () => navigate(Object.assign({}, r, { page, p: null }), true));
+        else onClick(b, () => navigate(Object.assign({}, r, { page: page, p: null }), true));
         return b;
       };
       nav.append(btn("prev", "‹ Previous", pg.page > 1 ? pg.page - 1 : null, "pg pn"));
@@ -954,11 +1051,136 @@
       if (doc.title !== t) doc.title = t;
     }
 
+    // ---- the token details dialog: one, over a dimmed backdrop, outside #page (the page's patcher never touches it);
+    // S.dlg = {src: {kind, key}, btn: the opener's data-k, from: the page it opened on}. Every render patches its
+    // content in place (numbers update, focus stays); navigation to another page closes it.
+    let D = null;                                   // {bk, panel} while open
+    function pageOfRoute(r) { return [r.view, r.project || "", r.id || ""].join("|"); }
+    function openDlg(src, btn) {
+      S.dlg = { src, btn, from: pageOfRoute(S.route) };
+      if (!D) {
+        const bk = el("div", "dlgbk");
+        const panel = el("div", "dlg");
+        panel.setAttribute("role", "dialog");
+        panel.setAttribute("aria-modal", "true");
+        panel.setAttribute("tabindex", "-1");
+        bk.addEventListener("click", (ev) => { if (ev && ev.target === bk) closeDlg(true); });
+        bk.append(panel);
+        doc.body.append(bk);
+        D = { bk, panel };
+      }
+      S.dirty = true;
+      render();
+      const x = dlgFocusables()[0];
+      if (x) x.focus(); else D.panel.focus();
+    }
+    function closeDlg(refocus) {
+      if (!S.dlg) return;
+      const btn = S.dlg.btn;
+      S.dlg = null;
+      if (D) { if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk); D = null; }
+      S.dirty = true;
+      render();
+      if (!refocus) return;
+      const b = Array.from($("page").querySelectorAll(".tokb")).find((e) => e.getAttribute("data-k") === btn);
+      if (b) b.focus();
+    }
+    function dlgFocusables() { return D ? Array.from(D.panel.querySelectorAll(".dfoc")) : []; }
+    /** Tab / Shift+Tab wrap inside the dialog. */
+    function trapTab(e) {
+      const f = dlgFocusables();
+      const a = doc.activeElement;
+      const i = f.indexOf(a);
+      let to = null;
+      if (i < 0) to = e.shiftKey ? f[f.length - 1] : f[0];
+      else if (e.shiftKey && i === 0) to = f[f.length - 1];
+      else if (!e.shiftKey && i === f.length - 1) to = f[0];
+      if (to || !f.length) { if (e.preventDefault) e.preventDefault(); }
+      if (to) to.focus();
+    }
+    function dlgCounters(t) {
+      const box = el("div", "dparts");
+      for (const p of tokenParts(t)) {
+        const r = keyed(el("div", "dpart"), "dp:" + p.key);
+        add(r, el("span", "dl", p.label), el("span", "dn", fmtTokens(p.n)), add(el("span", "ubar"), el("i", "w" + p.level)),
+          el("span", "dpc", p.pct));
+        r.setAttribute("aria-label", p.label + " " + fmtInt(p.n) + " tokens, " + p.pct);
+        box.append(r);
+      }
+      return box;
+    }
+    function dlgFacts(t) {
+      const hit = cacheHit(t);
+      return add(el("div", "dfacts"),
+        el("span", null, "Cache hit " + (hit === null ? "—" : fmtPct(hit))),
+        el("span", null, t.sessions + (t.sessions === 1 ? " session" : " sessions")),
+        el("span", null, "≈ $" + t.usd.toFixed(2) + " at API prices (subscription: not billed)"));
+    }
+    function dlgWindow(label, t, k) {
+      const r = keyed(el("div", "dwin"), k);
+      add(r, el("span", "dl", label), el("span", "dn", t ? fmtTokens(t.total) : "0"),
+        el("span", "dmu", t ? "cache hit " + (cacheHit(t) === null ? "—" : fmtPct(cacheHit(t))) + " · " + t.sessions +
+          (t.sessions === 1 ? " session" : " sessions") + " · ≈ $" + t.usd.toFixed(2) : "no sessions"));
+      return r;
+    }
+    function dlgContent() {
+      const src = S.dlg.src;
+      const out = el("div");
+      let title = src.key;
+      let sub = "Repository";
+      let t = null;
+      let x = null;
+      if (src.kind === "run") {
+        const r = S.byId.get(src.key);
+        title = r ? stripTitle(r.title) : src.key;
+        sub = r ? "Run in " + r.project : "Run";
+        t = r ? r.tokens : null;
+      } else {
+        x = S.repos.find((y) => y.project === src.key) || null;
+        t = x ? x.tokens : null;
+      }
+      const close = el("button", "dclose dfoc", "×");
+      close.setAttribute("type", "button");
+      close.setAttribute("aria-label", "Close");
+      onClick(close, () => closeDlg(true));
+      add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", title), el("div", "dmu", sub)), close));
+      D.panel.setAttribute("aria-label", "Token usage: " + title);
+      if (!t) { out.append(el("div", "dsec dmu", "No token usage recorded.")); return out; }
+      add(out, add(el("div", "dtot"), el("span", "dbig", fmtTokens(t.total) + " tokens"),
+        el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));
+      if (x) {
+        add(out, el("div", "dsh", "Recent"), dlgWindow("Last 7 days", x.tokens_7d, "dw:7d"), dlgWindow("Last 24 hours", x.tokens_24h, "dw:24h"));
+        if (x.alerts.length) {
+          out.append(el("div", "dsh", "Alerts"));
+          x.alerts.forEach((a, i) => {
+            out.append(add(keyed(el("div", "dalert"), "da:" + i), el("div", "dak", ALERT_CHIP[a.kind]), el("div", "dat", a.text),
+              el("div", "dmu", ALERT_ADVICE[a.kind])));
+          });
+        }
+      }
+      return out;
+    }
+    function renderDlg() {
+      if (!S.dlg || !D) return;
+      morphKids(D.panel, dlgContent());
+    }
+
     // ---- #/ home
+    function sparkOf(x) {
+      const spark = el("div", "spark");
+      spark.setAttribute("title", "runs per day, last 14 days");
+      for (const lv of sparkLevels(x.activity)) spark.append(el("i", "h" + lv));
+      return spark;
+    }
     function repoRow(x) {
       const row = keyed(el("div", "repo"), "repo:" + x.project);
       const left = el("div");
-      add(left, add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs)));
+      const h3 = add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs));
+      for (const k of Object.keys(ALERT_CHIP)) {         // one chip per kind; its dialog lists every alert in full
+        const a = x.alerts.find((y) => y.kind === k);
+        if (a) h3.append(alertChip(a, x.project));
+      }
+      left.append(h3);
       const plan = x.active_plans[0];
       let line = "";
       if (plan) line = "Plan in progress: " + stripTitle(plan.title) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
@@ -966,13 +1188,35 @@
       left.append(el("p", null, line));
       const m = el("div", "m");
       add(m, x.running ? add(el("span"), icon("i-run"), el("span", null, " " + x.running + " running")) : el("span", null, "idle"),
-        el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")), el("span", null, "updated " + fmtAgo(x.updated, now())));
+        el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")),
+        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, now())));
       left.append(m);
-      const spark = el("div", "spark");
-      spark.setAttribute("title", "runs per day, last 14 days");
-      for (const lv of sparkLevels(x.activity)) spark.append(el("i", "h" + lv));
-      add(row, left, spark);
+      add(row, left, sparkOf(x));
       return row;
+    }
+    /** Home's right column: alerts first (one line each, to the repo), then the top 6 repos by 7-day tokens. */
+    function usageBox() {
+      const tot = S.usage.total_7d ? S.usage.total_7d.total
+        : S.repos.reduce((a, x) => a + (x.tokens_7d ? x.tokens_7d.total : 0), 0);
+      const b = box("Token usage", [el("span", "small", "Last 7 days · " + fmtTokens(tot))]);
+      b.className = "box mt usage";
+      for (const x of S.repos) {
+        x.alerts.forEach((a, i) => {                    // a repo may carry two burn alerts (24 h and job context)
+          const l = keyed(anchor(routeHash({ view: "repo", project: x.project }), "ualert"), "ua:" + x.project + ":" + i);
+          add(l, el("b", null, x.project), el("span", null, " " + ALERT_CHIP[a.kind] + ": " + a.text));
+          b.append(l);
+        });
+      }
+      const rows = usageRows(S.repos, 6);
+      for (const r of rows) {
+        const x = S.repos.find((y) => y.project === r.project);
+        const line = keyed(anchor(routeHash({ view: "repo", project: r.project }), "urow"), "ur:" + r.project);
+        const bar = add(el("span", "ubar"), el("i", "w" + r.level));
+        add(line, el("span", "un", r.project), bar, tokSpan(x.tokens_7d, "uv", "", { kind: "repo", key: r.project }, "tk:u7:" + r.project));
+        b.append(line);
+      }
+      if (!rows.length) b.append(empty("No sessions in the last 7 days."));
+      return b;
     }
     function renderHome(page) {
       page.className = "dash";
@@ -981,20 +1225,10 @@
       const repos = S.repos.filter((x) => matchText([x.project, x.repo].concat(x.active_plans.map((p) => p.title)), q));
       if (!S.loaded) main.append(empty("Loading…"));
       else if (!repos.length) main.append(empty(S.repos.length ? "No repository matches the filter." : "No runs yet."));
-      const parts = splitRepos(repos, now());
-      for (const x of parts.main) main.append(repoRow(x));
-      if (parts.other.length) {
-        const opened = S.open.has("other-repos") || !!q.trim();
-        const head = keyed(el("div", "grp"), "other-repos");
-        head.setAttribute("role", "button");
-        head.setAttribute("tabindex", "0");
-        head.setAttribute("aria-expanded", opened ? "true" : "false");
-        add(head, el("span", "chev", opened ? "▾" : "▸"), el("span", null, "Other repositories (" + parts.other.length + ")"),
-          el("span", "mu", " small, idle for a day"));
-        onClick(head, () => toggle("other-repos"));
-        main.append(head);
-        if (opened) for (const x of parts.other) main.append(repoRow(x));
-      }
+      const pg = pageOf(repos, S.route.page, HOME_ROWS);   // one list, API order, 8 per page
+      for (const x of pg.rows) main.append(repoRow(x));
+      const nav = pager(S.route, pg);
+      if (nav) main.append(keyed(nav, "home-pager"));
       const aside = el("aside");
       const nb = box("Needs you", [el("span", "need", String(S.needs.length))], "i-need");
       for (const n of S.needs) nb.append(needsLine(n));
@@ -1015,7 +1249,7 @@
         rb.append(a);
       }
       if (!live.length) rb.append(empty("Nothing runs."));
-      add(aside, nb, hb, rb);
+      add(aside, nb, hb, rb, usageBox());
       add(page, main, aside);
     }
 
@@ -1389,6 +1623,7 @@
       else renderHome(next);
       setClass(page, next.className);
       morphKids(page, next);
+      renderDlg();
       if (S.scrollKey) {                             // a deep-linked node, once it is in the document
         const st = Array.from(page.querySelectorAll(".st")).find((x) => x.getAttribute("data-k") === S.scrollKey);
         if (st) { S.scrollKey = null; if (st.scrollIntoView) st.scrollIntoView({ block: "center" }); }
@@ -1399,6 +1634,11 @@
     function onKey(e) {
       const t = e.target;
       const f = $("filter");
+      if (S.dlg) {                                   // modal: Esc closes, Tab stays inside, nothing else reaches the page
+        if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); closeDlg(true); }
+        else if (e.key === "Tab") trapTab(e);
+        return;
+      }
       if (e.key === "Escape" && t === f) {
         f.value = "";
         navigate(Object.assign({}, S.route, { q: "" }), false);
@@ -1409,8 +1649,10 @@
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
-      // Enter / Space on a step or evidence row (role=button) toggles it
-      if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button") {
+      // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
+      // details (the keydown's default, the browser's own click, is prevented: one open, not two)
+      if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute &&
+          (t.getAttribute("role") === "button" || (tag === "BUTTON" && t.getAttribute("aria-haspopup") === "dialog"))) {
         e.preventDefault();
         t.click();
       }

@@ -29,8 +29,16 @@ DEFAULTS = {
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
     "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
+    # run board token alerts (`webusage`): cache = 7 d hit rate / cache-write share, burn = 24 h vs usual day
+    "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
+    "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
+    "usage_cache_write_max": 0.10,      # cache_write share above this: cache alert (restarts, idle past the TTL)
+    "usage_burn_factor": 3,             # 24 h tokens >= this x the average day of the 7 days before: burn alert
+    "usage_burn_min": 50_000_000,       # ... and at least this many tokens in 24 h
+    "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
 }
 
+USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 
 _ENV = {
@@ -95,8 +103,10 @@ def validate(cfg):
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
         cfg["graph_port"] = int(cfg["graph_port"])
         cfg["mast_timeout"] = max(1.0, float(cfg["mast_timeout"]))
+        for key in USAGE_KEYS:
+            cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port and mast_timeout must be numbers")
+        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout and usage_* must be numbers")
     for key in ("frozen_source", "mast_bin", "mast_policy"):
         if not isinstance(cfg[key], str):
             raise SystemExit(f"ccbridge: {key} must be a path (a string)")

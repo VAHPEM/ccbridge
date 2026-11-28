@@ -29,6 +29,24 @@ MREADME = "t1127-084810-mast-readme-for-github"
 MAUDIT = "t1127-084820-mast-prepub-audit"
 
 
+def tok(total, sessions=1, hit=0.95):
+    """A tokens object (runs.json Contract B v2, Round 4): total split as input 1%, output 2%, cache read `hit` of
+    the rest's input side, cache write the remainder; usd at a flat rate."""
+    i, o = total // 100, total // 50
+    r = int((total - i - o) * hit)
+    w = total - i - o - r
+    return {"input": i, "cache_write": w, "cache_read": r, "output": o, "total": total,
+            "usd": round(total / 1e6 * 0.6, 2), "sessions": sessions}
+
+
+def tsum(ts):
+    out = {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "total": 0, "usd": 0.0, "sessions": 0}
+    for t in ts:
+        for k in out:
+            out[k] = round(out[k] + t[k], 2) if k == "usd" else out[k] + t[k]
+    return out
+
+
 def run(id, kind, title, status, project, created, *, finished=None, plan=None, inferred=None, links=None, done=None,
         total=None, q=None, v=None, p=None, job=None, ctx=None, labels=("worktree",), queued_reason=None, updated=None):
     open_ = status not in ("done", "abandoned")
@@ -41,6 +59,7 @@ def run(id, kind, title, status, project, created, *, finished=None, plan=None, 
         "queued_reason": queued_reason, "created": iso(created), "updated": iso(updated or finished or ago(minutes=1)),
         "finished": iso(finished) if not open_ else None, "duration_s": int((end - created).total_seconds()),
         "graph": "/%s/graph.html" % id, "data": "/api/run/%s.json" % id,
+        "tokens": tok(int((end - created).total_seconds()) * 9000, sessions=1 if kind == "plan" else 2),
     }
 
 
@@ -120,6 +139,16 @@ def runs_doc():
                       "waiting_on_orchestrator": 4 if proj == "ccbridge" else 0, "updated": max(r["updated"] for r in mine),
                       "active_plans": [{"id": r["id"], "title": r["title"], "done": r["done"], "total": r["total"]} for r in plans],
                       "last_run": {"id": last["id"], "title": last["title"], "status": last["status"]}, "activity": act})
+        age = lambda r: NOW - datetime.fromisoformat(r["created"].replace("Z", "+00:00"))    # noqa: E731
+        repos[-1].update(tokens=tsum(r["tokens"] for r in mine),
+                         tokens_7d=tsum(r["tokens"] for r in mine if age(r) < timedelta(days=7)),
+                         tokens_24h=tsum(r["tokens"] for r in mine if age(r) < timedelta(days=1)), alerts=[])
+    by = {r["project"]: r for r in repos}
+    by["mast"]["tokens"] = dict(by["mast"]["tokens"], **tok(1_400_000_000, sessions=40))
+    by["ccbridge"]["alerts"] = [{"kind": "burn", "level": "warn", "value": 84_000_000,
+                                 "text": "84M tokens in 24 h, 4.1x its usual day"}]
+    by["labhand"]["alerts"] = [{"kind": "cache", "level": "warn", "value": 0.82,
+                                "text": "cache hit 82% (7 d), below 90%"}]
     repos.sort(key=lambda r: r["updated"], reverse=True)
     needs = [
         {"run": PAGE, "project": "ccbridge", "kind": "question", "node": "P1.S1", "text": "fake DOM or jsdom for the node tests?"},
@@ -137,8 +166,10 @@ def runs_doc():
     rs.append(dict(rs[-1], id="../etc/passwd"))
     rs.append(dict(rs[-1], id="javascript:alert(1)"))
     needs.append({"run": "../x", "project": "ccbridge", "kind": "question", "node": None, "who": "ve", "text": "dropped"})
+    usage = {"total_7d": tsum(r["tokens_7d"] for r in repos),
+             "by_repo": [{"project": r["project"], "total_7d": r["tokens_7d"]["total"]} for r in repos]}
     return {"schema": "ccbridge.runs/2", "generated": GEN, "slots": {"running": 4, "max": 8}, "repos": repos,
-            "runs": rs, "needs": needs}
+            "runs": rs, "needs": needs, "usage": usage}
 
 
 def ev(id, summary, kind="output", content="", truncated=False, ref="", ts=None, dup=None):

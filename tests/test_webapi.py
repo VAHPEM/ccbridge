@@ -99,7 +99,7 @@ class TestRuns(WebBase):
     RUNS_RATIO = 12                      # runs_doc CPU / calibration loop CPU; about 4 measured on an idle Mac
     KEYS = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan",
             "inferred_plan", "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created",
-            "updated", "finished", "duration_s", "graph", "data"}
+            "updated", "finished", "duration_s", "graph", "data", "tokens"}
 
     def test_v2_schema_slots_and_run_fields(self):
         self.task("t-plan", mode="plan", status="active", links={"P2": "t-b", "P1": "t-a", "P9": "t-gone"})
@@ -112,7 +112,7 @@ class TestRuns(WebBase):
         doc = self.runs_json()
         self.assertEqual(doc["schema"], "ccbridge.runs/2")
         self.assertIsInstance(doc["generated"], float)
-        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs"})
+        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs", "usage"})
         self.assertEqual(doc["slots"], {"running": 0, "max": 3})
         self.assertEqual([r["id"] for r in doc["runs"]], ["t-c", "t-b", "t-a", "t-plan"])     # newest created first
         runs = {r["id"]: r for r in doc["runs"]}
@@ -156,6 +156,97 @@ class TestRuns(WebBase):
         with mock.patch.object(webruns, "RUNS_MAX", 3):
             self.assertEqual([r["id"] for r in self.runs_json()["runs"]], ["t4", "t3", "t2"])
 
+    def session(self, rid, turns, ts, result=True):
+        """A session file of `turns` assistant messages (input 1, cache write 100, cache read 1000, output 10
+        each, every message streamed twice), ending in a result event when `result`."""
+        d = self.runs / rid / "sessions"
+        d.mkdir(parents=True, exist_ok=True)
+        lines = [{"type": "system", "subtype": "init"}]
+        for i in range(turns):
+            u = {"input_tokens": 1, "cache_creation_input_tokens": 100, "cache_read_input_tokens": 1000,
+                 "output_tokens": 10}
+            lines += [{"type": "assistant", "message": {"id": f"m{i}", "usage": u}}] * 2
+            lines.append({"type": "user", "message": {"content": "x" * 200}})
+        if result:
+            lines.append({"type": "result", "total_cost_usd": 0.1 * turns,
+                          "usage": {"input_tokens": turns, "cache_creation_input_tokens": 100 * turns,
+                                    "cache_read_input_tokens": 1000 * turns, "output_tokens": 10 * turns}})
+        name = time.strftime("%Y%m%d-%H%M%S", time.localtime(ts)) + f"-{len(list(d.iterdir())):05d}-001.jsonl"
+        (d / name).write_text("".join(json.dumps(e) + "\n" for e in lines))
+
+    def test_usage_tokens_in_runs_json(self):
+        now = time.time()
+        self.task("a-run", status="done", repo="/x/alpha")
+        self.task("a-old", status="done", repo="/x/alpha")
+        self.task("b-run", status="done", repo="/y/beta")
+        self.session("a-run", 3, now - 600)
+        self.session("a-run", 2, now - 3 * 86400, result=False)          # killed: messages counted once per id
+        self.session("a-old", 5, now - 20 * 86400)
+        doc = self.runs_json()
+        runs = {r["id"]: r for r in doc["runs"]}
+        self.assertEqual(runs["a-run"]["tokens"], {"input": 5, "cache_write": 500, "cache_read": 5000,
+                                                   "output": 50, "total": 5555, "usd": 0.3, "sessions": 2})
+        self.assertEqual(runs["b-run"]["tokens"]["sessions"], 0)
+        repos = {r["project"]: r for r in doc["repos"]}
+        al = repos["alpha"]
+        self.assertEqual((al["tokens"]["total"], al["tokens_7d"]["total"], al["tokens_24h"]["total"]),
+                         (5555 + 5555, 5555, 3333))
+        self.assertEqual((al["alerts"], repos["beta"]["alerts"]), ([], []))
+        self.assertEqual(doc["usage"]["total_7d"]["total"], 5555)
+        self.assertEqual(doc["usage"]["by_repo"], [{"project": r["project"], "total_7d": r["tokens_7d"]["total"]}
+                                                   for r in doc["repos"]])
+
+    def test_usage_alerts_and_config_thresholds(self):
+        now = time.time()
+        self.task("a-run", status="done", repo="/x/alpha")
+        self.session("a-run", 3, now - 600)                     # 3333 tokens in 24 h, nothing before: burn
+        (self.home / "config.json").write_text(json.dumps({"usage_burn_min": 1000, "usage_min_tokens": 1000,
+                                                           "usage_cache_write_max": 0.05}))
+        al = self.runs_json()["repos"][0]
+        self.assertEqual([(a["kind"], a["level"]) for a in al["alerts"]], [("cache", "warn"), ("burn", "warn")])
+        self.assertEqual(al["alerts"][0]["text"], "cache writes 9% of input (7 d), above 5%")
+        self.assertEqual(al["alerts"][1]["text"], "3.3k tokens in 24 h, nothing the 7 days before")
+
+    def test_usage_running_session_read_on_not_reread(self):
+        now = time.time()
+        self.task("a-run", status="started", jobs=["j1"], repo="/x/alpha")
+        self.job("j1", "running", pid=os.getpid())
+        self.session("a-run", 2, now - 60, result=False)
+        self.assertEqual(self.runs_json()["runs"][0]["tokens"]["total"], 2222)
+        f = next((self.runs / "a-run" / "sessions").iterdir())
+        size = f.stat().st_size
+        with open(f, "a") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"id": "m9", "usage": {"input_tokens": 300_000}}})
+                     + "\n")
+        (self.home / "config.json").write_text(json.dumps({"usage_ctx_max": 100_000}))
+        real_open, seeks = open, []
+
+        class Spy:
+            def __init__(self, f):
+                self.f = f
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                self.f.close()
+
+            def seek(self, n):
+                seeks.append(n)
+                return self.f.seek(n)
+
+            def read(self, n):
+                return self.f.read(n)
+
+        def spy_open(p, *a, **k):
+            fh = real_open(p, *a, **k)
+            return Spy(fh) if str(p) == str(f) else fh
+        with mock.patch("builtins.open", spy_open):
+            doc = self.runs_json()
+        self.assertEqual(seeks, [size])                        # read on from where the last read stopped
+        self.assertEqual(doc["runs"][0]["tokens"]["total"], 2222 + 300_000)
+        self.assertEqual([a["text"] for a in doc["repos"][0]["alerts"]], ["job context 101k per turn"])
+
     def test_v2_repos_activity_plans_needs(self):
         now = time.time()
         self.task = lambda tid, _t=self.task, **d: _t(tid, **dict({"updated": webruns.iso(d["created_ts"])}, **d))
@@ -174,7 +265,8 @@ class TestRuns(WebBase):
         self.assertEqual(doc["repos"][0]["project"], "alpha")                 # updated newest first
         al = repos["alpha"]
         self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
-                                   "updated", "active_plans", "last_run", "activity"})
+                                   "updated", "active_plans", "last_run", "activity", "tokens", "tokens_7d",
+                                   "tokens_24h", "alerts"})
         self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"], al["waiting_on_orchestrator"]),
                          ("/x/alpha", 3, 1, 0, 1))
         self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])
@@ -411,8 +503,10 @@ class TestRuns(WebBase):
                       repo=f"/x/repo{i % 7}", mode="plan" if i % 50 == 0 else None)
             self.job(f"j{i}", "done")
             (self.runs / f"t{i:03d}-task" / "graph.json").write_text(json.dumps(graph(["done", "todo"] * 10, 1)))
+            self.session(f"t{i:03d}-task", 40, ts=time.time() - i * 3600)
         doc = self.runs_json()                  # cold: fills the cache
         self.assertEqual(len(doc["runs"]), 300)
+        self.assertEqual(doc["usage"]["total_7d"]["sessions"], 168)
         real_open, opened = open, []
 
         def counting_open(f, *a, **k):

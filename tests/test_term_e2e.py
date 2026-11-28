@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """Terminal tab end to end: the real board server (`python3 -m ccbridge.graphserver` from this checkout, its own
 process, a free port) with a temporary CCBRIDGE_HOME / HOME and a scratch git repo, driven only through HTTP and a
-stdlib WebSocket client (Contract A): token, repos, start pane 0 (the real `termlaunch` login shell, never
+stdlib WebSocket client (Contract A): locked without the cookie, `ccbridge term open --print` (the real CLI) -> the
+URL's secret -> POST /api/term/login -> the cookie -> token, repos, start pane 0 (the real `termlaunch` login shell, never
 `claude`: panes 1-3 are never started), a command typed and its output read back, resize then `stty size`,
-re-attach replay, stop, state `stopped`, start again and see the new session's replay on a second client."""
+re-attach replay, stop, state `stopped`, start again and see the new session's replay on a second client; the server
+log holds no query string; `term open --rotate` locks the old cookie out."""
 import http.client
 import json
 import os
@@ -14,6 +16,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from term_helpers import WSClient, free_port, stop_all_hosts, wait_until
 
@@ -39,6 +42,8 @@ class TestTermE2E(unittest.TestCase):
         env.update(CCBRIDGE_HOME=str(self.home), HOME=str(self.uhome), SHELL="/bin/zsh", LANG="en_US.UTF-8")
         env.pop("PYTHONPATH", None)
         env.pop("ZDOTDIR", None)
+        self.env = {k: v for k, v in env.items() if not k.startswith(("BEACON", "CLAUDE"))}
+        self.cookie = None
         self.port = free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
         log = open(self.tmp / "server.log", "wb")
@@ -65,7 +70,7 @@ class TestTermE2E(unittest.TestCase):
         except OSError:
             return False
 
-    def req(self, path, method="GET", headers=None, body=None):
+    def req(self, path, method="GET", headers=None, body=None, full=False):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=TIMEOUT)
         try:
             data = json.dumps(body).encode() if body is not None else None
@@ -75,19 +80,42 @@ class TestTermE2E(unittest.TestCase):
             c.request(method, path, body=data, headers=hdrs)
             r = c.getresponse()
             raw = r.read()
-            return r.status, raw
+            return (r.status, raw, r.getheader("Set-Cookie")) if full else (r.status, raw)
         finally:
             c.close()
 
-    def api(self, path, body=None, token=None):
+    def api(self, path, body=None, token=None, cookie=True):
+        cookie = self.cookie if cookie is True else cookie
         st, raw = self.req(path, "POST" if body is not None else "GET", body=body,
-                           headers={"Origin": self.origin, **({"X-CCB-Token": token} if token else {})})
+                           headers={"Origin": self.origin, **({"X-CCB-Token": token} if token else {}),
+                                    **({"Cookie": cookie} if cookie else {})})
         return st, json.loads(raw) if raw else None
 
-    def attach(self, key, token):
-        ws = WSClient(self.port, f"/api/term/ws?repo={key}&pane=0&token={token}", origin=self.origin)
+    def attach(self, key, token=None):
+        ws = WSClient(self.port, f"/api/term/ws?repo={key}&pane=0", origin=self.origin,
+                      headers={"Cookie": self.cookie})       # no token in the URL: the cookie + Origin
         self.assertEqual(ws.status, 101, ws.head)
         return ws
+
+    def term_open(self, *extra):
+        p = subprocess.run([sys.executable, "-m", "ccbridge", "term", "open", "--print", "--port", str(self.port),
+                            *extra], cwd=str(ROOT), env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        url = urlsplit(p.stdout.splitlines()[0])
+        self.assertEqual((url.scheme, url.netloc, url.path, url.query), ("http", f"127.0.0.1:{self.port}", "/", ""))
+        route, _, k = url.fragment.partition("?k=")
+        self.assertEqual(route, "/terminal")
+        return k
+
+    def login(self, secret):
+        st, raw, set_cookie = self.req("/api/term/login", "POST", headers={"Origin": self.origin},
+                                       body={"secret": secret}, full=True)
+        self.assertEqual(st, 200, raw)
+        attrs = [a.strip() for a in set_cookie.split(";")]
+        self.assertEqual(sorted(attrs[1:]), sorted(["HttpOnly", "SameSite=Strict", "Path=/api/term",
+                                                    "Max-Age=2592000"]))
+        self.assertNotIn(secret, set_cookie)
+        return attrs[0]
 
     def type_and_wait(self, ws, line, want):
         ws.text({"type": "input", "data": line + "\r"})
@@ -95,7 +123,13 @@ class TestTermE2E(unittest.TestCase):
         self.assertIn(want, out, (line, out[-500:], ex))
         return out
 
-    def test_term_e2e_shell_pane_through_http_and_websocket(self):
+    def test_term_e2e_cookie_login_shell_pane_through_http_and_websocket(self):
+        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked"}))   # no cookie: locked
+        secret = self.term_open()
+        self.assertRegex(secret, r"^[0-9a-f]{64}$")
+        self.assertEqual(self.req("/api/term/login", "POST", headers={"Origin": self.origin},
+                                  body={"secret": "0" * 64})[0], 403)
+        self.cookie = self.login(secret)
         st, doc = self.api("/api/term/token")
         self.assertEqual(st, 200, doc)
         token = doc["token"]
@@ -156,6 +190,19 @@ class TestTermE2E(unittest.TestCase):
         self.assertTrue(wait_until(lambda: self.api(f"/api/term/panes?repo={key}", token=token)[1]["panes"][0]
                                    ["state"] == "stopped", timeout=5))
         self.assertEqual(self.srv.poll(), None)            # the board server itself kept running
+
+        log = (self.tmp / "server.log").read_text()
+        self.assertIn("/api/term/ws?-", log)
+        for leak in (secret, token, "repo=" + key, "pane=0"):
+            self.assertNotIn(leak, log)
+
+        new = self.term_open("--rotate")                   # a new secret: the old cookie is refused at once
+        self.assertNotEqual(new, secret)
+        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked"}))
+        self.assertEqual(self.req("/api/term/login", "POST", headers={"Origin": self.origin},
+                                  body={"secret": secret})[0], 403)
+        self.cookie = self.login(new)
+        self.assertEqual(self.api("/api/term/token")[0], 200)
 
 
 if __name__ == "__main__":

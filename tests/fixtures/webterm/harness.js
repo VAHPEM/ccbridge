@@ -8,14 +8,17 @@ const term = require(path.join(__dirname, "..", "..", "..", "ccbridge", "web", "
 
 const TOKEN = "ab".repeat(32);
 const TOKEN2 = "cd".repeat(32);
+const SECRET = "5e".repeat(32);
 // the board's CSS variables (dark), as getComputedStyle would give them (leading space as browsers do)
 const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--tsel": " #4493f866", "--bd": " #30363d",
   "--bad": " #f85149", "--ok": " #3fb950", "--run": " #d29922", "--need": " #a371f7", "--tcyan": " #39c5cf",
   "--logfg": " #c9d1d9", "--mu": " #7d8590", "--needfg": " #d2a8ff", "--m": " ui-monospace, Menlo, monospace" };
 
-/** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code}] x4. */
+/** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code}] x4.
+ *  cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
-  const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [] };
+  const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
+    secret: SECRET, cookie: !opts.locked, logins: [] };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1, 2, 3].map(() => ({ state: "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -30,8 +33,15 @@ function makeTermServer(opts) {
     if ((u.pathname === "/api/term/start" && ts.hold) || (u.pathname === "/api/term/panes" && ts.holdPanes)) {
       await new Promise((r) => ts.waiters.push(r));
     }
-    if (u.pathname === "/api/term/token") return answer(200, { token: ts.token });
     if (u.pathname === "/api/term/repos") return answer(200, { repos: ts.repos });
+    if (u.pathname === "/api/term/login") {
+      ts.logins.push(body && body.secret);
+      if (method !== "POST" || !body || body.secret !== ts.secret) return answer(403, { error: "bad secret" });
+      ts.cookie = true;
+      return answer(200, { ok: true });
+    }
+    if (!ts.cookie) return answer(401, { error: "locked" });
+    if (u.pathname === "/api/term/token") return answer(200, { token: ts.token });
     if (headers["X-CCB-Token"] !== ts.token || ts.refuseOnce > 0) {
       if (ts.refuseOnce > 0) ts.refuseOnce--;
       return answer(403, { error: "bad token" });
@@ -123,7 +133,7 @@ async function boot(opts) {
   win.location.protocol = "http:";
   const runs = W.fixture("runs.json");
   const srv = W.makeServer({ "/api/runs.json": { status: 200, body: runs } });
-  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes });
+  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
@@ -155,7 +165,7 @@ async function boot(opts) {
   /** Open every socket not yet opened. */
   const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
   return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, $, go, page, cards, btn, xt, liveX, openAll,
-    settle: W.settle, TOKEN, TOKEN2 };
+    settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 
-module.exports = { boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2 };
+module.exports = { boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };

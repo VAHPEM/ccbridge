@@ -3,8 +3,12 @@
    pane). board.js loads this file only on the Terminal route and hands it a persistent host element that its DOM
    patcher never touches. xterm.js is reached through an adapter (window.Terminal + window.FitAddon, loaded from
    /web/vendor/xterm/); without it every pane says so and the rest keeps working. Every text from the server goes
-   into the DOM with textContent / setAttribute on fixed names. The token lives in memory only: never in the URL
-   hash, browser storage or a log. Under node (`module` defined) createTerm and the pure logic are exported for
+   into the DOM with textContent / setAttribute on fixed names. The token lives in memory only: never in a URL
+   (the WebSocket is authenticated by the login cookie and its Origin), browser storage or a log. Login (review R1
+   F1): board.js takes the secret out of the URL fragment (`#/terminal?k=<secret>`, what `ccbridge term open`
+   opens) and hands it over (env.loginSecret / login()); it is POSTed once to /api/term/login, whose answer sets
+   an HttpOnly cookie, then forgotten. Any 401 {"error": "locked"} puts the tab in its locked state: a short note
+   with the command to run instead of panes. Under node (`module` defined) createTerm and the pure logic are exported for
    tests/test_web_terminal.py. */
 (function () {
   "use strict";
@@ -24,6 +28,11 @@
   const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
   const REPOS_RETRY_MS = 5000;
   const TOKEN_RE = /^[0-9a-f]{64}$/;
+  const SECRET_RE = /^[0-9a-f]{64}$/;
+  const OPEN_CMD = "ccbridge term open";
+  const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
+    "this Mac run the command below; it opens this page with the secret, which this browser then keeps as a " +
+    "cookie (30 days).";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
   // xterm theme key -> the board's CSS variable (board.css :root, dark and light) and a fallback
@@ -75,10 +84,9 @@
     const v = Math.floor(Number(n));
     return Number.isFinite(v) && v > 0 ? Math.min(1000, Math.max(2, v)) : null;
   }
-  function wsUrl(loc, key, pane, token) {
+  function wsUrl(loc, key, pane) {
     const proto = loc && loc.protocol === "https:" ? "wss:" : "ws:";
-    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + pane +
-      "&token=" + encodeURIComponent(token);
+    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + pane;
   }
   /** A server text frame -> {type: "exit", code} or null (anything else is ignored). */
   function parseServerText(data) {
@@ -125,7 +133,7 @@
     };
   }
 
-  const LOGIC = { PANES, NOT_INSTALLED, THEME_VARS, validKey, termHash, shortPath, normalizeRepos, filterRepos,
+  const LOGIC = { PANES, NOT_INSTALLED, LOCKED, OPEN_CMD, THEME_VARS, validKey, termHash, shortPath, normalizeRepos, filterRepos,
     normalizePanes, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   // ---------------------------------------------------------------- the Terminal view
@@ -137,7 +145,8 @@
     const WS = env.WebSocket || win.WebSocket;
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
-      gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined };
+      gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
+      locked: false, loginP: null, loginErr: "" };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -175,11 +184,46 @@
     filt.addEventListener("input", () => { S.q = String(filt.value).slice(0, 200); renderList(); });
 
     // ---- server calls (same origin, /api/term/ only)
+    function lockedErr() { const e = new Error("locked"); e.status = 401; return e; }
+    /** A 401 from the server: no (valid) cookie. Panes give way to the locked note. */
+    function setLocked() {
+      S.token = null;
+      if (S.locked) return;
+      S.locked = true;
+      if (S.shown) { closeRepo(); sync(); }
+    }
+    /** The secret from the URL fragment -> POST /api/term/login (the answer sets the cookie); then unlocked. */
+    function login(secret) {
+      if (!isStr(secret) || !SECRET_RE.test(secret)) {
+        S.loginErr = "The link's secret is malformed: run " + OPEN_CMD + " again.";
+        if (S.shown && S.locked) sync();
+        return Promise.resolve(false);
+      }
+      const p = env.fetch("/api/term/login", { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret }), cache: "no-store", credentials: "same-origin", redirect: "error" })
+        .then((res) => {
+          if (res.status !== 200) throw new Error("HTTP " + res.status);
+          S.loginErr = "";
+          S.token = null;
+          if (S.locked) { S.locked = false; closeRepo(); }
+          return true;
+        })
+        .catch((e) => {
+          S.loginErr = "The link's secret was refused (" + String(e && e.message || e).slice(0, 80) + "): it may be " +
+            "an old one; run " + OPEN_CMD + " again.";
+          return false;
+        })
+        .then((ok) => { if (S.loginP === p) S.loginP = null; if (S.shown) sync(); return ok; });
+      S.loginP = p;
+      return p;
+    }
     function getToken() {
       if (S.token) return Promise.resolve(S.token);
+      if (S.loginP) return S.loginP.then(() => getToken());   // a login in flight: its cookie first
       if (!S.tokenP) {
         S.tokenP = env.fetch("/api/term/token", { cache: "no-store", credentials: "same-origin", redirect: "error" })
           .then(async (res) => {
+            if (res.status === 401) { setLocked(); throw lockedErr(); }
             if (res.status !== 200) throw new Error("token refused (HTTP " + res.status + ")");
             const j = JSON.parse(await res.text());
             if (!j || !isStr(j.token) || !TOKEN_RE.test(j.token)) throw new Error("bad token answer");
@@ -196,6 +240,7 @@
       const opts = { method, headers: { "X-CCB-Token": tok }, cache: "no-store", credentials: "same-origin", redirect: "error" };
       if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
       const res = await env.fetch(path, opts);
+      if (res.status === 401) { setLocked(); throw lockedErr(); }
       if (res.status === 403 && !retried) {                // a new server start: a new token, once
         if (S.token === tok) S.token = null;
         return api(method, path, body, true);
@@ -366,10 +411,10 @@
       if (!alive(p) || !p.term || p.ws || p.state !== "running" || !WS) return;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       const seq = ++p.seq;
-      getToken().then((tok) => {
+      getToken().then(() => {                       // the socket itself carries no token: cookie + Origin
         if (!alive(p) || p.ws || p.state !== "running" || seq !== p.seq) return;
         let ws;
-        try { ws = new WS(wsUrl(win.location, p.key, p.def.pane, tok)); } catch (e) { scheduleReconnect(p); return; }
+        try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { scheduleReconnect(p); return; }
         ws.binaryType = "arraybuffer";
         p.ws = ws;
         p.opened = false;
@@ -398,7 +443,7 @@
           p.ws = null;
           p.opened = false;
           p.last = null;
-          if (!opened) S.token = null;              // refused handshake (403 after a server restart): a new token
+          if (!opened) S.token = null;              // refused handshake (401: cookie gone; 403): ask the server again
           if (alive(p) && p.state === "running") scheduleReconnect(p);
         });
       }, () => { if (alive(p)) scheduleReconnect(p); });
@@ -552,9 +597,24 @@
       closeRepo();
       main.replaceChildren(el("div", "tempty tbig", text));
     }
+    function lockedView() {
+      closeRepo();
+      const box = el("div", "tempty tbig tlocked");
+      const cmd = el("code", "tcmd", OPEN_CMD);
+      const copy = button("tcopy", "Copy", "copy the command", () => {
+        const cb = env.clipboard || (win.navigator && win.navigator.clipboard) || null;
+        if (cb && cb.writeText) Promise.resolve(cb.writeText(OPEN_CMD)).then(() => { copy.textContent = "Copied"; }, () => {});
+      });
+      const row = el("div", "tcmdrow");
+      row.append(cmd, copy);
+      box.append(el("p", null, LOCKED), row);
+      if (S.loginErr) box.append(el("p", "tbad", S.loginErr));
+      main.replaceChildren(box);
+    }
     /** Make the right side match S.key once the repo list is known. */
     function sync() {
       if (!S.shown) return;
+      if (S.locked) { if (!S.loginP) lockedView(); return; }
       if (S.repos === null) { if (S.open === null) placeholder(S.reposErr || "Loading…"); return; }
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
       if (repo) { if (S.open !== repo.key) openRepo(repo); return; }
@@ -570,7 +630,7 @@
       if (!first && key === S.key) return;
       S.key = key;
       renderList();
-      if (first) loadRepos();
+      if (first) { loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
@@ -583,7 +643,8 @@
       main.replaceChildren();
     }
     function repoCount() { return S.repos ? S.repos.length : null; }
-    return { host, show, hide, repoCount, state: S };
+    if (env.loginSecret) login(env.loginSecret);
+    return { host, show, hide, login, repoCount, state: S };
   }
 
   if (typeof module !== "undefined" && module.exports) {

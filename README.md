@@ -426,7 +426,14 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
 
 The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab** next to the Repositories tab
 (`#/terminal`, `#/terminal/<repo>`). On the left a column of repositories (the board's own repos that exist on this
-Mac); click one and four panes open on the right, ready at once (every pane that does not run is started):
+Mac); click one and four panes open on the right, ready at once (every pane that does not run is started).
+
+**Open it with `ccbridge term open`.** The first time (and in any new browser) run `ccbridge term open` in a terminal:
+it opens `http://127.0.0.1:<port>/#/terminal?k=<secret>` in your default browser (and prints it; `--print` only
+prints, `--port N` for another board port). The page takes the secret out of the address bar and the history at
+once and trades it for a cookie that this browser keeps for 30 days; from then on the plain board link works. Without
+the cookie the Terminal tab shows a short note with the command instead of panes. `ccbridge term open --rotate` makes
+a new secret: every browser logged in before is locked out until it opens the new link.
 
 - **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
 - **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
@@ -465,13 +472,28 @@ pane resumes its previous conversation (each pane of each repo keeps its own) un
 shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. Panes never stop by themselves when
 you leave the page.
 
-**Security.** The panes run as you, with your rights, so the endpoints that start them and type into them are
-guarded: the board server answers only a loopback `Host` (`127.0.0.1`, `localhost`, `[::1]` with its port:
-against DNS rebinding); the page fetches a random token (new at every server start) from `/api/term/token`, and
-every start / stop / pane request and the WebSocket need it; a request whose `Origin` is not the board's own
-(`http://127.0.0.1:<port>` / `http://localhost:<port>`) or whose `Sec-Fetch-Site` is not same-origin is refused, and the
-WebSocket requires the Origin. So another web page open in your browser cannot drive a pane. A program running as
-you on this Mac can (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
+**Security.** The panes run as you, with your rights (pane 0 is your login shell), so the Terminal tab is safe to
+leave running only if nothing but your own browser can reach it. Anything on this Mac can connect to
+`127.0.0.1:<port>`: other macOS users, sandboxed apps, ccbridge's own worker jobs; and any client can send whatever
+`Origin` header it likes. So:
+- **A secret only your browser holds.** `~/.ccbridge/term/board.secret` (file 0600, folder 0700), created by the
+  first `ccbridge term open` (a guarded command: a worker job is refused). It reaches the browser only in the URL
+  fragment (`#...`), which browsers never send to a server; the page POSTs it once to `/api/term/login` (own
+  `Origin` required, so another site cannot log you in), which answers with the cookie `ccb_term`: an HMAC of the
+  secret (never the secret itself), `HttpOnly` (no script reads it), `SameSite=Strict` (never sent by another
+  site's page), `Path=/api/term`, 30 days. `--rotate` invalidates every old cookie at once (the server re-reads the
+  secret on every request). Secret, cookie and token are compared in constant time.
+- **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop and the
+  WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
+  rest of the board) is public.
+- **On top of the cookie, the browser rules**: the board server answers only a loopback `Host` (`127.0.0.1`,
+  `localhost`, `[::1]` with its port: against DNS rebinding); every start / stop / pane request carries a random
+  token (new at every server start) in the `X-CCB-Token` header; a request whose `Origin` is not the board's own
+  (`http://127.0.0.1:<port>` / `http://localhost:<port>`) or whose `Sec-Fetch-Site` is not same-origin is refused;
+  the token itself is served only with the own `Origin` or `Sec-Fetch-Site: same-origin`; the WebSocket requires
+  the Origin and carries no token in its URL (cookie + Origin authenticate it).
+- **Logs**: the board server's request log never holds a query string, and `~/.ccbridge/graph-server.log` is 0600.
+What remains: a program running as you that reads `board.secret` (it could run anything as you anyway). The page's Content-Security-Policy allows scripts from
 the board itself only; xterm.js (the terminal renderer) is vendored in this repo and never loaded from a CDN (see
 Third-party code); its inline styles are the one relaxation (docs/ARCHITECTURE.md "Terminal tab" explains it).
 A Claude Code pane carries a token (`~/.ccbridge/term/orchestrator.token`) that lets it run ccbridge's
@@ -506,6 +528,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `refresh-graphs [--all] [-v]` | write `<run>/graph.json` for every run under `beacon_runs` with a ledger and no `graph.json` (`--all`: every run with a ledger), built by `beacon graph --no-open` from a temp copy of the ledger (the real one is never opened by beacon), `dir` set to the real run dir; per-run failures reported and skipped, summary `made / skipped / failed` (exit 1 when one failed); refused inside a worker |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
+| `term open [--port N] [--print] [--rotate]` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print); the secret is created on first use, `--rotate` makes a new one (old browser cookies stop working); refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |

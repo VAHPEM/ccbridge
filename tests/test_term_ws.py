@@ -44,11 +44,11 @@ class TestHandshake(WSBase):
     def test_bad_version_426_bad_key_400(self):
         q = f"/api/term/ws?repo=repo&pane=0&token={self.token}"
         for hdrs, want in (({"Sec-WebSocket-Version": "8"}, 426), ({"Sec-WebSocket-Key": "short"}, 400)):
-            st, h, body = self.req(q, headers=dict({"Origin": self.origin, "Upgrade": "websocket",
+            st, h, body = self.req(q, headers=dict({"Origin": self.origin, "Cookie": self.cookie, "Upgrade": "websocket",
                                                     "Connection": "Upgrade", "Sec-WebSocket-Version": "13",
                                                     "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}, **hdrs))
             self.assertEqual(st, want, body)
-        st, _, _ = self.req(q, headers={"Origin": self.origin})        # a plain GET: no upgrade
+        st, _, _ = self.req(q, headers={"Origin": self.origin, "Cookie": self.cookie})   # a plain GET: no upgrade
         self.assertEqual(st, 400)
 
 

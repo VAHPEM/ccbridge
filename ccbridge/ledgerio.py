@@ -420,7 +420,7 @@ def _ensure_server(cfg):
         if why:
             return url, f"port {port} is taken ({why}): not started"
         replaced = f"replaced the old server without a Host check (pid {old}); "
-    log = open(config.home() / "graph-server.log", "ab")
+    log = graphserver.open_log(config.home() / "graph-server.log")      # 0600 (review R1 F2)
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
     p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), root],
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,

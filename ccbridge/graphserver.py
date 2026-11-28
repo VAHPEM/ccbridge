@@ -5,13 +5,17 @@
 Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`); any other Host, or none, gets
 403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
 GET and HEAD (any other method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`:
-`/api/term/*`, Contract A, POST for start / stop, a WebSocket, behind a per-start token `term_token`; a POST to any
-other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
+`/api/term/*`, Contract A, POST for login / start / stop, a WebSocket, behind the login cookie (`termauth`) and a
+per-start token `term_token`; a POST to any other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
 another program on the port by it) and `X-Ccbridge-Code`, the fingerprint of the code it started from
 (`ensure_server` replaces a server whose code differs from the checkout's).
+Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
+`ensure_server` opens is 0600 (`open_log`, which also fixes the mode of an existing file).
 Standard library only."""
 import hashlib
 import http.server
+import os
+import re
 import secrets
 import sys
 from pathlib import Path
@@ -67,6 +71,22 @@ def main_checkout(cfg, root=None):
     return not (wt and (root == wt or root.startswith(wt + os.sep)))
 
 
+CONTROL = {c: f"\\x{c:02x}" for c in (*range(32), 127)}       # a request line cannot forge log lines
+QUERY_RE = re.compile(r"\?[^\s\"']*")
+
+
+def scrub(text):
+    """text without any query string: `GET /api/term/ws?repo=a&x=T HTTP/1.1` -> `GET /api/term/ws?- HTTP/1.1`."""
+    return QUERY_RE.sub("?-", str(text))
+
+
+def open_log(path):
+    """The server's log file for appending, created 0600; an existing file's mode is set to 0600 too."""
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    os.fchmod(fd, 0o600)
+    return os.fdopen(fd, "ab")
+
+
 def allowed_hosts(port):
     return {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
 
@@ -89,6 +109,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.code:
             self.send_header(CODE, self.code)
         super().end_headers()
+
+    def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler's signature
+        # never a query string (it may hold a secret): the request line, an error's text, anything
+        sys.stderr.write(scrub("%s - - [%s] %s" % (self.address_string(), self.log_date_time_string(),
+                                                    format % args)).translate(CONTROL) + "\n")
 
     def refuse(self):
         self.send_error(403, "Forbidden: unknown Host")

@@ -31,7 +31,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
 | `ccbridge/cli_stray.py` | `stray list` / `stray ack` (leftover processes, attribution, ack by pid + start), `doctor`'s stray rows |
 | `ccbridge/cli_frozen.py` | `refresh-frozen`: copies `beacon/` + `labhand/` into beacon_home under the start lock |
-| `ccbridge/cli_term.py` | `term prompt REPO [--pane N]` (orchestrator instructions) / `term argv REPO PANE [--fresh]` (argv, cwd, env key names, never values; guarded) |
+| `ccbridge/cli_term.py` | `term open` (login URL) / `term prompt REPO [--pane N]` (pane instructions) / `term argv REPO PANE` (argv, cwd, env names) |
 | `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name; the CLI calls only `orchestrator.X` |
 | `ccbridge/orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
 | `ccbridge/orch_tasks.py` | task lifecycle: create, start (queue, start lock), continue, holds |
@@ -46,11 +46,12 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger (helper under beacon's python), run board server start |
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
-| `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*` incl. `/api/term/*`; every other path 404, no run files), answers only a loopback `Host` |
+| `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*` incl. `/api/term/*`; else 404, no run files), loopback `Host` only |
 | `ccbridge/ptyhost.py` | Terminal tab: one pane's detached PTY host (socket 0600, 256 KiB replay, resize, exit code, kill) |
 | `ccbridge/termsess.py` | Terminal tab: (repo key, pane 0..3) -> PTY host, command from `termlaunch`; idempotent `start` |
 | `ccbridge/termws.py` | RFC 6455 WebSocket server side (masking, fragments, ping, close, 1 MiB cap -> 1009) |
-| `ccbridge/webterm.py` | Terminal tab endpoints (Contract A, `/api/term/*`): token / Origin / Sec-Fetch-Site checks, WebSocket bridge |
+| `ccbridge/webterm.py` | Terminal tab endpoints (`/api/term/*`): login, cookie / token / Origin checks, WebSocket bridge |
+| `ccbridge/termauth.py` | Terminal login secret (0600) + HMAC cookie, rotate |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | board read API, web files (`/`, `/web/*`, 3 `/web/vendor/xterm/` files), CSP / runs.json's data / cached reads / token usage + burn alerts |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
@@ -82,7 +83,7 @@ patch its module globals; do not let it grow).
   a rejection's reason checked against `MIN_REASON` first.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards every command that writes or starts;
   only a Terminal-tab orchestrator pane (token file + `CCBRIDGE_TERM_TOKEN`) is exempt.
-- **The board server writes only via `/api/term/*`** (pane start / stop / input): loopback `Host`, per-start token,
+- **The board server writes only via `/api/term/*`** (pane start / stop / input): loopback `Host`, cookie, token,
   own `Origin`; every other path read-only; scripts `'self'` only (CSP).
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked with `max_parallel` under
   the start lock by every start, before the job's meta is written.

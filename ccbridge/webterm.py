@@ -2,36 +2,45 @@
 """The Terminal tab's endpoints (Contract A), mounted on the board server (`graphserver.Handler` calls `route` for
 every `/api/term/...` path after its loopback-Host check).
 
-GET  /api/term/token                     {"token"}; no-store; Origin + Sec-Fetch-Site rule
-GET  /api/term/repos                     {"repos": [{"key", "name", "path"}]}: the board's repos (same keys, same
-                                         order: `webruns.runs_doc`) whose path is an existing directory
-GET  /api/term/panes?repo=K              X-CCB-Token + Origin rule: the 4 panes' kind / state / exit code
-POST /api/term/start {"repo","pane","fresh"}   X-CCB-Token + Origin rule: `termsess.start` (idempotent)
-POST /api/term/stop  {"repo","pane"}           X-CCB-Token + Origin rule: `termsess.stop` (whole tree)
-GET  /api/term/ws?repo=K&pane=N&token=T  WebSocket; Origin REQUIRED and own; replay, live output, exit frame
+GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: the board's repos (same keys,
+                                         same order: `webruns.runs_doc`) whose path is an existing directory
+POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of `termauth` (from the page's URL
+                                         fragment) -> 200 + Set-Cookie `ccb_term` (HMAC of the secret); wrong: 403
+GET  /api/term/token                     cookie + token rule: {"token"}; no-store
+GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: the 4 panes' kind / state / exit code
+POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent)
+POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
+GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
+                                         is logged); replay, live output, exit frame
 
-Origin rule: no Origin header, or exactly `http://127.0.0.1:<port>` / `http://localhost:<port>`; and Sec-Fetch-Site
-absent, `same-origin` or `none`. Tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever
-sent, so a page on another site can neither read the token nor send the token header (a custom header needs a
-preflight it never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
-Errors: JSON {"error"} with 400 / 403 / 404 / 405 / 413."""
+Cookie (review R1 F1): every endpoint but repos / login answers 401 {"error": "locked"} without the cookie of the
+current secret (`termauth.cookie_ok`, re-read per request: a rotation locks old cookies out at once), on top of the
+header rules, which stop only browsers. Origin rule: no Origin header, or exactly `http://127.0.0.1:<port>` /
+`http://localhost:<port>`; and Sec-Fetch-Site absent, `same-origin` or `none`. Token rule: the Origin rule, but
+without an Origin header Sec-Fetch-Site must be present and `same-origin` (a same-origin GET fetch sends no Origin).
+Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever sent, so a
+page on another site can neither read the token nor send the token header (a custom header needs a preflight it
+never gets). Repo keys only from the repo list (else 404), pane only 0..3 (else 400).
+Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
 import hmac
 import json
 import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termsess, termws, webruns
+from . import termauth, termsess, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
-ENDPOINTS = {"/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
+ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET"}
 
 
-def send_json(h, status, doc, head=False, store=False):
+def send_json(h, status, doc, head=False, store=False, cookie=None):
     body = json.dumps(doc).encode("utf-8")
     h.send_response(status)
+    if cookie:
+        h.send_header("Set-Cookie", cookie)
     h.send_header("Content-Type", JSON_TYPE)
     h.send_header("Content-Length", str(len(body)))
     h.send_header("Cache-Control", "no-store" if store else "no-cache")
@@ -51,6 +60,13 @@ def origin_ok(h, required=False):
     elif origin not in (f"http://127.0.0.1:{h.port}", f"http://localhost:{h.port}"):
         return False
     return h.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
+
+
+def token_origin_ok(h):
+    """The token's rule: the Origin rule, and no "no Origin, no Sec-Fetch-Site = allowed" shortcut."""
+    if h.headers.get("Origin") is None and h.headers.get("Sec-Fetch-Site") != "same-origin":
+        return False
+    return origin_ok(h)
 
 
 def token_ok(h, given):
@@ -123,8 +139,14 @@ def route(h, method, head=False):
         except Exception as e:  # noqa: BLE001 - never a traceback page
             send_json(h, 500, {"error": f"repos failed: {type(e).__name__}"})
         return True
-    if not origin_ok(h, required=path == "/api/term/ws"):
-        send_json(h, 403, {"error": "forbidden origin"})
+    if path == "/api/term/login":
+        return login(h)
+    ok = token_origin_ok(h) if path == "/api/term/token" else origin_ok(h, required=path == "/api/term/ws")
+    if not ok:
+        send_json(h, 403, {"error": "forbidden origin"}, store=True)
+        return True
+    if not termauth.cookie_ok(h.headers.get("Cookie")):
+        send_json(h, 401, {"error": "locked"}, store=True)
         return True
     if path == "/api/term/token":
         if not getattr(h, "term_token", ""):
@@ -132,11 +154,11 @@ def route(h, method, head=False):
         else:
             send_json(h, 200, {"token": h.term_token}, store=True)
         return True
-    if not token_ok(h, one("token") if path == "/api/term/ws" else h.headers.get("X-CCB-Token")):
+    if path == "/api/term/ws":                      # cookie + own Origin; the token never in a URL
+        return websocket(h, one("repo"), one("pane"))
+    if not token_ok(h, h.headers.get("X-CCB-Token")):
         send_json(h, 403, {"error": "bad token"})
         return True
-    if path == "/api/term/ws":
-        return websocket(h, one("repo"), one("pane"))
     if path == "/api/term/panes":
         key = one("repo")
         if not key:
@@ -170,6 +192,23 @@ def route(h, method, head=False):
         send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True
     send_json(h, 200, {"pane": pane, "state": state})
+    return True
+
+
+def login(h):
+    """POST /api/term/login {"secret"}: own Origin required (no login CSRF), the secret -> the cookie."""
+    if not origin_ok(h, required=True):
+        send_json(h, 403, {"error": "forbidden origin"}, store=True)
+        return True
+    doc = read_body(h)
+    if isinstance(doc, tuple):
+        send_json(h, doc[0], {"error": doc[1]}, store=True)
+        return True
+    cookie = termauth.login_cookie(doc.get("secret"))
+    if not cookie:
+        send_json(h, 403, {"error": "bad secret"}, store=True)
+        return True
+    send_json(h, 200, {"ok": True}, store=True, cookie=cookie)
     return True
 
 

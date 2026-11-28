@@ -379,6 +379,22 @@
     if (/^[1-9][0-9]{0,4}$/.test(str(q.page))) r.page = parseInt(q.page, 10);
     return r;
   }
+  /** The Terminal tab's login secret in a hash (`#/terminal?k=<secret>`, what `ccbridge term open` opens) ->
+   *  {secret, hash: the same hash without k} (the caller replaces the history entry: the secret leaves the address
+   *  bar and the history at once), or null when the hash has no k. */
+  function takeSecret(hash) {
+    const s = str(hash);
+    const qi = s.indexOf("?");
+    if (!s.startsWith("#/") || qi < 0) return null;
+    const keep = [];
+    let secret = null;
+    for (const part of s.slice(qi + 1).split("&")) {
+      const name = safeDecode(part.split("=")[0]);
+      if (name === "k") { if (secret === null) secret = safeDecode(part.slice(2)) || ""; } else if (part) keep.push(part);
+    }
+    if (secret === null) return null;
+    return { secret, hash: s.slice(0, qi) + (keep.length ? "?" + keep.join("&") : "") };
+  }
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
@@ -591,7 +607,7 @@
   const LOGIC = {
     validRunId, validProblemId, validProject, iconClass, runIcon, nodeWord, parseWave, stripTitle, runApi,
     safeHref, nextDelay, normalizeRuns, normalizeGraph, planOf, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, COL_MAX, unlinkedTasks,
-    repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
+    repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, takeSecret, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
     fmtTokens, normTokens, usageRows, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
@@ -845,7 +861,15 @@
       if (y !== undefined && win.scrollTo) win.scrollTo(0, y);
     }
     function nodeKey(runId, nodeId) { return "n:" + runId + ":" + nodeId; }
+    /** `ccbridge term open`'s secret: out of the address bar and this history entry before anything else. */
+    function grabSecret() {
+      const ts = takeSecret(win.location.hash);
+      if (!ts) return;
+      win.history.replaceState({ k: entryKey }, "", ts.hash || "#/");
+      if (T && T.login) T.login(ts.secret); else termSecret = ts.secret;
+    }
     function applyRoute() {
+      grabSecret();
       const prev = S.route;
       const r = parseRoute(win.location.hash);
       S.route = r;
@@ -1620,6 +1644,7 @@
     let T = null;
     let Tfail = false;
     let Tloading = false;
+    let termSecret = null;               // taken from the URL fragment before term.js is loaded (handed over once)
     function loadTerm() {
       if (T || Tfail || Tloading) return;
       if (!env.loadTerm) { Tfail = true; return; }
@@ -1627,7 +1652,9 @@
       Promise.resolve().then(env.loadTerm).then((mod) => {
         if (!mod || typeof mod.createTerm !== "function") throw new Error("no createTerm");
         T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
-          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); } }));
+          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
+          loginSecret: termSecret }));
+        termSecret = null;
       }).catch(() => { Tfail = true; }).then(() => { Tloading = false; S.dirty = true; render(); });
     }
     /** true when the Terminal view is on the page (else the caller renders the loading / failure note). */
@@ -1708,6 +1735,7 @@
       if (win.history && "scrollRestoration" in win.history) win.history.scrollRestoration = "manual";
       const hs = win.history ? win.history.state : null;
       entryKey = hs && isStr(hs.k) ? hs.k : newKey();
+      grabSecret();
       if (!hs || hs.k !== entryKey) win.history.replaceState({ k: entryKey }, "", win.location.hash || "#/");
       doc.addEventListener("visibilitychange", () => {
         if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; } else pollSoon();

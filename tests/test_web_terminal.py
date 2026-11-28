@@ -58,7 +58,7 @@ class TermStatic(unittest.TestCase):
         # href only ever a #/terminal/<encoded key> route
         self.assertEqual(re.findall(r'setAttribute\("href",\s*(.+?)\);', js), ["termHash(r.key)"])
         # fetch: /api/term/ only
-        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ['"/api/term/token"', "path", '"/api/term/repos"'])
+        self.assertEqual(re.findall(r"\benv\.fetch\(\s*([^,]+),", js), ['"/api/term/login"', '"/api/term/token"', "path", '"/api/term/repos"'])
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/term/")) throw', js)
 
     def test_fallback_board_loads_only_fixed_assets(self):
@@ -238,7 +238,8 @@ class Sidebar(unittest.TestCase):
         self.assertEqual(out["nomatch"], "No repository matches.")
         self.assertEqual(out["unknown"], "Unknown repository: nope")
         self.assertEqual(out["ws"], 0)
-        self.assertEqual(out["calls"], ["/api/term/repos"])     # nothing started without a repo
+        # nothing started without a repo; the token is asked once (a 401 would show the locked note at once)
+        self.assertEqual(out["calls"], ["/api/term/repos", "/api/term/token"])
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""
@@ -395,7 +396,7 @@ class Protocol(unittest.TestCase):
         self.assertEqual(out["first"], ["GET /api/term/repos", "GET /api/term/token", "GET /api/term/panes?repo=mast",
                                         "POST /api/term/start"])
         self.assertTrue(out["headers"])
-        self.assertEqual(out["ws"], "ws://127.0.0.1:8765/api/term/ws?repo=mast&pane=0&token=" + "ab" * 32)
+        self.assertEqual(out["ws"], "ws://127.0.0.1:8765/api/term/ws?repo=mast&pane=0")   # no token in a URL
         self.assertEqual(out["bin"], "arraybuffer")
         self.assertEqual(out["hash"], "#/terminal/mast")
         self.assertFalse(out["pushes"])
@@ -481,13 +482,14 @@ class Protocol(unittest.TestCase):
     def test_protocol_403_refetches_token(self):
         out = run_node("""
           const t = await H.boot({hash: "#/"});
-          await t.go("#/terminal");                               // token not fetched yet
+          await t.go("#/terminal");                               // token fetched (the locked probe)
           t.ts.token = H.TOKEN2;                                  // ... a new server start in between
           await t.go("#/terminal/mast");
           const n = t.ts.log.filter((l) => l.path === "/api/term/token").length;
-          return {n, ws: t.WS.all.length, url: t.WS.all[0] && t.WS.all[0].url.endsWith(H.TOKEN2)};
+          const starts = t.ts.log.filter((l) => l.path === "/api/term/start" && l.token === H.TOKEN2).length;
+          return {n, ws: t.WS.all.length, starts, url: t.WS.all[0] && t.WS.all[0].url.includes("token")};
         """)
-        self.assertEqual(out["n"], 1)
+        self.assertEqual((out["n"], out["ws"], out["starts"], out["url"]), (2, 4, 4, False))
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           t.ts.token = H.TOKEN2;                                  // the server restarted: the old token is refused
@@ -542,7 +544,9 @@ class Reconnect(unittest.TestCase):
           t.WS.all[0].drop();                                     // the server went away
           await t.timers.fire();                                  // reconnect: panes (403 -> new token) and a socket
           const w2 = t.WS.all[4];
-          return {tok: w2.url.endsWith(H.TOKEN2), tokens: t.ts.log.filter((l) => l.path === "/api/term/token").length};
+          const last = t.ts.log.filter((l) => l.path.startsWith("/api/term/panes")).pop();
+          return {tok: !w2.url.includes("token") && last.token === H.TOKEN2,
+                  tokens: t.ts.log.filter((l) => l.path === "/api/term/token").length};
         """)
         self.assertEqual(out, {"tok": True, "tokens": 2})
         out = run_node("""
@@ -629,3 +633,109 @@ class Fallback(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ---------------------------------------------------------------------------------------------- login / locked (R1 F1)
+@unittest.skipIf(NODE is None, "node not installed")
+class LoginLocked(unittest.TestCase):
+    def test_login_from_fragment_secret_leaves_url_and_history(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast?k=" + H.SECRET, locked: true});
+          await t.settle();
+          const urls = t.win.history.entries.map((e) => e.url).concat(t.win.pushes, t.win.replaces.slice(1));
+          return {logins: t.ts.logins, hash: t.win.location.hash, leak: urls.some((u) => String(u).includes(H.SECRET)),
+                  first: t.win.replaces[0], entries: t.win.history.entries.length,
+                  cards: t.cards().length, ws: t.WS.all.map((w) => w.url),
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").length,
+                  order: t.ts.log.map((l) => l.path).filter((p) => p !== "/api/term/repos").slice(0, 2)};
+        """)
+        self.assertEqual(out["logins"], ["5e" * 32])
+        self.assertEqual(out["hash"], "#/terminal/mast")
+        self.assertFalse(out["leak"])
+        self.assertEqual(out["first"], "#/terminal/mast")       # the very first history write is already clean
+        self.assertEqual(out["entries"], 1)                      # replaced, not pushed: no entry keeps the secret
+        self.assertEqual(out["order"], ["/api/term/login", "/api/term/token"])   # the cookie before the token
+        self.assertEqual((out["cards"], out["starts"]), (4, 4))
+        self.assertEqual(out["ws"], ["ws://127.0.0.1:8765/api/term/ws?repo=mast&pane=%d" % i for i in range(4)])
+
+    def test_login_pasted_into_open_tab_unlocks(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast", locked: true});
+          const before = {cards: t.cards().length, text: txt(t.page().byClass("tmain")[0])};
+          await t.go("#/terminal/mast?k=" + H.SECRET);
+          await t.settle();
+          return {before, hash: t.win.location.hash, cards: t.cards().length, logins: t.ts.logins,
+                  locked: t.page().byClass("tlocked").length, ws: t.WS.all.length};
+        """)
+        self.assertEqual(out["before"]["cards"], 0)
+        self.assertIn("ccbridge term open", out["before"]["text"])
+        self.assertEqual(out["hash"], "#/terminal/mast")
+        self.assertEqual((out["cards"], out["locked"], out["ws"]), (4, 0, 4))
+        self.assertEqual(out["logins"], ["5e" * 32])
+
+    def test_locked_without_cookie_shows_command_not_panes(self):
+        out = run_node("""
+          const copied = [];
+          const t = await H.boot({hash: "#/terminal/mast", locked: true});
+          const box = t.page().byClass("tlocked")[0];
+          const code = box.byClass("tcmd")[0];
+          return {text: txt(box), code: txt(code), cards: t.cards().length, ws: t.WS.all.length,
+                  posts: t.ts.log.filter((l) => l.method === "POST").length, repos: t.page().byClass("trepo").length};
+        """)
+        self.assertEqual(out["code"], "ccbridge term open")
+        self.assertIn("locked", out["text"])
+        self.assertEqual((out["cards"], out["ws"], out["posts"]), (0, 0, 0))
+        self.assertEqual(out["repos"], 3)                        # the repo list stays (public, read-only)
+
+    def test_locked_shown_at_once_without_a_repo(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal", locked: true});
+          return {locked: t.page().byClass("tlocked").length};
+        """)
+        self.assertEqual(out["locked"], 1)
+
+    def test_login_wrong_secret_stays_locked(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast?k=" + "0".repeat(64), locked: true});
+          await t.settle();
+          return {hash: t.win.location.hash, text: txt(t.page().byClass("tlocked")[0]), cards: t.cards().length,
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").length};
+        """)
+        self.assertEqual(out["hash"], "#/terminal/mast")
+        self.assertIn("refused", out["text"])
+        self.assertIn("ccbridge term open", out["text"])
+        self.assertEqual((out["cards"], out["starts"]), (0, 0))
+
+    def test_locked_when_cookie_stops_working(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          t.ts.cookie = false;                                    // `ccbridge term open --rotate`, or expired
+          t.btn(t.cards()[0], "Stop").click(); await t.settle();
+          return {locked: t.page().byClass("tlocked").length, cards: t.cards().length,
+                  live: t.WS.live().length};
+        """)
+        self.assertEqual((out["locked"], out["cards"], out["live"]), (1, 0, 0))
+
+    def test_login_secret_kept_until_terminal_loads(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/?k=" + H.SECRET, locked: true});
+          const hash = t.win.location.hash;
+          const early = t.ts.logins.length;
+          await t.go("#/terminal/mast");
+          return {hash, early, logins: t.ts.logins, cards: t.cards().length};
+        """)
+        self.assertEqual(out["hash"], "#/")
+        self.assertEqual(out["early"], 0)
+        self.assertEqual(out["logins"], ["5e" * 32])
+        self.assertEqual(out["cards"], 4)
+
+    def test_login_take_secret_logic(self):
+        out = run_node("""
+          const f = B.takeSecret;
+          return [f("#/terminal?k=abc"), f("#/terminal/mast?x=1&k=abc&k=zz"), f("#/terminal/mast"), f("#run=a&k=1"),
+                  f("#/terminal?k")];
+        """)
+        self.assertEqual(out, [{"secret": "abc", "hash": "#/terminal"},
+                               {"secret": "abc", "hash": "#/terminal/mast?x=1"}, None, None,
+                               {"secret": "", "hash": "#/terminal"}])

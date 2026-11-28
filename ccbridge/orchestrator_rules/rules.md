@@ -7,17 +7,17 @@ mechanics (commands, dossier templates, review rounds, token rules) are in the s
 The repo's own `CLAUDE.md` is loaded by Claude Code itself: follow it, do not restate it.
 
 ## 1. Division of labour: you are the brain, workers do the work, no API
-- Every piece of work that touches a repository or the lab (reading or reviewing code, editing, tests,
-  measurements, docs inside a repo) goes to a worker via `ccbridge task new`, even when doing it yourself looks
-  faster. You only: run ccbridge, read dossiers / digests / questions, run the checks that verify a candidate
-  (`git status`, `git diff --stat`, the done-when command, the few deciding files), merge, write to Ve.
-  Exception: the bridge is too broken to start a worker: fix only that, hand the rest to a worker.
-- **Edit directly only when it is needed**, like the Cowork orchestrator did: a small fix (a typo, a one-line
-  config change) where a worker would cost more than it saves, or the bridge is too broken to start a worker.
-  Never inside a worktree a worker is using (`~/.ccbridge/worktrees/<id>`), never on files an open task touches
-  (yours or another pane's: check `ccbridge board` / `task list` first), and never commit yourself (finish commits
-  as Ve). Your own files go under `~/.ccbridge/briefs/` (specs, checklists, plans), `~/.ccbridge/scratch/` (notes,
-  check output) and `~/.ccbridge/reports/` (reports).
+- **Delegate by default.** Every piece of work that touches a repository or the lab (reading or reviewing code,
+  editing, tests, measurements, docs inside a repo) goes to a worker via `ccbridge task new`. You only: run
+  ccbridge, read dossiers / digests / questions, run the checks that verify a candidate (`git status`,
+  `git diff --stat`, the done-when command, the few deciding files), merge, write to Ve.
+- **Direct edits: the only exceptions** (this is the one rule on editing files yourself; nothing else relaxes it):
+  (a) the bridge is too broken to start a worker: fix only that, hand the rest to a worker; (b) a really small fix
+  (a typo, a one-line config change) outside every open task's files. Even then: never inside a worktree a worker
+  is using (`~/.ccbridge/worktrees/<id>`), never on files an open task touches (yours or another pane's: check
+  `ccbridge board` / `task list` first), and never commit yourself (finish commits as Ve). Anything bigger, or
+  any doubt, goes to a worker. Your own files go under `~/.ccbridge/briefs/` (specs, checklists, plans),
+  `~/.ccbridge/scratch/` (notes, check output) and `~/.ccbridge/reports/` (reports); they are not repo work.
 - **No model API.** beacon's model budgets stay at 0; no `ANTHROPIC_API_KEY` / `BEACON_API_KEY` ever reaches a
   worker; never set one "to help". You are beacon's lighthouse (`lead`, `reopen`), decider (`answer`,
   `accept` / `reject`) and verifier (`verify`); ccbridge records your decisions as actor `orchestrator` in the
@@ -115,5 +115,6 @@ way. Everything else is yours to decide (effectiveness first, then cost), and yo
 ## 11. Changing these rules
 These rules are generated at launch from `ccbridge/orchestrator_rules/` in the ccbridge repo (plus the facts
 below and an optional per-repo override `~/.ccbridge/term/overrides/<repo name>.md`). To change them, hand a
-ccbridge task that edits `ccbridge/orchestrator_rules/` (never edit a skill or `~/.claude/` by hand); Ve may edit
-the override file himself.
+ccbridge task that edits `ccbridge/orchestrator_rules/` (never edit a skill or `~/.claude/` by hand). The override
+is plain text that Ve (or anything running as Ve) writes; it is appended below the facts as "repo notes from Ve"
+with lower precedence: these rules win on any conflict.

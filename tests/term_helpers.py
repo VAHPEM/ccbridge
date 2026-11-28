@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import graphserver, ptyhost, termsess  # noqa: E402
+from ccbridge import graphserver, ptyhost, termauth, termsess  # noqa: E402
 
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -136,6 +136,8 @@ class ServerBase(TermBase):
         th.start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))
         self.origin = f"http://127.0.0.1:{self.port}"
+        self.secret = termauth.ensure_secret()     # the browser of these tests is logged in (R1 F1)
+        self.cookie = f"{termauth.COOKIE}={termauth.cookie_value(self.secret)}"
 
     def task(self, tid, repo, ts=1_700_000_010):
         d = {"id": tid, "title": tid, "status": "new", "jobs": [], "created_ts": ts,
@@ -166,13 +168,15 @@ class ServerBase(TermBase):
             c.close()
 
     def auth(self, **extra):
-        return dict({"X-CCB-Token": self.token, "Origin": self.origin}, **extra)
+        return dict({"X-CCB-Token": self.token, "Origin": self.origin, "Cookie": self.cookie}, **extra)
 
     def post(self, path, body, **headers):
         st, h, b = self.req(path, "POST", headers=self.auth(**headers), body=body)
         return st, json.loads(b) if b else None
 
-    def ws(self, query, origin=True, headers=None, host=None):
+    def ws(self, query, origin=True, headers=None, host=None, cookie=True):
+        headers = dict({"Cookie": self.cookie} if cookie is True else {"Cookie": cookie} if cookie else {},
+                       **(headers or {}))
         return WSClient(self.port, query, origin=self.origin if origin is True else origin, headers=headers,
                         host=host)
 

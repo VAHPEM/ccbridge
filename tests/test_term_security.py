@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Security of every Terminal-tab endpoint (Contract A): loopback Host, exact own Origin, Sec-Fetch-Site,
-X-CCB-Token (constant-time), Origin required on the WebSocket, no CORS header anywhere, repo keys only from the repo
+X-CCB-Token (constant-time), Origin required on the WebSocket; every case here carries the login cookie, so it tests
+the header rules alone (no cookie / bad cookie: tests/test_term_auth.py), no CORS header anywhere, repo keys only from the repo
 list, pane only 0..3. A refused request starts nothing. Real server on a thread, temp home, `/bin/cat` panes."""
 import json
 import unittest
@@ -27,9 +28,9 @@ class SecBase(ServerBase):
 
 class TestToken(SecBase):
     def test_token_served_same_origin_no_store(self):
-        for hdrs in ({}, {"Origin": self.origin}, {"Origin": f"http://localhost:{self.port}"},
-                     {"Sec-Fetch-Site": "same-origin"}, {"Sec-Fetch-Site": "none"}):
-            st, h, body = self.req("/api/term/token", headers=hdrs)
+        for hdrs in ({"Origin": self.origin}, {"Origin": f"http://localhost:{self.port}"},
+                     {"Sec-Fetch-Site": "same-origin"}, {"Origin": self.origin, "Sec-Fetch-Site": "none"}):
+            st, h, body = self.req("/api/term/token", headers=dict(hdrs, Cookie=self.cookie))
             self.assertEqual(st, 200, hdrs)
             tok = json.loads(body)["token"]
             self.assertRegex(tok, r"^[0-9a-f]{64}$")
@@ -40,8 +41,9 @@ class TestToken(SecBase):
         cases = [{"Origin": o} for o in self.bad_origins()]
         cases += [{"Sec-Fetch-Site": v} for v in ("cross-site", "same-site", "bogus")]
         cases += [{"Origin": self.origin, "Sec-Fetch-Site": "cross-site"}]
+        cases += [{}, {"Sec-Fetch-Site": "none"}]          # R1 F1: no "no Origin = allowed" shortcut for the token
         for hdrs in cases:
-            st, h, body = self.req("/api/term/token", headers=hdrs)
+            st, h, body = self.req("/api/term/token", headers=dict(hdrs, Cookie=self.cookie))
             self.assertEqual(st, 403, hdrs)
             self.assertNotIn(self.token.encode(), body)
             self.assert_no_cors(h)
@@ -61,11 +63,12 @@ class TestToken(SecBase):
         real = webterm.hmac.compare_digest
         with mock.patch.object(webterm.hmac, "compare_digest", lambda a, b: calls.append(1) or real(a, b)):
             st, _, _ = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
-        self.assertEqual((st, len(calls)), (200, 1))
+        self.assertEqual((st, len(calls)), (200, 2))          # the cookie, then the token
 
 
 class TestPostAndPanes(SecBase):
     def refused(self, method, path, body, headers, host=None):
+        headers = dict(headers, Cookie=self.cookie)
         st, h, out = self.req(path, method, headers=headers, body=body, host=host)
         self.assertEqual(st, 403, (path, headers, host, out))
         self.assert_no_cors(h)
@@ -123,8 +126,8 @@ class TestWebSocket(SecBase):
         super().setUp()
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 0})[0], 200)
 
-    def ws_refused(self, query, origin=True, headers=None, host=None, want=403):
-        c = self.ws(query, origin=origin, headers=headers, host=host)
+    def ws_refused(self, query, origin=True, headers=None, host=None, want=403, cookie=True):
+        c = self.ws(query, origin=origin, headers=headers, host=host, cookie=cookie)
         try:
             self.assertEqual(c.status, want, (query, origin, headers, host, c.head))
             self.assertNotIn("sec-websocket-accept", c.headers)
@@ -140,13 +143,15 @@ class TestWebSocket(SecBase):
         self.ws_refused(q, headers={"Sec-Fetch-Site": "cross-site"})
         self.ws_refused(q, host="evil.example")
         self.ws_refused(q, host=f"rebind.example:{self.port}")
-        for bad in ("", "0" * 64, self.token[:-1], self.token.upper()):
-            self.ws_refused(f"/api/term/ws?repo={self.key}&pane=0&token={bad}")
-        self.ws_refused(f"/api/term/ws?repo={self.key}&pane=0", headers={"X-CCB-Token": self.token})
+        self.ws_refused(q, cookie=None, want=401)                           # the token is no key (R1 F1)
+        self.ws_refused(f"/api/term/ws?repo={self.key}&pane=0", cookie=None, headers={"X-CCB-Token": self.token}, want=401)
         self.ws_refused(f"/api/term/ws?repo=nope&pane=0&token={self.token}", want=404)
         self.ws_refused(f"/api/term/ws?repo={self.key}&pane=4&token={self.token}", want=400)
         self.ws_refused(f"/api/term/ws?repo={self.key}&pane=x&token={self.token}", want=400)
         ok = self.ws(q)
+        self.assertEqual(ok.status, 101)
+        ok.close_sock()
+        ok = self.ws(f"/api/term/ws?repo={self.key}&pane=0")                       # cookie + Origin: no token needed
         self.assertEqual(ok.status, 101)
         ok.close_sock()
 

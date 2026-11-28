@@ -20,6 +20,10 @@ def cmd_task_new(args):
     holds = _holds_arg(args.hold)       # a bad name is refused before anything is read or created
     race = getattr(args, "race", None)
     allow_mac = bool(getattr(args, "allow_mac", False))
+    try:
+        config.check_model(args.model or "")     # before a race record or a task is written
+    except ValueError as e:
+        raise UsageError(f"--model: {e}")
     if race is not None and allow_mac:
         raise UsageError("--race with --allow-mac is refused: --allow-mac holds the exclusive mac-desktop (one mouse "
                          "and keyboard), so the workers would run one after the other, which is no race")
@@ -89,7 +93,8 @@ def cmd_task_show(args):
     print(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
           + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
              if d.get("worktree") else ""))
-    print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · wired {bool(d.get('wired'))}"
+    print(f"run {d.get('beacon_run')} · mode {d.get('permission_mode')} · model {d.get('model') or 'default'}"
+          f" · wired {bool(d.get('wired'))}"
           + (" (was wired before)" if d.get("pre_wired") else ""))
     print(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):

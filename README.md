@@ -576,6 +576,24 @@ when `problem add` / `problem set-verify` / `plan new` report it, a copy, a git 
 before retrying), 2 usage or refused (also an unknown or ambiguous job / task / race id; nothing was changed: fix
 the call or the state), 3 still running.
 
+## Token use
+
+Every turn re-reads the session's whole context, so a turn at 300k context costs about 3.5 times a turn at 85k.
+Two levers on the worker side:
+
+- **Per-task model.** `ccbridge task new --model NAME` and `ccbridge run --model NAME` store the model in the
+  task (`task.json`) / job (`meta.json`) and pass it to Claude Code as `--model`; `task continue` and `resume`
+  keep it. Without `--model`: config `worker_model` (env `CCBRIDGE_WORKER_MODEL`; the older key `model` still
+  works), unset = Claude Code's own default. `task show`, the board line and a job's start line show it. A name
+  starting with `-` or holding whitespace is refused.
+- **Session rotation.** beacon starts a fresh session (resuming from the ledger) when the context passes
+  `max_session_context_tokens`. Config `beacon_defaults` (a dict of beacon config keys) goes into every new run
+  (task, bare `beacon` job, plan) unless the run's own `--set KEY=...` names the key; its default is
+  `{"max_session_context_tokens": 150000}` instead of beacon's 300000. `beacon_defaults: {}` keeps beacon's own.
+
+The measurement behind 150000 (443 past worker sessions: context growth per turn, the cost of a fresh session,
+the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs/token-costs.md).
+
 ## Configuration — `~/.ccbridge/config.json`
 
 `ccbridge config --init` writes it with every default; `ccbridge config KEY=VALUE` changes one

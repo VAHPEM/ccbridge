@@ -1,0 +1,42 @@
+# -*- coding: utf-8 -*-
+"""CLI: `repo new|list|rename` — Terminal tab repos (`termrepos`, Contract C).
+
+`repo new [--parent DIR]` creates the first free `DIR/new-repository[-N]` (default DIR: ~), git init + one empty
+commit authored as Ve, registered for the Terminal tab; prints its name and path. `repo list` prints the registered
+repos whose folder exists (`--json`: as JSON). `repo rename <path-or-name> <new-name>` renames a registered / known
+repo once Ve agreed the product's kebab-case name: refused while an open task or a live job uses it; from one of the
+repo's own panes the stop + move + migrate run detached after this command returns (its panes stop once and resume
+the same conversations in the new path; outcome in ~/.ccbridge/term/rename.log). `new` and `rename` write, so they
+are guarded like every orchestrator command that writes (`refuse_inside_worker`)."""
+import json
+
+from . import orchestrator, termrepos
+from .cli_base import UsageError
+
+
+def cmd_repo(args):
+    try:
+        if args.op == "list":
+            rows = termrepos.extra_repos()
+            if args.json:
+                print(json.dumps(rows, indent=1, ensure_ascii=False))
+            else:
+                for r in rows:
+                    print(f"{r['name']}\t{r['path']}")
+                if not rows:
+                    print("no Terminal repos registered (ccbridge repo new)")
+            return 0
+        orchestrator.refuse_inside_worker()
+        if args.op == "new":
+            r = termrepos.create(args.parent)
+            print(f"created {r['name']}: {r['path']}")
+            return 0
+        r = termrepos.rename(args.repo, args.new_name)
+    except ValueError as e:
+        raise UsageError(str(e))
+    if r.get("detached"):
+        print(f"renaming {r['old_path']} -> {r['path']} after this command returns: this repo's panes stop now "
+              "and resume the same conversation in the new path when started again (log: ~/.ccbridge/term/rename.log)")
+    else:
+        print(f"renamed {r['old_path']} -> {r['path']}")
+    return 0

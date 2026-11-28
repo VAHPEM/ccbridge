@@ -6,7 +6,10 @@ from pathlib import Path
 
 DEFAULTS = {
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
-    "model": "",                        # "" = Claude Code's default model
+    "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
+    "model": "",                        # older name of worker_model (used when worker_model is "")
+    # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
+    "beacon_defaults": {"max_session_context_tokens": 150000},
     "window": True,                     # open a Terminal window that follows each job
     "notify": True,                     # macOS notification when a job or a task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
@@ -45,6 +48,7 @@ _ENV = {
     "CCBRIDGE_CLAUDE": "claude",
     "CCBRIDGE_PERMISSION_MODE": "permission_mode",
     "CCBRIDGE_MODEL": "model",
+    "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home",
     "CCBRIDGE_BEACON_PYTHON": "beacon_python",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs",
@@ -110,10 +114,37 @@ def validate(cfg):
     for key in ("frozen_source", "mast_bin", "mast_policy"):
         if not isinstance(cfg[key], str):
             raise SystemExit(f"ccbridge: {key} must be a path (a string)")
+    for key in ("worker_model", "model"):
+        try:
+            check_model(cfg[key])
+        except ValueError as e:
+            raise SystemExit(f"ccbridge: {key}: {e}")
+    bd = cfg["beacon_defaults"]
+    if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
+        raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     return cfg
+
+
+def check_model(name):
+    """A model name for the worker's --model: a string, no whitespace, not starting with "-" (never a flag)."""
+    if not isinstance(name, str) or (name and (name.startswith("-") or any(c.isspace() for c in name))):
+        raise ValueError(f"model name {name!r} must be one word not starting with '-'")
+    return name
+
+
+def worker_model(cfg, explicit=""):
+    """The model a new worker job starts with: `explicit` (--model), else worker_model, else model, else ""."""
+    return check_model(explicit or cfg.get("worker_model") or cfg.get("model") or "")
+
+
+def beacon_default_sets(cfg):
+    """`beacon_defaults` as KEY=VALUE items for a new run's init step (`orch_base.init_steps(defaults=)`, where
+    the run's own `--set` of the same key wins). Non-string values as JSON (beacon parses them the same)."""
+    return tuple(f"{k}={v if isinstance(v, str) else json.dumps(v)}"
+                 for k, v in (cfg.get("beacon_defaults") or {}).items())
 
 
 def load() -> dict:

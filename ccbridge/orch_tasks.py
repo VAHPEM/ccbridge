@@ -26,7 +26,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`)."""
     refuse_inside_worker()
-    allow_mac = bool(allow_mac)
+    allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
     if allow_mac and (extra or {}).get("race"):
         raise OrchestratorError("--race with --allow-mac is refused: mac-desktop is exclusive, which is no race")
@@ -69,7 +69,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
-                       model=model or cfg["model"], sets=list(sets or []), allow_labhand=allow_labhand,
+                       model=model, sets=list(sets or []), allow_labhand=allow_labhand,
                        allow_mac=allow_mac, holds=holds, mast=mast_info, **(extra or {}),
                        **({"plan": plan} if plan else {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
@@ -115,6 +115,13 @@ def _queue(t, why="", waiting_for=None):
         if not (d.get("status") == "queued" and d.get("queued_ts")):
             d.update(queued=jobs.now_iso(), queued_ts=time.time())
     t.update(change, status="queued", queued_reason=why or None, waiting_for=waiting_for or None)
+
+
+def _worker_model(cfg, explicit):
+    try:
+        return config.worker_model(cfg, explicit)      # --model, else config worker_model; "" = Claude Code's own
+    except ValueError as e:
+        raise OrchestratorError(f"--model: {e}")
 
 
 def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
@@ -194,7 +201,7 @@ def start_task(t, cfg, window=True):
         steps = []
         if not os.path.exists(os.path.join(run, "ledger.db")):
             steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
-                                    d.get("sets")))
+                                    d.get("sets"), defaults=config.beacon_default_sets(cfg)))
         wires = not d.get("pre_wired") and not d.get("wired")
         if wires:
             # with Mast in front, setup does not pre-approve the direct labhand tools (mast.wire denies them)

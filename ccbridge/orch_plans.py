@@ -38,7 +38,8 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
             raise
     else:
         t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets, defaults=PLAN_SETS)
+        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets,
+                         defaults=PLAN_SETS + config.beacon_default_sets(cfg))
         p = subprocess.run(cmd, cwd=workdir, env=dict(os.environ, PYTHONPATH=bhome), capture_output=True, text=True,
                            timeout=180)
         if p.returncode != 0:

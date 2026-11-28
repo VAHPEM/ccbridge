@@ -53,7 +53,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/termws.py` | RFC 6455 WebSocket server side (masking, fragments, ping, close, 1 MiB cap -> 1009) |
 | `ccbridge/webterm.py` | Terminal tab endpoints (`/api/term/*`): login, cookie / token / Origin checks, WebSocket bridge |
 | `ccbridge/termauth.py` | Terminal login secret (0600) + HMAC cookie, rotate |
-| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | board read API, web files (`/`, `/web/*`, 3 `/web/vendor/xterm/` files), CSP / runs.json's data / cached reads / token usage + burn alerts |
+| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` | board read API, web files (`/`, `/web/*`, xterm), CSP / runs.json data / cached reads / token usage + burn alerts |
 | `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `ccbridge/stream.py` | stream-json parsing |
@@ -61,11 +61,13 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
 | `ccbridge/contract.py` | what every worker session is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
 | `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (pane 0 login shell, 1-6 claude orchestrators), prompt = `orchestrator_rules/rules.md` + launch facts + override, pane env + token |
+| `ccbridge/termrepos.py` / `cli_repo.py` | Terminal repos (Contract C) / `repo ...` |
+| `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway before the lab tools, taint marking of `digest`, `result` |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (policy sha256s, taint store high-water, wiring drift), bare-job wiring strip / takeover; policy copy check |
-| `ccbridge/jobkill.py` / `jobstray.py` | a job's whole process tree killed at stop / job end (`runner.log`) / other strays listed with attribution, acked in `~/.ccbridge/stray_ack.json` |
+| `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / job end / other strays listed, acked in `~/.ccbridge/stray_ack.json` |
 | `ccbridge/web/` | run board page (`index.html`, `board.js`, `board.css`, Terminal tab `term.js`, xterm.js in `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area, `tests/timing_gate/`, `tests/run_parallel.py`; per-file list in `docs/ARCHITECTURE.md` |
 

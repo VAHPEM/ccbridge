@@ -58,7 +58,8 @@ class TestCliRepo(unittest.TestCase):
         rc, out, _ = self.run_cli("repo", "list")
         self.assertEqual(out, f"new-repository\t{path}\n")
         rc, out, _ = self.run_cli("repo", "list", "--json")
-        self.assertEqual(json.loads(out), [{"name": "new-repository", "path": path}])
+        self.assertEqual([{k: r[k] for k in ("name", "path")} for r in json.loads(out)],
+                         [{"name": "new-repository", "path": path}])
         rc, out, _ = self.run_cli("repo", "rename", "new-repository", "my-app")
         self.assertEqual(rc, 0)
         self.assertEqual(out.strip(), f"renamed {path} -> {self.work / 'my-app'}")

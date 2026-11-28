@@ -123,6 +123,36 @@ class TestWatchEvents(Base):
         self.assertEqual(out, [f"{t1.id}: open question Q1: `ccbridge questions {t1.id}`", f"{t1.id}: task done",
                                f"{t2.id}: task done", "watch: every watched task is finished"])
 
+    def test_watch_plan_ends_when_its_tasks_are_done(self):
+        plan = tasks.new_task("plan", mode="plan")
+        t1 = tasks.new_task("one", plan=plan.id)
+        jobs.write_json(t1.p("task.json"), dict(t1.data, status="done"))
+        rc, out, _ = self.run_watch([[]], plan_ids={plan.id}, rounds=5)
+        self.assertEqual(rc, 0)
+        self.assertEqual(out, [f"{t1.id}: task done", "watch: every watched task is finished"])
+
+    def test_watch_survives_a_failing_round(self):
+        calls, out = [], []
+
+        def tick(cfg, window=True):
+            calls.append(1)
+            if len(calls) == 1:
+                raise OSError("task.json being replaced")
+            return "", [item("t1", ["q:Q1"])]
+        with mock.patch.object(orchestrator, "tick_items", side_effect=tick):
+            rc = cli_watch.watch({}, interval=0, rounds=3, out=out.append, sleep=lambda s: None)
+        self.assertEqual((rc, len(calls)), (0, 3))
+        self.assertEqual(out, ["watch: error: OSError: task.json being replaced",
+                               "t1: open question Q1: `ccbridge questions t1`"])
+
+    def test_watch_gives_up_after_error_max_rounds_in_a_row(self):
+        out = []
+        with mock.patch.object(orchestrator, "tick_items", side_effect=ValueError("bad")):
+            rc = cli_watch.watch({}, interval=0, out=out.append, sleep=lambda s: None)
+        self.assertEqual(rc, 1)
+        self.assertEqual(len(out), cli_watch.ERROR_MAX + 1)
+        self.assertIn("giving up", out[-1])
+
     def test_watch_events_real_tick_on_empty_home_is_silent(self):
         out = []
         rc = cli_watch.watch({"max_parallel": 4}, rounds=2, interval=0, out=out.append, sleep=lambda s: 0,

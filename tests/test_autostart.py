@@ -11,6 +11,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import Base  # noqa: E402
 
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from unittest import mock  # noqa: E402
+
+from ccbridge import cli_autostart  # noqa: E402
+
 LABEL = "com.vahpem.ccbridge.board"
 FAKE_LAUNCHCTL = """#!/usr/bin/env python3
 import json, os, sys
@@ -68,19 +74,35 @@ class TestAutostart(AutostartBase):
         with open(self.plist, "rb") as fh:
             pl = plistlib.load(fh)
         self.assertEqual(pl["Label"], LABEL)
-        self.assertEqual(pl["ProgramArguments"], [str(self.fhome / "ccbridge" / "bin" / "ccbridge"), "serve"])
+        self.assertEqual(pl["ProgramArguments"], [str(ROOT / "bin" / "ccbridge"), "serve"])   # this checkout (C03)
         self.assertIs(pl["RunAtLoad"], True)
         self.assertNotIn("KeepAlive", pl)                          # no fight with ensure_server
         self.assertIs(pl["AbandonProcessGroup"], True)             # the detached server outlives `serve`
-        log = str(self.home / "autostart.log")
+        log = str(self.home.resolve() / "autostart.log")
         self.assertEqual((pl["StandardOutPath"], pl["StandardErrorPath"]), (log, log))
         self.assertEqual(stat.S_IMODE(os.stat(log).st_mode), 0o600)
-        self.assertEqual(pl["EnvironmentVariables"]["CCBRIDGE_HOME"], str(self.home))
+        self.assertEqual(pl["EnvironmentVariables"]["CCBRIDGE_HOME"], str(self.home.resolve()))
         path = pl["EnvironmentVariables"]["PATH"].split(":")
         for tool in ("python3", "git"):
             self.assertTrue(any(os.access(os.path.join(d, tool), os.X_OK) for d in path), tool)
         uid = os.getuid()
         self.assertIn(["bootstrap", f"gui/{uid}", str(self.plist)], self.calls())
+
+    def test_autostart_relative_home_written_absolute(self):
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": "rel_ccb", "HOME": str(self.fhome)}):
+            pl = cli_autostart.plist_dict()
+        want = os.path.join(os.path.realpath(os.getcwd()), "rel_ccb")
+        self.assertEqual(pl["EnvironmentVariables"]["CCBRIDGE_HOME"], want)
+        self.assertEqual(pl["StandardOutPath"], os.path.join(want, "autostart.log"))
+        self.assertIn(str(self.fhome / ".local" / "bin"), pl["EnvironmentVariables"]["PATH"].split(":"))
+
+    def test_autostart_refuses_non_executable_program(self):
+        bad = self.tmp / "nobin" / "ccbridge"
+        with mock.patch.dict(os.environ, dict(self.aenv, CCBRIDGE_HOME=str(self.home))), \
+                mock.patch.object(cli_autostart, "program", return_value=str(bad)):
+            self.assertEqual(cli_autostart.install(), 2)
+        self.assertFalse(self.plist.exists())
+        self.assertEqual(self.calls(), [])
 
     def test_autostart_install_again_reloads(self):
         self.auto("install")

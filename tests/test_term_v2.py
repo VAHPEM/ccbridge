@@ -354,6 +354,18 @@ class TestContextMeter(V2Base):
         self.assertEqual(termctx.usage(self.repo, 1)["context_tokens"], 150002)
         self.assertEqual(termctx.usage(self.repo, 1)["tokens_today"], 104522 + 150002)
 
+    def test_context_meter_ignores_synthetic_zero_and_sidechain(self):
+        syn = json.loads(usage_line("s1", self.now(), 0, 0, 0, out=0))
+        syn["message"]["model"] = "<synthetic>"
+        zero = usage_line("z1", self.now(), 0, 0, 0, out=0)
+        side = json.loads(usage_line("c1", self.now(), 1, 1, 400, out=5))
+        side["isSidechain"] = True
+        self.transcript(1, [usage_line("m1", self.now(), 2, 500, 83000, out=7), json.dumps(syn), zero,
+                            json.dumps(side)])
+        u = termctx.usage(self.repo, 1)
+        self.assertEqual(u["context_tokens"], 2 + 500 + 83000)          # not 0, not the subagent's 402
+        self.assertEqual(u["tokens_today"], (2 + 500 + 83000 + 7) + (1 + 1 + 400 + 5))   # the subagent's spend counts
+
     def test_context_meter_no_conversation_yet(self):
         self.assertEqual(termctx.usage(self.repo, 1), {"context_tokens": None, "tokens_today": 0})
         p = {x["pane"]: x for x in self.panes()}

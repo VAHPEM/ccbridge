@@ -61,7 +61,7 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
 | `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
 | `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (0 login shell, 1-6 claude), prompt from `orchestrator_rules/rules.md`, pane env + token |
-| `ccbridge/termrepos.py` / `cli_repo.py` | Terminal repos (Contract C) / `repo ...` |
+| `ccbridge/termrepos.py` / `termrename.py` / `cli_repo.py` | Terminal repos (Contract C) / rename / `repo ...` |
 | `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway before the lab tools, taint marking of `digest`, `result` |

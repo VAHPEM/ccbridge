@@ -7,7 +7,9 @@ each task's attention signals (`orch_board.signals`: question, candidate, propos
 usage-limit wait, started after a resource wait, race won) into events. An event is printed once per run (keyed by
 task id + signal); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
 task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned prints one line; when every watched
-task has, `watch` exits 0. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
+task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01). A round that raises
+prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in a row end it with
+exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 `<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line)."""
 import sys
 import time
@@ -15,6 +17,7 @@ import time
 from . import config, orchestrator, tasks
 
 LINE_MAX = 240
+ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
 
 
 def _cut(text, n=LINE_MAX):
@@ -72,37 +75,57 @@ def watch(cfg, task_ids=(), plan_ids=(), *, interval=10.0, rounds=None, window=T
     """The watch loop. -> exit code (0: every watched task finished or the rounds ran out)."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     task_ids, plan_ids = set(task_ids), set(plan_ids)
-    seen, finished, n = set(), set(), 0
+    state = {"seen": set(), "finished": set(), "errors": 0}
+    n = 0
     while True:
         n += 1
-        _, items = orchestrator.tick_items(cfg, window=window)
-        all_t = {t.id: t for t in tasks.all_tasks()}
-
-        def plan_of(tid):
-            t = all_t.get(tid)
-            return t.data.get("plan") if t else None
-        for item in items:
-            if not watched(item["id"], task_ids, plan_ids, plan_of):
-                continue
-            for sig in item.get("signals") or ():
-                if (item["id"], sig) not in seen:
-                    seen.add((item["id"], sig))
-                    line = event_line(item, sig)
-                    if line:
-                        out(line)
-        if task_ids or plan_ids:
-            mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)]
-            for t in mine:
-                st = t.status()
-                if st in tasks.FINAL and t.id not in finished:
-                    finished.add(t.id)
-                    out(_cut(f"{t.id}: task {st}"))
-            if mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids):
-                out("watch: every watched task is finished")
-                return 0
+        try:
+            done = _round(cfg, task_ids, plan_ids, state, window, out)
+            state["errors"] = 0
+        except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
+            state["errors"] += 1
+            out(_cut(f"watch: error: {type(e).__name__}: {e}"))
+            if state["errors"] >= ERROR_MAX:
+                out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
+                return 1
+            done = False
+        if done:
+            return 0
         if rounds is not None and n >= rounds:
             return 0
         sleep(interval)
+
+
+def _round(cfg, task_ids, plan_ids, state, window, out):
+    """One watch round. -> True when every watched task is finished."""
+    seen, finished = state["seen"], state["finished"]
+    _, items = orchestrator.tick_items(cfg, window=window)
+    all_t = {t.id: t for t in tasks.all_tasks()}
+
+    def plan_of(tid):
+        t = all_t.get(tid)
+        return t.data.get("plan") if t else None
+    for item in items:
+        if not watched(item["id"], task_ids, plan_ids, plan_of):
+            continue
+        for sig in item.get("signals") or ():
+            if (item["id"], sig) not in seen:
+                seen.add((item["id"], sig))
+                line = event_line(item, sig)
+                if line:
+                    out(line)
+    if task_ids or plan_ids:
+        mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)
+                and t.data.get("mode") != "plan"]
+        for t in mine:
+            st = t.status()
+            if st in tasks.FINAL and t.id not in finished:
+                finished.add(t.id)
+                out(_cut(f"{t.id}: task {st}"))
+        if mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids):
+            out("watch: every watched task is finished")
+            return True
+    return False
 
 
 def cmd_watch(args):

@@ -162,7 +162,12 @@ def status(key, pane):
 
 
 def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
-    """Start the pane's host unless one runs. -> "running". TermError when the host does not come up."""
+    """Start the pane's host unless one runs. -> "running". TermError when the host does not come up, or while a
+    `repo rename` owns the repo (review R2 B04)."""
+    from . import termrepos
+    renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
+    if renaming is not None and renaming(os.path.realpath(str(repo_path))):
+        raise TermError(f"{repo_path} is being renamed: start its panes once the rename has ended")
     with _lock(key, pane):
         d = pane_dir(key, pane)
         with _Flock(d):

@@ -6,7 +6,8 @@ commit authored as Ve, registered for the Terminal tab; prints its name and path
 repos whose folder exists (`--json`: as JSON). `repo rename <path-or-name> <new-name>` renames a registered / known
 repo once Ve agreed the product's kebab-case name: refused while an open task or a live job uses it; from one of the
 repo's own panes the stop + move + migrate run detached after this command returns (its panes stop once and resume
-the same conversations in the new path; outcome in ~/.ccbridge/term/rename.log). `new` and `rename` write, so they
+the same conversations in the new path; the outcome is the repo's rename status, shown by `repo list` and the
+Terminal tab, and a line in ~/.ccbridge/term/rename.log). `new` and `rename` write, so they
 are guarded like every orchestrator command that writes (`refuse_inside_worker`)."""
 import json
 
@@ -22,7 +23,9 @@ def cmd_repo(args):
                 print(json.dumps(rows, indent=1, ensure_ascii=False))
             else:
                 for r in rows:
-                    print(f"{r['name']}\t{r['path']}")
+                    st = r.get("rename") or {}
+                    tail = f"\t{st.get('state')}" + (f": {st['reason']}" if st.get("reason") else "") if st else ""
+                    print(f"{r['name']}\t{r['path']}{tail}")
                 if not rows:
                     print("no Terminal repos registered (ccbridge repo new)")
             return 0
@@ -36,7 +39,11 @@ def cmd_repo(args):
         raise UsageError(str(e))
     if r.get("detached"):
         print(f"renaming {r['old_path']} -> {r['path']} after this command returns: this repo's panes stop now "
-              "and resume the same conversation in the new path when started again (log: ~/.ccbridge/term/rename.log)")
+              "and resume the same conversation in the new path when started again. The outcome (renamed / failed "
+              "with the reason) shows on the repo in the Terminal tab and in `ccbridge repo list` "
+              "(log: ~/.ccbridge/term/rename.log)")
     else:
         print(f"renamed {r['old_path']} -> {r['path']}")
+        for k in r.get("kept") or []:
+            print(f"  note: {k}")
     return 0

@@ -205,6 +205,12 @@ def cmd_doctor(args):
         row("WARN", "beacon", str(e))
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
+    from .boardserver import launchd_row
+    try:
+        level, detail = launchd_row(cfg)
+        row(level, "board started by launchd", detail)
+    except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
+        row("WARN", "board started by launchd", f"could not tell: {e}")
     _mac_row(row)
     from .cli_stray import stray_rows
     stray_rows(row)     # pol-rev5 F4: started while a job ran, outside its dir, alive after it ended

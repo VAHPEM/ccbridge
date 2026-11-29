@@ -8,7 +8,7 @@ GET and HEAD (any other method: 405); nothing changes state, except the Terminal
 `/api/term/*`, Contract A, POST for login / start / stop, a WebSocket, behind the login cookie (`termauth`) and a
 per-start token `term_token`; a POST to any other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
 another program on the port by it) and `X-Ccbridge-Code`, the fingerprint of the code it started from
-(`ensure_server` replaces a server whose code differs from the checkout's).
+(`ensure_server` replaces a server whose code differs from the checkout's), and `X-Ccbridge-Pid`, its pid.
 Request log (review R1 F2): `log_message` never writes a query string (every `?...` is cut), and the log file
 `ensure_server` opens is 0600 (`open_log`, which also fixes the mode of an existing file).
 Standard library only."""
@@ -22,6 +22,7 @@ from pathlib import Path
 
 MARK = "X-Ccbridge-Graph"
 CODE = "X-Ccbridge-Code"
+PID = "X-Ccbridge-Pid"        # the serving process: `boardserver._spawn` names only a child that answers itself
 PKG = Path(__file__).resolve().parent
 
 
@@ -109,6 +110,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header(MARK, "1")
         if self.code:
             self.send_header(CODE, self.code)
+        self.send_header(PID, str(os.getpid()))
         super().end_headers()
 
     def log_message(self, format, *args):  # noqa: A002 - BaseHTTPRequestHandler's signature

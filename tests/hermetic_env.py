@@ -11,14 +11,15 @@ variables ccbridge and beacon set for their children; a test that copies `os.env
 - the API keys `runner.child_env` strips (`runner.API_KEYS`),
 - every `CCBRIDGE_*` variable: ccbridge's own configuration (`config._ENV`, `CCBRIDGE_HOME`, `CCBRIDGE_NO_WINDOW`,
   `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
-  (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself.
+  (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself,
+- `XPC_SERVICE_NAME` (launchd's job label: equal to the board agent's, `boardserver.under_launchd` would hold).
 Standard library only, no ccbridge import (conftest runs before the tests put ccbridge on sys.path)."""
 import os
 
 PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
-         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XPC_SERVICE_NAME")
 CLAUDE_PREFIX = "ccbridge-test-config-"     # conftest: the suite's CLAUDE_CONFIG_DIR, a temporary directory
 AT_START = None     # conftest: (os.environ, sys.path) right after the scrub, before any test (tests then set their own)
 

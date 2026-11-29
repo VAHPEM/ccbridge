@@ -18,7 +18,12 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import ledgerio  # noqa: E402
+from ccbridge import boardserver, ledgerio  # noqa: E402
+
+
+def direct(what):
+    """`ensure_server`'s result without the direct spawn's reason (no LaunchAgent in tests: `boardserver`)."""
+    return what.split(" (directly: ")[0]
 
 
 def free_port():
@@ -28,7 +33,7 @@ def free_port():
 
 
 class PatientClock:
-    """ledgerio's `time` in these tests: `ensure_server` polls the port (30 x 0.1 s for the new server to answer, for
+    """boardserver's `time` in these tests (the board start behind `ledgerio.ensure_server`): `ensure_server` polls the port (30 x 0.1 s for the new server to answer, for
     the old one to let go of the port); each poll's sleep also waits, up to 10 s, until what the port says changes,
     so a loaded machine's slow server start is not taken for "not answering yet". Same polls, same checks; once a
     wait ran out without a change the sleeps are plain again (a server that never comes fails as before)."""
@@ -65,7 +70,7 @@ class GraphBase(unittest.TestCase):
         self.patch.start()
         self.pids = []
         clock = PatientClock(f"http://127.0.0.1:{self.port}/")
-        p = mock.patch.object(ledgerio, "time", clock)
+        p = mock.patch.object(boardserver, "time", clock)
         p.start()
         self.addCleanup(p.stop)
 
@@ -97,7 +102,7 @@ class GraphBase(unittest.TestCase):
 class TestGraphHost(GraphBase):
     def test_graph_host_allowed_hosts_200(self):
         url, what = ledgerio.ensure_server(self.cfg)
-        self.assertEqual(what, "started")
+        self.assertEqual(direct(what), "started")
         for host in (f"127.0.0.1:{self.port}", f"localhost:{self.port}", f"LOCALHOST:{self.port}",
                      f"[::1]:{self.port}"):
             st, body, mark = self.get(host)
@@ -116,7 +121,7 @@ class TestGraphHost(GraphBase):
             return real(args, *a, **kw)
         with mock.patch.object(ledgerio.subprocess, "Popen", slow_popen):
             url, what = ledgerio.ensure_server(self.cfg)
-        self.assertEqual(what, "started")
+        self.assertEqual(direct(what), "started")
         self.assertEqual(self.get(f"127.0.0.1:{self.port}")[0], 200)
 
     def test_graph_host_foreign_host_403(self):
@@ -183,7 +188,7 @@ class TestGraphHost(GraphBase):
             if ledgerio._answers(f"http://127.0.0.1:{self.port}/") is not None:
                 break
             time.sleep(0.1)
-        with mock.patch.object(ledgerio, "_old_server", return_value=4242), \
+        with mock.patch.object(boardserver, "_old_server", return_value=4242), \
                 mock.patch.object(ledgerio.os, "kill", side_effect=PermissionError("not permitted")):
             _, what = ledgerio.ensure_server(self.cfg)      # no traceback: reported, nothing started
         self.assertIn("could not be stopped", what)

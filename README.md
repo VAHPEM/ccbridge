@@ -955,6 +955,17 @@ agent's PATH holds the python3 and git found when you installed it; re-run `inst
 Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 
+**The board is started by launchd whenever the agent is loaded.** macOS attributes a process's Automation requests
+(Apple Events: UTM, Finder) to its *responsible process*, inherited by everything it spawns. A board started from
+another program's tree (Desktop Commander's `node`, a pane) passes that on to every Terminal pane, which then can
+never be granted Automation (UTM `vm_status` OSStatus -1743). So with the agent installed for this checkout and
+`~/.ccbridge` and loaded, every board start or replacement (`serve`, `graph`, the restart after `task finish`)
+asks `launchctl kickstart -k gui/<uid>/com.vahpem.ccbridge.board` and waits for the board (a second start meanwhile
+waits for that kick, never kicks again); otherwise (or when that fails, or when the port / runs folder come from
+your environment rather than `config.json`, which the agent would not see) it starts the board directly and says why. `ccbridge doctor` shows `board started by launchd: yes / no`;
+on "no" it gives the fix (`launchctl kickstart -k gui/<uid>/com.vahpem.ccbridge.board`: the agent's run takes the
+board over; panes started before keep their old attribution until reopened).
+
 ## Third-party code
 
 - **xterm.js** (`@xterm/xterm` 6.0.0) and **@xterm/addon-fit** (0.11.0), MIT licence, vendored in

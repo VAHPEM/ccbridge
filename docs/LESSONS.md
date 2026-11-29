@@ -91,3 +91,31 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Rule:** every verify must fail on the base code (`problem add --verify` / `set-verify` run it first; nothing runs
   the ones written into a task's checklist, so try them). A task keeps beacon's default `verify_timeout` (100 s): a
   whole-suite verify needs `--set verify_timeout=600` to 900.
+
+## Headless vs interactive transcripts
+- **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
+- **Showed up:** Claude Code writes `entrypoint` `sdk-cli` for `claude -p` (workers) and `cli` for interactive
+  sessions (Terminal panes); measured on Ve's Mac on 29 Nov: 722 vs 14 transcripts.
+- **Rule:** count each kind from one source only: workers from beacon's run dirs, interactive sessions from the `cli`
+  transcripts, a repeated `message.id` once (`webusage`; `-k usage_interactive`, `usage_fork_dedup`).
+
+## Concurrent live Terminal activity and the real-home guard
+- **Trap:** reading real-home guard errors as bugs while the Terminal tab is in use.
+- **Showed up:** `tests/conftest.py` fails a test when the real `~/.ccbridge/term/` has gained entries since the suite
+  started; the live board and Ve's panes write there, so a suite run during Terminal use showed dozens of errors
+  (21 and 31 on 29 Nov).
+- **Rule:** re-run the suite when the Terminal tab is idle before treating such errors as real. The guard stays strict
+  on purpose: a relaxed version was refused as weakening oversight.
+
+## Brief file names are reused at your peril
+- **Trap:** writing a task brief to a path that an earlier run already used.
+- **Showed up:** on 29 Nov the new write of `term-fd-spec.md` was refused and the task started from that path ran with
+  the old text.
+- **Rule:** an orchestrator checks that the brief's name is unused, writes it with an explicit rewrite, and starts
+  the task only once the write succeeded.
+
+## A Mac restart loses running jobs
+- **Trap:** taking jobs that a reboot killed for lost work.
+- **Showed up:** after a restart on 29 Nov the jobs read `lost` on the board; the worktrees kept their edits.
+- **Rule:** resume from the ledger with `ccbridge task continue <task> --note ...`. The board comes back by itself
+  through the login LaunchAgent (`ccbridge autostart install`), tested across a real reboot on 29 Nov.

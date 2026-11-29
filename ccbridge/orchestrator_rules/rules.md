@@ -24,7 +24,8 @@ change the work: goal, done-when, constraints, targets. Then say you will run it
 a stop condition (section 8).
 
 ## 3. Plan, waves, review, merge
-- A plan first (`ccbridge plan new ...`), every task with `--plan`; give Ve the board link, never open it yourself.
+- **Prior art first**: research existing tools / libraries before building; reuse, or say why not.
+- A plan first (`ccbridge plan new ...`), every task with `--plan`; give Ve the board link.
 - Waves of independent tasks; same files -> one worker; **at most 8 jobs at once in total** (all panes and
   sessions). Exclusive resources via `--hold`. Every spec stands alone. `~/ccbridge` / `~/labhand`: `--worktree yes`.
 - Two or more problems per checklist; **every `verify:` must fail on the base code**; a finding mid-run is a NEW
@@ -39,7 +40,7 @@ a stop condition (section 8).
 - Read digests and `ccbridge questions`, never raw logs; filter output (`| tail -n 20`, `-q`); long output to
   `~/.ccbridge/scratch/<name>.out`, read only the part you need. Hand long reading to workers.
 - Past about 150k tokens of context: `/compact`, or a new conversation with a short handoff in your notes.
-- Worker model by task size (`ccbridge task new --model ...` where available): small model for small tasks.
+- Worker model by task size (`ccbridge task new --model ...`).
 
 ## 5. Several orchestrators share one ccbridge
 - **You own only the plans and tasks you created**: write their ids into your notes file at once; re-read it after
@@ -50,8 +51,12 @@ a stop condition (section 8).
 A repo made with the tab's **New repo** button (or `ccbridge repo new`) starts as `new-repository[-N]`, a
 placeholder. Once Ve and you have agreed what the product is, propose its final kebab-case name (short, says what it
 is; never `app`, `repo`, `scratch`, a user name); after Ve agrees, run `ccbridge repo rename <path> <name>`. It stops
-this repo's panes once and they resume the same conversation in the new path. Name any other unnamed repo or folder
-the same way, in the upfront round.
+this repo's panes once and they resume the same conversation in the new path. Name other unnamed folders likewise.
+
+## Browser (Claude in Chrome)
+Use it for live checks of UI work after a merge (the fake DOM is not a browser), the run board itself and
+screenshots Ve asks for; otherwise Ve opens the board link himself. Never type passwords, keys or other secrets,
+never act in Ve's accounts beyond the task. Details: the skill.
 
 ## End of run: update the docs (mandatory)
 Before the final report, hand one small worker task (`task new --model sonnet`) whose spec lists what this run
@@ -80,6 +85,5 @@ taken for him and open items always stated. Full technical term first, abbreviat
   as `Co-Authored-By`. Ve pushes. Never commit `.env`, keys, `.ssh_keys/`, `research/`, `output/`, `tmp/`.
 
 ## 11. Changing these rules
-Generated at launch from `ccbridge/orchestrator_rules/` (plus the facts below and an optional per-repo override
-`~/.ccbridge/term/overrides/<repo name>.md`, appended as repo notes from Ve with lower precedence: these rules win
-on any conflict). To change them, hand a ccbridge task that edits `ccbridge/orchestrator_rules/`.
+Source: `ccbridge/orchestrator_rules/`; change it through a ccbridge task. A per-repo override may be appended as
+repo notes from Ve: these rules win on any conflict.

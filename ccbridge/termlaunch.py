@@ -8,7 +8,8 @@
   nothing installed into ~/.claude), permission mode `auto`, a `--settings` JSON that allows edits (`Edit(path)`
   rules) under `~/.ccbridge/briefs|scratch|reports/` and denies no edit (Ve, 28 Nov: the panes may edit files when needed, like
   the Cowork orchestrator; the rules say when), and one stable conversation per (repo, pane):
-  `--session-id <uuid>` the first time, `--resume <uuid>` once Claude Code has stored that conversation.
+  `--session-id <uuid>` the first time, `--resume <uuid>` once Claude Code has stored that conversation; `--chrome`
+  (Claude in Chrome, off with config `term_chrome=false`).
 - env: ours minus API keys, beacon / ccbridge job markers, Claude Code session markers of a parent session and
   beacon_home / ccbridge's checkout on PYTHONPATH; a claude pane gets `CCBRIDGE_TERM_PANE` (a label, no secret).
   No secret goes into any pane's environment (`ps -Eww` shows it to every process of the user, R2 A01): a pane is
@@ -294,6 +295,8 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
         # a resumed conversation keeps its old model unless told otherwise: no choice has to be said
         argv += ["--model", model or "default"] if model or resume else []
         argv += [EFFORT_FLAG, effort] if effort and EFFORT_FLAG else []
+        # Claude in Chrome: only this flag (or Ve's own "Enabled by default") turns it on, project settings cannot
+        argv += ["--chrome"] if cfg["term_chrome"] else []
         env[PANE_VAR] = f"{name}:{pane}"
         added += [PANE_VAR]
     return {"command": {"argv": argv, "cwd": repo, "env": env}, "removed": removed, "added": sorted(added)}

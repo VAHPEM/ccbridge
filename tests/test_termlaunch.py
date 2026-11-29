@@ -174,6 +174,102 @@ class TestArgv(TermBase):
         self.assertTrue((self.home / "scratch" / "orchestrator").is_dir())
 
 
+class TestChromeFlag(TermBase):
+    """`--chrome` (Claude in Chrome): every Claude pane unless `term_chrome` is false; never the shell or a worker."""
+
+    def config(self, **kv):
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "config.json").write_text(json.dumps(kv))
+
+    def test_pane_chrome_flag_on_every_claude_pane_not_the_shell(self):
+        for pane in termlaunch.CLAUDE_PANES:
+            self.assertEqual(self.argv(pane).count("--chrome"), 1, pane)
+        self.assertNotIn("--chrome", self.argv(0))
+
+    def test_pane_chrome_flag_kept_on_resume_new_conversation_and_model(self):
+        sid = self.opt(self.argv(1), "--session-id")
+        self.store_conversation(sid)
+        resumed = self.argv(1, model="haiku", effort="low")
+        self.assertIn("--resume", resumed)
+        self.assertIn("--chrome", resumed)
+        self.assertIn("--chrome", self.argv(1, fresh=True))
+
+    def test_pane_chrome_flag_config_turns_it_off_and_on(self):
+        self.config(term_chrome=False)
+        for pane in (0, 1, 6):
+            self.assertNotIn("--chrome", self.argv(pane), pane)
+        self.config(term_chrome=True)
+        self.assertIn("--chrome", self.argv(1))
+
+    def test_pane_chrome_flag_bad_value_refused(self):
+        for bad in ("false", "yes", 0, 1, None, []):
+            with self.subTest(bad=bad):
+                self.config(term_chrome=bad)
+                with self.assertRaises(SystemExit) as e:
+                    self.argv(1)
+                self.assertIn("term_chrome", str(e.exception))
+        (self.home / "config.json").unlink()
+        with self.assertRaises(SystemExit):
+            config.save({"term_chrome": "off"})
+        self.assertFalse((self.home / "config.json").exists())
+        config.save({"term_chrome": False})
+        self.assertIs(config.load()["term_chrome"], False)
+
+    def test_pane_chrome_flag_does_not_decide_a_worker_job(self):
+        """`term_chrome` is the panes' key only; workers have `worker_chrome` and their meta (test_worker_chrome.py)."""
+        meta = {"claude": FAKE_CLAUDE, "session_id": "00000000-0000-0000-0000-000000000000",
+                "permission_mode": "auto", "cwd": str(self.repo), "beacon_python": "py",
+                "beacon_home": "bh", "beacon_run": "r"}
+        self.config(term_chrome=True)
+        for cmd in (runner.claude_command(meta, config.load(), "brief"),
+                    runner.claude_command(dict(meta, resume=True, allow_mac=True), config.load(), "brief"),
+                    runner.beacon_command(meta, "APPENDED")):
+            self.assertNotIn("--chrome", cmd)
+
+
+class TestChromeRules(TermBase):
+    """What an orchestrator pane is told about the browser: a short section in the rules, the details in the skill."""
+
+    HEADING = "## Browser (Claude in Chrome)"
+    SKILL = termlaunch.PLUGIN_DIR / "skills" / termlaunch.SKILL / "SKILL.md"
+
+    @staticmethod
+    def flat(text):
+        return " ".join(text.split())
+
+    def test_chrome_rules_short_section_in_every_prompt(self):
+        prompt = termlaunch.build_prompt(str(self.repo), 1)
+        self.assertIn(self.HEADING, prompt)
+        body = prompt.split(self.HEADING, 1)[1].split("\n## ", 1)[0].strip()
+        self.assertTrue(3 <= len(body.splitlines()) <= 5, body)
+        for phrase in ("live checks of UI work after a merge", "the fake DOM is not a browser", "the run board",
+                       "screenshots Ve asks for", "opens the board link himself", "Never type passwords, keys",
+                       "never act in Ve's accounts beyond the task", "the skill"):
+            self.assertIn(phrase, self.flat(body), phrase)
+        self.assertNotIn("never open it yourself", self.flat(prompt))       # would forbid the live check
+
+    def test_chrome_rules_details_in_the_skill(self):
+        text = self.SKILL.read_text()
+        self.assertIn("## 12. Browser (Claude in Chrome)", text)
+        section = self.flat(text.split("## 12. Browser (Claude in Chrome)", 1)[1].split("\n## ", 1)[0])
+        for phrase in ("term_chrome", "`tabs_context_mcp` first", "new tab of your own tab group",
+                       "close the tabs you opened", "alert / confirm / prompt", "block the extension",
+                       "2-3 failed attempts", "tell Ve", "`read_page` / `find` to screenshots",
+                       "Browser extension is not connected", "`/chrome` -> Reconnect", "`/login` sign-in",
+                       "setup-token", "never starts Terminal panes while a worker's test suite runs",
+                       "real-home guard"):
+            self.assertIn(phrase, section, phrase)
+
+    def test_skill_lessons_of_29_nov(self):
+        skill = self.flat(self.SKILL.read_text())
+        for phrase in ("a name not used before", "explicit rewrite", "started a task with an old spec",
+                       "After a Mac restart jobs show `lost`", "the worktree keeps the edits",
+                       "`task continue <task> --note ...`", "real-home guard", "re-run with the tab idle",
+                       "never relax the guard", "keeps its old model unless `--model` is passed",
+                       "restarts the board after a merge that changed `ccbridge/*.py`", "`/login` sign-in"):
+            self.assertIn(phrase, skill, phrase)
+
+
 class TestEnv(TermBase):
     LEAKS = {"ANTHROPIC_API_KEY": "sk-x", "ANTHROPIC_AUTH_TOKEN": "t", "BEACON_API_KEY": "b",
              "BEACON_API_KEY_FILE": "/k", "BEACON_RUN": "/r", "BEACON_WATCHDOG": "1", "BEACON_CANDIDATE": "c",

@@ -28,6 +28,8 @@ DEFAULTS = {
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
+    "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
+    "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
@@ -115,6 +117,9 @@ def validate(cfg):
         raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout and usage_* must be numbers")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
+    for key in ("term_chrome", "worker_chrome"):
+        if not isinstance(cfg[key], bool):
+            raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy"):
         if not isinstance(cfg[key], str):
             raise SystemExit(f"ccbridge: {key} must be a path (a string)")

@@ -104,10 +104,10 @@ def build_parser():
                    help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--race", type=int, metavar="N",
-                   help="search work: N (2-5) workers race on the same task, each in its own worktree (ids "
-                        "<race>-r1..-rN); the first whose problems all pass wins, the others are stopped. Not with "
-                        "--worktree no, --hold or --allow-mac")
+                   help="search work: N (2-5) workers race on one task, each in its own worktree (ids <race>-r1..-rN); "
+                        "the first whose problems all pass wins, the others are stopped. Not with --worktree no, --hold or --allow-mac")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
+    p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)

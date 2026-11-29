@@ -6,6 +6,7 @@ import os
 from . import config, digest, jobs, orchestrator, resources, tasks
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
+from .runner import chrome_fields
 
 
 # --- tasks --------------------------------------------------------------------------------------
@@ -47,7 +48,7 @@ def cmd_task_new(args):
             cfg, args.repo, title, spec, checklist, race, worktree_mode=args.worktree, links=args.link or [],
             model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
             sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window,
-            mast_policy=args.mast, plan=plan)
+            mast_policy=args.mast, plan=plan, chrome=args.chrome)
         print("\n".join(lines))
         for sid in (rec or {}).get("siblings") or []:
             print(f"  run board: {orchestrator.board_url(cfg, sid)}")
@@ -58,7 +59,7 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=args.mast, plan=plan)
+        holds=holds, mast_policy=args.mast, plan=plan, chrome=args.chrome)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
@@ -115,6 +116,9 @@ def cmd_task_show(args):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         print("access " + "; ".join(access))
+    if d.get("mode") != "plan":
+        off = chrome_fields(cfg, d)["chrome_off"]      # what the next job gets
+        print("browser " + (f"off: {off}" if off else "on (--chrome)"))
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
         print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))

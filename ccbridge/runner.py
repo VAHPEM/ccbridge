@@ -20,6 +20,46 @@ from .contract import CONTRACT
 BEACON_FAILURES = ("integrity", "gate_integrity", "hooks_disabled", "no_gate", "too_many_failures")
 
 
+# --- the worker's browser (Claude in Chrome) -----------------------------------------------------
+# A worker with Chrome acts in Ve's real, signed-in browser: never for lab / Mast work, where text from a hostile
+# sample could steer it. Decided once per job at its start (`chrome_fields`, kept in meta.json), argv follows meta.
+LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali"))       # the lab VMs' resource names (`--hold`)
+
+
+def _lab_reason(src):
+    """Why `src` (task.json data or job fields) is lab work, else ""."""
+    if src.get("mast"):
+        return "a --mast task reads hostile samples"
+    if src.get("allow_labhand"):
+        return "--allow-labhand: lab work on hostile samples"
+    if LAB_HOLDS & set(src.get("holds") or []):
+        return "it holds a lab VM"
+    return "it continues lab work" if src.get("chrome_lab") else ""
+
+
+def chrome_fields(cfg, src):
+    """The meta fields of a new job: `chrome` (it gets --chrome), `chrome_off` (why not, else ""), `chrome_lab`
+    (off for lab work; sticky: a later job of the same beacon run reads what that one wrote into the ledger)."""
+    lab, run, want = _lab_reason(src), src.get("beacon_run"), src.get("want_chrome")
+    if not lab and run and any(_lab_reason(j.meta) for j in jobs.all_jobs() if j.meta.get("beacon_run") == run):
+        lab = "an earlier job of this run did lab work"
+    if lab:
+        why = lab
+    elif want is False:
+        why = "task new --no-chrome"
+    elif want is True or cfg.get("worker_chrome") is True:
+        why = ""
+    else:
+        why = "not asked for (task new --chrome, or config worker_chrome)"
+    return {"chrome": not why, "chrome_off": why, "chrome_lab": bool(lab)}
+
+
+def chrome_flag(meta):
+    """Always said, either way: without a flag Ve's own "Enabled by default" setting could turn Chrome on. A meta
+    without the decision gets --no-chrome."""
+    return "--chrome" if meta.get("chrome") is True else "--no-chrome"
+
+
 def claude_command(meta, cfg, prompt):
     cmd = [meta["claude"], "-p", prompt, "--output-format", "stream-json", "--verbose",
            "--permission-prompts", "none"]
@@ -35,6 +75,7 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--max-budget-usd", str(meta["max_budget_usd"])]
     for d in meta.get("add_dirs") or []:
         cmd += ["--add-dir", d]
+    cmd.append(chrome_flag(meta))
     cmd += ["--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
@@ -63,7 +104,7 @@ def beacon_command(meta, append_prompt=None):
         cmd += ["--model", meta["model"]]
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
     # the Terminal secrets dir and desktop / file MCP tools (`mast_sandbox.worker_settings`); beacon passes none itself.
-    cmd += ["--extra", "--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]
+    cmd += ["--extra", "--settings", mast_sandbox.worker_settings(mcp_opt_in(meta)), chrome_flag(meta)]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
     return cmd

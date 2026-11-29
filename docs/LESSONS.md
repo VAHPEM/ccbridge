@@ -143,3 +143,16 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Rule:** `task finish` now restarts the board after a merge into ccbridge's checkout or a
   checkout-mode finish commit there (`orch_finish.restart_board`).
   A change that arrives another way (`git pull`, a hand merge or commit) still needs `ccbridge serve`.
+
+## Claude in Chrome needs a /login sign-in
+- **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
+  a sign-in is about to end) and losing the browser without an error to point at.
+- **Showed up:** from the Claude Code docs (`code.claude.com/docs/en/chrome.md`, read 29 Nov), not measured here:
+  with either one Chrome integration stays off even with `--chrome`; and a project's `.claude/settings*.json` cannot
+  turn it on, only the flag or the user's own "Enabled by default" setting.
+- **Rule:** renew the sign-in with `/login`. Panes get `--chrome` from `termlaunch.pane_command` (config
+  `term_chrome`, `-k pane_chrome_flag`). Worker jobs: `runner.chrome_fields`, always `--chrome` or `--no-chrome`
+  on the argv, never `--chrome` for lab / Mast work (`tests/test_worker_chrome.py`).
+- **Rule:** workers are browserless unless asked (`task new --chrome` / `worker_chrome`): Ve's Chrome holds the board
+  login cookie, so a browser-using worker could type into the Terminal tab's shell pane. Read from the code, not
+  tried live; prompt text is the only limit once a worker has Chrome (`-k worker_chrome_default_off`).

@@ -8,7 +8,7 @@ import uuid
 
 from . import config, digest, jobs, mast, mast_guard, mast_taint, orchestrator, resources, view
 from .orchestrator import OperationFailed, OrchestratorError
-from .runner import beacon_command, beacon_env, claude_command, display_command
+from .runner import beacon_command, beacon_env, chrome_fields, claude_command, display_command
 from .cli_base import (
     EXIT_RUNNING, UsageError, _executable, check_mode, find_claude, read_brief, read_text_arg, title_of, wait_for
 )
@@ -43,7 +43,7 @@ def _new_job(title, kind, holds=None, **fields):
                 raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
         me = os.getpid()
         return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me),
-                            **({"holds": holds} if holds else {}), **fields)
+                            **({"holds": holds} if holds else {}), **fields, **chrome_fields(config.load(), fields))
 
 
 def launch(job, cfg, args):

@@ -438,6 +438,24 @@ Mac, plus the repos made with **+ New**); click one and the right side shows a s
 **Terminal** and **Claude Code 1** side by side. Opening a repo starts only the Terminal and Claude Code 1 (each only
 if it does not run yet).
 
+**Claude in Chrome.** Every Claude Code pane starts with `--chrome`, so its orchestrator can drive your real Chrome
+(your sign-ins; each session works in its own tab group) for live checks of the UI; the Terminal pane never gets it.
+
+Worker jobs get **no** browser unless asked: `ccbridge task new --chrome` for one task (to check its own work in a
+real page; about 2.4k tokens more per turn, measured), or `ccbridge config worker_chrome=true` for all of them
+(then `--no-chrome` turns one task off). It is off by default because a worker with Chrome acts as you in that
+browser: if the board's Terminal tab is logged in there, nothing but the worker's instructions keeps it (or text
+injected into it by a page or a repo file) from typing into your unsandboxed shell. Lab work never gets it, whatever
+was asked (`--allow-labhand`, `--mast`, a `windows-desktop` / `utm` / `kali` hold, or a run that did such work
+before). Every browserless worker is started with `--no-chrome`, so your own "Enabled by default" setting does not
+apply; `task show` says why.
+
+It needs the Claude in Chrome extension (1.0.36 or later) and a `/login` sign-in: with an
+API key or a `claude setup-token` token Chrome stays off even with `--chrome`. Browser tools add context to every
+turn, and in auto mode the classifier's approval replaces the extension's per-site check. To turn it off:
+`ccbridge config term_chrome=false` (panes started afterwards; it does not override your own "Enabled by default"
+setting in Claude Code).
+
 **Split view (no tabs).** Click **+** (right of the repo's name) to start the next Claude Code pane; the view splits
 by itself: **2 panes** = Terminal | Claude Code 1 side by side; **3 panes** = the Terminal on the left, Claude Code 1
 and 2 stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes (the Terminal + 3 Claude Code); **+** is greyed
@@ -717,6 +735,8 @@ Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local server of the run board |
+| `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
+| `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`

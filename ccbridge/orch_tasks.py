@@ -8,7 +8,7 @@ import time
 
 from . import config, jobs, ledgerio, mast, mast_guard, mast_protect, resources, tasks, view, worktree
 from .contract import beacon_prompt
-from .runner import beacon_command, beacon_env, display_command
+from .runner import beacon_command, beacon_env, chrome_fields, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
     refuse_inside_worker, run_steps, setup_step, write_graph
@@ -19,7 +19,7 @@ from .orch_finish import backups_in, is_wired
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False, mast_policy=None, plan=None):
+                allow_mac=False, mast_policy=None, plan=None, chrome=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
@@ -70,7 +70,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     mode = mode if mode is not None else cfg["permission_mode"]
     t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
                        model=model, sets=list(sets or []), allow_labhand=allow_labhand,
-                       allow_mac=allow_mac, holds=holds, mast=mast_info, **(extra or {}),
+                       allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
                        **({"plan": plan} if plan else {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
@@ -140,10 +140,10 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     if full:
         _queue(t)
         return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
-    me = os.getpid()
+    me, more = os.getpid(), dict(chrome_fields(cfg, d), **({"holds": holds} if holds else {}))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
-                        starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds else {})), None
+                        starter_pid=me, starter_start=jobs.proc_start(me), **more), None
 
 
 def _race_lock(t):

@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import jobs, ledgerio, mast, stream, tasks, worktree
+from . import graphserver, jobs, ledgerio, mast, stream, tasks, worktree
 from .runner import notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
@@ -273,9 +273,28 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
     out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
+    if result["merged"] or (result["commit"] and not d.get("worktree")):     # `repo` has new commits
+        out += restart_board(cfg, repo)
     t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
     return out
+
+
+def restart_board(cfg, repo):
+    """After a finish merged into `repo` or committed in it (checkout mode): when that is the checkout this ccbridge runs from and the running board server
+    started from other code (`X-Ccbridge-Code`; static files are read per request, Python is not),
+    `ledgerio.ensure_server` replaces it, by its own rules (never from a worktree or a copy). Terminal pane hosts
+    are detached processes and live on. No server answering: none is started. -> output lines; never raises."""
+    try:
+        if not os.path.samefile(repo, graphserver.PKG.parent):
+            return []
+        ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")
+        if not ours or code == graphserver.fingerprint():
+            return []
+        url, what = ledgerio.ensure_server(cfg)
+        return [f"run board {url}: {what}"]
+    except Exception as e:  # noqa: BLE001 - the work is in: a restart failure must not fail the finish
+        return [f"run board not restarted: {stream.one_line(str(e), 300)}. Run `ccbridge serve`"]
 
 
 def commit_exclude(path, d, droppings=()):

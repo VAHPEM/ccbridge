@@ -128,3 +128,18 @@ section per trap. Add one only when it changes how the next worker works (a one-
   and CSS are never run either.
 - **Rule:** every UI change gets a live look in Chrome by the orchestrator; a new selector or DOM call is checked
   against what the harness really implements.
+
+## A resumed Claude Code session keeps its model
+- **Trap:** taking "no `--model`" to mean the default model.
+- **Showed up:** measured: `claude -p --resume` without `--model` answered with the session's old model (haiku), so a
+  pane switched back to "default" stayed on the old choice.
+- **Rule:** on a resume say the model: `--model default` switched back to the default (`termlaunch.pane_command`). A
+  new session needs no flag. Show what a session was started with, not only what the menu says.
+
+## Server-side changes need a board restart
+- **Trap:** seeing a page change after a merge and taking the whole board for updated.
+- **Showed up:** on 29 Nov the board server ran the code of 12:49 for six hours across several merges: `web/*` is read
+  per request, Python is not, so the pane list had no `started` and the new "runs:" label stayed hidden.
+- **Rule:** `task finish` now restarts the board after a merge into ccbridge's checkout or a
+  checkout-mode finish commit there (`orch_finish.restart_board`).
+  A change that arrives another way (`git pull`, a hand merge or commit) still needs `ccbridge serve`.

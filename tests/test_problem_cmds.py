@@ -440,7 +440,9 @@ class TestCheckRound2(ProblemBase):
         self.assertEqual(p.returncode, 0, p.stderr)
         seen = _env_file(out)
         self.assertEqual(seen["PYTHONPATH"], FAKE_HOME)
-        self.assertEqual(seen["ANTHROPIC_API_KEY"], "sk-demo")      # the helper keeps it: so does beacon's verify
+        for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY"):
+            self.assertNotIn(key, seen)                              # the helper drops them: no key for repo code
+        self.assertEqual(seen["W12_MARK"], "kept")                   # the rest is inherited
         self.assertEqual(seen["BEACON_CANDIDATE"], "")
         self.assertNotIn("BEACON_WATCHDOG", seen)
 

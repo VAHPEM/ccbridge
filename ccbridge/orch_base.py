@@ -5,7 +5,8 @@ import os
 import subprocess
 import time
 
-from . import config, jobs, ledgerio
+from . import config, jobs, ledgerio, proctree
+from .runner import beacon_env
 
 
 # Files beacon's setup-project changes; its backups sit next to them as <file>.beacon-bak.
@@ -23,13 +24,15 @@ class OperationFailed(OrchestratorError):
 
 
 def refuse_inside_worker():
-    """The orchestrator's commands act for Ve; a Claude Code session (the worker) must not reach them."""
-    for var in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE"):
-        if os.environ.get(var):
-            if var == "CLAUDECODE" and _orchestrator_pane():
-                continue
-            raise OrchestratorError(f"refused: {var} is set, so this runs inside a Claude Code session; the "
-                                    "orchestrator's commands (answer, verify, task finish, ...) are not for the worker")
+    """The orchestrator's commands act for Ve; a Claude Code session (the worker) must not reach them. A kill tag (a
+    job's, a ledger helper's, a verify's) refuses with or without CLAUDECODE, which `ledgerio.helper_env` and
+    `runner.child_env` drop. Only a pane (`_orchestrator_pane`) passes with either."""
+    guarded = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
+    found = [v for v in guarded if os.environ.get(v)]
+    if found and (set(found) - {"CLAUDECODE", proctree.TAG_VAR} or not _orchestrator_pane()):
+        raise OrchestratorError(f"refused: {found[0]} is set, so this runs inside a Claude Code session or a job's or "
+                                "check's process; the orchestrator's commands (answer, verify, task finish, ...) are "
+                                "not for the worker")
 
 
 def _orchestrator_pane():
@@ -37,7 +40,6 @@ def _orchestrator_pane():
     Ve. It is recognised by process ancestry, never by a secret in its environment (R2 A01: `ps -Eww` shows every
     environment of the user's processes): `pane_host_ancestor()` must find the pane's PTY host above us, and our
     own kill tags may only be that host's tag (a job started from a pane appends its own: refused)."""
-    from . import proctree
     host_tag = pane_host_ancestor()
     tags = [t for t in os.environ.get(proctree.TAG_VAR, "").split(",") if t]
     return bool(host_tag) and all(t == host_tag for t in tags)
@@ -162,7 +164,7 @@ def write_graph(cfg, t):
         return None
     try:
         p = subprocess.run([bpy, "-m", "beacon", "graph", "--run", run, "--no-open"], capture_output=True,
-                           env=dict(os.environ, PYTHONPATH=bhome), stdin=subprocess.DEVNULL, timeout=120)
+                           env=beacon_env({"beacon_home": bhome}), stdin=subprocess.DEVNULL, timeout=120)
     except (OSError, subprocess.SubprocessError):
         return None
     if p.returncode != 0:

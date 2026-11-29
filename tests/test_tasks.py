@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT, Base  # noqa: E402
 
-from ccbridge import tasks  # noqa: E402
+from ccbridge import tasks, termlaunch  # noqa: E402
 from timing_gate.sitecustomize import mark_env, marks_in, slow_env  # noqa: E402
 
 
@@ -419,6 +419,24 @@ class TestPlans(TaskBase):
         self.assertEqual(seen["argv"][0], "watch")                  # the bootstrap hands beacon its arguments
         meta = json.loads(next(self.home.glob("jobs/*/meta.json")).read_text())
         self.assertIn("<beacon bootstrap>", meta["command"])
+
+    def test_child_env_strips_session_markers_of_a_pane_from_task_new(self):
+        """`task new` from an orchestrator pane (CLAUDECODE set): the `beacon watch` job sees no marker of the pane's
+        session. The pane's ancestry check is stubbed in the CLI process only (the real one: test_term_pane_exemption)."""
+        env_log = self.tmp / "watch-env.json"
+        pane = dict.fromkeys(termlaunch.SESSION_MARKERS, "pane")
+        env = dict(self.env, FAKE_BEACON_ENV=str(env_log), **pane)
+        env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "cfg")
+        boot = ("import sys; from ccbridge import cli, orch_base; orch_base._orchestrator_pane = lambda: True; "
+                "sys.exit(cli.main(sys.argv[1:]))")
+        p = subprocess.run([sys.executable, "-c", boot, "task", "new", "--repo", str(self.repo), "--spec",
+                            str(self.spec), "--checklist", str(self.ck)], capture_output=True, text=True, env=env,
+                           cwd=str(self.tmp), timeout=300)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.tick()
+        seen = json.loads(env_log.read_text())["names"]
+        self.assertEqual(sorted(set(seen) & set(pane)), [])
+        self.assertIn("CLAUDE_CONFIG_DIR", seen)
 
 
 class TestLifecycleFixes(TaskBase):

@@ -10,7 +10,7 @@ import os
 import subprocess
 import time
 
-from . import proctree
+from . import proctree, termlaunch
 
 HELPER = r'''
 import json, sys
@@ -249,8 +249,10 @@ PANE_VARS = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TA
 
 def helper_env(beacon_home, base=None):
     """The helper's environment (and so that of a verify command beacon runs inside it, `plan propose`): ours
-    (or `base`) with PYTHONPATH = beacon_home, without a Terminal pane's variables (`PANE_VARS`)."""
-    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in PANE_VARS}
+    (or `base`) with PYTHONPATH = beacon_home, without a Terminal pane's variables (`PANE_VARS`), the markers of a
+    Claude Code session we run in (`termlaunch.SESSION_MARKERS`) or any API key (`API_KEYS`), as `runner.child_env`."""
+    drop = PANE_VARS + termlaunch.SESSION_MARKERS + termlaunch.API_KEYS
+    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in drop}
     env["PYTHONPATH"] = beacon_home
     return env
 

@@ -8,6 +8,7 @@ import json
 import os
 import plistlib
 import sys
+import threading
 import time
 from pathlib import Path
 from unittest import mock
@@ -262,3 +263,48 @@ class TestBoardViaLaunchdRound2(LaunchdBase):
         self.assertIn(f"started (directly: LaunchAgent {LABEL} would serve port {agent_port} / runs ", p.stdout)
         self.assertIn(f"this start wants port {self.env['CCBRIDGE_GRAPH_PORT']}", p.stdout)
         self.assertIsNone(boardserver._answers(f"http://127.0.0.1:{agent_port}/"))
+
+
+class TestBoardViaLaunchdStartRecord(LaunchdBase):
+    """The board answers before `_spawn` writes graph-server.pid / .start.json: the caller that kicked returns only
+    once the record names the answering pid, inside the same CCBRIDGE_LAUNCHD_WAIT budget."""
+    def kicked_start(self, wait, write_after=None):
+        """`ensure_server` right after a kick: a current board (pid 4242) answers, the record still names 1111."""
+        self.home.mkdir(parents=True, exist_ok=True)
+
+        def record(pid):
+            (self.home / "graph-server.pid").write_text(f"{pid}\n")
+            (self.home / "graph-server.start.json").write_text(json.dumps({"pid": pid, "launchd": True}))
+
+        record(1111)
+        calls = []
+
+        def step(cfg, why=None):
+            calls.append(why)
+            return "url", "", why is None
+
+        timer = threading.Timer(write_after, record, [4242]) if write_after else None
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home), "CCBRIDGE_LAUNCHD_WAIT": str(wait)}), \
+                mock.patch.object(boardserver, "_ensure_server", side_effect=step), \
+                mock.patch.object(boardserver, "_probe", return_value=(True, graphserver.fingerprint())), \
+                mock.patch.object(boardserver, "_serving_pid", return_value=4242):
+            if timer:
+                timer.start()
+            try:
+                _, what = boardserver.ensure_server({"graph_port": 1})
+                return what, self.server_pid(), calls
+            finally:
+                if timer:
+                    timer.cancel()
+
+    def test_board_via_launchd_start_record_waited_for(self):
+        what, pid, calls = self.kicked_start(wait=20, write_after=0.5)
+        self.assertEqual((what, pid, calls), ("started by launchd", 4242, [None]))
+
+    def test_board_via_launchd_start_record_wait_is_bounded(self):
+        t0 = time.monotonic()
+        what, pid, calls = self.kicked_start(wait=1)                    # the record is never written
+        self.assertGreaterEqual(time.monotonic() - t0, 1)
+        self.assertNotIn("started by launchd", what)
+        self.assertEqual(len(calls), 2, calls)                          # fell through to the retry step
+

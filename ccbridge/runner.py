@@ -14,6 +14,8 @@ import time
 
 from . import config, jobkill, jobs, mast_sandbox, proctree, stream
 from .contract import CONTRACT
+from .ledgerio import PANE_VARS
+from .termlaunch import API_KEYS, SESSION_MARKERS
 
 
 # beacon watch endings that mean the supervisor or the setup is broken, not that the work ran out
@@ -124,15 +126,16 @@ def append_prompt_of(job):
 
 # Never in a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
 # lighthouse / decider / classifier call the API with BEACON_API_KEY. The orchestrator plays those roles.
-API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
+# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too).
 
 
 def child_env():
     """The environment for Claude Code / beacon: ours, minus any API key (the subscription login is
-    used, no model calls are billed) and minus ccbridge's own checkout on PYTHONPATH (put there by
-    bin/ccbridge and spawn_runner), so the worker's Python never sees it."""
+    used, no model calls are billed), minus the markers of a Claude Code session we run in (an orchestrator pane:
+    `beacon watch` refuses to start with CLAUDECODE set, and a worker must not get the pane's messaging socket) and
+    minus ccbridge's own checkout on PYTHONPATH (put there by bin/ccbridge and spawn_runner)."""
     env = dict(os.environ)
-    for key in API_KEYS + ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE"):   # a pane's token never reaches a worker
+    for key in API_KEYS + SESSION_MARKERS + PANE_VARS:      # nothing of a pane's reaches a worker
         env.pop(key, None)
     root = os.path.realpath(str(config.repo_root()))
     keep = [e for e in env.get("PYTHONPATH", "").split(os.pathsep) if e and os.path.realpath(e) != root]
@@ -144,7 +147,7 @@ def child_env():
 
 
 def beacon_env(meta):
-    """For the short `-m beacon` steps (init, setup-project, ledger helper): they start no claude."""
+    """For the short `-m beacon` steps (init, setup-project, graph, status, teardown): they start no claude."""
     env = child_env()
     env["PYTHONPATH"] = meta["beacon_home"] + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     return env

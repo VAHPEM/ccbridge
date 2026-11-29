@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from . import jobs, stream
+from .runner import beacon_env
 
 
 def fmt_dur(sec):
@@ -213,7 +214,7 @@ def digest_beacon(job, full=False, max_chars=16000):
             out.append(f"  {ev.get('event')}: " + stream.one_line({k: v for k, v in ev.items() if k != 'ts'}, 200))
     py, home = m.get("beacon_python"), m.get("beacon_home")
     if py and home and run and os.path.isdir(run):
-        env = dict(os.environ, PYTHONPATH=home)
+        env = beacon_env({"beacon_home": home})
         try:
             p = subprocess.run([py, "-m", "beacon", "status", "--run", run], capture_output=True, text=True,
                                timeout=60, env=env, cwd=run)

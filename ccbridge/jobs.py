@@ -273,7 +273,9 @@ def new_job(title, kind, **meta):
 def spawn_runner(job):
     """Start the detached runner for `job` (new session, no inherited pipes); records runner.pid."""
     import sys
-    env = dict(os.environ)
+    from . import ledgerio, termlaunch   # here: the board server imports jobs and must start without them
+    drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
+    env = {k: v for k, v in os.environ.items() if k not in drop}
     root = str(config.repo_root())
     env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
     with open(job.p("runner.log"), "ab") as log:

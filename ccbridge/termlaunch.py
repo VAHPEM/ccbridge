@@ -34,13 +34,17 @@ OVERRIDE_MAX = 16000                  # characters of the per-repo override kept
 TOKEN_VAR = "CCBRIDGE_TERM_TOKEN"   # retired pane token (R2 A01): only stripped, never set
 PANE_VAR = "CCBRIDGE_TERM_PANE"
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
-# beacon / ccbridge job markers (refuse_inside_worker, the job kill tag, a verify's env) and the markers a parent
-# Claude Code session leaves in its children (the board server may have been started from one)
+# what a parent Claude Code session leaves in its children: never in a pane (the board server may have been started
+# from one) nor in a job (`runner.child_env`: an orchestrator pane starts jobs). Not every CLAUDE_*: the login token
+# and the user's own settings (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CONFIG_DIR, ...) stay
+SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_CHILD_SESSION",
+                   "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
+                   "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_CHILD_NOTES_DIR", "CLAUDE_PID", "CLAUDE_PLUGIN_ROOT",
+                   "CLAUDE_PLUGIN_LIST_FILE", "CLAUDE_EFFORT", "CLAUDE_ENV_FILE", "AI_AGENT",
+                   "CLAUDE_CODE_STARTER_MAY_HOLD_CONNECTOR_FILE", "CLAUDE_CODE_INVOKED_SKILLS", "CLAUDE_PROJECT_DIR")
+# a pane also drops the beacon / ccbridge job markers (refuse_inside_worker, the job kill tag, a verify's env)
 MARKERS = ("BEACON_RUN", "BEACON_WATCHDOG", "BEACON_CANDIDATE", "BEACON_API_URL", proctree.TAG_VAR,
-           TOKEN_VAR, PANE_VAR, "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_ID",
-           "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_MESSAGING_SOCKET",
-           "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_CODE_EXECPATH", "CLAUDE_PID", "CLAUDE_PLUGIN_ROOT",
-           "CLAUDE_PLUGIN_LIST_FILE", "CLAUDE_EFFORT", "CLAUDE_ENV_FILE", "CLAUDE_PROJECT_DIR")
+           TOKEN_VAR, PANE_VAR) + SESSION_MARKERS
 PANES = range(7)                      # pane 0 the shell, 1-6 Claude Code (the board opens 0 and 1, "+" the rest)
 CLAUDE_PANES = range(1, 7)
 MODELS = ("opus", "sonnet", "haiku", "fable")  # `--model` aliases a pane may be started with (None: Claude Code's default)

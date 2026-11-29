@@ -9,8 +9,8 @@ Automation (UTM `vm_status` -1743, Finder). A board the LaunchAgent `com.vahpem.
 (`cli_autostart`: `bin/ccbridge serve`) is its own responsible process. So when the agent is installed for this
 checkout and this ccbridge home and loaded, the start step is `launchctl kickstart -k gui/<uid>/LABEL` (after the
 stale server is stopped as before), then a wait, outside the graph-server lock (the agent's `serve` takes it), until
-the board answers with this checkout's fingerprint. The agent's own run (`XPC_SERVICE_NAME` == LABEL, which launchd
-sets; removed from the server's environment so panes never inherit it) spawns directly, and takes over a board
+the board answers with this checkout's fingerprint and the pid file and start mark name it. The agent's own run
+(`XPC_SERVICE_NAME` == LABEL, which launchd sets; removed from the server's environment so panes never inherit it) spawns directly, and takes over a board
 that launchd did not start. Not installed / not loaded / kickstart failing / no answer in time: the direct spawn,
 and the result says why. Every start writes `graph-server.start.json` ({pid, launchd, why}); `launchd_row` is
 `ccbridge doctor`'s row for it."""
@@ -172,11 +172,22 @@ def _kickstart(target):
     return ca._launchctl("kickstart", "-k", target)
 
 
+def _recorded(pid):
+    """True when graph-server.pid and graph-server.start.json both name `pid`."""
+    try:
+        named = int((config.home() / "graph-server.pid").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return False
+    return named == pid and read_start().get("pid") == pid
+
+
 def _wait_current(url, seconds):
+    """Wait for the board launchd starts: it answers with this checkout's fingerprint AND the start record names it
+    (`_spawn` writes the record after the answer; without this, `doctor` right after a start read the old one)."""
     end = time.monotonic() + seconds
     while True:
         ours, code = _probe(url + "/")
-        if ours and code == graphserver.fingerprint():
+        if ours and code == graphserver.fingerprint() and _recorded(_serving_pid(url + "/")):
             return True
         if time.monotonic() >= end:
             return False

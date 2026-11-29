@@ -10,12 +10,14 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import jobs, stream  # noqa: E402
+from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_graphs, orch_plans, runner,  # noqa: E402
+                      stream, termlaunch)
 from ccbridge.runner import last_json_object  # noqa: E402
 
 
@@ -194,6 +196,125 @@ class TestRun(Base):
                      extra_env={"FAKE_CLAUDE_ENV": str(env_log), "PYTHONPATH": f"{ROOT}{os.pathsep}/opt/keep"})
         seen = json.loads(env_log.read_text().splitlines()[-1])["PYTHONPATH"]
         self.assertEqual(seen, "/opt/keep")
+
+    def test_child_env_strips_session_markers(self):
+        """A parent Claude Code session's variables (an orchestrator pane's) reach no job and no beacon step."""
+        names = """CLAUDECODE CLAUDE_CODE_ENTRYPOINT CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION
+            CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_EXECPATH
+            CLAUDE_CODE_CHILD_NOTES_DIR CLAUDE_PID CLAUDE_PLUGIN_ROOT CLAUDE_PLUGIN_LIST_FILE CLAUDE_EFFORT
+            CLAUDE_ENV_FILE CLAUDE_PROJECT_DIR AI_AGENT CLAUDE_CODE_STARTER_MAY_HOLD_CONNECTOR_FILE
+            CLAUDE_CODE_INVOKED_SKILLS""".split()                              # literal: a dropped name fails here
+        self.assertEqual(sorted(termlaunch.SESSION_MARKERS), sorted(names))
+        self.assertLessEqual(set(names), set(termlaunch.MARKERS))           # one list: a pane drops them too
+        pane_only = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG")
+        self.assertEqual(sorted(ledgerio.PANE_VARS), sorted(pane_only))
+        markers = dict.fromkeys(names + list(pane_only), "parent")
+        # beacon's / ccbridge's job markers (what refuse_inside_worker and the kill tag rely on) stay, and so do
+        # the login and the user's own Claude Code settings
+        kept = dict.fromkeys([k for k in termlaunch.MARKERS if k not in markers], "job")
+        kept.update(CLAUDE_CODE_OAUTH_TOKEN="login", CLAUDE_CONFIG_DIR="/cfg")
+        other = {"ANTHROPIC_API_KEY": "sk-x", "PYTHONPATH": f"{ROOT}{os.pathsep}/opt/keep"}
+        with mock.patch.dict(os.environ, dict(markers, **kept, **other)):
+            child, steps = runner.child_env(), runner.beacon_env({"beacon_home": "/bh"})
+        for env, pythonpath in ((child, "/opt/keep"), (steps, f"/bh{os.pathsep}/opt/keep")):
+            self.assertEqual(sorted(set(markers) & set(env)), [])
+            self.assertEqual({k: env.get(k) for k in kept}, kept)
+            self.assertNotIn("ANTHROPIC_API_KEY", env)
+            self.assertEqual(env["PYTHONPATH"], pythonpath)
+
+    def test_child_env_strips_session_markers_helper_env(self):
+        """The ledger helper, so a plan's verify, sees none either; the rest of its environment is unchanged."""
+        markers = dict.fromkeys(termlaunch.SESSION_MARKERS, "parent")
+        base = dict(markers, CLAUDE_CONFIG_DIR="/cfg", PYTHONPATH="/other")
+        with mock.patch.dict(os.environ, base):
+            inherited = ledgerio.helper_env("/bh")
+        for env in (inherited, ledgerio.helper_env("/bh", base)):
+            self.assertEqual(sorted(set(markers) & set(env)), [])
+            self.assertEqual((env["CLAUDE_CONFIG_DIR"], env["PYTHONPATH"]), ("/cfg", "/bh"))
+
+    def test_child_env_strips_session_markers_from_a_job(self):
+        env_log = self.tmp / "env.jsonl"
+        self.cc_done("run", "--cwd", str(self.project), "--prompt", "x",       # CLAUDECODE would be refused here
+                     extra_env={"FAKE_CLAUDE_ENV": str(env_log), "CLAUDE_CODE_MESSAGING_TOKEN": "pane",
+                                "CLAUDE_CODE_SESSION_ID": "pane"})
+        seen = json.loads(env_log.read_text().splitlines()[-1])["names"]
+        self.assertEqual(sorted(set(seen) & set(termlaunch.SESSION_MARKERS)), [])
+
+    def test_child_env_strips_session_markers_guard_without_claudecode(self):
+        """A plan's verify has no CLAUDECODE (`helper_env`); its kill tag still refuses the orchestrator's commands."""
+        probe = self.tmp / "probe.py"
+        probe.write_text("from ccbridge import orch_base\n"
+                         "try:\n    orch_base.refuse_inside_worker(); print('ALLOWED')\n"
+                         "except orch_base.OrchestratorError:\n    print('REFUSED')\n")
+        env = ledgerio.helper_env("/bh", dict(os.environ, CCBRIDGE_HOME=str(self.home), CLAUDECODE="1"))
+        env["PYTHONPATH"] = str(ROOT)
+        self.assertNotIn("CLAUDECODE", env)
+        out = ledgerio.run_check(f"'{sys.executable}' -B '{probe}'", str(self.tmp), 60, env=env)["tail"]
+        self.assertEqual(out, "REFUSED")
+
+    def test_child_env_strips_session_markers_from_the_runner(self):
+        """The runner is the worker's parent: `ps -E` there must not show the pane's token."""
+        names = termlaunch.SESSION_MARKERS + ledgerio.PANE_VARS
+        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name)
+        with mock.patch.dict(os.environ, dict.fromkeys(names, "pane")), \
+                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(pid=1)) as popen:
+            jobs.spawn_runner(job)
+        env = popen.call_args.kwargs["env"]
+        self.assertEqual(sorted(set(names) & set(env)), [])
+        self.assertIn("PATH", env)
+
+    def test_child_env_strips_session_markers_api_keys(self):
+        """No API key in the ledger helper (a plan's verify runs repo code) or the runner (`ps -E` from the worker)."""
+        keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
+        self.assertEqual(runner.API_KEYS, keys)
+        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name)
+        with mock.patch.dict(os.environ, dict.fromkeys(keys, "sk-x")), \
+                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(pid=1)) as popen:
+            jobs.spawn_runner(job)
+            envs = [popen.call_args.kwargs["env"], ledgerio.helper_env("/bh"),
+                    ledgerio.helper_env("/bh", dict(os.environ))]
+        for env in envs:
+            self.assertEqual(sorted(set(keys) & set(env)), [])
+            self.assertIn("PATH", env)
+
+    def test_child_env_strips_session_markers_from_beacon_steps(self):
+        """The beacon steps outside `run_steps`: teardown, plan init, graph, refresh-graphs, digest's status."""
+        class Seen(Exception):
+            pass
+
+        real, envs = subprocess.run, []
+
+        def run(cmd, *args, **kw):
+            if "beacon" not in " ".join(map(str, cmd[1:3])):
+                return real(cmd, *args, **kw)
+            envs.append(kw["env"])
+            raise Seen
+
+        bhome = str(TESTS / "fake_beacon")
+        cfg = {"beacon_home": bhome, "beacon_python": sys.executable, "beacon_runs": str(self.tmp / "runs")}
+        run_dir = self.tmp / "run"
+        run_dir.mkdir()
+        task = mock.Mock(data={"wired": True, "workdir": str(self.tmp), "beacon_run": str(run_dir)})
+        job = mock.Mock(meta=dict(cfg, beacon_run=str(run_dir)), result={}, id="j", status=lambda: "done",
+                        elapsed=lambda: 1)
+        job.p = lambda name: self.tmp / name
+        calls = {
+            "teardown": lambda: orch_finish.teardown(cfg, task),
+            "plan init": lambda: orch_plans.create_plan(cfg, "t", "- [ ] x", str(self.tmp)),
+            "graph": lambda: orch_base.write_graph(cfg, task),
+            "refresh-graphs": lambda: orch_graphs.graph_from_copy(bhome, sys.executable, str(run_dir)),
+            "digest": lambda: digest.digest_beacon(job),
+        }
+        pane = dict.fromkeys(termlaunch.SESSION_MARKERS + ledgerio.PANE_VARS + runner.API_KEYS, "pane")
+        for name, call in calls.items():
+            with self.subTest(name), mock.patch.dict(os.environ, dict(pane, CCBRIDGE_HOME=str(self.home))), \
+                    mock.patch.object(orch_plans, "refuse_inside_worker"), \
+                    mock.patch.object(orch_finish, "strip_mast", lambda t: []), \
+                    mock.patch.object(orch_graphs.shutil, "copyfile"), mock.patch("subprocess.run", run):
+                envs.clear()
+                self.assertRaises(Seen, call)
+                self.assertEqual(sorted(set(pane) & set(envs[0])), [])
+                self.assertEqual(envs[0]["PYTHONPATH"].split(os.pathsep)[0], bhome)
 
     def test_pid_alive_expect(self):
         self.assertTrue(jobs.pid_alive(os.getpid()))

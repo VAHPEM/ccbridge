@@ -156,3 +156,24 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Rule:** workers are browserless unless asked (`task new --chrome` / `worker_chrome`): Ve's Chrome holds the board
   login cookie, so a browser-using worker could type into the Terminal tab's shell pane. Read from the code, not
   tried live; prompt text is the only limit once a worker has Chrome (`-k worker_chrome_default_off`).
+
+## A job inherits the session that started it
+- **Trap:** passing the caller's environment to a job, assuming the caller is a plain shell.
+- **Showed up:** `task new` from an orchestrator pane (an interactive Claude Code session) started jobs that failed in
+  0 s: beacon refuses to start its watcher with `CLAUDECODE` set. The worker would also have got the pane's
+  messaging socket and token.
+- **Rule:** `runner.child_env()` drops `termlaunch.SESSION_MARKERS`; add a new session variable there. Not every
+  `CLAUDE_*`: the login token and the user's own settings must stay. Beacon steps use `runner.beacon_env`, never a
+  hand-built copy of `os.environ`, and `jobs.spawn_runner` strips too (a worker can `ps -E` its parent). API keys (`termlaunch.API_KEYS`) go
+  the same way, from `helper_env` as well: a plan's verify runs repo code.
+- **Second trap (found by review):** the worker guard looked at kill tags only after seeing `CLAUDECODE`, so
+  stripping that marker from a verify's environment opened `task finish` to it. Before dropping a variable, find
+  every check that reads it; the guard now treats a kill tag as a reason of its own.
+
+## "It answers" is not "it is recorded"
+
+- **Seen:** the suite failed now and then: the caller of a launchd board start read the previous
+  `graph-server.start.json`, because `_spawn` writes the record only after the board answers.
+- **Rule:** a wait for a process another one starts must cover everything the caller reads next (here the pid file
+  and start mark naming the answering pid), not just the first sign of life.
+

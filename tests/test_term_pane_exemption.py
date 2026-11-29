@@ -37,6 +37,10 @@ os.environ.update(proctree.tagged_env(pane, proctree.new_tag()))          # a jo
 verdict("JOB_TAGGED")
 os.environ.clear(); os.environ.update(pane); os.environ[proctree.TAG_VAR] = "f" * 32   # some other tag
 verdict("OTHER_TAG")
+os.environ.clear(); os.environ.update(pane); os.environ.pop("CLAUDECODE")   # pane 0's shell: the host's tag only
+verdict("PANE_SHELL")
+os.environ.update(proctree.tagged_env(dict(os.environ), proctree.new_tag()))   # a check without the marker
+verdict("CHECK_TAGGED")
 os.environ.clear(); os.environ.update(pane)
 # a worker job under the pane: its claude carries the job's tag; the worker's command drops it from its own env
 import subprocess
@@ -74,6 +78,8 @@ class TestPaneExemption(TermBase):
         self.assertIn("JOB_TAGGED REFUSED", text)
         self.assertIn("NO_TOKEN True", text)
         self.assertIn("OTHER_TAG REFUSED", text)
+        self.assertIn("PANE_SHELL ALLOWED", text)
+        self.assertIn("CHECK_TAGGED REFUSED", text)
         self.assertIn("JOB_CHILD REFUSED", text)       # the job-tagged ancestor, though its own env has no tag
 
     def test_pane_exemption_outside_a_pane_refused_while_a_pane_runs(self):

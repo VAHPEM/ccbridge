@@ -78,7 +78,8 @@ ccbridge board                    # every task and job, and what needs the orche
   keys, plus `BEACON_RUN` / `BEACON_WATCHDOG=1` (beacon watch) and the MCP config's `PYTHONPATH` =
   beacon_home, `BEACON_API_KEY` / `BEACON_API_KEY_FILE` empty, `BEACON_API_URL`; whatever Claude Code
   itself adds to an MCP server's environment is not reproduced. For a plan it is ledgerio's helper's
-  (`plan propose` runs the verify there): ccbridge's environment with `PYTHONPATH` = beacon_home.
+  (`plan propose` runs the verify there): ccbridge's environment with `PYTHONPATH` = beacon_home, without API
+  keys, a Terminal pane's variables or a parent Claude Code session's.
   Exit 0 is refused and nothing is added ("this verify already
   passes on the current code: it cannot tell done from not done"; `--allow-passing` when that is
   intended); a timeout counts as not passing and is reported with its output so far (beacon would time

@@ -82,8 +82,9 @@ lines**: every `ccbridge/*.py` stays under 450, except `windows.py` (491, tests 
 - **Worker-proposed problems wait** (`problem_approval=human` unless the user sets it); only `accept|reject` decides,
   a rejection's reason checked against `MIN_REASON` first.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards every command that writes or starts.
-  A Claude Code process passes only when an ancestor is a known pane's PTY host (pid + process start time) and it
-  carries no job kill tag; no secret in the env counts (beacon's markers always refuse).
+  A Claude Code process, and any process with a kill tag (job, ledger helper, verify; `CLAUDECODE` or not), passes
+  only when an ancestor is a known pane's PTY host (pid + process start time) and it carries no tag but that host's;
+  no secret in the env counts (beacon's markers always refuse).
 - **The board server writes only via `/api/term/*`** (panes, repo new / delete): loopback `Host`. All but
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Other paths read-only; scripts `'self'` only (CSP).

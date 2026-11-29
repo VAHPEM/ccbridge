@@ -10,7 +10,7 @@ import subprocess
 import time
 
 from . import graphserver, jobs, ledgerio, mast, stream, tasks, worktree
-from .runner import notify
+from .runner import beacon_env, notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
 )
@@ -133,7 +133,7 @@ def teardown(cfg, t):
     code = ("import json, sys\nfrom beacon.project import teardown_project\n"
             "print(json.dumps(teardown_project(sys.argv[1], dry_run=False)))")
     p = subprocess.run([bpy, "-c", code, wd], capture_output=True, text=True, timeout=120,
-                       env=dict(os.environ, PYTHONPATH=bhome), cwd=wd)
+                       env=beacon_env({"beacon_home": bhome}), cwd=wd)
     if p.returncode != 0:
         raise OperationFailed(f"beacon teardown failed: {(p.stderr or p.stdout).strip()[-800:]}")
     try:

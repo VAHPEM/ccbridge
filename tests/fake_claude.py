@@ -29,7 +29,7 @@ def main():
             fh.write(json.dumps(argv) + "\n")
     if os.environ.get("FAKE_CLAUDE_ENV"):
         with open(os.environ["FAKE_CLAUDE_ENV"], "a") as fh:
-            fh.write(json.dumps({"PYTHONPATH": os.environ.get("PYTHONPATH")}) + "\n")
+            fh.write(json.dumps({"PYTHONPATH": os.environ.get("PYTHONPATH"), "names": sorted(os.environ)}) + "\n")
     prompt = argv[argv.index("-p") + 1]
     sid = None
     for flag in ("--session-id", "--resume"):

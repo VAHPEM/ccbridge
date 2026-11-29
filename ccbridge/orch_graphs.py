@@ -12,6 +12,7 @@ import tempfile
 
 from . import config
 from .orch_base import beacon_paths, refuse_inside_worker
+from .runner import beacon_env
 
 LEDGER = "ledger.db"
 LEDGER_SIDE = ("-wal", "-shm")
@@ -39,7 +40,7 @@ def graph_from_copy(bhome, bpy, run):
             shutil.copyfile(src, os.path.join(tmp, LEDGER + suffix))   # data only: the source is only read
         try:
             p = subprocess.run([bpy, "-m", "beacon", "graph", "--run", tmp, "--no-open"], capture_output=True,
-                               text=True, env=dict(os.environ, PYTHONPATH=bhome), stdin=subprocess.DEVNULL,
+                               text=True, env=beacon_env({"beacon_home": bhome}), stdin=subprocess.DEVNULL,
                                timeout=GRAPH_TIMEOUT)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"beacon graph took longer than {GRAPH_TIMEOUT} s")

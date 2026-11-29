@@ -6,6 +6,7 @@ import re
 import subprocess
 
 from . import config, jobs, ledgerio, tasks
+from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_url, write_graph)
 
@@ -40,7 +41,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
         cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets,
                          defaults=PLAN_SETS + config.beacon_default_sets(cfg))
-        p = subprocess.run(cmd, cwd=workdir, env=dict(os.environ, PYTHONPATH=bhome), capture_output=True, text=True,
+        p = subprocess.run(cmd, cwd=workdir, env=beacon_env({"beacon_home": bhome}), capture_output=True, text=True,
                            timeout=180)
         if p.returncode != 0:
             t.update(status="failed_to_start", error=(p.stderr or p.stdout).strip()[-800:])

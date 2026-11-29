@@ -53,7 +53,7 @@ def main(argv):
         per_run()
         if os.environ.get("FAKE_BEACON_ENV"):
             with open(os.environ["FAKE_BEACON_ENV"], "w") as fh:
-                json.dump({"PYTHONPATH": os.environ.get("PYTHONPATH"), "argv": argv}, fh)
+                json.dump({"PYTHONPATH": os.environ.get("PYTHONPATH"), "argv": argv, "names": sorted(os.environ)}, fh)
         extra = argv[argv.index("--extra") + 1:] if "--extra" in argv else []
         if os.environ.get("FAKE_BEACON_EXTRA_LOG") and "--append-system-prompt" in extra:
             with open(os.environ["FAKE_BEACON_EXTRA_LOG"], "w") as fh:

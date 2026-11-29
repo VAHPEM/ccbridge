@@ -119,3 +119,12 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Showed up:** after a restart on 29 Nov the jobs read `lost` on the board; the worktrees kept their edits.
 - **Rule:** resume from the ledger with `ccbridge task continue <task> --note ...`. The board comes back by itself
   through the login LaunchAgent (`ccbridge autostart install`), tested across a real reboot on 29 Nov.
+
+## The fake DOM is not a browser
+- **Trap:** taking a green web test as proof that a UI change works in Chrome.
+- **Showed up:** the harnesses' `querySelectorAll` (`tests/fixtures/webboard/harness.js`, also used by the webterm
+  one) accepts class selectors only and throws on anything else, so the plans dialog's focus marking (`focusables`)
+  walks `findAll` there and `querySelectorAll("*")` in the browser: the browser branch never runs in a test. Layout
+  and CSS are never run either.
+- **Rule:** every UI change gets a live look in Chrome by the orchestrator; a new selector or DOM call is checked
+  against what the harness really implements.

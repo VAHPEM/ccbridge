@@ -1090,10 +1090,11 @@
       // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
       const nav = el("div");
       const term = r.view === "terminal";
-      const tc = T && T.repoCount() !== null ? T.repoCount() : S.repos.length;
+      // the Terminal tab's own repo list, never the Repositories count: no number until term.js has loaded it
+      const tc = T ? T.repoCount() : null;
       const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
-        el("span", null, "Terminal"), el("span", "c", String(tc)));
+        el("span", null, "Terminal"), tc === null ? null : el("span", "c", String(tc)));
       if (!term) repoTab.setAttribute("aria-current", "page"); else termTab.setAttribute("aria-current", "page");
       add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
       morphKids($("crumb"), crumb);

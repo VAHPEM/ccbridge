@@ -91,6 +91,20 @@ class TestDeleteDialogPage(unittest.TestCase):
         self.assertEqual(out["after"], ["ccbridge", "mast"])
         self.assertEqual(out["hash"], "#/terminal/mast")
 
+    def test_delete_updates_count_in_top_row_at_once(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          """ + PICK + """
+          const nav = () => t.$("nav").childNodes.map((a) => a.textContent)[1];
+          const before = nav();
+          row("ccbridge").byClass("tdel")[0].click(); await t.settle();
+          okBtn().click(); await t.settle(); await t.settle();
+          return {before, after: nav(), names: names(), hash: t.win.location.hash};
+        """)
+        self.assertEqual(out["names"], ["mast", "labhand"])
+        self.assertEqual(out["hash"], "#/terminal/mast")      # the same route: nothing else redraws the top row
+        self.assertEqual([out["before"], out["after"]], ["Terminal3", "Terminal2"])
+
     def test_delete_dialog_refusal_and_failure_shown(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast", del: {refusal: "open ccbridge task(s) use it: <b>t1</b>"}});

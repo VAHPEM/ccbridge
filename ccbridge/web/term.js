@@ -442,6 +442,7 @@
       if (S.open === key) closeRepo();
       S.repos = (S.repos || []).filter((x) => x.key !== key);
       delete S.made[key];
+      if (env.onChange) env.onChange();     // the reload below sees the filtered count: it would not tell the board
       await loadRepos(true);
       const target = next && S.repos.some((x) => x.key === next.key) ? next.key : (S.repos[0] ? S.repos[0].key : null);
       if (env.go) env.go(target); else show(target);

@@ -129,7 +129,7 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal7", "#/terminal", ""]])
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""]])
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
         self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal3", "#/terminal", "on"]])  # /api/term/repos count
         self.assertEqual(out["picked"][1], ["Terminal3", "#/terminal/mast", "on"])   # the tab keeps the last repo

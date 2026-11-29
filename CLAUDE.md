@@ -66,7 +66,7 @@ merge, teardown). README.md is for users; this file is the map for changing the 
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (policy hashes, taint, wiring drift), bare-job wiring strip / takeover |
 | `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
-| `ccbridge/web/` | board page (`board.js`, Terminal `term.js`, xterm.js in `vendor/xterm/`) |
+| `ccbridge/web/` | board page (`board.js`, Terminal `term.js` and its plans dialog, xterm.js in `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area (list in `docs/ARCHITECTURE.md`) |
 | `docs/LESSONS.md` | past runs' traps: read before writing tests, safety checks or PTY code, or splitting work |
 

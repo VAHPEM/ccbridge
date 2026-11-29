@@ -315,6 +315,10 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   the per-start token (`X-CCB-Token`; constant-time compare), an `Origin` that is absent or exactly this server's
   (required on the WebSocket and the login) and `Sec-Fetch-Site` absent / `same-origin` / `none` (`webterm`; tests
   `test_term_security.py`, `test_term_auth.py`). The page's CSP keeps scripts `'self'` only.
+- **Repo delete only moves to the macOS Trash** (`termdelete`, `repo delete` and `POST /api/term/repos/delete`):
+  never `rm` of a repo. Refusals (`termguard.path_refusal`, `termrepos.in_use`, known repos inside it) compare
+  identities ((st_dev, st_ino) of the path and its ancestors), not only strings, and `same_folder` checks the folder
+  again right before the move (tests `tests/test_repo_delete.py`, `tests/test_repo_delete_r3.py`).
 - **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree. Checked under the start lock
   by every start, task or single job, together with `max_parallel` (tasks), before the job's meta is written.
 - **Ve's changes are never swept into a task commit**: worktree when the checkout is not clean,

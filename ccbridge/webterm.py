@@ -7,7 +7,8 @@ GET  /api/term/repos                     public: {"repos": [{"key", "name", "pat
                                          sha256 of the real path [:12] (one per path, F3), name = basename; plus
                                          `created_ts` (registry) and `rename` (any repo): `termrepos.page_fields`
 POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of `termauth` (from the page's URL
-                                         fragment) -> 200 + Set-Cookie `ccb_term` (HMAC of the secret); wrong: 403
+                                         fragment) -> 200 + Set-Cookie `ccb_term_<port>` (64 random hex, never
+                                         derived from the secret); wrong: 403
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
 GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0, 1, and
                                          2-6 while not forgotten): kind / state / exit code; a claude pane also

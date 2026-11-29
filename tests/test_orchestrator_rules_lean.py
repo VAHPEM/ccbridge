@@ -95,6 +95,20 @@ class TestLeanRules(Base):
         self.assertNotIn("tick --wait 170; rc=$?", skill)     # the old polling loop is gone
 
 
+    def test_lean_rules_end_of_run_docs_section(self):
+        heading = "## End of run: update the docs (mandatory)"
+        prompt = termlaunch.build_prompt(self.repo("myrepo"), 1)
+        self.assertIn(heading, prompt)
+        section = flat(prompt.split(heading, 1)[1].split("\n## ", 1)[0])
+        for phrase in ("Before the final report", "task new --model sonnet", "`CLAUDE.md`", "`docs/LESSONS.md`",
+                       "create it if missing", "`ccbridge/orchestrator_rules/`", "Review its diff",
+                       "skip it and say so in the report"):
+            self.assertIn(phrase, section, phrase)
+        skill = flat(SKILL.read_text())
+        for phrase in ("End of run: update the docs", "task new --model sonnet", "docs/LESSONS.md"):
+            self.assertIn(phrase, skill, phrase)
+
+
 class TestRenameRule(Base):
     def test_rename_rule_in_rules_and_prompt(self):
         for text in (flat(RULES.read_text()), flat(termlaunch.build_prompt(self.repo("new-repository"), 1))):

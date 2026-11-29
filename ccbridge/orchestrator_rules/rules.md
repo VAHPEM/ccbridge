@@ -53,6 +53,12 @@ is; never `app`, `repo`, `scratch`, a user name); after Ve agrees, run `ccbridge
 this repo's panes once and they resume the same conversation in the new path. Name any other unnamed repo or folder
 the same way, in the upfront round.
 
+## End of run: update the docs (mandatory)
+Before the final report, hand one small worker task (`task new --model sonnet`) whose spec lists what this run
+taught. It updates the repo's `CLAUDE.md` (invariants, map, pointers only; under its size test if it has one) and
+`docs/LESSONS.md` (create it if missing); for ccbridge itself also `ccbridge/orchestrator_rules/`. Review its diff
+and finish it like any task. Nothing new learned: skip it and say so in the report.
+
 ## 7. Report only when nothing known is open
 A known gap is fixed within the run; only what truly needs Ve is reported open. Report: outcome + commits, what was
 verified (on which targets) and what was NOT tested, decisions taken for Ve, cost, 1-3 next steps. File under

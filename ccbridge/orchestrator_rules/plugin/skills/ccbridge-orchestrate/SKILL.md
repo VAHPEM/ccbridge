@@ -117,6 +117,11 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   keeps the branch: hand it back to a worker (`task continue --note`). Read finish's output: a `.beacon-bak` that
   differs from its file (or `.beacon-bak.old*`) is kept and named; compare before deleting anything.
 - Merge check: the repo's standard check on current main, in the background, output under `~/.ccbridge/scratch/`.
+- **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
+  merged (one writer for the docs, so no conflicts). Spec: the traps seen (how each showed up, the rule or test that
+  now prevents it) from your notes, review findings and `task note`s; edits limited to `CLAUDE.md`, `docs/LESSONS.md`
+  (and `docs/ARCHITECTURE.md` to receive moved detail; for ccbridge also `ccbridge/orchestrator_rules/`); every
+  statement checked against the code; no one-off bugs. Review the diff, finish. Nothing new: say so in the report.
 
 ## 6. Parallel tasks and the context split
 - Waves: tasks in a wave neither depend on each other nor write the same files; a task that needs another's result

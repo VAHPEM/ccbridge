@@ -1,0 +1,93 @@
+# Lessons: traps that cost a run, and what prevents them now
+
+Read before writing tests, safety or path checks, PTY / Terminal code, or splitting a run into parallel tasks. One
+section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+
+## Tests must be hermetic
+- **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.
+- **Showed up:** a test left 12 live PTY hosts in the real `~/.ccbridge/term/`; a running pane is left alone by
+  `start`, so Ve saw shells instead of Claude Code.
+- **Rule:** set a scratch `CCBRIDGE_HOME` and `CLAUDE_CONFIG_DIR` (and `HOME` when code expands `~`). Under pytest,
+  `tests/conftest.py` sets `CCBRIDGE_TEST_FORBID_HOME` to the real ccbridge home(s) (`tests/term_guard.py`), fails a
+  test that leaves a pane host or a new real pane entry, shims `osascript` / `open` and scrubs inherited variables
+  (`tests/hermetic_env.py`). A script outside pytest sets `CCBRIDGE_TEST_FORBID_HOME` to the real `~/.ccbridge`
+  itself. It only guards `termsess.term_dir()` (pane state, repo registry): it does not replace a scratch home.
+
+## Timing tests under CPU load
+- **Trap:** a sleep or a tight wall-clock bound that passes alone and fails when the suite runs in parallel.
+- **Showed up:** load-sensitive timeout tests; a PTY stop that took 0.7-3 s alone took 5.5 s at a load average around 40.
+- **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
+  happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
+  before treating it as a bug.
+
+## A faked environment can hide that the real path never works
+- **Trap:** testing an identity or permission rule with a hand-made environment.
+- **Showed up:** the pane exemption never fired in a real pane (the pane's own kill tag looked like a job's); a demo
+  run inside a ccbridge job read the job's tag as "not a pane".
+- **Rule:** test such rules under a real PTY host too (`tests/test_term_pane_exemption.py`). A script that simulates a
+  pane from inside a job removes `CCBRIDGE_KILL_TAG` first.
+
+## Secrets leak through channels nobody thinks of
+- **Trap:** a secret in an env variable, argv, URL query, log or printed output.
+- **Showed up:** `ps -Eww` showed the pane token to any worker; the token reached a 0644 server log; `term open` in a
+  pane printed the login secret into the transcript; worker deny rules missed Bash.
+- **Rule:** prove identity by process ancestry, not a secret in the environment; never put a secret in argv or a URL
+  query; deny rules cover Read / Edit and Bash (`mast_protect`; best effort, only `--mast` is an OS boundary).
+
+## Identify things by real identity, from one source
+- **Trap:** keying by a basename or a lossy slug; two copies of a constant.
+- **Showed up:** two repos with one name shared panes; rename took a namesake's files; rename skipped panes 4-6
+  because it had its own `range(4)`.
+- **Rule:** key by the real path; per-name files move only when no other repo has the name; derive limits from the
+  owning module (`termrepos.PANES` is `termsess.PANES`).
+
+## macOS file identity (APFS) and Finder
+- **Trap:** comparing path strings in a safety check; trusting a check made a moment ago.
+- **Showed up:** a protected path typed in another letter case passed the delete checks (APFS ignores case and normalisation, `realpath` keeps
+  what was typed); a folder swapped for a symlink after the check would have had its **target** trashed, because
+  Finder's AppleScript alias coercion follows symlinks.
+- **Rule:** compare `(st_dev, st_ino)` of the path and its ancestors (`termguard`); re-check identity right before a
+  destructive move (`termguard.same_folder`). A timeout does not mean nothing happens: after a Finder timeout there
+  is no fallback move. Tests `tests/test_repo_delete_r3.py`.
+
+## `~/.Trash` cannot be listed
+- **Trap:** checking a delete by looking in `~/.Trash`.
+- **Showed up:** macOS privacy controls fail the listing with "Operation not permitted" for tools without Full Disk
+  Access.
+- **Rule:** check the returned `trashed_to` or `~/.ccbridge/term/delete.log` (workers are denied that directory: the
+  orchestrator or Ve reads it).
+
+## The board server is one process with many requests
+- **Trap:** using the pid to say who owns an operation.
+- **Showed up:** `graphserver` is a `ThreadingHTTPServer`, so every request has the same pid: two deletes both ran
+  and the loser restored a "deleting" mark for ever.
+- **Rule:** a per-call token proves ownership; pid + start time only tells whether the owner process lives
+  (`termguard.owner_fields` / `owner_alive`).
+
+## PTY handling
+- **Trap:** waiting for a killed child without reading its PTY.
+- **Showed up:** on macOS a child whose output fills the PTY stays stuck in exit (state `Es`).
+- **Rule:** keep draining the master fd (close it on EOF / EIO) while polling `waitpid(WNOHANG)`, never a blocking
+  `waitpid` first (`ptyhost.reap` / `drain`; test `test_stop_flood_child_exits_promptly_with_exit_code`).
+
+## Merge-conflict hotspots
+- **Trap:** two parallel tasks that each add a module.
+- **Showed up:** repeated conflicts in the CLAUDE.md map and the per-module rows of `docs/ARCHITECTURE.md`.
+- **Rule:** give docs edits to one task or batch them at the end of the run; resolve by keeping both rows.
+
+## Integration gaps between parallel slices
+- **Trap:** each slice passes its own tests against its own idea of the contract.
+- **Showed up:** the page sorted by `created_ts`, which the server did not send.
+- **Rule:** every contract lists every field; an integration task checks the page against the real API
+  (`tests/test_term_repos_listing.py`).
+
+## Token cost
+- **Rule:** sessions rotate at 150k context (`beacon_defaults.max_session_context_tokens`; measurements in
+  `docs/token-costs.md`). Use `--model sonnet` for mechanical tasks (docs, integration, small fixes); the default
+  model for design, security and review.
+
+## Checklist verifies
+- **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.
+- **Rule:** every verify must fail on the base code (`problem add --verify` / `set-verify` run it first; nothing runs
+  the ones written into a task's checklist, so try them). A task keeps beacon's default `verify_timeout` (100 s): a
+  whole-suite verify needs `--set verify_timeout=600` to 900.

@@ -5,8 +5,10 @@ session (BEACON_RUN, BEACON_WATCHDOG, CLAUDECODE), because `tests/conftest.py` s
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 TESTS = Path(__file__).resolve().parent
@@ -50,6 +52,18 @@ class TestEnvHermetic(unittest.TestCase):
         self.assertEqual([k for k in start if hermetic_env.scrubbed(k)], [])
         self.assertFalse([e for e in start.get("PYTHONPATH", "").split(os.pathsep) if hermetic_env.is_beacon_home(e)])
         self.assertFalse([e for e in path if hermetic_env.is_beacon_home(e)])
+
+    def test_hermetic_claude_config_is_a_temporary_dir_for_the_whole_suite(self):
+        """The tests start with CLAUDE_CONFIG_DIR = a temporary directory, whatever was inherited, so no project folder
+        is ever looked up under the real ~/.claude."""
+        from ccbridge import termlaunch, termrepos
+        start = hermetic_env.AT_START[0]
+        cfg = os.path.realpath(start.get("CLAUDE_CONFIG_DIR", ""))
+        self.assertTrue(os.path.basename(cfg).startswith(hermetic_env.CLAUDE_PREFIX), cfg)
+        self.assertEqual(os.path.dirname(cfg), os.path.realpath(tempfile.gettempdir()))
+        with mock.patch.dict(os.environ, start, clear=True):
+            self.assertEqual(os.path.realpath(termlaunch._claude_config_dir()), cfg)
+            self.assertEqual(os.path.realpath(termrepos.claude_projects()), os.path.join(cfg, "projects"))
 
     def test_env_hermetic_scrub_keeps_the_rest(self):
         """`scrub` drops exactly those variables and the beacon_home entries; other variables and entries stay."""

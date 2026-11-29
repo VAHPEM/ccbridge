@@ -115,6 +115,8 @@
     return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0, running: count(x.running) || 0,
       needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act,
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
+      tokens_1h: normTokens(x.tokens_1h),
+      panes: normTokens(x.panes), panes_7d: normTokens(x.panes_7d),
       alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4) };
   }
   function normalizeNeed(x) {
@@ -135,7 +137,7 @@
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
-          tokens: null, tokens_7d: null, tokens_24h: null, alerts: [] };
+          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [] };
         m.set(r.project, x);
       }
       x.runs++;
@@ -160,7 +162,9 @@
     const sl = isObj(doc.slots) ? doc.slots : {};
     const u = isObj(doc.usage) ? doc.usage : {};
     return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated), usage: { total_7d: normTokens(u.total_7d) } };
+      generated: num(doc.generated), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
+        others: (Array.isArray(u.other_repos) ? u.other_repos : []).map(normalizeRepo)    // known repos without runs
+          .filter((x) => x && !seen.has(x.project) && seen.add(x.project)) } };
   }
   /** graph.json -> the parts the page shows; tolerant of missing keys. */
   function normalizeGraph(j) {
@@ -1051,6 +1055,8 @@
     }
 
     // ---- top bar
+    /** A repo with runs, or one only the Token usage box knows (usage, no runs). */
+    function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
     function renderTop() {
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
@@ -1058,7 +1064,7 @@
       const crumb = el("div");
       if (!project) crumb.append(anchor("#/", "o b", "ccbridge"));
       else {
-        const repo = S.repos.find((x) => x.project === project);
+        const repo = usageRepo(project);
         const path = repo ? repo.repo : (run ? run.repo : "");
         add(crumb, anchor("#/", "s", "ccbridge"), el("span", "s", "/"), icon("i-repo"),
           anchor(routeHash({ view: "repo", project }), "o b", project), path ? el("span", "pill", shortHome(path)) : null);
@@ -1172,7 +1178,7 @@
         sub = r ? "Run in " + r.project : "Run";
         t = r ? r.tokens : null;
       } else {
-        x = S.repos.find((y) => y.project === src.key) || null;
+        x = usageRepo(src.key);
         t = x ? x.tokens : null;
       }
       const close = el("button", "dclose dfoc", "×");
@@ -1186,6 +1192,12 @@
         el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));
       if (x) {
         add(out, el("div", "dsh", "Recent"), dlgWindow("Last 7 days", x.tokens_7d, "dw:7d"), dlgWindow("Last 24 hours", x.tokens_24h, "dw:24h"));
+        if (x.tokens_1h) out.append(dlgWindow("Last hour", x.tokens_1h, "dw:1h"));      // absent from an older server
+        if (x.panes && x.panes.total > 0) {             // interactive sessions, already in the figures above
+          out.append(keyed(el("div", "dpanes", "Interactive (Terminal panes and other Claude Code sessions in this repo): "
+            + fmtTokens(x.panes.total) + " · "
+            + fmtTokens(x.panes_7d ? x.panes_7d.total : 0) + " in the last 7 days"), "dw:panes"));
+        }
         if (x.alerts.length) {
           out.append(el("div", "dsh", "Alerts"));
           x.alerts.forEach((a, i) => {
@@ -1234,18 +1246,21 @@
     function usageBox() {
       const tot = S.usage.total_7d ? S.usage.total_7d.total
         : S.repos.reduce((a, x) => a + (x.tokens_7d ? x.tokens_7d.total : 0), 0);
-      const b = box("Token usage", [el("span", "small", "Last 7 days · " + fmtTokens(tot))]);
+      const hour = S.usage.total_1h;                  // what is being spent now (absent from an older server)
+      const b = box("Token usage", [el("span", "small", "Last 7 days · " + fmtTokens(tot)
+        + (hour ? " · last hour " + fmtTokens(hour.total) : ""))]);
       b.className = "box mt usage";
-      for (const x of S.repos) {
-        x.alerts.forEach((a, i) => {                    // a repo may carry two burn alerts (24 h and job context)
+      const all = S.repos.concat(S.usage.others || []);
+      for (const x of all) {
+        x.alerts.forEach((a, i) => {                    // a repo may carry two burn alerts (tokens in the burn window and job context)
           const l = keyed(anchor(routeHash({ view: "repo", project: x.project }), "ualert"), "ua:" + x.project + ":" + i);
           add(l, el("b", null, x.project), el("span", null, " " + ALERT_CHIP[a.kind] + ": " + a.text));
           b.append(l);
         });
       }
-      const rows = usageRows(S.repos, 6);
+      const rows = usageRows(all, 6);
       for (const r of rows) {
-        const x = S.repos.find((y) => y.project === r.project);
+        const x = usageRepo(r.project);
         const line = keyed(anchor(routeHash({ view: "repo", project: r.project }), "urow"), "ur:" + r.project);
         const bar = add(el("span", "ubar"), el("i", "w" + r.level));
         add(line, el("span", "un", r.project), bar, tokSpan(x.tokens_7d, "uv", "", { kind: "repo", key: r.project }, "tk:u7:" + r.project));

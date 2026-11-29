@@ -222,15 +222,15 @@
       if (off) b.setAttribute("disabled", ""); else b.removeAttribute("disabled");
     }
     /** The open dialog's keys (review R3 F7), on the document in the capture phase (before a pane's xterm sees them):
-     *  Escape cancels, Enter in its field runs its action (d.enter), Tab / Shift+Tab stay inside the dialog. */
+     *  Escape cancels, Tab / Shift+Tab stay inside the dialog. Enter is left to the browser: it presses the focused
+     *  button. */
     function dlgKey(e) {
       const d = S.dlg;
       if (!d || !d.box.parentNode) return;
       const stop = () => { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
       if (e.key === "Escape") { stop(); d.cancel(); }
-      else if (e.key === "Enter" && d.enter && e.target === d.enter.field) { stop(); d.enter.run(); }
       else if (e.key === "Tab") {
-        const f = d.box.findAll ? d.box.findAll(focusable) : Array.from(d.box.querySelectorAll("input,button")).filter(focusable);
+        const f = d.box.findAll ? d.box.findAll(focusable) : Array.from(d.box.querySelectorAll("button")).filter(focusable);
         const i = f.indexOf(doc.activeElement);
         let to = null;
         if (i < 0) to = e.shiftKey ? f[f.length - 1] : f[0];
@@ -240,7 +240,7 @@
         if (to && to.focus) to.focus();
       }
     }
-    function focusable(x) { return (x.tagName === "INPUT" || x.tagName === "BUTTON") && !x.disabled; }
+    function focusable(x) { return x.tagName === "BUTTON" && !x.disabled; }
     if (doc.addEventListener) doc.addEventListener("keydown", dlgKey, true);
 
     // ---- the persistent skeleton
@@ -376,10 +376,11 @@
       }
     }
 
-    /** The sidebar's delete (x on a repo row): POST /api/term/repos/delete {repo} for the preview (dirty, refusal),
-     *  then an in-page dialog (never window.confirm) naming the folder and the Trash, warning about uncommitted
-     *  changes, its button enabled only once the repo's name is typed; then {repo, confirm}. After a delete the repo
-     *  leaves the list and the view goes to the next repo (or the empty Terminal tab). */
+    /** The sidebar's delete (the trash can on a repo row): POST /api/term/repos/delete {repo} for the preview (dirty,
+     *  refusal), then an in-page dialog (never window.confirm) naming the folder and the Trash, warning about
+     *  uncommitted changes. One click on Move to Trash sends {repo, confirm: its name} (the server checks it); the
+     *  focus starts on Cancel, so a stray Enter deletes nothing. After a delete the repo leaves the list and the view
+     *  goes to the next repo (or the empty Terminal tab). */
     async function onDelete(r, opener) {
       if (S.delBusy || S.locked) return;
       S.delBusy = true;
@@ -399,11 +400,10 @@
         done();
         try { if (opener && opener.isConnected !== false && opener.focus) opener.focus(); } catch (e) { /* no focus */ }
       };
-      const d = { box, done, cancel, enter: null };
+      const d = { box, done, cancel };
       const msg = el("p", "tderr hidden", "");
       const row = el("div", "trow");
-      const no = button("tb", pre && !pre.refusal && !err ? "Cancel" : "Close", null, done);
-      S.dlgFocus = no;
+      const no = button("tb", pre && !pre.refusal && !err ? "Cancel" : "Close", null, cancel);
       box.append(el("p", "tdt", "Delete \u201c" + name + "\u201d?"));
       if (err || !pre || pre.refusal) {
         box.append(el("p", "tderr", "It cannot be deleted: " + (err || str(pre && pre.refusal).slice(0, 600))));
@@ -412,37 +412,27 @@
         box.append(el("p", null, "The folder " + str(pre.path || r.path) + " goes to the Trash (you can put it back from " +
           "there); its panes stop."));
         if (pre.dirty === true) box.append(el("p", "twarn", "It has uncommitted changes: they go to the Trash with it."));
-        const inp = el("input", "tdelname");
-        inp.type = "text";
-        inp.autocomplete = "off";
-        inp.spellcheck = false;
-        inp.placeholder = name;
-        inp.setAttribute("aria-label", "type " + name + " to confirm");
-        S.dlgFocus = inp;
         const ok = button("tb tok", "Move to Trash", null, async () => {
-          if (inp.value !== name || ok.disabled) return;
           setDisabled(ok, true);
           try {
-            await api("POST", "/api/term/repos/delete", { repo: r.key, confirm: inp.value });
+            await api("POST", "/api/term/repos/delete", { repo: r.key, confirm: name });
           } catch (e) {
             msg.textContent = "Delete failed: " + String(e && e.message || e).slice(0, 600);
             msg.className = "tderr";
-            setDisabled(ok, inp.value !== name);
+            setDisabled(ok, false);
+            if (S.dlg === d && no.focus) no.focus();           // the disabled button lost the focus
             return;
           }
           done();
           afterDelete(r.key);
         });
-        setDisabled(ok, true);
-        d.enter = { field: inp, run: () => { if (!ok.disabled && inp.value === name) ok.click(); } };
-        inp.addEventListener("input", () => { setDisabled(ok, inp.value !== name); });
-        box.append(el("p", null, "Type " + name + " to confirm:"), inp);
         row.append(ok, no);
       }
       box.append(msg, row);
+      dropAsk();                                               // one dialog: a confirm opened during the preview closes
       S.dlg = d;
       main.append(box);
-      try { if (S.dlgFocus && S.dlgFocus.focus) S.dlgFocus.focus(); } catch (e) { /* no focus in this DOM */ }
+      try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }
     }
     async function afterDelete(key) {
       const shown = filterRepos(S.repos || [], S.q);
@@ -515,9 +505,12 @@
             a.append(st);
           }
           const w = el("div", on ? "trepow on" : "trepow");
-          const del = button("tdel", "\u00d7", "move " + r.name + " to the Trash", () => { onDelete(r, del); });
+          const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(r, del); });
           del.setAttribute("title", "Move to the Trash\u2026");
-          w.append(a, del);
+          const can = el("span", "tcan");                    // the trash can, drawn by board.css
+          can.setAttribute("aria-hidden", "true");
+          del.append(can);
+          w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
           kids.push(w);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
@@ -750,7 +743,7 @@
         const row = el("div", "trow");
         row.append(ok, no);
         box.append(el("p", null, text), row);
-        const d = { box, done, cancel: () => done(false), enter: null };
+        const d = { box, done, cancel: () => done(false) };
         S.dlg = d;
         main.append(box);
         try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }

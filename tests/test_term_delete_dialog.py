@@ -20,7 +20,8 @@ PICK = """
   const dlg = () => t.page().byClass("tdeldlg")[0] || null;
   const btns = () => dlg().findAll((e) => e.tagName === "BUTTON");
   const okBtn = () => btns().find((b) => b.textContent === "Move to Trash");
-  const type = async (v) => { const i = dlg().byClass("tdelname")[0]; i.value = v; i.dispatch("input"); await t.settle(); };
+  const inputs = () => dlg().findAll((e) => e.tagName === "INPUT").length;
+  const confirmed = () => t.ts.log.filter((l) => l.path === "/api/term/repos/delete" && l.body.confirm !== undefined);
   const texts = () => dlg().findAll((e) => e.tagName === "P").map(txt);
   const names = () => t.page().byClass("trepo").map((a) => txt(a.byClass("tn")[0]));
 """
@@ -28,7 +29,7 @@ PICK = """
 
 @unittest.skipIf(NODE is None, "node not installed")
 class TestDeleteDialogPage(unittest.TestCase):
-    def test_delete_dialog_typed_name_then_next_repo(self):
+    def test_delete_dialog_delete_no_typing_one_click_then_next_repo(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast", del: {dirty: true}});
           """ + PICK + """
@@ -36,32 +37,31 @@ class TestDeleteDialogPage(unittest.TestCase):
           const x = row("mast").byClass("tdel")[0];
           x.click(); await t.settle();
           const shown = texts();
-          const disabled0 = okBtn().disabled;
-          await type("mas"); const disabled1 = okBtn().disabled;
-          okBtn().click(); await t.settle();
-          const noPost = t.ts.log.filter((l) => l.path === "/api/term/repos/delete" && l.body.confirm !== undefined).length;
-          await type("mast"); const disabled2 = okBtn().disabled;
+          const fields = inputs();
+          const disabled = !!okBtn().disabled;
+          const focus = txt(t.doc.activeElement);
+          const early = confirmed().length;
           okBtn().click(); await t.settle(); await t.settle();
           const posts = t.ts.log.filter((l) => l.path === "/api/term/repos/delete").map((l) => [l.body, l.token]);
-          return {before, shown, disabled0, disabled1, disabled2, noPost, posts, after: names(), hash: t.win.location.hash,
+          return {before, shown, fields, disabled, focus, early, posts, after: names(), hash: t.win.location.hash,
                   dlg: !!dlg(), confirms: t.confirms.length, label: x.getAttribute("aria-label")};
         """)
         self.assertEqual(out["before"], ["ccbridge", "mast", "labhand"])
         self.assertEqual(out["shown"][0], "Delete “mast”?")
         self.assertIn("/Users/ve/work/mast goes to the Trash", out["shown"][1])
         self.assertIn("uncommitted changes", out["shown"][2])
-        self.assertIn("Type mast to confirm:", out["shown"])
-        self.assertTrue(out["disabled0"])
-        self.assertTrue(out["disabled1"])
-        self.assertEqual(out["noPost"], 0)                    # a wrong name never posts
-        self.assertFalse(out["disabled2"])
+        self.assertFalse(any("to confirm" in s for s in out["shown"]))
+        self.assertEqual(out["fields"], 0)                    # no name field
+        self.assertFalse(out["disabled"])                     # enabled at once
+        self.assertEqual(out["focus"], "Cancel")              # a stray Enter does not delete
+        self.assertEqual(out["early"], 0)                     # opening the dialog deletes nothing
         self.assertEqual([p[0] for p in out["posts"]], [{"repo": "mast"}, {"repo": "mast", "confirm": "mast"}])
         self.assertTrue(all(p[1] for p in out["posts"]))      # the token header on both
         self.assertEqual(out["after"], ["ccbridge", "labhand"])
         self.assertEqual(out["hash"], "#/terminal/labhand")  # the next repo
         self.assertFalse(out["dlg"])
         self.assertEqual(out["confirms"], 0)                  # never window.confirm
-        self.assertEqual(out["label"], "move mast to the Trash")
+        self.assertEqual(out["label"], "Move mast to the Trash")
 
     def test_delete_dialog_clean_repo_no_warning_cancel(self):
         out = run_node("""
@@ -70,12 +70,13 @@ class TestDeleteDialogPage(unittest.TestCase):
           row("labhand").byClass("tdel")[0].click(); await t.settle();
           const shown = texts();
           btns().find((b) => b.textContent === "Cancel").click(); await t.settle();
-          return {shown, dlg: !!dlg(), after: names(), hash: t.win.location.hash,
-                  deletes: t.ts.log.filter((l) => l.path === "/api/term/repos/delete" && l.body.confirm).length};
+          return {shown, dlg: !!dlg(), after: names(), hash: t.win.location.hash, deletes: confirmed().length,
+                  focusBack: t.doc.activeElement === row("labhand").byClass("tdel")[0]};
         """)
         self.assertFalse(any("uncommitted" in s for s in out["shown"]))
         self.assertFalse(out["dlg"])
         self.assertEqual(out["deletes"], 0)
+        self.assertTrue(out["focusBack"])
         self.assertEqual(out["after"], ["ccbridge", "mast", "labhand"])
         self.assertEqual(out["hash"], "#/terminal/ccbridge")
 
@@ -84,7 +85,7 @@ class TestDeleteDialogPage(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal/labhand"});
           """ + PICK + """
           row("labhand").byClass("tdel")[0].click(); await t.settle();
-          await type("labhand"); okBtn().click(); await t.settle(); await t.settle();
+          okBtn().click(); await t.settle(); await t.settle();
           return {after: names(), hash: t.win.location.hash};
         """)
         self.assertEqual(out["after"], ["ccbridge", "mast"])
@@ -95,62 +96,66 @@ class TestDeleteDialogPage(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal/mast", del: {refusal: "open ccbridge task(s) use it: <b>t1</b>"}});
           """ + PICK + """
           row("mast").byClass("tdel")[0].click(); await t.settle();
-          const refused = {texts: texts(), buttons: btns().map(txt), input: dlg().byClass("tdelname").length};
+          const refused = {texts: texts(), buttons: btns().map(txt), input: inputs()};
           btns()[0].click(); await t.settle();
           t.ts.del = {fail: "delete refused after stopping the panes: live job(s) use it: j1"};
           row("mast").byClass("tdel")[0].click(); await t.settle();
-          await type("mast"); okBtn().click(); await t.settle();
+          okBtn().click(); await t.settle();
+          const after_fail = {disabled: !!okBtn().disabled, focus: txt(t.doc.activeElement)};
           const err = dlg().byClass("tderr")[0];
           const tags = new Set(dlg().findAll(() => true).map((e) => e.tagName));
-          return {refused, err: txt(err), errCls: err.className, after: names(), bold: tags.has("B")};
+          return {refused, afterFail: after_fail, err: txt(err), errCls: err.className, after: names(), bold: tags.has("B")};
         """)
         self.assertEqual(out["refused"]["buttons"], ["Close"])
         self.assertEqual(out["refused"]["input"], 0)
         self.assertIn("It cannot be deleted: open ccbridge task(s) use it: <b>t1</b>", out["refused"]["texts"])
         self.assertEqual(out["err"], "Delete failed: delete refused after stopping the panes: live job(s) use it: j1")
         self.assertEqual(out["errCls"], "tderr")
+        self.assertEqual(out["afterFail"], {"disabled": False, "focus": "Cancel"})
         self.assertEqual(out["after"], ["ccbridge", "mast", "labhand"])
         self.assertFalse(out["bold"])                          # text, never markup
 
-    def test_delete_dialog_keys_escape_enter_tab(self):
-        """Review R3 F7: Escape cancels (focus back on the row's x), Enter in the field confirms once the name
-        matches, Tab / Shift+Tab stay inside the dialog."""
+    def test_delete_dialog_delete_no_typing_keys_escape_enter_tab(self):
+        """Review R3 F7: Escape cancels (focus back on the row's trash can), Tab / Shift+Tab stay inside the dialog,
+        and Enter is left to the browser (it presses the focused button): the page never turns it into a delete."""
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           """ + PICK + """
           const key = (e, k, more) => e.dispatch("keydown", Object.assign({key: k}, more || {}));
           const x = row("mast").byClass("tdel")[0];
           x.click(); await t.settle();
-          const inp = () => dlg().byClass("tdelname")[0];
-          key(inp(), "Escape"); await t.settle();
+          const no = () => btns().find((b) => b.textContent === "Cancel");
+          key(no(), "Escape"); await t.settle();
           const afterEsc = {open: !!dlg(), focusX: t.doc.activeElement === x};
           x.click(); await t.settle();
-          await type("mas");
-          key(inp(), "Enter"); await t.settle();
-          const wrongEnter = {open: !!dlg(), posts: t.ts.log.filter((l) => l.path === "/api/term/repos/delete" && l.body.confirm).length};
-          const tab1 = key(inp(), "Tab");                       // input -> Cancel: the browser's own move
-          btns().find((b) => b.textContent === "Cancel").focus();
-          const onCancel = txt(t.doc.activeElement);
-          const tab2 = key(t.doc.activeElement, "Tab");         // last -> wraps to the input
-          const wrapped = t.doc.activeElement === inp();
-          key(inp(), "Tab", {shiftKey: true});                  // first -> wraps to the last
+          const enterNo = key(no(), "Enter"); await t.settle();
+          const enterOk = key(okBtn(), "Enter"); await t.settle();
+          const enter = {taken: [!!enterNo.defaultPrevented, !!enterOk.defaultPrevented], posts: confirmed().length,
+                         open: !!dlg()};
+          const tabLast = key(no(), "Tab");                     // Cancel is last: wraps to the first
+          const wrapped = t.doc.activeElement === okBtn();
+          const tabBack = key(okBtn(), "Tab", {shiftKey: true});  // first: wraps to the last
           const back = txt(t.doc.activeElement);
-          await type("mast");
-          key(inp(), "Enter"); await t.settle(); await t.settle();
-          return {afterEsc, wrongEnter, onCancel, wrapped, back, tab2: !!tab2.defaultPrevented, tab1: !!tab1.defaultPrevented,
-                  posts: t.ts.log.filter((l) => l.path === "/api/term/repos/delete" && l.body.confirm).map((l) => l.body),
-                  after: names(), open: !!dlg()};
+          okBtn().focus();
+          const tabMid = key(okBtn(), "Tab");                   // not at an end: the browser's own move
+          t.doc.activeElement = x;
+          key(x, "Tab");                                        // focus outside the dialog: pulled back in
+          const pulled = t.doc.activeElement === okBtn();
+          no().click(); await t.settle();                       // Enter on Cancel is this click
+          return {afterEsc, enter, wrapped, back, pulled, prevented: [!!tabLast.defaultPrevented,
+                  !!tabBack.defaultPrevented, !!tabMid.defaultPrevented], posts: confirmed().length, open: !!dlg(),
+                  focusX: t.doc.activeElement === x, after: names()};
         """)
         self.assertEqual(out["afterEsc"], {"open": False, "focusX": True})
-        self.assertEqual(out["wrongEnter"], {"open": True, "posts": 0})
-        self.assertEqual(out["onCancel"], "Cancel")
-        self.assertFalse(out["tab1"])                         # not at an end: the browser moves the focus
+        self.assertEqual(out["enter"], {"taken": [False, False], "posts": 0, "open": True})
         self.assertTrue(out["wrapped"])
-        self.assertTrue(out["tab2"])
         self.assertEqual(out["back"], "Cancel")
-        self.assertEqual(out["posts"], [{"repo": "mast", "confirm": "mast"}])
-        self.assertEqual(out["after"], ["ccbridge", "labhand"])
+        self.assertTrue(out["pulled"])
+        self.assertEqual(out["prevented"], [True, True, False])
+        self.assertEqual(out["posts"], 0)
         self.assertFalse(out["open"])
+        self.assertTrue(out["focusX"])
+        self.assertEqual(out["after"], ["ccbridge", "mast", "labhand"])
 
     def test_delete_dialog_shared_ask_escape_cancels(self):
         """Review R3 F7: the shared in-page confirm (closing a pane) answers "no" on Escape and traps Tab."""
@@ -182,10 +187,10 @@ class TestDeleteDialogPage(unittest.TestCase):
           """ + PICK + """
           t.page().byClass("tdel")[0].click(); await t.settle();
           const tags = new Set(t.page().findAll(() => true).map((e) => e.tagName));
-          return {title: texts()[0], ph: dlg().byClass("tdelname")[0].placeholder, img: tags.has("IMG")};
+          return {title: texts()[0], label: dlg().getAttribute("aria-label"), img: tags.has("IMG")};
         """)
         self.assertEqual(out["title"], 'Delete “<img src=x onerror="alert(1)">”?')
-        self.assertEqual(out["ph"], '<img src=x onerror="alert(1)">')
+        self.assertEqual(out["label"], 'Move <img src=x onerror="alert(1)"> to the Trash')
         self.assertFalse(out["img"])
 
 

@@ -237,12 +237,16 @@ padding:2px 9px;cursor:pointer}
 .tsel{background:var(--btn);color:var(--fg);border:1px solid var(--bd);border-radius:6px;font:12px var(--f);padding:0 4px;max-width:90px}
 .tconfirm{position:absolute;top:56px;left:50%;transform:translateX(-50%);z-index:5;max-width:420px;background:var(--sub);
 border:1px solid var(--bd);border-radius:8px;padding:12px 16px;box-shadow:0 8px 24px var(--shadow,rgba(0,0,0,.4))}
-.trepow{position:relative}.trepow .trepo{padding-right:28px}
-.tdel{position:absolute;top:6px;right:4px;width:22px;height:22px;padding:0;border:0;border-radius:4px;background:none;
-color:var(--mu);cursor:pointer;opacity:0}.trepow:hover .tdel,.tdel:focus-visible{opacity:1}.tdel:hover{color:var(--bad);background:var(--btn)}
-.tdeldlg .tdt{font-weight:600}.tdeldlg .twarn{color:var(--run)}.tdeldlg .tderr{color:var(--bad);overflow-wrap:anywhere}
-.tdelname{width:100%;box-sizing:border-box;margin:0 0 10px;padding:4px 6px;font:13px var(--m);color:var(--fg);
-background:var(--bg);border:1px solid var(--bd);border-radius:4px}
+.trepow{position:relative}.trepow .trepo{padding-left:32px}.trepow:hover .trepo:not(.on){background:var(--hover)}
+.tdel{position:absolute;top:12px;left:5px;width:22px;height:24px;display:flex;align-items:center;justify-content:center;
+padding:0;border:0;border-radius:4px;background:none;color:var(--mu);cursor:pointer}
+.tdel:hover,.tdel:focus-visible{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
+.tcan{position:relative;width:11px;height:11px;margin-top:3px;border:1.5px solid currentColor;border-top:0;border-radius:0 0 3px 3px;
+background:linear-gradient(currentColor,currentColor) 2px 1px/1px 6px no-repeat,linear-gradient(currentColor,currentColor) 5px 1px/1px 6px no-repeat}
+.tcan::before{content:"";position:absolute;left:-3px;top:-2px;width:14px;height:1.5px;background:currentColor}
+.tcan::after{content:"";position:absolute;left:1px;top:-5px;width:6px;height:3px;box-sizing:border-box;border:1.5px solid currentColor;
+border-bottom:0;border-radius:2px 2px 0 0}
+.tdeldlg p{overflow-wrap:anywhere}.tdeldlg .tdt{font-weight:600}.tdeldlg .twarn{color:var(--run)}.tdeldlg .tderr{color:var(--bad)}
 .tconfirm p{margin:0 0 10px}.tconfirm .trow{display:flex;gap:8px;justify-content:flex-end}.tconfirm .tok{border-color:var(--bad);color:var(--bad)}
 .tcard{display:flex;flex-direction:column;border:1px solid var(--bd);border-radius:8px;background:var(--bg);min-height:0;min-width:0;overflow:hidden}
 .tch{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;background:var(--sub);border-bottom:1px solid var(--bd);min-width:0}

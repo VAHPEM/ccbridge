@@ -440,12 +440,13 @@ fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has ex
 the repo opens is stopped, and a one-line notice beside the repo's name says so, with a **Stop** button if the stop
 failed.)
 
-**Delete a repo (to the Trash).** Hover a repo in the sidebar and click its **x**. A dialog in the page names the
-folder, says it goes to the **Trash** (recoverable with Finder's "Put Back"; nothing is ever deleted for good), warns
-when the repo has uncommitted changes, and enables **Move to Trash** only once you type the repo's name. Every pane of
-the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the next repo; its
-pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new repo at the same
-path starts fresh. In the dialog, Escape cancels, Enter (once the name is typed) confirms, and Tab stays inside it.
+**Delete a repo (to the Trash).** Click the trash can at the left of a repo's row in the sidebar. A dialog in the page
+names the folder, says it goes to the **Trash** (recoverable with Finder's "Put Back"; nothing is ever deleted for
+good), warns when the repo has uncommitted changes, and asks for one click on **Move to Trash** (no name to type).
+Every pane of the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the
+next repo; its pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new
+repo at the same path starts fresh. In the dialog the focus starts on **Cancel** (a stray Enter deletes nothing),
+Escape cancels, Enter presses the focused button, and Tab stays inside it.
 From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`. Refused (with the reason): `/`, your home
 folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macOS folders `~/Library`, `~/Documents`,
 `~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,

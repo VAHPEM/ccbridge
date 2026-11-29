@@ -242,11 +242,14 @@ def usage(repo_path, pane, config_dir=None, today=None):
 
 
 def pane_entry(key, rp, p):
-    """One entry of GET /api/term/panes: `termsess.status`, plus prefs and the context meter for a claude pane."""
+    """One entry of GET /api/term/panes: `termsess.status`, plus for a claude pane its prefs, `started` (while it
+    runs) and the context meter."""
     from . import termsess
     st = termsess.status(key, p)
     if st["kind"] == "claude":
         st.update(termsess.prefs(key, p))
+        if st["state"] == "running":
+            st["started"] = termsess.started(key, p)
         try:
             st.update(usage(rp, p))
         except (OSError, ValueError):

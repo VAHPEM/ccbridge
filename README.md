@@ -441,7 +441,7 @@ if it does not run yet).
 **Split view (no tabs).** Click **+** (right of the repo's name) to start the next Claude Code pane; the view splits
 by itself: **2 panes** = Terminal | Claude Code 1 side by side; **3 panes** = the Terminal on the left, Claude Code 1
 and 2 stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes (the Terminal + 3 Claude Code); **+** is greyed
-out at 4. Claude Code 2 and 3 have a **x** in their header: it asks first (in the page), then stops that pane,
+out at 4. Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
 forgets it (its number becomes free again) and the layout shrinks back. Every layout change resizes the terminals to
 fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
 (Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
@@ -512,10 +512,18 @@ instead of resuming; asks first in the page).
 
 **Saving tokens, per Claude Code pane.** The header of every Claude Code pane has:
 - **Model** (`default`, `opus`, `sonnet`, `haiku`, `fable`) and **Effort** (`default`, `low`, `medium`, `high`,
-  `xhigh`, `max`). The choice is remembered on the server per repo and pane (not in the browser) and **applies at
-  the pane's next start** (`--model` / `--effort`). The page never types into a running pane (a command plus Enter
-  could answer a permission dialog the page cannot see): for a running pane the card shows the command to type
-  yourself, `/model <x>` or `/effort <x>`, with a **Copy** button.
+  `xhigh`, `max`). The choice is remembered on the server per repo and pane (not in the browser) and passed as
+  `--model` / `--effort` at each start (a **resumed** conversation with Model `default` is passed `--model default`,
+  or it would keep its old model). Changing it for a **running** pane asks in the page "Restart Claude Code N
+  with <model>? The conversation continues.": **Restart** stops the pane (a turn in progress is interrupted) and
+  starts it again resuming the same conversation; **Cancel** keeps the choice for the next start, and the card says
+  so, with the command to type yourself (`/model <x>` or `/effort <x>`, **Copy** button; the page never types into a
+  pane). A stopped pane simply starts with it. The choice is
+  kept across Stop / Start, New conversation, a pane that died, and board or Mac restarts; **Close** (a `+` pane)
+  forgets it, and its confirm says so (a repo rename moves it, a repo delete sets it aside with the pane).
+- **runs: `<model>`** in a running pane's header is what that session was started with (`default` = no model chosen;
+  an effort follows when one was passed). It is highlighted when the menu's choice differs, and reads `unknown` for
+  a session started before this was recorded. A `/model` typed inside the pane is not reflected.
 - **Context meter** `ctx 84k`: how full the pane's conversation is (from its Claude Code transcript: the last
   answer's input + cache tokens), with today's total tokens in the tooltip. It turns amber from 150k and red from
   300k: then `/compact`, or New conversation with a short handoff. **Copy /compact** copies `/compact` and shows it

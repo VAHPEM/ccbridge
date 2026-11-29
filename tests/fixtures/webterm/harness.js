@@ -57,6 +57,7 @@ function makeTermServer(opts) {
         const e = { pane: i, kind: i ? "claude" : "shell", state: x.state, exit_code: x.exit_code };
         if (i) Object.assign(e, { model: x.model || null, effort: x.effort || null,
           context_tokens: x.context_tokens === undefined ? null : x.context_tokens, tokens_today: x.tokens_today || 0 });
+        if (i && x.state === "running" && x.started !== undefined) e.started = x.started;
         out.push(e);
       });
       return answer(200, { repo: key, panes: out });
@@ -96,7 +97,8 @@ function makeTermServer(opts) {
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       const list = ts.panes[body.repo];
       const x = list[body.pane] || (list[body.pane] = { state: "stopped", exit_code: null });
-      if (u.pathname.endsWith("start")) { if (x.state !== "running") { x.state = "running"; x.fresh = !!body.fresh; } }
+      if (u.pathname.endsWith("start")) { if (x.state !== "running") { x.state = "running"; x.fresh = !!body.fresh;
+        x.started = { model: x.model || null, effort: x.effort || null }; } }
       else x.state = "stopped";
       return answer(200, { pane: body.pane, state: x.state });
     }

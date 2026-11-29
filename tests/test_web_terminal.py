@@ -713,13 +713,15 @@ class ClaudePanes(unittest.TestCase):
           const init = [sm.value, se.value];
           sm.value = "opus"; sm.dispatch("change"); await t.settle();
           const ws = t.WS.all[1];
+          const no = async () => { t.btn(t.page(), "Cancel").click(); await t.settle(); };   // keep it for the next start
+          await no();
           await t.timers.fire();
           const typed = ws.sent.filter((m) => m.type === "input").map((m) => m.data);
           const hint = c.byClass("thint")[0];
           const hintText = [txt(hint.byClass("tcmd")[0]), hint.className, txt(hint.findAll((e) => e.tagName === "SPAN")[0])];
           hint.findAll((e) => e.tagName === "BUTTON")[0].click(); await t.settle();
           const copiedBtn = txt(hint.findAll((e) => e.tagName === "BUTTON")[0]);
-          se.value = "default"; se.dispatch("change"); await t.settle();
+          se.value = "default"; se.dispatch("change"); await t.settle(); await no();
           const effHint = txt(c.byClass("thint")[0].byClass("tcmd")[0]);
           const title = sm.getAttribute("title");
           t.ts.fail["/api/term/prefs"] = "nope";

@@ -109,6 +109,12 @@
     if (!s) return repos;
     return repos.filter((r) => [r.name, r.key, r.path].some((t) => t.toLowerCase().includes(s)));
   }
+  /** What a running pane was started with: {model, effort} (null = Claude Code's default), or null (unrecorded). */
+  function startedWith(x) {
+    if (!x || typeof x !== "object") return null;
+    return { model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
+      effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null };
+  }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
   /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6), in pane order. */
@@ -116,11 +122,13 @@
     const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
     for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
       if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > MAX_CLAUDE) continue;
-      by.set(x.pane, { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
+      const e = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
         exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null,
         model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
         effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null,
-        context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 });
+        context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
+      if (x.started !== undefined) e.started = startedWith(x.started);
+      by.set(x.pane, e);
     }
     return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
   }
@@ -564,7 +572,30 @@
       setDisabled(p.bStart, run || p.busy);
       setDisabled(p.bStop, !run || p.busy);
       if (p.bNew) setDisabled(p.bNew, p.busy);
+      if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
+      paintStarted(p);
+    }
+    /** The header's "runs <model>": what the running session was started with, marked when the menu says otherwise. */
+    function paintStarted(p) {
+      if (!p.runEl) return;
+      const s = p.started;
+      const show = p.state === "running" && s !== undefined;
+      const text = !show ? "" : s === null ? "runs: unknown" : "runs: " + (s.model || "default") + (s.effort ? " · " + s.effort : "");
+      const diff = show && s !== null && (s.model !== p.model || s.effort !== p.effort);
+      if (p.runEl.textContent !== text) p.runEl.textContent = text;
+      p.runEl.className = "trun" + (diff ? " diff" : "") + (show ? "" : " hidden");
+      p.runEl.setAttribute("title", !show ? "" : s === null ? "Started before the model was recorded: restart the pane to see it"
+        : "Model" + (s.effort ? " and effort" : "") + " this session was started with" + (diff ? "; the menu's choice differs and applies at the next start" : ""));
+    }
+    function refreshStarted(p) {
+      if (p.def.kind !== "claude") return;
+      const seq = ++p.startSeq;
+      api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)).then((j) => {
+        if (!alive(p) || seq !== p.startSeq) return;
+        p.started = paneState(normalizePanes(j), p.def.pane).started;
+        paint(p);
+      }, () => null);                               // the next poll reads it
     }
     function paintMeter(p) {
       if (!p.ctxEl) return;
@@ -655,7 +686,7 @@
       if (!alive(p) || p.busy) return;
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); paint(p); return; }
       if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
-      if (alive(p)) { p.state = "running"; paint(p); attach(p); }
+      if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; paint(p); attach(p); }
     }
     function attach(p) {
       if (!alive(p) || !p.term || p.ws || p.state !== "running" || !WS) return;
@@ -702,11 +733,14 @@
       p.busy = true;
       paint(p);
       try {
+        await p.saving.catch(() => null);               // a choice still being saved reaches this start
         await api("POST", "/api/term/start", { repo: p.key, pane: p.def.pane, fresh: !!fresh });
         if (!alive(p)) return false;
         p.state = "running";
         p.exitCode = null;
         setMsg(p, "");
+        p.started = undefined;
+        refreshStarted(p);
         if (p.hint) p.hint.className = "thint hidden";   // the saved model / effort now applies
         return true;
       } catch (e) {
@@ -804,7 +838,10 @@
     }
     async function onClose(p) {
       if (p.busy || !alive(p) || p.def.pane < 2) return;
-      if (!(await ask("Close " + p.def.title + "? Its session is stopped and the layout shrinks.", "Close")) || !alive(p) || p.busy) return;
+      const lost = [["model", p.model], ["effort", p.effort]].filter((x) => x[1]);       // Close drops them
+      const gone = lost.length ? " Its " + lost.map((x) => x[0] + " choice (" + x[1] + ")").join(" and ")
+        + (lost.length > 1 ? " are" : " is") + " forgotten." : "";
+      if (!(await ask("Close " + p.def.title + "? Its session is stopped and the layout shrinks." + gone, "Close")) || !alive(p) || p.busy) return;
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       closeWs(p);
@@ -821,26 +858,51 @@
       }
       if (alive(p)) removePane(p);
     }
+    /** The menu's model / effort: saved first (so "no" and a stopped pane keep it for the next start); a running pane
+     *  is then offered a restart that continues its conversation (stop + start: the server resumes the same session). */
     async function onChoice(p, what) {
       const sel = what === "model" ? p.selModel : p.selEffort;
       const v = sel.value === "default" ? null : sel.value;
-      const before = { model: p.model, effort: p.effort };
-      const next = Object.assign({}, before, { [what]: v });
+      const before = p[what];
+      const n = ++p.choices;
+      if (S.dlg && S.dlg.owner === p) S.dlg.done(false);    // an open restart question of this pane is outdated
+      p[what] = v;
+      const body = { repo: p.key, pane: p.def.pane, model: p.model, effort: p.effort };
+      const post = () => api("POST", "/api/term/prefs", body);
+      p.pending++;
+      p.saving = p.saving.then(post, post);           // one at a time: the last choice is the one kept
       try {
-        await api("POST", "/api/term/prefs", { repo: p.key, pane: p.def.pane, model: next.model, effort: next.effort });
+        await p.saving;
       } catch (e) {
         if (!alive(p)) return;
-        sel.value = before[what] || "default";
+        if (p[what] === v) { p[what] = before; sel.value = before || "default"; }
         setMsg(p, "Could not save the " + what + ": " + String(e && e.message || e));
+        paintStarted(p);
         return;
-      }
-      if (!alive(p)) return;
-      p.model = next.model;
-      p.effort = next.effort;
+      } finally { p.pending--; }
+      if (!alive(p) || n !== p.choices) return;
       setMsg(p, "");
+      paintStarted(p);
       const word = what === "model" ? "Model" : "Effort";
       if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }
-      showHint(p, word + " saved: applies at the next start. To switch now, type in the pane:", "/" + what + " " + (v || "default"));
+      const s = p.started;
+      if (s && s.model === p.model && s.effort === p.effort) { showHint(p, word + " saved: " + p.def.title + " already runs with it."); return; }
+      const kept = () => showHint(p, word + " saved: applies at the next start. To switch now, type in the pane:", "/" + what + " " + (v || "default"));
+      if (p.busy) { kept(); return; }
+      const parts = [];
+      if (s ? s.model !== p.model : what === "model") parts.push(p.model || "the default model");
+      if (s ? s.effort !== p.effort : what === "effort") parts.push(p.effort ? "effort " + p.effort : "the default effort");
+      if (p.hint) p.hint.className = "thint hidden";
+      const asked = p.startSeq;
+      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart");
+      S.dlg.owner = p;
+      const ok = await answer;
+      if (!alive(p) || n !== p.choices) return;
+      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
+      if (!ok || p.busy) { kept(); return; }
+      if (p.startSeq !== asked) return;              // started again meanwhile: it already has the choice
+      if (!(await doStop(p)) || !alive(p) || p.busy) return;
+      if (await doStart(p, false)) reattach(p);
     }
     function onCompact(p) {
       showHint(p, "Type in the pane when it waits for you:", "/compact");
@@ -861,7 +923,8 @@
     function buildPane(def, key, gen) {
       const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, ws: null, opened: false, retries: 0, seq: 0,
         timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
-        model: null, effort: null, ctx: null, today: 0 };
+        model: null, effort: null, ctx: null, today: 0,
+        started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };
       p.card = el("div", "tcard");
       p.card.setAttribute("data-k", "pane" + def.pane);
       const hd = el("div", "tch");
@@ -879,7 +942,8 @@
         p.ctxEl = el("span", "tctx hidden");
         p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
-        hd.append(p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+        p.runEl = el("span", "trun hidden");
+        hd.append(p.runEl, p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
@@ -931,13 +995,15 @@
       if (S.max === p.def.pane) S.max = null;
       paintGrid();
     }
-    function apply(p, s) {
-      p.model = s.model;
-      p.effort = s.effort;
+    /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read. */
+    function apply(p, s, keep, keepRun) {
+      if (!keep) { p.model = s.model; p.effort = s.effort; }
+      if (!keepRun) p.started = s.started;
       p.ctx = s.context_tokens;
       p.today = s.tokens_today;
       if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }
       paintMeter(p);
+      paintStarted(p);
     }
     /** Every POLL_MS while a repo is open: the context meters (and remembered choices) again. */
     function schedulePoll() {
@@ -946,10 +1012,15 @@
       S.pollTimer = env.setTimeout(() => {
         S.pollTimer = null;
         if (gen !== S.gen || S.open === null) return;
+        const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
         api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
           if (gen !== S.gen) return;
           const st = normalizePanes(j);
-          for (const p of S.panes) if (p.def.kind === "claude") apply(p, paneState(st, p.def.pane));
+          for (const p of S.panes) {
+            if (p.def.kind !== "claude") continue;
+            const was = seen.get(p) || [];
+            apply(p, paneState(st, p.def.pane), p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
+          }
         }, () => null).then(() => { if (gen === S.gen) schedulePoll(); });
       }, POLL_MS);
     }

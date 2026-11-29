@@ -259,7 +259,8 @@ def pane_env(base=None):
 
 def pane_command(repo_path, pane, *, fresh=False, model=None, effort=None):
     """Contract B: {"argv": [...], "cwd": repo, "env": {...}} for pane 0 (login shell) or 1-6 (claude orchestrator);
-    `model` (one of MODELS) / `effort` (one of EFFORTS) only for a claude pane, None = Claude Code's default."""
+    `model` (one of MODELS) / `effort` (one of EFFORTS) only for a claude pane, None = Claude Code's default
+    (a resumed conversation then gets `--model default`)."""
     return describe(repo_path, pane, fresh=fresh, model=model, effort=effort)["command"]
 
 
@@ -290,7 +291,8 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
                 "--plugin-dir", str(PLUGIN_DIR),
                 "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]
-        argv += ["--model", model] if model else []
+        # a resumed conversation keeps its old model unless told otherwise: no choice has to be said
+        argv += ["--model", model or "default"] if model or resume else []
         argv += [EFFORT_FLAG, effort] if effort and EFFORT_FLAG else []
         env[PANE_VAR] = f"{name}:{pane}"
         added += [PANE_VAR]

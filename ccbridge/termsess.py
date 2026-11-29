@@ -10,6 +10,7 @@ comes from `termlaunch.pane_command` (`fresh` passed, and the pane's remembered 
 does not import is a TermError, not a shell. `listed(key)`: panes 0 and 1 always, panes 2-6 only while they have a
 state.json (started once and not forgotten); `forget(key, pane)` (pane >= 2): stop, then remove the pane's directory.
 `prefs` / `set_prefs`: the pane's model / effort choice in its `prefs.json` (kept across starts, gone on forget).
+`started`: the --model / --effort the running host was started with (`started.json`, from its argv).
 Standard library only."""
 import fcntl
 import hashlib
@@ -182,11 +183,14 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
             sock = sock_path(d)
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
-            for name in ("state.json", "s", "replay.bin"):
+            for name in ("state.json", "s", "replay.bin", "started.json"):
                 try:
                     os.unlink(d / name)
                 except FileNotFoundError:
                     pass
+            if kind(pane) == "claude":                # what this host runs with (`started`)
+                ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
+                                                             "effort": _flag(cmd["argv"], "--effort")})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),
@@ -214,6 +218,12 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
                     return "exited"                   # the child ended at once (exit code in state.json)
                 time.sleep(0.02)
             raise TermError(f"pane host did not start: {_tail(d / 'host.log')}")
+
+
+def _flag(argv, name):
+    """The value following the argument `name` in `argv`, else None."""
+    argv = list(argv)
+    return argv[argv.index(name) + 1] if name in argv[:-1] else None
 
 
 def _same_repo(st, repo_path):
@@ -332,9 +342,9 @@ def _remove(p):
         pass
 
 
-def prefs_in(d):
+def prefs_in(d, name="prefs.json"):
     try:
-        with open(Path(d) / "prefs.json") as fh:
+        with open(Path(d) / name) as fh:
             doc = json.load(fh)
     except (OSError, ValueError):
         return {"model": None, "effort": None}
@@ -345,6 +355,13 @@ def prefs_in(d):
 def prefs(key, pane):
     """The pane's remembered {"model", "effort"} (None = Claude Code's default); never creates its directory."""
     return prefs_in(pane_path(key, pane))
+
+
+def started(key, pane):
+    """{"model", "effort"} the pane's host was last started with (None = no flag; model "default" on a resume with no
+    choice); None when unrecorded (a host from before this record)."""
+    d = pane_path(key, pane)
+    return prefs_in(d, "started.json") if (d / "started.json").exists() else None
 
 
 def set_prefs(key, pane, model=None, effort=None):

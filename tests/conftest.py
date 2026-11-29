@@ -20,10 +20,26 @@ os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PR
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
+# never the real launchd: a launchctl that refuses everything (a test that wants one sets its own fake), so no
+# board start (`boardserver.agent_target` / kickstart) in a test or its children reaches the real LaunchAgent
+_NO_LAUNCHCTL = os.path.join(tempfile.mkdtemp(prefix="ccbridge-test-launchctl-"), "launchctl")
+with open(_NO_LAUNCHCTL, "w") as _fh:
+    _fh.write("#!/bin/sh\necho 'launchctl: refused in tests' >&2\nexit 1\n")
+os.chmod(_NO_LAUNCHCTL, 0o755)
+os.environ["CCBRIDGE_LAUNCHCTL"] = _NO_LAUNCHCTL
+atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
 _REAL_TERM = term_guard.real_entries()
 
 import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_real_launch_agent(monkeypatch, tmp_path_factory):
+    """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
+    patches `cli_autostart.plist_path` or HOME itself; children get the refusing launchctl above)."""
+    from ccbridge import cli_autostart
+    monkeypatch.setattr(cli_autostart, "plist_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.plist")
 
 
 @pytest.fixture(autouse=True)

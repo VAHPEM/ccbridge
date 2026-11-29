@@ -316,8 +316,8 @@ class TestLogQuery(ServerBase):
         self.assertEqual((mode(path), path.read_bytes()), (0o600, b"x\ny\n"))   # appended, mode fixed
 
     def test_log_query_ensure_server_opens_log_0600(self):
-        from ccbridge import ledgerio
-        src = open(ledgerio.__file__, encoding="utf-8").read()
+        from ccbridge import boardserver      # the board start (moved out of ledgerio)
+        src = open(boardserver.__file__, encoding="utf-8").read()
         self.assertIn('graphserver.open_log(config.home() / "graph-server.log")', src)
         self.assertNotIn('open(config.home() / "graph-server.log"', src)
 

@@ -42,7 +42,8 @@ merge, teardown). README.md is for users; this file is the map for changing the 
 | `ccbridge/orch_graphs.py` | `refresh-graphs`: graph.json for runs without one, beacon run on a temp copy of the ledger |
 | `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, decisions, progress), locked updates |
-| `ccbridge/ledgerio.py` | the channel into beacon's ledger (beacon's python), board server start |
+| `ccbridge/ledgerio.py` | the channel into beacon's ledger (beacon's python); re-exports `boardserver` |
+| `ccbridge/boardserver.py` | board server start (`ensure_server`): via `launchctl kickstart` when the LaunchAgent is loaded (TCC attribution), else direct; doctor's launchd row |
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups / droppings / changed paths |
 | `ccbridge/graphserver.py` | the run board's local server (`/`, `/web/*`, `/api/*`; else 404), loopback `Host` only |

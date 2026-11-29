@@ -14,11 +14,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from term_helpers import ROOT, alive, stop_all_hosts, wait_until  # noqa: E402
-from test_graph_host import PatientClock  # noqa: E402
+from test_graph_host import PatientClock, direct  # noqa: E402
 from test_graph_restart import OLD_SERVER  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
 
-from ccbridge import config, graphserver, ledgerio, orch_finish, orchestrator, ptyhost, termsess  # noqa: E402
+from ccbridge import boardserver, config, graphserver, ledgerio, orch_finish, orchestrator, ptyhost, termsess  # noqa: E402
 
 # A pane host as the old board server starts one: from a child of the server, through `termsess.start`.
 START_PANE = '''
@@ -156,10 +156,10 @@ class TestFinishRestartsBoard(TaskBase):
 
         self.addCleanup(self.stop_board)       # the replacement
         with mock.patch.object(graphserver, "main_checkout", return_value=True), \
-                mock.patch.object(ledgerio, "time", PatientClock(self.url + "/")):
+                mock.patch.object(boardserver, "time", PatientClock(self.url + "/")):
             out = orchestrator.finish_task(t, self.cfg)
         self.assertIn(f"run board {self.url}: replaced the graph server running other code (pid {old.pid}); started",
-                      out)
+                      [direct(x) for x in out])
         old.wait(timeout=10)
         self.assertEqual(ledgerio._probe(self.url + "/"), (True, graphserver.fingerprint()))
         self.assertTrue(termsess.host_alive(termsess.read_state(d), d))

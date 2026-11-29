@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_graph_host import GraphBase  # noqa: E402
+from test_graph_host import GraphBase, direct  # noqa: E402
 
 from ccbridge import graphserver, ledgerio  # noqa: E402
 
@@ -81,7 +81,7 @@ class TestGraphRestart(GraphBase):
         return int((self.home / "graph-server.pid").read_text().split()[0])
 
     def test_graph_restart_same_code_kept(self):
-        self.assertEqual(ledgerio.ensure_server(self.cfg)[1], "started")
+        self.assertEqual(direct(ledgerio.ensure_server(self.cfg)[1]), "started")
         pid = self.pid()
         self.assertEqual(ledgerio.ensure_server(self.cfg)[1], "already running")
         self.assertEqual(self.pid(), pid)
@@ -93,7 +93,7 @@ class TestGraphRestart(GraphBase):
         self.pids.append(old)
         with mock.patch.object(graphserver, "fingerprint", return_value="0" * 16):   # the checkout changed
             _, what = ledgerio.ensure_server(self.cfg)
-        self.assertEqual(what, f"replaced the graph server running other code (pid {old}); started")
+        self.assertEqual(direct(what), f"replaced the graph server running other code (pid {old}); started")
         self.assertTrue(gone(old))
         self.assertNotEqual(self.pid(), old)
         self.assertEqual(self.get(f"127.0.0.1:{self.port}")[0], 200)
@@ -189,7 +189,7 @@ class TestGraphRestart(GraphBase):
             t.start()
         for t in ths:
             t.join()
-        self.assertEqual(sorted(out), ["already running", "already running", "started"])
+        self.assertEqual(sorted(map(direct, out)), ["already running", "already running", "started"])
         self.assertEqual(graphserver.own_server(self.home / "graph-server.pid", self.port), self.pid())
 
 

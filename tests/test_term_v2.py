@@ -48,7 +48,12 @@ class TestPaneRange(V2Base):
         self.assertEqual(list(termsess.PANES), list(range(7)))
         self.assertEqual(list(termlaunch.PANES), list(range(7)))
         self.assertEqual(list(termlaunch.CLAUDE_PANES), list(range(1, 7)))
-        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 6}), (200, {"pane": 6, "state": "running"}))
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 3}), (200, {"pane": 3, "state": "running"}))
+        for pane in (4, 5, 6):                                # review R3 F8: the page starts 0..3 only
+            code, body = self.post("/api/term/start", {"repo": self.key, "pane": pane})
+            self.assertEqual(code, 400, pane)
+            self.assertIn("starts panes 0..3 only", body["error"])
+            self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": pane})[0], 200, pane)
         for pane in (7, -1, "7", 10):
             self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": pane})[0], 400, pane)
         with self.assertRaises(ValueError):
@@ -56,13 +61,13 @@ class TestPaneRange(V2Base):
 
     def test_pane_range_list_is_dynamic(self):
         self.assertEqual(self.ids(), [0, 1])                  # 0 and 1 even before any start
-        self.post("/api/term/start", {"repo": self.key, "pane": 4})
-        self.assertEqual(self.ids(), [0, 1, 4])
-        self.post("/api/term/stop", {"repo": self.key, "pane": 4})
+        self.post("/api/term/start", {"repo": self.key, "pane": 3})
+        self.assertEqual(self.ids(), [0, 1, 3])
+        self.post("/api/term/stop", {"repo": self.key, "pane": 3})
         p = self.panes()
-        self.assertEqual([(x["pane"], x["state"]) for x in p], [(0, "stopped"), (1, "stopped"), (4, "stopped")])
+        self.assertEqual([(x["pane"], x["state"]) for x in p], [(0, "stopped"), (1, "stopped"), (3, "stopped")])
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 5})[0], 200)   # never started
-        self.assertEqual(self.ids(), [0, 1, 4])
+        self.assertEqual(self.ids(), [0, 1, 3])
 
 
 class TestClosePane(V2Base):

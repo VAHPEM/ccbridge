@@ -81,6 +81,7 @@ def _write_registry(rows):
 def extra_repos():
     """Registered repos whose folder still exists, newest created first: [{"name", "path", "created_ts"?,
     "rename"?}] (`rename`: the repo's rename status, see `rename_status`)."""
+    _finish_stale()
     out = []
     for i, r in enumerate(_read_registry()):
         if not os.path.isdir(r["path"]):
@@ -94,6 +95,16 @@ def extra_repos():
         out.append(row)
     out.sort(key=lambda x: (-x.get("created_ts", 0), -x["_i"]))       # newest first; later rows are newer
     return [{k: v for k, v in x.items() if k != "_i"} for x in out]
+
+
+def _finish_stale():
+    """Finish (or roll back) a delete whose process died (`termdelete.finish_stale`, review R3 F5); never raises.
+    The caller holds no lock."""
+    try:
+        from . import termdelete
+        termdelete.finish_stale()
+    except Exception as e:  # noqa: BLE001 - a listing / create is never lost to it
+        _log_to("delete.log", f"finish_stale failed: {type(e).__name__}: {e}")
 
 
 def page_fields(path, rows):
@@ -130,6 +141,7 @@ def create(parent="~"):
     base = os.path.realpath(os.path.expanduser(parent or "~"))
     if not os.path.isdir(base):
         raise ValueError(f"parent is not a directory: {parent!r}")
+    _finish_stale()
     with _locked():
         n, path = 1, None
         while path is None:
@@ -202,36 +214,51 @@ def resolve(ref):
 
 
 def _inside(p, root):
-    p = os.path.realpath(p) if p else ""
-    return bool(p) and (p == root or p.startswith(root.rstrip(os.sep) + os.sep))
+    """`p` is `root` or lies inside it, by identity too (APFS ignores case: review R3 F2)."""
+    from . import termguard
+    return termguard.inside(p, root)
 
 
 def _refusal(real, new_name):
     """The reason `rename` refuses, or None."""
     if not os.path.isdir(real):
         return f"not a directory: {real}"
-    if not known(real):
-        return f"not a registered or known repo: {real}"
-    if _inside(str(config.repo_root()), real) or real == os.path.realpath(os.path.expanduser("~")):
-        return f"{real} holds ccbridge's own code or is the home folder"
     dest = os.path.join(os.path.dirname(real), new_name)
     if os.path.basename(real) == new_name:
         return f"the repo is already named {new_name!r}"
     if os.path.lexists(dest):
         return f"destination exists: {dest}"
-    from . import jobs, tasks
-    open_t = [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL
-              and (_inside(t.data.get("repo"), real) or _inside(t.data.get("workdir"), real))]
-    if open_t:
-        return f"open ccbridge task(s) use it: {', '.join(t.id for t in open_t)} (finish or abandon them first)"
-    live = [j for j in jobs.active_jobs() if _inside(j.meta.get("cwd"), real) or _inside(j.meta.get("repo"), real)]
-    if live:
-        return f"live job(s) use it: {', '.join(j.id for j in live)}"
+    return in_use(real) or worktree_refusal(real, "a move")
+
+
+def worktree_refusal(real, what):
+    """Rename and delete (review R3 F4): other git worktrees of the repo at `real` -> the reason; else None."""
     if os.path.exists(os.path.join(real, ".git")):
         wts = [ln for ln in _git(real, "worktree", "list", "--porcelain").splitlines() if ln.startswith("worktree ")]
         if len(wts) > 1:
-            return (f"it has {len(wts) - 1} other git worktree(s) a move would break: remove them "
+            return (f"it has {len(wts) - 1} other git worktree(s) {what} would break: remove them "
                     "(or `git worktree prune`) first")
+    return None
+
+
+def in_use(real):
+    """Shared by rename and delete (`termdelete`): not known, ccbridge's own code / the home folder, an open task or
+    a live job using it, inside it or around it (review R3 F3) -> the reason; else None."""
+    if not known(real):
+        return f"not a registered or known repo: {real}"
+    from . import termguard
+    if _inside(str(config.repo_root()), real) or termguard.same(real, os.path.expanduser("~")):
+        return f"{real} holds ccbridge's own code or is the home folder"
+    from . import jobs, tasks
+    def near(p):                                            # inside the repo, or the repo inside it
+        return isinstance(p, str) and bool(p) and (_inside(p, real) or _inside(real, p))
+    open_t = [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL
+              and (near(t.data.get("repo")) or near(t.data.get("workdir")))]
+    if open_t:
+        return f"open ccbridge task(s) use it: {', '.join(t.id for t in open_t)} (finish or abandon them first)"
+    live = [j for j in jobs.active_jobs() if near(j.meta.get("cwd")) or near(j.meta.get("repo"))]
+    if live:
+        return f"live job(s) use it: {', '.join(j.id for j in live)}"
     return None
 
 
@@ -256,10 +283,14 @@ def project_slug(path):
 
 
 def _log(line):
+    _log_to("rename.log", line)
+
+
+def _log_to(fname, line):
     try:
-        with open(term_dir() / "rename.log", "a", encoding="utf-8") as f:
+        with open(term_dir() / fname, "a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
-        os.chmod(term_dir() / "rename.log", 0o600)
+        os.chmod(term_dir() / fname, 0o600)
     except OSError:
         pass
 
@@ -333,8 +364,11 @@ def _alive(pid):
 def rename_status(path):
     """The rename record of the repo at `path`, or None. A "renaming" whose process died (SIGKILL mid-rename) reads
     as "failed": nothing restored it, so the reason says to check both paths."""
+    from .termguard import owner_alive                      # pid + start time (review R3 F5)
     rec = _read_status().get(os.path.realpath(path)) if isinstance(path, str) else None
-    if rec and rec.get("state") == "renaming" and not (isinstance(rec.get("pid"), int) and _alive(rec["pid"])):
+    if rec and rec.get("state") == "deleting" and not owner_alive(rec):
+        rec = None                                          # a delete that died: nothing to show, panes startable
+    if rec and rec.get("state") == "renaming" and not owner_alive(rec):
         rec = dict(rec, state="failed", reason=f"the rename process (pid {rec.get('pid')}) died mid-rename: "
                    f"check {rec.get('old_path')} and {rec.get('path')} and the rename log")
     if rec and rec.get("state") == "renamed":
@@ -349,9 +383,9 @@ def rename_status(path):
 
 
 def renaming(path):
-    """True while a live rename owns the repo at `path` (termsess.start refuses its panes meanwhile)."""
+    """True while a live rename or delete (`termdelete`) owns the repo at `path` (termsess.start refuses its panes)."""
     rec = rename_status(path)
-    return bool(rec) and rec.get("state") == "renaming"
+    return bool(rec) and rec.get("state") in ("renaming", "deleting")
 
 
 def rename(path, new_name, *, detach=None):

@@ -79,7 +79,7 @@ class TermStatic(unittest.TestCase):
         self.assertIn("var(--bg)", part)
         self.assertIn("var(--bd)", part)
         self.assertRegex(part, r"@media \(max-width: 900px\)\{\.term\{grid-template-columns:minmax\(0,1fr\)")
-        self.assertIn(".tgrid{grid-template-columns:minmax(0,1fr);grid-template-rows:none", part)
+        self.assertIn(".tgrid,.tgrid.n3,.tgrid.n4{grid-template-columns:minmax(0,1fr);grid-template-rows:none", part)
         for v in ("--tsel", "--tcyan"):
             self.assertIn(v, css_vars(css, False))
             self.assertIn(v, css_vars(css, True))
@@ -157,7 +157,7 @@ class TabRoute(unittest.TestCase):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           const sel = () => t.page().byClass("trepo").filter((a) => a.hasClass("on")).map(txt);
-          const title = () => txt(t.page().byClass("ttitle")[0]);
+          const title = () => { const h = t.page().byClass("ttitle")[0]; return h ? txt(h.findAll((e) => e.tagName === "H1")[0]) + txt(h.byClass("pill")[0]) : null; };
           const r = {reload: [sel(), title()]};
           // a click on a repo: the board's own link handling (pushState)
           const a = t.page().byClass("trepo").find((x) => x.getAttribute("href") === "#/terminal/labhand");
@@ -391,25 +391,6 @@ class Panes(unittest.TestCase):
         """)
         self.assertEqual(out, [3, 3, True, "running"])
 
-    def test_pane_maximize_restore(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          const grid = () => t.page().byClass("tgrid")[0].className;
-          const c = t.cards();
-          t.btn(c[1], "Maximize").click();
-          const claude = [grid(), txt(c[1].findAll((e) => e.tagName === "BUTTON").slice(-1)[0]), t.xt()[1].focused];
-          t.btn(c[1], "Restore").click();
-          const back = grid();
-          t.btn(c[0], "Maximize").click();
-          const term = [grid(), t.xt()[0].focused];
-          t.btn(c[0], "Restore").click();
-          return {claude, back, term, restored: grid()};
-        """)
-        self.assertEqual(out["claude"], ["tgrid max mclaude", "Restore", True])
-        self.assertEqual(out["back"], "tgrid")
-        self.assertEqual(out["term"], ["tgrid max mterm", True])
-        self.assertEqual(out["restored"], "tgrid")
-
     def test_pane_start_failure_shows_message(self):
         out = run_node("""
           const t = await H.boot({hash: "#/"});
@@ -422,44 +403,259 @@ class Panes(unittest.TestCase):
         self.assertEqual(out, ["Start failed: spawn failed", "tmsg", "stopped", 0, None])
 
 
-# ---------------------------------------------------------------------------------------------- layout v2: Claude tabs
+# ---------------------------------------------------------------------------------------------- split layout (FY)
 @unittest.skipIf(NODE is None, "node not installed")
-class ClaudeTabs(unittest.TestCase):
-    def test_claude_tabs_layout_two_columns(self):
+class SplitLayout(unittest.TestCase):
+    def test_split_layout_two_panes_no_tab_strip(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           const g = t.page().byClass("tgrid")[0];
-          const col = g.byClass("tcol")[0];
-          return {kids: g.childNodes.map((e) => e.className), term: g.childNodes[0].getAttribute("data-k"),
-                  colKids: col.childNodes.map((e) => e.className), tabs: t.tabs().map((x) => [x.label, x.on, !!x.close]),
-                  plus: [txt(t.plus()), t.plus().getAttribute("aria-label"), t.plus().getAttribute("disabled")],
-                  role: col.byClass("ttabs")[0].getAttribute("role")};
+          const title = t.page().byClass("ttitle")[0];
+          return {layout: t.layout(), kids: g.childNodes.map((e) => e.getAttribute("data-k")),
+                  split: t.split().map((x) => [x.k, x.title, x.cls, !!x.close]),
+                  plus: [txt(t.plus()), t.plus().getAttribute("aria-label"), t.plus().getAttribute("disabled"), t.plus().parentNode === title],
+                  strip: [t.page().byClass("ttabs").length, t.page().byClass("ttabw").length, t.page().byClass("tcol").length,
+                          t.page().findAll((e) => e.getAttribute && e.getAttribute("role") === "tablist").length]};
         """)
-        self.assertEqual(out["kids"], ["tcard tterm", "tcol"])
-        self.assertEqual(out["term"], "pane0")
-        self.assertEqual(out["colKids"], ["ttabs", "tcard"])
-        self.assertEqual(out["tabs"], [["Claude Code 1", True, False]])     # pane 1's tab cannot be closed
-        self.assertEqual(out["plus"], ["+", "new Claude Code session", None])
-        self.assertEqual(out["role"], "tablist")
+        self.assertEqual(out["layout"], "tgrid n2")
+        self.assertEqual(out["kids"], ["pane0", "pane1"])                   # Terminal | Claude Code 1 side by side
+        self.assertEqual(out["split"], [["pane0", "Terminal", "tcard tterm", False], ["pane1", "Claude Code 1", "tcard", False]])
+        self.assertEqual(out["plus"], ["+", "new Claude Code session", None, True])
+        self.assertEqual(out["strip"], [0, 0, 0, 0])                        # no tab strip any more
 
-    def test_claude_tabs_reopen_shows_known_panes(self):
+    def test_split_layout_plus_grows_to_four_then_disabled(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          t.plus().click(); await t.settle();
+          const three = {layout: t.layout(), split: t.split().map((x) => [x.k, x.cls, !!x.close]),
+                         start: t.ts.log.filter((l) => l.path === "/api/term/start").slice(-1)[0].body,
+                         ws: t.WS.all.slice(-1)[0].url.slice(-6), focused: t.xt()[2].focused, plus: t.plus().getAttribute("disabled")};
+          t.plus().click(); t.plus().click(); await t.settle();          // a double click: one more pane, then the cap
+          const four = {layout: t.layout(), split: t.split().map((x) => [x.k, !!x.close]), plus: t.plus().getAttribute("disabled")};
+          t.plus().click(); await t.settle();
+          return {three, four, after: t.split().length, xterms: t.xt().length,
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
+        """)
+        self.assertEqual(out["three"]["layout"], "tgrid n3")              # Terminal left, Claude 1 / 2 stacked right
+        self.assertEqual(out["three"]["split"], [["pane0", "tcard tterm", False], ["pane1", "tcard", False], ["pane2", "tcard", True]])
+        self.assertEqual(out["three"]["start"], {"repo": "mast", "pane": 2, "fresh": False})
+        self.assertEqual(out["three"]["ws"], "pane=2")
+        self.assertTrue(out["three"]["focused"])
+        self.assertIsNone(out["three"]["plus"])
+        self.assertEqual(out["four"]["layout"], "tgrid n4")               # 2x2
+        self.assertEqual(out["four"]["split"], [["pane0", False], ["pane1", False], ["pane2", True], ["pane3", True]])
+        self.assertEqual(out["four"]["plus"], "")                         # at most 4 panes (Terminal + 3 Claude)
+        self.assertEqual((out["after"], out["xterms"]), (4, 4))
+        self.assertEqual(out["starts"], [0, 1, 2, 3])
+
+    def test_split_layout_close_shrinks_and_refills(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          t.plus().click(); t.plus().click(); await t.settle();          // panes 2, 3: 2x2
+          await t.openAll();
+          t.split()[2].close.click(); await t.settle();
+          const asked = txt(t.dialog().findAll((e) => e.tagName === "P")[0]);
+          await t.answerDialog(false);
+          const kept = [t.layout(), t.split().length, t.ts.log.filter((l) => l.path === "/api/term/close").length];
+          t.split()[2].close.click(); await t.settle();
+          await t.answerDialog(true);
+          const closed = {layout: t.layout(), cards: t.split().map((x) => x.k), close: t.ts.log.filter((l) => l.path === "/api/term/close").map((l) => l.body),
+                          ws2: t.WS.all.filter((w) => w.url.endsWith("pane=2")).map((w) => w.readyState), disposed: t.xt()[2].disposed,
+                          plus: t.plus().getAttribute("disabled")};
+          t.split()[2].close.click(); await t.settle();                  // now pane 3
+          await t.answerDialog(true);
+          const two = [t.layout(), t.split().map((x) => x.k)];
+          t.plus().click(); await t.settle();
+          return {asked, kept, closed, two, refill: [t.layout(), t.split().map((x) => x.k)], confirms: t.confirms};
+        """)
+        self.assertEqual(out["asked"], "Close Claude Code 2? Its session is stopped and the layout shrinks.")
+        self.assertEqual(out["kept"], ["tgrid n4", 4, 0])
+        self.assertEqual(out["closed"]["layout"], "tgrid n3")
+        self.assertEqual(out["closed"]["cards"], ["pane0", "pane1", "pane3"])
+        self.assertEqual(out["closed"]["close"], [{"repo": "mast", "pane": 2}])
+        self.assertEqual(out["closed"]["ws2"], [3])
+        self.assertTrue(out["closed"]["disposed"])
+        self.assertIsNone(out["closed"]["plus"])
+        self.assertEqual(out["two"], ["tgrid n2", ["pane0", "pane1"]])
+        self.assertEqual(out["refill"], ["tgrid n3", ["pane0", "pane1", "pane2"]])
+        self.assertEqual(out["confirms"], [])                              # never window.confirm
+
+    def test_split_layout_close_failure_and_repo_switch(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          t.plus().click(); await t.settle();
+          await t.openAll();
+          t.ts.fail["/api/term/close"] = "busy";
+          t.split()[2].close.click(); await t.settle();
+          await t.answerDialog(true);
+          const failed = [t.layout(), txt(t.split()[2].c.byClass("tmsg")[0]), t.WS.all.slice(-1)[0].url.slice(-6), t.WS.all.slice(-1)[0].readyState];
+          delete t.ts.fail["/api/term/close"];
+          t.split()[2].close.click(); await t.settle();
+          await t.go("#/terminal/labhand");                          // switching repos answers the confirm with no
+          return {failed, gone: [t.dialog(), t.ts.log.filter((l) => l.path === "/api/term/close").length], layout: t.layout()};
+        """)
+        self.assertEqual(out["failed"], ["tgrid n3", "Close failed: busy", "pane=2", 0])   # back on its (new) socket
+        self.assertEqual(out["gone"], [None, 1])
+        self.assertEqual(out["layout"], "tgrid n2")
+
+    def test_split_layout_old_panes_beyond_three_hidden(self):
         out = run_node("""
           const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, p("exited", 2), null, p("running")]}});
-          const tabs = t.tabs().map((x) => [x.label, x.on, !!x.close]);
-          const cards = t.cards().map((c) => [c.getAttribute("data-k"), c.className]);
-          t.tabs()[2].w.byClass("ttab")[0].click(); await t.settle();
-          return {tabs, cards, after: t.tabs().map((x) => x.on), cls: t.cards().map((c) => c.className),
-                  focused: t.xt()[3].focused, ws: t.WS.all.map((w) => w.url.slice(-6)), starts: t.ts.log.filter((l) => l.path === "/api/term/start").length};
+          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, p("exited", 2), p("running"), p("stopped"), p("exited", 1)]}});
+          const first = {layout: t.layout(), cards: t.split().map((x) => x.k), plus: t.plus().getAttribute("disabled"),
+                         ws: t.WS.all.map((w) => w.url.slice(-6)), starts: t.ts.log.filter((l) => l.path === "/api/term/start").length};
+          t.plus().click(); await t.settle();
+          return {first, after: [t.layout(), t.split().map((x) => x.k), t.plus().getAttribute("disabled")],
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane),
+                  ws: t.WS.all.map((w) => w.url.slice(-6))};
         """)
-        self.assertEqual(out["tabs"], [["Claude Code 1", True, False], ["Claude Code 3", False, True], ["Claude Code 5", False, True]])
-        self.assertEqual(out["cards"], [["pane0", "tcard tterm"], ["pane1", "tcard"], ["pane3", "tcard off"], ["pane5", "tcard off"]])
-        self.assertEqual(out["after"], [False, False, True])
-        self.assertEqual(out["cls"], ["tcard tterm", "tcard off", "tcard off", "tcard"])
-        self.assertTrue(out["focused"])
-        self.assertEqual(out["ws"], ["pane=0", "pane=1", "pane=5"])        # the exited pane 3 is not restarted
-        self.assertEqual(out["starts"], 0)
+        self.assertEqual(out["first"]["layout"], "tgrid n3")
+        self.assertEqual(out["first"]["cards"], ["pane0", "pane1", "pane3"])    # panes 4-6 not shown
+        self.assertIsNone(out["first"]["plus"])
+        self.assertEqual(out["first"]["ws"], ["pane=0", "pane=1"])              # exited pane 3 not restarted, 4 not attached
+        self.assertEqual(out["first"]["starts"], 0)
+        self.assertEqual(out["after"], ["tgrid n4", ["pane0", "pane1", "pane2", "pane3"], ""])
+        self.assertEqual(out["starts"], [2])                                    # never 4, 5 or 6
+        self.assertNotIn("pane=4", out["ws"])
 
+    def test_split_layout_hidden_running_panes_stopped_with_notice(self):
+        """Review R3 F8: running panes above 3 get no card, are stopped on load and a one-line notice says so."""
+        out = run_node("""
+          const p = (s) => ({state: s, exit_code: null});
+          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, null, p("running"), p("stopped"), p("running")]}});
+          await t.settle();
+          const line = t.page().byClass("thidden")[0];
+          return {cards: t.split().map((x) => x.k), line: txt(line),
+                  stops: t.ts.log.filter((l) => l.path === "/api/term/stop").map((l) => l.body.pane),
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane),
+                  state: [4, 5, 6].map((n) => t.ts.panes.mast[n].state)};
+        """)
+        self.assertEqual(out["cards"], ["pane0", "pane1"])
+        self.assertEqual(out["stops"], [4, 6])                                  # only the running ones
+        self.assertEqual(out["state"], ["stopped", "stopped", "stopped"])
+        self.assertEqual(out["line"], "2 hidden panes were running (Claude Code 4, 6): stopped")
+        self.assertFalse(any(n > 3 for n in out["starts"]))
+
+    def test_split_layout_hidden_pane_stop_failure_offers_stop(self):
+        out = run_node("""
+          const p = (s) => ({state: s, exit_code: null});
+          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, null, p("running")]}});
+          t.ts.fail["/api/term/stop"] = "boom";
+          t.ts.panes.mast[4].state = "running";                 // stopped by the first visit: running again
+          await t.go("#/terminal/ccbridge"); await t.go("#/terminal/mast"); await t.settle();
+          const line = () => t.page().byClass("thidden")[0];
+          const first = txt(line());
+          delete t.ts.fail["/api/term/stop"];
+          line().findAll((e) => e.tagName === "BUTTON")[0].click(); await t.settle();
+          return {first, after: txt(line()), state: t.ts.panes.mast[4].state};
+        """)
+        self.assertEqual(out["first"], "1 hidden pane running: stop failed Stop")
+        self.assertEqual(out["after"], "1 hidden pane was running (Claude Code 4): stopped")
+        self.assertEqual(out["state"], "stopped")
+
+    def test_split_layout_none_hidden_no_notice(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.settle();
+          return {n: t.page().byClass("thidden").length, stops: t.ts.log.filter((l) => l.path === "/api/term/stop").length};
+        """)
+        self.assertEqual(out, {"n": 0, "stops": 0})
+
+    def test_split_layout_maximize_per_pane(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          t.plus().click(); await t.settle();
+          const c = () => t.split().map((x) => x.c);
+          t.btn(c()[2], "Maximize").click();
+          const big = [t.layout(), t.split().map((x) => x.cls), txt(t.btn(c()[2], "Restore")), t.btn(c()[2], "Restore").getAttribute("aria-label"),
+                       t.xt()[2].focused];
+          t.btn(c()[2], "Restore").click();
+          const back = t.layout();
+          t.btn(c()[0], "Maximize").click();
+          const term = [t.layout(), t.split()[0].cls, t.xt()[0].focused];
+          t.btn(c()[0], "Restore").click();
+          t.btn(c()[2], "Maximize").click();
+          t.split()[2].close.click(); await t.settle();
+          await t.answerDialog(true);                                       // closing the maximized pane restores the grid
+          const closed = [t.layout(), t.split().map((x) => x.cls)];
+          t.btn(c()[1], "Maximize").click();
+          t.plus().click(); await t.settle();                               // "+" shows the new pane: maximize ends
+          return {big, back, term, closed, plus: [t.layout(), t.split().map((x) => x.cls)]};
+        """)
+        self.assertEqual(out["big"], ["tgrid n3 max", ["tcard tterm", "tcard", "tcard tmax"], "Restore", "restore Claude Code 2", True])
+        self.assertEqual(out["back"], "tgrid n3")
+        self.assertEqual(out["term"], ["tgrid n3 max", "tcard tterm tmax", True])
+        self.assertEqual(out["closed"], ["tgrid n2", ["tcard tterm", "tcard"]])
+        self.assertEqual(out["plus"], ["tgrid n3", ["tcard tterm", "tcard", "tcard"]])
+
+    def test_split_layout_refits_every_terminal_on_change(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll(); await t.timers.fire();
+          const fits = () => t.xt().map((x) => x.fits || 0);
+          const grew = (a, b) => a.map((n, i) => b[i] > n);
+          const f0 = fits();
+          t.plus().click(); await t.settle(); await t.openAll(); await t.timers.fire();
+          const f1 = fits();
+          t.btn(t.split()[1].c, "Maximize").click(); await t.timers.fire();
+          const f2 = fits();
+          t.btn(t.split()[1].c, "Restore").click(); await t.timers.fire();
+          const f3 = fits();
+          t.split()[2].close.click(); await t.settle(); await t.answerDialog(true); await t.timers.fire();
+          const f4 = fits();
+          return {plus: grew(f0, f1), max: grew(f1, f2), restore: grew(f2, f3), close: grew(f3, f4).slice(0, 2)};
+        """)
+        self.assertEqual(out["plus"], [True, True])
+        self.assertEqual(out["max"], [True, True, True])
+        self.assertEqual(out["restore"], [True, True, True])
+        self.assertEqual(out["close"], [True, True])
+
+    def test_split_layout_plus_waits_for_pane_list(self):
+        """Review fix (kept from the tab era): "+" before GET /api/term/panes answered mounted the new pane twice and
+        could hand out a number the server still knows (pane 2, exited)."""
+        out = run_node("""
+          const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
+          const t = await H.boot({hash: "#/"});
+          t.ts.panes.mast = [p("running"), p("running"), p("exited", 3)];
+          t.ts.holdPanes = true;
+          await t.go("#/terminal/mast");
+          const held = [t.plus().getAttribute("disabled"), t.split().length];
+          t.plus().click(); await t.settle();
+          const during = t.split().map((x) => x.k);
+          t.ts.release(); await t.settle();
+          const after = {cards: t.split().map((x) => x.k), plus: t.plus().getAttribute("disabled"), xterms: t.xt().length};
+          t.plus().click(); await t.settle();
+          return {held, during, after, cards: t.split().map((x) => x.k), xterms: t.xt().length, live: t.liveX().length,
+                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
+        """)
+        self.assertEqual(out["held"], ["", 2])
+        self.assertEqual(out["during"], ["pane0", "pane1"])
+        self.assertEqual(out["after"], {"cards": ["pane0", "pane1", "pane2"], "plus": None, "xterms": 3})
+        self.assertEqual(out["cards"], ["pane0", "pane1", "pane2", "pane3"])
+        self.assertEqual((out["xterms"], out["live"]), (4, 4))
+        self.assertEqual(out["starts"], [3])
+
+    def test_split_layout_logic_and_css(self):
+        out = run_node("""
+          return {cls: [1, 2, 3, 4, 7].map(T.layoutClass), shown: T.MAX_SHOWN};
+        """)
+        self.assertEqual(out["cls"], ["n2", "n2", "n3", "n4", "n4"])
+        self.assertEqual(out["shown"], 3)
+        css = read("board.css")
+        self.assertIn(".tgrid.n3 .tterm{grid-row:1 / span 2}", css)      # Terminal spans the left column
+        self.assertIn(".tgrid.max .tcard{display:none}.tgrid.max .tcard.tmax{display:flex", css)
+        for gone in (".ttab", ".tcol"):
+            self.assertNotIn(gone, css)
+        self.assertNotIn("tablist", code_only(read("term.js")))
+
+
+# ---------------------------------------------------------------------------------------------- Claude panes: new repo, model, ctx
+@unittest.skipIf(NODE is None, "node not installed")
+class ClaudePanes(unittest.TestCase):
     def test_autostart_two_panes_only(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
@@ -467,116 +663,13 @@ class ClaudeTabs(unittest.TestCase):
           const ex = await H.boot({hash: "#/terminal/mast", panes: {mast: [{state: "exited", exit_code: 1}, {state: "running", exit_code: null},
             {state: "stopped", exit_code: null}]}});
           return {starts, ws: t.WS.all.map((w) => w.url.slice(-6)), cards: t.cards().length,
-                  ex: ex.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane), exTabs: ex.tabs().length};
+                  ex: ex.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane), exCards: ex.cards().length};
         """)
         self.assertEqual(out["starts"], [0, 1])
         self.assertEqual(out["ws"], ["pane=0", "pane=1"])
         self.assertEqual(out["cards"], 2)
         self.assertEqual(out["ex"], [0])                       # pane 0 exited: restarted; pane 2 stays stopped
-        self.assertEqual(out["exTabs"], 2)
-
-    def test_plus_button_starts_next_free_pane(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          await t.openAll();
-          t.plus().click(); await t.settle();
-          const one = {tabs: t.tabs().map((x) => [x.label, x.on]), cards: t.cards().map((c) => c.className),
-                       start: t.ts.log.filter((l) => l.path === "/api/term/start").slice(-1)[0].body,
-                       ws: t.WS.all.slice(-1)[0].url.slice(-6), xterms: t.xt().length};
-          t.plus().click(); t.plus().click(); await t.settle();          // a double click: two distinct panes
-          const many = t.tabs().map((x) => x.label);
-          t.plus().click(); t.plus().click(); await t.settle();
-          const full = [t.tabs().length, t.plus().getAttribute("disabled")];
-          t.plus().click(); await t.settle();
-          return {one, many, full, max: t.tabs().length,
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
-        """)
-        self.assertEqual(out["one"]["tabs"], [["Claude Code 1", False], ["Claude Code 2", True]])
-        self.assertEqual(out["one"]["cards"], ["tcard tterm", "tcard off", "tcard"])
-        self.assertEqual(out["one"]["start"], {"repo": "mast", "pane": 2, "fresh": False})
-        self.assertEqual(out["one"]["ws"], "pane=2")
-        self.assertEqual(out["one"]["xterms"], 3)
-        self.assertEqual(out["many"], ["Claude Code 1", "Claude Code 2", "Claude Code 3", "Claude Code 4"])
-        self.assertEqual(out["full"], [6, ""])                 # at most 6 Claude panes
-        self.assertEqual(out["max"], 6)
-        self.assertEqual(out["starts"], [0, 1, 2, 3, 4, 5, 6])
-
-    def test_plus_button_waits_for_pane_list(self):
-        """Review fix: "+" before GET /api/term/panes answered mounted the new pane twice (onPlus and the list's
-        mount loop: a leaked xterm + listeners) and could hand out a number the server still knows (pane 2, exited)."""
-        out = run_node("""
-          const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
-          const t = await H.boot({hash: "#/"});
-          t.ts.panes.mast = [p("running"), p("running"), p("exited", 3)];
-          t.ts.holdPanes = true;
-          await t.go("#/terminal/mast");
-          const held = [t.plus().getAttribute("disabled"), t.tabs().length];
-          t.plus().click(); await t.settle();
-          const during = t.tabs().map((x) => x.label);
-          t.ts.release(); await t.settle();
-          const after = {tabs: t.tabs().map((x) => x.label), plus: t.plus().getAttribute("disabled"), xterms: t.xt().length};
-          t.plus().click(); await t.settle();
-          return {held, during, after, tabs: t.tabs().map((x) => x.label), xterms: t.xt().length, live: t.liveX().length,
-                  starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
-        """)
-        self.assertEqual(out["held"], ["", 1])                         # disabled until the list is read
-        self.assertEqual(out["during"], ["Claude Code 1"])
-        self.assertEqual(out["after"], {"tabs": ["Claude Code 1", "Claude Code 2"], "plus": None, "xterms": 3})
-        self.assertEqual(out["tabs"], ["Claude Code 1", "Claude Code 2", "Claude Code 3"])   # the known pane 2 kept
-        self.assertEqual((out["xterms"], out["live"]), (4, 4))        # one xterm per pane, none leaked
-        self.assertEqual(out["starts"], [3])
-
-    def test_plus_button_fills_gap_after_close(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          await t.openAll();
-          t.plus().click(); t.plus().click(); await t.settle();          // panes 2, 3
-          await t.openAll();
-          t.tabs()[1].close.click(); await t.settle();
-          const asked = txt(t.dialog().findAll((e) => e.tagName === "P")[0]);
-          t.plus().click(); await t.settle();                            // + while the confirm is open: pane 4
-          const during = t.tabs().map((x) => x.label);
-          t.tabs()[1].close.click(); await t.settle();
-          await t.answerDialog(true);
-          const closed = {tabs: t.tabs().map((x) => [x.label, x.on]), close: t.ts.log.filter((l) => l.path === "/api/term/close").map((l) => l.body),
-                          ws2: t.WS.all.filter((w) => w.url.endsWith("pane=2")).map((w) => w.readyState),
-                          disposed: t.xt()[2].disposed, cards: t.cards().map((c) => c.getAttribute("data-k"))};
-          t.plus().click(); await t.settle();
-          return {asked, during, closed, refill: t.tabs().map((x) => x.label), confirms: t.confirms};
-        """)
-        self.assertEqual(out["asked"], "Close Claude Code 2? Its session is stopped and its tab forgotten.")
-        self.assertEqual(out["during"], ["Claude Code 1", "Claude Code 2", "Claude Code 3", "Claude Code 4"])
-        self.assertEqual(out["closed"]["close"], [{"repo": "mast", "pane": 2}])
-        self.assertEqual(out["closed"]["tabs"], [["Claude Code 1", False], ["Claude Code 3", False], ["Claude Code 4", True]])
-        self.assertEqual(out["closed"]["ws2"], [3])
-        self.assertTrue(out["closed"]["disposed"])
-        self.assertEqual(out["closed"]["cards"], ["pane0", "pane1", "pane3", "pane4"])
-        self.assertEqual(out["refill"], ["Claude Code 1", "Claude Code 2", "Claude Code 3", "Claude Code 4"])
-        self.assertEqual(out["confirms"], [])
-
-    def test_close_pane_confirm_cancel_failure_and_selection(self):
-        out = run_node("""
-          const t = await H.boot({hash: "#/terminal/mast"});
-          await t.openAll();
-          t.plus().click(); await t.settle();
-          await t.openAll();
-          t.tabs()[1].close.click(); await t.settle();
-          await t.answerDialog(false);
-          const kept = [t.tabs().length, t.ts.log.filter((l) => l.path === "/api/term/close").length, t.WS.live().length];
-          t.ts.fail["/api/term/close"] = "busy";
-          t.tabs()[1].close.click(); await t.settle();
-          await t.answerDialog(true);
-          const failed = [t.tabs().length, txt(t.cards()[2].byClass("tmsg")[0]), t.WS.all.slice(-1)[0].url.slice(-6), t.WS.all.slice(-1)[0].readyState];
-          delete t.ts.fail["/api/term/close"];
-          t.tabs()[1].close.click(); await t.settle();
-          await t.go("#/terminal/labhand");                          // switching repos answers the confirm with no
-          const gone = [t.dialog(), t.ts.log.filter((l) => l.path === "/api/term/close").length];
-          return {kept, failed, gone, sel: t.tabs().map((x) => x.on)};
-        """)
-        self.assertEqual(out["kept"], [2, 0, 3])
-        self.assertEqual(out["failed"], [2, "Close failed: busy", "pane=2", 0])   # back on its (new) socket
-        self.assertEqual(out["gone"], [None, 1])
-        self.assertEqual(out["sel"], [True])
+        self.assertEqual(out["exCards"], 3)
 
     def test_new_repo_button_creates_and_opens(self):
         out = run_node("""
@@ -663,13 +756,14 @@ class ClaudeTabs(unittest.TestCase):
         self.assertEqual(out["hint"], ["Model saved: applies at the next start.", 0])
         self.assertEqual(out["saved"], "haiku")
 
-    def test_context_meter_tab_thresholds_and_compact(self):
+    def test_context_meter_card_thresholds_and_compact(self):
         out = run_node("""
           const p = (ctx, today) => ({state: "running", exit_code: null, context_tokens: ctx, tokens_today: today});
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p(), p(84123, 1500000), p(150000, 0), p(300000, 0), p(null, 0)]}});
+          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p(), p(84123, 1500000), p(150000, 0), p(null, 0)]}});
           await t.openAll();
-          const tabs = t.tabs().map((x) => [x.ctx, x.ctxClass]);
-          const tip = t.tabs()[0].w.byClass("tctx")[0].getAttribute("title");
+          const meter = (i) => t.cards()[i].byClass("tctx")[0];
+          const tabs = [1, 2, 3].map((i) => [txt(meter(i)), meter(i).className]);
+          const tip = meter(1).getAttribute("title");
           const he = t.cards()[1].byClass("tctx")[0];
           const head = [txt(he), he.className];
           t.btn(t.cards()[1], "Copy /compact").click(); await t.settle(); await t.timers.fire();
@@ -677,10 +771,10 @@ class ClaudeTabs(unittest.TestCase):
                            txt(t.cards()[1].byClass("thint")[0].byClass("tcmd")[0])];
           t.ts.panes.mast[1].context_tokens = 310000;
           await t.timers.fire();                                  // the poll: meters again
-          return {tabs, tip, head, compact, polled: t.tabs()[0].ctxClass,
+          return {tabs, tip, head, compact, polled: meter(1).className,
                   unit: [T.fmtTokens(999), T.fmtTokens(84499), T.fmtTokens(1250000)], lv: [T.ctxLevel(149999), T.ctxLevel(150000), T.ctxLevel(300000), T.ctxLevel(null)]};
         """)
-        self.assertEqual(out["tabs"], [["ctx 84k", "tctx"], ["ctx 150k", "tctx amber"], ["ctx 300k", "tctx red"], ["", "tctx hidden"]])
+        self.assertEqual(out["tabs"], [["ctx 84k", "tctx"], ["ctx 150k", "tctx amber"], ["", "tctx hidden"]])
         self.assertEqual(out["tip"], "/compact, or New conversation with a short handoff (today: 1.5M tokens)")
         self.assertEqual(out["head"], ["ctx 84k", "tctx"])
         self.assertEqual(out["compact"], [[], ["/compact"], "/compact"])     # copied and shown, never typed

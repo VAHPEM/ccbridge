@@ -167,7 +167,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
     from . import termrepos
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
     if renaming is not None and renaming(os.path.realpath(str(repo_path))):
-        raise TermError(f"{repo_path} is being renamed: start its panes once the rename has ended")
+        raise TermError(f"{repo_path} is being renamed or deleted: start its panes once that has ended")
     with _lock(key, pane):
         d = pane_dir(key, pane)
         with _Flock(d):

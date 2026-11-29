@@ -1,7 +1,10 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
-   then two columns: the Terminal (pane 0, a plain shell) and the Claude Code column, a tab strip
-   "Claude Code 1 | ... | +" over one card per Claude pane (1-6; "+" starts the next free one, a tab's x closes pane
-   2-6 after an in-page confirm). Opening a repo starts panes 0 and 1 only. Each Claude card has a model / effort
+   then a split view of up to 4 cards (no tab strip): 2 panes = Terminal (pane 0, a plain shell) | Claude Code 1 side
+   by side; 3 = the Terminal on the left, Claude Code 1 and 2 stacked on the right; 4 = a 2x2 grid. "+" (title row)
+   starts the next free Claude pane (1-3, MAX_SHOWN) and switches the layout, disabled at 4; an extra pane's header x
+   closes it after an in-page confirm and the layout shrinks; Maximize works per pane; every layout change refits the
+   terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor started. Opening a repo starts panes 0
+   and 1 only. Each Claude card has a model / effort
    selector (remembered on the server and applied at the pane's next start; the page never types into a running pane,
    review R2 D01: a slash command plus Enter could answer a permission dialog, so the card shows the command to type,
    `/model <x>` / `/effort <x>`, with a Copy button), a context meter (ctx tokens, amber / red thresholds) and
@@ -21,7 +24,11 @@
   // ---------------------------------------------------------------- pure logic (exported for the node tests)
   const VENDOR_CSS = "/web/vendor/xterm/xterm.css";
   const VENDOR_JS = ["/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js"];
-  const MAX_CLAUDE = 6;                  // Claude panes 1..6 per repo
+  const MAX_CLAUDE = 6;                  // Claude panes 1..6 the server may report per repo
+  const AUTO_STOP_HIDDEN = true;         // running panes above MAX_SHOWN are stopped on load (review R3 F8)
+  const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
+  /** The split layout's grid class for n cards (Terminal included): n2 | n3 | n4. */
+  function layoutClass(n) { return "n" + Math.max(2, Math.min(MAX_SHOWN + 1, n | 0)); }
   function paneDef(n) {
     return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" } : { pane: n, kind: "claude", title: "Claude Code " + n };
   }
@@ -179,7 +186,7 @@
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, layoutClass, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
@@ -194,7 +201,7 @@
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
-      locked: false, loginP: null, loginErr: "", sel: 1, grid: null, tabs: null, col: null, plus: null, dlg: null,
+      locked: false, loginP: null, loginErr: "", grid: null, plus: null, dlg: null,
       pollTimer: null, newBusy: false, newErr: "", ready: false };
 
     function el(tag, cls, text) {
@@ -214,6 +221,27 @@
       b.disabled = !!off;
       if (off) b.setAttribute("disabled", ""); else b.removeAttribute("disabled");
     }
+    /** The open dialog's keys (review R3 F7), on the document in the capture phase (before a pane's xterm sees them):
+     *  Escape cancels, Enter in its field runs its action (d.enter), Tab / Shift+Tab stay inside the dialog. */
+    function dlgKey(e) {
+      const d = S.dlg;
+      if (!d || !d.box.parentNode) return;
+      const stop = () => { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
+      if (e.key === "Escape") { stop(); d.cancel(); }
+      else if (e.key === "Enter" && d.enter && e.target === d.enter.field) { stop(); d.enter.run(); }
+      else if (e.key === "Tab") {
+        const f = d.box.findAll ? d.box.findAll(focusable) : Array.from(d.box.querySelectorAll("input,button")).filter(focusable);
+        const i = f.indexOf(doc.activeElement);
+        let to = null;
+        if (i < 0) to = e.shiftKey ? f[f.length - 1] : f[0];
+        else if (e.shiftKey && i === 0) to = f[f.length - 1];
+        else if (!e.shiftKey && i === f.length - 1) to = f[0];
+        if (to || !f.length) stop();
+        if (to && to.focus) to.focus();
+      }
+    }
+    function focusable(x) { return (x.tagName === "INPUT" || x.tagName === "BUTTON") && !x.disabled; }
+    if (doc.addEventListener) doc.addEventListener("keydown", dlgKey, true);
 
     // ---- the persistent skeleton
     const host = el("div", "term");
@@ -348,6 +376,87 @@
       }
     }
 
+    /** The sidebar's delete (x on a repo row): POST /api/term/repos/delete {repo} for the preview (dirty, refusal),
+     *  then an in-page dialog (never window.confirm) naming the folder and the Trash, warning about uncommitted
+     *  changes, its button enabled only once the repo's name is typed; then {repo, confirm}. After a delete the repo
+     *  leaves the list and the view goes to the next repo (or the empty Terminal tab). */
+    async function onDelete(r, opener) {
+      if (S.delBusy || S.locked) return;
+      S.delBusy = true;
+      dropAsk();
+      let pre = null, err = "";
+      try { pre = await api("POST", "/api/term/repos/delete", { repo: r.key }); } catch (e) {
+        if (e && e.status === 401) { S.delBusy = false; return; }
+        err = String(e && e.message || e).slice(0, 300);
+      }
+      S.delBusy = false;
+      const name = pre && isStr(pre.name) ? pre.name : r.name;
+      const box = el("div", "tconfirm tdeldlg");
+      box.setAttribute("role", "alertdialog");
+      box.setAttribute("aria-label", "Move " + name + " to the Trash");
+      const done = () => { if (S.dlg !== d) return; S.dlg = null; if (box.parentNode) box.parentNode.removeChild(box); };
+      const cancel = () => {
+        done();
+        try { if (opener && opener.isConnected !== false && opener.focus) opener.focus(); } catch (e) { /* no focus */ }
+      };
+      const d = { box, done, cancel, enter: null };
+      const msg = el("p", "tderr hidden", "");
+      const row = el("div", "trow");
+      const no = button("tb", pre && !pre.refusal && !err ? "Cancel" : "Close", null, done);
+      S.dlgFocus = no;
+      box.append(el("p", "tdt", "Delete \u201c" + name + "\u201d?"));
+      if (err || !pre || pre.refusal) {
+        box.append(el("p", "tderr", "It cannot be deleted: " + (err || str(pre && pre.refusal).slice(0, 600))));
+        row.append(no);
+      } else {
+        box.append(el("p", null, "The folder " + str(pre.path || r.path) + " goes to the Trash (you can put it back from " +
+          "there); its panes stop."));
+        if (pre.dirty === true) box.append(el("p", "twarn", "It has uncommitted changes: they go to the Trash with it."));
+        const inp = el("input", "tdelname");
+        inp.type = "text";
+        inp.autocomplete = "off";
+        inp.spellcheck = false;
+        inp.placeholder = name;
+        inp.setAttribute("aria-label", "type " + name + " to confirm");
+        S.dlgFocus = inp;
+        const ok = button("tb tok", "Move to Trash", null, async () => {
+          if (inp.value !== name || ok.disabled) return;
+          setDisabled(ok, true);
+          try {
+            await api("POST", "/api/term/repos/delete", { repo: r.key, confirm: inp.value });
+          } catch (e) {
+            msg.textContent = "Delete failed: " + String(e && e.message || e).slice(0, 600);
+            msg.className = "tderr";
+            setDisabled(ok, inp.value !== name);
+            return;
+          }
+          done();
+          afterDelete(r.key);
+        });
+        setDisabled(ok, true);
+        d.enter = { field: inp, run: () => { if (!ok.disabled && inp.value === name) ok.click(); } };
+        inp.addEventListener("input", () => { setDisabled(ok, inp.value !== name); });
+        box.append(el("p", null, "Type " + name + " to confirm:"), inp);
+        row.append(ok, no);
+      }
+      box.append(msg, row);
+      S.dlg = d;
+      main.append(box);
+      try { if (S.dlgFocus && S.dlgFocus.focus) S.dlgFocus.focus(); } catch (e) { /* no focus in this DOM */ }
+    }
+    async function afterDelete(key) {
+      const shown = filterRepos(S.repos || [], S.q);
+      const i = shown.findIndex((x) => x.key === key);
+      const rest = shown.filter((x) => x.key !== key);
+      const next = rest.length ? rest[Math.min(Math.max(i, 0), rest.length - 1)] : null;
+      if (S.open === key) closeRepo();
+      S.repos = (S.repos || []).filter((x) => x.key !== key);
+      delete S.made[key];
+      await loadRepos(true);
+      const target = next && S.repos.some((x) => x.key === next.key) ? next.key : (S.repos[0] ? S.repos[0].key : null);
+      if (env.go) env.go(target); else show(target);
+    }
+
     // ---- the xterm adapter, loaded once
     function ensureAdapter() {
       if (!S.adapterP) {
@@ -405,14 +514,18 @@
             st.setAttribute("title", rl[0]);
             a.append(st);
           }
-          kids.push(a);
+          const w = el("div", on ? "trepow on" : "trepow");
+          const del = button("tdel", "\u00d7", "move " + r.name + " to the Trash", () => { onDelete(r, del); });
+          del.setAttribute("title", "Move to the Trash\u2026");
+          w.append(a, del);
+          kids.push(w);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
       }
       list.replaceChildren(...kids);
     }
 
-    // ---- panes: the Terminal card (pane 0) on the left, the Claude column (tab strip + one card per pane) on the right
+    // ---- panes: the split view, one card per shown pane (Terminal + Claude 1..3) in pane order
     function alive(p) { return !p.dead && p.gen === S.gen; }
     function claudePanes() { return S.panes.filter((p) => p.def.kind === "claude"); }
     function paneBy(n) { return S.panes.find((p) => p.def.pane === n) || null; }
@@ -427,7 +540,6 @@
       setDisabled(p.bStart, run || p.busy);
       setDisabled(p.bStop, !run || p.busy);
       if (p.bNew) setDisabled(p.bNew, p.busy);
-      if (p.tdot) p.tdot.className = "tdot s-" + p.state;
       if (p.bClose) setDisabled(p.bClose, p.busy);
     }
     function paintMeter(p) {
@@ -435,32 +547,23 @@
       const lv = ctxLevel(p.ctx);
       const text = p.ctx === null ? "" : "ctx " + fmtTokens(p.ctx);
       const tip = CTX_TIP + (p.today ? " (today: " + fmtTokens(p.today) + " tokens)" : "");
-      for (const e of [p.ctxEl, p.tctx]) {
-        e.textContent = text;
-        e.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
-        e.setAttribute("title", tip);
-      }
+      p.ctxEl.textContent = text;
+      p.ctxEl.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
+      p.ctxEl.setAttribute("title", tip);
     }
+    /** The layout: grid class by card count (n2 / n3 / n4), a maximized pane alone; "+" state; every terminal refit. */
     function paintGrid() {
       if (!S.grid) return;
-      S.grid.className = S.max === null ? "tgrid" : "tgrid max m" + S.max;
+      if (S.max !== null && !paneBy(S.max)) S.max = null;
+      S.grid.className = "tgrid " + layoutClass(S.panes.length) + (S.max === null ? "" : " max");
       for (const p of S.panes) {
-        const side = p.def.kind === "shell" ? "term" : "claude";
-        const on = S.max === side;
+        const on = S.max === p.def.pane;
+        p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : "") + (on ? " tmax" : "");
         p.bMax.textContent = on ? "Restore" : "Maximize";
-        p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + (side === "term" ? "the terminal" : "the Claude Code column"));
+        p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
       }
-    }
-    function paintTabs() {
-      if (!S.tabs) return;
-      const cl = claudePanes();
-      for (const p of cl) {
-        const on = p.def.pane === S.sel;
-        p.tabw.className = on ? "ttabw on" : "ttabw";
-        p.tab.setAttribute("aria-selected", on ? "true" : "false");
-        p.card.className = on ? "tcard" : "tcard off";
-      }
-      setDisabled(S.plus, !S.ready || cl.length >= MAX_CLAUDE || freePane() === null);   // ready: panes list read
+      if (S.plus) setDisabled(S.plus, !S.ready || claudePanes().length >= MAX_SHOWN || freePane() === null);   // ready: panes list read
+      for (const p of S.panes) scheduleFit(p);
     }
     function closeWs(p) {
       const ws = p.ws;
@@ -629,12 +732,10 @@
       if (await doStart(p, true)) reattach(p);
     }
     function onMax(p) {
-      const side = p.def.kind === "shell" ? "term" : "claude";
-      S.max = S.max === side ? null : side;
+      if (!alive(p)) return;
+      S.max = S.max === p.def.pane ? null : p.def.pane;
       paintGrid();
-      const f = side === "term" ? p : paneBy(S.sel);
-      for (const q of S.panes) scheduleFit(q);
-      if (S.max !== null && f && f.term) f.term.focus();
+      if (p.term) p.term.focus();
     }
     /** The in-page confirm (never window.confirm): one at a time, a newer one or closing the repo answers false. */
     function ask(text, okLabel) {
@@ -649,7 +750,7 @@
         const row = el("div", "trow");
         row.append(ok, no);
         box.append(el("p", null, text), row);
-        const d = { box, done };
+        const d = { box, done, cancel: () => done(false), enter: null };
         S.dlg = d;
         main.append(box);
         try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }
@@ -657,28 +758,21 @@
     }
     function dropAsk() { if (S.dlg) S.dlg.done(false); }
     function freePane() {
-      for (let n = 2; n <= MAX_CLAUDE; n++) if (!paneBy(n)) return n;
+      for (let n = 2; n <= MAX_SHOWN; n++) if (!paneBy(n)) return n;
       return null;
     }
-    function select(n) {
-      const p = paneBy(n);
-      if (!p || p.def.kind !== "claude") return;
-      S.sel = n;
-      paintTabs();
-      scheduleFit(p);
-      if (p.term) p.term.focus();
-    }
-    /** "+": the next free Claude pane gets a tab, is selected and started (its number is taken at once, so a
-     *  double click or a close in flight never hands out one number twice). */
+    /** "+": the next free Claude pane gets a card (the layout grows), focus and a start (its number is taken at once,
+     *  so a double click or a close in flight never hands out one number twice). */
     function onPlus() {
       const n = freePane();
       if (n === null || S.open === null || !S.ready) return;   // before the list: a known pane would be mounted twice
       const p = buildPane(paneDef(n), S.open, S.gen);
+      if (S.max !== null) S.max = null;          // the new pane is seen at once
       addPane(p);
-      select(n);
       ensureAdapter().then((ad) => {
         if (!alive(p)) return;
         mount(p, ad);
+        if (p.term) p.term.focus();
         p.busy = false;
         paint(p);
         doStart(p, false).then((ok) => { if (ok) attach(p); });
@@ -686,7 +780,7 @@
     }
     async function onClose(p) {
       if (p.busy || !alive(p) || p.def.pane < 2) return;
-      if (!(await ask("Close " + p.def.title + "? Its session is stopped and its tab forgotten.", "Close")) || !alive(p) || p.busy) return;
+      if (!(await ask("Close " + p.def.title + "? Its session is stopped and the layout shrinks.", "Close")) || !alive(p) || p.busy) return;
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       closeWs(p);
@@ -762,24 +856,17 @@
         p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         hd.append(p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
-        p.tabw = el("div", "ttabw");
-        p.tdot = el("span", "tdot s-stopped");
-        p.tdot.setAttribute("aria-hidden", "true");
-        p.tab = button("ttab", null, null, () => select(def.pane));
-        p.tab.setAttribute("role", "tab");
-        p.tab.append(p.tdot, el("span", null, def.title));
-        p.tctx = el("span", "tctx hidden");
-        p.tabw.append(p.tab, p.tctx);
-        if (def.pane >= 2) {
-          p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
-          p.tabw.append(p.bClose);
-        }
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
       }
       p.bMax = button("tb", "Maximize", null, () => onMax(p));
       hd.append(p.bMax);
+      if (def.pane >= 2) {                         // the extra panes close (pane 0 and 1 always stay)
+        p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
+        p.bClose.setAttribute("title", "Close " + def.title);
+        hd.append(p.bClose);
+      }
       p.msg = el("div", "tmsg hidden");
       p.msg.setAttribute("role", "status");
       p.hint = def.kind === "claude" ? el("div", "thint hidden") : null;
@@ -789,14 +876,12 @@
       paintMeter(p);
       return p;
     }
-    /** A Claude pane into S.panes, its tab and card into the column, all in pane order. */
+    /** A pane into S.panes and its card into the grid, both in pane order; the layout follows the count. */
     function addPane(p) {
       const after = S.panes.find((q) => q.def.pane > p.def.pane) || null;
       S.panes.splice(after ? S.panes.indexOf(after) : S.panes.length, 0, p);
-      S.tabs.insertBefore(p.tabw, after ? after.tabw : S.plus);
-      S.col.insertBefore(p.card, after ? after.card : null);
+      S.grid.insertBefore(p.card, after ? after.card : null);
       paintGrid();
-      paintTabs();
     }
     function mount(p, ad) {
       if (ad) {
@@ -818,11 +903,9 @@
     function removePane(p) {
       dispose(p);
       S.panes = S.panes.filter((q) => q !== p);
-      for (const e of [p.tabw, p.card]) if (e && e.parentNode) e.parentNode.removeChild(e);
-      if (S.sel === p.def.pane) {
-        const left = claudePanes().filter((q) => q.def.pane < p.def.pane);
-        select(left.length ? left[left.length - 1].def.pane : 1);
-      } else paintTabs();
+      if (p.card.parentNode) p.card.parentNode.removeChild(p.card);
+      if (S.max === p.def.pane) S.max = null;
+      paintGrid();
     }
     function apply(p, s) {
       p.model = s.model;
@@ -853,12 +936,9 @@
       for (const p of S.panes) dispose(p);
       S.panes = [];
       S.grid = null;
-      S.tabs = null;
-      S.col = null;
       S.plus = null;
       S.open = null;
       S.max = null;
-      S.sel = 1;
       S.ready = false;
     }
     function openRepo(repo) {
@@ -867,33 +947,27 @@
       S.open = repo.key;
       const grid = el("div", "tgrid");
       S.grid = grid;
-      S.col = el("div", "tcol");
-      S.tabs = el("div", "ttabs");
-      S.tabs.setAttribute("role", "tablist");
-      S.tabs.setAttribute("aria-label", "Claude Code sessions");
       S.plus = button("tplus", "+", "new Claude Code session", () => onPlus());
-      S.plus.setAttribute("title", "New Claude Code session");
-      S.tabs.append(S.plus);
-      S.col.append(S.tabs);
-      const shell = buildPane(paneDef(0), repo.key, gen);
-      shell.card.className = "tcard tterm";
-      S.panes = [shell];
-      grid.append(shell.card, S.col);
+      S.plus.setAttribute("title", "New Claude Code pane (at most " + MAX_SHOWN + ")");
+      S.panes = [];
+      addPane(buildPane(paneDef(0), repo.key, gen));
       addPane(buildPane(paneDef(1), repo.key, gen));
       const title = el("div", "ttitle");
-      title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)));
+      title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), S.plus);
       main.replaceChildren(title, grid);
       paintGrid();
       const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key)).then(normalizePanes, (e) => ({ error: e }));
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
-        if (!st.error) {      // every Claude pane the server still knows (running or exited, not forgotten) gets its tab
-          for (const s of st) if (s.pane >= 2 && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
+        if (!st.error) {      // every shown Claude pane (2..3) the server still knows (running or exited) gets its card;
+          // panes 4-6 (the 6-pane era) are neither shown nor started
+          for (const s of st) if (s.pane >= 2 && s.pane <= MAX_SHOWN && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
+          hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.state === "running").map((s) => s.pane));
         }
         const panes = S.panes.slice();
         for (const p of panes) mount(p, ad);
         S.ready = true;
-        paintTabs();
+        paintGrid();
         if (st.error) {
           for (const p of panes) { p.busy = false; setMsg(p, "Could not read the panes: " + String(st.error.message || st.error)); paint(p); }
           return;
@@ -905,13 +979,35 @@
           p.busy = false;
           if (p.def.kind === "claude") apply(p, s);
           paint(p);
-          // panes 0 and 1 start when they do not run; others (2-6) only via "+" or their own Start
+          // panes 0 and 1 start when they do not run; others (2-3) only via "+" or their own Start
           const go = p.state === "running" ? Promise.resolve(true)
             : AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
           go.then((ok) => { if (ok) attach(p); });
         }
         schedulePoll();
       });
+    }
+    /** Running panes above MAX_SHOWN (the 6-pane era, or started elsewhere) have no card (review R3 F8): they are
+     *  stopped on load (AUTO_STOP_HIDDEN) and a one-line notice says so; a stop that fails leaves a Stop button. */
+    function hiddenPanes(title, key, gen, panes) {
+      if (!panes.length) return;
+      const line = el("span", "thidden", "");
+      const say = (t) => { line.textContent = t; };
+      const stopAll = async () => {
+        let failed = 0;
+        for (const n of panes) {
+          try { await api("POST", "/api/term/stop", { repo: key, pane: n }); } catch (e) { failed++; }
+        }
+        if (gen !== S.gen) return;
+        if (!failed) { say(panes.length + " hidden pane" + (panes.length > 1 ? "s were" : " was") + " running (Claude Code " +
+          panes.join(", ") + "): stopped"); return; }
+        say(failed + " hidden pane" + (failed > 1 ? "s" : "") + " running: stop failed ");
+        line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
+      };
+      say(panes.length + " hidden pane" + (panes.length > 1 ? "s" : "") + " running (Claude Code " + panes.join(", ") + ") ");
+      title.insertBefore(line, S.plus);
+      if (AUTO_STOP_HIDDEN) stopAll();
+      else line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
     }
     function placeholder(text) {
       closeRepo();

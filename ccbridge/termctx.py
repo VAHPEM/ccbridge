@@ -132,3 +132,16 @@ def usage(repo_path, pane, config_dir=None, today=None):
     if path is None:
         return {"context_tokens": None, "tokens_today": 0}
     return read_usage(path, today)
+
+
+def pane_entry(key, rp, p):
+    """One entry of GET /api/term/panes: `termsess.status`, plus prefs and the context meter for a claude pane."""
+    from . import termsess
+    st = termsess.status(key, p)
+    if st["kind"] == "claude":
+        st.update(termsess.prefs(key, p))
+        try:
+            st.update(usage(rp, p))
+        except (OSError, ValueError):
+            st.update(context_tokens=None, tokens_today=0)
+    return st

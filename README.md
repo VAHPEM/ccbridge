@@ -426,15 +426,40 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
 
 The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab** next to the Repositories tab
 (`#/terminal`, `#/terminal/<repo>`). On the left a column of repositories (the board's own repos that exist on this
-Mac, plus the repos made with **+ New**); click one and the right side shows two big columns: the **Terminal** on the
-left (about 40%) and the **Claude Code** column on the right (about 60%), both full height. Opening a repo starts
-only the Terminal and Claude Code 1 (each only if it does not run yet).
+Mac, plus the repos made with **+ New**); click one and the right side shows a split view, full height: the
+**Terminal** and **Claude Code 1** side by side. Opening a repo starts only the Terminal and Claude Code 1 (each only
+if it does not run yet).
 
-**Claude Code tabs.** Above the Claude Code column a tab strip: `Claude Code 1 | Claude Code 2 | ... | +`. Click **+**
-to start the next free Claude Code pane and switch to its tab (at most 6 per repo; **+** is greyed out when all 6
-exist). Every tab except Claude Code 1 has a **x**: it asks first (in the page), then stops that pane and forgets it
-(its number becomes free again). Opening the repo again shows a tab for every Claude Code pane that runs or has
-exited and was not closed with **x**.
+**Split view (no tabs).** Click **+** (right of the repo's name) to start the next Claude Code pane; the view splits
+by itself: **2 panes** = Terminal | Claude Code 1 side by side; **3 panes** = the Terminal on the left, Claude Code 1
+and 2 stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes (the Terminal + 3 Claude Code); **+** is greyed
+out at 4. Claude Code 2 and 3 have a **x** in their header: it asks first (in the page), then stops that pane,
+forgets it (its number becomes free again) and the layout shrinks back. Every layout change resizes the terminals to
+fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
+(Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
+the repo opens is stopped, and a one-line notice beside the repo's name says so, with a **Stop** button if the stop
+failed.)
+
+**Delete a repo (to the Trash).** Hover a repo in the sidebar and click its **x**. A dialog in the page names the
+folder, says it goes to the **Trash** (recoverable with Finder's "Put Back"; nothing is ever deleted for good), warns
+when the repo has uncommitted changes, and enables **Move to Trash** only once you type the repo's name. Every pane of
+the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the next repo; its
+pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new repo at the same
+path starts fresh. In the dialog, Escape cancels, Enter (once the name is typed) confirms, and Tab stays inside it.
+From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`. Refused (with the reason): `/`, your home
+folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macOS folders `~/Library`, `~/Documents`,
+`~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,
+`/System`, `/Library`, `/Users`, or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
+checkout, its frozen source (`~/labhand`), `~/beacon-frozen`, `~/.ccbridge` (and its tasks / worktrees / jobs),
+`~/.claude`, or a folder that is, contains or lies inside one of them; a repo that contains another known repo; a
+repo with other git worktrees (as rename); a repo an open ccbridge task or a live job uses, or one inside such a
+task's repo / job's folder; a repo being renamed or deleted (also a second delete from another tab); from inside one
+of that repo's own panes (CLI). These checks compare folders by identity, so another letter case (`~/.CLAUDE`) is
+caught too, and right before the move the folder must still be the one checked (no symlink swapped in). If Finder
+refuses (no Automation permission), the folder is moved into `~/.Trash` under a free name instead; if Finder does
+not answer within 60 s nothing is moved and the page says "Finder did not answer, nothing was moved; check the
+Trash, then retry". A delete killed half-way (server restart) is finished, or undone, on the next listing or
+`repo new`. The log is `~/.ccbridge/term/delete.log`.
 
 **+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
@@ -458,14 +483,14 @@ command instead of panes. `ccbridge term logout` ends every login (every browser
 connection closes within seconds); `ccbridge term open --rotate` also makes a new secret.
 
 - **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
-- **Claude Code 1-6** (panes 1-6): interactive Claude Code sessions in the repo that act as **orchestrators**:
+- **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
   they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude
   Code workers through ccbridge (`task new`, answers, verify, finish), and edit files themselves only when that is
   cheaper than a worker (like the Cowork orchestrator did). They may run ccbridge's orchestrator commands (see
   Security); workers still cannot.
 
-Each pane has **Start**, **Stop**, **Maximize** (the Terminal or the Claude Code column fills the whole area;
-**Restore** brings both back), and on Claude Code panes **New conversation** (stop, then start a new conversation
+Each pane has **Start**, **Stop**, **Maximize** (that pane fills the whole area; **Restore** brings the split view
+back), and on Claude Code panes **New conversation** (stop, then start a new conversation
 instead of resuming; asks first in the page).
 
 **Saving tokens, per Claude Code pane.** The header of every Claude Code pane has:
@@ -528,7 +553,7 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   local program on another port that gets your browser to visit it receives the cookie and could replay it here
   until it expires or you log out; the port in the name does not stop that.
 - **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop / close,
-  model / effort choices, New repository and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
+  model / effort choices, New repository, Delete (`/api/term/repos/delete`) and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
   rest of the board) is public.
 - **On top of the cookie, the browser rules**: the board server answers only a loopback `Host` (`127.0.0.1`,
   `localhost`, `[::1]` with its port: against DNS rebinding); every start / stop / pane request carries a random

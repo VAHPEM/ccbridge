@@ -20,7 +20,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, resources, termrepos as tr
+from . import config, resources, termguard, termrepos as tr
 
 
 def _stop_panes(real):
@@ -237,12 +237,13 @@ def _do_rename(real, new_name):
     dest = os.path.join(os.path.dirname(real), new_name)
     rec = {"old_path": real, "path": dest, "name": new_name}
     with resources.lock(), tr._locked():
-        st = tr.rename_status(real) or {}
-        why = tr._refusal(real, new_name) or (st.get("state") == "renaming" and st.get("pid") != os.getpid()
-                                              and f"another rename (pid {st.get('pid')}) is running")
+        st = tr.rename_status(real) or {}                   # a dead owner (pid + start time) reads as not busy
+        busy = (st.get("state") in ("renaming", "deleting") and termguard.owner_alive(st)
+                and st.get("pid") != os.getpid())           # the detached helper's own record (rename() wrote it)
+        why = tr._refusal(real, new_name) or (busy and f"another {st['state'][:-3]}e (pid {st.get('pid')}) is running")
         if why:
             raise ValueError(f"rename refused: {why}")
-        tr.put_status(real, state="renaming", pid=os.getpid(), **rec)
+        tr.put_status(real, state="renaming", **termguard.owner_fields(), **rec)
     state, reason = "failed", ""
     try:
         stopped = _stop_panes(real)
@@ -305,7 +306,7 @@ def rename(path, new_name, *, detach=None):
         p = subprocess.Popen([sys.executable, "-m", "ccbridge.termrename", "--helper", str(os.getpid()), real,
                               new_name], cwd=root, env=tr.helper_env(), stdin=subprocess.DEVNULL, stdout=log,
                              stderr=log, start_new_session=True, close_fds=True)
-    tr.set_status(real, state="renaming", pid=p.pid, old_path=real, path=dest, name=new_name)
+    tr.set_status(real, state="renaming", pid=p.pid, pstart=termguard.pstart(p.pid), old_path=real, path=dest, name=new_name)
     tr._log(f"scheduled {real} -> {dest} (detached helper pid {p.pid}; the panes stop, start them in the new path)")
     return {"name": new_name, "path": dest, "old_path": real, "detached": True}
 

@@ -362,8 +362,7 @@ def build_parser():
                    "attribution cannot be read (refused without it)")
     p.set_defaults(fn=cmd_stray)
 
-    p = sub.add_parser("term", help="the run board Terminal tab: its login URL (open), generated orchestrator "
-                       "instructions, a pane's argv")
+    p = sub.add_parser("term", help="the run board Terminal tab: login URL (open), orchestrator prompt, pane argv")
     tsub = p.add_subparsers(dest="op", required=True)
     t = tsub.add_parser("prompt", help="print the orchestrator instructions generated for a repo's pane (1-3)")
     t.add_argument("repo", metavar="REPO_PATH")
@@ -424,16 +423,19 @@ def build_parser():
     p.set_defaults(fn=lambda a: __import__("ccbridge.runner", fromlist=["main"]).main(a.job_dir))
 
     p = sub.add_parser("repo", help="Terminal tab repos: new (new-repository[-N], git init, Ve's empty commit), list, "
-                       "rename (once Ve agreed the product's name; restarts that repo's panes once)")
-    rsub = p.add_subparsers(dest="op", required=True)
-    r = rsub.add_parser("new", help="create the first free DIR/new-repository[-N] and register it")
-    r.add_argument("--parent", default="~", help="the folder to create it in (default: ~)")
-    r = rsub.add_parser("list", help="the registered repos whose folder exists")
-    r.add_argument("--json", action="store_true", help="as JSON: [{name, path}]")
+                       "rename (once Ve agreed the product's name), delete (to the Trash)")
+    rsub, one = p.add_subparsers(dest="op", required=True), "its path, or the name of a registered repo"
+    rsub.add_parser("new", help="create the first free DIR/new-repository[-N] and register it").add_argument(
+        "--parent", default="~", help="the folder to create it in (default: ~)")
+    rsub.add_parser("list", help="the registered repos whose folder exists").add_argument(
+        "--json", action="store_true", help="as JSON: [{name, path}]")
     r = rsub.add_parser("rename", help="rename a registered / known repo (kebab-case; refused while an open task or "
                         "a live job uses it); from its own pane the move runs detached after the command returns")
-    r.add_argument("repo", help="its path, or the name of a registered repo")
+    r.add_argument("repo", help=one)
     r.add_argument("new_name", help="the new kebab-case name (same parent folder)")
+    r = rsub.add_parser("delete", help="move a known repo to the macOS Trash (stops its panes; refusals: README)")
+    r.add_argument("repo", help=one)
+    r.add_argument("--confirm", required=True, metavar="NAME", help="the folder's name, typed again")
     p.set_defaults(fn=cmd_repo)
 
     p = sub.add_parser("watch", help="for Monitor: one line per event that needs the orchestrator, silent otherwise, "

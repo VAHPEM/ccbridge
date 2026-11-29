@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `repo new|list|rename` — Terminal tab repos (`termrepos`, Contract C).
+"""CLI: `repo new|list|rename|delete` — Terminal tab repos (`termrepos`, Contract C).
 
 `repo new [--parent DIR]` creates the first free `DIR/new-repository[-N]` (default DIR: ~), git init + one empty
 commit authored as Ve, registered for the Terminal tab; prints its name and path. `repo list` prints the registered
@@ -7,11 +7,13 @@ repos whose folder exists (`--json`: as JSON). `repo rename <path-or-name> <new-
 repo once Ve agreed the product's kebab-case name: refused while an open task or a live job uses it; from one of the
 repo's own panes the stop + move + migrate run detached after this command returns (its panes stop once and resume
 the same conversations in the new path; the outcome is the repo's rename status, shown by `repo list` and the
-Terminal tab, and a line in ~/.ccbridge/term/rename.log). `new` and `rename` write, so they
-are guarded like every orchestrator command that writes (`refuse_inside_worker`)."""
+Terminal tab, and a line in ~/.ccbridge/term/rename.log). `repo delete <path-or-name> --confirm <name>` moves the
+folder to the macOS Trash (`termdelete`: refusals, panes stopped, registry and pane state cleaned; refused from one of
+the repo's own panes). `new`, `rename` and `delete` write, so they are guarded like every orchestrator command that
+writes (`refuse_inside_worker`)."""
 import json
 
-from . import orchestrator, termrepos
+from . import orchestrator, termdelete, termrepos
 from .cli_base import UsageError
 
 
@@ -33,6 +35,10 @@ def cmd_repo(args):
         if args.op == "new":
             r = termrepos.create(args.parent)
             print(f"created {r['name']}: {r['path']}")
+            return 0
+        if args.op == "delete":
+            r = termdelete.delete(args.repo, confirm_name=args.confirm, from_cli=True)
+            print(f"deleted {r['name']}: {r['path']} moved to the Trash ({r['trashed_to']})")
             return 0
         r = termrepos.rename(args.repo, args.new_name)
     except ValueError as e:

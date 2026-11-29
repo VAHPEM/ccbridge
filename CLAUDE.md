@@ -19,10 +19,10 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 ## Map (internals: `docs/ARCHITECTURE.md`)
 | file | role |
 |---|---|
-| `ccbridge/__init__.py` / `__main__.py` | docstring, `__version__` / `python -m ccbridge` |
+| `ccbridge/__init__.py` / `__main__.py` | docstring, `__version__` / `python -m` |
 | `ccbridge/cli.py` | facade: `main` (exit codes 1 failed / 2 usage or refused / 3 running), re-exports every `cli_*` name |
 | `ccbridge/cli_parser.py` | `build_parser`: every command's argparse parser, in help order |
-| `ccbridge/cli_base.py` | shared CLI helpers (`UsageError`, `EXIT_RUNNING`, brief reading, `wait_for`) |
+| `ccbridge/cli_base.py` | shared CLI helpers (`UsageError`, `EXIT_RUNNING`, briefs, `wait_for`) |
 | `ccbridge/cli_jobs.py` | single jobs (`run`, `resume`, `beacon`) and the job readers (`status`, `wait`, `tail`, `stop`, ...) |
 | `ccbridge/cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold`, `race` |
 | `ccbridge/cli_ledger.py` | ledger commands: `questions`, `answer`, `verify`, `problems`, `accept`, `reject`, `problem`, `pick`, `reopen`, `lead` |
@@ -58,10 +58,10 @@ merge, teardown). README.md is the user-facing doc; this file is the map for cha
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `ccbridge/stream.py` | stream-json parsing |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
-| `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript via `osascript()`) |
-| `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race paragraph |
-| `ccbridge/termlaunch.py` | Terminal tab launcher (Contract B): `pane_command(repo, pane, fresh=)` (0 login shell, 1-6 claude), prompt from `orchestrator_rules/rules.md`, pane env + token |
-| `ccbridge/termrepos.py` / `termrename.py` / `cli_repo.py` | Terminal repos (Contract C) / rename / `repo ...` |
+| `ccbridge/windows.py` | closing ccbridge's own Terminal windows (AppleScript) |
+| `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, `TOKEN_RULES`, race text |
+| `ccbridge/termlaunch.py` | Terminal launcher (Contract B): `pane_command(repo, pane, fresh=)` (0 login shell, 1-6 claude), prompt from `orchestrator_rules/rules.md`, pane env + token |
+| `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos (Contract C) / rename / delete (Trash) / guards / `repo ...` |
 | `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/mast.py` / `mast_taint.py` | `--mast`: Mast gateway before the lab tools, taint marking of `digest`, `result` |

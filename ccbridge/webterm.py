@@ -13,12 +13,14 @@ GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `te
                                          2-6 while not forgotten): kind / state / exit code; a claude pane also
                                          model / effort (`termsess.prefs`) and context_tokens / tokens_today
                                          (`termctx.usage`)
-POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent)
+POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
+                                         pane above PAGE_MAX (3): 400 (stop / close still take 0..6)
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
 POST /api/term/close {"repo","pane"}           same rules; pane 2..6: `termsess.forget` (stop + forget the pane)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
-POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501
-                                         {"error": "termrepos missing"} while that module does not import
+POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
+POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
+                                         {name, path, dirty, refusal}; confirm (the folder's name) -> to the Trash
 GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
                                          is logged); replay, live output, exit frame
 
@@ -31,9 +33,8 @@ without an Origin header Sec-Fetch-Site must be present and `same-origin` (a sam
 Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever sent, so a
 page on another site can neither read the token nor send the token header (a custom header needs a preflight it
 never gets). Repo keys only from the repo list (else 404), pane only 0..6 (else 400).
-Timeouts (R1 F9): `graphserver.Handler.timeout` ends a request that stalls; after the WebSocket upgrade the socket
-gets `ws_io_timeout()` (>= 2 ping intervals: a quiet live browser never trips it; a stalled send ends) and the
-`termws` keepalive (ping every `termws.PING_EVERY` s, close 1001 after `termws.IDLE_TIMEOUT` s without a frame).
+Timeouts (R1 F9): `graphserver.Handler.timeout` ends a stalled request; an upgraded socket gets `ws_io_timeout()` (>=
+2 pings) and the `termws` keepalive (ping every PING_EVERY s, close 1001 after IDLE_TIMEOUT s without a frame).
 Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
 import hashlib
 import hmac
@@ -49,23 +50,22 @@ BODY_MAX = 4096
 REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-checks (R2 A05)
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
-             "/api/term/prefs": "POST", "/api/term/repos/new": "POST"}
+             "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST"}
+PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
 PANE_POSTS = ("/api/term/start", "/api/term/stop", "/api/term/close", "/api/term/prefs")
 
 
 def ws_io_timeout():
-    """Per blocking operation on an upgraded socket: two ping intervals at least (a live browser answers every ping,
-    so its reads never time out), and a stalled send ends after it."""
+    """Per blocking operation on an upgraded socket: >= two ping intervals (a live browser never times out)."""
     return max(termws.SEND_TIMEOUT, 2 * termws.PING_EVERY)
 
 
 def termrepos_mod():
     """`ccbridge.termrepos` (Contract C, a parallel task), or None while it is missing or does not import."""
     try:
-        from . import termrepos
+        return __import__("ccbridge.termrepos", fromlist=["x"])
     except Exception:  # noqa: BLE001 - ImportError, SyntaxError, ...: all mean "not there yet"
         return None
-    return termrepos
 
 
 def repo_key(path):
@@ -222,7 +222,7 @@ def route(h, method, head=False):
             send_json(h, 404, {"error": "unknown repo"})
         else:
             try:
-                send_json(h, 200, {"repo": key, "panes": [pane_entry(key, rp, p) for p in termsess.listed(key)]})
+                send_json(h, 200, {"repo": key, "panes": [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]})
             except (termsess.TermError, OSError) as e:
                 send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True
@@ -232,19 +232,9 @@ def route(h, method, head=False):
         return True
     if path == "/api/term/repos/new":
         return new_repo(h)
+    if path == "/api/term/repos/delete":            # the handler lives in termdelete (this file's 450-line cap)
+        return __import__("ccbridge.termdelete", fromlist=["x"]).web_delete(h, doc, repo_path(h, doc.get("repo")))
     return pane_post(h, path, doc)
-
-
-def pane_entry(key, rp, p):
-    """One entry of GET /api/term/panes: `termsess.status`, plus prefs and the context meter for a claude pane."""
-    st = termsess.status(key, p)
-    if st["kind"] == "claude":
-        st.update(termsess.prefs(key, p))
-        try:
-            st.update(termctx.usage(rp, p))
-        except (OSError, ValueError):
-            st.update(context_tokens=None, tokens_today=0)
-    return st
 
 
 def pane_post(h, path, doc):
@@ -252,6 +242,9 @@ def pane_post(h, path, doc):
     pane, key = pane_of(doc.get("pane")), doc.get("repo")
     if not isinstance(key, str) or not key or pane is None or not isinstance(doc.get("fresh", False), bool):
         send_json(h, 400, {"error": "repo (string) and pane (0..6) required"})
+        return True
+    if path == "/api/term/start" and pane > PAGE_MAX:     # review R3 F8: the page shows panes 0..3 only
+        send_json(h, 400, {"error": f"pane {pane}: the Terminal tab starts panes 0..{PAGE_MAX} only"})
         return True
     if path == "/api/term/close" and pane in termsess.ALWAYS:
         send_json(h, 400, {"error": f"pane {pane} cannot be closed"})

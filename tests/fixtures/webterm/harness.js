@@ -20,7 +20,7 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
  *  cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null };
+    secret: SECRET, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -68,6 +68,16 @@ function makeTermServer(opts) {
       const r = ts.newRepo;
       if (!ts.repos.some((x) => x.key === r.key)) { ts.repos = ts.repos.concat([r]); ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null })); }
       return answer(200, r);
+    }
+    if (u.pathname === "/api/term/repos/delete") {           // opts.del: {dirty, refusal, fail (error text of the delete)}
+      const r = ts.repos.find((x) => x.key === (body && body.repo));
+      if (!r) return answer(404, { error: "unknown repo" });
+      const dl = ts.del || {};
+      if (body.confirm === undefined) return answer(200, { preview: true, name: r.name, path: r.path, dirty: dl.dirty === undefined ? false : dl.dirty, refusal: dl.refusal || null });
+      if (dl.fail) return answer(409, { error: dl.fail });
+      if (body.confirm !== r.name) return answer(409, { error: "delete refused: type the folder's name" });
+      ts.repos = ts.repos.filter((x) => x !== r);
+      return answer(200, { name: r.name, path: r.path, trashed_to: "/Users/x/.Trash/" + r.name });
     }
     if (u.pathname === "/api/term/close" || u.pathname === "/api/term/prefs") {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
@@ -164,7 +174,7 @@ async function boot(opts) {
   win.location.protocol = "http:";
   const runs = W.fixture("runs.json");
   const srv = W.makeServer({ "/api/runs.json": { status: 200, body: runs } });
-  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo });
+  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
@@ -196,9 +206,10 @@ async function boot(opts) {
   const liveX = () => xt().filter((x) => !x.disposed);
   /** Open every socket not yet opened. */
   const openAll = async () => { for (const w of WS.all) if (w.readyState === 0) w.open(); await W.settle(); };
-  /** The Claude tab strip: [{label, on, close (button or undefined), ctx (text)}], and the "+" button. */
-  const tabs = () => page().byClass("ttabw").map((w) => ({ w, label: w.byClass("ttab")[0].textContent, on: w.className.includes("on"),
-    close: w.byClass("tx")[0], ctx: w.byClass("tctx")[0].textContent, ctxClass: w.byClass("tctx")[0].className }));
+  /** The split view: one entry per shown card [{c (card), k (data-k), title, cls, close (x button or undefined)}]. */
+  const split = () => cards().map((c) => ({ c, k: c.getAttribute("data-k"), title: c.byClass("tt")[0].textContent, cls: c.className,
+    close: c.byClass("tx")[0] }));
+  const layout = () => { const g = page().byClass("tgrid")[0]; return g ? g.className : null; };
   const plus = () => page().byClass("tplus")[0];
   const dialog = () => page().byClass("tconfirm")[0] || null;
   /** Answer the in-page confirm (true: its OK button). */
@@ -208,7 +219,7 @@ async function boot(opts) {
     d.findAll((e) => e.tagName === "BUTTON")[yes ? 0 : 1].click();
     await W.settle();
   };
-  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, tabs, plus, dialog, answerDialog,
+  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

@@ -9,6 +9,8 @@ A claude pane runs one stable conversation (`termlaunch.session_for`: `~/.ccbrid
   turn sends), None while the conversation has no assistant turn yet;
 - tokens_today: input + output + cache creation + cache read tokens of every assistant message (counted once per
   `message.id`: Claude Code writes one line per content block) whose timestamp falls on today's local date.
+The run board's usage (`webusage`) also takes `project_dir`, `locate`, `entrypoint`, `with_subagents` and
+`known_repos` from here.
 Cheap (it runs on every pane list): the file is read incrementally from where the last read stopped, cached by
 (path, size, mtime); a first read of a file larger than `TAIL_MAX` starts at its last `TAIL_MAX` bytes (tokens today
 then count only that tail); a file that shrank (rewritten) is read again. Read-only; standard library only."""
@@ -17,45 +19,150 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 
 TAIL_MAX = 4 * 1024 * 1024
 LINE_MAX = 4 * 1024 * 1024          # a longer line (a huge tool result) is skipped
+HEAD_LINES = 50                     # `entrypoint` is looked for in a transcript's first lines only
+RESCAN = 60.0                       # seconds before a conversation found nowhere is searched in every folder again
 _cache = {}
+_kinds = {}                         # transcript path -> (inode, size, entrypoint or None)
+_elsewhere = {}                     # (projects dir, session id) -> (searched at, transcript or None)
 _guard = threading.Lock()
+
+
+def _sessions():
+    """{"<real repo path>#<pane>": session id} of sessions.json, valid ids only. Creates nothing."""
+    from . import config, termlaunch
+    try:
+        with open(config.home() / "term" / "sessions.json", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: v for k, v in data.items() if isinstance(v, str) and termlaunch._UUID.fullmatch(v)}
 
 
 def session_id(repo_path, pane):
     """The pane's conversation id from sessions.json (read-only, no new id), or None."""
-    from . import termlaunch
+    return _sessions().get(f"{os.path.realpath(str(repo_path))}#{int(pane)}")
+
+
+def pane_sessions():
+    """[(real repo path, session id)] of every claude pane that has a conversation id."""
+    return [(k.rsplit("#", 1)[0], sid) for k, sid in sorted(_sessions().items()) if "#" in k]
+
+
+def known_repos():
+    """Real paths of the existing folders the Terminal tab knows: its registry (`term/repos.json`) and the repos with
+    a pane conversation (task repos are the board's runs). Reads only: unlike `termrepos`, creates nothing."""
+    from . import config
     try:
-        with open(termlaunch.term_dir() / "sessions.json", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return None
-    sid = data.get(f"{os.path.realpath(str(repo_path))}#{int(pane)}") if isinstance(data, dict) else None
-    return sid if isinstance(sid, str) and termlaunch._UUID.fullmatch(sid) else None
+        with open(config.home() / "term" / "repos.json", encoding="utf-8") as f:
+            rows = json.load(f)["repos"]
+        paths = [r.get("path") for r in rows if isinstance(r, dict)]
+    except (OSError, ValueError, KeyError, TypeError):
+        paths = []
+    try:
+        paths += [path for path, _ in pane_sessions()]
+    except Exception:                    # noqa: BLE001 - an unimportable launcher must not break the board
+        pass
+    real = {os.path.realpath(p) for p in paths if isinstance(p, str) and os.path.isabs(p) and "\0" not in p}
+    return sorted(p for p in real if os.path.isdir(p))
+
+
+def transcripts(repo_path, sid, config_dir=None):
+    """The conversation's files: its transcript, then its subagents' (`<sid>/subagents/*.jsonl`); [] when Claude
+    Code has not written it."""
+    first = transcript(repo_path, sid, config_dir)
+    return with_subagents(first) if first else []
+
+
+def with_subagents(first):
+    """A transcript, then its conversation's subagents' files."""
+    return [first, *sorted(first.with_suffix("").glob("subagents/*.jsonl"))]
+
+
+def project_dir(repo_path, config_dir=None):
+    """Claude Code's project folder of a repo path: `<config dir>/projects/<encoded real path>`."""
+    from . import termlaunch
+    root = Path(config_dir) if config_dir else termlaunch._claude_config_dir()
+    return root / "projects" / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(str(repo_path)))
 
 
 def transcript(repo_path, sid, config_dir=None):
     """The conversation's .jsonl path, or None when Claude Code has not written it (yet)."""
-    from . import termlaunch
-    root = Path(config_dir) if config_dir else termlaunch._claude_config_dir()
-    projects = root / "projects"
-    first = projects / re.sub(r"[^A-Za-z0-9]", "-", os.path.realpath(str(repo_path))) / f"{sid}.jsonl"
+    folder = project_dir(repo_path, config_dir)
+    first, projects = folder / f"{sid}.jsonl", folder.parent
     if first.is_file():
         return first
     return next(iter(sorted(projects.glob(f"*/{sid}.jsonl"))), None)
 
 
-def _local_day(ts):
+def locate(repo_path, sid):
+    """`transcript`, cheap enough for every poll: the search through every project folder (for a conversation not in
+    the repo's own) is remembered; one found nowhere is searched again after `RESCAN` seconds."""
+    folder = project_dir(repo_path)
+    first = folder / f"{sid}.jsonl"
+    if first.is_file():
+        return first
+    key = (str(folder.parent), sid)
+    at, found = _elsewhere.get(key, (None, None))
+    if at is None or (not found.is_file() if found else time.monotonic() - at >= RESCAN):
+        found = transcript(repo_path, sid)
+        _elsewhere[key] = (time.monotonic(), found)
+    return found
+
+
+def entrypoint(path):
+    """A transcript's `entrypoint` ("cli": interactive, "sdk-cli": headless) from its first lines, None when they
+    have none (yet); cached: once found it stays while the file only grows."""
+    try:
+        st = os.stat(path)
+        got = _kinds.get(path)
+        if got and got[0] == st.st_ino and (st.st_size == got[1] or got[2] and st.st_size > got[1]):
+            return got[2]
+        kind = None
+        with open(path, "rb") as f:
+            for _ in range(HEAD_LINES):
+                line = f.readline(LINE_MAX)
+                if not line:
+                    break
+                if b'"entrypoint"' not in line:
+                    continue
+                try:
+                    v = json.loads(line).get("entrypoint")
+                except (ValueError, AttributeError, RecursionError):
+                    continue
+                if isinstance(v, str):
+                    kind = v
+                    break
+    except OSError:
+        return None
+    _kinds[path] = (st.st_ino, st.st_size, kind)
+    return kind
+
+
+def forget_gone():
+    """Drops what `entrypoint` remembers of files that are gone."""
+    for path in [k for k in list(_kinds) if not os.path.exists(k)]:
+        _kinds.pop(path, None)
+
+
+def parse_ts(ts):
+    """A transcript / stream-json `timestamp` (ISO 8601, UTC) as an aware datetime, or None."""
     try:
         t = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except (AttributeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         return None
-    if t.tzinfo is None:
-        t = t.replace(tzinfo=datetime.timezone.utc)
-    return t.astimezone().date()
+    return t if t.tzinfo else t.replace(tzinfo=datetime.timezone.utc)
+
+
+def _local_day(ts):
+    t = parse_ts(ts)
+    return t.astimezone().date() if t else None
 
 
 def _num(u, k):

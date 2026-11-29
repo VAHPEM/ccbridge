@@ -19,6 +19,7 @@ PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
          "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+CLAUDE_PREFIX = "ccbridge-test-config-"     # conftest: the suite's CLAUDE_CONFIG_DIR, a temporary directory
 AT_START = None     # conftest: (os.environ, sys.path) right after the scrub, before any test (tests then set their own)
 
 

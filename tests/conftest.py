@@ -3,8 +3,11 @@
 their children (a verify through the ledger helper, a worker session): `hermetic_env.scrub` removes them from this
 process's environment (and every beacon_home from PYTHONPATH / sys.path), so no test and no child a test starts from
 `os.environ` sees them. Each test sets what it needs itself (scratch CCBRIDGE_HOME, fake beacon, ...)."""
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
@@ -12,6 +15,9 @@ import term_guard  # noqa: E402
 
 _INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
 hermetic_env.scrub(os.environ, sys.path)
+# never the real ~/.claude: Claude Code's config dir is a temporary one (a test that needs its own sets it)
+os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PREFIX)
+atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too

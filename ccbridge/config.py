@@ -32,12 +32,14 @@ DEFAULTS = {
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
     "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
-    # run board token alerts (`webusage`): cache = 7 d hit rate / cache-write share, burn = 24 h vs usual day
+    # run board token alerts (`webusage`): cache = 7 d hit rate / cache-write share; burn = the last
+    # usage_burn_hours vs the same length's average over the 7 days before them (messages by their own time)
     "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
     "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
     "usage_cache_write_max": 0.10,      # cache_write share above this: cache alert (restarts, idle past the TTL)
-    "usage_burn_factor": 3,             # 24 h tokens >= this x the average day of the 7 days before: burn alert
-    "usage_burn_min": 50_000_000,       # ... and at least this many tokens in 24 h
+    "usage_burn_hours": 3,              # the burn window in hours (the alert clears that long after the work stops)
+    "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
+    "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
 }
 
@@ -111,6 +113,8 @@ def validate(cfg):
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
         raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout and usage_* must be numbers")
+    if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
+        raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
     for key in ("frozen_source", "mast_bin", "mast_policy"):
         if not isinstance(cfg[key], str):
             raise SystemExit(f"ccbridge: {key} must be a path (a string)")

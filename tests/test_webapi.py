@@ -48,7 +48,8 @@ class WebBase(unittest.TestCase):
         (self.web / "index.html").write_text("<!doctype html><title>board</title>")
         (self.web / "board.js").write_text("'use strict';")
         (self.web / "board.css").write_text("body{}")
-        p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
+        p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home),   # runs.json reads transcripts: none real
+                                         "CLAUDE_CONFIG_DIR": str(self.tmp / "claude")})
         p.start()
         self.addCleanup(p.stop)
         self.port = free_port()
@@ -200,13 +201,13 @@ class TestRuns(WebBase):
     def test_usage_alerts_and_config_thresholds(self):
         now = time.time()
         self.task("a-run", status="done", repo="/x/alpha")
-        self.session("a-run", 3, now - 600)                     # 3333 tokens in 24 h, nothing before: burn
+        self.session("a-run", 3, now - 600)                     # 3333 tokens in 3 h, nothing before: burn
         (self.home / "config.json").write_text(json.dumps({"usage_burn_min": 1000, "usage_min_tokens": 1000,
                                                            "usage_cache_write_max": 0.05}))
         al = self.runs_json()["repos"][0]
         self.assertEqual([(a["kind"], a["level"]) for a in al["alerts"]], [("cache", "warn"), ("burn", "warn")])
         self.assertEqual(al["alerts"][0]["text"], "cache writes 9% of input (7 d), above 5%")
-        self.assertEqual(al["alerts"][1]["text"], "3.3k tokens in 24 h, nothing the 7 days before")
+        self.assertEqual(al["alerts"][1]["text"], "3.3k tokens in 3 h, nothing the 7 days before")
 
     def test_usage_running_session_read_on_not_reread(self):
         now = time.time()
@@ -267,7 +268,7 @@ class TestRuns(WebBase):
         al = repos["alpha"]
         self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
                                    "updated", "active_plans", "last_run", "activity", "tokens", "tokens_7d",
-                                   "tokens_24h", "alerts"})
+                                   "tokens_24h", "tokens_1h", "panes", "panes_7d", "alerts"})
         self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"], al["waiting_on_orchestrator"]),
                          ("/x/alpha", 3, 1, 0, 1))
         self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])

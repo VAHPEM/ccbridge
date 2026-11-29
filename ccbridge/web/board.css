@@ -199,6 +199,7 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .dfacts{display:flex;flex-wrap:wrap;gap:6px 18px;padding:10px 0;border-top:1px solid var(--bdm)}
 .dsh{margin:14px 0 6px;font-size:13px;font-weight:600;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}
 .dwin{display:grid;grid-template-columns:110px 72px minmax(0,1fr);gap:12px;align-items:baseline;padding:4px 0}
+.dpanes{padding:4px 0;color:var(--mu);font-variant-numeric:tabular-nums}
 .dalert{border:1px solid var(--run);border-radius:8px;padding:10px 12px;margin-top:8px}
 .dak{color:var(--run);font-weight:600}.dat{margin:2px 0 4px}
 .dsec{padding:8px 0}

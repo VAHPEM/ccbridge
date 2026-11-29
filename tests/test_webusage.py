@@ -42,6 +42,10 @@ class UsageBase(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, True)
         self.addCleanup(webusage._cache.clear)
         self.now = time.time()
+        env = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": os.path.join(self.root, "home"),   # no real panes
+                                           "CLAUDE_CONFIG_DIR": os.path.join(self.root, "claude")})
+        env.start()
+        self.addCleanup(env.stop)
         p = mock.patch.object(webusage, "_thresholds", lambda: dict(TH))
         p.start()
         self.addCleanup(p.stop)
@@ -178,19 +182,19 @@ class TestAnnotate(UsageBase):
         self.write("a1", [result(r=84_000_000)], ts=now - 3600)
         for d in range(1, 8):
             self.write("a1", [result(r=20_000_000)], ts=now - d * 86400 - 3600, n=d + 1)      # 20M a day
-        self.write("b1", [result(r=40_000_000)], ts=now - 3600)                                # < usage_burn_min
+        self.write("b1", [result(r=14_000_000)], ts=now - 3600)                                # < usage_burn_min
         self.write("c1", [result(r=60_000_000)], ts=now - 3600)
         for d in range(1, 8):
-            self.write("c1", [result(r=30_000_000)], ts=now - d * 86400 - 3600, n=d + 1)      # 2x: quiet
+            self.write("c1", [result(r=200_000_000)], ts=now - d * 86400 - 3600, n=d + 1)      # 25M usual in 3 h: 2.4x, quiet
         self.write("d1", [result(r=60_000_000)], ts=now - 3600)                                # no history
         repos = [{"project": p} for p in "abcd"]
         webusage.annotate(self.root, self.runs(*((f"{p}1", p, "done") for p in "abcd")), repos, now)
         (a,) = repos[0]["alerts"]
         self.assertEqual((a["kind"], a["value"]), ("burn", 84_000_000))
-        self.assertEqual(a["text"], "84M tokens in 24 h, 4.2x its usual day")
+        self.assertEqual(a["text"], "84M tokens in 3 h, 33.6x its usual")
         self.assertEqual(repos[1]["alerts"], [])
         self.assertEqual(repos[2]["alerts"], [])
-        self.assertEqual(repos[3]["alerts"][0]["text"], "60M tokens in 24 h, nothing the 7 days before")
+        self.assertEqual(repos[3]["alerts"][0]["text"], "60M tokens in 3 h, nothing the 7 days before")
 
     def test_burn_alert_running_job_context(self):
         big = [asst(f"m{i}", i=1, w=10_000 if i == 0 else 0, r=310_000 - 1) for i in range(30)]
@@ -213,7 +217,7 @@ class TestAnnotate(UsageBase):
 
     def test_config_usage_keys_validated(self):
         home = Path(self.root, "home")
-        home.mkdir()
+        home.mkdir(exist_ok=True)
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(home)}):
             (home / "config.json").write_text(json.dumps({"usage_ctx_max": 100_000}))
             self.assertEqual(config.load()["usage_ctx_max"], 100_000.0)

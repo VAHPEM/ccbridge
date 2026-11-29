@@ -373,6 +373,10 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     `/web/*` carry a strict `Content-Security-Policy`. Built from plain file reads, cached per file: no
     subprocess per request; of a `graph.json` only what runs.json uses (counts, open questions, problem
     statuses) stays in memory.
+    Token usage (see **Token use**): in `runs.json` each run has `tokens`; each repo `tokens` (all time),
+    `tokens_7d`, `tokens_24h`, `tokens_1h`, `panes`, `panes_7d` and `alerts`; the top level `usage` =
+    `{"total_7d", "total_24h", "total_1h", "by_repo", "other_repos"}` (`other_repos`: known repos with interactive usage
+    and no runs; they are in the totals and `by_repo`, not in `repos`).
 - **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
   "(N) ccbridge", a repository's "Needs you" tab and sidebar entry, the "N needs you" badge on runs) counts
   and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
@@ -644,6 +648,33 @@ Two levers on the worker side:
 
 The measurement behind 150000 (443 past worker sessions: context growth per turn, the cost of a fresh session,
 the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs/token-costs.md).
+
+### Token usage on the run board
+
+The **Token usage** box shows each repo's last 7 days, with the total of all repos and of the **last hour** (what is
+being spent now). A repo's detail adds the last 24 hours, the last hour and the share of interactive sessions ("Interactive
+(Terminal panes and other Claude Code sessions in this repo): 12M").
+
+- **What is counted:** the worker sessions of the runs, and every interactive Claude Code session of the repo: the
+  transcripts in its Claude Code project folder (`~/.claude/projects/<repo path>`, or under `CLAUDE_CONFIG_DIR`) that
+  Claude Code marks `entrypoint` `cli` (Terminal tab panes, including after **New conversation** or `/clear`, and
+  sessions you start yourself in the repo's folder), with their subagents. Headless sessions (`sdk-cli`) are not read
+  there, and a message a run's session already has (a worker's history in a forked or resumed conversation) is not
+  counted again, so a worker is never counted twice (once its run dir is removed, such a copy counts). No price; of a transcript above 64 MB only the newest 64 MB at first read.
+  A session Claude Code has deleted no longer counts; one started in a subfolder or another worktree is not found.
+- **Repos without runs:** a repo the Terminal tab knows (its registry, or a pane conversation) that has interactive
+  usage is in the box and has the same detail; it is not added to the home page's repository list. Rows are named by
+  folder name, so two folders of one name share a row.
+- **When it counts:** at each message's own time, not the session's start. A finished session keeps the totals of its
+  `result` event, spread over time as its messages are.
+- **Burn alert** ("42M tokens in 3 h, 8.2x its usual"): the tokens of the last `usage_burn_hours` (default 3) are at
+  least `usage_burn_min` (default 15,000,000) and at least `usage_burn_factor` (default 3) times the same length's
+  average over the 7 days before that window. It clears about `usage_burn_hours` after the heavy work stops.
+- **Context alert:** a running job's context per turn (last 20 turns) above `usage_ctx_max`.
+- **Cache alert:** over 7 days (from `usage_min_tokens`), a cache hit rate below `usage_cache_hit_min` or a
+  cache-write share above `usage_cache_write_max`.
+
+Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage_burn_hours=1`.
 
 ## Configuration — `~/.ccbridge/config.json`
 

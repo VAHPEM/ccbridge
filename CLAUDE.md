@@ -69,7 +69,7 @@ merge, teardown). README.md is for users; this file is the map for changing the 
 | `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `ccbridge/web/` | board page (`board.js`, Terminal `term.js` and its plans dialog, xterm.js in `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area (list in `docs/ARCHITECTURE.md`) |
-| `docs/LESSONS.md` | past runs' traps: read before writing tests, safety checks or PTY code, or splitting work |
+| `docs/LESSONS.md` | past runs' traps: read before writing tests / verifies, safety checks, PTY or board-start code, or splitting work |
 
 **Group modules.** `cli.py` and `orchestrator.py` are facades. A new command: `cmd_*` in its group's `cli_*` module,
 subparser in `cli_parser.build_parser` (help order), re-export from `cli.py`; a new orchestrator function: its part's

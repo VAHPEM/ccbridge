@@ -1,7 +1,7 @@
 # Lessons: traps that cost a run, and what prevents them now
 
-Read before writing tests, safety or path checks, PTY / Terminal code, or splitting a run into parallel tasks. One
-section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
+Read before writing tests or verifies, safety or path checks, PTY / Terminal code, board start or macOS privacy work,
+or splitting a run into parallel tasks. One section per trap. Add one only when it changes how the next worker works (a one-off bug belongs in its test).
 
 ## Tests must be hermetic
 - **Trap:** a test or demo reaches the real `~/.ccbridge`, `~/.claude` or HOME.
@@ -91,6 +91,12 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Rule:** every verify must fail on the base code (`problem add --verify` / `set-verify` run it first; nothing runs
   the ones written into a task's checklist, so try them). A task keeps beacon's default `verify_timeout` (100 s): a
   whole-suite verify needs `--set verify_timeout=600` to 900.
+- **Trap:** a verify script that only works on a candidate, or that reads a crash as the expected exit code.
+- **Showed up:** the pre-run of `problem add --verify` / `set-verify` has `BEACON_CANDIDATE` empty
+  (`ledgerio.run_check`: there is no candidate yet). A demo-based check (`REVIEW_CODE="$BEACON_CANDIDATE"`) crashed on
+  the empty path, the crash exited 1, the check read that as "fixed", and the verify was refused as already passing.
+- **Rule:** take the tree as `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`; a crash (Traceback, missing file) is a
+  failure, never the expected exit code.
 
 ## Headless vs interactive transcripts
 - **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
@@ -143,6 +149,12 @@ section per trap. Add one only when it changes how the next worker works (a one-
 - **Rule:** `task finish` now restarts the board after a merge into ccbridge's checkout or a
   checkout-mode finish commit there (`orch_finish.restart_board`).
   A change that arrives another way (`git pull`, a hand merge or commit) still needs `ccbridge serve`.
+- **Second trap:** that restart runs in the finishing process, with the code it had loaded before the merge.
+- **Showed up:** the merge that made the board start through launchd restarted it the old way (direct spawn;
+  `doctor`: "board started by launchd" no).
+- **Rule:** after a merge that changes how the board starts (`boardserver`), check `ccbridge doctor` and run
+  `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`. Pane hosts live through a board restart, so a pane
+  keeps what it inherited until it is started again.
 
 ## Claude in Chrome needs a /login sign-in
 - **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
@@ -168,12 +180,44 @@ section per trap. Add one only when it changes how the next worker works (a one-
   the same way, from `helper_env` as well: a plan's verify runs repo code.
 - **Second trap (found by review):** the worker guard looked at kill tags only after seeing `CLAUDECODE`, so
   stripping that marker from a verify's environment opened `task finish` to it. Before dropping a variable, find
-  every check that reads it; the guard now treats a kill tag as a reason of its own.
+  every check that reads it. The guard now refuses any kill tag that is not the pane host's own, with or without
+  `CLAUDECODE` (`orch_base.refuse_inside_worker`; `-k guard_without_claudecode` in `tests/test_ccbridge.py`, pane
+  cases in `tests/test_term_pane_exemption.py`).
 
 ## "It answers" is not "it is recorded"
 
 - **Seen:** the suite failed now and then: the caller of a launchd board start read the previous
   `graph-server.start.json`, because `_spawn` writes the record only after the board answers.
-- **Rule:** a wait for a process another one starts must cover everything the caller reads next (here the pid file
-  and start mark naming the answering pid), not just the first sign of life.
+- **Rule:** a wait for a process another one starts must cover everything the caller reads next (here
+  `graph-server.pid` and the start mark naming the pid the board answers with in `X-Ccbridge-Pid`:
+  `boardserver._wait_current`, `-k start_record`), not just the first sign of life.
+
+## macOS privacy (TCC) charges the responsible process, not the program that asks
+- **Trap:** reading a denied Apple Event as a missing grant for Terminal or Claude, or detaching a process to give it
+  its own permissions.
+- **Showed up:** labhand `vm_status` failed with `OSStatus error -1743` in board panes although Ve had allowed
+  Terminal and Claude. tccd's log named the responsible process: Desktop Commander's `/usr/local/bin/node` (hardened
+  runtime, no apple-events entitlement), "Policy disallows prompt", so no entry ever appears in System Settings.
+  Every descendant inherits it, a detached one (ppid 1) too.
+- **Rule:** what needs its own attribution is started by launchd: the board through its LaunchAgent (`boardserver`;
+  `doctor` row "board started by launchd"), utmctl as a transient launchd job (labhand `docs/UTM.md`). Diagnose right
+  after the failure (zsh's builtin `log` shadows `/usr/bin/log`):
+  `/usr/bin/log show --last 30s --style compact --predicate 'process == "tccd"'`.
+
+## A worker's uncommitted tree after main moved
+- **Trap:** finishing a worktree whose files other tasks changed on main meanwhile.
+- **Showed up:** one task's docs conflicted with two tasks merged while it ran.
+- **Rule:** the worker updates its own tree: note `git rev-parse HEAD` (the old base), `git stash push -m <task id>`
+  (tracked files only, never `-u`: beacon's wiring is untracked), `git merge --ff-only main`, restore, resolve,
+  re-test. The stash list is shared by every worktree of the repo: restore your own entry with
+  `git stash apply <sha>` and drop that one, never a bare `pop`.
+- At finish, when main changed `CLAUDE.md`, teardown keeps `CLAUDE.md.beacon-bak` (it holds the old text, so it
+  differs): compare it with `git show <old base>:CLAUDE.md` before deleting it.
+
+## A re-armed `ccbridge watch` repeats what was already handled
+- **Trap:** treating each line of a new watch as news.
+- **Showed up:** re-arming it printed task done / job ended events that had already been handled.
+- **Rule:** what was printed is remembered in the watch process only (`cli_watch`: `seen` = task + signal, `finished`
+  = task ids). A new watch prints every signal still pending, and the done / abandoned line of each finished task it
+  watches: check `task show` and your notes before acting.
 

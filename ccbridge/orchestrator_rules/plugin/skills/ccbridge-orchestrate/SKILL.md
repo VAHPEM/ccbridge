@@ -65,6 +65,9 @@ independently verifiable done criterion (the behaviour, the test that fails with
 - **A verify must fail on the base code**: run each in the base checkout first. One that passes cannot tell done
   from not done: require test names the worker must add (`pytest -k <keyword>`, exit 5 when none exist) or a phrase
   not there yet. The whole suite is a regression gate inside a specific problem's verify, never its own problem.
+- `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
+  `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
+  expected exit code.
 - `verify_timeout` is 100 s for tasks (600 s for plans): raise it with `ccbridge config <task> verify_timeout=<s>
   --why ...`. A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
   yourself and `ccbridge verify`, or raise the limit and propose again.
@@ -89,10 +92,12 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 ## 4. Supervise until done
 - Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`
   (only your own ids). It prints ONE line per event that needs you (open question, candidate to verify, proposed
-  problem, job ended / needs orchestrator, stall, task done), nothing otherwise, never the same event twice, and
-  starts queued tasks like `tick`. Each line wakes you once: act on it (`task show`, `questions`, `problems`,
-  `digest`), then go back to waiting. No `/loop`, reminders or `tick --wait` loops while idle. Monitor is
-  session-scoped: re-arm it after a resume or restart (your notes say which ids). Stop it before the final report.
+  problem, job ended / needs orchestrator, stall, task done), nothing otherwise, never the same event twice within
+  one watch process, and starts queued tasks like `tick`. Each line wakes you once: act on it (`task show`,
+  `questions`, `problems`, `digest`), then go back to waiting. No `/loop`, reminders or `tick --wait` loops while
+  idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
+  replays what is still pending and the done lines of finished tasks it watches, so check your notes before acting.
+  Stop it before the final report.
 - **Before touching a task, re-read its dossier**: `ccbridge task show <task>` (only your own tasks). Never carry a fact
   from one task to another unless the spec says so.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
@@ -122,11 +127,18 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge of a worktree branch). A refused merge
   keeps the branch: hand it back to a worker (`task continue --note`). Read finish's output: a `.beacon-bak` that
   differs from its file (or `.beacon-bak.old*`) is kept and named; compare before deleting anything.
+- Main moved under a worker's uncommitted tree (check before finish): have the worker update it (`problem add`, or
+  `task continue --note`): note `git rev-parse HEAD`, `git stash push -m <task id>` (never `-u`: beacon's wiring is
+  untracked), `git merge --ff-only main`, `git stash apply <sha>` of its own entry (all worktrees share the stash
+  list: no bare `pop`), drop that entry, resolve, re-test. If main changed `CLAUDE.md`, finish keeps `CLAUDE.md.beacon-bak`: compare it
+  with `git show <old base>:CLAUDE.md` before deleting it.
 - Merge check: the repo's standard check on current main, in the background, output under `~/.ccbridge/scratch/`.
 - A whole-suite run while the Terminal tab is in use can fail the real-home guard (`~/.ccbridge/term/` gained
   entries): re-run with the tab idle; never relax the guard.
 - `ccbridge task finish` now restarts the board after a merge that changed `ccbridge/*.py`; a `git pull` or hand
-  merge still needs `ccbridge serve`.
+  merge still needs `ccbridge serve`. That restart runs the code finish loaded before the merge: after a merge that
+  changes how the board starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
+  `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
   merged (one writer for the docs, so no conflicts). Spec: the traps seen (how each showed up, the rule or test that
   now prevents it) from your notes, review findings and `task note`s; edits limited to `CLAUDE.md`, `docs/LESSONS.md`
@@ -174,6 +186,9 @@ Quick one-off: a brief (Goal / Context / Scope and constraints / Targets / Done 
 `lost`: the worktree keeps the edits, so `task continue <task> --note ...`; also check the lab VMs, Colima and jobs
 ended `failed`. A worker failure that looks like the bridge's (environment, wiring, MCP
 config) is yours to diagnose; the fix is still a worker task unless the bridge cannot start workers at all.
+`OSStatus -1743` (UTM, Finder): macOS charges the caller's responsible process, so granting Terminal / Claude may do
+nothing. Check `doctor`'s "board started by launchd" (on no: section 5's kickstart, then start the pane again);
+diagnosis in ccbridge `docs/LESSONS.md` (TCC) and labhand `docs/UTM.md`.
 
 ## 10. Detail behind the rules
 - **Direct edits**: check `ccbridge board` / `task list` before the small fix; anything bigger, or any doubt, goes to a
@@ -186,9 +201,9 @@ config) is yours to diagnose; the fix is still a worker task unless the bridge c
 - **Report** file name: `~/.ccbridge/reports/<repo name>/<yyyy-mm-dd>-<slug>.md`; short never means incomplete.
 - **Targets**: ARM64 Kali, ARM64 Windows, x86-64 via Windows-on-ARM emulation or a `linux/amd64` Colima container;
   ccbridge and beacon need only the Mac. Long detail goes into the report file.
-- **Lab**: workers use it through `--allow-labhand` (`~/labhand/CLAUDE.md`). UTM power needs macOS Automation
-  permission (else `utmctl` OSStatus -1743: start the VMs in the UTM window); after a Mac restart start the lab VMs
-  and Colima before a worker that needs them continues. Workers analysing a target or triaging a crash read
+- **Lab**: workers use it through `--allow-labhand` (`~/labhand/CLAUDE.md`). labhand runs `utmctl` as a launchd
+  job; if -1743 remains, see section 9 (meanwhile start the VMs in the UTM window). After a Mac restart start the lab
+  VMs and Colima before a worker that needs them continues. Workers analysing a target or triaging a crash read
   `~/labhand/skills/binary-analysis/SKILL.md` and `~/labhand/skills/vuln-research/SKILL.md` first.
 
 ## 11. Terminal repos: `new-repository` and the rename

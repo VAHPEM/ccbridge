@@ -165,15 +165,16 @@ const REPOS = [
 ];
 
 /** The board app (board.js createApp) with term.js wired in; opts: hash, xterm (default true), repos, panes,
- *  confirm (default true), noTerm (loadTerm rejects). */
+ *  confirm (default true), noTerm (loadTerm rejects), runs (runs.json's body), routes (more board API routes). */
 async function boot(opts) {
   opts = opts || {};
   const doc = W.makeDoc();
   const win = W.makeWin(opts.hash);
   win.location.host = "127.0.0.1:8765";
   win.location.protocol = "http:";
-  const runs = W.fixture("runs.json");
-  const srv = W.makeServer({ "/api/runs.json": { status: 200, body: runs } });
+  const runs = opts.runs || W.fixture("runs.json");
+  const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200, body: runs },
+    "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
   const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
@@ -219,7 +220,12 @@ async function boot(opts) {
     d.findAll((e) => e.tagName === "BUTTON")[yes ? 0 : 1].click();
     await W.settle();
   };
-  return { app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, dialog, answerDialog,
+  /** The board's dialog (plans / token details), on document.body outside #page; null when closed. */
+  const dlg = () => doc.body.byClass("dlg")[0] || null;
+  /** A Terminal repo row's plans button. */
+  const plansBtn = (key) => page().findAll((e) => e.getAttribute("data-k") === "tplans:" + key)[0] || null;
+  const key = async (k, extra) => { const ev = doc.dispatch("keydown", Object.assign({ key: k, target: doc.activeElement || doc.body }, extra || {})); await W.settle(); return ev; };
+  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

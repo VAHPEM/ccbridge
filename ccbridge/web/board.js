@@ -242,6 +242,21 @@
     const linked = new Set(Object.values(plan.links));
     return tasksOfPlan(runs, plan).filter((r) => !linked.has(r.id));
   }
+  const DONE_PLANS = 10;                // the plans dialog: finished plans shown (most recent first)
+  /** The board's project of a Terminal repo ({key, name, path}): its folder's basename, as runs.json names it. */
+  function termProject(repo) {
+    const p = str(repo && repo.path).replace(/\/+$/, "");
+    const base = p ? p.slice(p.lastIndexOf("/") + 1) : "";
+    return validProject(base) ? base : (repo && validProject(repo.name) ? repo.name : (repo && validProject(repo.key) ? repo.key : null));
+  }
+  /** A repo's plans for the Terminal tab's plans dialog: open / running ones, then the DONE_PLANS most recent
+   *  finished ones (`more`: how many finished ones are left out); each list most recent first. */
+  function repoPlans(runs, project) {
+    const all = runs.filter((r) => r.kind === "plan" && r.project === project)
+      .sort((a, b) => timeOf(b.created) - timeOf(a.created));
+    const done = all.filter((r) => !r.open && !isRunning(r));
+    return { open: all.filter((r) => r.open || isRunning(r)), done: done.slice(0, DONE_PLANS), more: Math.max(0, done.length - DONE_PLANS) };
+  }
   function needsByRun(needs) {
     const m = new Map();
     for (const n of needs) m.set(n.run, (m.get(n.run) || 0) + 1);
@@ -614,7 +629,7 @@
     repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, takeSecret, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
-    fmtTokens, normTokens, usageRows, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
+    fmtTokens, normTokens, usageRows, termProject, repoPlans, DONE_PLANS, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
   };
 
   // ---------------------------------------------------------------- the app
@@ -776,7 +791,10 @@
     /** Only the run the page shows needs its graph.json; the others' caches are dropped. */
     function graphIds() {
       const v = S.route.view;
-      return (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
+      const ids = (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
+      const dp = S.dlg && S.dlg.src.kind === "plans" ? S.dlg.src.plan : null;      // the plans dialog's wave board
+      if (validRunId(dp) && !ids.includes(dp)) ids.push(dp);
+      return ids;
     }
     function prune() {
       const keep = new Set(graphIds());
@@ -1069,23 +1087,15 @@
         add(crumb, anchor("#/", "s", "ccbridge"), el("span", "s", "/"), icon("i-repo"),
           anchor(routeHash({ view: "repo", project }), "o b", project), path ? el("span", "pill", shortHome(path)) : null);
       }
+      // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
       const nav = el("div");
-      if (!project) {
-        const term = r.view === "terminal";
-        const tc = T && T.repoCount() !== null ? T.repoCount() : S.repos.length;
-        const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
-        const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
-          el("span", null, "Terminal"), el("span", "c", String(tc)));
-        add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
-      } else {
-        const c = sideCounts(S.runs, S.needs, project);
-        const tab = r.view === "repo" ? r.tab : "runs";
-        for (const [t, label, ico, n] of [["runs", "Runs", "i-play", c.all], ["plans", "Plans", "i-plan", c.plans],
-          ["needs", "Needs you", "i-bell", c.needItems]]) {
-          add(nav, add(anchor(routeHash({ view: "repo", project, tab: t }), t === tab ? "on" : ""), icon(ico),
-            el("span", null, label), el("span", "c", String(n))));
-        }
-      }
+      const term = r.view === "terminal";
+      const tc = T && T.repoCount() !== null ? T.repoCount() : S.repos.length;
+      const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
+        el("span", null, "Terminal"), el("span", "c", String(tc)));
+      if (!term) repoTab.setAttribute("aria-current", "page"); else termTab.setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
@@ -1102,7 +1112,7 @@
       S.dlg = { src, btn, from: pageOfRoute(S.route) };
       if (!D) {
         const bk = el("div", "dlgbk");
-        const panel = el("div", "dlg");
+        const panel = el("div", src.kind === "plans" ? "dlg dplans" : "dlg");
         panel.setAttribute("role", "dialog");
         panel.setAttribute("aria-modal", "true");
         panel.setAttribute("tabindex", "-1");
@@ -1113,18 +1123,19 @@
       }
       S.dirty = true;
       render();
-      const x = dlgFocusables()[0];
+      const x = (src.kind === "plans" ? Array.from(D.panel.querySelectorAll(".dplan"))[0] : null) || dlgFocusables()[0];
       if (x) x.focus(); else D.panel.focus();
     }
     function closeDlg(refocus) {
       if (!S.dlg) return;
       const btn = S.dlg.btn;
+      const opener = S.dlg.src.kind === "plans" ? ".tplans" : ".tokb";
       S.dlg = null;
       if (D) { if (D.bk.parentNode) D.bk.parentNode.removeChild(D.bk); D = null; }
       S.dirty = true;
       render();
       if (!refocus) return;
-      const b = Array.from($("page").querySelectorAll(".tokb")).find((e) => e.getAttribute("data-k") === btn);
+      const b = Array.from($("page").querySelectorAll(opener)).find((e) => e.getAttribute("data-k") === btn);
       if (b) b.focus();
     }
     function dlgFocusables() { return D ? Array.from(D.panel.querySelectorAll(".dfoc")) : []; }
@@ -1167,6 +1178,7 @@
     }
     function dlgContent() {
       const src = S.dlg.src;
+      if (src.kind === "plans") return focusables(plansContent());
       const out = el("div");
       let title = src.key;
       let sub = "Repository";
@@ -1206,6 +1218,105 @@
           });
         }
       }
+      return out;
+    }
+    // ---- the Terminal tab's plans dialog (S.dlg.src = {kind: "plans", key: project, name: the repo's name, plan: the
+    // plan whose wave board shows, or null: the list}); term.js draws the opener (a repo row's plans button)
+    /** Every link and button inside the dialog joins its Tab cycle (trapTab walks `.dfoc`). */
+    function focusables(root) {
+      for (const e of root.findAll ? root.findAll(() => true) : root.querySelectorAll("*")) {
+        if ((e.tagName === "A" || e.tagName === "BUTTON") && !e.className.split(" ").includes("dfoc")) e.className = (e.className + " dfoc").trim();
+      }
+      return root;
+    }
+    function closeButton() {
+      const close = el("button", "dclose", "×");
+      close.setAttribute("type", "button");
+      close.setAttribute("aria-label", "Close");
+      onClick(close, () => closeDlg(true));
+      return close;
+    }
+    let planCounts = { runs: null, m: new Map() };   // project -> open / running plans, per runs.json answer
+    function openPlanCount(repo) {
+      const pj = termProject(repo);
+      if (!pj || !S.loaded) return 0;
+      if (planCounts.runs !== S.runs) {
+        const m = new Map();
+        for (const r of S.runs) if (r.kind === "plan" && (r.open || isRunning(r))) m.set(r.project, (m.get(r.project) || 0) + 1);
+        planCounts = { runs: S.runs, m };
+      }
+      return planCounts.m.get(pj) || 0;
+    }
+    function openPlans(repo) {
+      const project = termProject(repo);
+      if (!project || !isObj(repo) || !isStr(repo.key)) return;
+      openDlg({ kind: "plans", key: project, name: str(repo.name) || project, plan: null }, "tplans:" + repo.key);
+    }
+    /** The list <-> one plan's board, in the same dialog; the focus moves to the view's first control. */
+    function plansView(id) {
+      if (!S.dlg || S.dlg.src.kind !== "plans") return;
+      const back = S.dlg.src.plan;
+      S.dlg.src = Object.assign({}, S.dlg.src, { plan: id });
+      S.dirty = true;
+      render();
+      if (!D) return;
+      D.panel.scrollTop = 0;
+      const f = id ? Array.from(D.panel.querySelectorAll(".dback"))[0]
+        : Array.from(D.panel.querySelectorAll(".dplan")).find((e) => e.getAttribute("data-k") === "pl:" + back);
+      if (f) f.focus();
+      if (id) pollSoon();                             // its graph.json (graphIds)
+    }
+    function planRow(p) {
+      const b = keyed(el("button", "dplan"), "pl:" + p.id);
+      b.setAttribute("type", "button");
+      b.setAttribute("title", stripTitle(p.title));
+      add(b, icon(runIcon(p)), el("span", "dpt", stripTitle(p.title)),
+        el("span", "dps", p.total !== null ? (p.done || 0) + " of " + p.total + " steps" : "—"),
+        el("span", "dpw", fmtWhen(p.created, now()) || "—"), el("span", "dpd", liveDur(p.duration_s, p.open) || "—"));
+      onClick(b, () => plansView(p.id));
+      return b;
+    }
+    function plansContent() {
+      const src = S.dlg.src;
+      const out = el("div");
+      if (src.plan) {
+        const plan = S.byId.get(src.plan) || null;
+        const title = plan ? stripTitle(plan.title) : src.plan;
+        const back = el("button", "dback", "‹ Plans");
+        back.setAttribute("type", "button");
+        back.setAttribute("aria-label", "Back to the plans of " + src.name);
+        onClick(back, () => plansView(null));
+        add(out, add(el("div", "dhead"), add(el("div", "dht"), back, el("div", "dtitle", title),
+          el("div", "dmu", src.name + " · plan")), closeButton()));
+        D.panel.setAttribute("aria-label", src.name + " · " + title);
+        if (!plan) { out.append(el("div", "dsec dmu", S.loaded ? "This plan is no longer on the board." : "Loading…")); return out; }
+        const gs = S.graphs.get(plan.id);
+        if (!gs) { out.append(keyed(el("div", "dsec dmu", "Loading the wave board…"), "dload")); return out; }
+        const g = gs.status === "ok" ? gs.g : null;
+        if (!g) {
+          out.append(keyed(el("div", "dsec dmu", gs.status === "missing" ? "No wave graph yet (beacon writes graph.json): its tasks in one column."
+            : "The wave graph could not be shown (" + words(gs.status) + "): its tasks in one column."), "dnog"));
+        }
+        out.append(add(keyed(el("div", "dboard"), "dboard:" + plan.id), ...planBoard(plan, g, null)));
+        return out;
+      }
+      D.panel.setAttribute("aria-label", src.name + " · Plans");
+      add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans"),
+        el("div", "dmu", "Plans in " + src.key)), closeButton()));
+      const pl = repoPlans(S.runs, src.key);
+      if (!S.loaded) { out.append(el("div", "dsec dmu", "Loading…")); return out; }
+      if (!pl.open.length && !pl.done.length) { out.append(keyed(el("div", "dsec dempty", "No plans for this repo yet"), "dempty")); return out; }
+      const section = (label, list, k) => {
+        if (!list.length) return;
+        const sec = keyed(el("div", "dpsec"), k);
+        add(sec, add(el("div", "dsh"), el("span", null, label), el("span", "c", String(list.length))));
+        for (const p of list) sec.append(planRow(p));
+        out.append(sec);
+      };
+      section("Running / open", pl.open, "ds:open");
+      section("Finished", pl.done, "ds:done");
+      if (pl.more) out.append(keyed(anchor(routeHash({ view: "repo", project: src.key, tab: "plans" }), "dmore",
+        pl.more + " older finished plans in Repositories"), "dmore"));
       return out;
     }
     function renderDlg() {
@@ -1309,7 +1420,7 @@
       const c = sideCounts(S.runs, S.needs, project, S.handling);
       const side = el("aside", "side");
       const base = { view: "repo", project, tab: "runs" };
-      const on = (s) => r.view === "repo" && r.tab === "runs" && r.side === s && !r.plan;
+      const on = (s) => r.view === "repo" && ((r.tab === "runs" && r.side === s && !r.plan) || (r.tab === "needs" && s === "needs"));
       const run = r.view === "run" ? S.byId.get(r.id) : null;
       const runPlan = run ? planOf(run) : null;
       add(side, el("h4", null, "Runs"),
@@ -1500,7 +1611,7 @@
     // ---- #/r/<project>/plan/<id>
     function taskDur(t) { return isRunning(t) || !t.open ? liveDur(t.duration_s, t.open) : words(t.status); }
     /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip). */
-    function stepBox(step) {
+    function stepBox(step, project) {
       const t = step.task;
       const label = step.pid + " · " + step.title;
       if (!step.taskId) {
@@ -1511,7 +1622,7 @@
         d.setAttribute("title", label);
         return d;
       }
-      const a = anchor(t ? runRoute(t) : routeHash({ view: "run", project: S.route.project, id: step.taskId }),
+      const a = anchor(t ? runRoute(t) : routeHash({ view: "run", project: project || S.route.project, id: step.taskId }),
         "job" + (t && isRunning(t) ? " on" : ""));
       add(a, icon(t ? runIcon(t) : "i-todo"),
         add(el("span", "jt"), el("span", "jn", t ? stripTitle(t.title) : step.taskId), el("span", "js", label)),
@@ -1523,13 +1634,13 @@
       const lay = planLayout(plan, g, S.runs);
       if (lay.grid) {                     // no wave labels: a wrapping grid in plan order, no columns
         const grid = el("div", "graph sgrid");
-        for (const s of lay.grid) grid.append(stepBox(s));
+        for (const s of lay.grid) grid.append(stepBox(s, plan.project));
         return [grid];
       }
       const graph = el("div", "graph");
       lay.cols.forEach((c, i) => {
         if (i) graph.append(el("div", "link"));
-        const boxes = c.steps.map(stepBox).concat(c.tasks.map(taskBox));
+        const boxes = c.steps.map((s) => stepBox(s, plan.project)).concat(c.tasks.map(taskBox));
         const col = add(keyed(el("div", "col"), "col:" + c.label), el("h5", null, c.label));
         const subs = keyed(el("div", "wcols"), "wcols");
         chunk(boxes, COL_MAX).forEach((part, k) => {
@@ -1543,7 +1654,7 @@
       if (!lay.loose.length) return [graph];
       const row = add(keyed(el("div", "nowave"), "nowave"), el("h5", null, "Steps without a wave"));
       const grid = el("div", "sgrid");
-      for (const s of lay.loose) grid.append(stepBox(s));
+      for (const s of lay.loose) grid.append(stepBox(s, plan.project));
       return [graph, add(row, grid)];
     }
     /** A task of the plan as a graph box (the "Tasks" column of a plan without graph.json). */
@@ -1563,6 +1674,42 @@
           plan && plan.total !== null ? (plan.done || 0) + "/" + plan.total : (g ? problemsOf(g).length : null)],
         [routeHash(Object.assign({}, base, { tab: "timeline" })), "Timeline", r.tab === "timeline", g ? timelineItems(g).length : null],
       ]);
+    }
+    /**
+     * A plan's board, shared by the plan page (Summary) and the Terminal tab's plans dialog: the stats row, the wave
+     * graph (waveGraph) and the "Not linked to a step" list below it. `r`: the route whose page / pager the list
+     * uses (the plan page); null in the dialog: the list's first PAGE_ROWS rows and a link to the plan page.
+     */
+    function planBoard(plan, g, r) {
+      const tasks = tasksOfPlan(S.runs, plan);
+      const ids = new Set([plan.id].concat(tasks.map((t) => t.id)));
+      const nNeeds = S.needs.filter((n) => ids.has(n.run)).length;
+      const b = el("div", "box");
+      const sum = el("div", "sum");
+      const kv = (k, v) => sum.append(add(el("div"), el("span", null, k), el("b", null, v)));
+      kv("Status", plan.open ? "In progress" : words(plan.status));
+      kv("Started", fmtWhen(plan.created, now()) || "—");
+      kv("Duration", liveDur(plan.duration_s, plan.open) || "—");
+      kv("Steps", plan.total !== null ? (plan.done || 0) + " of " + plan.total + " done" : "—");
+      kv("Tasks", tasks.length + " · " + tasks.filter(isRunning).length + " running");
+      kv("Needs you", nNeeds ? String(nNeeds) : "nothing");
+      add(b, sum, ...waveGraph(plan, g));
+      const out = [b];
+      const loose = g ? unlinkedTasks(plan, S.runs) : [];
+      if (!loose.length) return out;                  // below the graph, never a column of it; paged like the run lists
+      const u = keyed(box("Not linked to a step", [el("span", "c", String(loose.length))]), "unlinked");
+      u.className = "box mt unlinked";
+      const pg = r ? pageOf(loose, r.page) : { rows: loose.slice(0, PAGE_ROWS) };
+      const nbr = needsByRun(S.needs);
+      const hbr = handlingByRun();
+      for (const t of pg.rows) u.append(runRow(t, nbr, hbr));
+      out.push(u);
+      if (r) out.push(pager(r, pg));
+      else if (loose.length > PAGE_ROWS) {
+        out.push(keyed(anchor(routeHash({ view: "plan", project: plan.project, id: plan.id }), "dmore",
+          (loose.length - PAGE_ROWS) + " more on the plan page"), "dmore"));
+      }
+      return out;
     }
     function renderPlan(page) {
       const r = S.route;
@@ -1585,30 +1732,7 @@
         main.append(missingNote(null, r.id, gs || (S.loaded ? { status: "missing" } : null)));
         if (g) { const c = stepsBox(r.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
       } else {
-        const tasks = tasksOfPlan(S.runs, plan);
-        const ids = new Set([plan.id].concat(tasks.map((t) => t.id)));
-        const nNeeds = S.needs.filter((n) => ids.has(n.run)).length;
-        const b = el("div", "box");
-        const sum = el("div", "sum");
-        const kv = (k, v) => sum.append(add(el("div"), el("span", null, k), el("b", null, v)));
-        kv("Status", plan.open ? "In progress" : words(plan.status));
-        kv("Started", fmtWhen(plan.created, now()) || "—");
-        kv("Duration", liveDur(plan.duration_s, plan.open) || "—");
-        kv("Steps", plan.total !== null ? (plan.done || 0) + " of " + plan.total + " done" : "—");
-        kv("Tasks", tasks.length + " · " + tasks.filter(isRunning).length + " running");
-        kv("Needs you", nNeeds ? String(nNeeds) : "nothing");
-        add(b, sum, ...waveGraph(plan, g));
-        main.append(b);
-        const loose = g ? unlinkedTasks(plan, S.runs) : [];
-        if (loose.length) {               // below the graph, never a column of it; paged like the run lists
-          const u = keyed(box("Not linked to a step", [el("span", "c", String(loose.length))]), "unlinked");
-          u.className = "box mt unlinked";
-          const pg = pageOf(loose, r.page);
-          const nbr = needsByRun(S.needs);
-          const hbr = handlingByRun();
-          for (const t of pg.rows) u.append(runRow(t, nbr, hbr));
-          add(main, u, pager(r, pg));
-        }
+        add(main, ...planBoard(plan, g, r));
         if (g) { const c = stepsBox(plan.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
         else { const m = missingNote(plan, r.id, gs); m.className = "box mt"; main.append(m); }
       }
@@ -1669,6 +1793,7 @@
         T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
           setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
           go: (key) => navigate({ view: "terminal", term: key }, true),
+          plans: { count: openPlanCount, open: (repo) => openPlans(repo) },
           loginSecret: termSecret }));
         termSecret = null;
       }).catch(() => { Tfail = true; }).then(() => { Tloading = false; S.dirty = true; render(); });
@@ -1680,6 +1805,7 @@
       setClass(page, "tpage");
       if (page.childNodes.length !== 1 || page.childNodes[0] !== T.host) page.replaceChildren(T.host);
       T.show(S.route.term);
+      if (T.plansChanged) T.plansChanged();          // the repo rows' plans badges follow the runs
       return true;
     }
 

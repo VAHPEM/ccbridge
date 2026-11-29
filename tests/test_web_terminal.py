@@ -133,7 +133,7 @@ class TabRoute(unittest.TestCase):
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
         self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal3", "#/terminal", "on"]])  # /api/term/repos count
         self.assertEqual(out["picked"][1], ["Terminal3", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Runs", "Plans", "Needs you"])            # repo pages: their own tabs
+        self.assertEqual(out["repo"], ["Repositories", "Terminal"])              # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
@@ -1030,7 +1030,7 @@ class Fallback(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return [msg, t.page().className, t.$("nav").childNodes.map(txt)[0]];
         """)
-        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Runs63"])
+        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Repositories7"])
 
     def test_fallback_adapter_documented_api(self):
         out = run_node("""
@@ -1160,3 +1160,245 @@ class LoginLocked(unittest.TestCase):
         self.assertEqual(out, [{"secret": "abc", "hash": "#/terminal"},
                                {"secret": "abc", "hash": "#/terminal/mast?x=1"}, None, None,
                                {"secret": "", "hash": "#/terminal"}])
+
+
+# ---------------------------------------------------------------------------------------------- FP: plans dialog
+PLAN = "t1127-085000-plan-run-board"
+MAST_PLAN = "t1127-084800-plan-publish-mast"
+# JS: runs.json with `n` extra finished plans in ccbridge (created one hour apart, the newest first) and long titles
+PLANS_JS = """
+const runsWith = (n) => {
+  const body = JSON.parse(JSON.stringify(H.board.__fixture || require(%s)));
+  const base = body.runs.find((r) => r.id === %s);
+  for (let i = 0; i < n; i++) {
+    const p = JSON.parse(JSON.stringify(base));
+    p.id = "t1126-" + String(100000 + i) + "-plan-old-" + i; p.open = false; p.status = "done"; p.links = {};
+    p.title = "Old plan " + i + (i === 0 ? " with a very long title ".repeat(8) : "");
+    p.created = new Date(Date.UTC(2026, 10, 26, 20 - i, 0, 0)).toISOString(); p.duration_s = 3600 + i * 60; p.done = 3; p.total = 3;
+    body.runs.push(p);
+  }
+  return body;
+};
+const rowsOf = (d) => d.byClass("dplan").map((b) => [b.getAttribute("data-k"), txt(b.byClass("dpt")[0]), txt(b.byClass("dps")[0]),
+  txt(b.byClass("dpw")[0]), txt(b.byClass("dpd")[0]), b.byClass("ico")[0].className]);
+""" % (json.dumps(os.path.join(ROOT, "tests", "fixtures", "webboard", "runs.json")), json.dumps(PLAN))
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class TermPlansList(unittest.TestCase):
+    def test_term_plans_list_button_on_each_row(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal"});
+          await t.timers.fire();
+          const rows = t.page().byClass("trepow");
+          const shape = rows.map((w) => w.childNodes.map((c) => c.tagName + "." + c.className.split(" ")[0]));
+          const btns = ["ccbridge", "mast", "labhand"].map((k) => { const b = t.plansBtn(k);
+            return [b.tagName, b.getAttribute("type"), b.getAttribute("aria-label"), b.byClass("tpc").map(txt), b.byClass("tpl").length]; });
+          const before = t.ts.log.length;
+          t.plansBtn("ccbridge").click(); await t.settle();
+          return {shape, btns, hash: t.win.location.hash, panes: t.ts.log.slice(before).map((l) => l.path), cards: t.cards().length,
+                  open: !!t.dlg(), focusIn: t.dlg().findAll((e) => e === t.doc.activeElement).length};
+        """)
+        self.assertEqual(out["shape"][0], ["BUTTON.tdel", "A.trepo", "BUTTON.tplans"])      # trash left, plans right edge
+        self.assertEqual(out["btns"], [["BUTTON", "button", "Plans of ccbridge", ["1"], 1],
+                                       ["BUTTON", "button", "Plans of mast", ["1"], 1],
+                                       ["BUTTON", "button", "Plans of labhand", [], 1]])     # no badge at 0
+        self.assertEqual(out["hash"], "#/terminal")                   # never selects the repo
+        self.assertEqual(out["panes"], [])                            # never starts panes
+        self.assertEqual(out["cards"], 0)
+        self.assertTrue(out["open"])
+        self.assertEqual(out["focusIn"], 1)
+
+    def test_term_plans_list_sections_order_and_cap(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal/ccbridge", runs: runsWith(12)});
+          await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          const d = t.dlg();
+          return {title: txt(d.byClass("dtitle")[0]), label: d.getAttribute("aria-label"), role: d.getAttribute("role"),
+                  modal: d.getAttribute("aria-modal"), cls: d.className, secs: d.byClass("dsh").map(txt),
+                  open: rowsOf(d.byClass("dpsec")[0]), done: rowsOf(d.byClass("dpsec")[1]),
+                  more: [txt(d.byClass("dmore")[0]), d.byClass("dmore")[0].getAttribute("href")]};
+        """)
+        self.assertEqual(out["title"], "ccbridge · Plans")
+        self.assertEqual(out["label"], "ccbridge · Plans")
+        self.assertEqual((out["role"], out["modal"]), ("dialog", "true"))
+        self.assertEqual(out["cls"], "dlg dplans")
+        self.assertEqual(out["secs"], ["Running / open1", "Finished10"])
+        self.assertEqual([r[0] for r in out["open"]], ["pl:" + PLAN])
+        self.assertEqual(out["open"][0][1:3], ["Run board: one page for a whole run", "2 of 7 steps"])
+        self.assertEqual(len(out["done"]), 10)                                  # the 10 most recent finished
+        self.assertEqual([r[1][:10] for r in out["done"][:3]], ["Old plan 0", "Old plan 1", "Old plan 2"])   # newest first
+        self.assertTrue(out["done"][0][1].startswith("Old plan 0 with a very long title"))
+        self.assertEqual(out["done"][1][2:], ["3 of 3 steps", "yesterday 19:00", "1h 01m", "ico i-ok"])
+        self.assertEqual(out["more"], ["2 older finished plans in Repositories", "#/r/ccbridge/plans"])
+
+    def test_term_plans_list_empty_and_single(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal"});
+          await t.timers.fire();
+          t.plansBtn("labhand").click(); await t.settle();
+          const empty = [txt(t.dlg().byClass("dtitle")[0]), txt(t.dlg().byClass("dempty")[0]), t.dlg().byClass("dplan").length];
+          await t.key("Escape");
+          const closed = [t.dlg(), t.doc.activeElement === t.plansBtn("labhand")];
+          t.plansBtn("mast").click(); await t.settle();
+          return {empty, closed, mast: [t.dlg().byClass("dsh").map(txt), rowsOf(t.dlg()).map((r) => r[1])]};
+        """)
+        self.assertEqual(out["empty"], ["labhand · Plans", "No plans for this repo yet", 0])
+        self.assertEqual(out["closed"], [None, True])               # Escape closes, focus back on the plans button
+        self.assertEqual(out["mast"], [["Running / open1"], ["Publish Mast on GitHub"]])
+
+    def test_term_plans_list_keyboard_and_badge_poll(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal", runs: runsWith(2)});
+          await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          const foc = t.dlg().byClass("dfoc");
+          const first = t.doc.activeElement.getAttribute("data-k");
+          foc[foc.length - 1].focus();
+          const tab = await t.key("Tab");
+          const wrapped = t.doc.activeElement === foc[0];
+          await t.key("Tab", {shiftKey: true});
+          const back = t.doc.activeElement === foc[foc.length - 1];
+          // the poll closes the mast plan: its badge goes, the open dialog keeps its rows (patched in place)
+          const row = t.dlg().byClass("dplan")[0];
+          const body = runsWith(2);
+          body.runs.find((r) => r.id === %s).open = false;
+          body.runs.find((r) => r.id === %s).status = "done";
+          t.srv.routes["/api/runs.json"].body = body;
+          await t.timers.fire();
+          const badges = ["ccbridge", "mast"].map((k) => t.plansBtn(k).byClass("tpc").map(txt));
+          // the backdrop closes it too
+          const bk = t.doc.body.byClass("dlgbk")[0];
+          bk.dispatch("click", {target: bk}); await t.settle();
+          return {first, prevented: !!tab.defaultPrevented, wrapped, back, same: t.doc.body.byClass("dplan").length === 0 && !!row,
+                  badges, closed: t.dlg(), focus: t.doc.activeElement === t.plansBtn("ccbridge")};
+        """ % (json.dumps(MAST_PLAN), json.dumps(MAST_PLAN)))
+        self.assertEqual(out["first"], "pl:" + PLAN)                # the first plan row has the focus
+        self.assertTrue(out["prevented"] and out["wrapped"] and out["back"])   # Tab stays inside
+        self.assertEqual(out["badges"], [["1"], []])
+        self.assertIsNone(out["closed"])
+        self.assertTrue(out["focus"])
+
+    def test_term_plans_list_logic(self):
+        out = run_node("""
+          const runs = B.normalizeRuns(require(%s)).runs;
+          const pl = B.repoPlans(runs, "ccbridge");
+          return {proj: [B.termProject({key: "x", name: "x", path: "/Users/ve/work/mast/"}), B.termProject({key: "k", name: "n", path: ""}),
+                         B.termProject({key: "k", name: "bad name/", path: ""})],
+                  open: pl.open.map((p) => p.id), done: pl.done.length, more: pl.more, none: B.repoPlans(runs, "labhand"), cap: B.DONE_PLANS};
+        """ % json.dumps(os.path.join(ROOT, "tests", "fixtures", "webboard", "runs.json")))
+        self.assertEqual(out["proj"], ["mast", "n", "k"])
+        self.assertEqual(out["open"], [PLAN])
+        self.assertEqual((out["done"], out["more"]), (0, 0))
+        self.assertEqual(out["none"], {"open": [], "done": [], "more": 0})
+        self.assertEqual(out["cap"], 10)
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class TermPlanWaves(unittest.TestCase):
+    def test_term_plan_waves_board_like_plan_page(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/r/ccbridge/plan/" + %s});
+          await t.timers.fire();
+          const pageBoard = t.page().byClass("box").find((b) => b.byClass("sum").length);
+          const plan = {sum: txt(pageBoard.byClass("sum")[0]), graph: txt(pageBoard.byClass("graph")[0]),
+                        hrefs: pageBoard.findAll((e) => e.tagName === "A").map((a) => a.getAttribute("href"))};
+          await t.go("#/terminal"); await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          const d = t.dlg();
+          const box = d.byClass("dboard")[0].byClass("box")[0];
+          return {plan, back: [txt(d.byClass("dback")[0]), t.doc.activeElement === d.byClass("dback")[0]],
+                  title: txt(d.byClass("dtitle")[0]), label: d.getAttribute("aria-label"),
+                  sum: txt(box.byClass("sum")[0]), graph: txt(box.byClass("graph")[0]),
+                  cols: box.byClass("col").map((c) => txt(c.childNodes[0])), links: box.byClass("link").length,
+                  hrefs: box.findAll((e) => e.tagName === "A").map((a) => a.getAttribute("href")),
+                  card: [txt(box.byClass("jn")[0]), txt(box.byClass("js")[0]), txt(box.byClass("d")[0])],
+                  unlinked: d.byClass("unlinked").map((u) => txt(u.byClass("bh")[0])),
+                  fetched: t.srv.log.some((l) => l.path === "/api/run/" + %s + ".json"), hash: t.win.location.hash};
+        """ % (json.dumps(PLAN), json.dumps(PLAN)))
+        self.assertEqual(out["back"], ["‹ Plans", True])
+        self.assertEqual(out["title"], "Run board: one page for a whole run")
+        self.assertEqual(out["label"], "ccbridge · Run board: one page for a whole run")
+        self.assertEqual(out["sum"], out["plan"]["sum"])                  # the plan page's stats row, same renderer
+        self.assertTrue(out["sum"].startswith("StatusIn progressStarted"))
+        for k in ("Duration", "Steps2 of 7 done", "Tasks5 · 3 running", "Needs you2"):
+            self.assertIn(k, out["sum"])
+        self.assertEqual(out["graph"], out["plan"]["graph"])
+        self.assertEqual(out["hrefs"], out["plan"]["hrefs"])
+        self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
+        self.assertEqual(out["links"], 2)                                 # the connectors between waves
+        self.assertEqual(out["card"], ["ccbridge — the run board API (read-only JSON for the page)",
+                                       "P1 · run board API (read-only JSON, ETag, CSP)", "2h 56m"])
+        self.assertEqual(out["unlinked"], ["Not linked to a step1"])
+        self.assertTrue(out["fetched"])
+        self.assertEqual(out["hash"], "#/terminal")
+
+    def test_term_plan_waves_back_card_click_and_poll(self):
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal/ccbridge"});
+          await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          const graph = t.dlg().byClass("graph")[0];
+          graph.scrollLeft = 420;
+          const card = t.dlg().byClass("job")[0];
+          // a poll changes a task's duration: patched in place, same nodes, scroll kept
+          const body = JSON.parse(JSON.stringify(t.srv.routes["/api/runs.json"].body));
+          body.runs.find((r) => r.id === "t1127-090504-ccbridge-run-board-api").duration_s = 99999;
+          t.srv.routes["/api/runs.json"].body = body;
+          await t.timers.fire();
+          const g2 = t.dlg().byClass("graph")[0];
+          const poll = [g2 === graph, g2.scrollLeft, t.dlg().byClass("job")[0] === card, txt(t.dlg().byClass("job")[0].byClass("d")[0])];
+          // back to the list: the plan row gets the focus
+          t.dlg().byClass("dback")[0].click(); await t.settle();
+          const back = [t.dlg().byClass("dplan").length, t.doc.activeElement.getAttribute("data-k")];
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          // a task card opens that task's page in Repositories and closes the dialog
+          const a = t.dlg().byClass("job").find((e) => e.tagName === "A");
+          const href = a.getAttribute("href");
+          a.click(); await t.settle();
+          return {poll, back, href, hash: t.win.location.hash, closed: t.dlg(), tab: t.$("nav").childNodes.map((x) => x.className)};
+        """)
+        self.assertEqual(out["poll"], [True, 420, True, "1d 3h"])
+        self.assertEqual(out["back"], [1, "pl:" + PLAN])
+        self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
+        self.assertEqual(out["hash"], out["href"])
+        self.assertIsNone(out["closed"])
+        self.assertEqual(out["tab"], ["on", ""])                         # Repositories selected
+
+    def test_term_plan_waves_many_waves_and_missing_graph(self):
+        out = run_node(PLANS_JS + """
+          const g = JSON.parse(JSON.stringify(H.board.__g || require(%s)));
+          g.nodes.forEach((n, i) => { if (n.kind === "problem" && !n.parent) n.title = n.id + ": wave " + (i + 1) + ": step " + (i + 1); });
+          const t = await H.boot({hash: "#/terminal", routes: {["/api/run/" + %s + ".json"]: {status: 200, body: g}}});
+          await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          const many = [t.dlg().byClass("col").map((c) => txt(c.childNodes[0])), t.dlg().byClass("link").length];
+          await t.key("Escape");
+          const esc = [t.dlg(), t.doc.activeElement === t.plansBtn("ccbridge")];
+          t.plansBtn("mast").click(); await t.settle();
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          return {many, esc, missing: [txt(t.dlg().byClass("dtitle")[0]), txt(t.dlg().byClass("dsec")[0]),
+                                       t.dlg().byClass("col").map((c) => txt(c.childNodes[0])), t.dlg().byClass("sum").length]};
+        """ % (json.dumps(os.path.join(ROOT, "tests", "fixtures", "webboard", "plan_graph.json")), json.dumps(PLAN)))
+        self.assertEqual(out["many"], [["Wave %d" % i for i in range(1, 8)], 6])   # 7 waves, 6 connectors
+        self.assertEqual(out["esc"], [None, True])
+        self.assertEqual(out["missing"][0], "Publish Mast on GitHub")
+        self.assertEqual(out["missing"][1], "No wave graph yet (beacon writes graph.json): its tasks in one column.")
+        self.assertEqual(out["missing"][2:], [["Tasks"], 1])
+
+    def test_term_plan_waves_one_renderer_and_css(self):
+        js = code_only(read("board.js"))
+        self.assertEqual(js.count('"Not linked to a step"'), 1)            # planBoard: one implementation
+        self.assertEqual(js.count('kv("Steps"'), 1)
+        self.assertEqual(len(re.findall(r"function waveGraph\(", js)), 1)
+        self.assertEqual(len(re.findall(r"(?<!function )planBoard\(plan, g, (r|null)\)", js)), 2)   # the plan page and the dialog
+        css = read("board.css")
+        self.assertRegex(css, r"\.dlg\.dplans\{[^}]*max-height:86vh;overflow:auto")
+        self.assertRegex(css, r"\.graph\{[^}]*overflow-x:auto")                  # many waves scroll sideways
+        self.assertRegex(css, r"\.tplans:hover,\.tplans:focus-visible\{color:var\(--ac\)")
+        term = code_only(read("term.js"))
+        self.assertIn('"Plans of " + r.name', term)

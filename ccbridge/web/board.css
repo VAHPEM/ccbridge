@@ -268,3 +268,30 @@ border-bottom:0;border-radius:2px 2px 0 0}
 .tside{border-right:0;padding-right:0;max-height:240px}
 .tgrid,.tgrid.n3,.tgrid.n4{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:minmax(360px,auto)}
 .tgrid.n3 .tterm{grid-row:auto}.tgrid.max{grid-auto-rows:70vh}}
+/* Terminal tab: a repo row's plans button (right edge, quiet like the trash can) and the board's plans dialog */
+.trepow .trepo{padding-right:34px}
+.tplans{position:absolute;top:12px;right:5px;min-width:22px;height:24px;display:flex;align-items:center;justify-content:center;gap:4px;
+padding:0 3px;border:0;border-radius:4px;background:none;color:var(--mu);cursor:pointer;font:inherit}
+.tplans:hover,.tplans:focus-visible{color:var(--ac);background:color-mix(in srgb,var(--ac) 15%,transparent)}
+.tpl{position:relative;width:13px;height:12px;box-sizing:border-box;border:1.5px solid currentColor;border-radius:2px}
+.tpl::before,.tpl::after{content:"";position:absolute;top:1px;bottom:1px;width:1.5px;background:currentColor}
+.tpl::before{left:2.5px}.tpl::after{right:2.5px}
+.tpc{min-width:14px;height:14px;padding:0 4px;box-sizing:border-box;border-radius:7px;background:var(--ac);color:var(--bg);
+font-size:10px;font-weight:600;line-height:14px;text-align:center}
+.trepow:has(.tpc) .trepo{padding-right:52px}
+.dlgbk:has(.dplans){padding-top:6vh}
+.dlg.dplans{width:1180px;max-width:100%;max-height:86vh;overflow:auto;box-sizing:border-box}
+.dplans .dpsec{margin-bottom:6px}.dplans .dsh{display:flex;align-items:center;gap:8px}
+.dplans .dsh .c{background:var(--bd);border-radius:2em;padding:0 7px;font-size:12px;font-weight:500;letter-spacing:0;text-transform:none}
+.dplan{display:grid;grid-template-columns:16px minmax(0,1fr) 110px 110px 70px;gap:12px;align-items:center;width:100%;
+padding:9px 12px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);color:var(--fg);font:inherit;font-size:14px;
+text-align:left;cursor:pointer;margin-top:6px}
+.dplan:hover{border-color:var(--mu)}.dplan:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.dplan .dpt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dplan .dps,.dplan .dpw,.dplan .dpd{color:var(--mu);font-size:12px;white-space:nowrap;text-align:right}
+.dback{font:inherit;font-size:13px;padding:2px 8px 2px 4px;margin:0 0 6px -4px;border:0;border-radius:6px;background:none;
+color:var(--ac);cursor:pointer}
+.dback:hover{background:var(--hover)}.dback:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.dempty{color:var(--mu);padding:24px 0;text-align:center}
+.dmore{display:inline-block;margin-top:10px;font-size:13px}
+.dboard .graph{max-width:100%}

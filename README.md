@@ -344,6 +344,10 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   shows one "Tasks" column of its tasks (wrapped the same way; `ccbridge refresh-graphs` gives it its steps).
   The plan's tasks that no step links are listed under "Not linked to a step", 20 per page with the same
   numbered pager as the run lists.
+  Every page keeps the one top row "Repositories / Terminal" (Repositories selected on a repository's pages);
+  a repository's views (All runs, Running, Needs you, Waiting on Claude, its plans, Tasks without a plan) are
+  in its left column. The old `#/r/<project>/plans` and `#/r/<project>/needs` links still open the plans list
+  and the repository's "Needs you" items.
   The page reads a JSON API, which you can also read yourself:
   - `GET /api/runs.json` (Contract B v2): `{"schema": "ccbridge.runs/2", "generated", "slots":
     {"running", "max"}, "repos": [...], "runs": [...], "needs": [...]}`.
@@ -378,7 +382,7 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     `{"total_7d", "total_24h", "total_1h", "by_repo", "other_repos"}` (`other_repos`: known repos with interactive usage
     and no runs; they are in the totals and `by_repo`, not in `repos`).
 - **"Needs you" means you.** The page's "Needs you" (purple: its header count, the tab title
-  "(N) ccbridge", a repository's "Needs you" tab and sidebar entry, the "N needs you" badge on runs) counts
+  "(N) ccbridge", a repository's "Needs you" sidebar entry, the "N needs you" badge on runs) counts
   and lists only `who == "ve"` items; with none it says "Nothing needs your decision." Everything the
   orchestrator (Claude, in its own session) is working through sits in a quiet panel under it on the home
   page, "Claude is handling (N)", in neutral colours with plain sentences ("Ready to merge — Claude is
@@ -443,6 +447,14 @@ fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has ex
 (Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
 the repo opens is stopped, and a one-line notice beside the repo's name says so, with a **Stop** button if the stop
 failed.)
+
+**A repo's plans.** The plans button at the right edge of a repo's row in the sidebar (a small board icon, with
+a badge counting its open / running plans) opens a dialog "<repo> · Plans" in the middle of the page, without
+selecting the repo or starting panes: "Running / open" plans, then the 10 most recent "Finished" ones, each with
+its status, title, steps done, start and duration (most recent first). Click a plan for its wave board in the same
+dialog, the same as the plan page's Summary (stats row, one column per wave, the "Not linked to a step" list;
+many waves scroll sideways); "‹ Plans" goes back, a task card opens that task's page in Repositories. The dialog
+updates with the board's polling; Escape (or a click outside) closes it and the focus returns to the button.
 
 **Delete a repo (to the Trash).** Click the trash can at the left of a repo's row in the sidebar. A dialog in the page
 names the folder, says it goes to the **Trash** (recoverable with Finder's "Put Back"; nothing is ever deleted for

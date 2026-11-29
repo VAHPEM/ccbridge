@@ -511,12 +511,42 @@
           can.setAttribute("aria-hidden", "true");
           del.append(can);
           w.append(del, a);                                    // beside the link, not in it: its click never opens the repo
+          if (env.plans) w.append(plansButton(r));
           kids.push(w);
         }
         if (!shown.length) kids.push(el("div", "tempty", S.repos.length ? "No repository matches." : "No repositories."));
       }
+      const had = doc.activeElement && doc.activeElement.getAttribute ? doc.activeElement.getAttribute("data-k") : null;
       list.replaceChildren(...kids);
+      S.plansSig = plansSig();
+      if (had && had.startsWith("tplans:")) {             // a badge change re-draws the rows: the focus stays put
+        const b = (list.findAll ? list.findAll((e) => e.tagName === "BUTTON") : Array.from(list.querySelectorAll("button")))
+          .find((e) => e.getAttribute("data-k") === had);
+        if (b && b.focus) b.focus();
+      }
     }
+    /** A repo row's plans button (right edge): the board's plans dialog for that repo (env.plans, board.js), a
+     *  badge with its open / running plans. Beside the link: its click never selects the repo nor starts panes. */
+    function plansButton(r) {
+      const n = plansCount(r);
+      const b = button("tplans", "", "Plans of " + r.name, () => { env.plans.open(r); });
+      b.setAttribute("data-k", "tplans:" + r.key);
+      b.setAttribute("title", n ? n + (n === 1 ? " open plan" : " open plans") : "Plans");
+      b.setAttribute("aria-haspopup", "dialog");
+      const ic = el("span", "tpl");                         // the plan icon, drawn by board.css
+      ic.setAttribute("aria-hidden", "true");
+      b.append(ic);
+      if (n) b.append(el("span", "tpc", String(n)));
+      return b;
+    }
+    function plansCount(r) {
+      let n = 0;
+      try { n = env.plans.count(r); } catch (e) { n = 0; }
+      return Number.isInteger(n) && n > 0 ? n : 0;
+    }
+    function plansSig() { return env.plans && S.repos ? S.repos.map((r) => plansCount(r)).join(",") : ""; }
+    /** The board's runs changed: re-draw the rows when a plans badge moved (board.js calls it on every render). */
+    function plansChanged() { if (S.shown && env.plans && plansSig() !== S.plansSig) renderList(); }
 
     // ---- panes: the split view, one card per shown pane (Terminal + Claude 1..3) in pane order
     function alive(p) { return !p.dead && p.gen === S.gen; }
@@ -1050,7 +1080,7 @@
     }
     function repoCount() { return S.repos ? S.repos.length : null; }
     if (env.loginSecret) login(env.loginSecret);
-    return { host, show, hide, login, repoCount, state: S };
+    return { host, show, hide, login, repoCount, plansChanged, state: S };
   }
 
   if (typeof module !== "undefined" && module.exports) {

@@ -503,7 +503,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["hash"], "#/r/ccbridge?page=4")
         self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
-        self.assertEqual(out["nav"], "Runs63Plans1Needs you2")
+        self.assertEqual(out["nav"], "Repositories7Terminal7")
         self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Run board: one page for a whole run5",
                                        "Tasks without a plan58"])
         self.assertEqual(out["title"], "All runs")
@@ -1564,7 +1564,7 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["home"]["orch"], ["Ready to merge — Claude is checking it"] * 2)
         self.assertEqual(out["home"]["badges"], ["0"])                    # the Needs you header count only
         self.assertIn("Nothing needs your decision.", out["tabPage"]["text"])
-        self.assertEqual(out["tabPage"]["nav"], "Runs63Plans1Needs you0")
+        self.assertEqual(out["tabPage"]["nav"], "Repositories7Terminal7")
         self.assertIn("Needs you0", out["side"])
         self.assertIn("Waiting on Claude2", out["side"])
         self.assertEqual(out["title"], "Waiting on Claude")
@@ -1986,6 +1986,64 @@ class TokenDetails(unittest.TestCase):
         self.assertNotIn("cursor:help", css)
         self.assertRegex(css, r"\.tokb:focus-visible\{outline:2px solid")
         self.assertRegex(css, r"\.dlg\{width:520px;max-width:100%")
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class RepoPageNav(unittest.TestCase):
+    """FP: repo pages keep the global Repositories / Terminal row; the repo's own Runs / Plans / Needs you row is
+    gone (the left column has those views); the old #/r/<repo>/plans and /needs hashes still render their view."""
+
+    def test_repo_page_nav_global_row_on_every_repo_page(self):
+        out = app("""
+          const t = await H.boot();
+          const nav = () => t.$("nav").childNodes.map((a) => [txt(a), a.getAttribute("href"), a.className,
+                                                             a.getAttribute("aria-current")]);
+          const res = {home: nav()};
+          for (const h of ["#/r/ccbridge", "#/r/ccbridge?side=running", %s, %s + "/tasks", %s, %s + "/timeline"]) {
+            await t.go(h); await t.timers.fire();
+            res[h] = {nav: nav(), crumb: txt(t.$("crumb")), sub: t.$("nav").findAll((e) => /Plans|Needs you|Runs/.test(txt(e) || "")).length};
+          }
+          return res;
+        """ % (json.dumps(PLAN_URL), json.dumps(PLAN_URL), json.dumps(PAGE_URL), json.dumps(PAGE_URL)))
+        home = out.pop("home")
+        self.assertEqual(home, [["Repositories7", "#/", "on", "page"], ["Terminal7", "#/terminal", "", None]])
+        for h, v in out.items():
+            self.assertEqual(v["nav"], home, h)                   # exactly the home page's row, Repositories selected
+            self.assertEqual(v["sub"], 0, h)                      # no Runs / Plans / Needs you row
+            self.assertTrue(v["crumb"].startswith("ccbridge/ccbridge"), h)   # the breadcrumb / title line stays
+
+    def test_repo_page_nav_no_sub_row_in_dom_or_code(self):
+        out = app("""
+          const t = await H.boot({hash: "#/r/ccbridge"});
+          await t.timers.fire();
+          return {nav: txt(t.$("nav")), side: cls(t.$("page"), "side")[0].findAll((e) => e.tagName === "A").map(txt)};
+        """)
+        self.assertEqual(out["nav"], "Repositories7Terminal7")
+        for item in ("All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Tasks without a plan58"):
+            self.assertIn(item, out["side"])                      # the views stay reachable from the left column
+        self.assertIn("Run board: one page for a whole run5", out["side"])   # every plan listed (no cap)
+        self.assertNotRegex(code_only(read("board.js")), r'\["plans", "Plans", "i-plan"')
+
+    def test_repo_page_nav_old_routes_still_render(self):
+        out = app("""
+          const t = await H.boot();
+          await t.go("#/r/ccbridge/plans");
+          const plans = {title: txt(cls(t.$("page"), "title")[0]), rows: cls(t.$("page"), "row").map((r) => r.getAttribute("href")),
+                         nav: txt(t.$("nav")), hash: t.win.location.hash};
+          await t.go("#/r/ccbridge/needs");
+          const side = cls(t.$("page"), "side")[0];
+          const needs = {title: txt(cls(t.$("page"), "title")[0]), nrow: cls(t.$("page"), "nrow").length, nav: txt(t.$("nav")),
+                         on: side.findAll((e) => e.tagName === "A" && e.hasClass("on")).map(txt)};
+          return {plans, needs, rt: ["#/r/ccbridge/plans", "#/r/ccbridge/needs"].map((h) => B.routeHash(B.parseRoute(h)))};
+        """)
+        self.assertEqual(out["plans"]["title"], "Plans")
+        self.assertEqual(out["plans"]["rows"], [PLAN_URL])
+        self.assertEqual(out["plans"]["nav"], "Repositories7Terminal7")
+        self.assertEqual(out["needs"]["title"], "Needs you")
+        self.assertEqual(out["needs"]["nrow"], 2)
+        self.assertEqual(out["needs"]["nav"], "Repositories7Terminal7")
+        self.assertEqual(out["needs"]["on"], ["Needs you2"])     # lands on the matching left-column entry
+        self.assertEqual(out["rt"], ["#/r/ccbridge/plans", "#/r/ccbridge/needs"])
 
 
 if __name__ == "__main__":

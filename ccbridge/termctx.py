@@ -243,11 +243,15 @@ def usage(repo_path, pane, config_dir=None, today=None):
 
 def pane_entry(key, rp, p):
     """One entry of GET /api/term/panes: `termsess.status`, plus for a claude pane its prefs, `started` (while it
-    runs) and the context meter."""
+    runs) and the context meter; the Eureka pane (kind "eureka") gets `role: "eureka"`, `started` and the meter, no
+    prefs (it has no model choice)."""
     from . import termsess
     st = termsess.status(key, p)
-    if st["kind"] == "claude":
-        st.update(termsess.prefs(key, p))
+    if st["kind"] == "eureka":
+        st["role"] = "eureka"
+    if st["kind"] in ("claude", "eureka"):
+        if st["kind"] == "claude":
+            st.update(termsess.prefs(key, p))
         if st["state"] == "running":
             st["started"] = termsess.started(key, p)
         try:

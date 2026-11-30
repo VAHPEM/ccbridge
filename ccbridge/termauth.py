@@ -143,17 +143,31 @@ def revoke_all():
     _logins(lambda doc: {})
 
 
-def new_login(port, secret):
-    """A fresh cookie value for `port`, recorded server-side (expired records pruned, at most MAX_LOGINS kept)."""
+def new_login(port, secret, ttl=None):
+    """A fresh cookie value for `port`, recorded server-side (expired records pruned, at most MAX_LOGINS kept).
+    `ttl` (seconds): a one-shot login (the CLI's, `eureka_pane`) that lives that long and drops no other record, so
+    it never evicts a browser login; it has the soonest expiry, so a later browser login evicts it first."""
     value, now = secrets.token_hex(32), time.time()
 
     def add(doc):
         live = {k: v for k, v in doc.items() if _exp(v) > now}
-        live[_digest(value)] = {"port": int(port), "exp": now + MAX_AGE, "fp": _fingerprint(secret)}
+        live[_digest(value)] = {"port": int(port), "exp": now + (MAX_AGE if ttl is None else float(ttl)),
+                                "fp": _fingerprint(secret)}
+        if ttl is not None:
+            return live
         keep = sorted(live.items(), key=lambda kv: kv[1]["exp"])[-MAX_LOGINS:]
         return dict(keep)
     _logins(add)
     return value
+
+
+def revoke(value):
+    """Drop the one login record of cookie `value` (the CLI's one-shot login, revoked in a `finally`); other records
+    are kept as they are. Unknown or malformed values change nothing."""
+    if not isinstance(value, str) or not COOKIE_RE.fullmatch(value):
+        return
+    dv = _digest(value)
+    _logins(lambda doc: {k: v for k, v in doc.items() if k != dv})
 
 
 def login_cookie(given, port):

@@ -1,0 +1,487 @@
+# -*- coding: utf-8 -*-
+"""The Eureka pane (docs/design/EUREKA.md "Pane plan"): pane 7, kind / role eureka, the launch argv
+(`eureka_launch.command`), `POST /api/term/eureka` on a real board server on a thread (cookie / token / Origin / Host
+refusals, idempotent open, close forgets), `pane_post` refusing pane 7, the CLI's one-shot login (revoked on every
+path, never evicting a browser login), `reap` after IDLE_CLOSE with a given clock, `termrepos.register` / `in_use`.
+Temp home; the PTY host runs a fake claude (a script that records its argv and then runs /bin/cat), never `claude`."""
+import json
+import os
+import stat
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
+
+from ccbridge import (config, eureka_launch, eureka_pane, termauth, termctx, termlaunch, termrepos, termsess,
+                      webterm)
+
+REAL_PANE_COMMAND = termsess.pane_command          # the real launcher (termlaunch), captured before any patch
+FAKE = """#!%s
+import json, os, sys
+with open(os.environ["FAKE_ARGV_OUT"] + ".%%d" %% os.getpid(), "w") as f:
+    json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, f)
+os.execv("/bin/cat", ["/bin/cat"])
+""" % sys.executable
+
+
+def write_fake(tmp):
+    p = Path(tmp) / "fake-claude"
+    p.write_text(FAKE)
+    p.chmod(p.stat().st_mode | stat.S_IXUSR)
+    return p
+
+
+def req_doc(rid, repo, state, updated):
+    return {"id": rid, "key": rid.lower(), "kind": "experiment", "repo": str(repo), "question": "q", "decision": "d",
+            "state": state, "created": updated, "updated": updated, "history": []}
+
+
+def iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(ts))
+
+
+class FakeMixin:
+    def fake_setup(self):
+        self.fake = write_fake(self.tmp)
+        self.argv_out = self.tmp / "argv"
+        p = mock.patch.dict(os.environ, {"CCBRIDGE_CLAUDE": str(self.fake), "FAKE_ARGV_OUT": str(self.argv_out),
+                                         "CLAUDE_CONFIG_DIR": str(self.tmp / "claude-config"),
+                                         "ANTHROPIC_API_KEY": "sk-test-not-real", "BEACON_RUN": "/x/run",
+                                         "CCBRIDGE_KILL_TAG": "job-x"})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def write_req(self, rid, repo, state, updated):
+        d = self.home / "eureka" / "reqs" / rid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "req.json").write_text(json.dumps(req_doc(rid, repo, state, updated)))
+
+    def recorded(self):
+        files = wait_until(lambda: sorted(self.tmp.glob("argv.*")))
+        return [json.loads(f.read_text()) for f in files]
+
+
+# ---------------------------------------------------------------------------------------------- launch
+class Launch(FakeMixin, TermBase):
+    def setUp(self):
+        super().setUp()
+        self.fake_setup()
+
+    def test_pane_constants(self):
+        self.assertEqual(termsess.EUREKA_PANE, 7)
+        self.assertEqual(list(termsess.PANES), list(range(8)))
+        self.assertEqual(list(termlaunch.PANES), list(termsess.PANES))
+        self.assertEqual(list(termrepos.PANES), list(termsess.PANES))
+        self.assertEqual(termsess.kind(7), "eureka")
+        self.assertEqual([termsess.kind(n) for n in range(7)], ["shell"] + ["claude"] * 6)
+
+    def test_command_argv(self):
+        cfg = config.load()
+        a = eureka_launch.command(str(self.repo), cfg)
+        b = eureka_launch.command(str(self.repo), cfg)
+        self.assertEqual(a[0], str(self.fake))
+        self.assertEqual(a[1:3], ["--permission-mode", "auto"])
+        for flag in ("--settings", "--plugin-dir", "--append-system-prompt", "--session-id"):
+            self.assertEqual(a.count(flag), 1, flag)
+        self.assertEqual(a[a.index("--plugin-dir") + 1], str(termlaunch.PLUGIN_DIR))
+        for flag in ("--resume", "--chrome", "--model", "--effort", "-p", "--bare"):
+            self.assertNotIn(flag, a)
+        sid_a, sid_b = a[a.index("--session-id") + 1], b[b.index("--session-id") + 1]
+        self.assertNotEqual(sid_a, sid_b)                       # a fresh conversation every open
+        self.assertRegex(sid_a, r"^[0-9a-f-]{36}$")
+        self.assertEqual(a.index("--session-id") + 2, len(a) - 1)   # the initial prompt: the last, positional
+        self.assertTrue(a[-1].startswith("You are the Eureka orchestrator for repo ("))
+        self.assertIn(f"ccbridge req list --repo {self.repo} --open", a[-1])
+        self.assertIn("Monitor", a[-1])
+        self.assertFalse(a[-1].startswith("-"))
+
+    def test_settings_deny_and_allow(self):
+        a = eureka_launch.command(str(self.repo), config.load())
+        s = json.loads(a[a.index("--settings") + 1])["permissions"]
+        home = os.path.realpath(self.home)
+        self.assertIn(f"Edit(/{home}/scratch/eureka/**)", s["allow"])
+        self.assertIn(f"Edit(/{home}/eureka/**)", s["deny"])
+        self.assertIn(f"Edit(/{home}/term/**)", s["deny"])
+        self.assertFalse(any("/eureka/**" in r and "scratch" not in r for r in s["allow"]))
+        self.assertTrue((self.home / "scratch" / "eureka" / "repo").is_dir())
+
+    def test_prompt_rules_file_and_fallback(self):
+        rules = self.tmp / "eureka.md"
+        with mock.patch.object(eureka_launch, "rules_path", lambda: rules):
+            a = eureka_launch.command(str(self.repo), config.load())
+            sp = a[a.index("--append-system-prompt") + 1]
+            self.assertIn("built-in fallback", sp)                 # missing file: the fallback, and said so
+            self.assertIn(str(rules), sp)
+            self.assertIn("built-in fallback rules: tell Ve", a[-1])
+            rules.write_text("# Eureka rules from the file\nthe REQ loop")
+            a = eureka_launch.command(str(self.repo), config.load())
+            sp = a[a.index("--append-system-prompt") + 1]
+            self.assertTrue(sp.startswith("# Eureka rules from the file"))
+            self.assertNotIn("fallback", sp)
+            self.assertNotIn("fallback", a[-1])
+            self.assertIn(str(eureka_launch.notes_path("repo")), sp)
+            self.assertIn(termlaunch.board_link(config.load(), "repo"), sp)
+
+    def test_pane_env_no_secret_key_or_marker(self):
+        cmd = REAL_PANE_COMMAND(str(self.repo), 7, fresh=True)
+        env = cmd["env"]
+        self.assertEqual(env[termlaunch.PANE_VAR], "repo:eureka")
+        for k in ("ANTHROPIC_API_KEY", "BEACON_RUN", "CCBRIDGE_KILL_TAG", termlaunch.TOKEN_VAR):
+            self.assertNotIn(k, env)
+        secret = termauth.ensure_secret()
+        self.assertNotIn(secret, json.dumps(cmd))
+        self.assertEqual(cmd["cwd"], str(self.repo))
+        with self.assertRaises(ValueError):
+            termlaunch.pane_command(str(self.repo), 7, model="opus")
+        with self.assertRaises(ValueError):
+            termlaunch.pane_command(str(self.repo), 8)
+
+    def test_start_pane7_writes_role_and_started(self):
+        key = key_of(self.repo)
+        self.assertEqual(termsess.start(key, str(self.repo), 7, fresh=True), "running")
+        d = termsess.pane_path(key, 7)
+        self.assertFalse((d / "spec.json").exists())              # the host unlinks it once read (env on disk)
+        role = json.loads((d / "role.json").read_text())
+        self.assertEqual(role, {"role": "eureka", "repo": os.path.realpath(self.repo)})
+        self.assertEqual(stat.S_IMODE(os.stat(d / "role.json").st_mode), 0o600)
+        self.assertTrue((d / "started.json").exists())
+        self.assertIn(7, termsess.listed(key))
+        e = termctx.pane_entry(key, str(self.repo), 7)
+        self.assertEqual((e["kind"], e["role"], e["state"]), ("eureka", "eureka", "running"))
+        self.assertNotIn("model", e)                              # no prefs
+        self.assertIn("context_tokens", e)
+        termsess.start(key, str(self.repo), 1)
+        self.assertFalse((termsess.pane_path(key, 1) / "role.json").exists())
+        with self.assertRaises(ValueError):
+            termsess.set_prefs(key, 7, model="opus")
+
+    def test_eureka_role_record_whole_life(self):
+        """C1: role.json {"role": "eureka", "repo": real} exists while pane 7 runs, survives a stop (still listed),
+        is rewritten by a restart, and is gone once the pane is closed (forgotten)."""
+        key = key_of(self.repo)
+        d = termsess.pane_path(key, 7)
+        want = {"role": "eureka", "repo": os.path.realpath(self.repo)}
+        self.assertEqual(termsess.start(key, str(self.repo), 7, fresh=True), "running")
+        self.assertTrue(termsess.host_alive(termsess.read_state(d), d))
+        self.assertFalse((d / "spec.json").exists())
+        self.assertEqual(json.loads((d / "role.json").read_text()), want)
+        termsess.stop(key, 7)
+        self.assertIn(7, termsess.listed(key))
+        self.assertEqual(json.loads((d / "role.json").read_text()), want)   # the pane still exists: its role too
+        self.assertEqual(termsess.start(key, str(self.repo), 7), "running")
+        self.assertEqual(json.loads((d / "role.json").read_text()), want)
+        self.assertEqual(termsess.forget(key, 7), "forgotten")
+        self.assertFalse((d / "role.json").exists())
+        self.assertFalse(d.exists())
+        self.assertNotIn(7, termsess.listed(key))
+
+
+# ---------------------------------------------------------------------------------------------- endpoint
+class Endpoint(FakeMixin, ServerBase):
+    CMD = staticmethod(REAL_PANE_COMMAND)                         # the real launcher: fake claude in the PTY
+
+    def setUp(self):
+        super().setUp()
+        self.fake_setup()
+
+    def eureka(self, op="open", **headers):
+        return self.post("/api/term/eureka", {"repo": self.key, "op": op}, **headers)
+
+    def test_eureka_role_record_open_idempotent_one_host_then_close_forgets(self):
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "running"}))
+        d = termsess.pane_path(self.key, 7)
+        host = termsess.read_state(d)["host_pid"]
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "already running"}))
+        self.assertEqual(termsess.read_state(d)["host_pid"], host)
+        rec = self.recorded()
+        self.assertEqual(len(rec), 1)                             # one host, one claude
+        argv = rec[0]["argv"]
+        self.assertEqual(argv[:2], ["--permission-mode", "auto"])
+        self.assertTrue(argv[-1].startswith("You are the Eureka orchestrator"))
+        self.assertNotIn("ANTHROPIC_API_KEY", rec[0]["env"])
+        self.assertEqual(rec[0]["env"]["CCBRIDGE_TERM_PANE"], "repo:eureka")
+        st, h, b = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
+        self.assertTrue(any({"pane": 7, "kind": "eureka", "role": "eureka"}.items() <= p.items()
+                            for p in json.loads(b)["panes"]), b)
+        self.assertEqual(json.loads((d / "role.json").read_text())["role"], "eureka")   # eureka_role_record
+        self.assertEqual(self.eureka("close"), (200, {"pane": 7, "state": "forgotten"}))
+        self.assertFalse((d / "role.json").exists())
+        self.assertFalse(d.exists())
+        self.assertNotIn(7, termsess.listed(self.key))
+
+    def test_refusals(self):
+        body = {"repo": self.key, "op": "open"}
+        st, _, _ = self.req("/api/term/eureka", "POST", headers={"X-CCB-Token": self.token, "Origin": self.origin},
+                            body=body)
+        self.assertEqual(st, 401)                                 # no cookie
+        self.assertEqual(self.eureka(**{"X-CCB-Token": "0" * 64})[0], 403)            # wrong token
+        st, _, _ = self.req("/api/term/eureka", "POST", headers={"Origin": self.origin, "Cookie": self.cookie},
+                            body=body)
+        self.assertEqual(st, 403)                                 # no token
+        self.assertEqual(self.eureka(Origin="http://evil.example")[0], 403)           # foreign Origin
+        self.assertEqual(self.eureka(Origin=f"http://127.0.0.1:{self.port + 1}")[0], 403)
+        self.assertEqual(self.eureka(**{"Sec-Fetch-Site": "cross-site"})[0], 403)
+        for host in ("evil.example", f"rebind.example:{self.port}"):                  # foreign Host
+            st, _, _ = self.req("/api/term/eureka", "POST", host=host, headers=self.auth(), body=body)
+            self.assertEqual(st, 403, host)
+        self.assertEqual(self.post("/api/term/eureka", {"repo": self.key, "op": "start"})[0], 400)
+        self.assertEqual(self.post("/api/term/eureka", {"repo": "nope", "op": "open"})[0], 404)
+        self.assertEqual(self.req("/api/term/eureka", headers=self.auth())[0], 405)
+        self.assertFalse(termsess.pane_path(self.key, 7).exists())  # nothing was started by any of them
+        self.assertEqual(self.recorded() if list(self.tmp.glob("argv.*")) else [], [])
+
+    def test_pane_post_refuses_pane7(self):
+        self.assertEqual(self.eureka()[0], 200)
+        for path, extra in (("start", {}), ("stop", {}), ("close", {}), ("prefs", {"model": "opus", "effort": None})):
+            st, doc = self.post(f"/api/term/{path}", dict({"repo": self.key, "pane": 7}, **extra))
+            self.assertEqual(st, 403, path)
+            self.assertIn("opened and closed by ccbridge", doc["error"])
+        self.assertEqual(termsess.status(self.key, 7)["state"], "running")
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 8})[0], 400)
+
+    def test_websocket_attaches_to_pane7(self):
+        self.assertEqual(self.eureka()[0], 200)
+        ws = self.ws(f"/api/term/ws?repo={self.key}&pane=7")
+        self.assertEqual(ws.status, 101)
+        ws.close_sock()
+
+    # ------------------------------------------------------------------ the CLI side through this server
+    def cfg(self):
+        return dict(config.load(), graph_port=self.port)
+
+    def logins(self):
+        try:
+            return json.loads((self.home / "term" / "logins.json").read_text())
+        except OSError:
+            return {}
+
+    def test_ensure_open_and_close_one_shot_login_revoked(self):
+        before = self.logins()
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "already running")) as es:
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
+            self.assertEqual(self.logins(), before)               # the one-shot login is gone again
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "already running")
+            self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "closed")
+            self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
+        self.assertEqual(es.call_count, 3)
+        self.assertEqual(self.logins(), before)
+        self.assertTrue(termauth.cookie_ok(self.cookie, self.port))  # the browser's login still works
+        self.assertFalse(termsess.pane_path(self.key, 7).exists())
+
+    def test_one_shot_login_revoked_on_error(self):
+        before = self.logins()
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")), \
+                mock.patch.object(eureka_pane, "_key", lambda real: "nope"):
+            with self.assertRaises(eureka_pane.PaneError) as cm:
+                eureka_pane.ensure_open(self.cfg(), str(self.repo))
+        self.assertIn("404", str(cm.exception))
+        self.assertEqual(self.logins(), before)
+
+    def test_one_shot_login_never_evicts_browser_logins(self):
+        browsers = [termauth.new_login(self.port, self.secret) for _ in range(termauth.MAX_LOGINS - 1)]
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            eureka_pane.ensure_open(self.cfg(), str(self.repo))
+        self.assertEqual(len(self.logins()), termauth.MAX_LOGINS)
+        for v in browsers:
+            self.assertTrue(termauth.still_valid(v, self.port))
+        self.assertTrue(termauth.cookie_ok(self.cookie, self.port))
+
+    def test_no_board_server_is_pane_error(self):
+        dead = self.port + 1 if self.port < 65000 else self.port - 1
+        before = self.logins()
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=("x", "not started")):
+            with self.assertRaises(eureka_pane.PaneError) as cm:
+                eureka_pane.ensure_open(dict(config.load(), graph_port=dead), str(self.repo))
+        self.assertIn("not reachable", str(cm.exception))
+        self.assertEqual(self.logins(), before)
+        with mock.patch("ccbridge.boardserver.ensure_server", side_effect=OSError("boom")):
+            with self.assertRaises(eureka_pane.PaneError):
+                eureka_pane.ensure_open(self.cfg(), str(self.repo))
+
+    def test_ensure_open_registers_unknown_repo(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(other)), "running")
+        self.assertIn(os.path.realpath(other), [r["path"] for r in termrepos.extra_repos()])
+        self.assertIn(7, termsess.listed(key_of(other)))
+
+    # ------------------------------------------------------------------ reap
+    def test_reap_after_idle_close(self):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            eureka_pane.ensure_open(self.cfg(), str(self.repo))
+            launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
+            t0 = launched + 100
+            self.write_req("REQ-1", self.repo, "completed", iso(t0))
+            self.write_req("REQ-2", self.tmp / "elsewhere", "working", iso(t0))   # another repo's open REQ
+            self.assertEqual(eureka_pane.reap(self.cfg(), now=t0 + eureka_pane.IDLE_CLOSE - 5), [])
+            self.assertIn(7, termsess.listed(self.key))
+            self.write_req("REQ-3", self.repo, "input_required", iso(t0 - 5000))  # open: never closed
+            self.assertEqual(eureka_pane.reap(self.cfg(), now=t0 + 100000), [])
+            self.write_req("REQ-3", self.repo, "canceled", iso(t0 - 5000))
+            before = self.logins()
+            lines = eureka_pane.reap(self.cfg(), now=t0 + eureka_pane.IDLE_CLOSE + 5)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("closed the idle Eureka pane of repo", lines[0])
+        self.assertNotIn(7, termsess.listed(self.key))
+        self.assertEqual(self.logins(), before)
+
+    def test_reap_rechecks_reqs_before_close_f02(self):
+        """F02: a REQ opened after reap's scan (it lands while the board is being ensured) keeps its pane."""
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            eureka_pane.ensure_open(self.cfg(), str(self.repo))
+        launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
+
+        def req_new(cfg):
+            self.write_req("REQ-9", self.repo, "submitted", iso(time.time()))
+            return self.origin, ""
+        posted = []
+        real_http = eureka_pane._http
+
+        def spy(port, method, path, headers, body=None):
+            posted.append((path, body))
+            return real_http(port, method, path, headers, body)
+        before = self.logins()
+        with mock.patch("ccbridge.boardserver.ensure_server", side_effect=req_new), \
+                mock.patch.object(eureka_pane, "_http", spy):
+            lines = eureka_pane.reap(self.cfg(), now=launched + 3 * eureka_pane.IDLE_CLOSE)
+        self.assertEqual(len(lines), 1)
+        self.assertIn("kept the Eureka pane of repo", lines[0])
+        self.assertFalse([b for p, b in posted if p == "/api/term/eureka"])           # no close was sent
+        self.assertIn(7, termsess.listed(self.key))
+        self.assertEqual(self.logins(), before)
+
+    def test_server_close_if_idle_rechecks_under_lock_f02(self):
+        """F02, board side: close with if_idle (reap) answers "kept" while the repo has an open REQ; a plain close
+        (`eureka close`) still forgets the pane."""
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "running"}))
+        self.write_req("REQ-8", self.repo, "working", iso(time.time()))
+        st, doc = self.post("/api/term/eureka", {"repo": self.key, "op": "close", "if_idle": True})
+        self.assertEqual((st, doc), (200, {"pane": 7, "state": "kept"}))
+        self.assertIn(7, termsess.listed(self.key))
+        self.assertEqual(termsess.status(self.key, 7)["state"], "running")
+        self.write_req("REQ-8", self.repo, "completed", iso(time.time()))
+        st, doc = self.post("/api/term/eureka", {"repo": self.key, "op": "close", "if_idle": True})
+        self.assertEqual((st, doc), (200, {"pane": 7, "state": "forgotten"}))
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "running"}))
+        self.write_req("REQ-7", self.repo, "working", iso(time.time()))
+        self.assertEqual(self.eureka("close"), (200, {"pane": 7, "state": "forgotten"}))
+
+    def test_reap_counts_from_launch_without_reqs(self):
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            eureka_pane.ensure_open(self.cfg(), str(self.repo))
+            launched = os.stat(termsess.pane_path(self.key, 7) / "role.json").st_mtime
+            self.write_req("REQ-1", self.repo, "completed", iso(launched - 10000))     # older than the launch
+            self.assertEqual(eureka_pane.reap(self.cfg(), now=launched + 60), [])
+            self.assertEqual(len(eureka_pane.reap(self.cfg(), now=launched + eureka_pane.IDLE_CLOSE + 1)), 1)
+        self.assertNotIn(7, termsess.listed(self.key))
+
+
+# ---------------------------------------------------------------------------------------------- auth, repos
+class Rename(FakeMixin, TermBase):
+    def setUp(self):
+        super().setUp()
+        self.fake_setup()
+
+    def test_rename_moves_eureka_role_record_f01(self):
+        """F01: `repo rename` rewrites pane 7's role.json to the new path (open_panes / reap still see the pane)
+        and moves the Eureka notes dir scratch/eureka/<old name>/ to the new name."""
+        from ccbridge import termrename
+        old = os.path.realpath(self.tmp / "repo-old")
+        os.mkdir(old)
+        termsess.start(key_of(old), old, 7, fresh=True)
+        self.assertEqual([rp for rp, _ in eureka_pane.open_panes()], [old])
+        notes = eureka_launch.notes_dir("repo-old")
+        notes.mkdir(parents=True, exist_ok=True)
+        (notes / "notes.md").write_text("n")
+        termsess.stop(key_of(old), 7)
+        launched = os.stat(termsess.pane_path(key_of(old), 7) / "role.json").st_mtime_ns
+        new = os.path.join(os.path.dirname(old), "repo-new")
+        os.rename(old, new)
+        termrename._migrate_pane_dirs(old, new)
+        termrename._per_name_files("repo-old", "repo-new", False)
+        d = termsess.pane_path(key_of(new), 7)
+        self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": new})
+        self.assertEqual(os.stat(d / "role.json").st_mtime_ns, launched)   # launch time (reap's idle clock) kept
+        self.assertIn(7, termsess.listed(key_of(new)))
+        self.assertEqual([rp for rp, _ in eureka_pane.open_panes()], [new])
+        self.assertEqual((eureka_launch.notes_dir("repo-new") / "notes.md").read_text(), "n")
+        self.assertFalse(notes.exists())
+
+    def test_rename_undo_restores_eureka_role_record_f01(self):
+        """A failed rename's undo puts pane 7's dir and role.json back under the old path."""
+        from ccbridge import termrename
+        old = os.path.realpath(self.tmp / "repo-old")
+        os.mkdir(old)
+        termsess.start(key_of(old), old, 7, fresh=True)
+        termsess.stop(key_of(old), 7)
+        new = os.path.join(os.path.dirname(old), "repo-new")
+        undos = termrename._migrate_pane_dirs(old, new)
+        self.assertEqual(termrename._undo_all(undos), [])
+        d = termsess.pane_path(key_of(old), 7)
+        self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": old})
+        self.assertEqual([rp for rp, _ in eureka_pane.open_panes()], [old])
+
+
+class AuthAndRepos(FakeMixin, TermBase):
+    def setUp(self):
+        super().setUp()
+        self.fake_setup()
+
+    def test_revoke_drops_only_that_login(self):
+        s = termauth.ensure_secret()
+        a, b = termauth.new_login(9, s), termauth.new_login(9, s, ttl=60)
+        self.assertTrue(termauth.still_valid(b, 9))
+        termauth.revoke(b)
+        self.assertFalse(termauth.still_valid(b, 9))
+        self.assertTrue(termauth.still_valid(a, 9))
+        termauth.revoke("not-a-cookie")
+        termauth.revoke(None)
+        self.assertTrue(termauth.still_valid(a, 9))
+
+    def test_ttl_login_expires(self):
+        s = termauth.ensure_secret()
+        v = termauth.new_login(9, s, ttl=60)
+        rec = json.loads((self.home / "term" / "logins.json").read_text())
+        self.assertLess(max(r["exp"] for r in rec.values()), time.time() + 61)
+        self.assertTrue(termauth.still_valid(v, 9))
+
+    def test_register(self):
+        self.assertTrue(termrepos.register(str(self.repo)))
+        self.assertFalse(termrepos.register(str(self.repo) + "/"))   # the same real path: no second row
+        rows = [r for r in termrepos.extra_repos() if r["path"] == os.path.realpath(self.repo)]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["name"], "repo")
+        self.assertTrue(termrepos.known(os.path.realpath(self.repo)))
+        with self.assertRaises(ValueError):
+            termrepos.register(str(self.tmp / "missing"))
+
+    def test_in_use_names_open_reqs(self):
+        real = os.path.realpath(self.repo)
+        termrepos.register(real)
+        self.assertIsNone(termrepos.in_use(real))
+        self.write_req("REQ-4", real, "working", iso(time.time()))
+        self.write_req("REQ-5", real, "completed", iso(time.time()))
+        why = termrepos.in_use(real)
+        self.assertIn("REQ-4", why)
+        self.assertNotIn("REQ-5", why)
+        (self.home / "eureka" / "reqs" / "REQ-6").mkdir()
+        (self.home / "eureka" / "reqs" / "REQ-6" / "req.json").write_text("{broken")   # skipped, never raises
+        self.write_req("REQ-4", real, "failed", iso(time.time()))
+        self.assertIsNone(termrepos.in_use(real))
+
+    def test_open_reqs_and_times(self):
+        self.write_req("REQ-1", self.repo, "submitted", "2026-11-30T10:00:00+0100")
+        self.write_req("REQ-2", self.repo, "rejected", "2026-11-30T11:00:00+01:00")
+        self.assertEqual([r["id"] for r in eureka_pane.open_reqs(str(self.repo))], ["REQ-1"])
+        self.assertEqual(eureka_pane.open_reqs(str(self.tmp)), [])
+        self.assertEqual(eureka_pane.last_activity(str(self.repo)),
+                         eureka_pane._ts("2026-11-30T10:00:00+0000"))
+        self.assertIsNone(eureka_pane._ts("yesterday"))
+
+
+if __name__ == "__main__":
+    unittest.main()

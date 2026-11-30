@@ -163,7 +163,7 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     if after:
         rid, r = _req(after)
         out["fields"]["after_req"] = rid
-        out["waiting"] = r.get("state") not in store.TERMINAL
+        out["waiting"] = r.get("state") not in store.TERMINAL or not r.get("ack")     # runs after the ack only
         out["req_id"] = rid
     if base:
         if not repo or not worktree.is_repo(repo):
@@ -201,7 +201,10 @@ def start_refusal(d: dict):
         if after:
             r = store.read_req(after)
             if r.get("state") not in store.TERMINAL:
-                return f"task waits for {after} ({r.get('state')}): it is released to the queue when {after} ends"
+                return (f"task waits for {after} ({r.get('state')}): it is released to the queue after {after} "
+                        "ends and the Factory's `req ack`")
+            if not r.get("ack"):
+                return f"task waits for the Factory's `ccbridge req ack {after}`: it is released to the queue then"
             if d.get("status") == WAITING:
                 return f"task still waits for {after}: `ccbridge tick` releases it to the queue"
         if rq:
@@ -224,20 +227,38 @@ def finish_refusal(t, commit: bool):
     return None
 
 
-def release_waiting(cfg) -> list:
-    """Every `waiting_req` task whose REQ is terminal (any state) -> queued (queued_ts = now). Lines for tick."""
+def req_gone(rid) -> bool:
+    """True when REQ `rid` is unknown or deleted (its req.json cannot be read)."""
+    try:
+        store.read_req(rid)
+    except LookupError:
+        return True
+    return False
+
+
+def release_waiting(cfg, only_req=None) -> list:
+    """Every `waiting_req` task whose REQ is terminal (any state) AND acked by the Factory (`req ack --task T|--none`)
+    -> queued (queued_ts = now): the Factory decides first (it may update the task's spec, or abandon it, before
+    acking). An unknown or deleted REQ never releases: nothing can ack it, and the task must not start without the
+    Factory's decision; it stays `waiting_req` and the board's attention (`req_gone`) says to abandon it.
+    `only_req`: that REQ's tasks only (the ack's hook). Lines for tick."""
     lines = []
     for t in tasks.all_tasks():
         if t.data.get("status") != WAITING:
             continue
         rid = t.data.get("after_req")
-        try:
-            state = store.read_req(rid).get("state") if rid else "unknown"
-        except LookupError:
-            state = "unknown"
-        if state in store.OPEN:
+        if only_req is not None and rid != only_req:
             continue
-        why, done = f"{rid} {state}", []
+        try:
+            r = store.read_req(rid) if rid else None
+        except LookupError:
+            r = None
+        if r is None:
+            continue                              # gone: the board tells the Factory to abandon it
+        state, acked = (r.get("state") or "unknown"), bool(r.get("ack"))
+        if state in store.OPEN or (state in store.TERMINAL and not acked):
+            continue
+        why, done = f"{rid} {state}" + (", acked" if state in store.TERMINAL else ""), []
 
         def change(d, why=why, done=done):
             if d.get("status") == WAITING:        # abandoned / released by another process meanwhile: left alone
@@ -324,9 +345,9 @@ def nopane_reqs() -> set:
 
 def _next_step(rid, r):
     """What the Factory does with a finished REQ, by verdict (short: the watch line holds `LINE_MAX` characters)."""
-    v, ack = r.get("verdict"), f"`ccbridge req ack {rid}"
+    v, ack = r.get("verdict"), f"`req ack {rid}"
     if r.get("state") == "completed" and v in ("adopt", "adopt_conditional"):
-        return f"ONE implementation task, its acceptance criteria = the conditions, {ack} --task T --why ..`"
+        return f"ONE implementation task (criteria: the conditions), {ack} --task T --why ..`"
     if r.get("state") == "completed" and v == "reject":
         return f"waiting tasks keep the old approach, {ack} --none --why ..`"
     if v == "inconclusive":
@@ -339,7 +360,7 @@ def _done_line(rid, r, w):
     ids, n = (", ".join(w) if w else "none"), f"{len(w)} task(s)"
     for wt, dl in ((ids, 24), (n, 24), (n, 12), (n, 4)):
         line = (f"{rid}: req_done: {r.get('state')} verdict {r.get('verdict')}; default \"{_q(r.get('default'), dl)}\"; "
-                f"waiting {wt}: `req show {rid}`; next: {_next_step(rid, r)}")
+                f"waiting tasks start after `req ack`: {wt}; `req show {rid}`; next: {_next_step(rid, r)}")
         if len(line) <= 240:
             break
     return line

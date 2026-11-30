@@ -15,7 +15,7 @@ def add_task_req_args(p):
     """`task new` flags (the next wave's `cli_tasks` passes them on)."""
     g = p.add_mutually_exclusive_group()
     g.add_argument("--req", metavar="REQ", help="an Eureka task of this open REQ (Eureka only; finishes --no-commit)")
-    g.add_argument("--after", metavar="REQ", help="wait (status waiting_req) until REQ is finished, then queue")
+    g.add_argument("--after", metavar="REQ", help="wait (status waiting_req) until REQ is finished and the Factory ran `req ack`, then queue")
     p.add_argument("--base", metavar="COMMIT", help="force a worktree created at this commit")
 
 

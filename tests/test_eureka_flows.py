@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The hermetic acceptance scenarios of docs/design/EUREKA.md "Tests plan" (Flow A, Flow B, duplicate REQ, A/A,
 budget -> inconclusive) plus: one req_done read by two watch processes -> one implementation task (the second ack
-refused, printing the first); a rejected REQ releases its waiting task, which then runs; a goal locked with exit build
-opens no discovery REQ. The real `eureka_analyze`, the real role gate (the caller's role patched at
+refused, printing the first); a rejected REQ, once acked, releases its waiting task, which then runs; a goal locked
+with exit build opens no discovery REQ. The real `eureka_analyze`, the real role gate (the caller's role patched at
 `eureka_role._role`: Factory with the whole table, or the Eureka pane of the repo), the fake beacon; only
 `orch_reqs._open_pane` is patched. Hermetic: scratch CCBRIDGE_HOME."""
 import contextlib
@@ -128,15 +128,21 @@ class Flows(FlowBase):
             self.assertIn("adopt", out)
             self.ok("req", "result", rid, "--verdict", "adopt", "--file", self.file("result.md", "new is faster"))
         self.assertEqual(waiting.status(), "waiting_req")
-        out = self.tick_out()
-        self.assertIn(f"released task {waiting.id}: {rid} completed", out)
-        self.assertEqual(len(waiting.jobs), 1)
+        out = self.tick_out()                       # terminal but not acked: the Factory decides first
+        self.assertNotIn(f"released task {waiting.id}", out)
+        self.assertEqual(waiting.status(), "waiting_req")
+        self.assertEqual(waiting.jobs, [])
         done = [ln for ln in watch_lines() if "req_done" in ln]
         self.assertEqual(len(done), 1)
+        self.assertIn("waiting tasks start after `req ack`", done[0])
         self.assertIn("verdict adopt", done[0])
         self.assertIn('default "keep current"', done[0])
-        self.assertIn(f"waiting {waiting.id}", done[0])
+        self.assertIn(f"waiting tasks start after `req ack`: {waiting.id}", done[0])
         self.ok("req", "ack", rid, "--task", waiting.id, "--why", "the waiting task implements new")
+        self.assertEqual(waiting.status(), "queued")            # the ack released it; tick starts it
+        out = self.tick_out()
+        self.assertIn(f"started queued task {waiting.id}", out)
+        self.assertEqual(len(waiting.jobs), 1)
 
     def test_duplicate_req(self):
         t0 = self.anchor()
@@ -182,10 +188,12 @@ class Flows(FlowBase):
             self.assertIn("inconclusive", out)
             self.ok("req", "result", rid, "--verdict", "inconclusive", "--file", self.file("r.md", "out of budget"))
         out = self.tick_out()
-        self.assertIn(f"released task {waiting.id}", out)
+        self.assertNotIn(f"released task {waiting.id}", out)
         done = [ln for ln in watch_lines() if "req_done" in ln]
         self.assertIn('default "keep current"', done[0])
         self.assertIn("--follow-up", done[0])
+        self.ok("req", "ack", rid, "--none", "--why", "keep current, the waiting task goes on")
+        self.assertEqual(waiting.status(), "queued")
 
     def test_two_watch_processes_one_implementation_task(self):
         rid = self.experiment()
@@ -212,8 +220,10 @@ class Flows(FlowBase):
         waiting = self.newest()
         with self.as_eureka():
             self.ok("req", "reject", rid, "--why", "not answerable with the harness we have")
+        self.assertNotIn(f"released task {waiting.id}", self.tick_out())
+        self.assertEqual(waiting.status(), "waiting_req")
+        self.ok("req", "ack", rid, "--none", "--why", "the waiting task continues on the old approach")
         out = self.tick_out()
-        self.assertIn(f"released task {waiting.id}: {rid} rejected", out)
         self.assertIn(f"started queued task {waiting.id}", out)
         self.wait_ended(waiting)
         self.assertEqual(waiting.status(), "review")

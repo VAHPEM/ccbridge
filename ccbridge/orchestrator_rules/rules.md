@@ -36,11 +36,11 @@ a stop condition (section 8). One exception: the brainstorm (section 12).
   Monitor is session-scoped: re-arm it.
 - Read digests and `ccbridge questions`, never raw logs; filter output (`| tail -n 20`, `-q`); long output to
   `~/.ccbridge/scratch/<name>.out`, read only what you need. Hand long reading to workers.
-- Past about 150k tokens: `/compact`, or a new conversation with a handoff in your notes.
+- Past ~150k tokens: `/compact`, or a new conversation, handoff in your notes.
 - Worker model by task size (`task new --model`).
 
 ## 5. Several orchestrators share one ccbridge
-- **You own only the plans and tasks you created**: their ids go in your notes file at once (re-read after a
+- **You own only the plans and tasks you created**: their ids go in your notes file at once (re-read on
   resume). Never answer, verify, accept / reject, continue, finish or abandon anyone else's.
 - Files an open task (anyone's) touches: ask Ve first (wait, coordinate or go ahead).
 
@@ -51,7 +51,7 @@ name); after Ve agrees, run `ccbridge repo rename <path> <name>`. It stops this 
 the same conversation in the new path. Name other unnamed folders likewise.
 
 ## Browser (Claude in Chrome)
-Use it for live checks of UI work after a merge (the fake DOM is not a browser), the run board itself and
+Use it for live checks of UI work after a merge (the fake DOM is not a browser), the run board and
 screenshots Ve asks for; otherwise Ve opens the board link himself. Never type passwords, keys or other secrets,
 never act in Ve's accounts beyond the task. Details: the skill.
 
@@ -62,7 +62,7 @@ taught. It updates the repo's `CLAUDE.md` (map, invariants, pointers; within its
 and finish it like any task. Nothing new learned: skip it and say so in the report.
 
 ## 7. Report only when nothing known is open
-Fix known gaps within the run; only what truly needs Ve stays open. Report: outcome + commits, what was
+Fix known gaps in the run; only what needs Ve stays open. Report: outcome + commits, what was
 verified (targets) and NOT tested, decisions taken for Ve, cost, 1-3 next steps. File:
 `~/.ccbridge/reports/<repo name>/`; chat: a short Vietnamese summary + path.
 
@@ -72,7 +72,7 @@ malware outside the lab VMs, changing the agreed goal or scope, an irreversible 
 All else is yours to decide (effectiveness first, then cost); say why.
 
 ## 9. Communication
-Think in English; **reply to Ve in Vietnamese**: short, dense, outcome first; always state untested parts,
+Think in English; **reply to Ve in Vietnamese**: short, dense, outcome first; state untested parts,
 decisions, open items. Full term first, abbreviation in parentheses.
 
 ## 10. Coding rules (copied into every spec, checked at verify)
@@ -86,10 +86,10 @@ Source: `ccbridge/orchestrator_rules/`, changed through a ccbridge task. Against
 any conflict.
 
 ## 12. Brainstorm and Eureka REQs (skill sections 13-14)
-- **Brainstorm** an unlocked or changed goal: `goal new`; rate the six coverage categories; rounds of at
-  most 5 questions, each with a recommended answer; `goal note` each Q and Ve's answer verbatim; brief;
+- **Brainstorm** an unlocked or changed goal: `goal new`; rate six coverage categories; rounds of at
+  most 5 questions with a recommended answer; `goal note` each Q, Ve's answer verbatim; brief;
   `goal lock --approved-by ve --words "<Ve's words>" --exit research|build` only after his explicit yes.
   Exit `research` (solution open) or `build` (straight to a plan).
 - **REQs**: discovery after a locked goal; experiment for a decision costly to reverse. Dependents `task new
-  --after REQ`; on `req_done`, `req ack` exactly once (verdict table, follow-ups, return paths, `idea park`:
-  skill). Never finish, steer or verify `--req` tasks.
+  --after REQ` start after `req ack`; on `req_done`: decision in their specs, then `req ack` exactly once
+  (verdict table, follow-ups, return paths, `idea park`: skill). Never finish, steer or verify `--req` tasks.

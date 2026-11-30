@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """REQs in the task lifecycle (docs/design/EUREKA.md "orch_reqtasks.py", "State machine" Task): `task new --after`
-(waiting_req, never started while the REQ is open, released on any terminal state), `task new --req` (refusals,
+(waiting_req, never started while the REQ is open nor before the Factory's `req ack`, released by the ack on any
+terminal state), `task new --req` (refusals,
 forced worktree, experiment-mode beacon sets, budget usage, finish only --no-commit), `task new --base`, and the start
 lock order. The commands run in-process through `cli.main` against the fake beacon (real runner, real git);
 `orch_reqs._open_pane` is the only patched seam. Hermetic: scratch CCBRIDGE_HOME (`test_ccbridge.Base`)."""
@@ -119,6 +120,8 @@ class AfterTests(EurekaBase):
         _c, out, _e = self.new("--after", rid)
         t = self.newest()
         self.assertIn("waiting for", out)
+        self.assertIn(f"starts after {rid} ends and `req ack`", out)      # release_on_ack: not "when REQ ends"
+        self.assertNotIn("tick queues it", out)
         self.assertEqual(t.status(), "waiting_req")
         self.assertEqual(t.data["after_req"], rid)
         self.assertEqual(t.jobs, [])
@@ -139,16 +142,27 @@ class AfterTests(EurekaBase):
         # list / show say chờ REQ-<n>
         self.assertIn(f"chờ {rid}", self.ok("task", "list"))
         self.assertIn(f"chờ {rid}", self.ok("task", "show", t.id))
-        # any terminal state releases it: canceled here (the flows cover completed and rejected)
+        # any terminal state, once acked, releases it: canceled here (the flows cover completed and rejected)
         self.ok("req", "cancel", rid, "--why", "not needed any more")
+        self.assertNotIn(f"released task {t.id}", self.tick_out())
+        self.assertEqual(t.status(), "waiting_req")
+        self.ok("req", "ack", rid, "--none", "--why", "the waiting task goes on unchanged")
         out = self.tick_out()
-        self.assertIn(f"released task {t.id}: {rid} canceled", out)
         self.assertIn(f"started queued task {t.id}", out)
         self.assertEqual(len(t.jobs), 1)
 
-    def test_after_terminal_req_does_not_wait(self):
+    def test_release_on_ack_after_terminal_unacked_req_waits(self):
         rid = self.experiment(rule=False)
         self.ok("req", "cancel", rid, "--why", "not needed any more")
+        _c, out, _e = self.new("--after", rid)
+        t = self.newest()
+        self.assertEqual(t.status(), "waiting_req", out)
+        self.assertEqual(t.jobs, [])
+
+    def test_after_terminal_acked_req_does_not_wait(self):
+        rid = self.experiment(rule=False)
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        self.ok("req", "ack", rid, "--none", "--why", "nothing acts on this request")
         _c, out, _e = self.new("--after", rid)
         t = self.newest()
         self.assertNotEqual(t.status(), "waiting_req")
@@ -160,8 +174,91 @@ class AfterTests(EurekaBase):
         t = self.newest()
         t.update(status="abandoned")
         self.ok("req", "cancel", rid, "--why", "not needed any more")
+        d = orchestrator.req_ack(rid, why="the Factory abandoned the waiting task before acking")
+        self.assertEqual(d["released"], [])
         self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
         self.assertEqual(t.data["status"], "abandoned")
+
+    def finished_waiting(self):
+        """An `--after` task whose REQ was then canceled (terminal), not acked yet."""
+        rid = self.experiment(rule=False)
+        self.new("--after", rid)
+        t = self.newest()
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        return rid, t
+
+    def test_release_on_ack_not_released_while_unacked(self):
+        rid, t = self.finished_waiting()
+        out = self.tick_out()
+        self.assertNotIn(f"released task {t.id}", out)
+        self.assertNotIn(f"started queued task {t.id}", out)
+        from ccbridge import cli_watch
+        lines = []
+        cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
+        self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
+        self.assertTrue(any("req_done" in ln and "waiting tasks start after `req ack`" in ln for ln in lines), lines)
+        code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"req ack {rid}", err)
+        with self.assertRaises(orchestrator.OrchestratorError):
+            orchestrator.start_task(t, config.load(), window=False)
+        self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+        self.assertEqual(t.status(), "waiting_req")
+        self.assertEqual(t.jobs, [])
+
+    def test_release_on_ack_by_task_naming_the_waiting_task(self):
+        rid, t = self.finished_waiting()
+        with (Path(t.dir) / "spec.md").open("a") as f:      # the Factory writes the decision into the spec first
+            f.write("\n## Round 2\nThe REQ was canceled: keep the current build.\n")
+        out = self.ok("req", "ack", rid, "--task", t.id, "--why", "the waiting task acts on the decision")
+        self.assertIn(f"task {t.id}", out)
+        self.assertEqual(t.status(), "queued")
+        self.assertEqual(store.read_req(rid)["ack"]["task"], t.id)
+        out = self.tick_out()
+        self.assertIn(f"started queued task {t.id}", out)
+        self.assertEqual(len(t.jobs), 1)
+
+    def test_release_on_ack_by_none(self):
+        rid, t = self.finished_waiting()
+        d = orchestrator.req_ack(rid, why="the waiting task continues on the old approach")
+        self.assertEqual(d["released"], [f"released task {t.id}: {rid} canceled, acked (queued)"])
+        self.assertEqual(t.status(), "queued")
+        self.assertIn(f"started queued task {t.id}", self.tick_out())
+
+    def test_release_on_ack_exactly_once(self):
+        rid, t = self.finished_waiting()
+        self.ok("req", "ack", rid, "--none", "--why", "the waiting task continues on the old approach")
+        queued_ts = t.data["queued_ts"]
+        self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+        code, _o, err = self.run_cli("req", "ack", rid, "--task", t.id, "--why", "a second ack must be refused")
+        self.assertEqual(code, 2, err)
+        self.assertIn("already acked", err)
+        out = self.tick_out()
+        self.assertNotIn("released task", out)
+        self.assertEqual(out.count(f"started queued task {t.id}"), 1)
+        self.wait_ended(t)
+        self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+        self.assertEqual(len(t.jobs), 1)
+        self.assertEqual(tasks.resolve(t.id).data["queued_ts"], queued_ts)
+
+    def test_unknown_req_waiting_task_never_released_board_says_abandon(self):
+        rid, t = self.finished_waiting()
+        import shutil
+        shutil.rmtree(store.req_dir(rid))                   # the REQ is deleted while the task waits for it
+        for _ in range(2):
+            out = self.tick_out()
+            self.assertNotIn(f"released task {t.id}", out)
+            self.assertNotIn("could not start", out)
+        self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+        self.assertEqual(tasks.resolve(t.id).data["status"], "waiting_req")
+        self.assertEqual(t.jobs, [])
+        _text, items = orchestrator.board_items(config.load())
+        mine = [i for i in items if i["id"] == t.id]
+        self.assertEqual(len(mine), 1, items)
+        self.assertIn(f"{rid} is gone: `ccbridge task abandon {t.id} --why ...`", mine[0]["attention"])
+        self.assertIn("create a new task if the work is still needed", mine[0]["attention"])
+        self.ok("task", "abandon", t.id, "--why", "its REQ was deleted, the work is not needed")
+        self.assertEqual(tasks.resolve(t.id).status(), "abandoned")
 
     def test_req_and_after_exclusive_and_race_refused(self):
         rid = self.experiment()

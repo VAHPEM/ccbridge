@@ -361,6 +361,8 @@ def req_ack(req_id, task_id=None, why="") -> dict:
     if t is not None:       # after req.lock is released (no task.lock under an Eureka lock)
         t.log_decision("req ack", rid, f"{rid} {d.get('state')} verdict {d.get('verdict')}: acted on by this task",
                        why)
+    from . import orch_reqtasks         # the ack releases the REQ's waiting tasks (tick starts them); task.lock only
+    d["released"] = orch_reqtasks.release_waiting(None, only_req=rid)
     return d
 
 

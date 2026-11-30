@@ -63,7 +63,11 @@ def attention(v):
             return None
         return "waiting for a free slot (tick starts it)"
     if st == orch_reqtasks.WAITING:
-        return f"chờ {v.get('after_req')}"      # waits for a REQ: tick queues it when the REQ ends
+        rid = v.get("after_req")
+        if not rid or orch_reqtasks.req_gone(rid):     # never released: the task must not start without a decision
+            return (f"{rid or 'its REQ'} is gone: `ccbridge task abandon {v['id']} --why ...` (create a new task if the work "
+                    "is still needed)")
+        return f"chờ {rid}"      # waits for a REQ: released after the REQ ends and `req ack`
     if st == "failed_to_start":
         return f"failed to start: {v['error']}"
     if v["error"] and st not in tasks.FINAL:

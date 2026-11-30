@@ -1,0 +1,106 @@
+# -*- coding: utf-8 -*-
+"""What the Eureka pane (Terminal-tab pane `termsess.EUREKA_PANE` = 7 of a repo) runs: an interactive `claude`, the
+Eureka orchestrator (docs/design/EUREKA.md "Pane plan").
+
+argv = [claude, "--permission-mode", "auto", "--settings", <settings()>, "--plugin-dir", <the orchestrator plugin>,
+"--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, 7,
+fresh=True)>, initial_prompt(repo)]. The initial prompt is claude's positional argument (interactive mode starts with
+it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
+REQs), no `--chrome`, no `--model`.
+- `build_prompt`: `orchestrator_rules/eureka.md` (read at every launch; written by another task) + facts (repo,
+  pane, ccbridge, board link, notes file `~/.ccbridge/scratch/eureka/<name>/notes.md`). A missing / empty rules file
+  gives the built-in `FALLBACK` text, and both prompts say so.
+- `settings`: edits allowed without asking under `~/.ccbridge/scratch/eureka/`; Edit denied under
+  `~/.ccbridge/eureka/` (the REQ store: written by ccbridge commands only) and `~/.ccbridge/term/` (pane state, the
+  login secret). Claude Code matches every file write (Edit, Write, NotebookEdit) against Edit rules.
+The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCBRIDGE_TERM_PANE=<name>:eureka`,
+added by `termlaunch.describe`. Standard library only."""
+import json
+
+from . import config, termlaunch
+
+RULES_FILE = "eureka.md"
+FALLBACK = """# Eureka orchestrator (built-in fallback rules)
+
+You are the Eureka orchestrator of one repository: you run research / experiment requests (REQs) that the Factory
+(the other orchestrators) sends you, and you report verdicts. The full rules file was missing at launch, so keep to
+these until Ve restores it:
+- Work only through `ccbridge` commands (`ccbridge req list|show|take|rule|result ...`, `ccbridge task ...` with
+  `--req`); never edit files under `~/.ccbridge/eureka/` or `~/.ccbridge/term/` yourself.
+- Never commit, merge or push, never run `task finish` without `--no-commit`, never `req ack` (the Factory acks).
+- An experiment needs its decision rule (`req rule`) before its first task; a verdict follows the analysis.
+- When the budget of a REQ is used up, the verdict is `inconclusive`; say what is missing.
+- Keep your notes in the notes file named below; ask Ve only what nobody else can answer."""
+
+
+def rules_path():
+    return termlaunch.RULES_DIR / RULES_FILE
+
+
+def rules():
+    """-> (text, from the file?): eureka.md's text, or FALLBACK when it is missing or empty."""
+    text = termlaunch._read(rules_path())
+    return (text, True) if text else (FALLBACK, False)
+
+
+def notes_dir(name):
+    return config.home() / "scratch" / "eureka" / name
+
+
+def notes_path(name):
+    return notes_dir(name) / "notes.md"
+
+
+def facts(repo, cfg, from_file=True):
+    name = termlaunch.repo_name(repo)
+    lines = [
+        "# Facts for this session (generated at launch)",
+        f"- Repository: **{name}** at `{repo}` (your working directory).",
+        f"- You are the Eureka pane (pane {termlaunch.EUREKA_PANE}) of this repo's Terminal tab: one per repo, "
+        "opened and closed by ccbridge (Ve cannot start or close it from the page).",
+        f"- Run board for this repo: {termlaunch.board_link(cfg, name)}.",
+        f"- ccbridge: `{termlaunch.ccbridge_bin()}`.",
+        f"- Your notes file (REQ ids, state, next actions): `{notes_path(name)}` (edits allowed under "
+        f"`{config.home() / 'scratch' / 'eureka'}/`).",
+    ]
+    if not from_file:
+        lines.append(f"- WARNING: `{rules_path()}` was missing or empty at launch: you run on the built-in "
+                     "fallback rules above. Tell Ve once.")
+    return "\n".join(lines)
+
+
+def build_prompt(repo, cfg=None):
+    cfg = cfg if cfg is not None else config.load()
+    text, from_file = rules()
+    return f"{text}\n\n{facts(repo, cfg, from_file)}\n"
+
+
+def initial_prompt(repo):
+    name = termlaunch.repo_name(repo)
+    text = (f"You are the Eureka orchestrator for {name} ({repo}). Start with `ccbridge req list --repo {repo} "
+            f"--open`, then arm `ccbridge watch` with Monitor.")
+    if not rules()[1]:
+        text += f" Note: {rules_path()} was missing at launch; you run on the built-in fallback rules: tell Ve."
+    return text
+
+
+def settings():
+    """The `--settings` object: Edit allowed under scratch/eureka, denied under eureka/ and term/ (both path forms)."""
+    home = config.home()
+    allow = termlaunch._forms(home / "scratch" / "eureka")
+    deny = [p for d in (home / "eureka", home / "term") for p in termlaunch._forms(d)]
+    return {"permissions": {"allow": termlaunch._rules(("Edit",), allow),
+                            "deny": termlaunch._rules(("Edit",), deny)}}
+
+
+def command(repo, cfg=None):
+    """The Eureka pane's argv (a fresh conversation every time; see the module docstring)."""
+    from .cli_base import find_claude
+    cfg = cfg if cfg is not None else config.load()
+    notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
+    sid, _ = termlaunch.session_for(repo, termlaunch.EUREKA_PANE, fresh=True)
+    return [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
+            "--settings", json.dumps(settings(), separators=(",", ":")),
+            "--plugin-dir", str(termlaunch.PLUGIN_DIR),
+            "--append-system-prompt", build_prompt(repo, cfg),
+            "--session-id", sid, initial_prompt(repo)]

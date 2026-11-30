@@ -164,6 +164,21 @@ def create(parent="~"):
     return {"name": name, "path": path}
 
 
+def register(real):
+    """Add the repo at real path `real` to the registry (the row `create` writes) unless a row names it already
+    (`eureka_pane.ensure_open`: the Eureka pane's repo must be a Terminal repo). -> True when a row was added."""
+    real = os.path.realpath(real)
+    if not os.path.isdir(real):
+        raise ValueError(f"not a directory: {real}")
+    with _locked():
+        rows = _read_registry()
+        if any(os.path.realpath(r["path"]) == real for r in rows):
+            return False
+        _write_registry(rows + [{"name": os.path.basename(real) or real, "path": real,
+                                 "created_ts": int(time.time())}])
+    return True
+
+
 # --- rename: checks -----------------------------------------------------------------------------
 def check_name(new_name):
     if not isinstance(new_name, str) or len(new_name) > NAME_MAX or not NAME_RE.fullmatch(new_name):
@@ -259,6 +274,10 @@ def in_use(real):
     live = [j for j in jobs.active_jobs() if near(j.meta.get("cwd")) or near(j.meta.get("repo"))]
     if live:
         return f"live job(s) use it: {', '.join(j.id for j in live)}"
+    from . import eureka_pane
+    reqs = [r["id"] for r in eureka_pane.open_reqs() if near(r.get("repo"))]
+    if reqs:
+        return f"open Eureka REQ(s) use it: {', '.join(reqs)} (wait for them to end or cancel them first)"
     return None
 
 

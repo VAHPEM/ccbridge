@@ -4,7 +4,10 @@
    starts the next free Claude pane (1-3, MAX_SHOWN) and switches the layout, disabled at 4; an extra pane's header x
    closes it after an in-page confirm and the layout shrinks; Maximize works per pane; every layout change refits the
    terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor started. Opening a repo starts panes 0
-   and 1 only. Each Claude card has a model / effort
+   and 1 only. Pane 7 (EUREKA_PANE) is the repo's Eureka orchestrator, opened and closed by ccbridge: while it is
+   listed it has a card titled "Eureka" (no Start / Stop, model selector or close x; the page only attaches to it),
+   found by the 15 s poll; `cards()` (pure) gives the cards shown: with 3 Claude panes and Eureka the Terminal card is
+   only hidden (its pane keeps running, nothing is POSTed for it) and shows again when pane 7 is gone. Each Claude card has a model / effort
    selector (remembered on the server and applied at the pane's next start; the page never types into a running pane,
    review R2 D01: a slash command plus Enter could answer a permission dialog, so the card shows the command to type,
    `/model <x>` / `/effort <x>`, with a Copy button), a context meter (ctx tokens, amber / red thresholds) and
@@ -29,8 +32,20 @@
   const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
   /** The split layout's grid class for n cards (Terminal included): n2 | n3 | n4. */
   function layoutClass(n) { return "n" + Math.max(2, Math.min(MAX_SHOWN + 1, n | 0)); }
+  const EUREKA_PANE = 7;                 // the repo's Eureka orchestrator: opened / closed by ccbridge, never by the page
   function paneDef(n) {
-    return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" } : { pane: n, kind: "claude", title: "Claude Code " + n };
+    return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" }
+      : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
+  }
+  /** The cards shown, in order, for the listed panes (numbers or {pane} entries): [0] + Claude panes 1..3 + [7] (the
+   *  Eureka pane, when listed) while that is at most 4 cards; with 3 Claude panes and the Eureka pane the shell is
+   *  left out ([1, 2, 3, 7]). Leaving it out is page-only: its pane keeps running and returns when pane 7 goes. */
+  function cards(panes) {
+    const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
+    const claude = [];
+    for (let n = 1; n <= MAX_SHOWN; n++) if (nums.has(n)) claude.push(n);
+    const out = [0].concat(claude, nums.has(EUREKA_PANE) ? [EUREKA_PANE] : []);
+    return out.length <= MAX_SHOWN + 1 ? out : out.slice(1);
   }
   const AUTOSTART = [0, 1];              // opening a repo starts these (when not running); the rest only via "+"
   const PANES = AUTOSTART.map(paneDef);
@@ -117,11 +132,11 @@
   }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
-  /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6), in pane order. */
+  /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6, and 7: Eureka), in pane order. */
   function normalizePanes(j) {
     const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
     for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
-      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > MAX_CLAUDE) continue;
+      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || (x.pane > MAX_CLAUDE && x.pane !== EUREKA_PANE)) continue;
       const e = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
         exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null,
         model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
@@ -194,7 +209,7 @@
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, layoutClass, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
@@ -569,8 +584,7 @@
       const run = p.state === "running";
       p.dot.className = "tdot s-" + p.state;
       p.word.textContent = stateWord(p);
-      setDisabled(p.bStart, run || p.busy);
-      setDisabled(p.bStop, !run || p.busy);
+      if (p.bStart) { setDisabled(p.bStart, run || p.busy); setDisabled(p.bStop, !run || p.busy); }
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
@@ -606,19 +620,22 @@
       p.ctxEl.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
       p.ctxEl.setAttribute("title", tip);
     }
-    /** The layout: grid class by card count (n2 / n3 / n4), a maximized pane alone; "+" state; every terminal refit. */
+    /** The layout: the cards `cards()` shows (the shell's card is only hidden, its pane untouched), grid class by
+     *  their count (n2 / n3 / n4), a maximized pane alone; "+" state; every shown terminal refit. */
     function paintGrid() {
       if (!S.grid) return;
-      if (S.max !== null && !paneBy(S.max)) S.max = null;
-      S.grid.className = "tgrid " + layoutClass(S.panes.length) + (S.max === null ? "" : " max");
+      const shown = cards(S.panes.map((p) => p.def.pane));
+      if (S.max !== null && (!paneBy(S.max) || !shown.includes(S.max))) S.max = null;
+      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max");
       for (const p of S.panes) {
         const on = S.max === p.def.pane;
-        p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : "") + (on ? " tmax" : "");
+        p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : p.def.kind === "eureka" ? " teureka" : "")
+          + (on ? " tmax" : "") + (shown.includes(p.def.pane) ? "" : " hidden");
         p.bMax.textContent = on ? "Restore" : "Maximize";
         p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
       }
       if (S.plus) setDisabled(S.plus, !S.ready || claudePanes().length >= MAX_SHOWN || freePane() === null);   // ready: panes list read
-      for (const p of S.panes) scheduleFit(p);
+      for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
     function closeWs(p) {
       const ws = p.ws;
@@ -685,6 +702,7 @@
       catch (e) { if (alive(p)) scheduleReconnect(p); return; }
       if (!alive(p) || p.busy) return;
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); paint(p); return; }
+      if (st.state !== "running" && p.def.kind === "eureka") { p.state = st.state; setMsg(p, ""); paint(p); return; }  // ccbridge's
       if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
       if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; paint(p); attach(p); }
     }
@@ -730,6 +748,7 @@
       }, () => { if (alive(p)) scheduleReconnect(p); });
     }
     async function doStart(p, fresh) {
+      if (p.def.kind === "eureka") return false;      // opened by ccbridge only (the server answers 403)
       p.busy = true;
       paint(p);
       try {
@@ -751,6 +770,7 @@
       }
     }
     async function doStop(p) {
+      if (p.def.kind === "eureka") return false;      // closed by ccbridge only
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       closeWs(p);
@@ -837,7 +857,7 @@
       });
     }
     async function onClose(p) {
-      if (p.busy || !alive(p) || p.def.pane < 2) return;
+      if (p.busy || !alive(p) || p.def.pane < 2 || p.def.kind !== "claude") return;
       const lost = [["model", p.model], ["effort", p.effort]].filter((x) => x[1]);       // Close drops them
       const gone = lost.length ? " Its " + lost.map((x) => x[0] + " choice (" + x[1] + ")").join(" and ")
         + (lost.length > 1 ? " are" : " is") + " forgotten." : "";
@@ -932,8 +952,8 @@
       p.dot.setAttribute("aria-hidden", "true");
       p.word = el("span", "tst", "");
       hd.append(p.dot, el("b", "tt", def.title), p.word, el("span", "sp"));
-      p.bStart = button("tb", "Start", "start " + def.title, () => onStart(p));
-      p.bStop = button("tb", "Stop", "stop " + def.title, () => onStop(p));
+      p.bStart = def.kind === "eureka" ? null : button("tb", "Start", "start " + def.title, () => onStart(p));
+      p.bStop = def.kind === "eureka" ? null : button("tb", "Stop", "stop " + def.title, () => onStop(p));
       if (def.kind === "claude") {
         p.selModel = choice("tsel", "model of " + def.title + " (applies at the next start)", MODELS, null, () => { onChoice(p, "model"); });
         p.selEffort = choice("tsel", "effort of " + def.title + " (applies at the next start)", EFFORTS, null, () => { onChoice(p, "effort"); });
@@ -944,13 +964,17 @@
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         p.runEl = el("span", "trun hidden");
         hd.append(p.runEl, p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+      } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
+        p.bStart = p.bStop = p.bNew = null;
+        p.ctxEl = el("span", "tctx hidden");
+        hd.append(p.ctxEl);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
       }
       p.bMax = button("tb", "Maximize", null, () => onMax(p));
       hd.append(p.bMax);
-      if (def.pane >= 2) {                         // the extra panes close (pane 0 and 1 always stay)
+      if (def.pane >= 2 && def.kind === "claude") {   // the extra panes close (0 and 1 always stay; Eureka: ccbridge)
         p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
         p.bClose.setAttribute("title", "Close " + def.title);
         hd.append(p.bClose);
@@ -1016,13 +1040,39 @@
         api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
           if (gen !== S.gen) return;
           const st = normalizePanes(j);
+          syncEureka(st, gen);
           for (const p of S.panes) {
-            if (p.def.kind !== "claude") continue;
+            if (p.def.kind === "shell") continue;
             const was = seen.get(p) || [];
             apply(p, paneState(st, p.def.pane), p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
           }
         }, () => null).then(() => { if (gen === S.gen) schedulePoll(); });
       }, POLL_MS);
+    }
+    /** The poll's pane list: the Eureka card appears when ccbridge opened pane 7 and goes when it was closed (the
+     *  shell's card then shows again: paintGrid). */
+    function syncEureka(st, gen) {
+      const s = st.find((x) => x.pane === EUREKA_PANE);
+      const p = paneBy(EUREKA_PANE);
+      if (!s && p) { removePane(p); return; }
+      if (!s || p) {
+        if (!p || p.busy) return;
+        if (s.state === "running" && p.state !== "running") {        // ccbridge started it again: a new socket
+          p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);
+        } else if (s.state !== p.state && !p.ws) { p.state = s.state; p.exitCode = s.exit_code; paint(p); }
+        return;
+      }
+      const q = buildPane(paneDef(EUREKA_PANE), S.open, gen);
+      q.state = s.state;
+      q.exitCode = s.exit_code;
+      addPane(q);
+      ensureAdapter().then((ad) => {
+        if (!alive(q)) return;
+        mount(q, ad);
+        q.busy = false;
+        paint(q);
+        if (q.state === "running") attach(q);
+      });
     }
     function closeRepo() {
       S.gen++;
@@ -1057,7 +1107,9 @@
         if (!st.error) {      // every shown Claude pane (2..3) the server still knows (running or exited) gets its card;
           // panes 4-6 (the 6-pane era) are neither shown nor started
           for (const s of st) if (s.pane >= 2 && s.pane <= MAX_SHOWN && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
-          hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.state === "running").map((s) => s.pane));
+          if (st.some((s) => s.pane === EUREKA_PANE)) addPane(buildPane(paneDef(EUREKA_PANE), repo.key, gen));
+          // never the shell nor the Eureka pane: only the 6-pane era's 4..6
+          hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.pane <= MAX_CLAUDE && s.state === "running").map((s) => s.pane));
         }
         const panes = S.panes.slice();
         for (const p of panes) mount(p, ad);
@@ -1072,7 +1124,7 @@
           p.state = s.state;
           p.exitCode = s.exit_code;
           p.busy = false;
-          if (p.def.kind === "claude") apply(p, s);
+          if (p.def.kind !== "shell") apply(p, s);
           paint(p);
           // panes 0 and 1 start when they do not run; others (2-3) only via "+" or their own Start
           const go = p.state === "running" ? Promise.resolve(true)

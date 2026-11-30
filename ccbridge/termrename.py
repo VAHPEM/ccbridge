@@ -3,7 +3,7 @@
 
 Order (review R2 B04, N2): under the start lock `resources.lock()` then the registry flock (lock order: start lock
 first) check everything and record the repo as "renaming" (`termrepos.put_status`: `termsess.start` refuses its panes
-meanwhile); stop every pane 0..6 (`termsess.PANES`, both key forms, R2 B01) outside the locks; then under both locks
+meanwhile); stop every pane 0..7 (`termsess.PANES`, both key forms, R2 B01) outside the locks; then under both locks
 again re-check (a task or job may have started meanwhile), move the folder and migrate what is keyed by its path or
 name: the registry, `sessions.json`, the pane directories, this repo's Claude Code conversations (R2 B02: only the
 transcripts `sessions.json` maps to this repo or whose recorded `cwd` lies in it; the whole slug folder only when no
@@ -103,16 +103,31 @@ def _migrate_pane_dirs(old, new):
                 pass
             os.rename(src, dst)
             undos.append(lambda s=src, d=dst: os.rename(d, s))
-            for fname in ("state.json", "spec.json"):
-                p = dst / fname
-                try:
-                    doc = json.loads(p.read_text())
-                    if isinstance(doc, dict) and doc.get("repo") == old:
-                        from . import ptyhost
-                        ptyhost.write_json(str(p), dict(doc, repo=new))
-                except (OSError, ValueError):
-                    pass
+            for fname in ("state.json", "spec.json", "role.json"):   # role.json: the Eureka pane's role record
+                undos.extend(_rewrite_repo(dst / fname, old, new))
     return undos
+
+
+def _rewrite_repo(p, old, new):
+    """Point `p`'s "repo" at `new` when it names `old`, keeping its mtime (role.json's mtime is the Eureka pane's
+    launch time, which `eureka_pane.reap` reads). -> [undo] (restores the old text under the pane's old dir name:
+    the dir undo runs after it, undos are run in reverse)."""
+    try:
+        text = p.read_text()
+        doc = json.loads(text)
+        st = os.stat(p)
+    except (OSError, ValueError):
+        return []
+    if not isinstance(doc, dict) or doc.get("repo") != old:
+        return []
+    from . import ptyhost
+    ptyhost.write_json(str(p), dict(doc, repo=new))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+
+    def undo():
+        ptyhost.write_json(str(p), doc)
+        os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    return [undo]
 
 
 def _transcript_cwd(path, lines=40):
@@ -176,6 +191,8 @@ def _per_name_files(old_name, new_name, shared):
     pairs = [(termlaunch.override_path(old_name), termlaunch.override_path(new_name)),
              (termlaunch.reports_dir(old_name), termlaunch.reports_dir(new_name))]
     pairs += [(termlaunch.notes_path(old_name, p), termlaunch.notes_path(new_name, p)) for p in termlaunch.CLAUDE_PANES]
+    from . import eureka_launch                            # the Eureka pane's notes dir, keyed by the repo name
+    pairs.append((eureka_launch.notes_dir(old_name), eureka_launch.notes_dir(new_name)))
     undos, kept = [], []
     for a, b in pairs:
         if not a.exists():

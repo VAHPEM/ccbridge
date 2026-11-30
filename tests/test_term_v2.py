@@ -44,9 +44,9 @@ class V2Base(ServerBase):
 
 # ------------------------------------------------------------------------------------------------ pane range / list
 class TestPaneRange(V2Base):
-    def test_pane_range_0_to_6_everywhere(self):
-        self.assertEqual(list(termsess.PANES), list(range(7)))
-        self.assertEqual(list(termlaunch.PANES), list(range(7)))
+    def test_pane_range_0_to_7_everywhere(self):
+        self.assertEqual(list(termsess.PANES), list(range(8)))
+        self.assertEqual(list(termlaunch.PANES), list(range(8)))
         self.assertEqual(list(termlaunch.CLAUDE_PANES), list(range(1, 7)))
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 3}), (200, {"pane": 3, "state": "running"}))
         for pane in (4, 5, 6):                                # review R3 F8: the page starts 0..3 only
@@ -54,10 +54,12 @@ class TestPaneRange(V2Base):
             self.assertEqual(code, 400, pane)
             self.assertIn("starts panes 0..3 only", body["error"])
             self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": pane})[0], 200, pane)
-        for pane in (7, -1, "7", 10):
+        for pane in (8, -1, "8", 10):
             self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": pane})[0], 400, pane)
+        for op in ("start", "stop", "close", "prefs"):      # pane 7 (Eureka) is opened and closed by ccbridge only
+            self.assertEqual(self.post(f"/api/term/{op}", {"repo": self.key, "pane": 7})[0], 403, op)
         with self.assertRaises(ValueError):
-            termlaunch.pane_command(str(self.repo), 7)
+            termlaunch.pane_command(str(self.repo), 8)
 
     def test_pane_range_list_is_dynamic(self):
         self.assertEqual(self.ids(), [0, 1])                  # 0 and 1 even before any start
@@ -88,9 +90,10 @@ class TestClosePane(V2Base):
         self.assertEqual(self.ids(), [0, 1, 3])
 
     def test_close_pane_refusals(self):
-        for pane in (0, 1, 7, "x", None):
+        for pane in (0, 1, 8, "x", None):
             st, doc = self.post("/api/term/close", {"repo": self.key, "pane": pane})
             self.assertEqual(st, 400, pane)
+        self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 7})[0], 403)
         self.assertEqual(self.post("/api/term/close", {"repo": "nope", "pane": 2})[0], 404)
         st, _, _ = self.req("/api/term/close", "POST", headers={"Origin": self.origin, "Cookie": self.cookie},
                             body={"repo": self.key, "pane": 2})

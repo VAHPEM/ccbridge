@@ -149,7 +149,7 @@ class TestArgv(TermBase):
         self.assertIn("--session-id", a)
 
     def test_argv_bad_pane_or_path(self):
-        for pane in (7, -1, None, 1.0):
+        for pane in (8, -1, None, 1.0):
             with self.assertRaises(ValueError):
                 termlaunch.pane_command(str(self.repo), pane)
         f = self.repo / "file.txt"

@@ -12,13 +12,13 @@ POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of 
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
 GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0, 1, and
                                          2-6 while not forgotten): kind / state / exit code; a claude pane also
-                                         model / effort (`termsess.prefs`) and context_tokens / tokens_today
-                                         (`termctx.usage`)
+                                         model / effort (`termsess.prefs`), context_tokens / tokens_today (usage)
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
-                                         pane above PAGE_MAX (3): 400 (stop / close still take 0..6)
+                                         pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
 POST /api/term/close {"repo","pane"}           same rules; pane 2..6: `termsess.forget` (stop + forget the pane)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
+POST /api/term/eureka {"repo","op"}      same rules: open / close the Eureka pane 7 (`webterm_eureka`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal}; confirm (the folder's name) -> to the Trash
@@ -33,7 +33,7 @@ header rules, which stop only browsers. Origin rule: no Origin header, or exactl
 without an Origin header Sec-Fetch-Site must be present and `same-origin` (a same-origin GET fetch sends no Origin).
 Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever sent, so a
 page on another site can neither read the token nor send the token header (a custom header needs a preflight it
-never gets). Repo keys only from the repo list (else 404), pane only 0..6 (else 400).
+never gets). Repo keys only from the repo list (else 404), pane only 0..7 (else 400; 7 = Eureka: WebSocket only).
 Timeouts (R1 F9): `graphserver.Handler.timeout` ends a stalled request; an upgraded socket gets `ws_io_timeout()` (>=
 2 pings) and the `termws` keepalive (ping every PING_EVERY s, close 1001 after IDLE_TIMEOUT s without a frame).
 Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
@@ -51,7 +51,8 @@ BODY_MAX = 4096
 REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-checks (R2 A05)
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
-             "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST"}
+             "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST",
+             "/api/term/eureka": "POST"}
 PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
 PANE_POSTS = ("/api/term/start", "/api/term/stop", "/api/term/close", "/api/term/prefs")
 
@@ -235,6 +236,8 @@ def route(h, method, head=False):
         return new_repo(h)
     if path == "/api/term/repos/delete":            # the handler lives in termdelete (this file's 450-line cap)
         return __import__("ccbridge.termdelete", fromlist=["x"]).web_delete(h, doc, repo_path(h, doc.get("repo")))
+    if path == "/api/term/eureka":                  # ccbridge opens / closes pane 7 (webterm_eureka)
+        return __import__("ccbridge.webterm_eureka", fromlist=["x"]).post(h, doc)
     return pane_post(h, path, doc)
 
 
@@ -242,7 +245,10 @@ def pane_post(h, path, doc):
     """POST start / stop / close / prefs {"repo", "pane", ...}."""
     pane, key = pane_of(doc.get("pane")), doc.get("repo")
     if not isinstance(key, str) or not key or pane is None or not isinstance(doc.get("fresh", False), bool):
-        send_json(h, 400, {"error": "repo (string) and pane (0..6) required"})
+        send_json(h, 400, {"error": "repo (string) and pane (0..7) required"})
+        return True
+    if pane == termsess.EUREKA_PANE:                       # opened and closed by ccbridge only (/api/term/eureka)
+        send_json(h, 403, {"error": f"pane {pane} is the Eureka pane: opened and closed by ccbridge"})
         return True
     if path == "/api/term/start" and pane > PAGE_MAX:     # review R3 F8: the page shows panes 0..3 only
         send_json(h, 400, {"error": f"pane {pane}: the Terminal tab starts panes 0..{PAGE_MAX} only"})
@@ -317,7 +323,7 @@ def login(h):
 def websocket(h, key, pane_s, sess=None):
     pane = pane_of(pane_s)
     if not key or pane is None:
-        send_json(h, 400, {"error": "repo and pane (0..6) required"})
+        send_json(h, 400, {"error": "repo and pane (0..7) required"})
         return True
     if repo_path(h, key) is None:
         send_json(h, 404, {"error": "unknown repo"})

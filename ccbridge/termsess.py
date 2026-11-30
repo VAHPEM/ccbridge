@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""The Terminal tab's session manager: (repo key, pane 0..6) -> its PTY host (`ptyhost`).
+"""The Terminal tab's session manager: (repo key, pane 0..7) -> its PTY host (`ptyhost`); pane 7 (`EUREKA_PANE`) is
+the repo's Eureka orchestrator (kind "eureka"), opened and closed by ccbridge only. Its role record is role.json
+{"role": "eureka", "repo": real path} in the pane dir: written at start, kept while the pane exists (also stopped),
+rewritten by `repo rename`, removed by `forget` (spec.json's "role" key stays, but the host unlinks spec.json).
 
 Pane state lives under `~/.ccbridge/term/` (`config.home()`, mode 0700): one directory per pane named by a short
 hash of (key, pane) (mode 0700) holding `s` (the host's socket, 0600), state.json, replay.bin and host.log. Nothing
@@ -26,7 +29,8 @@ from pathlib import Path
 
 from . import config, proctree, ptyhost
 
-PANES = range(7)                   # pane 0 the shell, 1-6 Claude Code
+PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
+EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
 ALWAYS = (0, 1)                    # listed even before their first start
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
@@ -41,7 +45,7 @@ class TermError(Exception):
 
 
 def kind(pane):
-    return "shell" if pane == 0 else "claude"
+    return "shell" if pane == 0 else "eureka" if pane == EUREKA_PANE else "claude"
 
 
 def term_dir():
@@ -125,7 +129,7 @@ def host_alive(st, d):
 
 def _lock(key, pane):
     with _locks_guard:
-        return _locks.setdefault((key, int(pane)), threading.Lock())
+        return _locks.setdefault((key, int(pane)), threading.RLock())   # reentrant: forget(keep=) holds it over stop
 
 
 class _Flock:
@@ -183,18 +187,21 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
             sock = sock_path(d)
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
-            for name in ("state.json", "s", "replay.bin", "started.json"):
+            for name in ("state.json", "s", "replay.bin", "started.json", "role.json"):
                 try:
                     os.unlink(d / name)
                 except FileNotFoundError:
                     pass
-            if kind(pane) == "claude":                # what this host runs with (`started`)
+            if kind(pane) in ("claude", "eureka"):    # what this host runs with (`started`)
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort")})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),
-                                                      "cols": cols, "rows": rows})
+                                                      "cols": cols, "rows": rows,
+                                                      **({"role": "eureka"} if pane == EUREKA_PANE else {})})
+            if pane == EUREKA_PANE:                   # spec.json is unlinked by the host once read: the role stays here
+                ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path))})
             env = dict(os.environ)
             root = str(Path(__file__).resolve().parent.parent)
             env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -314,12 +321,15 @@ def listed(key):
     return [p for p in PANES if p in ALWAYS or (pane_path(key, p) / "state.json").exists()]
 
 
-def forget(key, pane):
-    """Close pane >= 2: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten"."""
+def forget(key, pane, keep=None):
+    """Close pane >= 2: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten".
+    `keep()` (optional) is asked under the pane's lock right before the stop: true -> nothing changes, "kept"."""
     if not isinstance(pane, int) or isinstance(pane, bool) or pane not in PANES or pane in ALWAYS:
         raise ValueError(f"only panes {PANES[len(ALWAYS)]}..{PANES[-1]} can be closed, got {pane!r}")
-    stop(key, pane)
     with _lock(key, pane):
+        if keep is not None and keep():
+            return "kept"
+        stop(key, pane)
         d = pane_path(key, pane)
         if d.is_dir():
             with _Flock(d):

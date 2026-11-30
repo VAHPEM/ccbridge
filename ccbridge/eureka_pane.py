@@ -1,0 +1,240 @@
+# -*- coding: utf-8 -*-
+"""The Eureka pane of a repo (Terminal-tab pane `termsess.EUREKA_PANE` = 7): opened and closed by ccbridge through
+the board server (docs/design/EUREKA.md "Pane plan").
+
+CLI side (Ve's process): `ensure_open(cfg, repo)` -> "running" | "already running": (1) `termrepos.register(real)`
+(the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (under launchd when the
+LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC"), (3) a one-shot login minted
+here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login), `GET /api/term/token` with its
+cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
+`Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
+op "close" (nothing to do when the pane is not listed). `reap(cfg, now=None)` closes, through that endpoint, every
+Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ `updated` of that repo, or the
+pane's launch when later) is older than IDLE_CLOSE: idle time comes from req.json files and the pane's own state,
+so no extra state file and no writer in the board server outside `/api/term/*`. Failures: `PaneError`.
+Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp)` =
+`termsess.start(key, rp, 7, fresh=True)`, `server_close(key)` = `termsess.forget(key, 7)`.
+REQ state is read (never written) from `~/.ccbridge/eureka/reqs/*/req.json` (EUREKA.md "Contracts"); a malformed
+file is skipped. Standard library only."""
+import http.client
+import json
+import os
+import time
+from datetime import datetime
+
+from . import config, termsess
+
+IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
+OPEN_STATES = ("submitted", "working", "input_required")
+LOGIN_TTL = 120.0                        # s the CLI's one-shot login lives at most (revoked right after use)
+HTTP_TIMEOUT = 60.0                      # s per request (opening waits for the host: termsess.START_WAIT)
+
+
+class PaneError(Exception):
+    pass
+
+
+# --- REQ state (read only) -----------------------------------------------------------------------
+def reqs_dir():
+    return config.home() / "eureka" / "reqs"
+
+
+def reqs():
+    """Every readable req.json as a dict with a string `id` and `repo`; malformed files skipped."""
+    out, base = [], reqs_dir()
+    try:
+        names = sorted(os.listdir(base))
+    except OSError:
+        return out
+    for name in names:
+        try:
+            with open(base / name / "req.json", encoding="utf-8") as f:
+                doc = json.load(f)
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("id"), str) and isinstance(doc.get("repo"), str):
+            out.append(doc)
+    return out
+
+
+def _same(path, real):
+    return isinstance(path, str) and bool(path) and os.path.realpath(path) == os.path.realpath(real)
+
+
+def open_reqs(real=None):
+    """The open REQs (state submitted | working | input_required), of the repo at `real` when given."""
+    return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or _same(r["repo"], real))]
+
+
+def _ts(iso):
+    """An ISO-8601 time (`jobs.now_iso`: +HHMM, or +HH:MM) -> epoch seconds, or None."""
+    if not isinstance(iso, str):
+        return None
+    for parse in (lambda s: datetime.strptime(s, "%Y-%m-%dT%H:%M:%S%z"), datetime.fromisoformat):
+        try:
+            d = parse(iso)
+        except ValueError:
+            continue
+        return d.timestamp() if d.tzinfo else None
+    return None
+
+
+def last_activity(real, docs=None):
+    """The newest `updated` (else `created`) of the repo's REQs as epoch seconds, or None."""
+    times = [_ts(r.get("updated")) or _ts(r.get("created")) for r in (reqs() if docs is None else docs)
+             if _same(r.get("repo"), real)]
+    times = [t for t in times if t is not None]
+    return max(times) if times else None
+
+
+# --- board side ----------------------------------------------------------------------------------
+def server_open(key, rp):
+    """-> "running" | "already running" | "exited" (the child ended at once). TermError when the host fails."""
+    before = termsess.status(key, termsess.EUREKA_PANE)["state"]
+    state = termsess.start(key, rp, termsess.EUREKA_PANE, fresh=True)
+    return "already running" if before == "running" and state == "running" else state
+
+
+def server_close(key, rp=None, if_idle=False):
+    """Stop + forget pane 7 -> "forgotten"; with `if_idle` (reap) "kept" when the repo at `rp` has an open REQ,
+    checked under the pane's lock right before the stop (a REQ that arrived after reap's scan keeps its pane)."""
+    keep = (lambda: bool(open_reqs(rp))) if if_idle and rp else None
+    return termsess.forget(key, termsess.EUREKA_PANE, keep=keep)
+
+
+# --- CLI side ------------------------------------------------------------------------------------
+def _key(real):
+    from . import webterm
+    return webterm.repo_key(real)
+
+
+def _real(repo):
+    real = os.path.realpath(os.path.expanduser(str(repo or "")))
+    if not repo or not os.path.isdir(real):
+        raise PaneError(f"not a directory: {repo!r}")
+    return real
+
+
+def _http(port, method, path, headers, body=None):
+    """-> (status, JSON doc or {}) from the board on 127.0.0.1:port; PaneError when it cannot be reached."""
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT)
+    try:
+        data = json.dumps(body).encode() if body is not None else None
+        hdrs = dict(headers, Host=f"127.0.0.1:{port}")
+        if data is not None:
+            hdrs.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
+        c.request(method, path, body=data, headers=hdrs)
+        r = c.getresponse()
+        raw = r.read(65536)
+    except (OSError, http.client.HTTPException) as e:
+        raise PaneError(f"board server not reachable on port {port}: {type(e).__name__}: {e}") from e
+    finally:
+        c.close()
+    try:
+        doc = json.loads(raw.decode("utf-8")) if raw else {}
+    except (ValueError, UnicodeDecodeError):
+        doc = {}
+    return r.status, doc if isinstance(doc, dict) else {}
+
+
+def _post(cfg, real, op, keep=None):
+    """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
+    (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
+    from . import boardserver, termauth
+    try:
+        _, what = boardserver.ensure_server(cfg)
+    except Exception as e:  # noqa: BLE001 - any failure to start the board is "no board server"
+        raise PaneError(f"board server not started: {type(e).__name__}: {e}") from e
+    if keep is not None and keep():
+        return "kept"
+    port = int(cfg["graph_port"])
+    value = termauth.new_login(port, termauth.ensure_secret(), ttl=LOGIN_TTL)
+    try:
+        auth = {"Cookie": f"{termauth.cookie_name(port)}={value}", "Origin": f"http://127.0.0.1:{port}"}
+        st, doc = _http(port, "GET", "/api/term/token", auth)
+        if st != 200 or not isinstance(doc.get("token"), str):
+            raise PaneError(f"board server on port {port} gave no terminal token ({st} {doc.get('error', '')}; "
+                            f"{what or 'running'})".rstrip())
+        st, doc = _http(port, "POST", "/api/term/eureka", dict(auth, **{"X-CCB-Token": doc["token"]}),
+                        dict({"repo": _key(real), "op": op}, **({"if_idle": True} if keep is not None else {})))
+        if st != 200:
+            raise PaneError(f"board server refused {op} ({st}): {doc.get('error', '')}".rstrip(": "))
+        return str(doc.get("state") or "")
+    finally:
+        termauth.revoke(value)
+
+
+def ensure_open(cfg, repo):
+    """Open the repo's Eureka pane (idempotent). -> "running" | "already running"; PaneError otherwise."""
+    from . import termrepos
+    real = _real(repo)
+    termrepos.register(real)
+    state = _post(cfg, real, "open")
+    if state not in ("running", "already running"):
+        raise PaneError(f"the Eureka pane's host did not stay up (state {state or 'unknown'}): see its pane")
+    return state
+
+
+def is_open(real):
+    """Pane 7 of the repo is listed (has a state.json: running or exited, not forgotten)."""
+    return termsess.EUREKA_PANE in termsess.listed(_key(real))
+
+
+def close(cfg, repo):
+    """Close (forget) the repo's Eureka pane through the board server. -> "closed" | "not open"."""
+    real = _real(repo)
+    if not is_open(real):
+        return "not open"
+    _post(cfg, real, "close")
+    return "closed"
+
+
+def open_panes():
+    """[(real repo path, launch time)] of every listed Eureka pane: a pane dir whose role.json (written by
+    `termsess.start` with spec.json, which the host unlinks) says role eureka and whose name is pane_path(key of its
+    repo, 7) (the dir-name identity `eureka_role.caller_role` checks); launch time = role.json's mtime."""
+    out, base = [], termsess.term_dir()
+    for name in sorted(os.listdir(base)):
+        d = base / name
+        try:
+            with open(d / "role.json", encoding="utf-8") as f:
+                spec = json.load(f)
+            launched = os.stat(d / "role.json").st_mtime
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(spec, dict) or spec.get("role") != "eureka":
+            continue
+        rp = spec.get("repo")
+        if not isinstance(rp, str) or termsess.pane_path(_key(rp), termsess.EUREKA_PANE).name != name:
+            continue
+        if (d / "state.json").exists():
+            out.append((rp, launched))
+    return out
+
+
+def _busy(rp, launched, now):
+    """The repo at `rp` has an open REQ, or REQ activity (or the pane's launch) younger than IDLE_CLOSE (fresh scan)."""
+    docs = [r for r in reqs() if _same(r.get("repo"), rp)]
+    if any(r.get("state") in OPEN_STATES for r in docs):
+        return True
+    return now - max(t for t in (last_activity(rp, docs), launched) if t is not None) < IDLE_CLOSE
+
+
+def reap(cfg, now=None):
+    """Close every Eureka pane idle for IDLE_CLOSE s (no open REQ of its repo; newest REQ activity, or the pane's
+    launch when later, older than that). -> one line per pane closed or failed."""
+    now = time.time() if now is None else now
+    lines = []
+    for rp, launched in open_panes():
+        if _busy(rp, launched, now):
+            continue
+        name = os.path.basename(rp) or rp
+        last = max(t for t in (last_activity(rp), launched) if t is not None)
+        try:
+            if _post(cfg, rp, "close", keep=lambda rp=rp, ln=launched: _busy(rp, ln, now)) == "kept":
+                lines.append(f"kept the Eureka pane of {name}: a REQ arrived while closing")
+                continue
+            lines.append(f"closed the idle Eureka pane of {name} (no open REQ for {int((now - last) // 60)} min)")
+        except PaneError as e:
+            lines.append(f"Eureka pane of {name}: not closed: {e}")
+    return lines

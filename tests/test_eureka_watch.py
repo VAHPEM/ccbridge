@@ -5,6 +5,7 @@ goal_locked; Eureka: req_new, req_reply, req_budget_exhausted), once per watch p
 req_done again until the ack), the Factory skipping `--req` task items unless their REQ has no pane, the Eureka pane's
 watch / tick starting only its repo's `--req` tasks, tick releasing waiting tasks on any terminal REQ and reaping
 idle panes (Factory only). Hermetic: scratch CCBRIDGE_HOME, fake beacon; the caller's role is patched."""
+import contextlib
 import datetime
 import os
 import sys
@@ -189,30 +190,70 @@ class EurekaEvents(WatchBase):
         reaped = []
         fake = types.ModuleType("ccbridge.eureka_pane")
         fake.reap = lambda cfg: reaped.append(1) or ["closed idle Eureka pane of x"]
-        with mock.patch.dict(sys.modules, {"ccbridge.eureka_pane": fake}), \
+        with pane_module(fake), \
                 mock.patch.object(orch_reqtasks, "caller", return_value=("eureka", os.path.realpath(self.repo))):
             out = self.tick_out()
         self.assertEqual(reaped, [])
         self.assertEqual(plain.status(), "queued")
         self.assertEqual(foreign.status(), "queued")
-        with mock.patch.dict(sys.modules, {"ccbridge.eureka_pane": fake}):
+        with pane_module(fake):
             out = self.tick_out()
         self.assertEqual(reaped, [1])
         self.assertIn("closed idle Eureka pane of x", out)
         self.assertEqual(len(plain.jobs), 1)
 
 
+@contextlib.contextmanager
+def pane_module(mod):
+    """`ccbridge.eureka_pane` as `mod` (None: not importable). `from . import eureka_pane` returns the package's
+    attribute once the real module was imported by an earlier test, so both the attribute and sys.modules change."""
+    import ccbridge
+    missing = object()
+    old = vars(ccbridge).get("eureka_pane", missing)
+    with mock.patch.dict(sys.modules, {"ccbridge.eureka_pane": mod}):
+        if mod is None:
+            vars(ccbridge).pop("eureka_pane", None)
+        else:
+            ccbridge.eureka_pane = mod
+        try:
+            yield
+        finally:
+            vars(ccbridge).pop("eureka_pane", None)
+            if old is not missing:
+                ccbridge.eureka_pane = old
+
+
 class TickTests(WatchBase):
-    def test_release_on_every_terminal_state(self):
+    def test_release_on_ack_every_terminal_state(self):
         for end in ("completed", "failed", "canceled", "rejected"):
             rid = self.experiment(question=f"q {end}?", rule=False)
             self.new("--after", rid)
             t = self.newest()
             fields = {"verdict": "reject"} if end == "completed" else {}
             store.transition(rid, end, "eureka", "test", **fields)
-            self.assertEqual(orch_reqtasks.release_waiting(config.load()), [f"released task {t.id}: {rid} {end} (queued)"])
+            self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])          # terminal, not acked
+            self.assertEqual(t.status(), "waiting_req")
+            store.update_req(rid, lambda d: d.update(ack={"task": None, "none": True, "at": "x", "why": "w"}))
+            self.assertEqual(orch_reqtasks.release_waiting(config.load()),
+                             [f"released task {t.id}: {rid} {end}, acked (queued)"])
             self.assertEqual(t.status(), "queued")
         self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+
+    def test_release_on_ack_not_released_by_watch_while_unacked(self):
+        rid = self.experiment(rule=False)
+        self.new("--after", rid)
+        t = self.newest()
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        lines = watch_lines(rounds=3)
+        self.assertEqual(t.status(), "waiting_req")
+        self.assertEqual(t.jobs, [])
+        done = [ln for ln in lines if "req_done" in ln]
+        self.assertEqual(len(done), 1, lines)
+        self.assertIn(f"waiting tasks start after `req ack`: {t.id}", done[0])
+        self.ok("req", "ack", rid, "--none", "--why", "the waiting task goes on unchanged")
+        lines = watch_lines(rounds=2)
+        self.assertEqual(len(t.jobs), 1)
+        self.assertFalse(any("req_done" in ln for ln in lines), lines)
 
     def test_open_states_keep_waiting(self):
         rid = self.experiment(rule=False)
@@ -227,11 +268,11 @@ class TickTests(WatchBase):
         self.assertEqual(t.status(), "waiting_req")
 
     def test_reap_error_is_one_line_and_missing_module_nothing(self):
-        with mock.patch.dict(sys.modules, {"ccbridge.eureka_pane": None}):
+        with pane_module(None):
             self.assertEqual(orch_reqtasks.reap_panes(config.load()), [])
         fake = types.ModuleType("ccbridge.eureka_pane")
         fake.reap = mock.Mock(side_effect=OSError("board down"))
-        with mock.patch.dict(sys.modules, {"ccbridge.eureka_pane": fake}):
+        with pane_module(fake):
             self.assertEqual(orch_reqtasks.reap_panes(config.load()), ["eureka: reap failed: OSError: board down"])
 
 

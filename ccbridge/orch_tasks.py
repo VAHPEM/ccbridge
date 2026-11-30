@@ -108,7 +108,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if rq["req_id"]:        # req.lock after the task.lock writes, never under them
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=bool(after))
     if rq["waiting"]:
-        return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): tick queues it when {rq['req_id']} ends"]
+        return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
     with _race_lock(t):
         full = len(jobs.active_jobs()) >= cfg["max_parallel"]
         if full:

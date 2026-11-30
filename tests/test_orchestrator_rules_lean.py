@@ -20,6 +20,9 @@ from ccbridge import termlaunch  # noqa: E402
 RULES = termlaunch.RULES_DIR / "rules.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 LEAN_MAX = 8192
+SKILL_MAX = 25000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
+EUREKA = termlaunch.RULES_DIR / "eureka.md"
+EUREKA_MAX = 8192       # the Eureka pane's appended system prompt (its facts are added on top)
 
 
 def flat(text):
@@ -55,6 +58,9 @@ class TestLeanRules(Base):
                 with self.subTest(name=name, pane=pane):
                     size = len(termlaunch.build_prompt(self.repo(name), pane).encode())
                     self.assertLessEqual(size, LEAN_MAX)
+
+    def test_lean_rules_eureka_md_size(self):
+        self.assertLessEqual(len(EUREKA.read_bytes()), EUREKA_MAX)
 
     def test_lean_rules_byte_stable(self):
         repo = self.repo("myrepo")
@@ -116,7 +122,7 @@ class TestRepoAgnostic(Base):
     RULES_BEFORE = 6666          # rules.md's size before it was made repo-agnostic: it must not grow back past it
 
     def test_rules_repo_agnostic_no_repo_or_lab_specifics(self):
-        for path in (RULES, SKILL):
+        for path in (RULES, SKILL, EUREKA):
             text = flat(path.read_text())
             for pattern in self.SPECIFIC:
                 with self.subTest(file=path.name, pattern=pattern):
@@ -170,7 +176,7 @@ class TestRenameRule(Base):
     def test_rename_rule_always_loaded_under_15kb(self):
         size = len(termlaunch.build_prompt(self.repo("new-repository"), 1).encode())
         self.assertLess(size, 15 * 1024)
-        self.assertLess(len(SKILL.read_bytes()), 20000)
+        self.assertLess(len(SKILL.read_bytes()), SKILL_MAX)
         self.assertTrue(json.loads((termlaunch.PLUGIN_DIR / ".claude-plugin" / "plugin.json").read_text()))
 
 

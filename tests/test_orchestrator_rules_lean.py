@@ -88,8 +88,7 @@ class TestLeanRules(Base):
 
     def test_lean_rules_detail_moved_to_skill(self):
         rules, skill = flat(RULES.read_text()), flat(SKILL.read_text())
-        for phrase in ("verify_timeout", "OSStatus -1743", "binary-analysis/SKILL.md", "<yyyy-mm-dd>-<slug>.md",
-                       "linux/amd64", "--no-commit"):
+        for phrase in ("verify_timeout", "responsible process", "<yyyy-mm-dd>-<slug>.md", "--no-commit"):
             self.assertNotIn(phrase, rules, phrase)
             self.assertIn(phrase, skill, phrase)
         self.assertNotIn("tick --wait 170; rc=$?", skill)     # the old polling loop is gone
@@ -107,6 +106,42 @@ class TestLeanRules(Base):
         skill = flat(SKILL.read_text())
         for phrase in ("End of run: update the docs", "task new --model sonnet", "docs/LESSONS.md"):
             self.assertIn(phrase, skill, phrase)
+
+
+class TestRepoAgnostic(Base):
+    """The general instructions describe the factory; one repo's or the lab's facts live in the repo notes."""
+
+    SPECIFIC = (r"trafficforge", r"runpod", r"kali", r"colima", r"\butm", r"-1743", r"(~|\$HOME|/Users/\w+)/labhand",
+                r"real-home guard", r"windows-desktop")
+    RULES_BEFORE = 6666          # rules.md's size before it was made repo-agnostic: it must not grow back past it
+
+    def test_rules_repo_agnostic_no_repo_or_lab_specifics(self):
+        for path in (RULES, SKILL):
+            text = flat(path.read_text())
+            for pattern in self.SPECIFIC:
+                with self.subTest(file=path.name, pattern=pattern):
+                    self.assertNotRegex(text, "(?i)" + pattern)
+
+    def test_rules_repo_agnostic_pointer_to_repo_notes(self):
+        self.assertIn("Repo-specific facts are in the repo notes appended below and in the repo's `CLAUDE.md`",
+                      flat(RULES.read_text()))
+
+    def test_rules_repo_agnostic_general_forms(self):
+        skill = flat(SKILL.read_text())
+        for phrase in ("code the running tools load", "the repo notes say which", "`--hold R`", "never relax the check",
+                       "services the repo notes list", "targets the repo notes list", "untested = untested"):
+            self.assertIn(phrase, skill, phrase)
+
+    def test_rules_repo_agnostic_cross_repo_notes_rule(self):
+        # notes are appended per pane repo only: the orchestrator reads another repo's notes and passes them on
+        section = flat(SKILL.read_text().split("## 3. Start", 1)[1].split("\n## ", 1)[0])
+        for phrase in ("`--allow-labhand`", "`--allow-mac`", "a hold its notes define",
+                       "`~/.ccbridge/term/overrides/<repo>.md`", "its `CLAUDE.md`", "first",
+                       "copy into the spec what the worker needs", "workers cannot read the overrides folder"):
+            self.assertIn(phrase, section, phrase)
+
+    def test_rules_repo_agnostic_always_loaded_not_bigger(self):
+        self.assertLessEqual(len(RULES.read_bytes()), self.RULES_BEFORE)
 
 
 class TestRenameRule(Base):

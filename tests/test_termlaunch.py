@@ -256,16 +256,15 @@ class TestChromeRules(TermBase):
                        "close the tabs you opened", "alert / confirm / prompt", "block the extension",
                        "2-3 failed attempts", "tell Ve", "`read_page` / `find` to screenshots",
                        "Browser extension is not connected", "`/chrome` -> Reconnect", "`/login` sign-in",
-                       "setup-token", "never starts Terminal panes while a worker's test suite runs",
-                       "real-home guard"):
+                       "setup-token", "Terminal tab starts its panes", "when a live check must not"):
             self.assertIn(phrase, section, phrase)
 
     def test_skill_lessons_of_29_nov(self):
         skill = self.flat(self.SKILL.read_text())
         for phrase in ("a name not used before", "explicit rewrite", "started a task with an old spec",
                        "After a Mac restart jobs show `lost`", "the worktree keeps the edits",
-                       "`task continue <task> --note ...`", "real-home guard", "re-run with the tab idle",
-                       "never relax the guard", "keeps its old model unless `--model` is passed",
+                       "`task continue <task> --note ...`", "re-run it with them idle",
+                       "never relax the check","keeps its old model unless `--model` is passed",
                        "restarts the board after a merge that changed `ccbridge/*.py`", "`/login` sign-in"):
             self.assertIn(phrase, skill, phrase)
 

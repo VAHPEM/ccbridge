@@ -14,6 +14,11 @@
   const WAVE_PREFIX_RE = /^\s*wave\s+\d+\s*:\s*/i;
   const HREF_RE = /^#\/[A-Za-z0-9._~%!*'()\/?=&-]*$/;
   const POLL_MS = 2500;
+  const REQ_ID_RE = /^REQ-[0-9]{1,9}$/;
+  const GOAL_ID_RE = /^G-[0-9]{1,9}$/;
+  const IDEA_ID_RE = /^I-[0-9]{1,9}$/;
+  const IDEA_STATES = ["parked", "promoted", "dropped"];
+  const GOAL_EXITS = ["research", "build"];
   const MAX_BACKOFF_MS = 30000;
   const MAX_RUNS = 5000;
   const PAGE_ROWS = 20;
@@ -35,10 +40,11 @@
     waiting: "queue", needs_orchestrator: "need", pending_verification: "need", proposed: "need", review: "need",
     failed: "bad", failed_to_start: "bad", dead_end: "bad", lost: "bad", abandoned: "skip", superseded: "skip",
     stopped: "skip", blocked: "skip", todo: "todo", plan: "todo",
+    waiting_req: "queue", inconclusive: "inc",       // inconclusive: settled, not done (amber)
   };
   const NODE_WORD = { todo: "todo", in_progress: "in progress", pending_verification: "awaiting verification",
     done: "done", dead_end: "dead end", blocked: "blocked", superseded: "superseded", abandoned: "abandoned",
-    proposed: "proposed" };
+    proposed: "proposed", inconclusive: "inconclusive" };
   const CLOSED_RUN = new Set(["done", "abandoned"]);
 
   const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -61,6 +67,8 @@
     return iconClass(r.status);
   }
   function words(s) { return str(s).replace(/_/g, " "); }
+  /** A run's status word: a task waiting for an Eureka REQ names it. */
+  function statusWord(r) { return r.status === "waiting_req" ? "chờ " + (r.after_req || "REQ") : words(r.status); }
   /** A node's status word: a done checklist problem is "verified". */
   function nodeWord(n) {
     if (n.kind === "problem" && n.status === "done") return "verified";
@@ -80,6 +88,48 @@
   function safeHref(h) { return isStr(h) && HREF_RE.test(h); }
   function nextDelay(errors) { return errors > 0 ? Math.min(MAX_BACKOFF_MS, POLL_MS * Math.pow(2, errors)) : POLL_MS; }
   function timeOf(iso) { const t = Date.parse(str(iso)); return Number.isFinite(t) ? t : 0; }
+
+  // ---- eureka.json (docs/design/EUREKA.md, Board plan)
+  function reqId(x) { return isStr(x) && REQ_ID_RE.test(x) ? x : null; }
+  /** eureka.json -> {goals, reqs, ideas}; null for any other shape (the panel is then hidden). `ideas` and a
+   *  goal's `exit` may be missing. Idempotent. */
+  function normalizeEureka(doc) {
+    if (!isObj(doc) || !Array.isArray(doc.goals) || !Array.isArray(doc.reqs)) return null;
+    const rows = (list, re) => list.filter((x) => isObj(x) && isStr(x.id) && re.test(x.id) && validProject(x.project));
+    const pair = (x) => (isObj(x) ? x : {});
+    return {
+      goals: rows(doc.goals, GOAL_ID_RE).map((g) => ({ id: g.id, project: g.project, title: str(g.title) || g.id,
+        state: str(g.state) || "unknown", exit: GOAL_EXITS.includes(g.exit) ? g.exit : null })),
+      reqs: rows(doc.reqs, REQ_ID_RE).map((r) => ({ id: r.id, project: r.project, kind: str(r.kind),
+        state: str(r.state) || "unknown", verdict: str(r.verdict) || null, question: str(r.question),
+        budget: { sessions: count(pair(r.budget).sessions), usd: num(pair(r.budget).usd) },
+        usage: { sessions: count(pair(r.usage).sessions) || 0, usd: num(pair(r.usage).usd) || 0 },
+        waiting_tasks: (Array.isArray(r.waiting_tasks) ? r.waiting_tasks : []).filter(validRunId),
+        needs_ack: r.needs_ack === true })),
+      ideas: rows(Array.isArray(doc.ideas) ? doc.ideas : [], IDEA_ID_RE).filter((i) => IDEA_STATES.includes(i.state))
+        .map((i) => ({ id: i.id, project: i.project, text: str(i.text), state: i.state, req: reqId(i.req) })),
+    };
+  }
+  /** One project's goals, REQs and ideas. */
+  function eurekaFor(project, doc) {
+    const d = normalizeEureka(doc) || { goals: [], reqs: [], ideas: [] };
+    const mine = (x) => x.project === project;
+    return { goals: d.goals.filter(mine), reqs: d.reqs.filter(mine), ideas: d.ideas.filter(mine) };
+  }
+  /** `3/6 · $4.10/$20`: sessions and usd used / budget ("?" for a budget the file does not give). */
+  function budgetText(r) {
+    const b = r.budget;
+    const cap = b.usd === null ? "?" : (Number.isInteger(b.usd) ? String(b.usd) : b.usd.toFixed(2));
+    return r.usage.sessions + "/" + (b.sessions === null ? "?" : b.sessions) + " · $" + r.usage.usd.toFixed(2) + "/$" + cap;
+  }
+  /** The home row's count: "Eureka: 1 goal · 2 REQs · 1 idea" (parked ideas only), "" when there is none. */
+  function eurekaCount(project, doc) {
+    const e = eurekaFor(project, doc);
+    const n = (k, word) => (k ? k + " " + word + (k === 1 ? "" : "s") : "");
+    const parked = e.ideas.filter((i) => i.state === "parked").length;
+    const parts = [n(e.goals.length, "goal"), n(e.reqs.length, "REQ"), n(parked, "idea")].filter(Boolean);
+    return parts.length ? "Eureka: " + parts.join(" · ") : "";
+  }
 
   // ---- runs.json (Contract B v2)
   function normalizeRun(r) {
@@ -102,6 +152,7 @@
       queued_reason: isStr(r.queued_reason) && r.queued_reason ? r.queued_reason : null,
       created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
       duration_s: count(r.duration_s), tokens: normTokens(r.tokens),
+      req: reqId(r.req), after_req: reqId(r.after_req),
     };
   }
   function normalizeRepo(x) {
@@ -629,6 +680,7 @@
     repoRuns, sideCounts, matchText, runMatches, tabTitle, parseRoute, takeSecret, routeHash, runRoute, fmtDur, fmtWhen, fmtAgo,
     fmtCtx, sparkLevels, progressText, shortHome, nodeLog, nodeDecisions, timelineItems, isRunning, needSentence,
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
+    normalizeEureka, eurekaFor, budgetText, eurekaCount, statusWord,
     fmtTokens, normTokens, usageRows, termProject, repoPlans, DONE_PLANS, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
   };
 
@@ -640,6 +692,7 @@
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
       usage: { total_7d: null }, dlg: null, lastTerm: null,
+      eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
@@ -776,6 +829,16 @@
       S.usage = n.usage;
       S.dirty = true;
     }
+    async function pollEureka() {
+      const r = await fetchJSON("/api/eureka.json");
+      if (!r.changed) return;
+      const data = r.status === 200 ? normalizeEureka(r.json) : null;
+      const sig = JSON.stringify(data);                // only `generated` may have moved
+      if (sig === S.eurekaSig) return;
+      S.eurekaSig = sig;
+      S.eureka = data;
+      S.dirty = true;
+    }
     async function pollGraph(id) {
       const path = runApi(id);
       if (!path) return;
@@ -800,7 +863,7 @@
       const keep = new Set(graphIds());
       for (const id of [...S.graphs.keys()]) if (!keep.has(id)) S.graphs.delete(id);
       for (const path of [...S.cache.keys()]) {
-        if (path !== "/api/runs.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
+        if (path !== "/api/runs.json" && path !== "/api/eureka.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
       }
     }
     async function tick() {
@@ -812,8 +875,11 @@
       let ok = true;
       try {
         await pollRuns();
+        // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
+        const eureka = pollEureka().catch(() => {});
         const res = await Promise.allSettled(graphIds().map(pollGraph));
         if (res.some((x) => x.status === "rejected")) ok = false;
+        await eureka;
       } catch (e) {
         ok = false;
       } finally {
@@ -932,6 +998,11 @@
     function labelsOf(r) {
       const box = el("div", "lbls");
       for (const l of r.labels) box.append(el("span", "lbl", l));
+      if (r.req) {
+        const e = el("span", "lbl", "Eureka");
+        e.setAttribute("title", "Eureka task of " + r.req);
+        box.append(e);
+      }
       return box;
     }
     function meta(r) {
@@ -971,7 +1042,8 @@
       const mid = el("div", "mid");
       const hk = (hb && hb.get(r.id)) || [];
       const chip = !nb.get(r.id) && hk.length ? el("span", "chip", handlingChip(hk)) : null;
-      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), chip);
+      const wait = r.status === "waiting_req" ? el("span", "chip wait", statusWord(r)) : null;
+      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), wait, chip);
       add(mid, tt, runSub(r));
       add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
       return a;
@@ -1344,12 +1416,14 @@
       const plan = x.active_plans[0];
       let line = "";
       if (plan) line = "Plan in progress: " + stripTitle(plan.title) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
-      else if (x.last_run) line = "Last run: " + stripTitle(x.last_run.title) + " (" + words(x.last_run.status) + ")";
+      else if (x.last_run) line = "Last run: " + stripTitle(x.last_run.title) + " (" + statusWord(S.byId.get(x.last_run.id) || x.last_run) + ")";
       left.append(el("p", null, line));
       const m = el("div", "m");
+      const eu = eurekaCount(x.project, S.eureka);
       add(m, x.running ? add(el("span"), icon("i-run"), el("span", null, " " + x.running + " running")) : el("span", null, "idle"),
         el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")),
-        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, now())));
+        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, now())),
+        eu ? el("span", "eucount", eu) : null);
       left.append(m);
       add(row, left, sparkOf(x));
       return row;
@@ -1408,7 +1482,7 @@
       for (const r of live) {
         const a = anchor(runRoute(r), "row lrow");
         add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
-          el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : words(r.status)));
+          el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : statusWord(r)));
         rb.append(a);
       }
       if (!live.length) rb.append(empty("Nothing runs."));
@@ -1453,6 +1527,73 @@
       listen(s, "change");
       return s;
     }
+    // ---- Eureka (above the repo page's runs list). Pure: built from its arguments alone, textContent only.
+    function eurekaChip(state) {
+      const tone = { locked: "ok", completed: "ok", promoted: "ok", working: "run", input_required: "run", failed: "bad", rejected: "bad" };
+      return el("span", "chip" + (hasOwn(tone, state) ? " t-" + tone[state] : ""), words(state));
+    }
+    /** A promoted idea's REQ: the REQ's row is on this panel (no page of its own), so the button scrolls to it. */
+    function reqButton(id) {
+      const b = el("button", "eureq", id);
+      b.setAttribute("type", "button");
+      return onClick(b, () => {
+        const row = Array.from($("page").querySelectorAll(".req")).find((x) => x.getAttribute("data-k") === "eu:" + id);
+        if (row && row.scrollIntoView) row.scrollIntoView({ block: "center" });
+      });
+    }
+    /** Parked and promoted ideas; the dropped ones only when asked for. */
+    function ideaRows(project, ideas, reqs) {
+      const key = "eu:dropped:" + project;
+      const shown = S.open.has(key);
+      const out = [keyed(el("div", "euh", "Ideas"), "euh:ideas")];
+      for (const i of ideas) {
+        if (i.state === "dropped" && !shown) continue;
+        const row = keyed(el("div", "eur idea"), "eu:" + i.id);
+        const link = i.req && reqs.some((q) => q.id === i.req) ? reqButton(i.req) : (i.req ? el("span", "id", i.req) : null);
+        out.push(add(row, el("span", "id", i.id), el("span", "eut", i.text), eurekaChip(i.state), link));
+      }
+      const dropped = ideas.filter((i) => i.state === "dropped").length;
+      if (dropped) {
+        const b = keyed(el("button", "eumore", shown ? "hide dropped" : "show " + dropped + " dropped"), key);
+        b.setAttribute("type", "button");
+        b.setAttribute("aria-expanded", shown ? "true" : "false");
+        out.push(onClick(b, () => toggle(key)));
+      }
+      return out;
+    }
+    /** `doc`: eureka.json; null when the project has no goal, REQ or idea (or there is no endpoint). */
+    function eurekaPanel(project, doc) {
+      const { goals, reqs, ideas } = eurekaFor(project, doc);
+      if (!goals.length && !reqs.length && !ideas.length) return null;
+      const b = keyed(box("Eureka"), "eureka");
+      b.className = "box eureka";
+      if (goals.length) b.append(keyed(el("div", "euh", "Goals"), "euh:goals"));
+      for (const g of goals) {
+        const row = keyed(el("div", "eur goal"), "eu:" + g.id);
+        add(row, el("span", "id", g.id), el("span", "eut", g.title), eurekaChip(g.state),
+          g.exit ? el("span", "chip exit", g.exit) : null);
+        b.append(row);
+      }
+      if (reqs.length) b.append(keyed(el("div", "euh", "REQs"), "euh:reqs"));
+      for (const q of reqs) {
+        const row = keyed(el("div", "eur req"), "eu:" + q.id);
+        if (q.question) row.setAttribute("title", q.question);
+        const use = el("span", "euu", budgetText(q));
+        add(row, el("span", "id", q.id), el("span", "eut", q.kind), eurekaChip(q.state),
+          q.verdict ? el("span", "euv", words(q.verdict)) : null, use);
+        if (q.waiting_tasks.length) {
+          const w = el("span", "euw", "waiting:");
+          for (const id of q.waiting_tasks) w.append(anchor(routeHash({ view: "run", project, id }), null, id));
+          row.append(w);
+        }
+        // the orchestrator's to do, in its quiet colour: never one of Ve's "Needs you"
+        if (q.needs_ack) row.append(el("span", "chip ack", "needs ack"));
+        b.append(row);
+      }
+      if (ideas.length) add(b, ...ideaRows(project, ideas, reqs));
+      return b;
+    }
+
     function renderRepo(page) {
       const r = S.route;
       page.className = "page";
@@ -1472,13 +1613,15 @@
         const label = { all: "All runs", running: "Running", needs: "Needs you", claude: "Waiting on Claude",
           noplan: "Tasks without a plan" }[r.side];
         main.append(titleRow(null, label));
+        const panel = eurekaPanel(r.project, S.eureka);
+        if (panel) main.append(panel);
         const mine = S.runs.filter((x) => x.project === r.project);
         const list = repoRuns(S.runs, S.needs, r, S.handling);
         const statuses = [...new Set(mine.map((x) => x.status))].sort();
         const plans = mine.filter((x) => x.kind === "plan");
         const set = (k) => (v) => navigate(Object.assign({}, r, { [k]: v, p: null, page: 1 }), true);   // filters: page 1
         const b = box(list.length + (list.length === 1 ? " run" : " runs"), [
-          select("Status", r.status, [["", "Status: all"]].concat(statuses.map((s) => [s, words(s)])), set("status")),
+          select("Status", r.status, [["", "Status: all"]].concat(statuses.map((s) => [s, statusWord({ status: s })])), set("status")),
           select("Kind", r.kind, [["", "Kind: all"]].concat(KINDS.map((k) => [k, k])), set("kind")),
           select("Plan", r.plan, [["", "Plan: all"], ["none", "no plan"]].concat(plans.map((p) => [p.id, stripTitle(p.title)])), set("plan")),
         ]);
@@ -1568,7 +1711,7 @@
       if (r) {
         const dl = el("dl", "kv");
         const kv = (k, v) => { if (v !== null && v !== undefined && v !== "") add(dl, el("dt", null, k), el("dd", null, String(v))); };
-        kv("status", words(r.status)); kv("kind", r.kind); kv("progress", progressText(r, r.kind === "plan" ? "steps" : "problems"));
+        kv("status", statusWord(r)); kv("kind", r.kind); kv("progress", progressText(r, r.kind === "plan" ? "steps" : "problems"));
         kv("waiting", [r.q ? r.q + " questions" : "", r.v ? r.v + " to verify" : "", r.p ? r.p + " proposed" : ""].filter(Boolean).join(", "));
         kv("job", r.job ? r.job.state + " " + liveDur(r.job.elapsed_s, r.open) : ""); kv("context", fmtCtx(r.ctx));
         kv("queued", r.queued_reason); kv("created", fmtWhen(r.created, now())); kv("updated", fmtAgo(r.updated, now()));
@@ -1610,7 +1753,7 @@
     }
 
     // ---- #/r/<project>/plan/<id>
-    function taskDur(t) { return isRunning(t) || !t.open ? liveDur(t.duration_s, t.open) : words(t.status); }
+    function taskDur(t) { return isRunning(t) || !t.open ? liveDur(t.duration_s, t.open) : statusWord(t); }
     /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip). */
     function stepBox(step, project) {
       const t = step.task;
@@ -1618,8 +1761,9 @@
       if (!step.taskId) {
         const done = step.status === "done";
         const d = keyed(el("div", "job" + (done ? "" : " ghost")), "s:" + step.pid);
-        add(d, icon(done ? "i-ok" : iconClass(step.status === "in_progress" ? "in_progress" : "todo")),
-          add(el("span", "jt"), el("span", "jn", label)), el("span", "d", done ? "done" : "waits"));
+        const settled = step.status === "inconclusive";
+        add(d, icon(done ? "i-ok" : iconClass(settled || step.status === "in_progress" ? step.status : "todo")),
+          add(el("span", "jt"), el("span", "jn", label)), el("span", "d", done ? "done" : (settled ? "inconclusive" : "waits")));
         d.setAttribute("title", label);
         return d;
       }
@@ -1768,7 +1912,7 @@
         if (run) {
           if (isRunning(run) && run.job) bits.push("running for " + liveDur(run.job.elapsed_s, true));
           else if (!run.open) bits.push("took " + fmtDur(run.duration_s));
-          else bits.push(words(run.status) + (run.queued_reason ? ": " + run.queued_reason : ""));
+          else bits.push(statusWord(run) + (run.queued_reason ? ": " + run.queued_reason : ""));
           if (run.ctx !== null) bits.push("context " + fmtCtx(run.ctx));
           bits.push(...run.labels);
         }

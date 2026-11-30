@@ -4,6 +4,7 @@
 GET /api/runs.json       Contract B v2 (`webruns.runs_doc`): slots, repos, every run with a task dossier, needs
 GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes it; 404 when it has none yet,
                          413 with a JSON error above `webread.JSON_MAX`)
+GET /api/eureka.json     goals, REQs, ideas (`webeureka.eureka_doc`, docs/design/EUREKA.md Board plan)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
                          every other path under /web/vendor/ is 404
@@ -19,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, webread, webruns
+from . import config, webeureka, webread, webruns
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
@@ -37,20 +38,33 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 
 _lock = threading.Lock()
-_last = {}                               # the last runs.json: {"key": hash without "generated", "body": bytes}
+_last = {}                               # endpoint -> {"key": hash without "generated", "body": bytes}
+
+
+def _stable_body(name, doc, generated):
+    """`doc` as JSON bytes with "generated" = when its content last changed, so an unchanged board keeps its ETag."""
+    doc.pop("generated", None)
+    key = hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    with _lock:
+        last = _last.get(name)
+        if last and last["key"] == key:
+            return last["body"]
+    body = json.dumps(dict(doc, generated=generated()), ensure_ascii=False).encode("utf-8")
+    with _lock:
+        _last[name] = {"key": key, "body": body}
+    return body
 
 
 def runs_body(root):
-    """runs.json bytes. "generated" is when the content last changed, so an unchanged board keeps its ETag."""
-    doc = webruns.runs_doc(root)
-    key = hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
-    with _lock:
-        if _last.get("key") == key:
-            return _last["body"]
-    body = json.dumps(dict(doc, generated=time.time()), ensure_ascii=False).encode("utf-8")
-    with _lock:
-        _last.update(key=key, body=body)
-    return body
+    """runs.json bytes."""
+    return _stable_body("runs", webruns.runs_doc(root), time.time)
+
+
+def eureka_body(root):
+    """eureka.json bytes."""
+    doc = webeureka.eureka_doc(root)
+    now = doc["generated"]
+    return _stable_body("eureka", doc, lambda: now)
 
 
 def contained(root, *parts):
@@ -136,11 +150,11 @@ def route(h, head=False):
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)
-    if path == "/api/runs.json":
+    if path in ("/api/runs.json", "/api/eureka.json"):
         try:
-            body, st = runs_body(root), 200
+            body, st = (runs_body if path == "/api/runs.json" else eureka_body)(root), 200
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
-            body, st = json.dumps({"error": f"runs.json failed: {type(e).__name__}"}).encode(), 500
+            body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)
         return True
     if path.startswith("/api/run/") and path.endswith(".json"):

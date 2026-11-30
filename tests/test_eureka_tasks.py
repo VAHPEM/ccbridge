@@ -1,0 +1,420 @@
+# -*- coding: utf-8 -*-
+"""REQs in the task lifecycle (docs/design/EUREKA.md "orch_reqtasks.py", "State machine" Task): `task new --after`
+(waiting_req, never started while the REQ is open, released on any terminal state), `task new --req` (refusals,
+forced worktree, experiment-mode beacon sets, budget usage, finish only --no-commit), `task new --base`, and the start
+lock order. The commands run in-process through `cli.main` against the fake beacon (real runner, real git);
+`orch_reqs._open_pane` is the only patched seam. Hermetic: scratch CCBRIDGE_HOME (`test_ccbridge.Base`)."""
+import contextlib
+import io
+import json
+import os
+import sys
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_tasks import TaskBase, git  # noqa: E402
+
+from ccbridge import (  # noqa: E402
+    cli, config, eureka_store as store, jobs, orch_base, orch_reqs, orch_reqtasks, orchestrator, resources, tasks
+)
+
+RULE = {"primary": {"metric": "wall_s", "direction": "lower", "min_effect": "10%"},
+        "guardrails": [{"metric": "fail_rate", "direction": "lower", "max_regression": 0.05}],
+        "min_runs_per_arm": 3, "arms": ["base", "new"], "baseline_arm": "base", "confidence": 0.95, "seed": 7,
+        "task_set": "smoke",
+        "hypotheses": [{"id": "H1", "text": "new is faster", "kept": True, "why": "the profile shows it"}]}
+
+
+class EurekaBase(TaskBase):
+    """TaskBase whose commands run in-process (`cli.main`) with the test's environment; REQ helpers."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.update(CCBRIDGE_MAX_PARALLEL="4")
+        patcher = mock.patch.dict(os.environ, self.env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.panes = []
+        p2 = mock.patch.object(orch_reqs, "_open_pane",
+                               lambda cfg, r: self.panes.append(r) or "Eureka pane of repo: running")
+        p2.start()
+        self.addCleanup(p2.stop)
+        self.files = self.tmp / "files"
+        self.files.mkdir()
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main([str(a) for a in argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def ok(self, *argv):
+        code, out, err = self.run_cli(*argv)
+        self.assertEqual(code, 0, f"{argv} -> {code}\n{out}\n{err}")
+        return out
+
+    def tick_out(self):
+        code, out, err = self.run_cli("tick", "--no-window")
+        self.assertIn(code, (0, 3), err)                # 3: a job runs
+        return out
+
+    def file(self, name, text):
+        p = self.files / name
+        p.write_text(text if isinstance(text, str) else json.dumps(text))
+        return p
+
+    def anchor(self):
+        """A finished Factory task the experiment REQs come from."""
+        t = tasks.new_task("factory work", repo=os.path.realpath(self.repo))
+        t.update(status="done")
+        return t.id
+
+    def experiment(self, question="Is new faster?", rule=True, **kw):
+        more = [x for k, v in kw.items() for x in (f"--{k.replace('_', '-')}", v)]
+        out = self.ok("req", "new", "--repo", self.repo, "--kind", "experiment", "--question", question,
+                      "--decision", "switch?", "--from-task", self.anchor(), "--default", "keep current", *more)
+        rid = out.split()[0] if out.startswith("REQ-") else out.split()[1]
+        if rule:
+            self.lock_rule(rid, RULE)
+        return rid
+
+    def lock_rule(self, rid, rule):
+        self.ok("req", "rule", rid, "--file", self.file(f"rule-{rid}.json", rule))
+
+    def new(self, *more, check=True):
+        before = {t.id for t in tasks.all_tasks()}
+        code, out, err = self.run_cli("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck,
+                                      "--no-window", *more)
+        if check:
+            self.assertEqual(code, 0, f"{more} -> {code}\n{out}\n{err}")
+        made = [t for t in tasks.all_tasks() if t.id not in before]
+        self._newest = made[-1] if made else None
+        return code, out, err
+
+    def newest(self):
+        return self._newest
+
+    def wait_ended(self, t, within=60):
+        end = time.time() + within
+        while time.time() < end:
+            if t.status() not in ("running",) and (not t.last_job or t.last_job.status() not in jobs.ACTIVE):
+                return
+            time.sleep(0.05)
+        self.fail(f"task {t.id} still runs")
+
+    def init_sets(self, run):
+        for ln in self.beacon_log.read_text().splitlines():
+            argv = json.loads(ln)
+            if argv[0] == "init" and argv[1] == run:
+                return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--set"]
+        return None
+
+
+class AfterTests(EurekaBase):
+    def test_after_waits_never_starts_then_released_on_cancel(self):
+        rid = self.experiment(rule=False)
+        _c, out, _e = self.new("--after", rid)
+        t = self.newest()
+        self.assertIn("waiting for", out)
+        self.assertEqual(t.status(), "waiting_req")
+        self.assertEqual(t.data["after_req"], rid)
+        self.assertEqual(t.jobs, [])
+        self.assertIn(t.id, store.read_req(rid)["blocks"])
+        # tick, watch, continue and a direct start never start it while the REQ is open
+        self.tick_out()
+        from ccbridge import cli_watch
+        lines = []
+        cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
+        self.assertFalse(any(t.id in ln for ln in lines), lines)
+        code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
+        self.assertEqual(code, 2, err)
+        self.assertIn(f"waits for {rid}", err)
+        with self.assertRaises(orchestrator.OrchestratorError):
+            orchestrator.start_task(t, config.load(), window=False)
+        self.assertEqual(t.status(), "waiting_req")
+        self.assertEqual(t.jobs, [])
+        # list / show say chờ REQ-<n>
+        self.assertIn(f"chờ {rid}", self.ok("task", "list"))
+        self.assertIn(f"chờ {rid}", self.ok("task", "show", t.id))
+        # any terminal state releases it: canceled here (the flows cover completed and rejected)
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        out = self.tick_out()
+        self.assertIn(f"released task {t.id}: {rid} canceled", out)
+        self.assertIn(f"started queued task {t.id}", out)
+        self.assertEqual(len(t.jobs), 1)
+
+    def test_after_terminal_req_does_not_wait(self):
+        rid = self.experiment(rule=False)
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        _c, out, _e = self.new("--after", rid)
+        t = self.newest()
+        self.assertNotEqual(t.status(), "waiting_req")
+        self.assertEqual(len(t.jobs), 1, out)
+
+    def test_release_skips_a_task_abandoned_meanwhile(self):
+        rid = self.experiment(rule=False)
+        self.new("--after", rid)
+        t = self.newest()
+        t.update(status="abandoned")
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
+        self.assertEqual(t.data["status"], "abandoned")
+
+    def test_req_and_after_exclusive_and_race_refused(self):
+        rid = self.experiment()
+        with self.assertRaises(SystemExit) as cm:       # argparse: mutually exclusive
+            self.run_cli("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck,
+                         "--req", rid, "--after", rid)
+        self.assertEqual(cm.exception.code, 2)
+        code, _o, err = self.run_cli("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck,
+                                     "--req", rid, "--race", "2")
+        self.assertEqual(code, 2, err)
+        self.assertEqual([t for t in tasks.all_tasks() if t.data.get("req")], [])
+
+
+class ReqTaskTests(EurekaBase):
+    def test_refused_closed_req_no_rule_exhausted(self):
+        rid = self.experiment(rule=False)
+        code, _o, err = self.new("--req", rid, check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("without a locked rule", err)
+        self.ok("req", "rule", rid, "--file", self.file("rule.json", RULE))
+        code, _o, err = self.new("--req", rid, "--worktree", "no", check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("needs a worktree", err)
+        self.ok("req", "cancel", rid, "--why", "not needed any more")
+        n = len(tasks.all_tasks())
+        code, _o, err = self.new("--req", rid, check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("needs an open REQ", err)
+        rid2 = self.experiment(question="other?", budget_usd="0.4")
+        self.new("--req", rid2)
+        self.wait_ended(self.newest())
+        code, _o, err = self.new("--req", rid2, check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("budget of", err)
+        self.assertEqual(len(tasks.all_tasks()), n + 2)       # the anchor task and the one --req task only
+
+    def test_req_task_sets_worktree_link_and_take(self):
+        rid = self.experiment()
+        self.assertEqual(store.read_req(rid)["state"], "working")    # req rule takes a submitted REQ
+        rid2 = self.experiment(question="second?", rule=False)
+        self.new("--req", rid, "--set", "budget_sessions=2", "--set", "lighthouse=0")
+        t = self.newest()
+        self.assertEqual(t.data["req"], rid)
+        self.assertTrue(t.data["worktree"])
+        self.assertIn(t.id, store.read_req(rid)["tasks"])
+        sets = self.init_sets(t.data["beacon_run"])
+        for kv in ("experiment_mode=true", "budget_sessions=2", "budget_usd=20", "budget_tokens=0", "lighthouse=0"):
+            self.assertIn(kv, sets)
+        self.assertEqual(sum(s.startswith("budget_sessions=") for s in sets), 1)
+        self.assertEqual(store.read_req(rid2)["state"], "submitted")
+        # the first --req task of a submitted REQ takes it
+        store.update_req(rid2, lambda d: d.update(kind="discovery"))
+        self.new("--req", rid2)
+        self.assertEqual(store.read_req(rid2)["state"], "working")
+
+    def test_req_sets_min_of_given_and_remaining(self):
+        r = {"id": "REQ-99", "budget": {"sessions": 3, "usd": 5.0}}
+        with mock.patch.object(orch_reqtasks, "usage", return_value={"sessions": 1, "usd": 1.5}):
+            self.assertEqual(orch_reqtasks.req_sets(r, ["budget_sessions=9", "budget_usd=2", "x=1"]),
+                             ["x=1", "experiment_mode=true", "budget_sessions=2", "budget_usd=2", "budget_tokens=0"])
+            self.assertEqual(orch_reqtasks.req_sets(r, ["budget_usd=50", "budget_tokens=7"]),
+                             ["experiment_mode=true", "budget_sessions=2", "budget_usd=3.5", "budget_tokens=0"])
+
+    def test_finish_refused_without_no_commit_nothing_changed(self):
+        rid = self.experiment()
+        self.new("--req", rid)
+        t = self.newest()
+        self.wait_ended(t)
+        before = (t.p("task.json").read_text(), sorted(os.listdir(t.data["workdir"])),
+                  git("status", "--porcelain", cwd=t.data["workdir"]), git("log", "--oneline", cwd=self.repo))
+        code, _o, err = self.run_cli("task", "finish", t.id)
+        self.assertEqual(code, 2)
+        self.assertIn("--no-commit", err)
+        after = (t.p("task.json").read_text(), sorted(os.listdir(t.data["workdir"])),
+                 git("status", "--porcelain", cwd=t.data["workdir"]), git("log", "--oneline", cwd=self.repo))
+        self.assertEqual(before, after)
+        self.ok("task", "finish", t.id, "--no-commit")
+        self.assertEqual(t.status(), "done")
+        self.assertEqual(before[3], git("log", "--oneline", cwd=self.repo))
+
+    def test_inconclusive_problem_is_settled_for_finish(self):
+        rid = self.experiment()
+        self.new("--req", rid)
+        t = self.newest()
+        self.wait_ended(t)
+        sys.path.insert(0, str(Path(__file__).resolve().parent / "fake_beacon"))
+        from beacon import ledger
+        data = ledger.load(t.data["beacon_run"])
+        data["problems"][0]["status"] = "inconclusive"
+        ledger.save(t.data["beacon_run"], data)
+        self.assertIn("inconclusive", orchestrator.SETTLED_EXTRA)
+        self.ok("task", "finish", t.id, "--no-commit")
+
+    def test_usage_budget_exhausted_refuses_new_task_and_continue(self):
+        rid = self.experiment(budget_sessions="1")
+        self.new("--req", rid)
+        t = self.newest()
+        self.wait_ended(t)
+        self.assertEqual(orch_reqtasks.usage(rid), {"sessions": 1, "usd": 0.5})
+        r = store.read_req(rid)
+        self.assertTrue(orch_reqtasks.exhausted(r))
+        self.assertEqual(orch_reqtasks.remaining(r)["sessions"], 0)
+        code, _o, err = self.new("--req", rid, check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("sessions 1/1", err)
+        code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
+        self.assertEqual(code, 2)
+        self.assertIn("exhausted", err)
+        self.assertEqual(len(t.jobs), 1)
+
+
+class BaseTests(EurekaBase):
+    def test_base_worktree_at_that_commit(self):
+        first = git("rev-parse", "HEAD", cwd=self.repo).strip()
+        (self.repo / "README.md").write_text("two\n")
+        git("commit", "-qam", "two", cwd=self.repo)
+        self.new("--base", first[:8])
+        t = self.newest()
+        self.assertTrue(t.data["worktree"])
+        self.assertEqual(t.data["base_req_commit"], first)
+        self.assertEqual(t.data["base_commit"], first)
+        self.wait_ended(t)
+        log = git("log", "--format=%H", cwd=t.data["workdir"]).split()
+        self.assertEqual(log[0], first)
+        self.assertEqual(len(log), 1)
+
+    def test_base_refusals(self):
+        n = len(tasks.all_tasks())
+        code, _o, err = self.new("--base", "nope-not-a-commit", check=False)
+        self.assertEqual(code, 2)
+        self.assertIn("is not a commit", err)
+        code, _o, err = self.new("--base", "HEAD", "--worktree", "no", check=False)
+        self.assertEqual(code, 2)
+        self.assertEqual(len(tasks.all_tasks()), n)
+
+
+class LockOrderTests(EurekaBase):
+    def test_start_refusal_under_start_lock_without_req_lock(self):
+        """`start_refusal` runs inside the start lock (resources.lock) and takes no Eureka lock there; `link_task`'s
+        req.lock is never taken while a task.lock or the start lock is held."""
+        rid = self.experiment()
+        held = {"start": False, "files": []}
+        log = []
+        real_lock, real_locked, real_refusal = resources.lock, jobs.locked, orch_reqtasks.start_refusal
+
+        @contextlib.contextmanager
+        def start_lock():
+            with real_lock():
+                held["start"] = True
+                try:
+                    yield
+                finally:
+                    held["start"] = False
+
+        @contextlib.contextmanager
+        def locked(path):
+            name = Path(path).name
+            log.append((name, held["start"], list(held["files"])))
+            held["files"].append(name)
+            try:
+                with real_locked(path):
+                    yield
+            finally:
+                held["files"].remove(name)
+
+        def refusal(d):
+            log.append(("start_refusal", held["start"], list(held["files"])))
+            return real_refusal(d)
+        with mock.patch.object(resources, "lock", start_lock), mock.patch.object(jobs, "locked", locked), \
+                mock.patch.object(orch_reqtasks, "start_refusal", refusal):
+            self.new("--req", rid)
+        refusals = [e for e in log if e[0] == "start_refusal"]
+        self.assertTrue(refusals)
+        self.assertTrue(any(e[1] for e in refusals), log)              # the call under the start lock
+        for name, start, files in log:
+            if name in ("req.lock", "reqs.lock", "ids.lock", "goal.lock"):
+                self.assertFalse(start, log)
+                self.assertNotIn("task.lock", files, log)
+        self.assertTrue(any(n == "req.lock" for n, _s, _f in log))      # link_task did take it (outside)
+
+
+def _sessions(run, *events):
+    """Session files 001.jsonl ... in a beacon run, one result event each."""
+    d = Path(run) / "sessions"
+    d.mkdir(parents=True, exist_ok=True)
+    n = len(list(d.glob("*.jsonl")))
+    for i, ev in enumerate(events, n + 1):
+        (d / f"{i:03d}.jsonl").write_text(json.dumps({"type": "system", "session_id": ev.get("session_id")}) + "\n"
+                                          + json.dumps(dict({"type": "result"}, **ev)) + "\n")
+
+
+class BudgetCounting(EurekaBase):
+    """Review round 2: F01 (usage counted like beacon / the board), F02 (caps recomputed at every job start)."""
+
+    def test_usage_skips_rate_limited_sessions_and_counts_a_resumed_one_once(self):
+        rid = self.experiment(budget_sessions="3")
+        run = self.tmp / "arm-run"
+        tasks.new_task("arm", repo=os.path.realpath(self.repo), req=rid, beacon_run=str(run)).update(status="review")
+        _sessions(run, {"session_id": "s1", "is_error": False, "total_cost_usd": 0.5},
+                  {"session_id": "s1", "is_error": False, "total_cost_usd": 0.8},       # s1 resumed: running total
+                  {"session_id": "s2", "is_error": True, "api_error_status": 429, "result": "rate_limit"},
+                  {"session_id": "s3", "is_error": True, "result": "You've hit your usage limit · resets 5pm"})
+        self.assertEqual(orch_reqtasks.usage(rid), {"sessions": 2, "usd": 0.8})
+        self.assertFalse(orch_reqtasks.exhausted(store.read_req(rid)))
+        _sessions(run, {"session_id": "s4", "is_error": False, "total_cost_usd": 0.1})
+        self.assertTrue(orch_reqtasks.exhausted(store.read_req(rid)))
+
+    def test_caps_recomputed_at_every_start_of_a_req_task(self):
+        rid = self.experiment()                                     # budget 6 sessions / 20 usd
+        self.new("--req", rid)
+        a = self.newest()
+        self.wait_ended(a)                                          # 1 session, 0.5 usd
+        b, _ = orchestrator.create_task(dict(config.load(), max_parallel=0), str(self.repo), "arm b", "spec",
+                                        "- [ ] P1 work\n", window=False, req=rid)
+        self.assertEqual(b.status(), "queued")                      # created while 5 sessions were left
+        _sessions(a.data["beacon_run"], *[{"session_id": f"x{i}", "total_cost_usd": 1.0} for i in range(3)])
+        self.tick_out()                                             # a used 4 now: b starts with 2 left
+        self.wait_ended(b)
+        sets = self.init_sets(b.data["beacon_run"])
+        self.assertIn("budget_sessions=2", sets)
+        self.assertEqual(sum(s.startswith("budget_sessions=") for s in sets), 1)
+        self.assertEqual(tasks.resolve(b.id).data["req_caps"]["sessions"], 2)
+        # started again (what `task continue` runs): the run exists, so the caps go into its ledger config
+        # (b's own session + the 1 left); the fake beacon's set_config knows no budget keys, hence the patch
+        calls = []
+        x0 = Path(a.data["beacon_run"]) / "sessions" / "002.jsonl"           # x0 went on: +3 usd, no new session
+        x0.write_text(x0.read_text() + json.dumps({"type": "result", "session_id": "x0", "total_cost_usd": 4.0}) + "\n")
+        with mock.patch.object(orch_base, "ledger_op", lambda cfg, t, op, **a: calls.append((t.id, op, a)) or {}):
+            job, _lines = orchestrator.start_task(tasks.resolve(b.id), config.load(), window=False)
+        self.assertIsNotNone(job)
+        self.wait_ended(b)
+        self.assertEqual(calls[0][:2], (b.id, "set_config"))
+        # sessions: b's 1 + (6 - 5 used); usd: b's 0.5 + (20 - 0.5 - 0.5 - 3 x 1.0 - 3 more for x0)
+        self.assertEqual(dict(calls[0][2]["pairs"]), {"budget_sessions": "2", "budget_usd": "13.5"})
+        self.assertIn("budget_sessions=2, budget_usd=13.5", tasks.resolve(b.id).read("decisions.md"))
+        self.assertEqual(tasks.resolve(b.id).data["req_caps"], {"sessions": 2, "usd": 13.5})
+        code, _o, err = self.run_cli("task", "continue", b.id, "--no-window")   # 6 of 6 used now
+        self.assertEqual(code, 2)
+        self.assertIn("exhausted", err)
+
+    def test_caps_leave_out_what_running_arms_still_hold(self):
+        rid = self.experiment()                                     # budget 6 sessions / 20 usd
+        real = os.path.realpath(self.repo)
+        tasks.new_task("arm a", repo=real, req=rid, req_caps={"sessions": 4, "usd": 12.0})
+        b = tasks.new_task("arm b", repo=real, req=rid, req_given={"budget_sessions": "9"})
+        running = mock.Mock(**{"status.return_value": "running"})
+        with mock.patch.object(tasks.Task, "last_job", mock.PropertyMock(return_value=running)):
+            self.assertEqual(orch_reqtasks.start_caps(b, b.data), (2, "8"))
+            tasks.new_task("arm c", repo=real, req=rid, req_caps={"sessions": 2, "usd": 1.0})
+            with self.assertRaisesRegex(orchestrator.OrchestratorError, "held by its running tasks"):
+                orch_reqtasks.start_caps(b, b.data)
+        self.assertEqual(orch_reqtasks.start_caps(b, b.data), (6, "20"))   # nothing runs: the whole budget
+
+
+if __name__ == "__main__":
+    unittest.main()

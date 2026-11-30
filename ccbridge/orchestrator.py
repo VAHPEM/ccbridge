@@ -52,3 +52,7 @@ from .eureka_store import (  # noqa: F401,E402
     resolve_goal, resolve_req, resolve_idea, OPEN as REQ_OPEN, TERMINAL as REQ_TERMINAL, TRANSITIONS as REQ_TRANSITIONS
 )
 from . import orch_race  # noqa: F401,E402
+from .orch_reqtasks import (  # noqa: F401,E402
+    SETTLED_EXTRA, on_create, link_task, start_refusal, finish_refusal, release_waiting, usage, remaining, exhausted,
+    eureka_items, req_sets, reap_panes, req_task_filter, nopane_reqs, pane_alive, caller as eureka_caller
+)

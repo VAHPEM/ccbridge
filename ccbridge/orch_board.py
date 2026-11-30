@@ -2,7 +2,7 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import digest, jobs, ledgerio, orch_race, resources, stream, tasks
+from . import digest, jobs, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -28,7 +28,7 @@ def task_view(cfg, t, held=None, queued=None, st=None):
     waiting = ""
     if st == "queued" and holds:
         waiting = resources.reason(resources.blockers(t.id, holds, held, queued))
-    v = {"holds": holds, "waiting": waiting, "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+    v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -62,6 +62,8 @@ def attention(v):
         if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
             return None
         return "waiting for a free slot (tick starts it)"
+    if st == orch_reqtasks.WAITING:
+        return f"chờ {v.get('after_req')}"      # waits for a REQ: tick queues it when the REQ ends
     if st == "failed_to_start":
         return f"failed to start: {v['error']}"
     if v["error"] and st not in tasks.FINAL:
@@ -113,6 +115,8 @@ def waits_for_finish(v):
 def signals(v):
     """What makes this task need the orchestrator, as tokens that stay the same while nothing changes: each
     question, candidate and proposed problem by id, and the task's state (status, job, error) unless it runs."""
+    if v["status"] == orch_reqtasks.WAITING:     # no event: the REQ's own items say what to do
+        return []
     out = {f"q:{q['id']}" for q in v["questions"]}
     out |= {f"v:{p['id']}" for p in v["pending"]}
     out |= {f"p:{p['id']}" for p in v.get("proposed") or []}
@@ -249,23 +253,32 @@ def tick(cfg, window=True):
     return text, bool(items)
 
 
-def tick_items(cfg, window=True):
+def tick_items(cfg, window=True, only=None):
     """Start queued tasks while slots are free (the one queued first first; a task whose resource another task's
     live job holds, or an older queued task waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
     started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
-    orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`)."""
+    orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`).
+    `only(task) -> bool`: start only those queued tasks; None: decided by the caller's role (an Eureka pane starts only
+    its repo's `--req` tasks; the Factory also releases `waiting_req` tasks and reaps idle Eureka panes)."""
     with jobs.ps_snapshot():
-        return _tick_items(cfg, window)
+        factory = only is None
+        if factory:
+            role, repo = orch_reqtasks.caller()
+            if role == "eureka":
+                factory, only = False, orch_reqtasks.req_task_filter(repo)
+        return _tick_items(cfg, window, only, factory)
 
 
-def _tick_items(cfg, window):
+def _tick_items(cfg, window, only=None, factory=True):
     # races first: a race decided now takes its queued losers out of the queue before anything is started
     started, extra = _settle(cfg), []
+    if factory:
+        started += orch_reqtasks.release_waiting(cfg)
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
     for t in resources.queued_oldest_first():
-        if t.status() != "queued":
+        if t.status() != "queued" or (only is not None and not only(t)):
             continue
         if wall:
             started.append(f"still queued {t.id}: {wall}")
@@ -287,5 +300,7 @@ def _tick_items(cfg, window):
         if waited:
             extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
+    if factory:
+        started += orch_reqtasks.reap_panes(cfg)
     text, items = board_items(cfg)
     return ("\n".join(started) + "\n\n" if started else "") + text, items + extra

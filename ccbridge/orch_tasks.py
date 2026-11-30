@@ -14,17 +14,20 @@ from .orch_base import (
     refuse_inside_worker, run_steps, setup_step, write_graph
 )
 from .orch_finish import backups_in, is_wired
+from .orch_mast import check_mast, _wire_mast  # noqa: F401 (re-exported: orchestrator.check_mast)
+from . import orch_reqtasks
 
 
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False, mast_policy=None, plan=None, chrome=None):
+                allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
-    `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`)."""
+    `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
+    `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`)."""
     refuse_inside_worker()
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
@@ -45,6 +48,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if inside(bhome, top):
         raise OrchestratorError(f"the repo contains the beacon copy that would supervise it ({bhome}); point "
                                 "beacon_home / beacon_python at a frozen copy outside it")
+    rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top, bool((extra or {}).get("race")))
+    sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
     use_wt, why = False, ""
     if worktree_mode == "yes":
@@ -83,7 +88,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         wt = os.path.join(config.expand(cfg["worktrees_dir"]), t.id)
         branch = f"ccbridge/{t.id}"
         try:
-            base_branch, base_commit, linked = worktree.create(top, wt, branch, list(cfg["worktree_links"]) + list(links))
+            base_branch, base_commit, linked = worktree.create(top, wt, branch, list(cfg["worktree_links"]) + list(links),
+                                                             base=rq["fields"].get("base_req_commit"))
         except worktree.GitError as e:
             t.update(status="failed_to_start", error=str(e))
             raise OperationFailed(f"could not create the worktree: {e}")
@@ -96,8 +102,13 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                       base_commit=worktree.head(top) if can_wt else "",
                       dirty_at_start=worktree.status_lines(top) if is_git else [])
         lines.append(f"works in the checkout {top}")
-    fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]))
+    fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
+                  **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {}))
     t.update(**fields)
+    if rq["req_id"]:        # req.lock after the task.lock writes, never under them
+        orch_reqtasks.link_task(rq["req_id"], t.id, waits=bool(after))
+    if rq["waiting"]:
+        return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): tick queues it when {rq['req_id']} ends"]
     with _race_lock(t):
         full = len(jobs.active_jobs()) >= cfg["max_parallel"]
         if full:
@@ -128,7 +139,11 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     """The job's meta.json, called under the start lock (`resources.lock()`): -> (job, None), or (None, the line
     saying why it was queued): another task's live job holds one of its resources, an older queued task waits for
     one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start
-    time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives."""
+    time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives.
+    A task of a REQ (`--req` / `--after`) that may not start now is refused (`orch_reqtasks.start_refusal`)."""
+    why = orch_reqtasks.start_refusal(d)
+    if why:
+        raise OrchestratorError(why)
     holds = list(d.get("holds") or [])
     blocked = resources.blockers(t.id, holds) if holds else []
     full = not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
@@ -140,6 +155,8 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     if full:
         _queue(t)
         return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
+    if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
+        orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(chrome_fields(cfg, d), **({"holds": holds} if holds else {}))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
@@ -250,35 +267,6 @@ def start_task(t, cfg, window=True):
     return job, out
 
 
-def check_mast(cfg, policy, allow_labhand):
-    """`--mast [POLICY]` -> the task's / job's `mast` field ({"policy", "bin"}), None without --mast."""
-    if policy is None:
-        return None
-    if not allow_labhand:
-        raise OrchestratorError("--mast needs --allow-labhand: Mast sits in front of the lab tools")
-    try:
-        return mast.check(cfg, policy)
-    except (mast.MastError, OSError) as e:
-        raise OrchestratorError(str(e))
-
-
-def _wire_mast(t, job, wd, run):
-    """Put Mast in front of the lab tools (after setup-project); a failure refuses the start like a mac leak."""
-    try:
-        lines = mast_guard.take_over(wd, exclude=job.id)     # an ended bare --mast job's entry here (pol-rev3 F9)
-        _, more = mast.wire(wd, run, t.data["mast"], t.data.get("mast_wiring"), lambda r: t.update(mast_wiring=r))
-        lines += more
-    except (mast.MastError, OSError) as e:
-        why = f"--mast wiring failed: {e}"
-        fail_job(job, why)
-        with _race_lock(t):
-            if t.data.get("status") != "lost":
-                t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
-        raise OrchestratorError(why)
-    t.update(mast_dir=mast.mast_dir(run))
-    return lines
-
-
 def mac_leak(wd, allow_mac):
     """The refusal text when the directory's MCP config names labhand-mac (Mac control) while the job has no
     `--allow-mac` (so it holds no `mac-desktop`), else None."""
@@ -335,6 +323,9 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
         raise OrchestratorError(f"task {t.id} is running")
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is {st}")
+    why = orch_reqtasks.start_refusal(t.data)     # also checked under the start lock; here before any queueing
+    if why:
+        raise OrchestratorError(why)
     if st == "lost":
         w = t.data.get("race_lost_to")
         raise OrchestratorError(f"task {t.id} lost the race to {w}: `ccbridge task finish {w}` (abandons it) or "

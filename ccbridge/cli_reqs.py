@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""`req new|take|ask|reply|rule|result|fail|reject|cancel|ack|observe|list|show` and `eureka open|close|analyze`
+(docs/design/EUREKA.md). Who may run which is `eureka_role.gate`'s (run by `cli.main` before these handlers)."""
+import json
+import os
+
+from . import config, orchestrator
+from .cli_base import UsageError, read_text_arg
+
+
+def _print_req(d):
+    print(f"{d['id']} {d['state']}")
+
+
+def cmd_req_new(args):
+    orchestrator.refuse_inside_worker()
+    _req, _created, lines = orchestrator.req_new(
+        config.load(), args.repo, args.kind, args.question, args.decision, goal=args.goal, from_task=args.from_task,
+        base=args.base, budget_sessions=args.budget_sessions, budget_usd=args.budget_usd, default=args.default,
+        blocks=args.blocks or (), follow_up=args.follow_up, approved_by=args.approved_by, words=args.words)
+    print("\n".join(x for x in lines if x))
+
+
+def cmd_req_take(args):
+    orchestrator.refuse_inside_worker()
+    _print_req(orchestrator.req_take(args.req))
+
+
+def cmd_req_ask(args):
+    orchestrator.refuse_inside_worker()
+    _print_req(orchestrator.req_ask(args.req, args.question))
+
+
+def cmd_req_reply(args):
+    orchestrator.refuse_inside_worker()
+    _print_req(orchestrator.req_reply(args.req, args.answer))
+
+
+def cmd_req_rule(args):
+    orchestrator.refuse_inside_worker()
+    rid = orchestrator.resolve_req(args.req)
+    sha = orchestrator.req_rule(rid, read_text_arg(args.file, "rule"))
+    print(f"rule of {rid} locked (sha256 {sha})")
+
+
+def cmd_req_result(args):
+    orchestrator.refuse_inside_worker()
+    if args.override and not args.why:
+        raise UsageError("--override needs --why (why the verdict differs from the analysis)")
+    if args.why and not args.override:
+        raise UsageError("--why goes with --override")
+    md = read_text_arg(args.file, "result")
+    rj = read_text_arg(args.json, "result JSON") if args.json else None
+    ev = read_text_arg(args.evidence, "judgment evidence") if args.evidence else None
+    d = orchestrator.req_result(args.req, args.verdict, md, result_json=rj,
+                                override_why=args.why if args.override else None, evidence=ev)
+    print(f"{d['id']} {d['state']} verdict {d['verdict']}" + (" (override)" if d.get("override") else ""))
+
+
+def cmd_req_fail(args):
+    orchestrator.refuse_inside_worker()
+    _print_req(orchestrator.req_fail(args.req, args.why))
+
+
+def cmd_req_reject(args):
+    orchestrator.refuse_inside_worker()
+    _print_req(orchestrator.req_reject(args.req, args.why))
+
+
+def cmd_req_cancel(args):
+    orchestrator.refuse_inside_worker()
+    actor = orchestrator.caller_role()[0] if orchestrator.role_gate_active() else "factory"
+    _print_req(orchestrator.req_cancel(args.req, args.why, actor))
+
+
+def cmd_req_ack(args):
+    orchestrator.refuse_inside_worker()
+    d = orchestrator.req_ack(args.req, task_id=None if args.none else args.task, why=args.why)
+    a = d["ack"]
+    print(f"{d['id']} acked: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a['why']}")
+
+
+def cmd_req_observe(args):
+    orchestrator.refuse_inside_worker()
+    line = orchestrator.req_observe(args.req, args.metric, args.value, task_id=args.task)
+    print(json.dumps(line, ensure_ascii=False))
+
+
+def cmd_req_list(args):
+    rs = orchestrator.req_list(args.repo, open_only=args.open)
+    if args.json:
+        print(json.dumps(rs, indent=2, ensure_ascii=False))
+        return
+    for r in rs:
+        q = " ".join(str(r.get("question") or "").split())
+        print(f"{r['id']} {r.get('state')} {r.get('kind')} {os.path.basename(r.get('repo') or '')} "
+              f"\"{q[:80]}\"" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
+              + (" (ack pending)" if r.get("state") in orchestrator.REQ_TERMINAL and not r.get("ack") else ""))
+    if not rs:
+        print("no REQs")
+
+
+def cmd_req_show(args):
+    d = orchestrator.req_show(args.req)
+    if args.json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+        return
+    b = d.get("budget") or {}
+    print(f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}")
+    print(f"question: {d['question']}")
+    print(f"decision: {d['decision']}")
+    for k in ("goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):
+        if d.get(k):
+            print(f"{k.replace('_', ' ')}: {d[k]}")
+    print(f"base {d['base']} · budget {b.get('sessions')} sessions, {b.get('usd')} USD")
+    if d.get("blocks"):
+        print("blocks: " + ", ".join(d["blocks"]))
+    if d.get("tasks"):
+        print("tasks: " + ", ".join(d["tasks"]))
+    if d.get("override"):
+        print(f"override of {d['override'].get('suggested')}: {d['override'].get('why')}")
+    for i, q in enumerate(d.get("input") or [], 1):
+        print(f"question {i} ({q.get('at')}): {q.get('question')}\n  answer: {q.get('answer') or '(waiting)'}")
+    if d.get("ack"):
+        a = d["ack"]
+        print(f"ack {a.get('at')}: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a.get('why')}")
+    for h in d.get("history") or []:
+        print(f"  {h.get('at')} {h.get('from')} -> {h.get('to')} ({h.get('actor')}) {h.get('why') or ''}".rstrip())
+    print(f"dir: {d['dir']} · files: {', '.join(d['files'])}")
+
+
+def cmd_eureka_open(args):
+    orchestrator.refuse_inside_worker()
+    print(orchestrator.eureka_open(config.load(), args.repo))
+
+
+def cmd_eureka_close(args):
+    orchestrator.refuse_inside_worker()
+    print(orchestrator.eureka_close(config.load(), args.repo, force=args.force))
+
+
+def cmd_eureka_analyze(args):
+    orchestrator.refuse_inside_worker()
+    a = orchestrator.req_analyze(args.req, read_text_arg(args.runs, "runs"))
+    if args.json:
+        print(json.dumps(a, indent=2, ensure_ascii=False, sort_keys=True))
+        return
+    prim = a.get("primary") or {}
+    print(f"primary {prim.get('metric')} vs baseline {prim.get('baseline')}")
+    for arm, v in sorted((prim.get("vs") or {}).items()):
+        print(f"  {arm}: pairs {v.get('pairs')} mean_diff {v.get('mean_diff')} ci {v.get('ci')} "
+              f"improves {v.get('improves')} beyond_min_effect {v.get('beyond_min_effect')}")
+    for g in a.get("guardrails") or []:
+        print(f"  guardrail {g.get('metric')} {g.get('arm')}: regression {g.get('regression')} limit "
+              f"{g.get('limit')} {'ok' if g.get('ok') else 'BREACHED'}")
+    for r in a.get("reasons") or []:
+        print(f"  - {r}")
+    print(f"min_runs_ok {a.get('min_runs_ok')} · aa {a.get('aa')} · best_arm {a.get('best_arm')}")
+    print(f"suggested_verdict: {a.get('suggested_verdict')}")

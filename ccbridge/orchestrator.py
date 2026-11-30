@@ -4,7 +4,7 @@ answer / verify through the ledger, finish (teardown, commit, merge), and the bo
 orchestrator what needs it.
 
 The code lives in the group modules (orch_base, orch_tasks, orch_finish, orch_plans, orch_board,
-orch_problems, orch_race, orch_graphs); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
+orch_problems, orch_race, orch_graphs; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
 calls the orchestrator through this module (`orchestrator.X`), which is what tests patch."""
 from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree  # noqa: F401
 from .contract import beacon_prompt  # noqa: F401
@@ -38,4 +38,17 @@ from .orch_race import (  # noqa: F401
     winner_note, before_finish, after_finish, abandon_loser, after_abandon
 )
 from .orch_graphs import refresh_graphs  # noqa: F401,E402
+from .orch_goals import (  # noqa: F401,E402
+    BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,
+    goal_list
+)
+from .orch_reqs import (  # noqa: F401,E402
+    KINDS as REQ_KINDS, VERDICTS, req_key, req_new, req_take, req_ask, req_reply, req_fail, req_reject, req_cancel,
+    req_rule, check_rule, req_analyze, req_result, req_ack, req_observe, req_list, req_show, eureka_open, eureka_close
+)
+from .orch_ideas import idea_park, idea_list, idea_show, idea_promote, idea_drop  # noqa: F401,E402
+from .eureka_role import caller_role, gate as role_gate, active as role_gate_active, require as role_require  # noqa: F401,E402,E501
+from .eureka_store import (  # noqa: F401,E402
+    resolve_goal, resolve_req, resolve_idea, OPEN as REQ_OPEN, TERMINAL as REQ_TERMINAL, TRANSITIONS as REQ_TRANSITIONS
+)
 from . import orch_race  # noqa: F401,E402

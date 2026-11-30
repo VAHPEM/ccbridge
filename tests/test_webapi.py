@@ -101,7 +101,7 @@ class TestRuns(WebBase):
     RUNS_RATIO = 12                      # runs_doc CPU / calibration loop CPU; about 4 measured on an idle Mac
     KEYS = {"id", "kind", "title", "status", "open", "project", "repo", "worktree", "labels", "plan",
             "inferred_plan", "links", "done", "total", "q", "v", "p", "job", "ctx", "queued_reason", "created",
-            "updated", "finished", "duration_s", "graph", "data", "tokens"}
+            "updated", "finished", "duration_s", "graph", "data", "tokens", "req", "after_req"}
 
     def test_v2_schema_slots_and_run_fields(self):
         self.task("t-plan", mode="plan", status="active", links={"P2": "t-b", "P1": "t-a", "P9": "t-gone"})

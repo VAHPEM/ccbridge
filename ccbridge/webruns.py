@@ -18,7 +18,7 @@ from .webread import graph_counts, problems, read_graph, read_json  # noqa: F401
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 FINAL = ("done", "abandoned")
 ACTIVE = ("starting", "running")
-SETTLED = ("done", "abandoned")
+SETTLED = ("done", "abandoned", "inconclusive")      # inconclusive: settled, not done (beacon)
 RUNS_MAX = 5000
 ACTIVITY_DAYS = 14
 TEXT_MAX = 200
@@ -70,7 +70,7 @@ def task_status(d, jst):
     st = d.get("status") or "new"
     if not isinstance(st, str):
         st = "new"
-    if st in FINAL or st in ("queued", "failed_to_start", "lost"):
+    if st in FINAL or st in ("queued", "waiting_req", "failed_to_start", "lost"):
         return st
     if d.get("mode") == "plan":
         return "plan"
@@ -252,7 +252,8 @@ def _base(t, root):
     run = {"id": name, "kind": kind, "title": _str(d.get("title")) or tid, "status": st, "open": is_open,
            "project": project_of(d), "repo": repo,
            "worktree": bool(d.get("worktree")), "labels": labels(d, kind),
-           "plan": plan if isinstance(plan, str) and plan else None, "inferred_plan": None, "links": links}
+           "plan": plan if isinstance(plan, str) and plan else None, "inferred_plan": None, "links": links,
+           "req": _str(d.get("req")) or None, "after_req": _str(d.get("after_req")) or None}
     g = read_graph(os.path.join(root, name, "graph.json"))
     run.update(graph_counts(g))
     helper = {"id": name, "tid": tid, "repo": _real(repo), "created": created,

@@ -455,7 +455,7 @@ class App(unittest.TestCase):
         self.assertTrue(out["slots"])
         self.assertEqual(out["hrefs"], ["#/r/ccbridge", "#/r/mast", "#/r/labhand"])
         self.assertFalse(out["owner"])
-        self.assertEqual(out["paths"], ["/api/runs.json"])
+        self.assertEqual(out["paths"], ["/api/runs.json", "/api/eureka.json"])
 
     def test_v3_running_now_skips_ended_jobs(self):
         out = app("""
@@ -562,7 +562,7 @@ class App(unittest.TestCase):
         self.assertEqual(len(out["tabs"]), 4)                     # no classic graph link (R3g)
         self.assertEqual(out["bc"], "ccbridge/Run board: one page for a whole run")
         self.assertFalse(out["other"])
-        self.assertEqual(out["paths"], ["/api/runs.json", "/api/run/" + PLAN + ".json"])
+        self.assertEqual(out["paths"], ["/api/runs.json", "/api/eureka.json", "/api/run/" + PLAN + ".json"])
 
     def test_v3_task_steps(self):
         out = app("""
@@ -739,7 +739,7 @@ class App(unittest.TestCase):
           return {inm: second.map((l) => [l.path, !!l.inm]), same304, sameGen, quiet, kept: before === t.$("page").childNodes[0],
                   renamed: txt(t.$("page")).includes("renamed task"), opts: second[0].opts.cache, pending: t.timers.pending.size};
         """ % (json.dumps(PAGE_URL), json.dumps(PAGE)))
-        self.assertEqual(out["inm"], [["/api/runs.json", True], ["/api/run/" + PAGE + ".json", True]])
+        self.assertEqual(out["inm"], [["/api/runs.json", True], ["/api/eureka.json", True], ["/api/run/" + PAGE + ".json", True]])
         self.assertTrue(out["same304"])
         self.assertTrue(out["sameGen"])
         self.assertEqual(out["quiet"], 0)        # a 304 poll touches nothing in the document
@@ -910,7 +910,7 @@ class App(unittest.TestCase):
           return t.srv.log.map((l) => [l.path, l.opts.credentials, l.opts.redirect]);
         """ % json.dumps(PLAN_URL))
         for path, cred, redirect in out:
-            self.assertRegex(path, r"^/api/(runs\.json|run/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)$")
+            self.assertRegex(path, r"^/api/(runs\.json|eureka\.json|run/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)$")
             self.assertEqual((cred, redirect), ("same-origin", "error"))
         self.assertNotIn("etc", " ".join(p for p, _, _ in out))
 
@@ -933,7 +933,7 @@ class App(unittest.TestCase):
         self.assertLessEqual(out["inflight"], 1)
         self.assertEqual(out["stopped"], 0)
         self.assertEqual(out["graphs"], [PLAN])               # only the shown run's graph is kept
-        self.assertEqual(sorted(out["cache"]), ["/api/run/" + PLAN + ".json", "/api/runs.json"])
+        self.assertEqual(sorted(out["cache"]), ["/api/eureka.json", "/api/run/" + PLAN + ".json", "/api/runs.json"])
 
 
 def js(body, **subs):

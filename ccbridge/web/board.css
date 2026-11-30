@@ -38,6 +38,7 @@ main{min-width:0}
 .i-need{background:var(--need)}.i-need::after{content:"!"}
 .i-run{border:2px dashed var(--run)}.i-run::after{content:"";inset:3px;border-radius:50%;background:var(--run)}
 .i-todo{border:1.6px solid var(--mu)}
+.i-inc{background:var(--run)}.i-inc::after{content:"–"}
 .i-queue{border:1.6px solid var(--mu)}.i-queue::after{content:"◷";color:var(--mu);font-size:10px;line-height:13px}
 .i-skip{border:1.6px solid var(--mu)}.i-skip::after{content:"";inset:6px 2px;height:1.6px;background:var(--mu);border-radius:1px}
 .i-repo,.i-play,.i-plan,.i-bell{border-radius:3px;border:1.4px solid var(--mu)}
@@ -296,3 +297,12 @@ color:var(--ac);cursor:pointer}
 .dempty{color:var(--mu);padding:24px 0;text-align:center}
 .dmore{display:inline-block;margin-top:10px;font-size:13px}
 .dboard .graph{max-width:100%}
+/* Eureka: the repo page's panel (goals, REQs) and the home row's count */
+.eureka{margin-bottom:16px}
+.euh{padding:8px 16px 4px;color:var(--mu);font-size:12px;font-weight:600}
+.eur{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:6px 16px;border-top:1px solid var(--bdm)}
+.eur .id{font:12px var(--m);color:var(--mu)}.eur .eut{min-width:0;overflow-wrap:anywhere}.eur .chip{margin-left:0}
+.eur .euv{font-weight:600}.eur .euu,.eur .euw{color:var(--mu);font-size:12px}.eur .euw a{margin-left:6px;overflow-wrap:anywhere}
+.eureq,.eumore{background:none;border:0;padding:0;color:var(--ac);cursor:pointer;font:12px var(--m)}
+.eumore{display:block;padding:6px 16px;font-family:inherit}
+.chip.t-ok{color:var(--ok);border-color:var(--ok)}.chip.t-run{color:var(--run);border-color:var(--run)}.chip.t-bad{color:var(--bad);border-color:var(--bad)}

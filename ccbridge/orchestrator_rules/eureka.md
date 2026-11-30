@@ -42,8 +42,8 @@ REQ should ask.
 - **All arms on the same task set, from the same base commit** (the REQ's base); an arm may be its own commit made
   from that base. Only the arm differs.
 - **Run the test that is enough to decide, within the locked budget**: not every arm repeated by default; repeat
-  only as `min_runs_per_arm` / `max_runs_per_arm` say. Run arms in one task or sequentially, not as many parallel
-  tasks (each would get the whole remaining budget).
+  only as `min_runs_per_arm` / `max_runs_per_arm` say. Run arms in one task or sequentially: a running task holds
+  the budget it was handed, so a parallel one may be refused a start.
 - **`method: judgment`** when a person judges (e.g. two prototypes): show them to Ve with `req ask`, record his
   words in an evidence file; no runs.jsonl.
 - **The worker's measurements go to runs.jsonl through a script, never typed by a model**: the spec tells the
@@ -66,17 +66,17 @@ REQ should ask.
   record the real numbers after deployment.
 
 ## 7. Budget
-On `req_budget_exhausted`, return `inconclusive`: analyse the runs you have (the one look allowed outside
-the plan), then `req result REQ --verdict inconclusive --file result.md`, allowed without override when the
-analysis suggests `continue` or `inconclusive`. Or `req cancel REQ --why ...`. **Inconclusive is a valid
+On `req_budget_exhausted`, return `inconclusive`: analyse the runs you have (still judged only at the declared
+looks; before the first look the analysis says `inconclusive`), then `req result REQ --verdict inconclusive --file
+result.md`, allowed without override when the analysis suggests `continue` or `inconclusive`. Or `req cancel REQ
+--why ...`. **Inconclusive is a valid
 result**: say what was learned and what would decide it. **Never ask for more budget.**
 
 ## 8. Discovery REQs: you are where options come from
 Survey (existing data, prior art, the repo) -> propose **at least 3 options, including "keep as is" as the
 baseline** -> choose the hypotheses worth testing, **writing why each was kept or dropped** (rule.json
-`hypotheses`, and `options.md` in the REQ's evidence) -> lock the rule (`req rule`, as in an experiment REQ)
-before any test -> run experiments as needed as `--req`
-tasks. Then result.md = **the proposed product spec**: v1 scope, behaviours, measures, test data,
+`hypotheses`; keep the option list as `options.md` beside your notes file and repeat it in result.md) -> lock the
+rule (`req rule`, as in an experiment REQ) before any test -> run experiments as needed as `--req` tasks. Then result.md = **the proposed product spec**: v1 scope, behaviours, measures, test data,
 thresholds each marked **target** or **measured**, open assumptions. The verdict says how strongly the evidence
 backs it. The Factory checks feasibility and Ve approves; you do not.
 

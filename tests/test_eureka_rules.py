@@ -23,7 +23,6 @@ RULES = termlaunch.RULES_DIR / "rules.md"
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 DESIGN = ROOT / "docs" / "design" / "EUREKA.md"
-ROWS = ROOT / "docs" / "design" / "eureka-rows" / "rules.md"
 EUREKA_MAX = 8192
 # the shared names Ve agreed on 30 Nov (spec "Round 2"; another task adds them to the doc's Contracts and the CLI)
 ROUND2 = {"goal lock": {"--exit"}, "req result": {"--evidence"}, "req new": {"--follow-up"},
@@ -132,11 +131,10 @@ class TestEurekaMd(Base):
         self.assertGreaterEqual(self.assert_commands_exist(self.eureka), 10)
 
     def test_eureka_md_repo_agnostic(self):
-        for path in (EUREKA, ROWS):
-            text = flat(path.read_text())
-            for pattern in SPECIFIC:
-                with self.subTest(file=str(path), pattern=pattern):
-                    self.assertNotRegex(text, "(?i)" + pattern)
+        text = flat(self.eureka)
+        for pattern in SPECIFIC:
+            with self.subTest(pattern=pattern):
+                self.assertNotRegex(text, "(?i)" + pattern)
 
     def test_eureka_md_identity_and_limits(self):
         s = section(self.eureka, "## 1. Identity and limits")
@@ -226,7 +224,9 @@ class TestAmend1Eureka(Base):
         s = section(self.eureka, "## 8. Discovery REQs")
         self.assert_phrases(s, ("where options come from", "**at least 3 options, including \"keep as is\" as the "
                                 "baseline**", "**writing why each was kept or dropped**", "rule.json `hypotheses`",
-                                "`options.md` in the REQ's evidence", "lock the rule"))
+                                "`options.md` beside your notes file",
+                                "repeat it in result.md", "lock the rule"))
+        self.assertNotIn("REQ's evidence", s)       # Eureka cannot write there (Edit denied, no command)
         order = [s.index(p) for p in ("Survey", "at least 3 options", "hypotheses", "lock the rule", "experiments")]
         self.assertEqual(order, sorted(order))
 
@@ -350,10 +350,12 @@ class TestRound3Rules(Base):
 
     def test_round3_rules_f02_inconclusive_after_continue(self):
         s = section(self.eureka, "## 7. Budget")
-        self.assert_phrases(s, ("analyse the runs you have (the one look allowed outside the plan)",
+        self.assert_phrases(s, ("analyse the runs you have", "still judged only at the declared looks",
                                 "`req result REQ --verdict inconclusive --file result.md`",
                                 "allowed without override when the analysis suggests `continue` or `inconclusive`"))
         self.assertNotIn("--override", s)
+        self.assertNotIn("outside the plan", s)     # the analyzer has no look outside the declared ones
+        self.assertIn("a running task holds the budget it was handed", flat(self.eureka))
 
     def test_round3_rules_f03_goal_lock_always_with_exit(self):
         for name, text in (("rules.md", self.rules), ("SKILL.md", self.skill), ("eureka.md", self.eureka)):

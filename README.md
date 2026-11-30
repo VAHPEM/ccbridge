@@ -460,7 +460,7 @@ setting in Claude Code).
 **Split view (no tabs).** Click **+** (right of the repo's name) to start the next Claude Code pane; the view splits
 by itself: **2 panes** = Terminal | Claude Code 1 side by side; **3 panes** = the Terminal on the left, Claude Code 1
 and 2 stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes (the Terminal + 3 Claude Code); **+** is greyed
-out at 4. Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
+out at 4. An **Eureka** pane can appear besides them (see "Eureka" below). Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
 forgets it (its number becomes free again) and the layout shrinks back. Every layout change resizes the terminals to
 fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
 (Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
@@ -630,6 +630,61 @@ and start time checked against that pane's `state.json`), with no job kill tag o
 started from a pane, carries its own). A worker job never has a pane host as an ancestor. Older versions kept a pane
 token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 
+## Eureka (research and experiments)
+
+Eureka answers the questions that evidence can settle. Each repo gets its own Eureka orchestrator; the Factory (your
+usual orchestrator) asks it through **requests** (REQs) and acts on the answers. Data lives in `~/.ccbridge/eureka/`.
+The design and the exact contract are in [docs/design/EUREKA.md](docs/design/EUREKA.md).
+
+**Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
+rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
+(functional scope, data, interaction and UX, non-functional, integration, success measurement) is Missing. Each answer
+is recorded verbatim (`ccbridge goal note`), the brief is written with `goal brief` (sections Problem, Users, Success
+criteria, Scope, Constraints, Budget, Risks and open assumptions, Coverage, Exit) and locked only with Ve's words of
+approval: `goal lock G --approved-by ve --words W --exit research|build`. A `build` goal needs a testable success
+line and goes straight to the Factory; a `research` goal feeds discovery REQs.
+
+**REQs.** `req new --repo R --kind discovery|experiment --question Q --decision D ...` (asking the same question again
+prints `existing REQ-<n>`). A discovery REQ needs a goal locked with exit `research`; an experiment needs an anchor
+(`--goal` or `--from-task`) and a `--default`, what happens if the answer is inconclusive. Budgets default to config
+`eureka_budget_sessions` (6) and `eureka_budget_usd` (20.0). Eureka takes the REQ, locks its decision rule
+(`req rule`, once; discovery REQs may lock one too), runs the cheapest test that decides, analyses it
+(`eureka analyze REQ --runs runs.jsonl`) and answers (`req result --verdict
+adopt|adopt_conditional|reject|inconclusive`). The Factory acknowledges each finished REQ exactly once
+(`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer a
+`--follow-up REQ` is possible; a second one, a follow-up of a follow-up, or a budget above the default needs Ve's
+approval (`--approved-by ve --words W`).
+
+**Experiments.** A rule names the primary metric, guardrails, arms and either `method: stats` (the default) or
+`judgment` (someone looks and chooses; the result carries `--evidence`). For stats, results are judged only at the run
+counts the rule declares as `looks` (up to `max_runs_per_arm`), so stopping whenever a result looks significant is
+not possible: `continue` means run more. Arms are compared on the same tasks. The analysis is deterministic, and two
+arms that are really the same (A/A) are never suggested for adoption.
+
+**Tasks and REQs.** `task new --after REQ-3` creates a task that waits (`chờ REQ-3` in `task list`) until the Factory
+has acked REQ-3, whatever its outcome; `tick` / `watch` then queue and start it. Eureka's own runs are
+`task new --req REQ-3` tasks: always in a worktree, beacon in experiment mode with the REQ's remaining budget
+(`budget_sessions`, `budget_usd`), started only while the REQ is open (an experiment also needs its rule locked) and
+finished only with `--no-commit`. `--base COMMIT` starts the worktree at that commit. When the budget is used up no
+further task or job of the REQ starts.
+
+**Eureka pane.** `req new` opens the repo's Eureka orchestrator in the Terminal tab (pane 7, card "Eureka"), through
+the board server (port 8765; if the pane cannot be opened the REQ is still created, with a warning: `eureka open
+--repo R` later). It closes by itself 10 minutes after the repo's last open REQ ended (`eureka close` at once); the
+page cannot start, stop or close it. With three Claude Code panes open, the shell card steps aside for it (the shell
+keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
+ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
+for Ve's own orchestrator, not a sandbox.
+
+**Ideas.** `idea park --repo R --text T` keeps an out-of-scope idea for later; `idea list|show`, `idea promote I
+--req REQ` once a REQ was created from it, `idea drop I --why W`. Factory only.
+
+**On the run board.** A repository's page shows its goals (with their exit), REQs (state, verdict, budget used, waiting
+tasks, "needs ack": the orchestrator's job, not yours) and ideas above the runs; the home page counts them. A task
+waiting for a REQ reads `chờ REQ-<n>`, a task working for one is labelled "Eureka", and a problem that ran out of
+budget shows as inconclusive (amber): settled, but not done. Restart the board server after updating ccbridge, or the
+panel and the pane endpoint are missing.
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
@@ -653,6 +708,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
+| `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
@@ -736,6 +792,7 @@ Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local server of the run board |
+| `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 

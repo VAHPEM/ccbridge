@@ -221,3 +221,34 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   = task ids). A new watch prints every signal still pending, and the done / abandoned line of each finished task it
   watches: check `task show` and your notes before acting.
 
+## A contract field must live where it persists
+- **Trap:** putting a field another module reads into a file that is consumed.
+- **Showed up:** the role gate read the Eureka role from spec.json, which the PTY host deletes once read.
+- **Rule:** name the writer, the file and its lifetime in the contract (the role is in the pane dir's `role.json`,
+  kept for the pane's life; the dir name decides, so a missing record fails closed). Rename and delete must carry it.
+
+## A security gate cannot depend on the caller's environment
+- **Trap:** "no-op unless `CLAUDECODE` or a kill tag is set", to keep a gate cheap.
+- **Showed up:** an Eureka pane could lift its own limits by unsetting the variable.
+- **Rule:** decide by process ancestry (pane host pid + start time) whenever such a pane is alive; the env may widen
+  the checks, never lift them. Keep it cheap with a first test the caller cannot steer (any live pane state).
+
+## Experiment analysis: pair the cut, stop only at declared looks
+- **Trap:** analysing "all runs so far", or the first N lines of each arm.
+- **Showed up:** arms compared on different tasks; peeking at every batch raises false positives.
+- **Rule:** cut runs per task, both arms on the same (task, run) cells, never by line order; judge only at the rule's
+  `looks`; between them the answer is `continue`.
+
+## `claude -p --max-budget-usd` is not a hard cap
+- **Trap:** treating the cap as the cost and a finished run as having a result.
+- **Showed up:** the run ends with subtype `error_max_budget_usd`, `result` null, having overshot by up to one turn
+  (0.15 USD spent on a 0.01 cap).
+- **Rule:** handle that subtype; count cost from the results, never from the cap.
+
+## Tests that pin counts, key sets or paths belong to the changing task
+- **Trap:** a write set that holds the code but not the tests pinning it.
+- **Showed up:** pane ranges, run-row keys and fetched paths were pinned by tests of other areas; deleting a docs
+  folder broke a test that read it.
+- **Rule:** before splitting work, `rg` the tests for the names, counts and paths that change (and files to be
+  deleted) and put those tests in that task's write set.
+

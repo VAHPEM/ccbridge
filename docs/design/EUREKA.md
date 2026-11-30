@@ -1,9 +1,13 @@
-# Eureka in ccbridge: design and contracts (wave 1)
+# Eureka in ccbridge: design and contracts
 
-Status: design for wave 2 (five parallel tasks) and wave 3 (integration). Source of truth for scope: the product
-contract v1 in the task spec (sections 1-7). This file maps it onto ccbridge's code: names, signatures, files, locks.
-Line counts quoted are from commit 1793ef0. beacon-side names marked **TBD-beacon** come from the beacon design task:
-run config keys `mode=experiment`, `max_sessions`, `max_cost_usd`; problem status `inconclusive`.
+Status: implemented
+
+This file describes the contract as built (merged on main: store-core, analyze, rules, board, pane, reqtasks; beacon's
+experiment mode on labhand main). Module internals are in `docs/ARCHITECTURE.md`. beacon names
+(`beacon/EXPERIMENT.md` in labhand): run config keys `experiment_mode=true`, `budget_sessions=<int>`,
+`budget_usd=<float>`, `budget_tokens=0` (0 = none); problem status `inconclusive` (settled, not done: beacon sets it on
+budget exhaustion for todo / in_progress / blocked problems; the orchestrator may set it with a reason); graph.json may
+carry a top-level `experiment` object `{budget, spent, exhausted}`.
 
 Vocabulary: **Factory** = any orchestrator caller that is not the Eureka pane (Cowork, a Terminal-tab Claude pane 1-6,
 Ve's shell). **Eureka** = the Claude Code pane with role `eureka` (pane index 7) of one repo. **REQ** = a request to
@@ -15,7 +19,7 @@ rejected.
 ### CLI commands (argparse shape; exit codes as `cli.main`: 0 ok, 1 OperationFailed / OSError / GitError, 2 UsageError /
 OrchestratorError / unknown id (LookupError), 3 EXIT_RUNNING)
 
-All parsers live in the new `cli_parser_eureka.py`: `add_eureka_parsers(sub)` adds the `goal`, `req`, `eureka`
+All parsers live in `cli_parser_eureka.py`: `add_eureka_parsers(sub)` adds the `goal`, `req`, `eureka`, `idea`
 subparsers (help order: after `race`, before `plan`), `add_task_req_args(p)` adds the three `task new` flags. Every
 writing handler first calls `orchestrator.refuse_inside_worker()`; then `cli.main` runs the role gate (below).
 
@@ -23,47 +27,71 @@ writing handler first calls `orchestrator.refuse_inside_worker()`; then `cli.mai
 
 | command | argparse | prints | exit |
 |---|---|---|---|
-| `goal new --repo R --title T [--supersedes G]` | `--repo` req, `--title` req, `--supersedes` | `goal G-<n> created (drafting) · dir <path>` | 0; 2 bad repo / G not found / G already superseded |
+| `goal new --repo R --title T [--supersedes G]` | `--repo` req, `--title` req, `--supersedes` | `goal G-<n> created (drafting) · dir <path>` (+ `G-x superseded by G-<n>`) | 0; 2 bad repo (needs `.git`) / G not found, of another repo or already superseded |
 | `goal note G --q Q --a A` | positional `goal`, `--q` req, `--a` req (verbatim) | `noted on G-<n> (<k> Q/A)` | 0; 2 locked / superseded / empty text |
 | `goal brief G --file F` | `--file` req (`-` = stdin, `cli_base.read_text_arg`) | `brief of G-<n> replaced (sha256 <12>)` | 0; 2 locked |
-| `goal lock G --approved-by ve --words W` | `--approved-by` choices=("ve",) req, `--words` req | `G-<n> locked · brief sha256 <64>` | 0; 2 missing sections / a Coverage category Missing or absent / already locked |
+| `goal lock G --approved-by ve --words W --exit research\|build` | `--approved-by` choices=("ve",) req, `--words` req, `--exit` req | `G-<n> locked · brief sha256 <64>` | 0; 2 missing / empty section / a Coverage category Missing, absent or without a level / `## Exit` not naming exactly the given exit / exit build without a testable Success criteria line / already locked |
 | `goal show G [--json]` | | goal.json fields, brief path, clarification count, REQs of the goal | 0; 2 unknown |
 | `goal list [--repo R] [--json]` | | one line per goal: `G-<n> <state> <repo name> <title>` | 0 |
+
+**Goal exit.** `research`: the solution is open; discovery REQs may be created. `build`: the Factory plans the tasks
+directly; no discovery REQ. A build goal needs a testable success line (SHALL plus a number, a comparison or a
+named check).
 
 `req` (handlers in `cli_reqs.py`, `cmd_req_*`):
 
 | command | argparse | who | exit |
 |---|---|---|---|
-| `req new --repo R --kind discovery\|experiment --question Q --decision D [--goal G] [--from-task T] [--base COMMIT] [--budget-sessions N] [--budget-usd X] [--default D] [--blocks TASK ...]` | `--kind` choices, `--budget-sessions` type=int (>=1, default config `eureka_budget_sessions` = 6), `--budget-usd` type=float (>0, default config `eureka_budget_usd` = 20.0), `--blocks` nargs="+" | Factory | 0 `REQ-<n> created (submitted)` or `existing REQ-<n>` (+ the pane line); 2 discovery without a locked goal, experiment without (`--from-task` or `--goal`) and `--default`, unknown task / goal, base not a commit of R |
+| `req new --repo R --kind discovery\|experiment --question Q --decision D [--goal G] [--from-task T] [--base COMMIT] [--budget-sessions N] [--budget-usd X] [--default D] [--blocks TASK ...] [--follow-up REQ [--approved-by ve --words W]]` | `--budget-sessions` int >=1 (default config `eureka_budget_sessions` = 6), `--budget-usd` > 0 (default `eureka_budget_usd` = 20.0) | Factory | 0 `REQ-<n> created (submitted)` or `existing REQ-<n> (<state>)` (+ the pane line); 2 discovery without a goal locked with exit research, experiment without (`--from-task` or `--goal`) and `--default`, a goal of another repo or superseded, unknown task / goal, base not a commit of R, a follow-up the rules below refuse |
 | `req take REQ` | | Eureka | submitted -> working; 2 other state |
 | `req ask REQ --question Q` | | Eureka | working -> input_required (watch `req_input` for the Factory) |
 | `req reply REQ --answer A` | | Factory | input_required -> working (watch `req_reply` for Eureka) |
-| `req rule REQ --file rule.json` | | Eureka | 0 `rule of REQ-<n> locked (sha256 ..)`; 2 already locked / invalid schema / REQ not open / kind discovery |
-| `req result REQ --verdict adopt\|adopt_conditional\|reject\|inconclusive --file result.md [--json result.json] [--override --why W]` | `--override` store_true, `--why` | Eureka | -> completed; 2 experiment without locked rule or analysis.json, analysis made against another rule sha, verdict != suggested without `--override --why` (why >= `MIN_REASON`) |
+| `req rule REQ --file rule.json` | | Eureka | 0 `rule of REQ-<n> locked (sha256 ..)` (experiment or discovery; a submitted REQ becomes working); 2 already locked / invalid schema / REQ not open |
+| `req result REQ --verdict adopt\|adopt_conditional\|reject\|inconclusive --file result.md [--json result.json] [--evidence FILE] [--override --why W]` | `--override` and `--why` only together | Eureka | -> completed; 2 experiment without a locked rule, stats rule without analysis.json or analysed against another rule, verdict != suggested without `--override --why` (why >= `MIN_REASON`; `inconclusive` while the analysis says `continue` needs none), judgment rule without `--evidence` (or `--evidence` without one), result.json not an object or its verdict differing |
 | `req fail REQ --why W` | | Eureka | open -> failed |
 | `req reject REQ --why W` | | Eureka | submitted -> rejected (question not answerable) |
 | `req cancel REQ --why W` | | Factory or Eureka | open -> canceled |
-| `req ack REQ (--task T \| --none) --why W` | mutually exclusive group, required | Factory | 0; 2 REQ not terminal, second ack (prints the first: `already acked <at>: task T / none: <why>`), T is a `--req` task |
+| `req ack REQ (--task T \| --none) --why W` | mutually exclusive group, required | Factory | 0 `REQ-<n> acked: task T\|none: why`; 2 REQ not terminal, second ack (prints the first: `already acked <at>: task T / none: <why>`), T is a `--req` task |
 | `req observe REQ --metric M --value V [--task T]` | `--value` type=float | Factory | appends one line to observations.jsonl; 2 REQ not completed |
 | `req list [--repo R] [--open] [--json]` | | anyone (read) | 0 |
 | `req show REQ [--json]` | | anyone (read) | 0; 2 unknown |
+
+**Follow-up REQs** (`--follow-up REQ`): the previous REQ is of the same repo, terminal, with verdict `inconclusive`.
+Ve's approval (`--approved-by ve --words W`, recorded as `approval`) is needed for a follow-up of a follow-up, a budget
+above the config default, or a second follow-up of the same REQ (a non-canceled sibling). The previous REQ is part of
+the idempotency key.
+
+**Judgment results** (rule `method: judgment`): no analysis; `--evidence FILE` (what was shown, who judged, the
+choice) is copied to `evidence/judgment.md`, its hash recorded as `judgment_sha256`; the verdict is free. A discovery
+REQ without a rule completes with its result.md alone; one with a stats rule needs the analysis like an experiment.
 
 `eureka` (handlers in `cli_reqs.py`):
 
 | command | argparse | who | exit |
 |---|---|---|---|
-| `eureka open --repo R` | | Factory | 0 `Eureka pane of <name>: running` (idempotent); 1 board server not reachable / host did not start |
-| `eureka close --repo R [--force]` | | Factory | 0; 2 open REQs on R without `--force` |
-| `eureka analyze REQ --runs runs.jsonl [--json]` | | Eureka or Factory | 0 prints the summary + `suggested_verdict`; 2 no locked rule / malformed runs |
+| `eureka open --repo R` | | Factory | 0 `Eureka pane of <name>: running\|already running`; 1 board server not reachable / host did not start |
+| `eureka close --repo R [--force]` | | Factory | 0 `...: closed\|not open`; 1 the board could not close it; 2 open REQs on R without `--force` |
+| `eureka analyze REQ --runs runs.jsonl [--json]` (`-` = stdin) | | Eureka or Factory | 0 prints the summary + `suggested_verdict`; 2 REQ not open, no locked rule, a judgment rule, malformed runs |
+
+`idea` (handlers in `cli_ideas.py`; ideas parked for later, Factory only):
+
+| command | effect |
+|---|---|
+| `idea park --repo R --text T [--from-task T]` | new `I-<n>`, state parked |
+| `idea list [--repo R] [--open] [--json]` / `idea show I [--json]` | read |
+| `idea promote I --req REQ` | parked -> promoted (a REQ of the same repo) |
+| `idea drop I --why W` | parked -> dropped (why >= `MIN_REASON`) |
 
 `task new` additions (`add_task_req_args`): `--req REQ` (an Eureka task), `--after REQ` (waits for REQ), `--base COMMIT`
-(forces a worktree at that commit). `--req` and `--after` are mutually exclusive; `--req` / `--base` refuse `--worktree no`
-and `--race`; `--req` refuses a REQ that is not open or whose budget is exhausted. `task finish` of a `--req` task
-without `--no-commit` is refused (exit 2, nothing changed). `watch` gains nothing on the command line: the caller's role
-picks the events (below).
+(forces a worktree at that commit). `--req` and `--after` are mutually exclusive; `--req` / `--base` refuse
+`--worktree no`; `--race` is refused with any of the three; `--req` refuses a REQ of another repo, not open, out of
+budget, or an experiment without a locked rule. `task finish` of a `--req` task without `--no-commit` is refused (exit
+2, nothing changed). `watch` gains nothing on the command line: the caller's role picks the events (below).
 
-Role gate: `cli.main` calls `eureka_role.gate(args)` after `parse_args`, before `args.fn(args)`. It is a no-op unless
-`CLAUDECODE` or a kill tag is set (cheap for Ve's shell and Cowork); otherwise `caller_role()` decides; a refusal is an
+Role gate: `cli.main` calls `eureka_role.gate(args)` after `parse_args`, before `args.fn(args)`. While an Eureka pane
+host is alive (or a live pane host cannot be told apart from one), every caller is checked by **process ancestry**,
+whatever its environment: unsetting `CLAUDECODE` or a kill tag lifts nothing. Those variables only decide whether the
+Factory-side refusals apply too. With no Eureka pane alive the gate costs one glob of pane states. A refusal is an
 `OrchestratorError` (exit 2).
 
 ### Orchestrator functions (all re-exported from `orchestrator.py`, called as `orchestrator.X`)
@@ -72,43 +100,45 @@ Role gate: `cli.main` calls `eureka_role.gate(args)` after `parse_args`, before 
 - `goal_new(cfg, repo, title, supersedes=None) -> (goal: dict, lines: list[str])`
 - `goal_note(goal_id, question, answer) -> int` (number of Q/A after the append)
 - `goal_brief(goal_id, text) -> str` (sha256 of the new brief)
-- `goal_lock(goal_id, approved_by, words) -> dict` (goal.json after the lock; emits nothing itself: the event comes from `eureka_items`)
-- `brief_problems(text) -> list[str]` (pure: missing sections, Coverage categories Missing / absent; `[]` = lockable)
+- `goal_lock(goal_id, approved_by, words, exit=None) -> dict` (`exit` required in effect) (goal.json after the lock; emits nothing itself: the event comes from `eureka_items`)
+- `brief_problems(text, exit=None) -> list[str]` (pure; `[]` = lockable), `brief_exit(text)`, `testable(line)`
 - `goal_show(goal_id) -> dict`, `goal_list(repo=None) -> list[dict]`
-- constants `BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget", "Risks and open assumptions", "Coverage")`, `COVERAGE = ("functional scope", "data", "interaction and UX", "non-functional", "integration", "success measurement")`, `COVERAGE_LEVELS = ("Clear", "Partial", "Missing")`
+- constants `BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget", "Risks and open assumptions", "Coverage", "Exit")`, `EXITS = ("research", "build")`, `COVERAGE = ("functional scope", "data", "interaction and UX", "non-functional", "integration", "success measurement")`, `COVERAGE_LEVELS = ("Clear", "Partial", "Missing")`
 
 `orch_reqs.py`:
-- `req_key(kind, repo, anchor, question, base) -> str`: sha256 hex of `"\0".join([kind, realpath(repo), anchor, " ".join(question.casefold().split()), base])`; `anchor` = from_task or goal id
-- `req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None, budget_usd=None, default=None, blocks=()) -> (req: dict, created: bool, lines: list[str])`
+- `req_key(kind, repo, anchor, question, base) -> str`: sha256 hex of `"\0".join([kind, realpath(repo), anchor, " ".join(question.casefold().split()), base])`; `anchor` = from_task or goal id (+ `+follow-up:<REQ>`)
+- budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None) -> (req: dict, created: bool, lines: list[str]) -> (req: dict, created: bool, lines: list[str])`
 - `req_take(req_id) / req_ask(req_id, question) / req_reply(req_id, answer) / req_fail(req_id, why) / req_reject(req_id, why) / req_cancel(req_id, why, actor) -> dict` (req.json after)
-- `req_rule(req_id, rule_text) -> str` (sha256); `check_rule(rule: dict) -> list[str]` (pure schema check)
+- `req_rule(req_id, rule_text) -> str` (sha256); `eureka_store.check_rule(rule) -> list[str]` (pure schema check)
 - `req_analyze(req_id, runs_text) -> dict` (analysis.json written); `_analyze(rule, runs_text) -> dict` = lazy `from . import eureka_analyze`, then `eureka_analyze.analyze(rule, eureka_analyze.parse_runs(runs_text))` (the seam tests patch)
-- `req_result(req_id, verdict, result_md, result_json=None, override_why=None) -> dict`
+- `req_result(req_id, verdict, result_md, result_json=None, override_why=None, evidence=None) -> dict`
 - `req_ack(req_id, task_id=None, why="") -> dict`
 - `req_observe(req_id, metric, value, task_id=None) -> dict` (the appended line)
 - `req_list(repo=None, open_only=False) -> list[dict]`, `req_show(req_id) -> dict`
 - `eureka_open(cfg, repo) -> str` / `eureka_close(cfg, repo, force=False) -> str`: checks (open REQs for close), then `from . import eureka_pane` inside the function and calls `eureka_pane.ensure_open(cfg, repo)` / `eureka_pane.close(cfg, repo)`; `_open_pane(cfg, repo) -> str` (the line `req new` prints; catches `eureka_pane.PaneError` only and returns `WARNING: no Eureka pane: <why> (`ccbridge eureka open --repo R` once fixed)`)
 
+`orch_ideas.py`: `idea_park(repo, text, from_task=None)`, `idea_promote(idea_id, req_id)`, `idea_drop(idea_id, why)`,
+`idea_show(idea_id)`, `idea_list(repo=None, open_only=False)`
+
 `orch_reqtasks.py` (task integration, budgets, events):
-- `on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto") -> dict` -> `{"fields": {...task.json fields: req | after_req, base_commit_req}, "sets": [...], "worktree_mode": "yes"|given, "waiting": bool}`; raises OrchestratorError on any refusal (before the task exists)
-- `link_task(req_id, task_id) -> None` (appends to req.json `tasks` / `blocks`)
-- `start_refusal(d: dict) -> str | None` (called under the start lock from `orch_tasks._new_task_job`; reads req.json without a lock: atomic files): `after_req` REQ not terminal; `req` REQ not open, budget exhausted, or kind experiment without a locked rule
-- `finish_refusal(t, commit: bool) -> str | None`: a `req` task with `commit=True`
-- `release_waiting(cfg) -> list[str]`: every task with status `waiting_req` whose REQ is terminal -> `orch_tasks._queue(t, why=f"{rid} {state}")`; lines for tick's text
-- `usage(req_id) -> {"sessions": int, "usd": float}`; `remaining(req: dict) -> {"sessions": int, "usd": float}`; `exhausted(req: dict) -> bool`
-- `eureka_items(cfg, role="factory", repo=None) -> list[dict]`: watch / board items `{"id", "status", "attention", "signals", "waits_for_finish": False}` (signals below)
-- `req_sets(req: dict, sets=()) -> list[str]`: `sets` plus `mode=experiment`, `max_sessions=<min(given, remaining)>`, `max_cost_usd=<min(given, remaining)>` (TBD-beacon keys)
-- `reap_panes(cfg) -> list[str]`: lazy `eureka_pane.reap(cfg)`; skipped for an Eureka caller; an error becomes one line
-- `SETTLED_EXTRA = ("inconclusive",)` (TBD-beacon): added to the problem statuses `finish_task` accepts as settled
+- `on_create(cfg, req, after, base, sets, worktree_mode, repo=None, race=False) -> {"fields", "sets", "worktree_mode", "waiting", "req_id"}`; raises on any refusal before the task exists
+- `link_task(req_id, task_id, waits=False)` (req.json `tasks`, or `blocks` when it waits; the first `--req` task takes a submitted REQ)
+- `start_refusal(d) -> str | None` (under the start lock; reads req.json without a lock): `after_req` REQ not yet acked; `req` REQ not open, budget exhausted, or an experiment without a locked rule
+- `finish_refusal(t, commit) -> str | None`: a `req` task with `commit=True`
+- `release_waiting(cfg) -> list[str]`: a `waiting_req` task is queued once the Factory has acked its REQ (`req ack`), whatever the REQ's outcome
+- `usage(req_id) -> {"sessions", "usd"}`; `remaining(req)`; `exhausted(req) -> bool`
+- `req_sets(req, sets=())` -> `sets` plus `experiment_mode=true`, `budget_sessions` / `budget_usd` = min(given, remaining), `budget_tokens=0` (given values kept as task.json `req_given`)
+- `start_caps` / `apply_caps(cfg, t, d)`: at every job start of a `--req` task, under the start lock, caps = the run's own use + the REQ's remaining less what other running arms hold (task.json `req_caps`); written into beacon init's sets or the run's ledger config (logged in decisions.md); nothing left -> refused
+- `eureka_items(cfg, role="factory", repo=None) -> list[dict]` (items with `lines`, signals below); `caller()`, `req_task_filter(repo)`, `nopane_reqs()`, `pane_alive(repo)`, `reap_panes(cfg)`
+- `SETTLED_EXTRA = ("inconclusive",)`: problem statuses `finish_task` also accepts as settled; `NOPANE_AFTER` = 300 s, `GOAL_FRESH` = 1 day
 
 `eureka_role.py`:
-- `caller_role(snapshot=None) -> (role: "factory"|"eureka", repo: str|None)`: `orch_base.pane_host_ancestor(snapshot)` gives the host tag; the matching `orch_base._known_pane_hosts()` entry gives the pane dir; role `eureka` iff the dir's `spec.json` has `"role": "eureka"` AND the dir's name equals `termsess.pane_path(webterm.repo_key(spec["repo"]), termsess.EUREKA_PANE).name`; repo = `spec["repo"]`. Anything else: `("factory", None)`.
-- `gate(args) -> None`: the role table below; resolves `args.task` / `args.req` / `args.repo` to check "its own repo" and "a `--req` task"
-- `require(role_wanted, what) -> None` (defence in depth inside `req_rule`, `req_result`, `req_ack`)
+- `caller_role(snapshot=None) -> ("factory"|"eureka", repo|None)`: `orch_base.pane_host_ancestor(snapshot)` (the pane PTY host's pid + start time, no foreign kill tag on the chain) gives the pane dir; role `eureka` iff the dir's name is `termsess.pane_path(repo_key(repo), 7).name` for a repo its `role.json` (else state.json / spec.json) records. A pane-7 dir is Eureka even without `role.json` or with another role in it (fail closed). Anything else: `("factory", None)`
+- `gate(args)` (role table below), `require(role_wanted, what)` (again inside `req_rule`, `req_result`, `req_ack`), `eureka_alive()`, `active()`, `command(args)`
 
 `eureka_store.py` (the only writer of `~/.ccbridge/eureka/`):
 - `root() -> Path` (`config.home() / "eureka"`, 0700), `goal_dir(gid)`, `req_dir(rid)`
-- `next_id(kind: "goal"|"req") -> str` (under `ids.lock`)
+- `next_id(kind: "goal"|"req"|"idea") -> str` (under `ids.lock`); idea twins `idea_dir`, `resolve_idea`, `create_idea` / `read_idea` / `update_idea`
 - `read_goal(gid) / read_req(rid) -> dict` (LookupError when unknown)
 - `update_goal(gid, change) / update_req(rid, change) -> dict` (RMW under the file's own flock, `jobs.write_json`)
 - `transition(rid, to, actor, why="", **fields) -> dict` (checks `TRANSITIONS`, appends history)
@@ -116,38 +146,47 @@ Role gate: `cli.main` calls `eureka_role.gate(args)` after `parse_args`, before 
 - `write_file(path, text, mode=0o600)` (atomic: temp + `os.replace`), `append_line(path, line)` (O_APPEND under the REQ's flock)
 - `resolve_req(ref) / resolve_goal(ref) -> str` (`REQ-3`, `3`, `req-3` accepted; LookupError otherwise)
 
-`eureka_analyze.py` (pure, stdlib only): `analyze(rule: dict, runs: list[dict]) -> dict`, `parse_runs(text) -> list[dict]`
+`eureka_analyze.py` (pure, stdlib only): `canonical_sha256`, `analyze(rule: dict, runs: list[dict]) -> dict`, `parse_runs(text) -> list[dict]`
 (ValueError with line number), `bootstrap_ci(diffs, confidence, seed, n_boot=2000) -> (lo, hi)`, `suggest(primary, guardrails, n_ok, rule) -> str`.
 
 `eureka_pane.py`: `ensure_open(cfg, repo) -> str` ("running" | "already running"), `close(cfg, repo) -> str`, `reap(cfg) ->
 list[str]` (closes, through the endpoint, a pane whose repo has had no open REQ for `IDLE_CLOSE` = 600 s), `class PaneError(Exception)`;
-`server_open(key, repo) -> str` / `server_close(key) -> str` (run inside the board server). `eureka_launch.py`:
-`command(repo, cfg) -> {"argv", "cwd", "env"}`, `build_prompt(repo, cfg) -> str`, `initial_prompt(repo) -> str`,
+`server_open(key, repo) -> str` / `server_close(key, rp=None, if_idle=False) -> str` (run inside the board server). `eureka_launch.py`:
+`command(repo, cfg=None) -> argv list`, `build_prompt(repo, cfg) -> str`, `initial_prompt(repo) -> str`,
 `settings() -> dict`.
 
 ### JSON schemas (all written with `jobs.write_json`; times ISO-8601 local with offset, `jobs.now_iso()`)
 
-- `goals/<G>/goal.json`: `{"id": "G-3", "repo": "/real/path", "title": str, "state": "drafting"|"locked"|"superseded", "created": iso, "locked_at": iso|null, "approved_by": "ve"|null, "approval_words": str|null, "brief_sha256": hex|null, "supersedes": "G-2"|null, "superseded_by": "G-4"|null}`
+- `goals/<G>/goal.json`: `{"id": "G-3", "repo": "/real/path", "title": str, "state": "drafting"|"locked"|"superseded", "created": iso, "locked_at": iso|null, "approved_by": "ve"|null, "approval_words": str|null, "brief_sha256": hex|null, "supersedes": "G-2"|null, "superseded_by": "G-4"|null, "notes": int, "exit": "research"|"build"|null}`
 - `goals/<G>/clarifications.md`: `## <iso>\n**Q:** <question>\n**A (Ve, verbatim):** <answer>\n` per note.
-- `reqs/<R>/req.json`: `{"id", "key", "kind", "repo", "question", "decision", "goal", "from_task", "base", "budget": {"sessions": int, "usd": float}, "default": str|null, "blocks": [task ids], "state", "created", "updated", "history": [{"at", "from", "to", "actor": "factory"|"eureka"|"ccbridge", "why"}], "verdict": null|str, "override": null|{"why", "suggested"}, "ack": null|{"task": id|null, "none": bool, "at", "why"}, "tasks": [ids of --req tasks], "rule_sha256": hex|null, "analysis_sha256": hex|null, "input": [{"at", "question", "answer"|null}]}`
-- `reqs/<R>/rule.json`: `{"primary": {"metric": str, "direction": "lower"|"higher", "min_effect": number|"<n>%"}, "guardrails": [{"metric", "direction", "max_regression": number|"<n>%"}], "min_runs_per_arm": int>=2, "arms": [str, >=2 distinct], "baseline_arm": one of arms, "confidence": 0<c<1 (default 0.95), "seed": int, "task_set": str}`
-- `reqs/<R>/analysis.json`: `{"rule_sha256", "runs_sha256", "arms": {arm: {metric: {"n", "mean", "median", "stdev"}}}, "primary": {"metric", "baseline", "vs": {arm: {"pairs": n, "mean_diff", "rel_diff", "ci": [lo, hi], "confidence", "improves": bool, "beyond_min_effect": bool}}}, "guardrails": [{"metric", "arm", "regression", "limit", "ok"}], "min_runs_ok": bool, "aa": bool, "suggested_verdict": "adopt"|"reject"|"inconclusive", "best_arm": str|null, "reasons": [str]}`
+- `reqs/<R>/req.json`: `{"id", "key", "kind", "repo", "question", "decision", "goal", "from_task", "base", "budget": {"sessions": int, "usd": float}, "default": str|null, "blocks": [task ids], "state", "created", "updated", "history": [{"at", "from", "to", "actor": "factory"|"eureka"|"ccbridge", "why"}], "verdict": null|str, "override": null|{"why", "suggested"}, "ack": null|{"task": id|null, "none": bool, "at", "why"}, "tasks": [ids of --req tasks], "rule_sha256": hex|null, "analysis_sha256": hex|null, "input": [{"at", "question", "answer"|null}], "follow_up_of": "REQ-2"|null, "approval": {"by": "ve", "words", "for": [str], "at"}|null, "judgment_sha256": hex (judged only)}`
+- `reqs/<R>/rule.json`: `{"method": "stats" (default)|"judgment", "primary": {"metric", "direction": "lower"|"higher", "min_effect": number|"<n>%"}, "guardrails": [{"metric", "direction", "max_regression": number|"<n>%"}] (optional), "min_runs_per_arm": int>=2, "max_runs_per_arm": int (default min), "looks": [ascending run counts in min..max, last = max] (default [max]), "arms": [>=2 distinct], "baseline_arm", "confidence": 0<c<1 (default 0.95), "seed": int, "task_set": str, "hypotheses": [{"id", "text", "kept": bool, "why"}]}`
+  (stored 0444; unknown keys refused; `guardrails` optional; `hypotheses` non-empty, at least one kept). With `method: judgment`, `primary`, `min_runs_per_arm`, `seed` and `task_set` are optional.
+- `reqs/<R>/analysis.json`: `{"rule_sha256", "runs_sha256", "arms": {arm: {metric: {"n", "mean", "median", "stdev"}}}, "primary": {"metric", "baseline", "vs": {arm: {"pairs": n, "mean_diff", "rel_diff", "ci": [lo, hi], "confidence", "improves": bool, "beyond_min_effect": bool}}}, "guardrails": [{"metric", "arm", "regression", "limit", "ok"}], "min_runs_ok": bool, "aa": bool, "suggested_verdict": "adopt"|"reject"|"inconclusive"|"continue", "best_arm": str|null (adopt only), "look": {"index" (1-based; 0 = before the first), "runs_per_arm", "final"}, "reasons": [str]}`; `primary.vs.<arm>` also has `min_effect` (absolute) and `aa`; `ci`, `mean_diff`, `rel_diff`, `limit`, `regression` may be null
 - `reqs/<R>/result.json` (optional, Eureka): `{"verdict", "summary", "predictions": [{"metric", "value", "conditions": {"model", "claude_version", "repo", "task_type"}}]}`; `result.md` free text (discovery: the proposed product spec).
+- `reqs/<R>/evidence/judgment.md` (judged results only).
+- `ideas/<I>/idea.json`: `{"id": "I-<n>", "repo", "from_task", "text", "state": "parked"|"promoted"|"dropped", "created", "updated", "req", "why"}`.
+- pane dir `role.json`: `{"role": "eureka", "repo": "/real/path"}` (the pane's role record; the PTY host deletes spec.json once read).
 - `reqs/<R>/observations.jsonl`: `{"at", "metric", "value", "task": id|null}` per line.
 - `runs.jsonl` (input of analyze): `{"arm": str, "task": str, "run": int, "metrics": {name: number}}`.
-- `task.json` new fields: `"req": "REQ-3"` (Eureka task), `"after_req": "REQ-3"` (waits), `"base_req_commit": sha` (with --base), status value `"waiting_req"`.
+- `task.json` new fields: `"req": "REQ-3"` (Eureka task), `"after_req": "REQ-3"` (waits), `"base_req_commit": sha` (with --base), `"req_given"`, `"req_caps"`, status value `"waiting_req"`.
 
 ### Analysis rules (`eureka_analyze.analyze`)
 Per arm and metric: n, mean, median, stdev (`statistics`, stdev 0.0 for n<2). Paired difference of the primary metric
 vs `baseline_arm` over tasks both arms ran (per task: mean over its runs), sign-normalised so positive = better
 (`direction`). CI: percentile bootstrap over the paired diffs, `random.Random(seed)`, 2000 resamples. `min_effect`
 "10%" = relative to the baseline mean. Guardrail regression in the bad direction compared with `max_regression`.
-`suggested_verdict` per non-baseline arm, best one reported: **inconclusive** when any arm has n < min_runs_per_arm
-or fewer than 2 shared tasks, or the CI includes 0; **reject** when a guardrail is breached, or the CI lies entirely
-on the wrong side, or its upper end is below min_effect; **adopt** when mean_diff >= min_effect, lo > 0 and every
-guardrail passes; else inconclusive. **A/A**: two arms whose per-task values are identical, or two arm names mapped
-to the same `aa` label (`rule.arms` equal after casefold), set `aa: true` and can never yield adopt (inconclusive
-or reject only).
+`suggested_verdict` per non-baseline arm, in this order: too few runs or fewer than 2 shared tasks -> **inconclusive**;
+the CI includes 0 -> **inconclusive** (even with a guardrail breached); a guardrail breached, or the CI on the wrong
+side, or its upper end below min_effect -> **reject**; an undefined relative amount (baseline mean 0) or a guardrail
+with no paired data -> **inconclusive**; mean_diff >= min_effect and lo > 0 -> **adopt**; else inconclusive. The best
+arm is reported (adopt > continue > inconclusive > reject). Relative amounts are against |baseline mean|.
+**Looks** (sequential): the runs are judged only at the declared looks: the largest look not above the smallest per-arm
+run count, every arm cut to the same (task, run) cells (extras named in `reasons`), never by line order. Before the
+first look -> inconclusive; undecided at a non-final look -> **continue**. A rule with neither `max_runs_per_arm` nor
+`looks` has one final look at all the data. **A/A**: identical per-task primary values, or `rule.arms` names equal
+after casefold, set `aa: true` and never yield adopt. Duplicate (arm, task, run) lines and non-finite results are
+refused; runs of arms outside the rule are ignored.
 
 ### Watch event lines
 Signals on `eureka_items` (keyed by item id + signal, printed once per watch process like task signals); line form
@@ -158,61 +197,35 @@ Signals on `eureka_items` (keyed by item id + signal, printed once per watch pro
 | `req:new` | `REQ-3: req_new: experiment on <repo name>: "<question>": \`ccbridge req show REQ-3\`` | Eureka of that repo |
 | `req:reply:<k>` | `REQ-3: req_reply: answer to question <k>: \`ccbridge req show REQ-3\`` | Eureka |
 | `req:input:<k>` | `REQ-3: req_input: Eureka asks: "<question>": \`ccbridge req reply REQ-3 --answer ...\`` | Factory |
-| `req:done:<state>:<verdict>` | `REQ-3: req_done: <state> verdict <v>; default "<default>"; waiting <t1,t2>: \`ccbridge req show REQ-3\`, then \`ccbridge req ack REQ-3 --task T\|--none --why ...\`` | Factory (until acked) |
+| `req:done:<state>:<verdict>` | `REQ-3: req_done: <state> verdict <v>; default "<default>"; waiting <ids\|none>: \`req show REQ-3\`; next: <by verdict>` (<= 240 chars) | Factory (until acked) |
 | `req:budget` | `REQ-3: req_budget_exhausted: sessions 6/6 usd 4.10/20.00: Eureka returns inconclusive or cancels` | both |
 | `req:nopane` | `REQ-3: req_nopane: no Eureka pane for <repo name> for 5 min: \`ccbridge eureka open --repo <repo>\`` | Factory (Risk 14) |
-| `goal:locked` | `G-2: goal_locked: "<title>" (<repo name>): discovery REQs may be created` | Factory |
+| `goal:locked` | `G-2: goal_locked: "<title>" (<repo name>): discovery REQs may be created` (research, until a REQ names it) or `...: exit build: plan the Factory tasks directly (no discovery REQ)`; only within 1 day of the lock | Factory |
 
 `event_line` maps kinds `req` / `goal`; `state:waiting_req` returns None (no event, like `state:queued`).
+`watch --task` / `--plan` prints REQ and goal items only for the watched tasks' repos and related REQs.
 
 ## Placement
 
-New modules (each < 450 lines, stdlib only): `eureka_store.py`, `orch_goals.py`, `orch_reqs.py`, `orch_reqtasks.py`,
-`orch_mast.py` (moved code, see below), `eureka_role.py`, `cli_goals.py`, `cli_reqs.py`, `cli_parser_eureka.py`,
-`eureka_analyze.py`, `eureka_pane.py`, `eureka_launch.py`, `webterm_eureka.py`, `webeureka.py`; rules file
-`orchestrator_rules/eureka.md`.
-
-Existing modules touched and how (facades respected: the CLI calls only `orchestrator.X`; new orchestrator names are
-re-exported from `orchestrator.py`; new `cmd_*` re-exported from `cli.py`):
-
-| file (lines now) | change |
-|---|---|
-| `cli.py` (83) | re-export `cmd_goal_*`, `cmd_req_*`, `cmd_eureka_*`; `main`: `eureka_role.gate(args)` before `args.fn(args)` |
-| `cli_parser.py` (449) | `from .cli_parser_eureka import add_eureka_parsers, add_task_req_args`; `add_task_req_args(p)` after `--plan` of `task new`; `add_eureka_parsers(sub)` after `race`. Net +3 lines: free them by joining the import lines 13-31 (stays <= 449) |
-| `cli_tasks.py` (215) | `cmd_task_new`: pass `req=args.req, after=args.after, base=args.base` to `orchestrator.create_task`; `cmd_task_list` / `cmd_task_show`: show `waiting_req` as `chờ REQ-<n>` and `req` |
-| `cli_watch.py` (143) | `_round`: `role, repo = eureka_role.caller_role()` once per watch (in `watch`); Factory: `items += orchestrator.eureka_items(cfg, "factory")` and skip items of `req` tasks (Eureka handles them); Eureka: `orchestrator.tick_items(cfg, window, only=<its repo's req tasks>)` + `eureka_items(cfg, "eureka", repo)`, items of other tasks skipped; `event_line`: kinds `req`, `goal`, `state:waiting_req` -> None |
-| `orchestrator.py` (41) | re-export the names of `orch_goals`, `orch_reqs`, `orch_reqtasks` (and `orch_mast` names now exported via `orch_tasks`) |
-| `orch_tasks.py` (449) | `create_task(..., req=None, after=None, base=None)`: `rq = orch_reqtasks.on_create(...)` before `tasks.new_task` (sets, worktree mode, fields), `worktree.create(..., base=...)`, after `t.update(**fields)`: `if rq["waiting"]: t.update(status="waiting_req"); return t, lines + [...]`; `orch_reqtasks.link_task` after creation; `_new_task_job`: first line `why = orch_reqtasks.start_refusal(d)` -> `raise OrchestratorError(why)`. Room: move `check_mast` and `_wire_mast` (about 30 lines) to new `orch_mast.py`, imported back by name (`from .orch_mast import check_mast, _wire_mast`) so `orchestrator.check_mast` keeps working |
-| `orch_finish.py` (432) | `finish_task`: after the `FINAL` check `why = orch_reqtasks.finish_refusal(t, commit)` -> OrchestratorError; settled statuses `("done", "abandoned") + orch_reqtasks.SETTLED_EXTRA` |
-| `orch_board.py` (291) | `tick_items(cfg, window=True, only=None)` / `_tick_items`: `started += orch_reqtasks.release_waiting(cfg)` after `_settle`; skip queued tasks where `only` is given and `not only(t)`; then `started += orch_reqtasks.reap_panes(cfg)` (Pane plan, auto-close); `task_view` / `attention`: `waiting_req` -> attention `chờ REQ-<n>`, no signal |
-| `tasks.py` (180) | `Task.status`: `"waiting_req"` joins the pass-through statuses (`queued`, `failed_to_start`, `lost`); docstring |
-| `worktree.py` (216) | `create(repo, path, branch, links, base=None)`: `git worktree add -b branch path <base or HEAD>`; returns base_commit = the given commit |
-| `config.py` (187) | defaults `eureka_budget_sessions` = 6, `eureka_budget_usd` = 20.0, validated as numbers |
-| `termsess.py` (377) | `EUREKA_PANE = 7`; `PANES = range(8)`; `kind(7) == "eureka"`; `start` writes `"role": "eureka"` into spec.json for pane 7 and `started.json` for kinds claude and eureka; `listed` unchanged (pane 7 listed while it has a state.json) |
-| `termlaunch.py` (306) | `PANES = range(8)`; `describe`: pane `termsess.EUREKA_PANE` -> `eureka_launch.command(repo, cfg)` (env from `pane_env`, `PANE_VAR` = `<name>:eureka`) |
-| `termctx.py` (257) | `pane_entry`: kind eureka gets `role: "eureka"`, `started`, usage like a claude pane, no prefs |
-| `webterm.py` (443) | `ENDPOINTS["/api/term/eureka"] = "POST"`; route dispatches it to `webterm_eureka.post(h, doc)` after the same cookie / token / Origin checks as `PANE_POSTS`; `pane_post` refuses pane 7 for start / stop / close / prefs (403 "opened and closed by ccbridge"). Stays <= 449 |
-| `termrepos.py` (398) | `register(real) -> bool`: adds a registry row (same shape `create` writes) under `_locked()` when the repo is not listed; used by `eureka_pane.ensure_open`. `in_use(real)` also names the repo's open REQs (read of `~/.ccbridge/eureka/reqs/*/req.json`), so `repo rename` / `repo delete` refuse while one is open |
-| `termauth.py` (213) | `revoke(value) -> None`: drops one login record (the CLI's one-shot login) |
-| `web/term.js` | `EUREKA_PANE = 7`, `cards(panes)` pure layout, `normalizePanes` accepts pane 7, `hiddenPanes` never stops pane 7 nor the hidden shell, Eureka card (title "Eureka", no model selector, no close x, no "+") |
-| `webruns.py` (417) | `task_status`: `waiting_req` passes; run rows get `"after_req"` and `"req"` (strings or null) |
-| `webapi.py` (162) | `GET /api/eureka.json` -> `webeureka.eureka_body(root)` (ETag like runs.json) |
-| `web/board.js`, `web/board.css` | the Eureka panel, `chờ REQ-<n>` status chip, Eureka label on `req` task rows |
-| `orchestrator_rules/rules.md`, `orchestrator_rules/plugin/skills/ccbridge-orchestrate/SKILL.md` | brainstorm protocol, Factory REQ protocol |
-
-Not touched: `ptyhost.py` (a hidden shell keeps its host because hiding is page-only), `contract.py` (the experiment
-worker rules go into each `--req` task's spec, written by Eureka per `eureka.md`), `runner.py`, `jobs.py`, `resources.py`.
+Modules (each < 450 lines, stdlib only): `eureka_store.py`, `orch_goals.py`, `orch_reqs.py`, `orch_ideas.py`,
+`orch_reqtasks.py`, `orch_mast.py` (the `--mast` task wiring moved out of `orch_tasks.py`), `eureka_role.py`,
+`cli_goals.py`, `cli_reqs.py`, `cli_ideas.py`, `cli_parser_eureka.py`, `eureka_analyze.py`, `eureka_pane.py`,
+`eureka_launch.py`, `webterm_eureka.py`, `webeureka.py`; rules file `orchestrator_rules/eureka.md`. The CLI calls
+only `orchestrator.X`; every new command goes through `cli.py`. The changes to older modules are described in their
+rows of `docs/ARCHITECTURE.md`. `contract.py` is unchanged: experiment worker rules travel in each `--req` task's
+spec.
 
 ## Data layout
 
 ```
 ~/.ccbridge/eureka/                     0700, eureka_store.root()
-  ids.json      ids.lock                {"goal": n, "req": n}: monotonic per machine, never reused
+  ids.json      ids.lock                {"goal": n, "req": n, "idea": n}: never reused, never below an existing dir
   reqs.lock                             creation + idempotency lookup (find_by_key + create_req)
   goals/G-<n>/  goal.json goal.lock brief.md clarifications.md     (brief.md, clarifications.md chmod 0444 once locked)
-  reqs/REQ-<n>/ req.json req.lock rule.json analysis.json result.json result.md observations.jsonl evidence/
+  reqs/REQ-<n>/ req.json req.lock rule.json analysis.json result.json result.md observations.jsonl evidence/judgment.md
+  ideas/I-<n>/  idea.json idea.lock
 ```
-- Ids: `G-<n>`, `REQ-<n>` from `next_id` (read-increment-write of ids.json under `ids.lock`).
+- Ids: `G-<n>`, `REQ-<n>`, `I-<n>` from `next_id` (read-increment-write of ids.json under `ids.lock`).
 - Single writer per file: every file under `goals/` and `reqs/` is written only by `eureka_store` functions, called
   from `orch_goals` / `orch_reqs` / `orch_reqtasks` in the CLI process. Pane state stays in `~/.ccbridge/term/`
   (termsess, as for every pane). `analysis.json` content comes from `eureka_analyze.analyze` (pure) and is written by
@@ -223,9 +236,10 @@ worker rules go into each `--req` task's spec, written by Eureka per `eureka.md`
 - Flocks and order. Existing order (CLAUDE.md): race flock -> start lock `resources.lock()` -> a file's own flock
   (task.lock / meta.lock). The Eureka locks are file-own flocks and leaves: `reqs.lock` -> `ids.lock` -> `req.lock`
   (creation), `goal.lock` alone, `req.lock` alone. None is ever held while taking the start lock, a race flock or
-  task.lock, and none is taken while holding those: `start_refusal` (under the start lock) and `release_waiting`
+  task.lock, and none is taken while holding those (`idea.lock` is alone too; `ids.lock` is released before `req.lock`): `start_refusal` / `apply_caps` (under the start lock) and `release_waiting`
   only READ req.json (atomic files need no lock), and `link_task` (req.lock) runs after `create_task`'s task.lock
-  writes are done. `release_waiting` takes task.lock (via `_queue`) with no Eureka lock held.
+  writes are done. `release_waiting` takes task.lock (its own
+  conditional update) with no Eureka lock held.
 - Idempotency: `req_new` computes `req_key`, then under `reqs.lock`: `find_by_key(key)` (scan of `reqs/*/req.json`,
   state != canceled) -> existing, else `next_id` + `create_req`. The pane is ensured after `reqs.lock` is released.
 - Workers: `~/.ccbridge/eureka/` holds no secret; `--req` task workers get what they need through their spec.
@@ -245,27 +259,33 @@ REQ (`eureka_store.TRANSITIONS`, every change appends `history {at, from, to, ac
 | submitted / working / input_required -> canceled | `req cancel` | factory or eureka |
 | submitted -> rejected | `req reject` | eureka |
 
-Anything else is refused (exit 2). Terminal states are final; a changed question is a new REQ. `ack` is not a state:
+Anything else is refused (exit 2). Terminal states are final; a changed question is a new REQ, an inconclusive one may have a follow-up REQ. `ack` is not a state:
 once per terminal REQ, Factory only. Budget exhaustion changes no state: it emits `req:budget` and blocks new tasks /
-job starts; Eureka then answers `req result --verdict inconclusive` (the analysis suggests it: too few runs) or cancels.
+job starts; Eureka then answers `req result --verdict inconclusive` (accepted without an override also while the analysis says
+`continue`) or cancels.
 
-Goal: drafting -> locked (`goal lock`, checks pass); drafting | locked -> superseded (`goal new --supersedes G`, the
+Idea: parked -> promoted | dropped, both final.
+
+Goal: drafting -> locked (`goal lock`, checks pass; records `exit`); drafting | locked -> superseded (`goal new --supersedes G`, the
 new goal records `supersedes`, the old one `superseded_by`). Notes and brief only while drafting.
 
-Task: `task new --after REQ` -> status `waiting_req` (no job, no queue place) -> `release_waiting` when REQ is terminal
--> `queued` (queued_ts = release time) -> tick starts it as usual. `start_task` / `continue_task` refuse it while
-waiting (`start_refusal`). A `--req` task follows the normal lifecycle; it starts only while its REQ is open, its
-budget not exhausted, and (experiment) its rule locked; it finishes only with `--no-commit`.
+Task: `task new --after REQ` -> status `waiting_req` (no job, no queue place) -> `release_waiting` once the Factory
+has **acked** the REQ (`req ack`; whatever its outcome, so the Factory's decision comes first) -> `queued` (queued_ts
+= release time) -> tick starts it as usual. `start_task` / `continue_task` refuse it while waiting. A `--req` task
+follows the normal lifecycle; it starts only while its REQ is open, its budget neither used up nor held by other
+running tasks, and (experiment) its rule locked; it finishes only with `--no-commit`; a problem beacon marked
+`inconclusive` counts as settled.
 
-Who may do what (`eureka_role.gate`; reads = list / show / board / graph / status / tail / questions / problems):
+Who may do what (`eureka_role.gate`):
 
 | caller | allowed | refused |
 |---|---|---|
-| Factory | goal *, req new / reply / cancel / ack / observe / list / show, eureka open / close / analyze, every task / ledger command (a `--req` task's finish only `--no-commit`) | req take / ask / rule / result / fail / reject |
-| Eureka (own repo only) | req take / ask / rule / result / fail / reject / cancel / list / show, eureka analyze, goal show / list, task new --req (own repo, open REQ), task continue / finish --no-commit / abandon / note / hold / show of `--req` tasks, answer / verify / accept / reject / pick / reopen / lead / problem add / set-verify / questions / problems of `--req` tasks, watch, reads | req new / reply / ack / observe, goal new / note / brief / lock, eureka open / close, any write on a non-`--req` task or another repo's REQ, task new without --req, plan *, race, repo *, refresh-frozen, cleanup, stray ack, autostart, term logout |
-| worker | nothing that writes (unchanged: `refuse_inside_worker`) | |
+| Factory | goal *, req new / reply / cancel / ack / observe / list / show, eureka open / close / analyze, idea *, every task / ledger command (a `--req` task's finish only `--no-commit`) | req take / ask / rule / result / fail / reject (under `CLAUDECODE` or a kill tag; `finish_refusal` holds for every caller) |
+| Eureka (its repo only) | reads (board, graph, status, tail, list, wait, digest, resources, questions, problems, watch, task list / show, req list / show, goal show / list); req take / ask / rule / result / fail / reject / cancel and eureka analyze on its REQs; task new --req (own repo, open REQ); task continue / finish --no-commit / abandon / note / hold, answer, verify, accept, reject, pick, reopen, lead, problem add / set-verify on its `--req` tasks | everything else: req new / reply / ack / observe, goal writes, idea *, eureka open / close, tick, plan, race, repo, term, config, run, other repos |
+| worker | nothing that writes (`refuse_inside_worker`) | |
 
-The gate is fail-closed for Eureka: a command not in its allow list is refused.
+The gate is fail-closed for Eureka: a command not in its allow list is refused. It is discipline for Ve's own
+orchestrator, not a sandbox.
 
 ## Pane plan
 
@@ -274,13 +294,14 @@ The gate is fail-closed for Eureka: a command not in its allow list is refused.
 - Opening (`orch_reqs._open_pane` on `req new`, and `eureka open`): `eureka_pane.ensure_open(cfg, repo)` in the CLI
   process: (1) `termrepos.register(real)` if the repo is not a Terminal repo; (2) `boardserver.ensure_server(cfg)`
   (launchd when the LaunchAgent is loaded: the pane's host is then attributed to the board, not to the caller's
-  process tree; LESSONS "TCC"); (3) a one-shot login: `termauth.new_login(port, termauth.read_secret())` minted in
+  process tree; LESSONS "TCC"); (3) a one-shot login: `termauth.new_login(port, termauth.ensure_secret(), ttl=120)` minted in
   the CLI (Ve's process, the secret is 0600 Ve's), `GET /api/term/token` with that cookie, then
   `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and `Origin: http://127.0.0.1:<port>`;
   (4) `termauth.revoke(value)` in a `finally` (never evicts Ve's browser logins). No board server -> `PaneError`.
 - Server side (`webterm_eureka.post`): validates `op` in ("open", "close") and the key (`webterm.repo_path`), then
   `eureka_pane.server_open(key, rp)` = `termsess.start(key, rp, 7, fresh=True)`; `server_close(key)` =
-  `termsess.forget(key, 7)`. The page cannot start / stop / close / prefs pane 7
+  `termsess.forget(key, 7)`; a close with `"if_idle": true` (reap) keeps a pane whose repo has an open REQ, checked
+  under the pane's lock. The page cannot start / stop / close / prefs pane 7
   (`pane_post` 403); it can attach to it (WebSocket) and type, like any pane.
 - Launch (`eureka_launch.command`): argv = `[claude, "--permission-mode", "auto", "--settings", <eureka settings>,
   "--plugin-dir", <plugin>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <fresh uuid from
@@ -292,15 +313,15 @@ The gate is fail-closed for Eureka: a command not in its allow list is refused.
   `~/.ccbridge/scratch/eureka/`, Edit denied under `~/.ccbridge/eureka/` and `~/.ccbridge/term/` (its writes go
   through ccbridge only). No `--chrome`, no `--resume` (each open is a fresh conversation; state lives in the REQs).
 - Env: `termlaunch.pane_env()` (no secret, no API key, no job marker), `CCBRIDGE_TERM_PANE=<name>:eureka` (a label).
-- Role record and check: `spec.json` `"role": "eureka"` (written by `termsess.start`), checked by
-  `eureka_role.caller_role` together with the dir-name identity (hash of repo key + pane 7) and the host identity
-  that `orch_base.pane_host_ancestor` already checks (pid + start time). `refuse_inside_worker` is unchanged: the
-  Eureka pane passes it as a known pane; the role gate then restricts it. A job started from the Eureka pane carries
-  its own kill tag and is refused like any worker.
+- Role record and check: `termsess.start` of pane 7 writes `role.json` `{"role": "eureka", "repo"}` into the pane dir
+  (the contract field lives where it persists: the PTY host deletes spec.json once read); it is kept for the pane's
+  life, removed by `forget`, rewritten by `repo rename`. `eureka_role.caller_role` decides by ancestry and the dir
+  name (above). `refuse_inside_worker` is unchanged: the Eureka pane passes it as a known pane; the role gate then
+  restricts it. A job started from the Eureka pane carries its own kill tag and is refused like any worker.
 - Closing: `eureka close` (Factory) -> refused with open REQs unless `--force`, then the same one-shot login and
   `POST /api/term/eureka {"op": "close"}`. Auto-close: every tick / watch round of a Factory caller runs
   `orch_reqtasks.reap_panes(cfg)` (lazy `eureka_pane.reap(cfg)`): a repo whose pane 7 is listed, with no open REQ
-  and whose newest REQ `updated` is older than `IDLE_CLOSE` (600 s), is closed through that endpoint. Idle time is
+  and whose newest REQ `updated` (or the pane's launch, role.json's mtime, when later) is older than `IDLE_CLOSE` (600 s), is closed through that endpoint. Idle time is
   derived from req.json, so no extra state file and no writer in the board server outside `/api/term/*`.
 - Layout (`web/term.js`, pure `cards(panes) -> [pane numbers in order]`): claude = listed panes 1..3; eureka = pane 7
   when listed (running or exited); cards = [0] + claude + [7] while that is <= 4 cards; with 3 claude panes and the
@@ -312,7 +333,7 @@ The gate is fail-closed for Eureka: a command not in its allow list is refused.
 ## Board plan
 
 - `GET /api/eureka.json` (`webeureka.eureka_doc(root) -> dict`, read-only, cached by file mtimes like `webread`):
-  `{"generated": iso, "goals": [{"id", "repo", "project", "title", "state", "created", "locked_at"}], "reqs": [{"id",
+  `{"generated": iso, "goals": [{"id", "repo", "project", "title", "state", "created", "locked_at", "exit"}], "ideas": [{"id", "repo", "project", "text", "state", "created", "from_task", "req"}], "reqs": [{"id",
   "repo", "project", "kind", "question" (cut 200), "state", "verdict", "created", "updated", "budget": {"sessions",
   "usd"}, "usage": {"sessions", "usd"}, "tasks": [ids], "waiting_tasks": [ids with after_req == id and status
   waiting_req], "ack": {"task", "none", "at"} | null, "needs_ack": bool}]}`; `project` = `webruns.project_of` of the
@@ -324,103 +345,24 @@ The gate is fail-closed for Eureka: a command not in its allow list is refused.
   usage `3/6 · $4.10/$20`, waiting tasks as links, "needs ack" in the orchestrator's `handling` colour, never Ve's
   "Needs you"). Fetched with runs.json each poll (`fetchJSON("/api/eureka.json")`, ETag); missing endpoint (old
   server) -> panel hidden.
+- The panel also shows a goal's exit as a chip and lists ideas (parked and promoted; dropped ones behind a toggle). A
+  problem with status `inconclusive` counts as settled, never as done (amber icon).
 - Terminal tab: the Eureka card per the Pane plan.
 
-## Tests plan
+## Tests
 
-Wave 2 (each task its own files; hermetic per `tests/conftest.py`: temp home, fake claude / beacon):
-
-- `store-cli`:
-  - `tests/test_eureka_store.py`: ids monotonic across concurrent `next_id` (threads), atomic writes, every legal /
-    illegal transition, history entries, `find_by_key` ignores canceled, locked brief files read-only.
-  - `tests/test_eureka_cli.py`: each goal / req / eureka command's argparse, output and exit code (0/1/2); goal lock
-    refusals (each missing section, a Missing coverage, absent category); req new rules (discovery w/o locked goal,
-    experiment w/o default / anchor, base default = HEAD, explicit base not a commit); duplicate key -> `existing
-    REQ-n`, one REQ dir, `_open_pane` called idempotently; rule schema refusals; result refusals (no rule, no
-    analysis, other rule sha, verdict mismatch, override why too short); second ack prints the first; observe.
-  - `tests/test_eureka_tasks.py`: `--after` -> waiting_req, never started by tick / watch / start / continue,
-    released and queued on terminal REQ; `--req` refuses closed REQ / exhausted budget, start refused before rule
-    (experiment); `finish` of a `--req` task refused without `--no-commit` and nothing changed; `--base` worktree at
-    that commit; sets `mode=experiment`, `max_sessions`, `max_cost_usd` passed to init (fake beacon log); usage
-    from sessions dirs and result.json; start lock order (`_race_hook` seam: `start_refusal` under the lock, no
-    req.lock taken).
-  - `tests/test_eureka_roles.py`: `gate` table both ways (patched `caller_role`), fail-closed default, other repo
-    refused, `caller_role` with a fake pane dir (spec.json role + dir-name hash) and `termsess.EUREKA_PANE`
-    monkeypatched (`raising=False`) until wave 3.
-  - `tests/test_eureka_watch.py`: event lines and once-only printing; Factory skips `req` task items; Eureka's watch
-    starts only its repo's `req` tasks.
-  - `tests/test_eureka_flows.py`: the hermetic acceptance scenarios below (`eureka_analyze` patched by a stub until
-    wave 3, `_open_pane` patched).
-- `analyze`: `tests/test_eureka_analyze.py`: stats per arm; paired diff over shared tasks only; bootstrap
-  deterministic for a seed (same input -> byte-identical analysis.json); direction lower / higher; relative
-  min_effect; each suggested verdict; guardrail breach -> reject; too few runs -> inconclusive; A/A (identical data
-  and casefold-equal arms) never adopt over 200 seeds; malformed runs lines name the line; no import outside the
-  standard library (AST scan).
-- `pane`: `tests/test_eureka_pane.py`: `eureka_launch.command` argv (positional initial prompt last, fresh
-  session id, settings deny / allow, no secret / API key / job marker in env); `termsess.start` of pane 7 writes the
-  role; a real `graphserver.make_server` on a thread: `POST /api/term/eureka` needs cookie + token + own Origin
-  (403 / 401 otherwise), open is idempotent (one host), close forgets; `pane_post` refuses pane 7; the CLI one-shot
-  login is revoked afterwards (logins.json unchanged in count); `reap` after `IDLE_CLOSE` with a patched clock;
-  `termrepos.register`. `tests/test_term_eureka_layout.py` (node harness of `test_web_terminal.py`): `cards()` for
-  1-3 claude panes with / without pane 7; the shell hidden, not stopped (no stop POST), shown again when pane 7
-  goes; `hiddenPanes` never stops 0 or 7; the Eureka card has no close / model controls.
-- `rules`: `tests/test_eureka_rules.py`: eureka.md holds the REQ loop, the never-commit / never-ack rules, the
-  inconclusive-on-budget rule, the runs.jsonl format; rules.md holds the brainstorm protocol (coverage taxonomy, at
-  most 5 questions a session, one at a time with a recommended answer, verbatim answers via `goal note`) and the
-  Factory REQ protocol (when to create a REQ, `--after`, `req ack` exactly once); `tests/test_orchestrator_rules_lean.py`
-  size caps updated.
-- `board`: `tests/test_webeureka.py` (eureka_doc shape, skipped malformed files, no subprocess, ETag);
-  `tests/test_web_eureka.py` (node harness: panel rendering, `chờ REQ-<n>` chip, needs_ack in handling, old server).
-
-Hermetic acceptance scenarios (`tests/test_eureka_flows.py`; wave 3 re-runs them with the real analyze and pane):
-- **Flow A (discovery)**: goal new -> note x2 -> brief (missing Coverage -> lock refused) -> brief fixed -> lock
-  (watch `goal_locked`) -> req new discovery (pane hook called) -> Eureka (patched role) take, a `--req` task run on
-  the fake beacon, finish `--no-commit` -> result adopt with result.md -> Factory watch `req_done` -> ack --task T -> a
-  second ack refused printing the first.
-- **Flow B (experiment)**: a Factory task T0 -> req new experiment --from-task T0 --default "keep current" ->
-  `task new --after REQ` (waiting) -> Eureka rule -> two `--req` tasks (arms) -> runs.jsonl -> analyze (adopt) ->
-  result adopt -> waiting task queued and started by tick -> `req_done` names verdict, default and waiting task ->
-  ack.
-- **Duplicate REQ**: the same req new twice (question differing only in case / spaces) -> `existing REQ-n`, one dir,
-  one pane; after cancel the same key creates a new REQ.
-- **A/A**: rule with two identical arms, identical runs -> suggested inconclusive / reject, `req result --verdict
-  adopt` refused without override.
-- **Budget -> inconclusive**: budget 1 session; a `--req` task uses it -> next `task new --req` and `task continue`
-  refused, watch prints `req_budget_exhausted` once, analyze says inconclusive (too few runs), result inconclusive
-  accepted, waiting task released, `req_done` names the default.
-
-Live acceptance (wave 3, after the integration): one run of each flow on `~/eureka-trial`, the Eureka pane visible in
-its Terminal tab on port 8765 (4-pane case included).
+Hermetic (`tests/conftest.py`): `test_eureka_{store,cli,roles,tasks,watch,flows,analyze,pane,rules}.py`,
+`test_term_eureka_layout.py`, `test_webeureka.py`, `test_web_eureka.py`, and the cross-task check
+`test_eureka_integration.py` (real `req new` -> `POST /api/term/eureka` -> role.json -> `caller_role` from a process
+under the pane's host -> `eureka close`). `test_eureka_flows.py` runs the acceptance scenarios (discovery,
+experiment, duplicate REQ, A/A, budget -> inconclusive) with the real analyze and role gate; only the pane opening is
+patched. Live acceptance: one run of each flow on `~/eureka-trial`, the Eureka pane visible in its Terminal tab on
+port 8765 (4-pane case included).
 
 ## Write sets
 
-- store-cli: ccbridge/eureka_store.py, ccbridge/orch_goals.py, ccbridge/orch_reqs.py, ccbridge/orch_reqtasks.py, ccbridge/orch_mast.py, ccbridge/eureka_role.py, ccbridge/cli_goals.py, ccbridge/cli_reqs.py, ccbridge/cli_parser_eureka.py, ccbridge/cli.py, ccbridge/cli_parser.py, ccbridge/cli_tasks.py, ccbridge/cli_watch.py, ccbridge/orchestrator.py, ccbridge/orch_tasks.py, ccbridge/orch_finish.py, ccbridge/orch_board.py, ccbridge/tasks.py, ccbridge/worktree.py, ccbridge/config.py, tests/test_eureka_store.py, tests/test_eureka_cli.py, tests/test_eureka_tasks.py, tests/test_eureka_roles.py, tests/test_eureka_watch.py, tests/test_eureka_flows.py, docs/design/eureka-rows/store-cli.md
-- analyze: ccbridge/eureka_analyze.py, tests/test_eureka_analyze.py, docs/design/eureka-rows/analyze.md
-- pane: ccbridge/eureka_pane.py, ccbridge/eureka_launch.py, ccbridge/webterm_eureka.py, ccbridge/termsess.py, ccbridge/termlaunch.py, ccbridge/termctx.py, ccbridge/webterm.py, ccbridge/termrepos.py, ccbridge/termauth.py, ccbridge/web/term.js, tests/test_eureka_pane.py, tests/test_term_eureka_layout.py, docs/design/eureka-rows/pane.md
-- rules: ccbridge/orchestrator_rules/eureka.md, ccbridge/orchestrator_rules/rules.md, ccbridge/orchestrator_rules/plugin/skills/ccbridge-orchestrate/SKILL.md, tests/test_eureka_rules.py, tests/test_orchestrator_rules_lean.py, docs/design/eureka-rows/rules.md
-- board: ccbridge/webeureka.py, ccbridge/webapi.py, ccbridge/webruns.py, ccbridge/web/board.js, ccbridge/web/board.css, tests/test_webeureka.py, tests/test_web_eureka.py, docs/design/eureka-rows/board.md
-- integrate: CLAUDE.md, docs/ARCHITECTURE.md, README.md, docs/LESSONS.md
-
-`integrate` is the wave-3 task (merge, docs, live acceptance); it owns only the docs above.
-
-How the shared seams plug in (no file has two owners):
-* `cli.py`, `cli_parser.py`, `orchestrator.py`, `orch_tasks.py` belong to store-cli. The `eureka open|close` and
-  `eureka analyze` commands are store-cli's; their engines come from other tasks through lazy imports inside
-  store-cli functions (`orch_reqs.eureka_open` / `eureka_close` -> `eureka_pane`; `orch_reqs.req_analyze` ->
-  `eureka_analyze`). store-cli's tests patch `orch_reqs._open_pane`, `orch_reqs._analyze` (a one-line wrapper) and
-  `termsess.EUREKA_PANE` (monkeypatch `raising=False`); wave 3 removes nothing, it only runs the real chain.
-* `eureka_role.py` (store-cli) reads `termsess.EUREKA_PANE` and the `spec.json` `role` key that the pane task writes:
-  the contract is this document (pane 7, `"role": "eureka"`, dir name = `pane_path(repo_key(repo), 7)`).
-* `eureka_pane.reap` and `ensure_open` (pane) read REQ state through `eureka_store.read_req` / a scan of
-  `~/.ccbridge/eureka/reqs/*/req.json` with the schema above; the pane task's tests write those files directly.
-* `webeureka.py` (board) reads the same files read-only; its tests write fixtures. `webruns` reads the new
-  `task.json` fields only.
-* `contract.py` stays unchanged (owned by nobody in this wave): experiment worker rules travel in each `--req`
-  task's spec (eureka.md tells Eureka what to write).
-* Docs: CLAUDE.md map, ARCHITECTURE.md rows, README sections go to `integrate`. Each wave-2 task writes its rows
-  (CLAUDE.md row, ARCHITECTURE.md row, README paragraph) into its own `docs/design/eureka-rows/<task>.md`.
-  `tests/test_claude_md.py` (every module in both maps) fails in a wave-2 worktree for that task's new modules only:
-  that one known failure is named in each wave-2 spec and fixed by `integrate`.
+Built as six tasks: store-core, analyze, rules, board, pane, then reqtasks (the design's `store-cli` split in two),
+and this integration task (docs, final contract, cross-task check, lessons).
 
 ## Invariant check
 
@@ -451,13 +393,13 @@ How the shared seams plug in (no file has two owners):
 
 1. Starting the pane from the CLI directly (`termsess.start` in the caller) would be simpler, but the host would inherit the caller's TCC responsible process (Desktop Commander's node, LESSONS). Recommended: open through the board server (launchd) with the one-shot login as designed; no board server -> REQ created, a WARNING line, `eureka open` later.
 2. Commands added beyond the contract (`req take`, `req ask`, `req reply`, `req fail`, `req reject`) are needed for the A2A transitions the contract lists but gives no command for. Recommended: keep them (small, symmetric, logged).
-3. Budget overshoot: two `--req` tasks created together each get the full remaining budget as their beacon caps. Recommended: `on_create` passes `min(explicit --set, remaining)`; ccbridge refuses new starts once exhausted; eureka.md tells Eureka to run arms in one task or sequentially. Overshoot is bounded by the jobs already running.
+3. Budget overshoot: two `--req` tasks created together each get the full remaining budget as their beacon caps. Recommended: built: caps are recomputed at every job start and running arms hold theirs (`start_caps`); new starts are refused once nothing is left. Overshoot is bounded by the jobs already running (`claude -p --max-budget-usd` can pass its cap by one turn).
 4. Cost of a running job is only partly known (Claude Code writes `total_cost_usd` per finished session). Recommended: count finished sessions' results plus ended jobs' result.json; sessions count is exact (files in `sessions/`).
 5. Role forging: the Eureka pane runs in auto mode and could in principle edit `~/.ccbridge/term/` or `~/.ccbridge/eureka/`. Recommended: Edit deny rules in its settings (text filter), identity from the dir hash + host pid/start (not only the role key); accepted residual: Eureka is Ve's own orchestrator, the gate is discipline, not a sandbox.
 6. `adopt_conditional` is never suggested by the script. Recommended: only with `--override --why` (the conditions go in the why and result.md).
 7. Auto-close timing: closing at once when the last REQ ends could cut Eureka's last message. Recommended: `IDLE_CLOSE` 600 s, checked by Factory tick / watch rounds (no round running -> the pane stays until one runs); `eureka close` for an immediate close.
-8. TBD-beacon: keys `mode=experiment`, `max_sessions`, `max_cost_usd` and status `inconclusive` may be renamed by the beacon task. Recommended: they live in one place each (`orch_reqtasks.req_sets`, `SETTLED_EXTRA`); integrate checks them against beacon's merged design.
-9. `test_claude_md.py` fails in wave-2 worktrees for each task's new modules. Recommended: accepted and named in each spec; `integrate` adds the rows from `docs/design/eureka-rows/`.
+8. beacon names: settled as `experiment_mode`, `budget_sessions`, `budget_usd`, `budget_tokens`, status `inconclusive`; they live in `orch_reqtasks` (`req_sets`, `SETTLED_EXTRA`).
+9. (Closed) the wave-2 map gaps of `test_claude_md.py` were fixed by the integration task.
 10. The board server must be restarted after the merge for `/api/term/eureka` and `/api/eureka.json` (LESSONS "Server-side changes need a board restart"). Recommended: integrate's finish restarts it (`orch_finish.restart_board`) and the live acceptance checks `ccbridge doctor`.
 11. Eureka's `watch` starting tasks: tick in the Eureka pane could start Factory tasks. Recommended: `tick_items(..., only=)` limits it to its repo's `--req` tasks; the Factory's watch still starts everything queued.
 12. Legacy panes 4-6 keep their "stopped on load" behaviour; pane 7 is exempt by number. Recommended: keep; a later cleanup may drop 4-6.

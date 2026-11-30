@@ -286,3 +286,10 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
 - **After deployment**: where result.json predicted numbers, record the real ones:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
 - `req_nopane` in watch: `ccbridge eureka open --repo R`.
+
+## 15. Lessons
+- A design that splits one contract across parallel tasks: add a cross-task integration check (nothing between the
+  parts faked) before live acceptance.
+- A reviewer's demo that encodes a contract you then change cannot be the verify: write a test-based verify.
+- Tests that pin counts, key sets, fetched paths or read files go into the write set of the task that changes them,
+  up front.

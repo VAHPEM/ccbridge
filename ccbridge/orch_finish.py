@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import graphserver, jobs, ledgerio, mast, stream, tasks, worktree
+from . import graphserver, jobs, ledgerio, mast, orch_reqtasks, stream, tasks, worktree
 from .runner import beacon_env, notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
@@ -191,6 +191,9 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         raise OrchestratorError(f"task {t.id} is running; stop it or wait")
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is already {st}")
+    why = orch_reqtasks.finish_refusal(t, commit)
+    if why:
+        raise OrchestratorError(why)
     d = t.data
     try:
         s = ledger_state(cfg, t)
@@ -203,7 +206,7 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             raise OrchestratorError(f"ledger not readable ({stream.one_line(str(e), 300)}): cannot check the "
                                     "problems; fix it or pass --force. Nothing was changed")
     if s is not None and not force:
-        left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned")]
+        left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned") + orch_reqtasks.SETTLED_EXTRA]
         if left:
             raise OrchestratorError("problems not done: " + ", ".join(left) + " (verify them, or --force)")
     trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))

@@ -11,7 +11,10 @@ at once without their context mixing.
     decisions.md   append-only: every question / verification the orchestrator settled, and why
     progress.md    append-only: the orchestrator's notes at each check-in
 """
+import json
+import math
 import os
+import re
 import time
 from pathlib import Path
 
@@ -63,10 +66,10 @@ class Task:
     def status(self):
         """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start | lost (a race
         sibling that lost the race: stopped, out of the queue) | stopped (a race sibling that never started, after
-        its race reopened)."""
+        its race reopened) | waiting_req (`task new --after REQ`: no job, no queue place until the REQ ends)."""
         d = self.data
         st = d.get("status") or "new"
-        if st in FINAL or st in ("queued", "failed_to_start", "lost"):
+        if st in FINAL or st in ("queued", "failed_to_start", "lost", "waiting_req"):
             return st
         if d.get("mode") == "plan":      # the orchestrator's own work: no Claude Code job
             return "plan"
@@ -178,3 +181,62 @@ def open_tasks_on(repo):
     want = os.path.realpath(repo)
     return [t for t in all_tasks() if t.data.get("mode") != "plan" and t.status() not in FINAL
             and os.path.realpath(t.data.get("repo") or "") == want]
+
+
+# --- what a task's beacon run spent (a REQ's budget: orch_reqtasks) ------------------------------------
+LIMIT_TEXT = re.compile(r"usage limit|rate.?limit|limit reached|hit your (?:[\w-]+ )?limit", re.IGNORECASE)
+
+
+def _num(v):
+    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) else None
+
+
+def _session(path):
+    """(session id, max total_cost_usd, limited) of one beacon session file, by the board's rules (webeureka): a
+    result event with is_error and status 429 or a usage / rate-limit text ended on a limit."""
+    sid, usd, limited = None, None, False
+    try:
+        with open(path, "rb") as f:
+            for line in f:
+                try:
+                    e = json.loads(line)
+                except (ValueError, RecursionError):
+                    continue
+                if not isinstance(e, dict):
+                    continue
+                if isinstance(e.get("session_id"), str) and e["session_id"]:
+                    sid = e["session_id"]
+                if e.get("type") != "result":
+                    continue
+                c = _num(e.get("total_cost_usd"))
+                if c is not None:
+                    usd = max(c, usd or 0.0)
+                text = e.get("result")
+                limited = e.get("is_error") is True and (
+                    e.get("api_error_status") == 429 or (isinstance(text, str) and LIMIT_TEXT.search(text) is not None))
+    except OSError:
+        pass
+    return sid, usd, limited
+
+
+def run_usage(t) -> tuple:
+    """(sessions, usd) of one `--req` task, counted like beacon's budget and the board (webeureka._run_usage):
+    sessions = its run's session files minus those that ended on a usage / rate limit; usd = per session id the
+    largest total_cost_usd (a resumed session reports its running total), at least its largest job's cost_usd;
+    the jobs' sum only when no session file holds a cost."""
+    sessions, per_id = 0, {}
+    run = t.data.get("beacon_run")
+    folder = os.path.join(run, "sessions") if isinstance(run, str) and run else ""
+    try:
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl")) if folder else []
+    except OSError:
+        names = []
+    for n in names:
+        sid, usd, limited = _session(os.path.join(folder, n))
+        sessions += not limited
+        if usd is not None:
+            per_id[sid or n] = max(usd, per_id.get(sid or n, 0.0))
+    costs = [_num((j.result or {}).get("cost_usd")) or 0.0 for j in t.jobs]
+    if not per_id:
+        return sessions, sum(costs)
+    return sessions, max(sum(per_id.values()), max(costs, default=0.0))

@@ -28,6 +28,9 @@ def cmd_task_new(args):
     if race is not None and allow_mac:
         raise UsageError("--race with --allow-mac is refused: --allow-mac holds the exclusive mac-desktop (one mouse "
                          "and keyboard), so the workers would run one after the other, which is no race")
+    rq = {k: getattr(args, k, None) for k in ("req", "after", "base")}
+    if race is not None and any(rq.values()):
+        raise UsageError("--race with --req / --after / --base is refused")
     if race is not None:
         try:
             orchestrator.race_check_args(race, args.worktree, holds)
@@ -59,7 +62,7 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=args.mast, plan=plan, chrome=args.chrome)
+        holds=holds, mast_policy=args.mast, plan=plan, chrome=args.chrome, **rq)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
@@ -76,9 +79,17 @@ def cmd_task_list(args):
         print("no tasks")
     for t in ts:
         d = t.data
-        print(f"{t.id:<36} {t.status():<18} {os.path.basename(d.get('repo') or '')}"
+        print(f"{t.id:<36} {_status(t):<18} {os.path.basename(d.get('repo') or '')}"
               f"{' (wt)' if d.get('worktree') else ''} · {len(d.get('jobs') or [])} job(s) · {d.get('title')}")
     return 0
+
+
+def _status(t):
+    """`chờ REQ-<n>` for a task waiting for a REQ (`--after`), else the status; `--req` tasks name their REQ."""
+    st, d = t.status(), t.data
+    if st == "waiting_req":
+        return f"chờ {d.get('after_req')}"
+    return f"{st} ({d['req']})" if d.get("req") else st
 
 
 def _tail(text, n):
@@ -90,7 +101,11 @@ def cmd_task_show(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
     d = t.data
-    print(f"TASK {t.id} · {t.status()} · {d.get('title')}")
+    print(f"TASK {t.id} · {_status(t)} · {d.get('title')}")
+    if d.get("req") or d.get("after_req") or d.get("base_req_commit"):
+        print(" · ".join(x for x in (d.get("req") and f"Eureka task of {d['req']} (finishes --no-commit)",
+                                      d.get("after_req") and f"after {d['after_req']}",
+                                      d.get("base_req_commit") and f"base {d['base_req_commit'][:10]}") if x))
     print(f"repo {d.get('repo')} · workdir {d.get('workdir')}"
           + (f" · branch {d.get('branch')} from {d.get('base_branch')} ({d.get('worktree_reason')})"
              if d.get("worktree") else ""))

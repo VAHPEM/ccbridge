@@ -100,12 +100,15 @@ def tracked(path, name):
     return bool(git(["ls-files", "--", name], path).stdout.strip())
 
 
-def create(repo, wt_path, branch, links):
-    """`git worktree add -b branch wt_path HEAD`, then symlink the untracked `links` that exist in the
-    main checkout (secrets, virtualenvs). -> (base_branch, base_commit, linked names)."""
+def create(repo, wt_path, branch, links, base=None):
+    """`git worktree add -b branch wt_path <base or HEAD>`, then symlink the untracked `links` that exist in the
+    main checkout (secrets, virtualenvs). -> (base_branch, base_commit, linked names); with `base` (a commit,
+    `task new --base`) base_commit is that commit."""
     base_branch, base_commit = current_branch(repo), head(repo)
+    if base:
+        base_commit = git(["rev-parse", "--verify", "-q", f"{base}^{{commit}}"], repo).stdout.strip()
     Path(wt_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    git(["worktree", "add", "-b", branch, str(wt_path), "HEAD"], repo)
+    git(["worktree", "add", "-b", branch, str(wt_path), base_commit if base else "HEAD"], repo)
     return base_branch, base_commit, link(repo, wt_path, links)
 
 

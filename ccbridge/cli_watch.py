@@ -10,7 +10,14 @@ task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned p
 task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01). A round that raises
 prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in a row end it with
 exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
-`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line)."""
+`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line).
+
+Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided once per watch
+(`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked,
+`req_budget_exhausted`, `req_nopane`, `goal_locked`) and skips the items of `--req` tasks (Eureka handles them) unless
+their REQ has no pane (`req:nopane`). The Eureka pane gets `req_new`, `req_reply`, `req_budget_exhausted` and only its
+repo's `--req` task items; its rounds start only those tasks."""
+import os
 import sys
 import time
 
@@ -29,6 +36,9 @@ def event_line(item, sig):
     """One compact line for one new signal of a board item (None: not an event for the orchestrator)."""
     tid, att = item["id"], item.get("attention") or ""
     kind, _, rest = sig.partition(":")
+    if kind in ("req", "goal"):
+        line = (item.get("lines") or {}).get(sig)
+        return _cut(line) if line else None
     if kind == "q":
         what = f"open question {rest}: `ccbridge questions {tid}`"
     elif kind == "v":
@@ -43,8 +53,8 @@ def event_line(item, sig):
         what = "race: " + att.split(";")[0]
     elif kind == "state":
         st = rest.split(":", 1)[0]
-        if st == "queued":
-            return None                  # waiting for a slot: tick / watch starts it, nothing for the orchestrator
+        if st in ("queued", "waiting_req"):
+            return None                  # waiting for a slot / a REQ: tick / watch starts it, nothing for the orchestrator
         if item.get("waits_for_finish"):
             what = f"done: all problems settled; check the work, then `ccbridge task finish {tid}`"
         elif "stalled (" in att:
@@ -71,11 +81,31 @@ def watched(item_id, task_ids, plan_ids, plan_of):
     return item_id in task_ids or item_id in plan_ids or plan_of(item_id) in plan_ids
 
 
+def _eureka_filter(all_t, task_ids, plan_ids, plan_of):
+    """Which REQ / goal items a `watch --task / --plan` prints: those of the watched tasks' (and plans' tasks') repos,
+    and REQs that one of them opened (`from_task`), blocks, waits for (`--after`) or works on (`--req`)."""
+    if not task_ids and not plan_ids:
+        return lambda item: True
+    mine = {tid for tid in all_t if watched(tid, task_ids, plan_ids, plan_of)} | set(task_ids)
+    repos, reqs = set(), set()
+    for tid in mine & set(all_t):
+        d = all_t[tid].data
+        for key in ("repo", "workdir"):
+            if d.get(key):
+                repos.add(os.path.realpath(d[key]))
+        reqs.update(r for r in (d.get("after_req"), d.get("req")) if r)
+
+    def concerns(item):
+        return (item["id"] in reqs or item.get("from_task") in mine or bool(mine & set(item.get("blocks") or ()))
+                or (bool(item.get("repo")) and os.path.realpath(item["repo"]) in repos))
+    return concerns
+
+
 def watch(cfg, task_ids=(), plan_ids=(), *, interval=10.0, rounds=None, window=True, out=None, sleep=time.sleep):
     """The watch loop. -> exit code (0: every watched task finished or the rounds ran out)."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     task_ids, plan_ids = set(task_ids), set(plan_ids)
-    state = {"seen": set(), "finished": set(), "errors": 0}
+    state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller()}
     n = 0
     while True:
         n += 1
@@ -99,14 +129,30 @@ def watch(cfg, task_ids=(), plan_ids=(), *, interval=10.0, rounds=None, window=T
 def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when every watched task is finished."""
     seen, finished = state["seen"], state["finished"]
-    _, items = orchestrator.tick_items(cfg, window=window)
+    role, repo = state.get("role") or ("factory", None)
+    if role == "eureka":
+        only = orchestrator.req_task_filter(repo)
+        _, items = orchestrator.tick_items(cfg, window=window, only=only)
+    else:
+        _, items = orchestrator.tick_items(cfg, window=window)
     all_t = {t.id: t for t in tasks.all_tasks()}
+    if role == "eureka":
+        items = [i for i in items if i["id"] in all_t and only(all_t[i["id"]])]
+        items += orchestrator.eureka_items(cfg, "eureka", repo)
+    else:
+        mine = [i for i in items if not (i["id"] in all_t and all_t[i["id"]].data.get("req"))]
+        if len(mine) != len(items):
+            nopane = orchestrator.nopane_reqs()
+            mine = [i for i in items if i in mine or all_t[i["id"]].data.get("req") in nopane]
+        items = mine + orchestrator.eureka_items(cfg, "factory")
 
     def plan_of(tid):
         t = all_t.get(tid)
         return t.data.get("plan") if t else None
+    concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
     for item in items:
-        if not watched(item["id"], task_ids, plan_ids, plan_of):
+        if not (concerns(item) if item.get("kind") in ("req", "goal") else
+                watched(item["id"], task_ids, plan_ids, plan_of)):
             continue
         for sig in item.get("signals") or ():
             if (item["id"], sig) not in seen:

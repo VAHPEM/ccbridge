@@ -14,7 +14,9 @@ exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 
 Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided once per watch
 (`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked: its line
-says waiting tasks start after `req ack`, `req_budget_exhausted`, `req_nopane`, `goal_locked`) and skips the items of
+says waiting tasks start after `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`: still submitted 5 min
+after `req new` while the pane runs, maybe at Claude Code's folder-trust prompt, which ccbridge never answers;
+`goal_locked`) and skips the items of
 `--req` tasks (Eureka handles them) unless their REQ has no pane (`req:nopane`). The Eureka pane gets `req_new`,
 `req_reply`, `req_budget_exhausted` and only its repo's `--req` task items; its rounds start only those tasks."""
 import os

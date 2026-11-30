@@ -69,7 +69,7 @@ def cmd_req_reject(args):
 
 def cmd_req_cancel(args):
     orchestrator.refuse_inside_worker()
-    actor = orchestrator.caller_role()[0] if orchestrator.role_gate_active() else "factory"
+    actor = orchestrator.eureka_caller()[0]      # ancestry (while an Eureka pane lives), never env vars
     _print_req(orchestrator.req_cancel(args.req, args.why, actor))
 
 

@@ -6,9 +6,9 @@ req_done again until the ack), the Factory skipping `--req` task items unless th
 watch / tick starting only its repo's `--req` tasks, tick releasing waiting tasks on any terminal REQ and reaping
 idle panes (Factory only). Hermetic: scratch CCBRIDGE_HOME, fake beacon; the caller's role is patched."""
 import contextlib
-import datetime
 import os
 import sys
+import time
 import types
 import unittest
 from pathlib import Path
@@ -113,7 +113,7 @@ class FactoryEvents(WatchBase):
         lines = watch_lines()
         self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
         self.assertFalse(any("req_nopane" in ln for ln in lines), lines)
-        old = (datetime.datetime.now().astimezone() - datetime.timedelta(seconds=400)).isoformat(timespec="seconds")
+        old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 400))   # jobs.now_iso format
         store.update_req(rid, lambda d: None)
         doc = store.read_req(rid)
         doc["updated"] = old
@@ -313,6 +313,56 @@ class FilteredWatch(WatchBase):
         self.assertTrue(any(ln.startswith(f"{rid}: req_done") for ln in self.lines((), {plan.id})))
         store.update_req("REQ-9", lambda d: d.update(blocks=[waiting.id]))
         self.assertTrue(any(ln.startswith("REQ-9: req_input") for ln in self.lines({waiting.id})))
+
+
+class Untaken(WatchBase):
+    """A REQ still `submitted` `UNTAKEN_AFTER` s after `req new` while its repo's Eureka pane runs (it may sit at Claude
+    Code's folder-trust prompt, which ccbridge never answers): one req_untaken line, Factory only."""
+
+    def age(self, rid, seconds):
+        old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - seconds))   # jobs.now_iso format
+        doc = store.read_req(rid)
+        doc["created"] = doc["updated"] = old
+        from ccbridge import jobs
+        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+
+    def test_req_untaken_once_to_factory_only_while_pane_runs(self):
+        rid = self.experiment(rule=False)
+        self.assertEqual(orch_reqtasks.UNTAKEN_AFTER, 300)
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+            self.assertFalse(any("req_untaken" in ln for ln in watch_lines()))        # fresh: not yet
+            self.age(rid, 301)
+            lines = watch_lines(rounds=3)
+            self.assertEqual([ln for ln in lines if "req_untaken" in ln],
+                             [f"{rid}: req_untaken: not taken by Eureka for 5 min; the pane may wait on a prompt "
+                              "(folder trust): ask Ve to answer it in the board's Terminal tab"])
+            with eureka(self.repo):
+                self.assertFalse(any("req_untaken" in ln for ln in watch_lines()))    # Factory only
+            self.ok("req", "take", rid)
+            self.assertFalse(any("req_untaken" in ln for ln in watch_lines()))        # taken: gone
+        rid2 = self.experiment("Second?", rule=False)
+        self.age(rid2, 400)
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=False):      # no pane: req_nopane instead
+            lines = watch_lines()
+        self.assertFalse(any("req_untaken" in ln for ln in lines), lines)
+        self.assertTrue(any(ln.startswith(f"{rid2}: req_nopane") for ln in lines), lines)
+
+    def test_req_untaken_and_nopane_in_tick_factory_only(self):
+        rid = self.experiment(rule=False)
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+            self.assertNotIn("req_untaken", self.ok("tick", "--no-window"))       # fresh: not yet
+            self.age(rid, 301)
+            out = self.ok("tick", "--no-window")
+            self.assertIn(f"{rid}: req_untaken: not taken by Eureka for 5 min", out)
+            self.assertNotIn("req_done", out)          # tick carries only req_untaken / req_nopane
+            text, items = orchestrator.tick_items(config.load(), window=False)
+            self.assertEqual([i["signals"] for i in items if i["id"] == rid], [["req:untaken"]])
+            with mock.patch.object(orch_reqtasks, "caller", return_value=("eureka", os.path.realpath(self.repo))):
+                self.assertNotIn("req_untaken", self.ok("tick", "--no-window"))   # Factory only
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=False):
+            out = self.ok("tick", "--no-window")
+        self.assertIn(f"{rid}: req_nopane: no Eureka pane", out)
+        self.assertNotIn("req_untaken", out)
 
 
 if __name__ == "__main__":

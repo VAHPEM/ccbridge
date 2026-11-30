@@ -513,5 +513,90 @@ class BudgetCounting(EurekaBase):
         self.assertEqual(orch_reqtasks.start_caps(b, b.data), (6, "20"))   # nothing runs: the whole budget
 
 
+class RefusalChangesNothing(EurekaBase):
+    """`task new --req` refused for its budget (exhausted, or held by the REQ's running tasks: what `apply_caps`
+    would raise at the start) leaves no task, no worktree and no REQ link behind."""
+
+    def snapshot(self, rid):
+        r = store.read_req(rid)
+        wts = Path(config.expand(config.load()["worktrees_dir"]))
+        return ({t.id for t in tasks.all_tasks()}, sorted(os.listdir(wts)) if wts.is_dir() else [],
+                r.get("tasks"), r.get("state"), len(r.get("history") or []))
+
+    def test_req_refusal_changes_nothing_held_budget(self):
+        rid = self.experiment()                                     # budget 6 sessions / 20 usd
+        a = tasks.new_task("arm a", repo=os.path.realpath(self.repo), req=rid, req_caps={"sessions": 6, "usd": 20.0})
+        running = mock.Mock(**{"status.return_value": "running"})
+        real_last = tasks.Task.last_job
+        with mock.patch.object(tasks.Task, "last_job",
+                               property(lambda s: running if s.id == a.id else real_last.fget(s))):
+            before = self.snapshot(rid)
+            code, _o, err = self.new("--req", rid, check=False)
+            self.assertEqual(code, 2, err)
+            self.assertIn("held by its running tasks", err)
+            self.assertEqual(self.snapshot(rid), before)
+
+    def test_req_refusal_changes_nothing_exhausted_budget(self):
+        rid = self.experiment(budget_sessions="1")
+        run = self.tmp / "arm-run"
+        tasks.new_task("arm", repo=os.path.realpath(self.repo), req=rid, **{"beacon" + "_run": str(run)}).update(
+            status="review")
+        _sessions(run, {"session_id": "s1", "is_error": False, "total_cost_usd": 0.5})
+        before = self.snapshot(rid)
+        code, _o, err = self.new("--req", rid, check=False)
+        self.assertEqual(code, 2, err)
+        self.assertIn("exhausted", err)
+        self.assertEqual(self.snapshot(rid), before)
+
+    def test_req_refusal_changes_nothing_at_first_start(self):
+        """Another `--req` task of the REQ starts between `on_create`'s check and the new task's first start:
+        `apply_caps` refuses under the start lock; the task, its worktree, branch and the REQ link are rolled back."""
+        rid = self.experiment()
+        before = self.snapshot(rid)
+        real = orch_reqtasks.start_caps
+        calls = []
+
+        def caps(t, d):
+            calls.append(t)
+            if t is None:
+                return real(t, d)        # on_create's check passes ...
+            raise orch_base.OrchestratorError(f"the budget of {rid} is used or held by its running tasks: no job start")
+        with mock.patch.object(orch_reqtasks, "start_caps", side_effect=caps):
+            code, _o, err = self.new("--req", rid, check=False)
+        self.assertEqual(code, 2, err)
+        self.assertIn("held by its running tasks", err)
+        self.assertEqual(len(calls), 2)         # ... and the start's apply_caps refused
+        self.assertEqual(self.snapshot(rid), before)
+        self.assertEqual(git("branch", "--list", "ccbridge/*", cwd=self.repo).strip(), "")
+
+
+class Untaken(EurekaBase):
+    def test_req_untaken_item_signal_for_the_factory(self):
+        rid = self.experiment(rule=False)
+        doc = store.read_req(rid)
+        doc["created"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3600))   # now_iso format
+        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+            items = [i for i in orch_reqtasks.eureka_items(config.load()) if i["id"] == rid]
+            self.assertEqual(len(items), 1)
+            self.assertIn("req:untaken", items[0]["signals"])
+            self.assertIn("folder trust", items[0]["lines"]["req:untaken"])
+            self.assertFalse(any("req:untaken" in i["signals"]
+                                 for i in orch_reqtasks.eureka_items(config.load(), "eureka", self.repo)))
+
+
+class AgeNowIso(unittest.TestCase):
+    """`_age` reads `jobs.now_iso()`'s +HHMM offset (fromisoformat rejects it before python 3.11) and +HH:MM."""
+
+    def test_age_now_iso_fresh_and_ten_minutes(self):
+        self.assertAlmostEqual(orch_reqtasks._age(jobs.now_iso()), 0, delta=5)
+        old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 600))
+        self.assertAlmostEqual(orch_reqtasks._age(old), 600, delta=5)
+        colon = old[:-2] + ":" + old[-2:]
+        self.assertAlmostEqual(orch_reqtasks._age(colon), 600, delta=5)
+        self.assertEqual(orch_reqtasks._age(None), 0.0)
+        self.assertEqual(orch_reqtasks._age("garbage"), 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()

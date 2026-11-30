@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 import time
 import unittest
 from pathlib import Path
@@ -481,6 +482,54 @@ class AuthAndRepos(FakeMixin, TermBase):
         self.assertEqual(eureka_pane.last_activity(str(self.repo)),
                          eureka_pane._ts("2026-11-30T10:00:00+0000"))
         self.assertIsNone(eureka_pane._ts("yesterday"))
+
+
+class DeleteEurekaNotes(__import__("test_repo_delete").DeleteBase):
+    def test_delete_eureka_notes_set_aside_and_restored(self):
+        """`repo delete` sets the Eureka pane's notes dir scratch/eureka/<name>/ aside with the Claude panes' notes, so
+        a later repo of the same name starts without them; an undone set-aside puts them back."""
+        from ccbridge import termdelete
+        notes = eureka_launch.notes_dir("new-repository")
+        notes.mkdir(parents=True, exist_ok=True)
+        (notes / "notes.md").write_text("old eureka notes")
+        keep = termdelete._set_aside(self.path, "new-repository", set())
+        self.assertFalse(notes.exists())
+        termdelete._restore(keep)
+        self.assertEqual((notes / "notes.md").read_text(), "old eureka notes")
+        termdelete.delete(self.path, confirm_name="new-repository", mover=self.mover)
+        self.assertFalse(notes.exists())
+        termrepos.create(str(self.work))                          # a new repo of the same name
+        self.assertFalse(eureka_launch.notes_dir("new-repository").exists())
+
+
+    def test_delete_eureka_notes_case_collision_keeps_the_live_repos_files(self):
+        """APFS ignores case: deleting repo `foo` while a known repo `Foo` lives must not set aside Foo's per-name files
+        (scratch/eureka/Foo = scratch/eureka/foo); they are compared by identity, not by name string."""
+        from ccbridge import termdelete, termlaunch
+        root = Path(tempfile.mkdtemp(dir=self.work.parent))
+        (root / "CaseProbe").touch()
+        if not (root / "caseprobe").exists():
+            self.skipTest("case-sensitive file system")
+        other, gone = root / "y" / "Foo", root / "x" / "foo"
+        other.mkdir(parents=True)
+        gone.mkdir(parents=True)
+        notes = eureka_launch.notes_dir("Foo")
+        notes.mkdir(parents=True, exist_ok=True)
+        (notes / "notes.md").write_text("Foo's live Eureka notes")
+        claude = termlaunch.notes_path("Foo", termlaunch.CLAUDE_PANES[0])
+        claude.parent.mkdir(parents=True, exist_ok=True)
+        claude.write_text("Foo's pane notes")
+        override = termlaunch.override_path("Foo")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        override.write_text("Foo's override")
+        keep = termdelete._set_aside(os.path.realpath(gone), "foo", {os.path.realpath(other)})
+        self.assertTrue((notes / "notes.md").exists())
+        self.assertTrue(claude.exists())
+        self.assertTrue(override.exists())
+        self.assertEqual(sorted(os.listdir(keep)), ["manifest.json"])
+        termdelete._set_aside(os.path.realpath(gone), "foo", set())            # no live Foo: set aside as before
+        self.assertFalse(notes.exists())
+        self.assertFalse(claude.exists())
 
 
 if __name__ == "__main__":

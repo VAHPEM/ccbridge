@@ -675,6 +675,7 @@ page cannot start, stop or close it. With three Claude Code panes open, the shel
 keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
 for Ve's own orchestrator, not a sandbox.
+Not taken 5 min after `req new` while the pane runs: `req_untaken` in `watch` and `tick` (answer its folder-trust prompt).
 
 **Ideas.** `idea park --repo R --text T` keeps an out-of-scope idea for later; `idea list|show`, `idea promote I
 --req REQ` once a REQ was created from it, `idea drop I --why W`. Factory only.

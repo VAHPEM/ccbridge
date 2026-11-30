@@ -8,14 +8,17 @@ Locks: nothing here takes an Eureka lock while it holds the start lock, a race f
 `create_task`'s task.lock writes; `release_waiting` takes task.lock with no Eureka lock held."""
 import datetime
 import os
+import shutil
 import time
 
 from . import config, eureka_store as store, jobs, tasks, worktree
 from .orch_base import OrchestratorError
+from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
 SETTLED_EXTRA = ("inconclusive",)    # beacon's problem status on budget exhaustion: settled (not done) for finish
 WAITING = "waiting_req"
 NOPANE_AFTER = 300                   # s without an Eureka pane while a REQ is open -> req:nopane (Factory)
+UNTAKEN_AFTER = 300                  # s still submitted after `req new` while its Eureka pane runs -> req:untaken
 GOAL_FRESH = 86400                   # s: a locked goal is announced (goal:locked) for a day at most
 BUDGET_KEYS = ("experiment_mode", "budget_sessions", "budget_usd", "budget_tokens")
 
@@ -104,7 +107,7 @@ def start_caps(t, d) -> tuple:
     for o in req_tasks(rid):
         s, u = tasks.run_usage(o)
         held = o.data.get("req_caps") or {}
-        if o.id == t.id:
+        if t is not None and o.id == t.id:     # t None: `on_create`, the task does not exist yet
             own = (s, u)
         elif held and o.last_job and o.last_job.status() in jobs.ACTIVE:
             s, u = max(s, int(held.get("sessions") or 0)), max(u, float(held.get("usd") or 0))
@@ -158,7 +161,11 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
         if rem["sessions"] <= 0 or rem["usd"] <= 0:
             raise OrchestratorError(f"refused: the budget of {rid} is exhausted ({_budget_text(r, rem)}): answer "
                                     f"`req result {rid} --verdict inconclusive` or cancel")
-        out.update(sets=req_sets(r, sets), worktree_mode="yes", req_id=rid)
+        out.update(sets=req_sets(r, sets), worktree_mode="yes", req_id=rid)      # a bad --set value refused here
+        try:        # what `apply_caps` would refuse at the start, refused before the task / worktree / link exist
+            start_caps(None, {"req": rid, "req_given": _given(sets)})
+        except OrchestratorError as e:
+            raise OrchestratorError(f"refused: {e}")
         out["fields"].update(req=rid, req_given=_given(sets))
     if after:
         rid, r = _req(after)
@@ -176,20 +183,23 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     return out
 
 
-def link_task(req_id, task_id, waits=False) -> None:
-    """Record the task on its REQ (`tasks` for a `--req` task, `blocks` for an `--after` one); the first `--req` task
-    of a submitted REQ takes it (submitted -> working). Called with no task.lock held."""
-    key = "blocks" if waits else "tasks"
-
-    def change(d):
-        if task_id not in (d.get(key) or []):
-            d[key] = list(d.get(key) or []) + [task_id]
-    d = store.update_req(req_id, change)
-    if not waits and d.get("state") == "submitted":
-        try:
-            store.transition(req_id, "working", "eureka", f"task new --req {task_id}")
-        except (OrchestratorError, ValueError):
-            pass        # taken meanwhile (req take): nothing to do
+def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
+    """A new task's first start (`start(t, cfg, window=)`, skipped when `queued`), then a `--req` task's REQ link.
+    Refused before any job was registered (`apply_caps` under the start lock: another task of the REQ started
+    since `on_create`'s check) -> the task, its worktree and branch removed, the REQ never linked."""
+    try:
+        return (None, []) if queued else start(t, cfg, window=window)
+    except OrchestratorError:
+        if rid and not t.data.get("jobs"):
+            rid, d = None, t.data
+            if d.get("worktree") and d.get("branch"):
+                worktree.remove(d["repo"], d["workdir"], d["branch"])
+                worktree.git(["branch", "-D", d["branch"]], d["repo"], check=False)     # -d refuses an unmerged base
+            shutil.rmtree(t.dir, ignore_errors=True)
+        raise
+    finally:
+        if rid:
+            link_task(rid, t.id)
 
 
 def start_refusal(d: dict):
@@ -310,9 +320,9 @@ def reap_panes(cfg) -> list:
 
 
 # --- watch / board items of REQs and goals -------------------------------------------------------
-def _age(iso):
+def _age(iso):  # jobs.now_iso writes +HHMM, which fromisoformat rejects before 3.11; %z reads +HHMM and +HH:MM
     try:
-        return time.time() - datetime.datetime.fromisoformat(iso).timestamp()
+        return time.time() - datetime.datetime.strptime(iso, "%Y-%m-%dT%H:%M:%S%z").timestamp()
     except (TypeError, ValueError):
         return 0.0
 
@@ -373,8 +383,8 @@ def _waiting(rid, all_t):
 def eureka_items(cfg, role="factory", repo=None) -> list:
     """Watch / board items of REQs (and, for the Factory, freshly locked goals): {"id", "status", "attention",
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
-    <verdict> (until acked), req:budget, req:nopane, goal:locked. Eureka (its repo only): req:new, req:reply:<k>,
-    req:budget."""
+    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked. Eureka (its repo only): req:new,
+    req:reply:<k>, req:budget."""
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
@@ -404,6 +414,9 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             if st in store.TERMINAL and not r.get("ack"):
                 all_t = tasks.all_tasks() if all_t is None else all_t
                 lines[f"req:done:{st}:{r.get('verdict')}"] = _done_line(rid, r, _waiting(rid, all_t))
+            if st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and pane_alive(r.get("repo")):
+                lines["req:untaken"] = (f"{rid}: req_untaken: not taken by Eureka for 5 min; the pane may wait on a "
+                                        "prompt (folder trust): ask Ve to answer it in the board's Terminal tab")
             if rid in nopane:
                 lines["req:nopane"] = (f"{rid}: req_nopane: no Eureka pane for {name} for 5 min: "
                                        f"`ccbridge eureka open --repo {r.get('repo')}`")

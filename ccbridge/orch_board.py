@@ -307,4 +307,24 @@ def _tick_items(cfg, window, only=None, factory=True):
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
     text, items = board_items(cfg)
-    return ("\n".join(started) + "\n\n" if started else "") + text, items + extra
+    reqs = eureka_attention(cfg) if factory else []
+    if reqs:
+        text = text.replace("Nothing needs the orchestrator right now.", "NEEDS YOU (the orchestrator):")
+        text = text.rstrip("\n") + "".join(f"\n  {line}" for i in reqs for line in i["lines"].values()) + "\n"
+    return ("\n".join(started) + "\n\n" if started else "") + text, items + extra + reqs
+
+
+TICK_REQ_SIGNALS = ("req:untaken", "req:nopane")
+
+
+def eureka_attention(cfg) -> list:
+    """The Factory's REQ items of tick (`req:untaken`, `req:nopane`: watch shows them as lines once); none for an
+    Eureka caller. `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
+    if orch_reqtasks.caller()[0] == "eureka":
+        return []
+    out = []
+    for i in orch_reqtasks.eureka_items(cfg, "factory"):
+        lines = {s: v for s, v in i["lines"].items() if s in TICK_REQ_SIGNALS}
+        if lines:
+            out.append(dict(i, signals=sorted(lines), lines=lines, attention="; ".join(lines.values())))
+    return out

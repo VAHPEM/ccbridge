@@ -11,9 +11,9 @@ it contains another known repo (F3) or has other git worktrees (F4).
 Order (like `termrename`): under the start lock `resources.lock()` then the registry flock check and mark the repo
 "deleting" (pid, start time, token, the folder's dev/ino; `termsess.start` refuses its panes); stop every pane 0..6
 outside the locks; under both locks re-check, stop the panes again, check the folder is still the one checked (F1),
-set the pane state aside (pane dirs, `sessions.json` entries, per-name override / notes / reports unless another
-known repo has that name, to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/` with a manifest: F5), move the folder
-to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
+set the pane state aside (pane dirs, `sessions.json` entries, per-name override / notes (Eureka's too) / reports unless
+another known repo has that name, to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/` with a manifest: F5), move the
+folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
 `~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and
 the record. A failed move puts the pane state back; a delete whose process died is finished or undone by
 `finish_stale` on the next listing / create / delete. Every outcome goes to `~/.ccbridge/term/delete.log`.
@@ -195,20 +195,30 @@ def _stop_panes(real):
     return termrename._stop_panes(real)
 
 
+def _same_file(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def _set_aside(real, name, others):
     """Move the pane directories, sessions.json entries and per-name files out of the way, before the move (so a
     delete killed after it leaves nothing a new repo at the path could inherit: review R3 F5). The planned moves go
     to `<keep>/manifest.json` first, so `_restore` can undo them. -> the folder used."""
     import fcntl
-    from . import termlaunch
+    from . import eureka_launch, termlaunch
     (tr.term_dir() / "deleted").mkdir(mode=0o700, exist_ok=True)
     keep = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-", dir=tr.term_dir() / "deleted"))
     moves = [(tr.pane_dir_path(key, pane), keep / tr.pane_dir_path(key, pane).name)
              for key in tr.pane_keys(real) for pane in tr.PANES if tr.pane_dir_path(key, pane).is_dir()]
-    if not any(os.path.basename(p) == name for p in others):
-        files = [termlaunch.override_path(name), termlaunch.reports_dir(name)]
-        files += [termlaunch.notes_path(name, p) for p in termlaunch.CLAUDE_PANES]
-        moves += [(f, keep / f"{i}-{f.name}") for i, f in enumerate(files) if f.exists()]
+    def per_name(n):                                       # override, reports, Claude + Eureka pane notes
+        return [termlaunch.override_path(n), termlaunch.reports_dir(n), eureka_launch.notes_dir(n)] + [
+            termlaunch.notes_path(n, p) for p in termlaunch.CLAUDE_PANES]
+    theirs = [g for p in others for g in per_name(os.path.basename(p)) if g.exists()]
+    for i, f in enumerate(per_name(name)):                 # identities, not strings: APFS ignores case (Foo = foo)
+        if f.exists() and not any(_same_file(f, g) for g in theirs):
+            moves.append((f, keep / f"{i}-{f.name}"))
     termlaunch._write_json(keep / "manifest.json", {"path": real, "moves": [[str(a), str(b)] for a, b in moves]})
     try:
         for src, dst in moves:

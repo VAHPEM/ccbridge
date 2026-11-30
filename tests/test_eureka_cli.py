@@ -749,3 +749,22 @@ def test_follow_up_req_other_repo_refused(env, capsys, tmp_path):
     code, _, err = run(capsys, "req", "new", "--repo", other, "--kind", "experiment", "--question", "q",
                        "--decision", "d", "--from-task", t2, "--default", "keep", "--follow-up", rid)
     assert code == 2 and "not of" in err
+
+
+def test_req_cancel_actor_from_ancestry_not_env(env, capsys, monkeypatch):
+    """An Eureka caller (decided by ancestry) without CLAUDECODE in its environment: the history actor is "eureka"."""
+    from ccbridge import eureka_role
+    rid = _experiment(env, capsys)
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(eureka_role, "eureka_alive", lambda: True)
+    monkeypatch.setattr(eureka_role, "caller_role", lambda snapshot=None: ("eureka", env.real))
+    code, _, err = run(capsys, "req", "cancel", rid, "--why", "not answerable")
+    assert code == 0, err
+    assert store.read_req(rid)["history"][-1]["actor"] == "eureka"
+
+
+def test_req_cancel_actor_factory_without_eureka_pane(env, capsys, monkeypatch):
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    rid = _experiment(env, capsys)
+    assert run(capsys, "req", "cancel", rid, "--why", "not needed")[0] == 0
+    assert store.read_req(rid)["history"][-1]["actor"] == "factory"

@@ -105,8 +105,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                   **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {}))
     t.update(**fields)
-    if rq["req_id"]:        # req.lock after the task.lock writes, never under them
-        orch_reqtasks.link_task(rq["req_id"], t.id, waits=bool(after))
+    if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
+        orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:
         return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
     with _race_lock(t):
@@ -115,8 +115,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             _queue(t)
     if full:
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
-        return t, lines
-    _job, more = start_task(t, cfg, window=window)
+    _job, more = orch_reqtasks.first_start(start_task, t, cfg, window, None if after else rq["req_id"], full)
     return t, lines + more
 
 

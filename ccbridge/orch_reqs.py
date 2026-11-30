@@ -417,3 +417,19 @@ def eureka_close(cfg, repo, force=False) -> str:
         return f"Eureka pane of {os.path.basename(real)}: {eureka_pane.close(cfg, real)}"
     except eureka_pane.PaneError as e:
         raise OperationFailed(f"could not close the Eureka pane of {real}: {e}")
+
+
+def link_task(req_id, task_id, waits=False) -> None:
+    """Record the task on its REQ (`tasks` for a `--req` task, `blocks` for an `--after` one); the first `--req` task
+    of a submitted REQ takes it (submitted -> working). Called with no task.lock held."""
+    key = "blocks" if waits else "tasks"
+
+    def change(d):
+        if task_id not in (d.get(key) or []):
+            d[key] = list(d.get(key) or []) + [task_id]
+    d = store.update_req(req_id, change)
+    if not waits and d.get("state") == "submitted":
+        try:
+            store.transition(req_id, "working", "eureka", f"task new --req {task_id}")
+        except (OrchestratorError, ValueError):
+            pass        # taken meanwhile (req take): nothing to do

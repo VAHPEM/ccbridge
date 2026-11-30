@@ -4,12 +4,13 @@ inspect the state), 2 usage or refused (UsageError, OrchestratorError, an unknow
 nothing was changed), 3 still running / nothing needs you yet (EXIT_RUNNING).
 
 Each command's handler lives in its group module (cli_jobs, cli_tasks, cli_ledger, cli_plans, cli_board,
-cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart, cli_repo, cli_watch; shared helpers in cli_base), its parser in cli_parser. This module
+cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart, cli_repo, cli_watch, cli_goals, cli_reqs; shared helpers in
+cli_base), its parser in cli_parser (Eureka's in cli_parser_eureka). This module
 re-exports every name (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
 import sys
 
-from . import __version__, config, digest, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
+from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -56,6 +57,17 @@ from .cli_repo import (  # noqa: F401
 from .cli_watch import (  # noqa: F401
     cmd_watch, watch, event_line
 )
+from .cli_goals import (  # noqa: F401
+    cmd_goal_new, cmd_goal_note, cmd_goal_brief, cmd_goal_lock, cmd_goal_show, cmd_goal_list
+)
+from .cli_reqs import (  # noqa: F401
+    cmd_req_new, cmd_req_take, cmd_req_ask, cmd_req_reply, cmd_req_rule, cmd_req_result, cmd_req_fail,
+    cmd_req_reject, cmd_req_cancel, cmd_req_ack, cmd_req_observe, cmd_req_list, cmd_req_show, cmd_eureka_open,
+    cmd_eureka_close, cmd_eureka_analyze
+)
+from .cli_ideas import (  # noqa: F401
+    cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
+)
 from .cli_parser import (  # noqa: F401
     build_parser
 )
@@ -65,6 +77,7 @@ def main(argv=None):
     ap = build_parser()
     args = ap.parse_args(argv)
     try:
+        eureka_role.gate(args)          # the role table (Ve's shell / Cowork: one glob): before any handler
         return args.fn(args) or 0
     except OperationFailed as e:        # before OrchestratorError, its base class
         print(f"ccbridge: {e}", file=sys.stderr)

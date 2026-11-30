@@ -43,6 +43,8 @@ DEFAULTS = {
     "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
     "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
+    "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
+    "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -115,6 +117,15 @@ def validate(cfg):
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
         raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout and usage_* must be numbers")
+    try:
+        sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
+        if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
+                or usd == float("inf"):
+            raise ValueError
+        cfg["eureka_budget_sessions"], cfg["eureka_budget_usd"] = int(sessions), usd
+    except (TypeError, ValueError, OverflowError):
+        raise SystemExit("ccbridge: eureka_budget_sessions must be a whole number >= 1 and eureka_budget_usd a "
+                         "number above 0")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
     for key in ("term_chrome", "worker_chrome"):

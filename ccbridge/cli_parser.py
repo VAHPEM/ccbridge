@@ -4,6 +4,7 @@ import argparse
 
 from . import __version__, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
+from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
 from .cli_board import cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
@@ -11,29 +12,21 @@ from .cli_stray import cmd_stray
 from .cli_term import cmd_term
 from .cli_repo import cmd_repo
 from .cli_watch import cmd_watch
-from .cli_jobs import (
-    cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop, cmd_tail, cmd_view,
-    cmd_wait, cmd_window
-)
-from .cli_ledger import (
-    cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems, cmd_questions,
-    cmd_reopen, cmd_review_problem, cmd_verify
-)
-from .cli_plans import (
-    cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_link, cmd_plan_new, cmd_plan_propose,
-    cmd_plan_start, cmd_refresh_graphs
-)
-from .cli_tasks import (
-    cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list, cmd_task_new,
-    cmd_task_note, cmd_task_show, cmd_task_ask_ve
-)
+from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
+                       cmd_tail, cmd_view, cmd_wait, cmd_window)
+from .cli_ledger import (cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems,
+                         cmd_questions, cmd_reopen, cmd_review_problem, cmd_verify)
+from .cli_plans import (cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_link, cmd_plan_new,
+                        cmd_plan_propose, cmd_plan_start, cmd_refresh_graphs)
+from .cli_tasks import (cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
+                        cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
 
 
 # --- parser -------------------------------------------------------------------------------------
 def build_parser():
     ap = argparse.ArgumentParser(prog="ccbridge", description="Drive Claude Code (claude -p) from an orchestrator.")
     ap.add_argument("--version", action="version", version=f"ccbridge {__version__}")
-    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub = ap.add_subparsers(dest="command", required=True)
 
     def task_args(p):
         g = p.add_mutually_exclusive_group()
@@ -107,6 +100,7 @@ def build_parser():
                    help="search work: N (2-5) workers race on one task, each in its own worktree (ids <race>-r1..-rN); "
                         "the first whose problems all pass wins, the others are stopped. Not with --worktree no, --hold or --allow-mac")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
+    add_task_req_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
@@ -294,6 +288,7 @@ def build_parser():
     p = sub.add_parser("race", help="a race's workers (`task new --race N`), their state and problems, the winner")
     p.add_argument("race", metavar="TASK|RACE_ID")
     p.set_defaults(fn=cmd_race)
+    add_eureka_parsers(sub)
     p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
     p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
     p.set_defaults(fn=cmd_board)

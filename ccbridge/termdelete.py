@@ -11,8 +11,10 @@ it contains another known repo (F3) or has other git worktrees (F4).
 Order (like `termrename`): under the start lock `resources.lock()` then the registry flock check and mark the repo
 "deleting" (pid, start time, token, the folder's dev/ino; `termsess.start` refuses its panes); stop every pane 0..6
 outside the locks; under both locks re-check, stop the panes again, check the folder is still the one checked (F1),
-set the pane state aside (pane dirs, `sessions.json` entries, per-name override / notes (Eureka's too) / reports unless
-another known repo has that name, to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/` with a manifest: F5), move the
+set the pane state aside (pane dirs and `sessions.json` entries under every spelling of the folder, by identity:
+`termrename.spellings_of`, rename's rule, kept in the record for `finish_stale`; per-name override / notes (Eureka's
+too) / reports unless another known repo shares the file, `termrename.namesake_of`; to
+`~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/` with a manifest: F5), move the
 folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
 `~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and
 the record. A failed move puts the pane state back; a delete whose process died is finished or undone by
@@ -190,34 +192,32 @@ def trash(real):
 
 
 # --- cleanup ------------------------------------------------------------------------------------
-def _stop_panes(real):
+def _stop_panes(*paths):
     from . import termrename
-    return termrename._stop_panes(real)
+    return termrename._stop_panes(*paths)
 
 
-def _same_file(a, b):
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return False
+def _spellings(real):
+    """rename's rule: `real` and every other stored spelling of the folder, by identity. Only while it exists."""
+    from . import termrename
+    return termrename.spellings_of(real)
 
 
-def _set_aside(real, name, others):
+def _set_aside(real, name, others, aliases=None):
     """Move the pane directories, sessions.json entries and per-name files out of the way, before the move (so a
     delete killed after it leaves nothing a new repo at the path could inherit: review R3 F5). The planned moves go
-    to `<keep>/manifest.json` first, so `_restore` can undo them. -> the folder used."""
+    to `<keep>/manifest.json` first, so `_restore` can undo them. `aliases`: the folder's spellings (`_spellings`),
+    needed from a caller whose folder is already gone. -> the folder used."""
     import fcntl
-    from . import eureka_launch, termlaunch
+    from . import termlaunch, termrename
     (tr.term_dir() / "deleted").mkdir(mode=0o700, exist_ok=True)
     keep = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-", dir=tr.term_dir() / "deleted"))
+    aliases = aliases or _spellings(real)
     moves = [(tr.pane_dir_path(key, pane), keep / tr.pane_dir_path(key, pane).name)
-             for key in tr.pane_keys(real) for pane in tr.PANES if tr.pane_dir_path(key, pane).is_dir()]
-    def per_name(n):                                       # override, reports, Claude + Eureka pane notes
-        return [termlaunch.override_path(n), termlaunch.reports_dir(n), eureka_launch.notes_dir(n)] + [
-            termlaunch.notes_path(n, p) for p in termlaunch.CLAUDE_PANES]
-    theirs = [g for p in others for g in per_name(os.path.basename(p)) if g.exists()]
-    for i, f in enumerate(per_name(name)):                 # identities, not strings: APFS ignores case (Foo = foo)
-        if f.exists() and not any(_same_file(f, g) for g in theirs):
+             for a in aliases for key in tr.pane_keys(a) for pane in tr.PANES if tr.pane_dir_path(key, pane).is_dir()]
+    owner = termrename.namesake_of(others, real)             # identities, not strings: APFS ignores case (Foo = foo)
+    for i, f in enumerate(termrename.per_name_paths(name)):    # override, reports, Claude + Eureka pane notes
+        if f.exists() and owner(f) is None:
             moves.append((f, keep / f"{i}-{f.name}"))
     termlaunch._write_json(keep / "manifest.json", {"path": real, "moves": [[str(a), str(b)] for a, b in moves]})
     try:
@@ -232,7 +232,7 @@ def _set_aside(real, name, others):
             fcntl.flock(lk, fcntl.LOCK_EX)
             data = tr._sessions()
             gone = {k: v for k, v in data.items() if _real(k.rpartition("#")[0]) == real
-                    or k.rpartition("#")[0] == real}
+                    or k.rpartition("#")[0] in aliases}
             if gone:
                 termlaunch._write_json(keep / "sessions.json", gone)
                 termlaunch._write_json(tr.term_dir() / "sessions.json", {k: v for k, v in data.items()
@@ -269,9 +269,10 @@ def _restore(keep):
     os.rename(keep / "manifest.json", keep / "manifest.restored.json")
 
 
-def _drop_rows(real):
+def _drop_rows(real, aliases=()):
+    gone = {real, *aliases}
     tr._write_registry([r for r in tr._read_registry() if _real(r["path"]) != real
-                        and os.path.abspath(r["path"]) != real])
+                        and r["path"] not in gone and os.path.abspath(r["path"]) not in gone])
 
 
 def _own(real, token, **changes):
@@ -297,21 +298,23 @@ def _do_delete(real, name, ident, mover):
         prev = tr._read_status().get(real)
         if prev and prev.get("state") in ("renaming", "deleting"):
             prev = None                                    # never restored (review R3 F9)
+        aliases = _spellings(real)
         tr.put_status(real, state="deleting", path=real, name=name, ident=list(ident), **owner)
     moved = ok = False
     trashed_to = kept = None
     try:
-        _stop_panes(real)
+        _stop_panes(*aliases)
         with resources.lock(), tr._locked():
             why = refusal(real, token=token)
             if why:
                 raise ValueError(f"delete refused after stopping the panes: {why}")
-            others = tr.known_paths() - {real}
-            _stop_panes(real)                              # a pane start that raced the mark
+            others, aliases = tr.known_paths() - {real}, _spellings(real)
+            _stop_panes(*aliases)                          # a pane start that raced the mark
             why = guard.same_folder(real, ident)           # right before the move (review R3 F1)
             if why:
                 raise ValueError(f"delete refused: {why}")
-            kept = _set_aside(real, name, others)
+            _own(real, token, aliases=aliases)             # for finish_stale: no identity once the folder is gone
+            kept = _set_aside(real, name, others, aliases)
             _own(real, token, kept=str(kept))
             try:
                 trashed_to = mover(real)
@@ -323,7 +326,7 @@ def _do_delete(real, name, ident, mover):
                 raise
             finally:
                 if moved:
-                    _drop_rows(real)
+                    _drop_rows(real, aliases)
             _own(real, token)
             ok = True
     finally:
@@ -350,8 +353,10 @@ def finish_stale():
         for p in stale(doc):
             rec, now = doc.pop(p), guard.folder_ident(p)
             if now is None or (rec.get("ident") and now != tuple(rec["ident"])):
-                _drop_rows(p)
-                kept = _set_aside(p, rec.get("name") or os.path.basename(p), tr.known_paths() - {p})
+                aliases = rec.get("aliases") or [p]
+                _drop_rows(p, aliases)
+                others = tr.known_paths() - {_real(a) for a in aliases}
+                kept = _set_aside(p, rec.get("name") or os.path.basename(p), others, aliases)
                 tr._log_to("delete.log", f"finished a dead delete (pid {rec.get('pid')}) of {p} (pane state: {kept})")
             else:
                 if rec.get("kept"):

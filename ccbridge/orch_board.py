@@ -350,12 +350,13 @@ def _tick_items(cfg, window, only=None, factory=True):
     return ("\n".join(started) + "\n\n" if started else "") + text, items + extra + reqs
 
 
-TICK_REQ_SIGNALS = ("req:untaken", "req:nopane")
+TICK_REQ_SIGNALS = ("req:untaken", "req:nopane", "req:wiring")
 
 
 def eureka_attention(cfg) -> list:
-    """The Factory's REQ items of tick (`req:untaken`, `req:nopane`: watch shows them as lines once); none for an
-    Eureka caller. `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
+    """The Factory's REQ items of tick (`req:untaken`, `req:nopane`, `req:wiring`: a pane waiting for a checkout-mode
+    task, `eureka_pane.wiring_items`; watch shows them as lines once); none for an Eureka caller.
+    `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
     if orch_reqtasks.caller()[0] == "eureka":
         return []
     out = []

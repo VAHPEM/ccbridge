@@ -11,7 +11,7 @@ import os
 import shutil
 import time
 
-from . import config, eureka_store as store, jobs, tasks, worktree
+from . import config, eureka_pane, eureka_store as store, jobs, tasks, worktree
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -383,8 +383,8 @@ def _waiting(rid, all_t):
 def eureka_items(cfg, role="factory", repo=None) -> list:
     """Watch / board items of REQs (and, for the Factory, freshly locked goals): {"id", "status", "attention",
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
-    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked. Eureka (its repo only): req:new,
-    req:reply:<k>, req:budget."""
+    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked, req:wiring (`eureka_pane`). Eureka
+    (its repo only): req:new, req:reply:<k>, req:budget."""
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
@@ -424,9 +424,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             items.append({"id": rid, "status": st, "attention": "; ".join(lines.values()), "signals": sorted(lines),
                           "waits_for_finish": False, "lines": lines, "kind": "req", "repo": r.get("repo"),
                           "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or [])})
-    if role == "factory":
-        items += _goal_items()
-    return items
+    return items + (_goal_items() + eureka_pane.wiring_items() if role == "factory" else [])
 
 
 def _goal_items():

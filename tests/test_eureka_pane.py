@@ -380,6 +380,204 @@ class Endpoint(FakeMixin, ServerBase):
             self.assertEqual(len(eureka_pane.reap(self.cfg(), now=launched + eureka_pane.IDLE_CLOSE + 1)), 1)
         self.assertNotIn(7, termsess.listed(self.key))
 
+    # ------------------------------------------------------------------ a checkout-mode task's wiring
+    def checkout_task(self, tid, worktree=False, status="running"):
+        self.task(tid, self.repo)
+        p = self.home / "tasks" / tid / "task.json"
+        p.write_text(json.dumps(dict(json.loads(p.read_text()), worktree=worktree, status=status)))
+
+    def test_eureka_pane_waits_for_wiring_then_opens_after_the_task_ends(self):
+        from ccbridge import orch_reqtasks
+        self.checkout_task("t-b")
+        self.write_req("REQ-1", self.repo, "submitted", iso(time.time()))     # `req new`: the REQ the pane is for
+        (self.repo / "CLAUDE.md").write_text("# repo\n<!-- beacon worker rules -->\n")   # the task's wiring
+        before = {n: (self.repo / n).read_bytes() for n in os.listdir(self.repo) if (self.repo / n).is_file()}
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            state = eureka_pane.ensure_open(self.cfg(), str(self.repo))
+            self.assertTrue(state.startswith("waiting: the checkout holds task t-b's wiring; the Eureka pane of repo "
+                                             "starts after t-b ends or moves to a worktree"), state)
+            self.assertNotIn(7, termsess.listed(self.key))                    # never started into the wiring
+            items = [i for i in orch_reqtasks.eureka_items(self.cfg(), "factory") if "req:wiring" in i["signals"]]
+            self.assertEqual(len(items), 1)
+            self.assertIn("req_wiring: the checkout holds task t-b's wiring", items[0]["lines"]["req:wiring"])
+            self.assertEqual(eureka_pane.reap(self.cfg()), [])                # still there: still waits
+            self.assertNotIn(7, termsess.listed(self.key))
+            self.checkout_task("t-b", status="done")
+            lines = eureka_pane.reap(self.cfg())
+        self.assertEqual(lines, ["Eureka pane of repo: running (task t-b ended or moved)"])
+        self.assertIn(7, termsess.listed(self.key))
+        self.assertEqual([i for i in orch_reqtasks.eureka_items(self.cfg(), "factory") if "req:wiring" in i["signals"]],
+                         [])
+        after = {n: (self.repo / n).read_bytes() for n in os.listdir(self.repo) if (self.repo / n).is_file()}
+        self.assertEqual(after, before)                                       # the task's wiring untouched
+
+    def test_eureka_pane_waits_for_wiring_not_for_worktree_or_finished_tasks(self):
+        self.checkout_task("t-w", worktree=True)
+        self.checkout_task("t-d", status="abandoned")
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
+
+    def test_eureka_pane_waits_for_wiring_check_and_open_hold_the_guard_lock(self):
+        """ensure_open's check and open run under `eureka_pane.guard_lock()`, the lock of create_task's decision."""
+        import fcntl
+        seen = []
+
+        def post(cfg, real, op, keep=None):
+            fd = os.open(str(config.home() / "eureka_guard.lock"), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append("free")
+            except OSError:
+                seen.append("held")
+            finally:
+                os.close(fd)
+            return "running"
+        with mock.patch.object(eureka_pane, "_post", post):
+            self.assertEqual(eureka_pane.ensure_open(self.cfg(), str(self.repo)), "running")
+        self.assertEqual(seen, ["held"])
+
+    def test_eureka_pane_waits_for_wiring_close_drops_the_wait(self):
+        self.checkout_task("t-b")
+        with mock.patch("ccbridge.boardserver.ensure_server", return_value=(self.origin, "")):
+            self.assertTrue(eureka_pane.ensure_open(self.cfg(), str(self.repo)).startswith("waiting: "))
+            self.assertEqual(len(eureka_pane.waiting_panes()), 1)
+            self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
+            self.assertEqual(eureka_pane.waiting_panes(), [])
+            self.checkout_task("t-b", status="done")
+            self.assertEqual(eureka_pane.reap(self.cfg()), [])                # nothing opened after a close
+        self.assertNotIn(7, termsess.listed(self.key))
+
+# ---------------------------------------------------------------------------------------------- guard: identity
+class PaneGuardRound2(TermBase):
+    """Round 2 review: the pane and a task name one checkout with different strings (F01), leftover wiring with no
+    task (F02), a waiting marker without an open REQ (F03)."""
+
+    def setUp(self):
+        super().setUp()
+        import subprocess
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / "a.txt").write_text("x\n")
+        for a in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", "-c", "user.name=S", "-c", "user.email=s@example.invalid", *a], cwd=str(self.repo),
+                           check=True, capture_output=True)
+        self.top = os.path.realpath(self.repo)
+        self.sub = os.path.join(self.top, "sub")
+        self.posts = []
+        for p in (mock.patch.object(eureka_pane, "_post", lambda c, real, op, keep=None: self.posts.append(
+                      (real, op)) or "running"),
+                  mock.patch.object(termrepos, "register", lambda real: False)):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def listed_pane(self, path, role=True):
+        """Pane 7 listed as `termsess.start` leaves it for `path` (state.json; role.json unless `role` is false)."""
+        d = termsess.pane_path(key_of(path), 7)
+        d.mkdir(parents=True)
+        (d / "state.json").write_text("{}")
+        if role:
+            (d / "role.json").write_text(json.dumps({"role": "eureka", "repo": os.path.realpath(path)}))
+
+    def checkout_task(self):
+        from ccbridge import tasks
+        return tasks.new_task("work", repo=self.top, mode="beacon", worktree=False)
+
+    def open_req(self, repo, rid="REQ-1"):
+        d = self.home / "eureka" / "reqs" / rid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "req.json").write_text(json.dumps(req_doc(rid, repo, "submitted", iso(time.time()))))
+
+    def wire(self):
+        p = os.path.join(self.top, "." + "mcp.json")           # what a checkout-mode job's setup leaves
+        with open(p, "w") as f:
+            f.write('{"mcpServers": {"beacon": {"command": "x"}}}')
+        return p
+
+    def assert_forced(self, why="Eureka pane of repo runs: worktree"):
+        from ccbridge.orch_base import OrchestratorError
+        self.assertEqual(eureka_pane.decide_worktree(self.top, "auto", True), (True, why))
+        with self.assertRaisesRegex(OrchestratorError, "Eureka pane of repo runs in the checkout"):
+            eureka_pane.decide_worktree(self.top, "no", True)
+
+    def case_variant(self):
+        v = os.path.join(os.path.dirname(self.top), os.path.basename(self.top).upper())
+        if not os.path.isdir(v):
+            self.skipTest("case-sensitive file system: no case variant of the checkout")
+        return v
+
+    def test_pane_task_path_identity_pane_opened_in_a_subdirectory_forces_worktree(self):
+        self.listed_pane(self.sub)
+        self.assert_forced()
+
+    def test_pane_task_path_identity_pane_opened_by_a_case_variant_forces_worktree(self):
+        self.listed_pane(self.case_variant())
+        self.assert_forced()
+
+    def test_pane_task_path_identity_legacy_pane_without_role_record(self):
+        """A listed pane without role.json is found through the paths ensure_open was given (an open REQ's)."""
+        self.listed_pane(self.sub, role=False)
+        self.assertEqual(eureka_pane.decide_worktree(self.top, "auto", True), (False, ""))   # nothing names it
+        self.open_req(self.sub)
+        self.assert_forced()
+
+    def test_pane_task_path_identity_task_first_pane_from_subdir_or_case_variant_waits(self):
+        t = self.checkout_task()
+        names = [self.sub] + ([self.case_variant()] if os.path.isdir(self.top.upper()) else [])
+        for name in names:
+            self.assertTrue(eureka_pane.ensure_open({}, name).startswith(f"waiting: the checkout holds task {t.id}'s"))
+        self.assertEqual(self.posts, [])
+
+    def test_pane_task_path_identity_other_checkout_not_counted(self):
+        other = self.tmp / "other"
+        other.mkdir()
+        self.listed_pane(other)
+        self.checkout_task()
+        self.assertEqual(eureka_pane.ensure_open({}, str(other)), "running")
+        self.assertFalse(eureka_pane.pane_listed(self.top))
+
+    def test_pane_waits_for_leftover_wiring_then_opens_once_removed(self):
+        self.open_req(self.sub)
+        mcp = self.wire()                                       # no open task: a failed teardown, a bare job, ...
+        state = eureka_pane.ensure_open({}, self.sub)
+        self.assertTrue(state.startswith(f"waiting: the checkout {self.top} holds beacon wiring no open task "
+                                         f"explains ({mcp})"), state)
+        self.assertEqual(self.posts, [])
+        items = eureka_pane.wiring_items()
+        self.assertEqual([(i["signals"], i["from_task"]) for i in items], [(["req:wiring"], "")])
+        self.assertIn("sub: req_wiring: the checkout", items[0]["lines"]["req:wiring"])
+        self.assertEqual(eureka_pane.retry_waiting({}), [])     # still wired: still waits, wiring untouched
+        self.assertTrue(os.path.exists(mcp))
+        self.assertEqual(self.posts, [])
+        os.unlink(mcp)                                          # the Factory cleaned it up
+        self.assertEqual(eureka_pane.retry_waiting({}),
+                         ["Eureka pane of sub: running (the leftover wiring is gone)"])
+        self.assertEqual(self.posts, [(self.sub, "open")])
+        self.assertEqual(eureka_pane.waiting_panes(), [])
+
+    def test_pane_waits_for_leftover_wiring_claude_beacon_dir_and_after_task_ends(self):
+        self.open_req(self.top)
+        t = self.checkout_task()
+        self.assertIn(t.id, eureka_pane.ensure_open({}, self.top))
+        os.makedirs(os.path.join(self.top, ".claude", "beacon"))
+        t.update(status="abandoned")                            # teardown failed: the wiring stays
+        self.assertEqual(eureka_pane.retry_waiting({}), [])
+        self.assertIn("holds beacon wiring no open task explains", eureka_pane.wiring_items()[0]["attention"])
+        self.assertEqual(self.posts, [])
+
+    def test_waiting_marker_dropped_without_req_in_retry_waiting(self):
+        eureka_pane.mark_waiting(self.top, "t-gone")
+        self.assertEqual(eureka_pane.retry_waiting({}), ["Eureka pane of repo: no longer waits (no open REQ)"])
+        self.assertEqual((self.posts, eureka_pane.waiting_panes()), ([], []))
+
+    def test_waiting_marker_dropped_without_req_in_wiring_items(self):
+        self.checkout_task()
+        eureka_pane.mark_waiting(self.top, "t-x")
+        self.open_req(self.sub, rid="REQ-2")                    # an open REQ of the checkout (by identity): kept
+        self.assertEqual(len(eureka_pane.wiring_items()), 1)
+        (self.home / "eureka" / "reqs" / "REQ-2" / "req.json").write_text(
+            json.dumps(req_doc("REQ-2", self.sub, "done", iso(time.time()))))
+        self.assertEqual(eureka_pane.wiring_items(), [])
+        self.assertEqual(eureka_pane.waiting_panes(), [])
+
 
 # ---------------------------------------------------------------------------------------------- auth, repos
 class Rename(FakeMixin, TermBase):

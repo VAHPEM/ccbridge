@@ -129,6 +129,45 @@ class FactoryEvents(WatchBase):
             self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(t.id)], [])
 
 
+def open_req(repo, rid="REQ-90"):
+    """A minimal open REQ of `repo` (read by eureka_pane.open_reqs): a waiting pane is kept only while one exists."""
+    import json
+    d = config.home() / "eureka" / "reqs" / rid
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "req.json").write_text(json.dumps({"id": rid, "repo": str(repo), "state": "submitted",
+                                            "created": jobs.now_iso(), "updated": jobs.now_iso()}))
+
+
+class EurekaPaneWaitsForWiring(WatchBase):
+    """`req new` / `eureka_pane.ensure_open` while a checkout-mode task is open on the repo: the pane is not opened;
+    the Factory gets ONE `req_wiring` line (watch) and tick's NEEDS YOU line; tick opens the pane once the task ended."""
+
+    def test_eureka_pane_waits_for_wiring_watch_line_tick_and_open_after_end(self):
+        from ccbridge import eureka_pane
+        cfg = dict(config.load(), max_parallel=0)
+        t, _lines = orchestrator.create_task(cfg, str(self.repo), "checkout work", "spec", "- [ ] P1 work\n",
+                                             window=False)
+        self.assertIs(t.data["worktree"], False)
+        open_req(self.repo)                                # the REQ whose `req new` opens the pane
+        posts = []
+        with mock.patch.object(eureka_pane, "_post", lambda c, real, op, keep=None: posts.append(op) or "running"):
+            state = eureka_pane.ensure_open(config.load(), str(self.repo))
+            self.assertTrue(state.startswith(f"waiting: the checkout holds task {t.id}'s wiring"), state)
+            self.assertEqual(posts, [])
+            lines = [ln for ln in watch_lines(rounds=2) if "req_wiring" in ln]
+            self.assertEqual(lines, [f"repo: req_wiring: the checkout holds task {t.id}'s wiring; the Eureka "
+                                     f"pane of repo starts after {t.id} ends or moves to a worktree"])
+            self.assertEqual(posts, [])                    # watch's tick rounds: the task is still open
+            self.assertIn("req_wiring", self.tick_out().partition("NEEDS YOU")[2])
+            self.wait_ended(t)
+            orchestrator.abandon_task(t, config.load(), "the pane's turn")     # tears the task's wiring down
+            self.assertEqual(eureka_pane.leftover_wiring(str(self.repo)), [])
+            out = self.tick_out()
+        self.assertEqual(posts, ["open"])
+        self.assertIn(f"Eureka pane of repo: running (task {t.id} ended or moved)", out)
+        self.assertNotIn("req_wiring", out)
+
+
 class ReqTaskTick(WatchBase):
     """`tick` and a `--req` task's attention items: Eureka's while the REQ's repo has a pane, like `watch`."""
 

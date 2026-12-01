@@ -676,6 +676,11 @@ keeps running) and comes back when the Eureka pane closes. One Eureka pane per r
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
 for Ve's own orchestrator, not a sandbox.
 Not taken 5 min after `req new` while the pane runs: `req_untaken` in `watch` and `tick` (answer its folder-trust prompt).
+The Eureka pane never sees a worker's wiring (its cwd is the checkout). A task on a repo whose Eureka pane is open
+takes a worktree ("Eureka pane of R runs: worktree"); `--worktree no` there is refused. Opening the pane while a
+checkout-mode task is open on the repo, or the checkout still holds beacon wiring no task explains (a failed
+teardown: clean it up), waits instead (`req_wiring` in `watch` and `tick`); `tick` opens it once neither holds, or
+drops the wait when the repo has no open REQ. The checkout is compared by identity (a subfolder or case variant counts).
 
 **Ideas.** `idea park --repo R --text T` keeps an out-of-scope idea for later; `idea list|show`, `idea promote I
 --req REQ` once a REQ was created from it, `idea drop I --why W`. Factory only.

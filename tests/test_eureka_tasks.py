@@ -598,5 +598,80 @@ class AgeNowIso(unittest.TestCase):
         self.assertEqual(orch_reqtasks._age("garbage"), 0.0)
 
 
+class EurekaPaneForcesWorktree(EurekaBase):
+    """A repo whose Eureka pane is listed (running, or opened and exited) never gets a checkout-mode task: the pane's
+    cwd is the checkout and must never see a worker's wiring (`eureka_pane.decide_worktree`)."""
+
+    def pane_listed(self, repo=None):
+        from ccbridge import termsess, webterm
+        d = termsess.pane_path(webterm.repo_key(os.path.realpath(repo or self.repo)), termsess.EUREKA_PANE)
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "state.json").write_text('{"state": "exited"}')
+
+    def test_eureka_pane_forces_worktree_auto(self):
+        from ccbridge import orch_finish
+        self.pane_listed()
+        _c, out, _e = self.new()
+        t = self.newest()
+        self.assertTrue(t.data["worktree"])
+        self.assertIn("Eureka pane of repo runs: worktree", out)
+        self.assertEqual(t.data["worktree_reason"], "Eureka pane of repo runs: worktree")
+        self.assertNotEqual(os.path.realpath(t.data["workdir"]), os.path.realpath(self.repo))
+        self.wait_ended(t)
+        self.assertTrue(orch_finish.is_wired(t.data["workdir"]))          # the worker's wiring went to the worktree
+        self.assertFalse(orch_finish.is_wired(str(self.repo)))            # the checkout was never wired
+        self.assertFalse((self.repo / ".claude").exists())
+
+    def test_eureka_pane_forces_worktree_no_is_refused_and_changes_nothing(self):
+        self.pane_listed()
+        before = sorted(os.listdir(config.tasks_dir())) if config.tasks_dir().is_dir() else []
+        code, out, err = self.new("--worktree", "no", check=False)
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("Eureka pane of repo runs in the checkout", err)
+        self.assertIsNone(self.newest())
+        self.assertEqual(sorted(os.listdir(config.tasks_dir())) if config.tasks_dir().is_dir() else [], before)
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo).strip(), "")
+
+    def test_eureka_pane_forces_worktree_refused_without_a_worktree(self):
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.pane_listed(plain)
+        code, out, err = self.run_cli("task", "new", "--repo", plain, "--spec", self.spec, "--checklist", self.ck,
+                                      "--no-window")
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("a worktree is needed", err)
+        self.assertEqual(tasks.all_tasks(), [])
+        self.assertEqual(os.listdir(plain), [])
+
+    def test_eureka_pane_forces_worktree_not_without_pane(self):
+        _c, out, _e = self.new()
+        self.assertFalse(self.newest().data["worktree"])
+        self.assertIn("works in the checkout", out)
+        self.assertFalse((config.home() / "term").exists())                # the check created nothing
+        self.wait_ended(self.newest())
+
+    def test_eureka_pane_forces_worktree_decision_holds_the_guard_lock(self):
+        """The decision and task.json's `worktree` are written under `eureka_pane.guard_lock()` (ensure_open's lock)."""
+        import fcntl
+        from ccbridge import eureka_pane
+        seen, real_decide = [], eureka_pane.decide_worktree
+
+        def decide(*a, **kw):
+            fd = os.open(str(config.home() / "eureka_guard.lock"), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append("free")
+            except OSError:
+                seen.append("held")
+            finally:
+                os.close(fd)
+            return real_decide(*a, **kw)
+        with mock.patch.object(eureka_pane, "decide_worktree", decide):
+            self.new("--worktree", "yes")
+        self.assertEqual(seen, ["held"])
+        self.assertTrue(self.newest().data["worktree"])
+        self.wait_ended(self.newest())
+
+
 if __name__ == "__main__":
     unittest.main()

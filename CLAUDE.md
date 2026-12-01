@@ -60,7 +60,7 @@ Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on 
 | `ccbridge/eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka (research REQs): `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
 | `ccbridge/orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
-| `ccbridge/eureka_pane.py` / `eureka_launch.py` / `webterm_eureka.py` | Eureka pane 7: open, close, reap / argv / endpoint |
+| `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/close/reap / guard / argv / API |
 | `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `ccbridge/termlaunch.py` | Terminal launcher (Contract B): `pane_command(repo, pane, fresh=)` (0 login shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, pane env (no secret in it) |
 | `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos (Contract C) / rename / delete (Trash) / guards / `repo ...` |

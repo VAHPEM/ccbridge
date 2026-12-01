@@ -16,7 +16,7 @@ from .orch_base import (
 from .orch_finish import backups_in, is_wired
 # check_mast is re-exported: orchestrator.check_mast
 from .orch_mast import check_mast, kept_on_failure, link_warning, _wire_mast  # noqa: F401
-from . import orch_reqtasks
+from . import eureka_pane, orch_reqtasks
 
 
 # --- tasks ---------------------------------------------------------------------------------------
@@ -52,32 +52,14 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top, bool((extra or {}).get("race")))
     sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
-    use_wt, why = False, ""
-    if worktree_mode == "yes":
-        if not can_wt:
-            raise OrchestratorError("--worktree yes needs a git repository with at least one commit")
-        use_wt, why = True, "asked for"
-    elif worktree_mode == "auto" and can_wt:
-        others = tasks.open_tasks_on(top)
-        if others:
-            use_wt, why = True, f"task {others[-1].id} is open on the same repo"
-        elif jobs.active_job_in(top):
-            use_wt, why = True, f"job {jobs.active_job_in(top).id} runs in the checkout"
-        elif worktree.status_lines(top):
-            use_wt, why = True, "the checkout has uncommitted or untracked changes"
     held = mast_protect.held_by(top, mast_info["policy"], mast_info.get("bin"), bhome) if mast_info else []
-    if held:        # pol-rev5 F1: sandboxed Bash may write its cwd, so never --mast in such a checkout
-        if worktree_mode == "no" or not can_wt:
-            raise OrchestratorError(f"--mast refused in the checkout {top}: it holds code that runs outside the "
-                                    f"sandbox ({', '.join(held[:3])}); a worktree is needed (a git repo with a commit)")
-        use_wt, why = True, f"--mast: the checkout holds code that runs outside the sandbox ({held[0]})"
-    if not use_wt and jobs.active_job_in(top):
-        raise OrchestratorError(f"job {jobs.active_job_in(top).id} already runs in {top}; use --worktree")
     mode = mode if mode is not None else cfg["permission_mode"]
-    t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode,
-                       model=model, sets=list(sets or []), allow_labhand=allow_labhand,
-                       allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
-                       **({"plan": plan} if plan else {}))
+    with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
+        use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
+        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt,
+                           model=model, sets=list(sets or []), allow_labhand=allow_labhand,
+                           allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
+                           **({"plan": plan} if plan else {}))
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
     lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")

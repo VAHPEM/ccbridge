@@ -15,14 +15,20 @@ so no extra state file and no writer in the board server outside `/api/term/*`. 
 Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp)` =
 `termsess.start(key, rp, 7, fresh=True)`, `server_close(key)` = `termsess.forget(key, 7)`.
 REQ state is read (never written) from `~/.ccbridge/eureka/reqs/*/req.json` (EUREKA.md "Contracts"); a malformed
-file is skipped. Standard library only."""
+file is skipped. Standard library only.
+
+Worker wiring (`eureka_guard`, re-exported here): the pane's cwd is the checkout, which a checkout-mode task wires;
+the pane must never see that. One flock (`guard_lock()`) serializes `create_task`'s decision (a listed pane of the
+checkout: `--worktree auto` takes a worktree, `--worktree no` is refused before the task exists) and `ensure_open`
+(an open checkout-mode task on the checkout, or leftover wiring: the pane waits, `req:wiring` for the Factory, tick
+opens it later). Checkouts are compared by the identity of their git toplevel, never by path strings."""
 import http.client
 import json
 import os
 import time
 from datetime import datetime
 
-from . import config, termsess
+from . import config, jobs, tasks, termsess
 
 IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
 OPEN_STATES = ("submitted", "working", "input_required")
@@ -165,11 +171,18 @@ def _post(cfg, real, op, keep=None):
 
 
 def ensure_open(cfg, repo):
-    """Open the repo's Eureka pane (idempotent). -> "running" | "already running"; PaneError otherwise."""
+    """Open the repo's Eureka pane (idempotent). -> "running" | "already running" | "waiting: <why>" (an open
+    checkout-mode task's wiring is, or will be, in the checkout, or leftover wiring is: `eureka_guard`; tick opens it
+    later); PaneError otherwise. The check and the open hold `guard_lock()`, as `create_task`'s decision does."""
     from . import termrepos
     real = _real(repo)
     termrepos.register(real)
-    state = _post(cfg, real, "open")
+    with guard_lock():
+        why = wait_reason(real)  # a checkout-mode task, or leftover wiring (also a listed, exited pane: a restart)
+        if why is not None:
+            return mark_waiting(real, why)
+        state = _post(cfg, real, "open")
+        clear_waiting(real)
     if state not in ("running", "already running"):
         raise PaneError(f"the Eureka pane's host did not stay up (state {state or 'unknown'}): see its pane")
     return state
@@ -181,8 +194,10 @@ def is_open(real):
 
 
 def close(cfg, repo):
-    """Close (forget) the repo's Eureka pane through the board server. -> "closed" | "not open"."""
+    """Close (forget) the repo's Eureka pane through the board server. -> "closed" | "not open". A pane that waits
+    for a checkout-mode task waits no more: tick will not open it."""
     real = _real(repo)
+    clear_waiting(real)
     if not is_open(real):
         return "not open"
     _post(cfg, real, "close")
@@ -224,7 +239,7 @@ def reap(cfg, now=None):
     """Close every Eureka pane idle for IDLE_CLOSE s (no open REQ of its repo; newest REQ activity, or the pane's
     launch when later, older than that). -> one line per pane closed or failed."""
     now = time.time() if now is None else now
-    lines = []
+    lines = retry_waiting(cfg)      # panes that waited for a checkout-mode task's end (tick)
     for rp, launched in open_panes():
         if _busy(rp, launched, now):
             continue
@@ -238,3 +253,9 @@ def reap(cfg, now=None):
         except PaneError as e:
             lines.append(f"Eureka pane of {name}: not closed: {e}")
     return lines
+
+
+# --- worker wiring: never in the pane's checkout (eureka_guard) ---------------------------------------
+from .eureka_guard import (checkout_id, checkout_of, clear_waiting, decide_worktree, guard_lock,  # noqa: E402,F401
+                           leftover_wiring, mark_waiting, pane_listed, retry_waiting, wait_reason, wait_text,
+                           waiting_panes, wiring_blocker, wiring_items)

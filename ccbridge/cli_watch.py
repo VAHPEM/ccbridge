@@ -16,6 +16,7 @@ Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided
 (`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked: its line
 says waiting tasks start after `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`: still submitted 5 min
 after `req new` while the pane runs, maybe at Claude Code's folder-trust prompt, which ccbridge never answers;
+`req_wiring`: the Eureka pane waits while a checkout-mode task's wiring is in its checkout (tick opens it after);
 `goal_locked`) and skips the items of
 `--req` tasks while Eureka handles them: the REQ is open and not `req:nopane` (`tick` does the same:
 `board_items(factory=True)`). The Eureka pane gets `req_new`,

@@ -18,7 +18,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
-from ccbridge import cli_watch, config, eureka_store as store, orch_reqtasks, orchestrator, tasks  # noqa: E402
+from ccbridge import cli_board, cli_watch, config, eureka_store as store, jobs, orch_reqtasks, orchestrator  # noqa: E402
+from ccbridge import tasks  # noqa: E402
 from test_eureka_store import BRIEF  # noqa: E402
 
 
@@ -126,6 +127,138 @@ class FactoryEvents(WatchBase):
         self.assertTrue(any(ln.startswith(t.id) for ln in lines), lines)       # no pane: the Factory handles it
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
             self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(t.id)], [])
+
+
+class ReqTaskTick(WatchBase):
+    """`tick` and a `--req` task's attention items: Eureka's while the REQ's repo has a pane, like `watch`."""
+
+    def reviewed_req_task(self):
+        rid = self.experiment()
+        self.new("--req", rid, "--set", "x=1")
+        t = self.newest()
+        self.wait_ended(t)                       # review: "all problems settled", an attention item
+        return rid, t
+
+    def tick(self):
+        """-> (the board's lines about tasks, the NEEDS YOU part, ids of tick_items' items)."""
+        board, _, needs = self.ok("tick", "--no-window").partition("NEEDS YOU")
+        _text, items = orchestrator.tick_items(config.load(), window=False)
+        return board, needs, [i["id"] for i in items]
+
+    def test_req_task_hidden_in_tick_while_pane_lives(self):
+        rid, t = self.reviewed_req_task()
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+            board, needs, ids = self.tick()
+        line = [ln for ln in board.splitlines() if t.id in ln]
+        self.assertEqual(len(line), 1, board)
+        self.assertIn(f" · Eureka {rid}", line[0])
+        self.assertNotIn(t.id, needs)
+        self.assertNotIn(t.id, ids)
+        self.assertIn("Nothing needs the orchestrator right now.", board)
+
+    def test_req_task_hidden_in_tick_until_nopane(self):
+        rid, t = self.reviewed_req_task()
+        doc = store.read_req(rid)
+        doc["created"] = doc["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 400))
+        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=False):
+            board, needs, ids = self.tick()
+        self.assertIn(f"req_nopane", needs)
+        self.assertIn(f"{t.id}: all problems settled", needs)
+        self.assertIn(t.id, ids)
+        self.assertIn(f" · Eureka {rid}", board)
+
+    def test_req_task_hidden_in_tick_wait_does_not_return_for_it(self):
+        _rid, t = self.reviewed_req_task()
+        self.another_running_job()
+        # an empty baseline: every item the tick sees is fresh, as if it appeared during the wait
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
+                mock.patch.object(cli_board, "_tick_baseline", return_value={}):
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", "1", "--interval", "0.2")
+        self.assertEqual(code, 3, out + err)
+        self.assertNotIn(f"{t.id}: ", out)
+
+    def another_running_job(self):
+        """Another task's job keeps running: only a fresh item ends a `tick --wait`."""
+        with mock.patch.dict(os.environ, {"FAKE_BEACON_SLEEP": "60"}):
+            self.new("--worktree", "yes")
+        other = self.newest()
+        self.addCleanup(self.run_cli, "task", "abandon", other.id, "--why", "the test is over")
+        self.assertEqual(other.status(), "running")
+
+    def test_req_task_hidden_in_tick_wait_returns_when_its_req_ends_mid_wait(self):
+        rid, t = self.reviewed_req_task()
+        self.another_running_job()
+        rounds = []
+
+        def end_req(_cfg):                      # the REQ ends in the wait's 2nd round, after the baseline
+            rounds.append(1)
+            if len(rounds) == 2:
+                store.transition(rid, "canceled", "eureka", "test")
+            return []
+
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
+                mock.patch.object(orch_reqtasks, "reap_panes", side_effect=end_req):
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", "5", "--interval", "0.2")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(len(rounds), 2, out)
+        self.assertIn(f"{t.id}: all problems settled", out)
+
+    def test_req_task_visible_to_eureka_in_its_tick_wait_baseline(self):
+        _rid, t = self.reviewed_req_task()
+        self.another_running_job()
+        me = ("eureka", os.path.realpath(self.repo))        # listed before the wait began: not fresh
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
+                mock.patch.object(orch_reqtasks, "caller", return_value=me):
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", "1", "--interval", "0.2")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn(f"{t.id}: all problems settled", out)
+
+    def test_req_task_hidden_in_tick_start_after_a_resource_wait(self):
+        rid = self.experiment()
+        t = self.queued(req=rid)
+        t.update(waiting_for=["gpu"], queued_reason="gpu is held")     # as a start refused for a resource leaves it
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+            text, items = orchestrator.tick_items(config.load(), window=False)
+        self.assertIn(f"started queued task {t.id}", text)
+        self.assertEqual([i for i in items if i["id"] == t.id], [])
+        self.wait_ended(tasks.resolve(t.id))
+
+    def test_req_task_hidden_in_tick_not_after_req_cancel(self):
+        rid, t = self.reviewed_req_task()
+        self.ok("req", "cancel", rid, "--why", "the Factory no longer needs this experiment")
+        for alive in (False, True):             # a terminal REQ is nobody's to handle, pane or not
+            with mock.patch.object(orch_reqtasks, "pane_alive", return_value=alive):
+                board, needs, ids = self.tick()
+            self.assertIn(f"{t.id}: all problems settled", needs)
+            self.assertIn(t.id, ids)
+            self.assertIn(f" · {rid} canceled", board)
+            self.assertNotIn(f"Eureka {rid}", board)
+
+    def test_req_task_hidden_in_tick_not_after_req_cancel_start_after_a_resource_wait(self):
+        rid = self.experiment()
+        t = self.queued(req=rid)
+        t.update(waiting_for=["gpu"], queued_reason="gpu is held")
+        def end_req(_cfg):                       # after the start, before the board: a canceled REQ starts nothing
+            store.transition(rid, "canceled", "eureka", "test")
+            return []
+
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
+                mock.patch.object(orch_reqtasks, "reap_panes", side_effect=end_req):
+            _text, items = orchestrator.tick_items(config.load(), window=False)
+        signals = [s for i in items if i["id"] == t.id for s in i["signals"]]
+        self.assertTrue(any(s.startswith("started:") for s in signals), items)
+        self.wait_ended(tasks.resolve(t.id))
+
+    def test_req_task_visible_to_eureka_in_its_tick(self):
+        rid, t = self.reviewed_req_task()
+        me = ("eureka", os.path.realpath(self.repo))
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
+                mock.patch.object(orch_reqtasks, "caller", return_value=me):
+            board, needs, ids = self.tick()
+        self.assertIn(f"{t.id}: all problems settled", needs)
+        self.assertIn(t.id, ids)
+        self.assertIn(f" · Eureka {rid}", board)
 
 
 class NoStore(WatchBase):

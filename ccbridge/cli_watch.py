@@ -17,7 +17,8 @@ Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided
 says waiting tasks start after `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`: still submitted 5 min
 after `req new` while the pane runs, maybe at Claude Code's folder-trust prompt, which ccbridge never answers;
 `goal_locked`) and skips the items of
-`--req` tasks (Eureka handles them) unless their REQ has no pane (`req:nopane`). The Eureka pane gets `req_new`,
+`--req` tasks while Eureka handles them: the REQ is open and not `req:nopane` (`tick` does the same:
+`board_items(factory=True)`). The Eureka pane gets `req_new`,
 `req_reply`, `req_budget_exhausted` and only its repo's `--req` task items; its rounds start only those tasks."""
 import os
 import sys
@@ -141,12 +142,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     if role == "eureka":
         items = [i for i in items if i["id"] in all_t and only(all_t[i["id"]])]
         items += orchestrator.eureka_items(cfg, "eureka", repo)
-    else:
-        mine = [i for i in items if not (i["id"] in all_t and all_t[i["id"]].data.get("req"))]
-        if len(mine) != len(items):
-            nopane = orchestrator.nopane_reqs()
-            mine = [i for i in items if i in mine or all_t[i["id"]].data.get("req") in nopane]
-        items = mine + orchestrator.eureka_items(cfg, "factory")
+    else:       # `tick_items` left out the --req tasks' items that are Eureka's
+        items += orchestrator.eureka_items(cfg, "factory")
 
     def plan_of(tid):
         t = all_t.get(tid)

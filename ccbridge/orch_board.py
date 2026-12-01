@@ -2,7 +2,7 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import digest, jobs, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
+from . import config, digest, eureka_store, jobs, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -135,7 +135,7 @@ def board(cfg, include_done=3):
     """`ccbridge board`: decides the races that have a winner now (not inside a worker), then the board."""
     with jobs.ps_snapshot():        # one `ps` for every liveness check of this board
         events = _settle(cfg)
-        text, items = board_items(cfg, include_done)
+        text, items = board_items(cfg, include_done, factory=False)
     return ("\n".join(events) + "\n\n" if events else "") + text, bool(items)
 
 
@@ -154,6 +154,7 @@ def _line(v, indent="  "):
     return (f"{indent}{v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
             f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
             f"p{len(v['proposed'])}"
+            + (_req_mark(v["req"], v.get("req_state")) if v.get("req") else "")
             + (f" · lost to {v['lost_to']}" if v.get("lost_to") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
@@ -173,16 +174,40 @@ def _race_header(rid):
             + f" (`ccbridge race {rid}`)")
 
 
-def board_items(cfg, include_done=3):
+def _req_mark(rid, state):
+    """A `--req` task's mark: Eureka's to steer and finish only while its REQ is open, else the REQ's state."""
+    return f" · Eureka {rid}" if state in eureka_store.OPEN else f" · {rid} {state or 'not found'}"
+
+
+def _req_states():
+    """{REQ id: state}; no goal / REQ ever: nothing is read or created."""
+    if not (config.home() / "eureka").is_dir():
+        return {}
+    return {r["id"]: r.get("state") for r in eureka_store.all_reqs()}
+
+
+def _eurekas(states):
+    """The REQs whose `--req` tasks' items are Eureka's, not the Factory's: open and not req:nopane. A terminal REQ
+    is never one: `nopane_reqs` holds open REQs only, so nobody else would show its task's items."""
+    return {rid for rid, state in states.items() if state in eureka_store.OPEN} - orch_reqtasks.nopane_reqs()
+
+
+def board_items(cfg, include_done=3, factory=None):
     """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator]).
     Read-only (the baseline of `tick` uses it): `board` / `tick_items` decide the races before it. A race's open
     siblings are listed together under their race's line; its winner's item carries `race:<id>:won:<task>`.
-    One `ps` snapshot and one status per task for the whole board."""
+    One `ps` snapshot and one status per task for the whole board.
+    `factory` (the Factory's view): a `--req` task keeps its line but has no attention item while its REQ is
+    Eureka's (`_eurekas`); with req:nopane or a terminal REQ the Factory is who sees it. None: the caller's view
+    (the Factory unless an Eureka pane): `tick`'s baseline must hide what its rounds hide, so an item that stops
+    being Eureka's during a `--wait` is new. `board` passes False: it lists every item."""
     with jobs.ps_snapshot():
-        return _board_items(cfg, include_done)
+        if factory is None:
+            factory = orch_reqtasks.caller()[0] != "eureka"
+        return _board_items(cfg, include_done, factory)
 
 
-def _board_items(cfg, include_done):
+def _board_items(cfg, include_done, factory):
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
     live = [t for t in ts if sts[t.id] not in tasks.FINAL]
@@ -192,10 +217,13 @@ def _board_items(cfg, include_done):
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
     rows, groups, limited = [], {}, []         # rows: a task line, or ("race", rid) where the race's group goes
     todo, items = [], []
+    states = _req_states() if any(t.data.get("req") for t in live) else {}
+    eurekas = None                             # computed once, and only if a --req task needs somebody
     for t in live:
         v = task_view(cfg, t, held, queued, sts[t.id])
         rid = t.data.get("race")
         v["lost_to"] = t.data.get("race_lost_to") if v["status"] == "lost" else None
+        v["req_state"] = states.get(v["req"])
         if v.get("usage"):
             limited.append(v)
         if rid:
@@ -209,6 +237,10 @@ def _board_items(cfg, include_done):
         won = orch_race.winner_note(t) if rid else None
         if won:
             a, sig = won[0] + (f"; {a}" if a else ""), sorted(set(sig) | {won[1]})
+        if a and factory and v["req"]:
+            eurekas = _eurekas(states) if eurekas is None else eurekas
+            if v["req"] in eurekas:
+                a = None
         if a:
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
@@ -263,7 +295,8 @@ def tick_items(cfg, window=True, only=None):
     started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
     orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`).
     `only(task) -> bool`: start only those queued tasks; None: decided by the caller's role (an Eureka pane starts only
-    its repo's `--req` tasks; the Factory also releases `waiting_req` tasks and reaps idle Eureka panes)."""
+    its repo's `--req` tasks; the Factory also releases `waiting_req` tasks, reaps idle Eureka panes and gets no
+    item of a `--req` task that is Eureka's: `board_items(factory=True)`)."""
     with jobs.ps_snapshot():
         factory = only is None
         if factory:
@@ -306,7 +339,10 @@ def _tick_items(cfg, window, only=None, factory=True):
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
-    text, items = board_items(cfg)
+    text, items = board_items(cfg, factory=factory)
+    if factory and extra:       # a --req task's `started:` item: the same rule as its attention
+        eurekas = _eurekas(_req_states())
+        extra = [i for i in extra if tasks.resolve(i["id"]).data.get("req") not in eurekas]
     reqs = eureka_attention(cfg) if factory else []
     if reqs:
         text = text.replace("Nothing needs the orchestrator right now.", "NEEDS YOU (the orchestrator):")

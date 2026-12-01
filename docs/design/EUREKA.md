@@ -405,3 +405,9 @@ and this integration task (docs, final contract, cross-task check, lessons).
 12. Legacy panes 4-6 keep their "stopped on load" behaviour; pane 7 is exempt by number. Recommended: keep; a later cleanup may drop 4-6.
 13. `repo rename` while a REQ is open would leave req.json pointing at the old path. Recommended: refused while a REQ of the repo is open (`termrepos.in_use`); terminal REQs keep the old path as history.
 14. The Factory's watch skips `--req` task items (Eureka handles them); with no Eureka pane (board down) nobody would. Recommended: `eureka_items` adds `req:nopane` for an open REQ whose repo has no running pane 7 for more than 5 min, printed to the Factory (`ccbridge eureka open --repo R`), and the Factory's watch then shows that repo's `--req` items too.
+
+## Lessons from the live runs
+
+Traps and rules from the first live runs (30 Nov - 1 Dec 2026): `docs/LESSONS.md`, from "Panes ccbridge opens meet
+Claude Code's own prompts" to "Review the fix rounds too" (REQ budgets, locked rules, answers, tick / watch,
+python 3.9); the review-demo trap is under "Checklist verifies", the APFS name rule under "macOS file identity".

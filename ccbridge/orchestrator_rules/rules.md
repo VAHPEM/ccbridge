@@ -95,5 +95,5 @@ any conflict.
 - **REQs**: discovery after a locked goal; experiment for a decision costly to reverse. Dependents `task new
   --after REQ` start after `req ack`; on `req_done`: decision in their specs, then `req ack` exactly once
   (verdict table, follow-ups, return paths, `idea park`: skill). Never finish, steer or verify `--req` tasks.
-- `req_untaken`: a folder-trust prompt? Only Ve answers it.
+- `req_untaken`: a trust or MCP prompt? Only Ve answers it.
 - Eureka pane: its repo's tasks get a worktree (`--worktree no` refused); `req_wiring`: waits.

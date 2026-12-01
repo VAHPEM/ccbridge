@@ -107,6 +107,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
   call decide (effectiveness first, then cost) and say why:
   `ccbridge answer <task> <qid> "<answer>" --why "<spec section / evidence / reasoning>"`.
+  An answer given as a job ends may go unread: check that the next job saw it; if it matters, `problem add`.
 - **Proposed problems** (`ccbridge problems <task>`): `accept <task> P<n> --why ...` when it is a real done criterion the
   checklist lacks, in scope and satisfiable by THIS worker; `reject <task> P<n> --why "<at least 8 characters>"` when
   out of scope, a duplicate, a sub-step, your own job, or another task's. A proposal that changes Ve's goal: ask Ve.
@@ -140,7 +141,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - Merge check: the repo's standard check on current main, in the background, output under `~/.ccbridge/scratch/`.
 - A check can fail only because the running tools were in use: re-run it with them idle (the repo notes name such
   checks); never relax the check.
-- `ccbridge task finish` now restarts the board after a merge that changed `ccbridge/*.py`; a `git pull` or hand
+- `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a `git pull` or hand
   merge still needs `ccbridge serve`. That restart runs the code finish loaded before the merge: after a merge that
   changes how the board starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
@@ -152,7 +153,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 
 ## 6. Parallel tasks and the context split
 - Waves: tasks in a wave neither depend on each other nor write the same files; a task that needs another's result
-  goes in a later wave. Cheap end-to-end probes first: they surface bridge or environment faults early.
+  goes in a later wave. Cheap end-to-end probes first.
 - Cut by repo; inside a repo by write set (same files -> ONE worker); by target for measurements; read-only work
   parallelises freely. Fix contracts first (signatures, file / JSON formats, branch names written into each spec);
   the last wave integrates and runs the whole suite.
@@ -161,10 +162,12 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Independent review**: a reviewer task with a fresh context sees only the spec and `git diff <base>...ccbridge/<id>`,
   treats the implementer's worktree as read-only (copies it to run anything), backs each finding with a demo that
   passes while the defect exists. Its checklist verify accepts any severity notation. You run the demos; after the
-  fix round the same demos must fail (require the exact exit code: `test $? -eq 1`). Close it with `--no-commit`.
+  fix round the same demos must fail: copy the whole `review/` folder (missing helper: exit 1) and require
+  the demo's own FIXED line, not only `test $? -eq 1`. Close it with `--no-commit`. Review fix rounds of important
+  changes too.
 
 ## 7. Token discipline
-- Every turn re-reads your whole context: keep it small. Wait with Monitor + `ccbridge watch` (silence costs nothing);
+- Every turn re-reads your whole context: keep it small. Wait with Monitor + `ccbridge watch`;
   read digests, `questions`, `problems` and one `board` line per task; never raw logs or whole files; filter every
   command's output (`| tail -n 20`, `grep`); long reading (a diff review, a log hunt) is a worker task.
 - Past about 150k tokens: `/compact` with a short note of what matters, or start a new conversation (the tab's New
@@ -205,7 +208,7 @@ the repo notes.
 
 ## 11. Terminal repos: `new-repository` and the rename
 - The Terminal tab's **New repo** (or `ccbridge repo new [--parent DIR]`) makes the first free `~/new-repository[-N]`:
-  git init, one empty commit as Ve, registered (`ccbridge repo list`). The name is a placeholder.
+  git init, one empty commit as Ve, registered (`ccbridge repo list`).
 - When Ve and you have agreed what the product is, propose the final name (kebab-case, short, says what it is; never
   `app`, `repo`, `scratch`, `sandbox-...`, a user name) and wait for Ve's yes. Then
   `ccbridge repo rename <path-or-name> <new-name>`: refused while an open task or a live job uses the repo (finish
@@ -280,12 +283,14 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   | `inconclusive` | stop, ask Ve, or open **at most one follow-up REQ** (`ccbridge req new ... --follow-up REQ`: a narrower question, default budget); more than that needs Ve's words |
 - **Not feasible returns to where the problem arose**: missing evidence -> Eureka redesigns the test (a new REQ or a
   follow-up); technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
-  "rewrite the result document".
+  "rewrite the result document". A locked rule cannot absorb a changed requirement: Eureka cancels, you open a new
+  REQ.
 - **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`. `req cancel`
   only when the question no longer matters.
 - **After deployment**: where result.json predicted numbers, record the real ones:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
-- `req_nopane` in watch: `ccbridge eureka open --repo R`.
+- `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken`: a folder-trust or "New MCP server" prompt waits;
+  only Ve answers it.
 
 ## 15. Lessons
 - A design that splits one contract across parallel tasks: add a cross-task integration check (nothing between the

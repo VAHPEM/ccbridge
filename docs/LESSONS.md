@@ -49,6 +49,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** compare `(st_dev, st_ino)` of the path and its ancestors (`termguard`); re-check identity right before a
   destructive move (`termguard.same_folder`). A timeout does not mean nothing happens: after a Finder timeout there
   is no fallback move. Tests `tests/test_repo_delete_r3.py`.
+- **Rule:** names too: APFS ignores case, so compare repo / file names case-insensitively or by `(st_dev, st_ino)`,
+  per-name files (notes, overrides) included.
 
 ## `~/.Trash` cannot be listed
 - **Trap:** checking a delete by looking in `~/.Trash`.
@@ -97,6 +99,10 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the empty path, the crash exited 1, the check read that as "fixed", and the verify was refused as already passing.
 - **Rule:** take the tree as `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`; a crash (Traceback, missing file) is a
   failure, never the expected exit code.
+- **Showed up:** a review demo copied without its helper module (`review/demo_lib/`) crashed with exit 1, which
+  `test $? -eq 1` read as "fixed" (a worker caught it).
+- **Rule:** copy the reviewer's whole `review/` folder; the verify requires the demo's own FIXED line, not only its
+  exit code.
 
 ## Headless vs interactive transcripts
 - **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
@@ -268,3 +274,51 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** linking a second task to a step that already has one.
 - **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
 - **Rule:** give each task its own plan step.
+
+## Panes ccbridge opens meet Claude Code's own prompts
+- **Trap:** taking an auto-opened pane (Eureka's) for working because it runs.
+- **Showed up:** folder trust on a repo never opened interactively; "New MCP server found" when the checkout held a
+  worker's MCP config file. Only Ve may answer those prompts.
+- **Rule:** ccbridge warns, never answers (`req_untaken` after 5 min; `req_wiring`); a task on a repo whose Eureka
+  pane runs gets a worktree (`eureka_guard`), so the pane never sees worker wiring.
+
+## `tick` and `watch` must carry the same signals
+- **Trap:** adding a signal or a filter to `watch` only; the Factory polls with `tick`.
+- **Showed up:** `req_untaken` / `req_nopane` were in `watch` only; `tick` told the Factory to finish an Eureka `--req`
+  task.
+- **Rule:** every signal must reach both: the Factory's `tick` lists every `orch_reqtasks.eureka_items` signal
+  `watch` does, and `tick --wait` returns for a new one. Hide a `--req` task's items only while its REQ is open and
+  not `req:nopane`; a terminal REQ's task is visible again.
+
+## Python 3.9 and elapsed-time signals
+- **Trap:** `datetime.fromisoformat` rejects `+0700` (`jobs.now_iso`'s format) before Python 3.11.
+- **Showed up:** a time-based signal was dead under 3.9 while its tests, which wrote their own timestamp format,
+  passed.
+- **Rule:** run the tests a change touches under `/usr/bin/python3` (3.9) too; parse with `%z`
+  (`orch_reqtasks._age`); test time-based signals with the real format.
+
+## A REQ's session budget counts lost and continued jobs
+- **Trap:** planning one session per arm or step.
+- **Showed up:** REQ-4 ran out before measuring: a job lost in a Mac crash and the resumes after a question counted
+  too (`tasks.run_usage` leaves out only sessions ended on a usage / rate limit).
+- **Rule:** an Eureka plan leaves spare sessions.
+
+## A locked rule cannot absorb a changed requirement
+- **Trap:** answering a REQ whose locked rule no longer fits what is wanted.
+- **Showed up:** Ve delegated the human review that the rule demanded.
+- **Rule:** Eureka cancels and the Factory opens a new REQ; a second follow-up needs Ve's approval in his words.
+
+## An answer given while a job is ending may never be read
+- **Trap:** taking "answered" for "applied".
+- **Showed up:** a question's decision showed up unapplied once.
+- **Rule:** after `answer`, check that the next job saw it; add a problem when it matters.
+
+## Review the fix rounds too
+- **Trap:** reviewing a change once and merging its fixes unreviewed.
+- **Showed up:** independent reviews with demos found 10 real defects in the Eureka run (lost releases, python 3.9,
+  APFS case, terminal-REQ visibility, path identity, leftover wiring), several in fixes of earlier findings.
+- **Rule:** keep reviewing the fix rounds of an important change.
+
+## Run whole suites serially while jobs run
+- **Trap:** the parallel whole suite (`tests/run_parallel.py`) next to worker jobs: three Mac reboots happened then.
+- **Rule:** while jobs run, `python3 -m pytest -q tests`.

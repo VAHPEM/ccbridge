@@ -189,6 +189,83 @@ class TestRepoDelete(DeleteBase):
         self.assertNotIn(self.path, termrepos._read_status())
 
 
+class TestRepoDeleteAlias(DeleteBase):
+    def test_repo_delete_alias_is_not_namesake(self):
+        """APFS ignores case: `.../NEW-REPOSITORY` in sessions.json is the deleted folder, not another repo."""
+        (self.work / "CaseProbe").touch()
+        if not (self.work / "caseprobe").exists():
+            self.skipTest("case-sensitive file system: another case spelling is another folder")
+        termlaunch._write_json(termrepos.term_dir() / "sessions.json",
+                               {f"{self.work / 'NEW-REPOSITORY'}#1": "sid-a"})
+        ov = termlaunch.override_path("new-repository")
+        ov.parent.mkdir(parents=True, exist_ok=True)
+        ov.write_text("this repo's")
+        termdelete.delete(self.path, confirm_name="new-repository", mover=self.mover)
+        self.assertFalse(ov.exists())
+
+
+class TestRepoDeleteAliasState(DeleteBase):
+    """P10: sessions keys, registry rows and pane dirs under another spelling of the deleted folder are its own."""
+    def setUp(self):
+        super().setUp()
+        (self.work / "CaseProbe").touch()
+        if not (self.work / "caseprobe").exists():
+            self.skipTest("case-sensitive file system: another case spelling is another folder")
+        self.alias = str(self.work / "NEW-REPOSITORY")
+        self.sessions = termrepos.term_dir() / "sessions.json"
+        self.before = {f"{self.alias}#1": "sid-a", "/elsewhere#1": "sid-b"}
+        termlaunch._write_json(self.sessions, self.before)
+        termrepos._write_registry(termrepos._read_registry() + [{"name": "NEW-REPOSITORY", "path": self.alias}])
+        self.key = termrepos.pane_keys(self.alias)[0]
+        (termsess.pane_dir(self.key, 1) / "state.json").write_text(
+            json.dumps({"state": "exited", "repo": self.alias}))
+        self.pane = termrepos.pane_dir_path(self.key, 1)
+
+    def assert_gone(self):
+        self.assertEqual(json.loads(self.sessions.read_text()), {"/elsewhere#1": "sid-b"})
+        self.assertFalse(self.pane.exists())
+        self.assertEqual(termrepos.extra_repos(), [])
+        self.assertNotIn(self.alias, termrepos.known_paths())
+
+    def test_repo_delete_alias_state_is_set_aside(self):
+        stopped, real_stop = [], termsess.stop
+        with mock.patch.object(termsess, "stop", lambda k, p: stopped.append((k, p)) or real_stop(k, p)):
+            termdelete.delete(self.path, confirm_name="new-repository", mover=self.mover)
+        self.assertIn((self.key, 1), stopped)
+        self.assert_gone()
+
+    def test_repo_delete_alias_state_restored_when_the_move_fails(self):
+        def fail(real):
+            raise OSError("disk")
+        with self.assertRaisesRegex(ValueError, "delete failed"):
+            termdelete.delete(self.path, confirm_name="new-repository", mover=fail)
+        self.assertEqual(json.loads(self.sessions.read_text()), self.before)
+        self.assertTrue((self.pane / "state.json").exists())
+
+    def test_repo_delete_alias_state_cleaned_when_a_dead_delete_is_finished(self):
+        """The folder is gone then, so identity says nothing: the delete's record names the spellings."""
+        def die(real):                                         # killed right after the move: nothing cleaned up
+            self.mover(real)
+            raise KeyboardInterrupt
+        own = termdelete._own
+
+        def keep_record(real, token, **changes):               # a dead process never drops its record
+            return bool(changes) and own(real, token, **changes)
+        with mock.patch.object(termdelete, "_drop_rows"), mock.patch.object(termdelete, "_own", keep_record), \
+                mock.patch.object(termdelete, "_set_aside", return_value=self.t / "none"):
+            with self.assertRaises(KeyboardInterrupt):
+                termdelete.delete(self.path, confirm_name="new-repository", mover=die)
+        doc = termrepos._read_status()
+        doc[self.path].update(pid=999999)
+        termdelete._write_status(doc)
+        ov = termlaunch.override_path("new-repository")
+        ov.parent.mkdir(parents=True, exist_ok=True)
+        ov.write_text("this repo's")
+        self.assertEqual(termdelete.finish_stale(), [self.path])
+        self.assert_gone()
+        self.assertFalse(ov.exists())
+
+
 class TestRepoDeleteTrash(DeleteBase):
     def refuse_finder(self):
         return mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("not allowed"))

@@ -4,12 +4,14 @@
 Order (review R2 B04, N2): under the start lock `resources.lock()` then the registry flock (lock order: start lock
 first) check everything and record the repo as "renaming" (`termrepos.put_status`: `termsess.start` refuses its panes
 meanwhile); stop every pane 0..7 (`termsess.PANES`, both key forms, R2 B01) outside the locks; then under both locks
-again re-check (a task or job may have started meanwhile), move the folder and migrate what is keyed by its path or
-name: the registry, `sessions.json`, the pane directories, this repo's Claude Code conversations (R2 B02: only the
-transcripts `sessions.json` maps to this repo or whose recorded `cwd` lies in it; the whole slug folder only when no
-other known repo shares the slug), the per-name override / notes / reports (R2 B03: copied, not moved, when another
-known repo has the same name; a target that exists is kept and reported). Each step has an undo; a failing step undoes
-the ones before it: "rolled back" only when every undo worked, else "partially rolled back" naming what stayed.
+again re-check (a task or job may have started meanwhile), move the folder and migrate what is keyed by its path (in
+every spelling of the folder, by identity: `spellings_of`) or name: the registry, `sessions.json`, the pane
+directories, this repo's Claude Code conversations (R2 B02: only the transcripts `sessions.json` maps to this repo or
+whose recorded `cwd` lies in it; the whole slug folder only when no other known repo shares it, by identity), the
+per-name override / notes / reports (R2 B03: copied, not moved, when another known repo shares the file, by identity:
+`namesake_of`, delete's rule too, as APFS ignores case; a target that exists is kept and reported). Each step has an
+undo; a failing step undoes the ones before it: "rolled back" only when every undo worked, else "partially rolled
+back" naming what stayed.
 Every outcome goes to `rename.log` and the repo's status (renamed | failed | partial, with the reason). Panes are not
 restarted: a failed rename leaves them startable (no "renaming" mark left), a done one starts in the new path."""
 import json
@@ -23,11 +25,20 @@ from pathlib import Path
 from . import config, resources, termguard, termrepos as tr
 
 
-def _stop_panes(real):
-    """Stop every pane of the repo under every key form. -> [(key, pane)] that were running."""
+def spellings_of(real):
+    """`real` first, then every other stored spelling (registry, task repos, `sessions.json`) of the same folder, by
+    identity (APFS ignores case). Call while the folder exists: after a move only `real` is left."""
+    paths = ([r["path"] for r in tr._read_registry()] + tr._task_repos()
+             + [k.rpartition("#")[0] for k in tr._sessions()])
+    return [real] + sorted({p for p in paths if isinstance(p, str) and os.path.isabs(p) and p != real
+                            and termguard.same(p, real)})
+
+
+def _stop_panes(*paths):
+    """Stop every pane of the repo under every key form of every path. -> [(key, pane)] that were running."""
     from . import termsess
     was = []
-    for key in tr.pane_keys(real):
+    for key in [k for p in paths for k in tr.pane_keys(p)]:
         for pane in tr.PANES:
             if tr.pane_dir_path(key, pane).is_dir():
                 if termsess.status(key, pane).get("state") == "running":
@@ -36,44 +47,37 @@ def _stop_panes(real):
     return was
 
 
-def _move_tree(src, dst):
-    """Move `src` to `dst`; when `dst` exists merge the files into it (never overwriting one). -> undo."""
+def _move_tree(src, dst, undos):
+    """Move `src` to `dst`; when `dst` exists merge the files into it (never overwriting one). Undos -> `undos`."""
     src, dst = Path(src), Path(dst)
     if not dst.exists():
         os.rename(src, dst)
-        return lambda: os.rename(dst, src)
-    return _move_items([(item, dst / item.name) for item in sorted(src.iterdir())], src)
+        undos.append(lambda: os.rename(dst, src))
+    else:
+        _move_items([(item, dst / item.name) for item in sorted(src.iterdir())], undos, src)
 
 
-def _move_items(pairs, src_dir=None):
-    """Move each (a, b) whose b is free; remove `src_dir` when it ends up empty. -> undo."""
-    moved, made = [], []
+def _move_items(pairs, undos, src_dir=None):
+    """Move each (a, b) whose b is free; remove `src_dir` when it ends up empty. Each step's undo goes to `undos`
+    as it is made, so a later failure loses none."""
     for a, b in pairs:
         if not b.parent.exists():
             b.parent.mkdir(parents=True)
-            made.append(b.parent)
+            undos.append(b.parent.rmdir)
         if not os.path.lexists(b):
             os.rename(a, b)
-            moved.append((a, b))
-    removed = False
+            undos.append(lambda a=a, b=b: os.rename(b, a))
     if src_dir is not None:
         try:
             src_dir.rmdir()
-            removed = True
         except OSError:
-            pass
-
-    def undo():
-        if removed:
-            src_dir.mkdir()
-        for a, b in reversed(moved):
-            os.rename(b, a)
-        for d in reversed(made):
-            d.rmdir()
-    return undo
+            return
+        undos.append(src_dir.mkdir)
 
 
-def _set_sessions(old, new):
+def _edit_sessions(edit):
+    """Run `edit(data)` on `sessions.json` under its flock, writing it when changed. -> {key: value before (None:
+    absent)} of the keys that changed."""
     import fcntl
     from . import termlaunch
     d = tr.term_dir()
@@ -81,17 +85,49 @@ def _set_sessions(old, new):
         fcntl.flock(lk, fcntl.LOCK_EX)
         data = tr._sessions()
         before = dict(data)
-        for k in list(data):
-            path, sep, pane = k.rpartition("#")
-            if sep and path == old:
-                data[f"{new}#{pane}"] = data.pop(k)
+        edit(data)
         if data != before:
             termlaunch._write_json(d / "sessions.json", data)
-    return before != data
+    return {k: before.get(k) for k in set(before) | set(data) if before.get(k) != data.get(k)}
 
 
-def _migrate_pane_dirs(old, new):
-    undos = []
+def _restore_sessions(changed):
+    def edit(data):
+        for k, v in changed.items():
+            if v is None:
+                data.pop(k, None)
+            else:
+                data[k] = v
+    _edit_sessions(edit)
+
+
+def _set_sessions(olds, new, undos):
+    """Re-key the conversations of the paths `olds` (the first wins a pane) to `new`. The undo puts back exactly what
+    each changed key held (an overwritten stale `new#N` too). -> kept: the keys left because their pane was taken."""
+    kept = []
+
+    def edit(data):
+        taken = set()
+        for old in olds:
+            for k in list(data):
+                path, sep, pane = k.rpartition("#")
+                if not sep or path != old:
+                    continue
+                if pane in taken:
+                    kept.append(f"sessions.json {k} left as is (pane {pane} has another conversation)")
+                    continue
+                taken.add(pane)
+                data[f"{new}#{pane}"] = data.pop(k)
+    changed = _edit_sessions(edit)
+    if changed:
+        undos.append(lambda: _restore_sessions(changed))
+    return kept
+
+
+def _migrate_pane_dirs(old, new, undos=None):
+    """Move the pane dirs to the new path's keys and repoint their records. Each undo goes to `undos` as its step is
+    made. -> undos."""
+    undos = [] if undos is None else undos
     for ok, nk in zip(tr.pane_keys(old), tr.pane_keys(new)):
         for pane in tr.PANES:
             src, dst = tr.pane_dir_path(ok, pane), tr.pane_dir_path(nk, pane)
@@ -104,30 +140,30 @@ def _migrate_pane_dirs(old, new):
             os.rename(src, dst)
             undos.append(lambda s=src, d=dst: os.rename(d, s))
             for fname in ("state.json", "spec.json", "role.json"):   # role.json: the Eureka pane's role record
-                undos.extend(_rewrite_repo(dst / fname, old, new))
+                _rewrite_repo(dst / fname, old, new, undos)
     return undos
 
 
-def _rewrite_repo(p, old, new):
+def _rewrite_repo(p, old, new, undos):
     """Point `p`'s "repo" at `new` when it names `old`, keeping its mtime (role.json's mtime is the Eureka pane's
-    launch time, which `eureka_pane.reap` reads). -> [undo] (restores the old text under the pane's old dir name:
-    the dir undo runs after it, undos are run in reverse)."""
+    launch time, which `eureka_pane.reap` reads). The undo added to `undos` restores the old text under the pane's
+    new dir name: the dir undo runs after it (undos are run in reverse)."""
     try:
         text = p.read_text()
         doc = json.loads(text)
         st = os.stat(p)
     except (OSError, ValueError):
-        return []
+        return
     if not isinstance(doc, dict) or doc.get("repo") != old:
-        return []
+        return
     from . import ptyhost
-    ptyhost.write_json(str(p), dict(doc, repo=new))
-    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
 
     def undo():
         ptyhost.write_json(str(p), doc)
         os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
-    return [undo]
+    ptyhost.write_json(str(p), dict(doc, repo=new))        # atomic: when it raises there is nothing to undo
+    undos.append(undo)
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
 def _transcript_cwd(path, lines=40):
@@ -150,15 +186,17 @@ def _ours(cwd, aliases, real):
     return any(cwd == a or cwd.startswith(a.rstrip(os.sep) + os.sep) for a in aliases) or tr._inside(cwd, real)
 
 
-def _move_conversations(aliases, real, dest, others):
-    """Move this repo's Claude Code conversations to the new path's slug folder (R2 B02). -> [undo]."""
+def _move_conversations(aliases, real, dest, others, undos):
+    """Move this repo's Claude Code conversations to the new path's slug folder (R2 B02). Undos -> `undos`."""
     proj, sessions = tr.claude_projects(), tr._sessions()
     mine, theirs = set(), set()
     for k, sid in sessions.items():
-        (mine if os.path.realpath(k.rpartition("#")[0]) in (real, dest) else theirs).add(sid)
+        path = k.rpartition("#")[0]                       # an alias: a key left under another spelling
+        (mine if path in aliases or os.path.realpath(path) in (real, dest) else theirs).add(sid)
     slugs = sorted({tr.project_slug(a) for a in aliases})
-    shared = any(tr.project_slug(p) in slugs for p in others)
-    dst, undos = proj / tr.project_slug(dest), []
+    # the same folder by identity, not by slug string (APFS ignores case); `others` holds no spelling of this repo
+    shared = any(termguard.same(proj / tr.project_slug(p), proj / s) for p in others for s in slugs)
+    dst = proj / tr.project_slug(dest)
     for slug in slugs:
         src = proj / slug
         if not src.is_dir():
@@ -178,36 +216,66 @@ def _move_conversations(aliases, real, dest, others):
                 if (src / f.stem).is_dir():                # its side folder (subagents, tool results)
                     take.append((src / f.stem, dst / f.stem))
         if not foreign and not shared:
-            undos.append(_move_tree(src, dst))             # all of it is ours: the whole folder, as before
+            _move_tree(src, dst, undos)                    # all of it is ours: the whole folder, as before
         elif take:
-            undos.append(_move_items(take))
-    return undos
+            _move_items(take, undos)
 
 
-def _per_name_files(old_name, new_name, shared):
-    """Move the override / notes / reports of `old_name` to `new_name`; copy them when another known repo has the
-    same name (R2 B03). -> (undos, kept: what was left as is)."""
-    from . import termlaunch
-    pairs = [(termlaunch.override_path(old_name), termlaunch.override_path(new_name)),
-             (termlaunch.reports_dir(old_name), termlaunch.reports_dir(new_name))]
-    pairs += [(termlaunch.notes_path(old_name, p), termlaunch.notes_path(new_name, p)) for p in termlaunch.CLAUDE_PANES]
-    from . import eureka_launch                            # the Eureka pane's notes dir, keyed by the repo name
-    pairs.append((eureka_launch.notes_dir(old_name), eureka_launch.notes_dir(new_name)))
-    undos, kept = [], []
-    for a, b in pairs:
+def per_name_paths(name):
+    """What is keyed by a repo's name: override, reports, Claude and Eureka pane notes (rename and delete)."""
+    from . import eureka_launch, termlaunch
+    return [termlaunch.override_path(name), termlaunch.reports_dir(name), eureka_launch.notes_dir(name)] + [
+        termlaunch.notes_path(name, p) for p in termlaunch.CLAUDE_PANES]
+
+
+def other_folders(others, real):
+    """`others` without the other spellings of the folder `real`: they are that repo, not another one."""
+    return [p for p in others if not termguard.same(p, real)]
+
+
+def namesake_of(others, real):
+    """The rule rename and delete share for "same name" -> owner(f): the name of a repo in `others` whose per-name
+    files include the existing path `f`, or None. By identity, not by name string: APFS ignores case (Foo = foo).
+    `others` may hold spellings of `real`, the folder renamed / deleted (`other_folders`): call it while it exists."""
+    theirs = [(os.path.basename(p), g) for p in other_folders(others, real)
+              for g in per_name_paths(os.path.basename(p)) if g.exists()]
+
+    def same_file(a, b):
+        try:
+            return os.path.samefile(a, b)
+        except OSError:
+            return False
+    return lambda f: next((name for name, g in theirs if same_file(f, g)), None)
+
+
+def _remove_copy(b):
+    """Undo a per-name copy, whole or partial (`b` did not exist before it)."""
+    if os.path.isdir(b):
+        shutil.rmtree(b)
+    elif os.path.lexists(b):
+        os.unlink(b)
+
+
+def _per_name_files(old_name, new_name, owner=None, undos=None):
+    """Move the override / notes / reports of `old_name` to `new_name`; copy those another known repo shares (R2 B03;
+    `owner`: `namesake_of`'s result, None: no other repo). Each undo goes to `undos` as its step is made, so a later
+    failure loses none. -> (undos, kept: what was left as is)."""
+    undos, kept = [] if undos is None else undos, []
+    for a, b in zip(per_name_paths(old_name), per_name_paths(new_name)):
         if not a.exists():
             continue
-        if b.exists():
+        if os.path.lexists(b):                             # a dangling link too: never written through or removed
             kept.append(f"{b} exists ({a} left as is)")
             continue
         b.parent.mkdir(parents=True, exist_ok=True)
-        if not shared:
+        theirs = owner(a) if owner else None
+        if theirs is None:
             os.rename(a, b)
             undos.append(lambda a=a, b=b: os.rename(b, a))
         else:
+            undos.append(lambda b=b: _remove_copy(b))      # before the copy: it may fail half done
             (shutil.copytree if a.is_dir() else shutil.copy2)(a, b)
-            undos.append(lambda b=b: shutil.rmtree(b) if b.is_dir() else os.unlink(b))
-            kept.append(f"{a} copied (another repo is named {old_name!r})")
+            kept.append(f"{a} copied (another repo is named {theirs!r})")
     return undos, kept
 
 
@@ -216,24 +284,28 @@ def _migrate(real, dest, new_name, others):
     carries the undos done so far as `.undos`."""
     undo, old_name = [], os.path.basename(real)
     try:
+        # all before the move, by identity: this folder's other spellings, and the repos that are not it
+        aliases, namesakes = spellings_of(real), other_folders(others, real)
+        owner = namesake_of(others, real)
         if os.path.lexists(dest):                          # re-checked right before the move (R2 B04)
             raise FileExistsError(f"destination exists: {dest}")
         os.rename(real, dest)
         undo.append(lambda: os.rename(dest, real))
         rows = tr._read_registry()
-        aliases = {real} | {os.path.abspath(r["path"]) for r in rows if os.path.realpath(r["path"]) == real}
-        keep = [r for r in rows if os.path.realpath(r["path"]) not in (real, dest)]
-        created = [r["created_ts"] for r in rows if os.path.realpath(r["path"]) == real and r.get("created_ts")]
+        mine = [r for r in rows if r["path"] in aliases or os.path.realpath(r["path"]) == real]
+        keep = [r for r in rows if r not in mine and os.path.realpath(r["path"]) != dest]
+        aliases = set(aliases) | {os.path.abspath(r["path"]) for r in mine}
+        created = [r["created_ts"] for r in mine if r.get("created_ts")]
         tr._write_registry(keep + [dict({"name": new_name, "path": dest}, **({"created_ts": created[0]}
                                                                                if created else {}))])
         undo.append(lambda: tr._write_registry(rows))
-        if _set_sessions(real, dest):
-            undo.append(lambda: _set_sessions(dest, real))
-        undo.extend(_migrate_pane_dirs(real, dest))
-        undo.extend(_move_conversations(aliases, real, dest, others))
-        more, kept = _per_name_files(old_name, new_name, any(os.path.basename(p) == old_name for p in others))
-        undo.extend(more)
-        return undo, kept
+        ordered = [real] + sorted(aliases - {real})
+        left = _set_sessions(ordered, dest, undo)
+        for a in ordered:
+            _migrate_pane_dirs(a, dest, undo)
+        _move_conversations(aliases, real, dest, namesakes, undo)
+        kept = _per_name_files(old_name, new_name, owner, undo)[1]
+        return undo, left + kept
     except BaseException as e:
         e.undos = undo
         raise
@@ -263,7 +335,7 @@ def _do_rename(real, new_name):
         tr.put_status(real, state="renaming", **termguard.owner_fields(), **rec)
     state, reason = "failed", ""
     try:
-        stopped = _stop_panes(real)
+        stopped = _stop_panes(*spellings_of(real))
         note = f"; {len(stopped)} pane(s) were stopped: start them again" if stopped else ""
         with resources.lock(), tr._locked():
             why = tr._refusal(real, new_name)

@@ -6,6 +6,7 @@ teardown removes exactly what was added (byte for byte, permission bits kept).""
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -156,6 +157,47 @@ class TestMastWiringTask(MastTaskBase):
                     check=False)
         self.assertEqual(p.returncode, 2)
         self.assertIn("--mast needs --allow-labhand", p.stderr)
+
+
+class TestLinkMast(MastTaskBase):
+    def new(self, *more, fail=False):
+        """A task on a fresh git repo with an ignored `outdata/` and `.env` (a default worktree link). -> stdout;
+        `fail`: its setup-project fails, so the first start does -> the finished process."""
+        repo = self.dir()
+        (repo / "outdata").mkdir()
+        (repo / ".env").write_text("x\n")
+        (repo / ".gitignore").write_text("outdata\n.env\n")
+        for argv in (["init", "-q"], ["add", ".gitignore"],
+                     ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base"]):
+            subprocess.run(["git", *argv], cwd=repo, check=True, env=self.env)
+        before = {t.id for t in tasks.all_tasks()}
+        p = self.cc("task", "new", "--repo", str(repo), "--worktree", "yes", "--spec", str(self.spec),
+                    "--checklist", str(self.ck), "--allow-labhand", *more, check=not fail,
+                    extra_env={"FAKE_BEACON_SETUP_FAIL": "1"} if fail else None)
+        [t] = [t for t in tasks.all_tasks() if t.id not in before]
+        if fail:
+            return p
+        self.wait_job(t)
+        return p.stdout
+
+    def test_link_mast_warning_survives_failed_start(self):
+        p = self.new("--mast", str(self.policy), "--link", "outdata", fail=True)
+        self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
+        self.assertIn("setup-project", p.stderr)
+        self.assertIn("WARNING: --mast with --link: read-only for the worker: outdata (", p.stderr)
+
+    def test_link_mast_warning(self):
+        out = self.new("--mast", str(self.policy), "--link", "outdata", "--link", "missing")
+        [warn] = [x for x in out.splitlines() if x.startswith("WARNING: --mast with --link")]
+        self.assertIn("read-only for the worker: outdata (", warn)     # not .env (no --link), not `missing`
+        self.assertIn("git-ignored directory inside the worktree", warn)
+        self.assertIn("before `task finish`", warn)
+
+    def test_link_mast_no_warning_with_one_flag(self):
+        for more in (("--link", "outdata"), ("--mast", str(self.policy))):
+            out = self.new(*more)
+            self.assertIn("linked ", out)
+            self.assertNotIn("WARNING: --mast with --link", out)
 
 
 class TestMastWiringUnit(unittest.TestCase):

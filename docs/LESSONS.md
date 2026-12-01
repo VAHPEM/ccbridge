@@ -252,3 +252,19 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** before splitting work, `rg` the tests for the names, counts and paths that change (and files to be
   deleted) and put those tests in that task's write set.
 
+## `--mast` blocks writes through a `--link` symlink
+- **Trap:** giving a `--mast` worker a `--link` path to write into.
+- **Showed up:** the link's target is outside the worktree, so the sandbox refused the write and the worker stopped
+  to ask, twice in one day.
+- **Rule:** under `--mast` a linked path is read-only. Name a real git-ignored directory inside the worktree for
+  output and copy the results out before `task finish` (`task new` warns when both flags are given).
+
+## An answer alone gives no work once every problem is settled
+- **Trap:** answering a question and then `task continue`, expecting the worker to act on the answer.
+- **Showed up:** `task continue` refused with "nothing left for the worker".
+- **Rule:** add a problem (`ccbridge problem add`) to give the worker the work.
+
+## A plan step holds one task
+- **Trap:** linking a second task to a step that already has one.
+- **Showed up:** `ccbridge plan link <plan> P<n> <task>` replaced the step's previous task.
+- **Rule:** give each task its own plan step.

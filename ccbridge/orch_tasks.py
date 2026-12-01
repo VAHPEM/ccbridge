@@ -14,7 +14,8 @@ from .orch_base import (
     refuse_inside_worker, run_steps, setup_step, write_graph
 )
 from .orch_finish import backups_in, is_wired
-from .orch_mast import check_mast, _wire_mast  # noqa: F401 (re-exported: orchestrator.check_mast)
+# check_mast is re-exported: orchestrator.check_mast
+from .orch_mast import check_mast, kept_on_failure, link_warning, _wire_mast  # noqa: F401
 from . import orch_reqtasks
 
 
@@ -96,6 +97,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
         lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})"
                      + (f"; linked {', '.join(linked)}" if linked else ""))
+        lines += link_warning(mast_info, links, linked)
     else:
         # what was already changed in the checkout is Ve's, never part of the task's commit
         fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "",
@@ -115,7 +117,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
             _queue(t)
     if full:
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
-    _job, more = orch_reqtasks.first_start(start_task, t, cfg, window, None if after else rq["req_id"], full)
+    with kept_on_failure(link_warning(mast_info, links, fields.get("linked", []))):
+        _job, more = orch_reqtasks.first_start(start_task, t, cfg, window, None if after else rq["req_id"], full)
     return t, lines + more
 
 

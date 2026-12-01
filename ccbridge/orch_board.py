@@ -346,22 +346,23 @@ def _tick_items(cfg, window, only=None, factory=True):
     reqs = eureka_attention(cfg) if factory else []
     if reqs:
         text = text.replace("Nothing needs the orchestrator right now.", "NEEDS YOU (the orchestrator):")
-        text = text.rstrip("\n") + "".join(f"\n  {line}" for i in reqs for line in i["lines"].values()) + "\n"
+        shown = [_req_line(sig, ln) for i in reqs for sig, ln in i["lines"].items()]
+        text = text.rstrip("\n") + "".join(f"\n  {ln}" for ln in shown) + "\n"
     return ("\n".join(started) + "\n\n" if started else "") + text, items + extra + reqs
 
 
-TICK_REQ_SIGNALS = ("req:untaken", "req:nopane", "req:wiring")
+# tick only: watch's line is cut at `cli_watch.LINE_MAX`, so the whole action of a req_done does not fit in it
+TICK_DONE_ACTION = "; read result.md, put the decision in the waiting tasks' specs, `req ack` once"
+
+
+def _req_line(sig, line):
+    return line + TICK_DONE_ACTION if sig.startswith("req:done:") else line
 
 
 def eureka_attention(cfg) -> list:
-    """The Factory's REQ items of tick (`req:untaken`, `req:nopane`, `req:wiring`: a pane waiting for a checkout-mode
-    task, `eureka_pane.wiring_items`; watch shows them as lines once); none for an Eureka caller.
+    """The Factory's REQ / goal items of tick: every one `watch` delivers (`orch_reqtasks.eureka_items`, `req_done`
+    until acked); none for an Eureka caller. Their `lines` stay watch's own (`watch` reads these items first).
     `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
     if orch_reqtasks.caller()[0] == "eureka":
         return []
-    out = []
-    for i in orch_reqtasks.eureka_items(cfg, "factory"):
-        lines = {s: v for s, v in i["lines"].items() if s in TICK_REQ_SIGNALS}
-        if lines:
-            out.append(dict(i, signals=sorted(lines), lines=lines, attention="; ".join(lines.values())))
-    return out
+    return orch_reqtasks.eureka_items(cfg, "factory")

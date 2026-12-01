@@ -526,7 +526,6 @@ class Untaken(WatchBase):
             self.age(rid, 301)
             out = self.ok("tick", "--no-window")
             self.assertIn(f"{rid}: req_untaken: not taken by Eureka for 5 min", out)
-            self.assertNotIn("req_done", out)          # tick carries only req_untaken / req_nopane
             text, items = orchestrator.tick_items(config.load(), window=False)
             self.assertEqual([i["signals"] for i in items if i["id"] == rid], [["req:untaken"]])
             with mock.patch.object(orch_reqtasks, "caller", return_value=("eureka", os.path.realpath(self.repo))):
@@ -535,6 +534,106 @@ class Untaken(WatchBase):
             out = self.ok("tick", "--no-window")
         self.assertIn(f"{rid}: req_nopane: no Eureka pane", out)
         self.assertNotIn("req_untaken", out)
+
+
+class TickReqSignals(WatchBase):
+    """The Factory's tick lists every REQ / goal signal `watch` delivers; an Eureka caller's tick and the board none."""
+
+    def needs(self):
+        return self.ok("tick", "--no-window").partition("NEEDS YOU")[2]
+
+    def signals(self):
+        _text, items = orchestrator.tick_items(config.load(), window=False)
+        return {(i["id"], s) for i in items for s in i["signals"]}
+
+    def every_signal(self):
+        """req_done (REQ a, with a waiting task), req_input (REQ b), req_budget_exhausted (REQ b), goal_locked."""
+        done = self.experiment(rule=False)
+        self.new("--after", done)
+        waiting = self.newest()
+        self.ok("req", "fail", done, "--why", "the harness broke down")
+        asks = self.experiment("Second?", rule=False)
+        self.ok("req", "take", asks)
+        self.ok("req", "ask", asks, "--question", "Which task set?")
+        store.update_req(asks, lambda d: d.update(tasks=["t-used"], budget={"sessions": 0, "usd": 0.0}))
+        self.lock_goal()
+        return done, asks, waiting
+
+    def test_tick_shows_factory_req_signals_with_actions_done_until_ack(self):
+        done, asks, waiting = self.every_signal()
+        items = orch_reqtasks.eureka_items(config.load(), "factory")
+        lines = [ln for i in items for ln in i["lines"].values()]
+        needs = self.needs()
+        for ln in lines:
+            self.assertIn(f"\n  {ln}", needs)
+        for name in (f"{done}: req_done", f"{asks}: req_input", f"{asks}: req_budget_exhausted", "G-1: goal_locked"):
+            self.assertEqual(needs.count(name), 1, needs)
+        self.assertIn(f"`ccbridge req reply {asks} --answer ...`", needs)
+        line = [ln for ln in needs.splitlines() if "req_done" in ln][0]
+        self.assertIn(waiting.id, line)
+        self.assertIn("read result.md, put the decision in the waiting tasks' specs, `req ack` once", line)
+        # watch reads tick's items first: its line stays the capped one, once
+        watched = [ln for ln in watch_lines(rounds=2) if "req_done" in ln]
+        self.assertEqual(watched, [ln for ln in lines if "req_done" in ln])
+        self.ok("req", "ack", done, "--none", "--why", "keep the current approach")
+        needs = self.needs()
+        self.assertNotIn("req_done", needs)
+        self.assertIn("req_input", needs)
+
+    def wait_with_event(self, event):
+        """`tick --wait` beside a running job; `event` happens in its 2nd round. -> (code, out, rounds)."""
+        rounds = []
+
+        def reap(_cfg):
+            rounds.append(1)
+            if len(rounds) == 2 and event:
+                event()
+            return []
+
+        with mock.patch.object(orch_reqtasks, "reap_panes", side_effect=reap):
+            code, out, err = self.run_cli("tick", "--no-window", "--wait", "2", "--interval", "0.2")
+        return code, out + err, len(rounds)
+
+    def another_running_job(self):
+        ReqTaskTick.another_running_job(self)
+
+    def test_tick_shows_factory_req_signals_wait_returns_for_a_new_one_only(self):
+        asks = self.experiment(rule=False)
+        done = self.experiment("Second?", rule=False)
+        self.ok("req", "take", asks)
+        self.another_running_job()
+        events = {
+            "req_input": lambda: self.ok("req", "ask", asks, "--question", "Which task set?"),
+            "req_budget_exhausted": lambda: store.update_req(
+                asks, lambda d: d.update(tasks=["t-used"], budget={"sessions": 0, "usd": 0.0})),
+            "req_done": lambda: store.transition(done, "failed", "eureka", "test"),
+            "goal_locked": self.lock_goal,
+        }
+        for name, event in events.items():
+            code, out, rounds = self.wait_with_event(event)
+            self.assertEqual((code, rounds), (0, 2), f"{name}: {out}")
+            self.assertIn(name, out)
+        code, out, _rounds = self.wait_with_event(None)        # all seen before this wait: it runs out
+        self.assertEqual(code, 3, out)
+        for name in events:
+            self.assertIn(name, out)
+
+    def lock_goal(self):
+        self.ok("goal", "new", "--repo", self.repo, "--title", "Faster builds")
+        self.ok("goal", "brief", "G-1", "--file", self.file("brief.md", BRIEF))
+        self.ok("goal", "lock", "G-1", "--approved-by", "ve", "--words", "ok", "--exit", "research")
+
+    def test_tick_req_signals_not_for_eureka(self):
+        self.every_signal()
+        names = ("req_done", "req_input", "req_budget_exhausted", "goal_locked")
+        me = ("eureka", os.path.realpath(self.repo))
+        with mock.patch.object(orch_reqtasks, "caller", return_value=me):
+            out = self.ok("tick", "--no-window")
+            self.assertEqual(self.signals(), set())
+        board = self.ok("board")
+        for name in names:
+            self.assertNotIn(name, out)
+            self.assertNotIn(name, board)
 
 
 if __name__ == "__main__":

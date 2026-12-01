@@ -216,7 +216,10 @@ ccbridge board                    # every task and job, and what needs the orche
   `task finish`, an undecided proposed problem, an open question or candidate, a job that had ended) is
   listed but does not end the wait while another job runs: the tick returns when a job needs the
   orchestrator or ends during the tick, or a new question, candidate or proposed problem appears. The
-  snapshot is taken before the first round, so nothing that changes during the tick counts as old.
+  snapshot is taken before the first round, so nothing that changes during the tick counts as old. The
+  Factory's `tick` also lists under NEEDS YOU every REQ and goal signal `watch` delivers (`req_input`, `req_done`
+  until `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`, `req_wiring`, `goal_locked`), and
+  `tick --wait` returns for a new one; an Eureka pane's `tick` and `board` list none of them.
 - **Usage limit.** When the subscription's usage limit stops a session, beacon waits for the reset inside
   the job (its watch logs `{"event": "wait", "kind": "rate_limit", "seconds": N, "until": EPOCH, "reset":
   "12pm (Asia/Saigon)"}`; older beacons omit `until` and `reset`, and ccbridge takes the event's time +

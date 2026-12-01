@@ -672,6 +672,60 @@ class EurekaPaneForcesWorktree(EurekaBase):
         self.assertTrue(self.newest().data["worktree"])
         self.wait_ended(self.newest())
 
+    def bare(self, cwd):
+        return self.run_cli("beacon", "--cwd", cwd, "--checklist", self.ck, "--no-window")
+
+    def test_bare_beacon_refused_with_eureka_pane(self):
+        """A bare job wires its --cwd, so it is refused (before any job or wiring exists) on the pane's checkout,
+        also from a subdirectory of it."""
+        self.pane_listed()
+        inner = self.repo / "inner"
+        inner.mkdir()
+        before = git("status", "--porcelain", cwd=self.repo)
+        for cwd in (self.repo, inner):
+            code, out, err = self.bare(cwd)
+            self.assertEqual(code, 2, out + err)
+            self.assertIn("the Eureka pane of repo runs in the checkout", err)
+            self.assertIn("ccbridge task new", err)
+            self.assertIn("ccbridge eureka close", err)
+        self.assertEqual(jobs.all_jobs(), [])
+        self.assertFalse((self.repo / ".claude").exists())
+        self.assertFalse((inner / ".claude").exists())
+        self.assertEqual(git("status", "--porcelain", cwd=self.repo), before)
+
+    def test_bare_beacon_refused_with_eureka_pane_opened_meanwhile(self):
+        """The pane is listed after the first check: the check under the wiring's lock refuses and fails the job."""
+        from ccbridge import eureka_guard
+        with mock.patch.object(eureka_guard, "pane_listed", side_effect=[False, True]):
+            code, out, err = self.bare(self.repo)
+        self.assertEqual(code, 2, out + err)
+        self.assertIn("Eureka pane", err)
+        self.assertEqual([j.status() for j in jobs.all_jobs()], ["failed"])
+        self.assertFalse((self.repo / ".claude").exists())
+
+    def test_bare_beacon_refused_with_eureka_pane_lock_covers_the_wiring(self):
+        """The wiring step runs while the guard lock that `ensure_open` takes is held."""
+        import fcntl
+        seen, real_run = [], orchestrator.run_steps
+
+        def run_steps(job, steps, env, cwd):
+            fd = os.open(str(config.home() / "eureka_guard.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held = "free"
+            except OSError:
+                held = "held"
+            finally:
+                os.close(fd)
+            seen.extend((c[3], held) for c in steps)
+            return real_run(job, steps, env, cwd)
+        with mock.patch.object(orchestrator, "run_steps", run_steps):
+            code, out, err = self.bare(self.repo)
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(seen, [("init", "free"), ("setup-project", "held")])
+        for job in jobs.all_jobs():
+            self.run_cli("wait", job.id)
+
 
 if __name__ == "__main__":
     unittest.main()

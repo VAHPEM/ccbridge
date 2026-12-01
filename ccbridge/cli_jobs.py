@@ -1,12 +1,13 @@
 # -*- coding: utf-8 -*-
 """CLI: single jobs (`run`, `resume`, `beacon`) and the job readers (`status`, `wait`, `digest`, `result`,
 `tail`, `view`, `window`, `stop`, `list`)."""
+import contextlib
 import json
 import os
 import sys
 import uuid
 
-from . import config, digest, jobs, mast, mast_guard, mast_taint, orchestrator, resources, view
+from . import config, digest, eureka_guard, jobs, mast, mast_guard, mast_taint, orchestrator, resources, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, chrome_fields, claude_command, display_command
 from .cli_base import (
@@ -154,18 +155,52 @@ def cmd_beacon(args):
         raise UsageError(str(e))
     if args.no_setup:
         _refuse_mac_leak(project, fields["allow_mac"])
+    wires = not args.no_setup or bool(fields["mast"])
+    if wires:                     # before any job exists; checked again under the lock that covers the wiring
+        with eureka_guard.guard_lock():
+            _refuse_eureka_pane(project)
     job = _new_job(title, "beacon", holds=[resources.MAC] if fields["allow_mac"] else None, **fields)
     if not run:
         run = os.path.join(config.expand(cfg["beacon_runs"]), job.id)
         job.update(beacon_run=run)
-    steps = []
     if not existing:
         job.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-        steps.append(orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode, args.set,
-                                             defaults=config.beacon_default_sets(cfg)))
-    if not args.no_setup:
-        steps.append(orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"],
-                                             fields["allow_mac"]))
+        _run_steps(job, [orchestrator.init_steps(bpy, run, str(job.p("checklist.md")), project, title, mode,
+                                                 args.set, defaults=config.beacon_default_sets(cfg))], project)
+    # An Eureka pane must not open between the check and the wiring (`eureka_guard`): one lock over both.
+    with eureka_guard.guard_lock() if wires else contextlib.nullcontext():
+        if wires:
+            try:
+                _refuse_eureka_pane(project)
+            except UsageError as e:
+                orchestrator.fail_job(job, str(e))
+                raise
+        if not args.no_setup:
+            _run_steps(job, [orchestrator.setup_step(bpy, project, args.allow_labhand and not fields["mast"],
+                                                     fields["allow_mac"])], project)
+        why = orchestrator.mac_leak(project, fields["allow_mac"])    # a setup-project that kept a labhand-mac
+        if why:
+            orchestrator.fail_job(job, why)
+            raise UsageError(why)
+        if fields["allow_labhand"] and not fields["mast"]:
+            warn = mast_guard.direct_denied_warning(project)
+            if warn:
+                print(warn)
+        if fields["mast"]:      # a bare job has no teardown: its runner strips the record in its meta at the end
+            try:
+                for line in mast_guard.take_over(project, exclude=job.id):
+                    print(line)
+                _, lines = mast.wire(project, run, fields["mast"], None, lambda r: job.update(mast_wiring=r))
+            except (mast.MastError, OSError) as e:
+                orchestrator.fail_job(job, f"--mast wiring failed: {e}")
+                raise OperationFailed(f"--mast wiring failed: {e}")
+            job.update(mast_dir=mast.mast_dir(run))
+            print("\n".join(lines))
+    job.update(command=beacon_command(job.meta))
+    return launch(job, cfg, args)
+
+
+def _run_steps(job, steps, project):
     try:
         for line in orchestrator.run_steps(job, steps, beacon_env(job.meta), project):
             print(line)
@@ -173,26 +208,13 @@ def cmd_beacon(args):
         raise                     # a beacon step was attempted and failed: exit 1, as for a task
     except OrchestratorError as e:
         raise UsageError(str(e))
-    why = orchestrator.mac_leak(project, fields["allow_mac"])    # a setup-project that kept a labhand-mac
-    if why:
-        orchestrator.fail_job(job, why)
-        raise UsageError(why)
-    if fields["allow_labhand"] and not fields["mast"]:
-        warn = mast_guard.direct_denied_warning(project)
-        if warn:
-            print(warn)
-    if fields["mast"]:      # a bare job has no teardown: its runner strips the record in its meta at the end
-        try:
-            for line in mast_guard.take_over(project, exclude=job.id):
-                print(line)
-            _, lines = mast.wire(project, run, fields["mast"], None, lambda r: job.update(mast_wiring=r))
-        except (mast.MastError, OSError) as e:
-            orchestrator.fail_job(job, f"--mast wiring failed: {e}")
-            raise OperationFailed(f"--mast wiring failed: {e}")
-        job.update(mast_dir=mast.mast_dir(run))
-        print("\n".join(lines))
-    job.update(command=beacon_command(job.meta))
-    return launch(job, cfg, args)
+
+
+def _refuse_eureka_pane(project):
+    try:
+        eureka_guard.refuse_wiring(project)
+    except OrchestratorError as e:
+        raise UsageError(str(e))
 
 
 def _refuse_mac_leak(cwd, allow_mac=False):

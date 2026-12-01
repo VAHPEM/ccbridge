@@ -120,6 +120,18 @@ def decide_worktree(top, mode, can_wt, held=()) -> tuple:
     return use_wt, why
 
 
+def refuse_wiring(path) -> None:
+    """A job without a worktree (bare `ccbridge beacon --cwd`) is about to wire `path`: OrchestratorError while the
+    Eureka pane of its checkout is listed (`pane_listed`). The caller holds `guard_lock()` until the wiring is done."""
+    from .orch_base import OrchestratorError
+    top = checkout_of(path)
+    if pane_listed(top):
+        name = os.path.basename(top) or top
+        raise OrchestratorError(f"refused: the Eureka pane of {name} runs in the checkout {top}, which must never "
+                                "hold a worker's wiring; use a task (`ccbridge task new`, which takes a worktree) or "
+                                f"close the Eureka pane (`ccbridge eureka close --repo {top}`)")
+
+
 def wiring_blocker(real):
     """The newest open task that works (or will work) in the checkout holding `real`, or None. `create_task` writes
     `worktree` with the task itself (under `guard_lock()`); a task.json without it (none made since) is not counted."""

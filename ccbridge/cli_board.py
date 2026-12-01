@@ -57,6 +57,6 @@ def _tick_baseline(cfg):
     with jobs.ps_snapshot():
         ran = {j.meta.get("task") for j in jobs.active_jobs()}
         _, items = orchestrator.board_items(cfg)
-        items += orchestrator.eureka_items(cfg, "factory")     # a REQ's req_untaken / req_nopane: fresh only when new
+        items += orchestrator.eureka_items(cfg, "factory")     # every REQ / goal signal: fresh only when new
     return {i["id"]: {s for s in i.get("signals") or () if not (i["id"] in ran and s.startswith("state:"))}
             for i in items}

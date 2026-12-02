@@ -144,6 +144,8 @@ def cmd_task_show(args):
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
         print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
+    if t.status() == tasks.HELD:
+        print(f"held: not started; read its spec, then `ccbridge task continue {t.id}`")
     tok = jobtokens.line(jobtokens.of_view(t))         # a plan: its linked tasks' jobs
     if tok:
         print(tok + (" (linked tasks)" if d.get("mode") == "plan" else ""))

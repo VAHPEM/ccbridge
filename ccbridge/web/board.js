@@ -33,14 +33,14 @@
   const SIDES = ["all", "running", "needs", "claude", "noplan"];
   // NEED kinds; `who` says whose they are: only "ve" items are "Needs you", the rest is Claude's (the orchestrator's) queue
   const NEED_KINDS = { question: "Question", verify: "Verify", proposal: "Proposed problem", finish: "Ready to finish",
-    job_ended: "Job ended", decision: "Decision" };
+    job_ended: "Job ended", decision: "Decision", audit_followup: "Token audit follow-up" };
   // status -> icon class (ccbridge run statuses and beacon node statuses, ~/labhand/beacon/board.py)
   const ICON = {
     done: "ok", verified: "ok", running: "run", in_progress: "run", starting: "run", queued: "queue", new: "queue",
     waiting: "queue", needs_orchestrator: "need", pending_verification: "need", proposed: "need", review: "need",
     failed: "bad", failed_to_start: "bad", dead_end: "bad", lost: "bad", abandoned: "skip", superseded: "skip",
     stopped: "skip", blocked: "skip", todo: "todo", plan: "todo",
-    waiting_req: "queue", inconclusive: "inc",       // inconclusive: settled, not done (amber)
+    waiting_req: "queue", held: "queue", inconclusive: "inc",       // inconclusive: settled, not done (amber)
   };
   const NODE_WORD = { todo: "todo", in_progress: "in progress", pending_verification: "awaiting verification",
     done: "done", dead_end: "dead end", blocked: "blocked", superseded: "superseded", abandoned: "abandoned",
@@ -236,7 +236,7 @@
     const sl = isObj(doc.slots) ? doc.slots : {};
     const u = isObj(doc.usage) ? doc.usage : {};
     return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
+      generated: num(doc.generated), termWaiting: count(doc.terminal_waiting), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
         others: (Array.isArray(u.other_repos) ? u.other_repos : []).map(normalizeRepo)    // known repos without runs
           .filter((x) => x && !seen.has(x.project) && seen.add(x.project)) } };
   }
@@ -390,11 +390,15 @@
       case "verify": return "Claude verifies" + (node || " a candidate");
       case "proposal": return "Proposed problem" + node + " waits for Claude";
       case "job_ended": return "Job ended — Claude decides the next step";
+      case "audit_followup": return "Token audit: waiting for this repo's orchestrator";   // `held`: nobody has started it
       default: return "Claude is handling it";
     }
   }
   /** The neutral chip on a run row whose only open items are Claude's. */
-  function handlingChip(kinds) { return kinds.length && kinds.every((k) => k === "finish") ? "ready to merge" : "Claude reviewing"; }
+  function handlingChip(kinds) {
+    const all = (kind) => kinds.length > 0 && kinds.every((k) => k === kind);
+    return all("finish") ? "ready to merge" : all("audit_followup") ? "waiting for orchestrator" : "Claude reviewing";
+  }
   function isCliHint(text) { return CLI_HINT_RE.test(str(text)); }
   /** One page of a list (pages from 1, clamped) and the pager's entries: numbers and "…" for long ranges. */
   function pageOf(list, page, size) {
@@ -416,7 +420,12 @@
     out.push(pages);
     return out;
   }
-  function tabTitle(needs) { return needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge"; }
+  /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting]" for the Terminal
+   *  repos whose Claude pane waits for his answer (runs.json `terminal_waiting`: current on every tab). */
+  function tabTitle(needs, waiting) {
+    const t = needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge";
+    return waiting > 0 ? "[" + waiting + " waiting] " + t : t;
+  }
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
@@ -727,7 +736,7 @@
     const win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
-      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
@@ -853,7 +862,7 @@
         S.cache.delete("/api/runs.json");
         throw e;
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage]);
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting]);
       S.loaded = true;
       if (sig === S.sig) return;          // only `generated` moved
       S.sig = sig;
@@ -864,6 +873,7 @@
       S.handling = n.handling;
       S.slots = n.slots;
       S.usage = n.usage;
+      S.termWaiting = n.termWaiting;
       S.dirty = true;
     }
     async function pollEureka() {
@@ -1212,7 +1222,7 @@
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
-      const t = tabTitle(S.needs);
+      const t = tabTitle(S.needs, S.termWaiting);
       if (doc.title !== t) doc.title = t;
     }
 
@@ -2023,11 +2033,11 @@
       if (r.view === "terminal" && r.term) S.lastTerm = r.term;
       renderTop();
       const page = $("page");
+      if (L && r.view !== "logs") L.hide();             // before the Terminal branch returns: no log poll behind it
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
       if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
       if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
-      if (L) L.hide();
       const next = el("div");
       if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);

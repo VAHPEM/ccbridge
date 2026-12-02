@@ -287,10 +287,10 @@ class Sidebar(unittest.TestCase):
           const tags = new Set(t.page().findAll(() => true).map((e) => e.tagName));
           return {rows: t.page().byClass("trepo").map((a) => a.byClass("trst").map((e) => [txt(e), e.className])), bold: tags.has("B")};
         """)
-        self.assertEqual(out["rows"], [
-            [["renamed from /t/new-repository", "trst ok"]],
-            [["rename failed: rename refused: <b>x</b>", "trst bad"]],
-            [["rename failed, partially rolled back: undo failed: x", "trst bad"]],
+        self.assertEqual(out["rows"], [          # a successful rename: no note (tests/test_term_rename_note.py)
+            [],
+            [["rename failed", "trst bad"]],
+            [["rename partly rolled back", "trst bad"]],
             [["renaming…", "trst"]],
             []])
         self.assertFalse(out["bold"])

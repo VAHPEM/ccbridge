@@ -1514,6 +1514,27 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["purple"], 0)
         self.assertTrue(out["quietAfterNeeds"])
 
+    def test_token_audit_followup_label(self):
+        """A held follow-up: nobody has started it, so neither its line nor its row says that Claude handles it."""
+        out = app(js("""
+          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+          const tpl = body.runs.find((r) => r.id === $PAGE), id = "t1202-215500-token-audit";
+          body.runs.unshift(Object.assign({}, tpl, {id, title: "Token audit: apply safe changes", status: "held", job: null, plan: null}));
+          body.needs = [{run: id, project: "ccbridge", kind: "audit_followup", node: null, who: "orchestrator", text: "x"}];
+          const boot = (hash) => H.boot({hash, routes: {"/api/runs.json": {status: 200, body}}});
+          const t = await boot("#/");
+          const quiet = cls(t.$("page"), "box").find((b) => b.hasClass("quiet"));
+          const line = cls(quiet, "hrow").map((a) => txt(cls(a, "tt")[0]));
+          const row = cls((await boot("#/r/ccbridge")).$("page"), "row").find((a) => (a.getAttribute("href") || "").includes(id));
+          return {line, tab: t.doc.title, chip: cls(row, "chip").map(txt), icon: cls(row, "i-queue").length,
+                  mixed: [B.handlingChip(["audit_followup", "verify"]), B.handlingChip([])]};
+        """, PAGE=PAGE))
+        self.assertEqual(out["line"], ["Token audit: waiting for this repo's orchestrator"])
+        self.assertIn("waiting for orchestrator", out["chip"])
+        self.assertNotIn("Claude reviewing", out["chip"])
+        self.assertEqual((out["tab"], out["icon"]), ("ccbridge", 1))          # never one of Ve's "Needs you"
+        self.assertEqual(out["mixed"], ["Claude reviewing", "Claude reviewing"])
+
     def test_handling_line_layout(self):
         """Live check: handling lines used `.row`'s 4-column grid (text squeezed to a word per line, run line clipped)."""
         css = read("board.css")

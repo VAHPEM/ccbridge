@@ -220,7 +220,8 @@ def followup_docs(repo, safe):
 
 
 def followup(cfg, st, a, orchestrator):
-    """Step 3: at most one task per audit; None of them when there is no safe change. -> a line."""
+    """Step 3: at most one task per audit; None of them when there is no safe change. -> a line. The task is created
+    `held`: its repo's orchestrator starts it (`tokaudit_tick.followup_items`)."""
     name = os.path.basename(st["repo"])
     if not a.get("safe"):
         a["status"] = "closed"
@@ -234,7 +235,7 @@ def followup(cfg, st, a, orchestrator):
     try:
         t, lines = orchestrator.create_task(cfg, st["repo"], TITLE, spec, checklist, worktree_mode="yes",
                                             model=str(cfg.get("token_audit_model") or "sonnet"), window=False,
-                                            task_id=tid, extra={"token_audit": st["key"]})
+                                            task_id=tid, extra={"token_audit": st["key"]}, start=False)
     except Exception as e:                       # noqa: BLE001 - recorded, never fatal for tick
         a.update(task=None, followup_error=str(e)[:300], status="closed")
         return f"token audit {name}: could not create the follow-up task: {str(e)[:200]}"

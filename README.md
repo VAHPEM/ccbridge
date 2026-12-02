@@ -372,8 +372,8 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
     run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
     `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
-    answers, verifies and merges all of these), `"ve"` only for `decision`, the question flagged by
-    `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
+    answers, verifies and merges all of these) and for a `held` token-audit follow-up (kind `audit_followup`), `"ve"` only
+    for the `decision` flagged by `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
   - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
@@ -506,9 +506,14 @@ first commit, and opens it at once (Terminal and Claude Code 1 start). Repositor
 newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
-notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). The
-outcome shows on the repo in the sidebar (`renamed from ...`, `rename failed: <reason>`, or `partially rolled back`
-when an undo step failed too) and in `ccbridge repo list`; the log is `~/.ccbridge/term/rename.log`. The panes that
+notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). A
+successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
+`ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
+or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
+repo or a later rename succeeds. The list follows renames, new and deleted repos without a reload: the Terminal tab's
+existing 15 s poll (while a repo is open) carries a fingerprint of the repo registry files and the list is read again
+only when it changes, and once when the page or window comes back to the front; nothing runs while the page is hidden.
+An open repo that is renamed stays open under its new name. The panes that
 ran start again by themselves in the new path, resuming their conversations, their earlier output shown first (after
 a failure they stay stopped: start them again in the old path). While a rename runs, the repo's
 panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
@@ -552,7 +557,19 @@ instead of resuming; asks first in the page).
   300k: then `/compact`, or New conversation with a short handoff. **Copy /compact** copies `/compact` and shows it
   on the card: paste it into the pane yourself when Claude Code waits for you. Messages without real usage (API
   errors, interruptions) and subagent turns do not move the meter.
-  Refreshed every 15 s while the repo is open.
+  Refreshed every 15 s while the repo is open (not while the page is hidden).
+- **Scrolling after a repo switch.** Claude Code's fullscreen renderer turns on the alternate screen and mouse
+  tracking once, at its start; a pane's replay holds only its last 256 KiB of output. The PTY host remembers which of
+  those modes are on and sends them before the replay, so the wheel / trackpad still scrolls the chat after switching
+  repos, a reload or a board restart (panes started before this change: restart them once).
+- **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
+  input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission", the
+  pane header "waiting for you: question", and the browser tab's title starts with "[N waiting]" (N repos, on
+  every tab of the board). Moving the selection or typing keeps the marker; answering (or Esc) ends it, and a pane that
+  ccbridge restarts by itself keeps its unanswered question. The board server also posts one macOS notification per waiting episode ("<repo>: pane N is
+  waiting for you (question)", at most one per repo per minute; `ccbridge config` key `term_notify: false` turns
+  it off). Typing into the pane, or Claude going on, clears it. Panes started before this change show nothing
+  until their next start.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
@@ -893,7 +910,9 @@ is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns 
    repo's CLAUDE.md, the `docs/LESSONS.md` headings and the exact report format: `## Findings`, `## Safe changes`,
    `## Ask Ve`, `## Not worth it`.
 3. **Follow-up.** `tick` turns a finished `audit.md` into **at most one** task, "Token audit: apply safe changes".
-   It is created with `--worktree yes` and `--model sonnet`. Its spec is the `## Safe changes` list and its
+   It is created with `--worktree yes` and `--model sonnet`, **`held`: no job starts**, and `tick` never starts it.
+   `tick` / `watch` / the board show one line (`audit-followup:<repo key>`, also in a `watch --task` of that repo)
+   until that repo's orchestrator reads it and runs `ccbridge task continue <id>`, or abandons it. Its spec is the `## Safe changes` list and its
    checklist has one problem per change. A change's verify is kept only in a narrow form
    (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
    The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,

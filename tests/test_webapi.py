@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import graphserver, webapi, webread, webruns  # noqa: E402
+from ccbridge import graphserver, tokaudit_state, webapi, webread, webruns  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
        "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
@@ -114,7 +114,9 @@ class TestRuns(WebBase):
         doc = self.runs_json()
         self.assertEqual(doc["schema"], "ccbridge.runs/2")
         self.assertIsInstance(doc["generated"], float)
-        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs", "usage"})
+        self.assertEqual(set(doc), {"schema", "generated", "slots", "repos", "runs", "needs", "usage",
+                                    "terminal_waiting"})
+        self.assertEqual(doc["terminal_waiting"], 0)
         self.assertEqual(doc["slots"], {"running": 0, "max": 3})
         self.assertEqual([r["id"] for r in doc["runs"]], ["t-c", "t-b", "t-a", "t-plan"])     # newest created first
         runs = {r["id"]: r for r in doc["runs"]}
@@ -261,6 +263,9 @@ class TestRuns(WebBase):
                   updated="2020-01-01T00:00:00+0000")
         self.task("o-task", status="queued", repo="", created_ts=now - 86400 * 20)
         (self.runs / "a-plan" / "graph.json").write_text(json.dumps(graph(["done", "todo"], questions=1)))
+        st = tokaudit_state.new_state(tokaudit_state.repo_key("/x/alpha"), "/x/alpha")      # alpha was audited, beta not
+        st["audits"] = [{"started": now - 3600, "status": "done", "signals": ["big_context"], "ask_ve": ["a", "b"]}]
+        tokaudit_state.save(st)
         doc = self.runs_json()
         repos = {r["project"]: r for r in doc["repos"]}
         self.assertEqual(set(repos), {"alpha", "beta", "other"})
@@ -269,6 +274,16 @@ class TestRuns(WebBase):
         self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
                                    "updated", "active_plans", "last_run", "activity", "tokens", "tokens_7d",
                                    "tokens_24h", "tokens_1h", "panes", "panes_7d", "alerts", "audit"})
+        audit = al["audit"]
+        self.assertEqual(set(audit), {"enabled", "last_audit", "last_status", "signals", "last_analysis",
+                                      "cooldown_left_s", "auto_off", "note", "blocked", "ask_ve"})
+        self.assertEqual((audit["enabled"], audit["last_status"], audit["signals"], audit["ask_ve"]),
+                         (True, "done", ["big_context"], 2))
+        self.assertIsInstance(audit["last_audit"], str)
+        self.assertTrue(0 < audit["cooldown_left_s"] <= 23 * 3600, audit)
+        self.assertEqual((audit["last_analysis"], audit["auto_off"], audit["note"]), (None, None, ""))
+        self.assertIsNone(repos["beta"]["audit"])                             # never audited
+        self.assertIsNone(repos["other"]["audit"])                            # no repo
         self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"], al["waiting_on_orchestrator"]),
                          ("/x/alpha", 3, 1, 0, 1))
         self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])

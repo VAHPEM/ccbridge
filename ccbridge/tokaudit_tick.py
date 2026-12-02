@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Token audit in `tick` / `watch` / the board: `tick_step` (at most one step per call, `tokaudit_policy` decides),
-`items` (the attention lines: auto_off, Ask-Ve items waiting for Ve), `status_lines` (`ccbridge audit status`) and
+`items` (the attention lines: auto_off, Ask-Ve items waiting for Ve), `followup_items` (held follow-up tasks), `status_lines` (`ccbridge audit status`) and
 `board_info` (the run board's per-repo audit fields)."""
+import os
 import time
 
 from . import tasks, tokaudit_policy as policy, tokaudit_state as state, tokaudit_worker as worker
@@ -139,6 +140,25 @@ def items(cfg):
                             f"{a['task_failed']}: `ccbridge task show {a['task']}`, then abandon it (a new audit may follow); "
                             f"`ccbridge audit ack {st['repo']}` clears this line",
                             "signals": [f"audit:task:{a['task']}:{a['task_failed']}"]})
+    return out
+
+
+def followup_items(ts, sts):
+    """One attention item per repo whose follow-up task is `held` (created, never started): that repo's orchestrator
+    reads and starts it. Read from the tasks (`ts`, `sts`: {id: status}), not the audit state: the item ends with the
+    status (start, finish, abandon), and a task created before `token_audit` was turned off still shows. `repo`: a
+    filtered `watch` prints it when it watches a task of that repo."""
+    by = {}
+    for t in ts:
+        if sts[t.id] == tasks.HELD and t.data.get("token_audit"):
+            by.setdefault(t.data["token_audit"], []).append(t)
+    out = []
+    for key, held in sorted(by.items()):
+        repo, ids = held[0].data.get("repo") or "", [t.id for t in held]
+        out.append({"id": f"audit-followup:{key}", "status": tasks.HELD, "waits_for_finish": False, "kind": "audit",
+                    "repo": repo, "attention": "token audit: apply safe changes waiting for this repo's orchestrator: "
+                    f"{', '.join(ids)} ({os.path.basename(repo)}): read its spec, then `ccbridge task continue {ids[0]}`",
+                    "signals": [f"audit:followup:{i}" for i in ids]})
     return out
 
 

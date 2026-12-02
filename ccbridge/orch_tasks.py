@@ -23,14 +23,15 @@ from . import eureka_pane, orch_reqtasks
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
                 allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
-                mast_auto=None):
+                mast_auto=None, start=True):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
     `mast_auto`: the automatic Mast decision (`orch_mast.auto_decide`), kept in task.json and logged in decisions.md.
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
-    `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`)."""
+    `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
+    `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does."""
     refuse_inside_worker()
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
@@ -90,12 +91,14 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                       dirty_at_start=worktree.status_lines(top) if is_git else [])
         lines.append(f"works in the checkout {top}")
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
-                  **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {}))
+                  **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
     t.update(**fields)
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:
         return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
+    if not start:
+        return t, lines + [f"held: not started; `ccbridge task continue {t.id}` starts it"]
     with _race_lock(t):
         full = len(jobs.active_jobs()) >= cfg["max_parallel"]
         if full:

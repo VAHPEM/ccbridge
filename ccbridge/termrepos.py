@@ -31,7 +31,7 @@ AUTHOR_NAME, AUTHOR_EMAIL = "Ve (VAHPEM)", "ve0912084386@gmail.com"
 PANE_VAR = "CCBRIDGE_TERM_PANE"           # = termlaunch.PANE_VAR (set in every pane)
 HELPER_WAIT = 30.0                        # seconds the helper waits for the calling command to end
 HELPER_GRACE = 2.0                        # then this long, so the caller's pane can show the command's output
-STATUS_KEEP = 86400                       # a "renamed" status is shown this long (failures until the next rename)
+STATUS_KEEP = 86400                       # a "renamed" record lasts this long (`repo list`; the tab follows renamed_from)
 from .termsess import PANES  # noqa: E402,F401 - one pane range for every module (review R2 B01)
 
 
@@ -109,15 +109,22 @@ def _finish_stale():
 
 def page_fields(path, rows):
     """What `GET /api/term/repos` adds to the entry of `path` (`rows`: its `extra_repos` rows, none for a repo outside
-    the registry), each only when present: `created_ts` from the registry, and, for any repo, `rename` cut to the keys
-    web/term.js reads (state, reason, old_path). A broken status record adds no `rename`."""
+    the registry), each only when present: `created_ts` from the registry; for any repo, a running / failed rename as
+    `rename` cut to the keys web/term.js reads (state, reason, ts); a successful one is no note (its details are in
+    rename.log), only `renamed_from` (the old path: the tab follows an open repo to its new entry). A broken status
+    record adds neither."""
     out = {"created_ts": r["created_ts"] for r in rows if "created_ts" in r}
     try:
         rn = rename_status(path)
     except Exception:  # noqa: BLE001 - the listing is never lost to one bad record
         rn = None
-    if isinstance(rn, dict):
-        out["rename"] = {k: str(rn.get(k) or "")[:1000] for k in ("state", "reason", "old_path")}
+    if isinstance(rn, dict) and rn.get("state") == "renamed":
+        if isinstance(rn.get("old_path"), str) and rn["old_path"]:
+            out["renamed_from"] = rn["old_path"][:1000]
+    elif isinstance(rn, dict) and rn.get("state") in ("renaming", "failed", "partial"):
+        ts = rn.get("ts")
+        out["rename"] = dict({k: str(rn.get(k) or "")[:1000] for k in ("state", "reason")},
+                             ts=int(ts) if isinstance(ts, (int, float)) and math.isfinite(ts) else 0)
     return out
 
 

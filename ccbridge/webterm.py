@@ -12,7 +12,8 @@ POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of 
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
 GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0, 1, and
                                          2-6 while not forgotten): kind / state / exit code; a claude pane also
-                                         model / effort (`termsess.prefs`), context_tokens / tokens_today (usage)
+                                         model / effort (`termsess.prefs`), context_tokens / tokens_today (usage);
+                                         + `repos_version` (also on its 404): `termpoll`
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
                                          pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
@@ -44,7 +45,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termctx, termsess, termws, webruns
+from . import termauth, termpoll, termsess, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -215,18 +216,8 @@ def route(h, method, head=False):
     if not token_ok(h, h.headers.get("X-CCB-Token")):
         send_json(h, 403, {"error": "bad token"})
         return True
-    if path == "/api/term/panes":
-        key = one("repo")
-        rp = repo_path(h, key) if key else None
-        if not key:
-            send_json(h, 400, {"error": "repo required"})
-        elif rp is None:
-            send_json(h, 404, {"error": "unknown repo"})
-        else:
-            try:
-                send_json(h, 200, {"repo": key, "panes": [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]})
-            except (termsess.TermError, OSError) as e:
-                send_json(h, 500, {"error": f"{type(e).__name__}: {e}"[:300]})
+    if path == "/api/term/panes":                      # + repos_version (the page's live repo list): termpoll
+        send_json(h, *termpoll.panes_answer(one("repo"), lambda k: repo_path(h, k)))
         return True
     doc = read_body(h)
     if isinstance(doc, tuple):

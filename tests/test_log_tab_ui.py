@@ -15,6 +15,7 @@ import pytest
 
 from test_log_mast_stream import ev, mast_task
 from test_web_board import NODE, ROOT, code_only, read, run_node
+from test_web_terminal import run_node as run_term_node
 
 from ccbridge import logmast, logread, logs
 
@@ -265,3 +266,27 @@ def test_log_tab_ui_data_shapes_match_the_page(data):
     mrow = data["routes"][f"/api/term/logs/mast/{data['mkey']}"]["lines"][0]
     assert {"at", "event", "where", "decision", "sizes", "findings", "session", "fields", "extra", "content"} <= set(mrow)
     assert logmast.row(b"{}")["extra"] == [] and Path(LOGS_JS).stat().st_size < 64_000
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_poll_stops_on_the_terminal_tab():
+    """Log -> Terminal (its view already loaded) stops the Log tab's poll, like Log -> Repositories; back reads again."""
+    out = run_term_node("""
+      const L = require(%s);
+      let reads = 0;
+      const fetch = async () => { reads++; return { status: 200, ok: true, headers: { get: () => null },
+        json: async () => ({ streams: {} }), text: async () => "{}" }; };
+      const t = await H.boot({ hash: "#/terminal/mast",
+        logs: { createLogs: (e) => L.createLogs(Object.assign({}, e, { fetch })) } });
+      await t.go("#/logs");
+      const opened = reads;
+      await t.timers.fire();
+      const polled = reads - opened;
+      await t.go("#/terminal/mast");
+      const n = reads;
+      await t.timers.fire(); await t.timers.fire();
+      const onTerminal = reads - n;
+      await t.go("#/logs");
+      return { opened, polled, onTerminal, back: reads - n - onTerminal };
+    """ % json.dumps(LOGS_JS))
+    assert out == {"opened": 1, "polled": 1, "onTerminal": 0, "back": 1}

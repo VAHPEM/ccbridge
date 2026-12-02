@@ -44,9 +44,8 @@ invariant in full.
 | `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups, droppings |
 | `ccbridge/graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
-| `ccbridge/ptyhost.py` | Terminal: one pane's detached PTY host (0600 socket, replay, exit code) |
-| `ccbridge/termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` | Terminal: pane -> PTY host; ctx meter; rule restarts |
-| `ccbridge/termws.py` | RFC 6455 WebSocket server side (1 MiB cap) |
+| `ccbridge/ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host (0600 socket, replay + DEC modes); WebSocket (1 MiB) |
+| `ccbridge/termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termpoll.py` | Terminal: pane -> host, ctx, restarts, waiting + notice, repos version |
 | `ccbridge/webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
 | `ccbridge/termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / reads / token usage / eureka.json |
@@ -72,7 +71,7 @@ invariant in full.
 | `ccbridge/logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js`, Terminal `term.js`, Log `logs.js`, `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code, splitting work |
+| `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |
 
 **Group modules.** New command: `cmd_*` in its `cli_*`, subparser in `cli_parser.build_parser`, re-export
 from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `orchestrator.py`, called as
@@ -128,7 +127,7 @@ from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `or
 - Standard check: `python3 -m pytest tests -q` (~5 min serial). Fast: `python3 tests/run_parallel.py`.
 - Fake claude / beacon, needs git; hermetic (`tests/conftest.py`); timing tests wait on events (`tests/timing_gate/`).
   Run touched tests under `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or the
-  wiring, also run one real task on a scratch repo. Name the targets run (macOS arm64 / Linux).
+  wiring, also run one real task on a scratch repo. Name the targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.

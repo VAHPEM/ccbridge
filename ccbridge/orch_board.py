@@ -58,6 +58,8 @@ def attention(v):
     """What the orchestrator has to do for this task, or None."""
     n_q, n_p = len(v["questions"]), len(v["pending"])
     st = v["status"]
+    if st == tasks.HELD:        # a token-audit follow-up: `tokaudit_tick.followup_items` is its one item
+        return None
     if st == "lost":            # a race sibling that lost: its winner's item says what to do
         return None
     if st == "stopped":         # a race sibling that never started, its race reopened
@@ -252,7 +254,8 @@ def _board_items(cfg, include_done, factory):
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig})
-    for i in tokaudit_tick.items(cfg) if factory else []:    # auto_off / Ask-Ve: one line per repo, Ve decides
+    # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
+    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []):
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:

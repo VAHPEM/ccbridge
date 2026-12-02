@@ -30,6 +30,7 @@ DEFAULTS = {
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
     "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
@@ -159,7 +160,7 @@ def validate(cfg):
     if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n < float("inf") or n != int(n):
         raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
     cfg["pane_resume_max_tokens"] = int(n)
-    for key in ("term_chrome", "worker_chrome", "pane_auto_restart"):
+    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy"):

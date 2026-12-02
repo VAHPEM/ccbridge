@@ -263,7 +263,12 @@ border-bottom:0;border-radius:2px 2px 0 0}
 .tcmd{font:12px var(--m);color:var(--fg);background:var(--sub);border:1px solid var(--bdm);border-radius:4px;padding:0 6px}
 .tcopy{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;padding:0 8px;font:12px var(--f);cursor:pointer}
 .tcopy:hover{background:var(--hover)}
-.trst{display:block;font-size:11px;color:var(--mu);white-space:normal}.trst.bad{color:var(--bad)}.trst.ok{color:var(--ok)}
+.trst{display:block;font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.trst.bad{color:var(--bad)}
+/* a Claude pane of this repo waits for Ve's answer (termwait): the list row and the pane header */
+.twait{display:block;font-size:11px;font-weight:600;color:var(--needfg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.twait::before{content:"\25CF  ";color:var(--need)}
+.tch .twait{display:inline-block;border:1px solid var(--need);border-radius:10px;padding:0 7px;margin-right:6px}
+.twait.hidden{display:none}
 .tbody{flex:1;min-height:0;padding:4px 0 0 6px;background:var(--bg);overflow:hidden}
 .tnone{padding:16px;color:var(--mu);font-size:13px}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}

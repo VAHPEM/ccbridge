@@ -268,7 +268,7 @@ class TestRuns(WebBase):
         al = repos["alpha"]
         self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
                                    "updated", "active_plans", "last_run", "activity", "tokens", "tokens_7d",
-                                   "tokens_24h", "tokens_1h", "panes", "panes_7d", "alerts"})
+                                   "tokens_24h", "tokens_1h", "panes", "panes_7d", "alerts", "audit"})
         self.assertEqual((al["repo"], al["runs"], al["running"], al["needs"], al["waiting_on_orchestrator"]),
                          ("/x/alpha", 3, 1, 0, 1))
         self.assertEqual(al["active_plans"], [{"id": "a-plan", "title": "a-plan", "done": 1, "total": 2}])

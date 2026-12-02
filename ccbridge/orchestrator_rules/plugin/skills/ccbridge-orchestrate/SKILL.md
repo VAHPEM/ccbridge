@@ -24,7 +24,7 @@ file is how to do each step. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `
    otherwise; the last step is checking the work. Steps added mid-run also carry the wave label
    (`ccbridge problem add <plan> "P<n>: wave <k>: ..."`), else they fall into "Steps without a wave".
 2. `ccbridge plan new --checklist <file> --workdir <repo> --title "<title>"` prints the board link
-   (`http://127.0.0.1:8765/#/r/<project>/plan/<plan>`). Give it to Ve in your first status line; open it only for a live check (section 12).
+   (`http://127.0.0.1:8765/#/r/<project>/plan/<plan>`). Give it to Ve at once; open it only for a live check (section 12).
 3. Create every task with `--plan <plan>` (or `ccbridge plan link <plan> P<n> <task>`).
 4. Record steps: `plan add <plan> P<n> "<approach>" --rationale ...` -> `P<n>.S1`; `plan start`; `plan evidence <plan>
    P<n>.S1 "<summary>" --content-file <f> --kind note` (prints `evidence #k`); `plan close <plan> P<n>.S1 done
@@ -79,7 +79,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 ```
 - `--worktree auto` (default) isolates the task in `~/.ccbridge/worktrees/<id>` (branch `ccbridge/<id>`) when another
   task is open on the repo or the checkout is dirty; a repo whose code the running tools load always takes
-  `--worktree yes` (the repo notes say which). One job per working tree; at most `max_parallel` jobs, the rest queue. Write the new task id into your notes at once.
+  `--worktree yes` (the repo notes say which). One job per working tree; at most `max_parallel` jobs, the rest queue.
 - Permission mode `auto`. Never pass `--permission-mode bypassPermissions`; never set an API key.
 - Workers get no browser by default. `--chrome` only when the task must check its own work in a real page (about
   2.4k tokens a turn), never for one that reads untrusted content: with Ve's sign-ins it could reach the board's
@@ -174,6 +174,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
   specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
   end at a checkpoint. Never skip verification or weaken review.
+  A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - `ccbridge task new --model <model>` sets a worker's model. The generated rules stay byte-stable (prompt
   cache): never ask for timestamps or changing lists in them.
 - A resumed Claude Code session keeps its old model unless `--model` is passed (`--model default` switches back).

@@ -52,6 +52,26 @@ DEFAULTS = {
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
+    # token audit (`tokaudit*`, README "Token audit"): a repo whose `burn` / `cache` alert holds gets a $0 analysis,
+    # a small read-only worker only for causes the last audit did not have, then one safe-changes task; anti-loop caps
+    "token_audit": True,                # off: no check, analysis, worker or follow-up at all
+    "token_audit_sustain_min": 30,      # the alert in two checks at least this far apart (one spike never triggers)
+    "token_audit_check_every_min": 15,  # tick recomputes the board's alerts at most this often
+    "token_audit_analysis_every_min": 60,   # step 1 at most once per this per repo
+    "token_audit_cooldown_h": 24,       # per repo at most one worker per this
+    "token_audit_max_per_day": 3,       # audit workers started in any 24 h, all repos
+    "token_audit_limit_hours": 5,       # no worker within this of a job's usage-limit stop
+    "token_audit_measure_jobs": 5,      # after a follow-up: jobs that must run before the next audit (and measured)
+    "token_audit_min_gain": 0.10,       # tokens per turn must drop at least this much, else the audit was fruitless
+    "token_audit_max_fruitless": 2,     # that many fruitless audits: automatic audits off for the repo (`audit reset`)
+    "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
+    "token_audit_max_turns": 12,        # the worker's --max-turns
+    "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
+    # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
+    # day file and per writer and day, days kept
+    "log_max_per_min": 60,
+    "log_max_day_bytes": 5_000_000,
+    "log_keep_days": 14,
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))

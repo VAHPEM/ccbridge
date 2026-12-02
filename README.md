@@ -650,6 +650,52 @@ and start time checked against that pane's `state.json`), with no job kill tag o
 started from a pane, carries its own). A worker job never has a pane host as an ancestor. Older versions kept a pane
 token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 
+## Log tab (run board)
+
+The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows two streams of log lines,
+each by repo with today's line count:
+
+- **Claude**: the lines that orchestrator panes and workers write with `ccbridge log`.
+- **Mast**: the Mast audit logs (one JSONL file per session, format in `~/mast/docs/ENVELOPE.md`, "Audit log") of
+  every `--mast` task's run (`<run>/mast/audit/`), under the task's repo, plus a standalone `~/.mast/audit/*.jsonl`
+  under "(standalone)". Each event is shown as fields (time, event, upstream / tool, decision, sizes, finding ids,
+  session); unknown keys as key=value; raw content (only with Mast's `audit_content = true`) shows 300 characters
+  behind "expand".
+
+```
+ccbridge log [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
+ccbridge log --level warn "verify of P2 timed out at 600 s; raised verify_timeout to 900"
+```
+
+One JSON line `{"at", "repo", "level", "source", "msg", "by"}` goes to
+`~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
+never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
+`by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
+for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell` otherwise. Limits: a message over 4 KB is cut and marked; at most `log_max_per_min`
+(60) lines per writer per minute (more: refused, exit 2); a day file stops at `log_max_day_bytes` (5 MB) with one
+"log full" line, and one writer may write that many bytes a day over all repos together (UTC day); `ccbridge cleanup` removes day files older than `log_keep_days` (14).
+
+What to log (workers are told this in their contract, orchestrators in their rules): notable events: a decision with
+its reason, a measurement, a failure and what was tried. Not chatter; never secrets or raw sample text.
+
+Workers may run `ccbridge log` although they may run no other orchestrator command: it writes only under
+`~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions (the board shows them as text).
+A `--mast` worker is the exception: its sandbox denies writes to `~/.ccbridge/logs/`, so the command is refused there
+(exit 2). That is by design: a worker that handles untrusted content must not be able to edit log files directly. Its
+tool calls are in the stream "Mast".
+
+The page lists at most 256 repos of the stream "Claude": those of tasks and the Terminal first, then the latest
+written. A repo that is not listed still opens by its link (`#/logs/claude/<repo key>`).
+
+The page: pick a stream and a repo on the left; on the right the newest lines first, 200 per page ("Older" /
+"Newest"), filters level, source / by and text. It reads once when shown and when the browser tab becomes visible
+again, then every 15 s while it is shown and visible (the board's own cadence), nothing while hidden; "Refresh" reads
+now. Everything is rendered as text. The server reads only the tail of each file (bounded bytes and files per
+request). Endpoints (read-only GET, the Terminal login cookie and an own or no `Origin` required, like the
+Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
+`GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
+the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
+
 ## Eureka (research and experiments)
 
 Eureka answers the questions that evidence can settle. Each repo gets its own Eureka orchestrator; the Factory (your
@@ -735,6 +781,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
+| `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
@@ -745,7 +792,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker |
-| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
+| `log [--repo PATH] [--level info\|warn\|error] [--source NAME] [-v] MESSAGE` | append one line to the run board's Log tab (stream "Claude"); the one command a worker may run (see "Log tab") |
+| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove Log tab day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
 Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
@@ -819,6 +867,69 @@ being spent now). A repo's detail adds the last 24 hours, the last hour and the 
 
 Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage_burn_hours=1`.
 
+## Token audit (a repo burning fast)
+
+When a repo keeps burning tokens fast, ccbridge looks at why and proposes cheaper ways of working, in three steps.
+Each step has a policy, so a repo that stays flagged does not get one audit worker after another. Every number below
+is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns the whole feature off.
+
+1. **Analysis (`$0`, no model).** `ccbridge audit run REPO` (`tokaudit.py`, `tokaudit_scan.py`) reads the repo's
+   last 7 days: the beacon runs, the ccbridge jobs and the sessions they name, plus the repo itself. It computes
+   counters and signals, each with its threshold and the method it points to. The signals are: peak context over
+   150k; a cache-write share over 10%; 5 or more idle gaps over 300 s in one run; a tool result over 20k chars; a
+   file named more than 3x; Bash over 50% of calls with large outputs; Grep + Glob over 15%; MCP calls over 30% or
+   more than 20 MCP tools; Opus on a task kind the token rule gives to Sonnet; a file over 800 lines read whole.
+   It writes `~/.ccbridge/audits/<repo-key>/<UTC stamp>.json` and an `analysis.md` of at most 150 lines. These
+   files hold **metadata only**: token counts, tool names, sizes, run ids and paths inside the repo. They never hold
+   message text, prompts or tool output.
+2. **Audit worker.** This is a bare headless job through ccbridge's own job machinery (start lock, `max_parallel`),
+   not a beacon run. It runs with `--model sonnet --max-turns 12` (`token_audit_model`, `token_audit_max_turns`),
+   and ccbridge stops it once it has used more than `token_audit_max_tokens` (2,000,000) tokens. It runs from the
+   audit's own dir and sees the repo through `--add-dir`, so it is not a job in the repo's working tree. It may
+   only read the repo and write its own `audit.md` (allow rule `Edit(//<audit dir>/audit.md)`: Edit rules cover
+   the Write tool). Bash, the web and subagents are denied, and so is every edit tool on the repo. Every rule path
+   is `//` + the absolute path. It runs with `--setting-sources ""` (no user / project / local settings can widen
+   it) and `--strict-mcp-config` (no MCP server), and has no API key in its environment. Its brief is `analysis.md`, the
+   repo's CLAUDE.md, the `docs/LESSONS.md` headings and the exact report format: `## Findings`, `## Safe changes`,
+   `## Ask Ve`, `## Not worth it`.
+3. **Follow-up.** `tick` turns a finished `audit.md` into **at most one** task, "Token audit: apply safe changes".
+   It is created with `--worktree yes` and `--model sonnet`. Its spec is the `## Safe changes` list and its
+   checklist has one problem per change. A change's verify is kept only in a narrow form
+   (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
+   The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,
+   `.claude/rules/`, docs or notes text are kept. Any other change is moved to `## Ask Ve`: a ccbridge config
+   change, or one that mentions an install, a plugin, an MCP config file, settings or hooks. Ask-Ve items show as
+   **one attention line** per repo in `tick` / `watch` / the board until `ccbridge audit ack REPO`. So does a
+   follow-up task that ends `failed_to_start` or `lost` (final: it never stays "open"). This feature never installs anything, adds a dependency,
+   or wires an MCP server or plugin.
+
+**The policy (anti-loop).** `tick` evaluates it on every call. The common path is a stat and a few small JSON
+reads (about 0.1 ms). Each call runs at most one step. State lives in `~/.ccbridge/audits/<repo-key>.json`; every
+write holds one flock and is atomic.
+
+- **Sustained trigger:** the repo has the board's `burn` or `cache` alert in two checks at least
+  `token_audit_sustain_min` (30) minutes apart. A single spike never triggers. The board's alerts are checked at
+  most every `token_audit_check_every_min` (15); a config where that is not below the sustain window is refused
+  (nothing runs, one attention line).
+- **Analysis** runs at most once per `token_audit_analysis_every_min` (60) per repo.
+- **New signals only:** a worker starts only when the analysis has a signal that was not in the last audit's
+  signals. Otherwise the status says "same causes as the audit of DATE".
+- **Caps:** at most one worker per repo per `token_audit_cooldown_h` (24). Across all repos, at most one audit
+  worker runs at a time and at most `token_audit_max_per_day` (3) start per 24 h. No worker starts while a job
+  ended by a usage-limit stop within `token_audit_limit_hours` (5): beacon's `usage_limit` why, or a claude job's
+  error result with the limit text.
+- **Measuring:** after a follow-up task finishes, the repo gets no new audit until `token_audit_measure_jobs` (5)
+  more jobs have run. Then ccbridge records the change in tokens per turn and cache reuse against the 5 jobs
+  before the task.
+- **auto_off:** once `token_audit_max_fruitless` (2) audits each improved tokens per turn by less than
+  `token_audit_min_gain` (10%), automatic audits stop for that repo. `tick` / `watch` / the board show one
+  attention line, and `ccbridge audit reset REPO` turns automatic audits back on.
+- **No self-trigger:** the audit job's and the follow-up task's own tokens are tagged. The board shows them, but
+  they never count toward that repo's `burn` alert.
+
+`ccbridge audit status [REPO]` prints the last audit and its signals, the cooldown left, auto_off and why no new
+audit starts. The board's Token usage detail shows the same information for each repo.
+
 ## Configuration — `~/.ccbridge/config.json`
 
 `ccbridge config --init` writes it with every default; `ccbridge config KEY=VALUE` changes one
@@ -839,6 +950,7 @@ Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local server of the run board |
+| `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "Log tab"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |

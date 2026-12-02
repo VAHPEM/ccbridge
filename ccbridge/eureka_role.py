@@ -147,7 +147,7 @@ def gate(args) -> None:
                 raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data.get('req')}): it finishes "
                                         "only with --no-commit")
         return
-    if what in READS:
+    if what in READS or what == "log":     # `log` writes only the Log tab's own files (logs.py)
         return
     if what in EUREKA_REQ:
         _own_req(getattr(args, "req", None), repo, what)

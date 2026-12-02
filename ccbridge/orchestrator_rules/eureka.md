@@ -95,5 +95,8 @@ backs it. The Factory checks feasibility and Ve approves; you do not.
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
   specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
   end at a checkpoint. Never skip verification or weaken review.
+  A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - Read digests and `ccbridge questions`, never raw logs; hand long reading to workers.
+- `ccbridge log MSG` (board Log tab): a decision + why, a measurement, a failure + what was tried; no chatter,
+  never secrets or raw sample text.
 - Reply in Vietnamese if Ve types here; REQ texts in English.

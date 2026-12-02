@@ -33,6 +33,7 @@ from .cli_plans import (  # noqa: F401
     cmd_plan_new, _ledger, cmd_plan_start, cmd_plan_add, cmd_plan_evidence, cmd_plan_close, cmd_plan_propose,
     stream_one_line, cmd_graph, cmd_plan_link, cmd_refresh_graphs
 )
+from .cli_audit import cmd_audit_ack, cmd_audit_reset, cmd_audit_run, cmd_audit_status  # noqa: F401
 from .cli_board import (  # noqa: F401
     cmd_resources, cmd_board, cmd_tick, _tick_baseline
 )
@@ -67,6 +68,9 @@ from .cli_reqs import (  # noqa: F401
 )
 from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
+)
+from .cli_log import (  # noqa: F401
+    cmd_log
 )
 from .cli_parser import (  # noqa: F401
     build_parser

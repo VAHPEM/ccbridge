@@ -69,7 +69,7 @@ class TermStatic(unittest.TestCase):
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         self.assertRegex("term.js", r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         ["/web/board.css", "/web/board.js"])           # index.html unchanged: term.js only on demand
+                         ["/web/board.css", "/web/board.js", "/web/logs.css", "/web/logs.js"])   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -129,11 +129,11 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""]])
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""], ["Log", "#/logs", ""]])
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal3", "#/terminal", "on"]])  # /api/term/repos count
+        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal3", "#/terminal", "on"], ["Log", "#/logs", ""]])  # /api/term/repos count
         self.assertEqual(out["picked"][1], ["Terminal3", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Repositories", "Terminal"])              # repo pages keep the global row (FP)
+        self.assertEqual(out["repo"], ["Repositories", "Terminal", "Log"])              # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
@@ -1368,7 +1368,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
         self.assertEqual(out["hash"], out["href"])
         self.assertIsNone(out["closed"])
-        self.assertEqual(out["tab"], ["on", ""])                         # Repositories selected
+        self.assertEqual(out["tab"], ["on", "", ""])                         # Repositories selected
 
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """

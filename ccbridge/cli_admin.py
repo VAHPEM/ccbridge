@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, mast_guard, orchestrator, tasks, windows
+from . import __version__, config, jobs, logs, mast_guard, orchestrator, tasks, windows
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -23,6 +23,12 @@ def cmd_cleanup(args):
         else:
             for line in mast_guard.strip_job(j, "ccbridge cleanup"):
                 print(line)
+    try:
+        for line in logs.cleanup(dry_run=args.dry_run):     # Log tab day files older than log_keep_days
+            print(line)
+    except (logs.LogError, OSError) as e:
+        print(f"ccbridge: log cleanup: {e}", file=sys.stderr)
+        return 1
     return 1 if rep.get("errors") else 0
 
 

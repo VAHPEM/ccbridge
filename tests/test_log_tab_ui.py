@@ -1,0 +1,267 @@
+# -*- coding: utf-8 -*-
+"""The board's Log tab (ccbridge/web/logs.js, its route and tab link in board.js): static sink / CSP checks, and
+node-driven tests (fake DOM, fake server, fake timers: tests/fixtures/webboard/harness.js) fed with the JSON the real
+server code answers (logs.write, logread.index / query, logmast.row in a hermetic CCBRIDGE_HOME): both streams with
+their repos and today's counts, lines newest first rendered as text only, filters and paging, the Mast fields and
+"expand", and the refresh rule (once on open and on visible, then one 15 s timer while shown and visible, nothing
+while hidden or away, a Refresh button)."""
+import json
+import os
+import re
+import unittest
+from pathlib import Path
+
+import pytest
+
+from test_log_mast_stream import ev, mast_task
+from test_web_board import NODE, ROOT, code_only, read, run_node
+
+from ccbridge import logmast, logread, logs
+
+CFG = {"log_max_per_min": 100000, "log_max_day_bytes": 50_000_000, "log_keep_days": 14}
+LOGS_JS = os.path.join(ROOT, "ccbridge", "web", "logs.js")
+XSS = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """Real server answers for one Claude repo (250 lines, one XSS, one warn) and one Mast repo (unknown key, long
+    content): {"index", "key", "mkey", "routes": {url: body}}."""
+    h = tmp_path / "ccb"
+    h.mkdir()
+    monkeypatch.setenv("CCBRIDGE_HOME", str(h))
+    monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
+    repo = tmp_path / "myrepo"
+    repo.mkdir()
+    for i in range(250):
+        msg = XSS if i == 120 else f"m{i}"
+        logs.write(msg, repo=str(repo), level="warn" if i == 7 else "info", source="worker" if i == 9 else "claude",
+                   cfg=CFG, by="shell")
+    key = logs.repo_key(str(repo))
+    mrepo = tmp_path / "mastrepo"
+    mrepo.mkdir()
+    mast_task(h, "t1-a", mrepo, tmp_path / "run", {"S1": [
+        ev(1), ev(2, event="gate", gate={"action": "block", "reason": "injection"}, zz_unknown=1),
+        ev(3, event="result", content="C" * 1000, chars=1000)]})
+    mkey = logs.repo_key(str(mrepo))
+    routes = {"/api/term/logs": logread.index()}
+    first = logread.query("claude", key)
+    routes[f"/api/term/logs/claude/{key}"] = first
+    cur = first["older"]
+    routes[f"/api/term/logs/claude/{key}?cursor=" + _enc(cur)] = logread.query("claude", key, cur)
+    routes[f"/api/term/logs/claude/{key}?level=warn"] = logread.query("claude", key, None, level="warn")
+    routes[f"/api/term/logs/mast/{mkey}"] = logread.query("mast", mkey)
+    return {"index": routes["/api/term/logs"], "key": key, "mkey": mkey, "routes": routes, "older": cur}
+
+
+def _enc(s):
+    from urllib.parse import quote
+    return quote(s, safe="-_.!~*'()")              # what encodeURIComponent leaves alone
+
+
+def node(body, data):
+    """Run `body` with L = logs.js, D = the data, mk(opts) = a createLogs on a fake doc / server / timers."""
+    pre = """
+      const L = require(%s);
+      const D = %s;
+      const mk = (o) => {
+        o = o || {};
+        const doc = H.makeDoc();
+        const routes = {};
+        for (const [k, v] of Object.entries(D.routes)) routes[k] = { status: 200, body: v };
+        Object.assign(routes, o.routes || {});
+        const srv = H.makeServer(routes);
+        const timers = H.makeTimers();
+        const lg = L.createLogs({ document: doc, fetch: srv.fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout });
+        doc.body.append(lg.host);
+        const paths = () => srv.log.map((x) => x.path);
+        const rows = () => lg.host.byClass("lgrow").map((r) => r.textContent);
+        const btn = (t) => lg.host.findAll((e) => e.tagName === "BUTTON" && e.textContent === t)[0];
+        return { doc, srv, timers, lg, paths, rows, btn };
+      };
+    """ % (json.dumps(LOGS_JS), json.dumps(data))
+    return run_node(pre + body)
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_static_csp_and_sinks():
+    js = code_only(open(LOGS_JS, encoding="utf-8").read())
+    for pat in (r"innerHTML", r"outerHTML", r"insertAdjacentHTML", r"document\.write", r"\beval\s*\(",
+                r"new\s+Function", r"setInterval", r"\.href\s*=", r"javascript:", r"<script"):
+        assert re.search(pat, js) is None, pat
+    names = set(re.findall(r'setAttribute\(\s*"([a-z-]+)"', js))
+    assert names == {"type", "title", "value", "aria-label", "href"}
+    assert len(re.findall(r"setAttribute\(", js)) == len(re.findall(r'setAttribute\(\s*"', js))   # names fixed
+    assert re.findall(r'setAttribute\("href",\s*(.+?)\);', js) == ["logsHash(id, r.key)"]
+    assert re.findall(r"env\.fetch\(([^,)]*)", js) == ["url"]                # only getJson fetches
+    assert sorted(set(re.findall(r"getJson\(([^)]*)\)", js))) == ['"/api/term/logs"', "url"]
+    html = read("index.html")
+    assert re.findall(r'<script src="([^"]+)" defer></script>', html) == ["/web/logs.js", "/web/board.js"]
+    css = read("logs.css")
+    assert re.search(r"@import|url\(|expression\(", css) is None
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_route_and_url_validation(data):
+    out = node("""
+      const P = (h) => { const r = B.parseRoute(h); return [r.view, r.logStream, r.logKey, B.routeHash(r)]; };
+      return {
+        routes: ["#/logs", "#/logs/claude", "#/logs/mast/" + D.key, "#/logs/mast/standalone", "#/logs/evil/" + D.key,
+                 "#/logs/claude/..%2F..%2Fx", "#/logs/claude/ABCDEF012345", "#/logs/claude/" + D.key + "/x"].map(P),
+        urls: [L.pageUrl("claude", D.key, null, {level: "warn", by: "a&b=c", q: "x y<"}),
+               L.pageUrl("claude", "../etc", null, {}), L.pageUrl("x", D.key, null, {}),
+               L.pageUrl("claude", D.key, null, {level: "nope"}), L.logsHash("claude", "../x")],
+      };
+    """, data)
+    k = data["key"]
+    assert out["routes"] == [
+        ["logs", None, None, "#/logs"], ["logs", "claude", None, "#/logs/claude"],
+        ["logs", "mast", k, "#/logs/mast/" + k], ["logs", "mast", "standalone", "#/logs/mast/standalone"],
+        ["logs", None, None, "#/logs"], ["logs", "claude", None, "#/logs/claude"],
+        ["logs", "claude", None, "#/logs/claude"], ["home", None, None, "#/"]]
+    assert out["urls"] == [f"/api/term/logs/claude/{k}?level=warn&by=a%26b%3Dc&q=x%20y%3C", None, None,
+                           f"/api/term/logs/claude/{k}", "#/logs/claude"]
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_board_tab_streams_and_text_only(data):
+    out = node("""
+      const t = await H.boot({ hash: "#/", logs: L });
+      for (const [k, v] of Object.entries(D.routes)) t.routes[k] = { status: 200, body: v };
+      const tabs = () => t.$("nav").childNodes.map((a) => [a.textContent, a.getAttribute("href"), a.className, a.getAttribute("aria-current")]);
+      const home = tabs();
+      await t.go("#/logs/claude/" + D.key);
+      const page = t.$("page");
+      const side = page.byClass("lgside")[0].findAll((e) => e.tagName === "A").map((a) => [a.textContent, a.getAttribute("href")]);
+      const heads = page.byClass("lgside")[0].findAll((e) => e.tagName === "H4").map((e) => e.textContent);
+      const rows = page.byClass("lgrow").map((r) => r.textContent);
+      const xss = page.byClass("lgmsg").map((e) => e.textContent).filter((s) => s.includes("<img"));
+      const bad = t.doc.body.findAll((e) => ["IMG", "SCRIPT", "IFRAME"].includes(e.tagName)).length;
+      const onLogs = tabs();
+      const logFetch = () => t.srv.log.filter((x) => x.path.startsWith("/api/term/logs")).length;
+      await t.go("#/");                                   // away: the Log tab's timer is gone
+      const n = logFetch();
+      await t.timers.fire(); await t.timers.fire();
+      const away = logFetch() - n;
+      await t.go("#/r/ccbridge");
+      const back = tabs()[2];                             // the tab link remembers the last log
+      t.win.location.hash = back[1]; t.win.fire("hashchange"); await t.settle();   // no timer fired: the open's own reads
+      const again = logFetch() - n;
+      return {home, onLogs, side, heads, first: rows[0], last: rows[rows.length - 1], count: rows.length, xss, bad, away, back, again,
+              filterCls: t.$("filter").className};
+    """, data)
+    k, mk = data["key"], data["mkey"]
+    assert out["home"][2] == ["Log", "#/logs", "", None]
+    assert out["onLogs"][2] == ["Log", f"#/logs/claude/{k}", "on", "page"]
+    assert out["onLogs"][0][2] == "" and out["onLogs"][0][3] is None
+    assert out["heads"] == ["Claude", "Mast"]
+    assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"]]
+    assert out["count"] == 200 and out["first"].endswith("m249") and out["last"].endswith("m50")
+    assert out["xss"] == [XSS] and out["bad"] == 0
+    assert out["away"] == 0
+    assert out["back"][1] == f"#/logs/claude/{k}" and out["again"] == 2
+    assert "hidden" in out["filterCls"]
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_refresh_cadence_no_timer_while_hidden(data):
+    out = node("""
+      const m = mk();
+      const n0 = m.srv.log.length;
+      m.lg.show("claude", D.key); await H.settle();
+      const open = [m.srv.log.length - n0, m.timers.delays()];
+      m.lg.show("claude", D.key); await H.settle();       // the board re-renders: no extra request
+      const rerender = m.srv.log.length - n0;
+      await m.timers.fire();
+      const tick = [m.srv.log.length - n0, m.timers.delays()];
+      m.doc.hidden = true; m.doc.dispatch("visibilitychange");
+      const hidden = m.timers.delays();
+      await m.timers.fire(); await m.timers.fire();
+      const whileHidden = m.srv.log.length - n0;
+      m.doc.hidden = false; m.doc.dispatch("visibilitychange"); await H.settle();
+      const visible = [m.srv.log.length - n0, m.timers.delays()];
+      m.btn("Refresh").click(); await H.settle();
+      const manual = [m.srv.log.length - n0, m.timers.delays()];
+      m.btn("Older").click(); await H.settle();
+      const older = [m.paths().slice(-1)[0], m.timers.delays(), m.rows()[0]];
+      await m.timers.fire();
+      const olderStill = m.srv.log.length - n0;
+      m.btn("Newest").click(); await H.settle();
+      const newest = [m.paths().slice(-1)[0], m.timers.delays(), m.rows()[0]];
+      m.lg.hide();
+      const hid = m.timers.delays();
+      const n1 = m.srv.log.length;
+      await m.timers.fire();
+      m.doc.hidden = true; m.doc.dispatch("visibilitychange"); m.doc.hidden = false; m.doc.dispatch("visibilitychange");
+      await H.settle();
+      return {open, rerender, tick, hidden, whileHidden, visible, manual, older, olderStill, newest, hid, afterHide: m.srv.log.length - n1};
+    """, data)
+    k = data["key"]
+    assert out["open"] == [2, [15000]]
+    assert out["rerender"] == 2
+    assert out["tick"] == [4, [15000]]
+    assert out["hidden"] == [] and out["whileHidden"] == 4
+    assert out["visible"] == [6, [15000]]
+    assert out["manual"] == [8, [15000]]
+    assert out["older"][0] == f"/api/term/logs/claude/{k}?cursor=" + _enc(data["older"])
+    assert out["older"][1] == [] and out["older"][2].endswith("m49")          # no poll on an older page
+    assert out["olderStill"] == 10
+    assert out["newest"] == [f"/api/term/logs/claude/{k}", [15000], out["newest"][2]] and out["newest"][2].endswith("m249")
+    assert out["hid"] == [] and out["afterHide"] == 0
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+def test_log_tab_ui_filters_mast_fields_and_errors(data):
+    out = node("""
+      const m = mk();
+      m.lg.show("claude", D.key); await H.settle();
+      const sel = m.lg.host.findAll((e) => e.tagName === "SELECT")[0];
+      sel.value = "warn"; sel.dispatch("change"); await H.settle();
+      const warn = [m.paths().slice(-1)[0], m.rows()];
+      const inputs = m.lg.host.findAll((e) => e.tagName === "INPUT");
+      sel.value = ""; inputs[0].value = "a&b"; inputs[0].dispatch("change"); await H.settle();
+      const byUrl = m.paths().slice(-1)[0];
+      const byErr = m.lg.host.byClass("lgerr").map((e) => e.textContent);
+
+      const x = mk();
+      x.lg.show("mast", D.mkey); await H.settle();
+      const mrows = x.rows();
+      const content = () => x.lg.host.byClass("lgcontent").map((e) => e.textContent.length);
+      const cut = content();
+      x.btn("expand").click();
+      const full = [content(), !!x.btn("collapse")];
+      x.btn("collapse").click();
+
+      const lock = mk({ routes: { "/api/term/logs": { status: 401, body: { error: "locked" } } } });
+      lock.lg.show("claude", D.key); await H.settle();
+      const down = mk(); down.srv.down = true;
+      down.lg.show(null, null); await H.settle();
+      return {warn, byUrl, byErr, mrows, cut, full, back: content(),
+              locked: lock.lg.host.byClass("lgerr").map((e) => e.textContent),
+              down: down.lg.host.byClass("lgerr").map((e) => e.textContent),
+              pick: down.lg.host.byClass("lgempty").map((e) => e.textContent)};
+    """, data)
+    k = data["key"]
+    assert out["warn"][0] == f"/api/term/logs/claude/{k}?level=warn"
+    assert len(out["warn"][1]) == 1 and out["warn"][1][0].endswith("m7") and "warn" in out["warn"][1][0]
+    assert out["byUrl"] == f"/api/term/logs/claude/{k}?by=a%26b"
+    assert out["byErr"] == ["Could not read the log: no graph.json yet"]       # the fake server's unknown-route 404
+    newest, gate, first = out["mrows"]
+    assert "result" in newest and "where=labhand / run_cmd" in first and "session=S1" in first
+    assert "decision=block: injection" in gate and "zz_unknown=1" in gate
+    assert out["cut"] == [301] and out["full"] == [[1000], True] and out["back"] == [301]
+    assert out["locked"] == ["Locked: log in on the Terminal tab first (ccbridge term open)."]
+    assert out["down"] == ["Could not reach the board server."]
+    assert out["pick"] == ["Choose a repository on the left."]
+
+
+def test_log_tab_ui_data_shapes_match_the_page(data):
+    """The fields logs.js reads exist in what the server answers (a renamed key would leave the tab blank)."""
+    repo = data["index"]["streams"][0]["repos"][0]
+    assert {"key", "name", "today", "more"} <= set(repo)
+    page = data["routes"][f"/api/term/logs/claude/{data['key']}"]
+    assert {"lines", "older", "name"} <= set(page)
+    assert {"at", "level", "source", "by", "msg"} <= set(page["lines"][0])
+    mrow = data["routes"][f"/api/term/logs/mast/{data['mkey']}"]["lines"][0]
+    assert {"at", "event", "where", "decision", "sizes", "findings", "session", "fields", "extra", "content"} <= set(mrow)
+    assert logmast.row(b"{}")["extra"] == [] and Path(LOGS_JS).stat().st_size < 64_000

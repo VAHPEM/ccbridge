@@ -168,7 +168,30 @@
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
       tokens_1h: normTokens(x.tokens_1h),
       panes: normTokens(x.panes), panes_7d: normTokens(x.panes_7d),
-      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4) };
+      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4),
+      audit: normAudit(x.audit) };
+  }
+  /** A repo's token audit (README "Token audit"; null: never audited): last audit, its signals, cooldown, auto_off. */
+  function normAudit(a) {
+    if (!isObj(a)) return null;
+    const t = (v) => (isStr(v) && v ? v.slice(0, 300) : null);
+    return { last: t(a.last_audit), status: t(a.last_status), analysis: t(a.last_analysis),
+      signals: (Array.isArray(a.signals) ? a.signals : []).filter((v) => isStr(v) && /^[a-z_]{1,40}$/.test(v)).slice(0, 12),
+      cooldown_s: count(a.cooldown_left_s) || 0, auto_off: t(a.auto_off), blocked: t(a.blocked), note: t(a.note),
+      ask_ve: count(a.ask_ve) || 0, enabled: a.enabled !== false };
+  }
+  /** The audit's lines in the repo's token dialog. */
+  function auditLines(a) {
+    const out = [a.last ? "Last audit " + a.last + (a.status ? " (" + a.status + ")" : "") : "No audit worker yet"];
+    if (a.analysis) out.push("Last analysis " + a.analysis);
+    out.push("Signals: " + (a.signals.length ? a.signals.join(", ") : "none"));
+    if (a.cooldown_s > 0) out.push("Cooldown: " + Math.floor(a.cooldown_s / 3600) + " h " + Math.floor(a.cooldown_s % 3600 / 60) + " min left");
+    if (!a.enabled) out.push("Token audits are off (config token_audit)");
+    else if (a.auto_off) out.push("Automatic audits OFF: " + a.auto_off);
+    else if (a.blocked) out.push("No new audit: " + a.blocked);
+    if (a.ask_ve > 0) out.push(a.ask_ve + " item(s) wait for Ve (nothing is installed without his yes)");
+    if (a.note) out.push(a.note);
+    return out;
   }
   function normalizeNeed(x) {
     if (!isObj(x) || !validRunId(x.run)) return null;
@@ -188,7 +211,7 @@
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
-          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [] };
+          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [], audit: null };
         m.set(r.project, x);
       }
       x.runs++;
@@ -398,8 +421,11 @@
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>]  (the Terminal tab: term.js, no query)
+  //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null };
+    side: "all", q: "", page: 1, term: null, logStream: null, logKey: null };
+  const LOG_STREAM_RE = /^(?:claude|mast)$/;
+  const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone)$/;
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
@@ -429,6 +455,12 @@
     if (parts[0] === "terminal" && parts.length <= 2) {
       r.view = "terminal";
       r.term = validProject(parts[1]) ? parts[1] : null;
+      return r;
+    }
+    if (parts[0] === "logs" && parts.length <= 3) {
+      r.view = "logs";
+      r.logStream = LOG_STREAM_RE.test(str(parts[1])) ? parts[1] : null;
+      r.logKey = r.logStream && LOG_KEY_RE.test(str(parts[2])) ? parts[2] : null;
       return r;
     }
     if (parts[0] === "r" && validProject(parts[1])) {
@@ -468,6 +500,10 @@
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
+    if (r.view === "logs") {
+      const st = LOG_STREAM_RE.test(str(r.logStream)) ? r.logStream : "";
+      return "#/logs" + (st ? "/" + st + (LOG_KEY_RE.test(str(r.logKey)) ? "/" + r.logKey : "") : "");
+    }
     let path = "#/";
     if (r.project && validProject(r.project) && r.view !== "home") {
       path += "r/" + e(r.project);
@@ -682,6 +718,7 @@
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
     normalizeEureka, eurekaFor, budgetText, eurekaCount, statusWord,
     fmtTokens, normTokens, usageRows, termProject, repoPlans, DONE_PLANS, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
+    normAudit, auditLines,
   };
 
   // ---------------------------------------------------------------- the app
@@ -691,7 +728,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
-      usage: { total_7d: null }, dlg: null, lastTerm: null,
+      usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
@@ -1162,13 +1199,16 @@
       // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
       const nav = el("div");
       const term = r.view === "terminal";
+      const logs = r.view === "logs";
       // the Terminal tab's own repo list, never the Repositories count: no number until term.js has loaded it
       const tc = T ? T.repoCount() : null;
-      const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const repoTab = add(anchor("#/", term || logs ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
         el("span", null, "Terminal"), tc === null ? null : el("span", "c", String(tc)));
-      if (!term) repoTab.setAttribute("aria-current", "page"); else termTab.setAttribute("aria-current", "page");
-      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
+      const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
+        logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
+      (term ? termTab : logs ? logTab : repoTab).setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
@@ -1289,6 +1329,10 @@
             out.append(add(keyed(el("div", "dalert"), "da:" + i), el("div", "dak", ALERT_CHIP[a.kind]), el("div", "dat", a.text),
               el("div", "dmu", ALERT_ADVICE[a.kind])));
           });
+        }
+        if (x.audit) {
+          out.append(el("div", "dsh", "Token audit"));
+          auditLines(x.audit).forEach((line, i) => out.append(keyed(el("div", "daudit", line), "dau:" + i)));
         }
       }
       return out;
@@ -1954,6 +1998,19 @@
       return true;
     }
 
+    // ---- #/logs[/<stream>[/<key>]]: logs.js (env.logs, its own script tag) owns L.host, like T.host above
+    let L = null;
+    function logsPage(page) {
+      if (!L && env.logs && typeof env.logs.createLogs === "function") {
+        L = env.logs.createLogs({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout });
+      }
+      if (!L) return false;
+      setClass(page, "tpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== L.host) page.replaceChildren(L.host);
+      L.show(S.route.logStream, S.route.logKey);
+      return true;
+    }
+
     function render() {
       if (!S.dirty) return;
       S.dirty = false;
@@ -1968,11 +2025,15 @@
       const page = $("page");
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
+      if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
+      if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
+      if (L) L.hide();
       const next = el("div");
       if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
+      else if (r.view === "logs") { next.className = "tpage"; next.append(keyed(empty("The log view could not be loaded (/web/logs.js)."), "lload")); }
       else if (r.view === "terminal") {
         next.className = "tpage";
         next.append(keyed(empty(Tfail ? "The terminal view could not be loaded (/web/term.js)." : "Loading terminal…"), "tload"));
@@ -2004,7 +2065,7 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (S.route.view === "terminal") return;          // keys there belong to the panes (the filter is hidden)
+      if (S.route.view === "terminal" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
@@ -2061,6 +2122,7 @@
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
+    logs: window.ccbLogs,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       confirm: (t) => window.confirm(t), getComputedStyle: (e) => window.getComputedStyle(e),
     },

@@ -213,7 +213,7 @@ async function boot(opts) {
   const timers = makeTimers();
   const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
   const app = board.createApp({ document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: () => NOW });
+    clearTimeout: timers.clearTimeout, now: () => NOW, logs: opts.logs });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);

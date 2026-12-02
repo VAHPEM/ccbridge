@@ -116,10 +116,11 @@ class CspStatic(unittest.TestCase):
         self.assertIsNone(re.search(r"\son[a-z]+\s*=", html, re.I))
         self.assertIsNone(re.search(r"\sstyle\s*=", html, re.I))
         scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.I | re.S)
-        self.assertEqual(len(scripts), 1)
-        self.assertEqual(scripts[0][1].strip(), "", "inline script body")
+        self.assertEqual(len(scripts), 2)                     # logs.js (the Log tab), then board.js
+        for attrs, body in scripts:
+            self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), ["/web/board.css", "/web/board.js"])
+        self.assertEqual(sorted(refs), ["/web/board.css", "/web/board.js", "/web/logs.css", "/web/logs.js"])
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))
@@ -438,7 +439,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["cls"], "dash")
         self.assertEqual(out["crumb"], "ccbridge")
-        self.assertEqual(out["nav"], "Repositories7Terminal")   # the Terminal tab (T3) next to Repositories
+        self.assertEqual(out["nav"], "Repositories7TerminalLog")   # the Terminal tab (T3) next to Repositories
         self.assertEqual(out["tab"], "(2) ccbridge")
         self.assertEqual(out["names"], ["ccbridge2 need youburning fast", "mast", "labhandlow cache reuse", "trafficforge",
                                         "wb-tmp", "scratch-probe", "other"])   # API order, one page
@@ -503,7 +504,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["hash"], "#/r/ccbridge?page=4")
         self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
-        self.assertEqual(out["nav"], "Repositories7Terminal")
+        self.assertEqual(out["nav"], "Repositories7TerminalLog")
         self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Run board: one page for a whole run5",
                                        "Tasks without a plan58"])
         self.assertEqual(out["title"], "All runs")
@@ -1564,7 +1565,7 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["home"]["orch"], ["Ready to merge — Claude is checking it"] * 2)
         self.assertEqual(out["home"]["badges"], ["0"])                    # the Needs you header count only
         self.assertIn("Nothing needs your decision.", out["tabPage"]["text"])
-        self.assertEqual(out["tabPage"]["nav"], "Repositories7Terminal")
+        self.assertEqual(out["tabPage"]["nav"], "Repositories7TerminalLog")
         self.assertIn("Needs you0", out["side"])
         self.assertIn("Waiting on Claude2", out["side"])
         self.assertEqual(out["title"], "Waiting on Claude")
@@ -2006,7 +2007,7 @@ class RepoPageNav(unittest.TestCase):
           return res;
         """ % (json.dumps(PLAN_URL), json.dumps(PLAN_URL), json.dumps(PAGE_URL), json.dumps(PAGE_URL)))
         home = out.pop("home")
-        self.assertEqual(home, [["Repositories7", "#/", "on", "page"], ["Terminal", "#/terminal", "", None]])
+        self.assertEqual(home, [["Repositories7", "#/", "on", "page"], ["Terminal", "#/terminal", "", None], ["Log", "#/logs", "", None]])
         for h, v in out.items():
             self.assertEqual(v["nav"], home, h)                   # exactly the home page's row, Repositories selected
             self.assertEqual(v["sub"], 0, h)                      # no Runs / Plans / Needs you row
@@ -2018,7 +2019,7 @@ class RepoPageNav(unittest.TestCase):
           await t.timers.fire();
           return {nav: txt(t.$("nav")), side: cls(t.$("page"), "side")[0].findAll((e) => e.tagName === "A").map(txt)};
         """)
-        self.assertEqual(out["nav"], "Repositories7Terminal")
+        self.assertEqual(out["nav"], "Repositories7TerminalLog")
         for item in ("All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Tasks without a plan58"):
             self.assertIn(item, out["side"])                      # the views stay reachable from the left column
         self.assertIn("Run board: one page for a whole run5", out["side"])   # every plan listed (no cap)
@@ -2038,10 +2039,10 @@ class RepoPageNav(unittest.TestCase):
         """)
         self.assertEqual(out["plans"]["title"], "Plans")
         self.assertEqual(out["plans"]["rows"], [PLAN_URL])
-        self.assertEqual(out["plans"]["nav"], "Repositories7Terminal")
+        self.assertEqual(out["plans"]["nav"], "Repositories7TerminalLog")
         self.assertEqual(out["needs"]["title"], "Needs you")
         self.assertEqual(out["needs"]["nrow"], 2)
-        self.assertEqual(out["needs"]["nav"], "Repositories7Terminal")
+        self.assertEqual(out["needs"]["nav"], "Repositories7TerminalLog")
         self.assertEqual(out["needs"]["on"], ["Needs you2"])     # lands on the matching left-column entry
         self.assertEqual(out["rt"], ["#/r/ccbridge/plans", "#/r/ccbridge/needs"])
 
@@ -2062,7 +2063,7 @@ class TopTerminalCount(unittest.TestCase):
           return {repo, home, plan: nav()};
         """ % json.dumps(PLAN_URL))
         for page, nav in out.items():
-            self.assertEqual(nav, ["Repositories7", "Terminal"], page)
+            self.assertEqual(nav, ["Repositories7", "Terminal", "Log"], page)
 
     def test_top_terminal_count_right_once_known(self):
         out = run_node("""
@@ -2077,9 +2078,9 @@ class TopTerminalCount(unittest.TestCase):
           await t.go("#/");
           return {before, term, repo, home: nav()};
         """ % json.dumps(os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")))
-        self.assertEqual(out.pop("before"), ["Repositories7", "Terminal"])
+        self.assertEqual(out.pop("before"), ["Repositories7", "Terminal", "Log"])
         for page, nav in out.items():
-            self.assertEqual(nav, ["Repositories7", "Terminal3"], page)   # /api/term/repos has 3, runs.json 7
+            self.assertEqual(nav, ["Repositories7", "Terminal3", "Log"], page)   # /api/term/repos has 3, runs.json 7
 
 
 if __name__ == "__main__":

@@ -132,9 +132,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, webterm
+        from . import webapi, weblogs, webterm
         if not self.host_ok():
             return self.refuse()
+        if weblogs.route(self, head=head):           # the Log tab (`/api/term/logs*`): read-only
+            return None
         if webterm.route(self, "HEAD" if head else "GET", head=head):
             return None
         if not webapi.route(self, head=head):

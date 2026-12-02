@@ -77,6 +77,15 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--max-budget-usd", str(meta["max_budget_usd"])]
     for d in meta.get("add_dirs") or []:
         cmd += ["--add-dir", d]
+    if meta.get("max_turns"):                   # the token audit's worker (`tokaudit_worker.start`)
+        cmd += ["--max-turns", str(int(meta["max_turns"]))]
+    if meta.get("strict_mcp"):
+        cmd.append("--strict-mcp-config")       # no --mcp-config with it: no MCP server at all
+    if meta.get("setting_sources") is not None:  # "" = no user / project / local settings can widen the job
+        cmd += ["--setting-sources", str(meta["setting_sources"])]
+    for flag, key in (("--allowedTools", "allowed_tools"), ("--disallowedTools", "disallowed_tools")):
+        if meta.get(key):
+            cmd += [flag, ",".join(meta[key])]
     cmd.append(chrome_flag(meta))
     cmd += ["--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
     if meta.get("contract", True):

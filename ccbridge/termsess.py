@@ -169,10 +169,11 @@ def status(key, pane):
             "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None}
 
 
-def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, prelude=None, restart=None):
+def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, prelude=None, restart=None, asked=None):
     """Start the pane's host unless one runs. -> "running". TermError when the host does not come up, or while a
     `repo rename` owns the repo (review R2 B04). `termrestart` gives `prelude` (bytes shown before the new output)
-    and `restart` (passed to the launcher)."""
+    and `restart` (passed to the launcher), and `asked`: when the old session asked Ve what he has not answered yet
+    (started.json `asked_at`: the new session's first hook takes it over, `termhook`)."""
     from . import termrepos
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
     if renaming is not None and renaming(os.path.realpath(str(repo_path))):
@@ -211,7 +212,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort"), "key": key,
                                                              "repo": real, "pane": int(pane),
-                                                             "rules": fp})
+                                                             "rules": fp, **({"asked_at": asked} if asked else {})})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),

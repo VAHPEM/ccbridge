@@ -506,9 +506,14 @@ first commit, and opens it at once (Terminal and Claude Code 1 start). Repositor
 newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
-notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). The
-outcome shows on the repo in the sidebar (`renamed from ...`, `rename failed: <reason>`, or `partially rolled back`
-when an undo step failed too) and in `ccbridge repo list`; the log is `~/.ccbridge/term/rename.log`. The panes that
+notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). A
+successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
+`ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
+or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
+repo or a later rename succeeds. The list follows renames, new and deleted repos without a reload: the Terminal tab's
+existing 15 s poll (while a repo is open) carries a fingerprint of the repo registry files and the list is read again
+only when it changes, and once when the page or window comes back to the front; nothing runs while the page is hidden.
+An open repo that is renamed stays open under its new name. The panes that
 ran start again by themselves in the new path, resuming their conversations, their earlier output shown first (after
 a failure they stay stopped: start them again in the old path). While a rename runs, the repo's
 panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
@@ -552,7 +557,19 @@ instead of resuming; asks first in the page).
   300k: then `/compact`, or New conversation with a short handoff. **Copy /compact** copies `/compact` and shows it
   on the card: paste it into the pane yourself when Claude Code waits for you. Messages without real usage (API
   errors, interruptions) and subagent turns do not move the meter.
-  Refreshed every 15 s while the repo is open.
+  Refreshed every 15 s while the repo is open (not while the page is hidden).
+- **Scrolling after a repo switch.** Claude Code's fullscreen renderer turns on the alternate screen and mouse
+  tracking once, at its start; a pane's replay holds only its last 256 KiB of output. The PTY host remembers which of
+  those modes are on and sends them before the replay, so the wheel / trackpad still scrolls the chat after switching
+  repos, a reload or a board restart (panes started before this change: restart them once).
+- **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
+  input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission", the
+  pane header "waiting for you: question", and the browser tab's title starts with "[N waiting]" (N repos, on
+  every tab of the board). Moving the selection or typing keeps the marker; answering (or Esc) ends it, and a pane that
+  ccbridge restarts by itself keeps its unanswered question. The board server also posts one macOS notification per waiting episode ("<repo>: pane N is
+  waiting for you (question)", at most one per repo per minute; `ccbridge config` key `term_notify: false` turns
+  it off). Typing into the pane, or Claude going on, clears it. Panes started before this change show nothing
+  until their next start.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
@@ -735,6 +752,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
+| `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
@@ -818,6 +836,69 @@ being spent now). A repo's detail adds the last 24 hours, the last hour and the 
   cache-write share above `usage_cache_write_max`.
 
 Change a threshold with `ccbridge config KEY=VALUE`, e.g. `ccbridge config usage_burn_hours=1`.
+
+## Token audit (a repo burning fast)
+
+When a repo keeps burning tokens fast, ccbridge looks at why and proposes cheaper ways of working, in three steps.
+Each step has a policy, so a repo that stays flagged does not get one audit worker after another. Every number below
+is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns the whole feature off.
+
+1. **Analysis (`$0`, no model).** `ccbridge audit run REPO` (`tokaudit.py`, `tokaudit_scan.py`) reads the repo's
+   last 7 days: the beacon runs, the ccbridge jobs and the sessions they name, plus the repo itself. It computes
+   counters and signals, each with its threshold and the method it points to. The signals are: peak context over
+   150k; a cache-write share over 10%; 5 or more idle gaps over 300 s in one run; a tool result over 20k chars; a
+   file named more than 3x; Bash over 50% of calls with large outputs; Grep + Glob over 15%; MCP calls over 30% or
+   more than 20 MCP tools; Opus on a task kind the token rule gives to Sonnet; a file over 800 lines read whole.
+   It writes `~/.ccbridge/audits/<repo-key>/<UTC stamp>.json` and an `analysis.md` of at most 150 lines. These
+   files hold **metadata only**: token counts, tool names, sizes, run ids and paths inside the repo. They never hold
+   message text, prompts or tool output.
+2. **Audit worker.** This is a bare headless job through ccbridge's own job machinery (start lock, `max_parallel`),
+   not a beacon run. It runs with `--model sonnet --max-turns 12` (`token_audit_model`, `token_audit_max_turns`),
+   and ccbridge stops it once it has used more than `token_audit_max_tokens` (2,000,000) tokens. It runs from the
+   audit's own dir and sees the repo through `--add-dir`, so it is not a job in the repo's working tree. It may
+   only read the repo and write its own `audit.md` (allow rule `Edit(//<audit dir>/audit.md)`: Edit rules cover
+   the Write tool). Bash, the web and subagents are denied, and so is every edit tool on the repo. Every rule path
+   is `//` + the absolute path. It runs with `--setting-sources ""` (no user / project / local settings can widen
+   it) and `--strict-mcp-config` (no MCP server), and has no API key in its environment. Its brief is `analysis.md`, the
+   repo's CLAUDE.md, the `docs/LESSONS.md` headings and the exact report format: `## Findings`, `## Safe changes`,
+   `## Ask Ve`, `## Not worth it`.
+3. **Follow-up.** `tick` turns a finished `audit.md` into **at most one** task, "Token audit: apply safe changes".
+   It is created with `--worktree yes` and `--model sonnet`. Its spec is the `## Safe changes` list and its
+   checklist has one problem per change. A change's verify is kept only in a narrow form
+   (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
+   The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,
+   `.claude/rules/`, docs or notes text are kept. Any other change is moved to `## Ask Ve`: a ccbridge config
+   change, or one that mentions an install, a plugin, an MCP config file, settings or hooks. Ask-Ve items show as
+   **one attention line** per repo in `tick` / `watch` / the board until `ccbridge audit ack REPO`. So does a
+   follow-up task that ends `failed_to_start` or `lost` (final: it never stays "open"). This feature never installs anything, adds a dependency,
+   or wires an MCP server or plugin.
+
+**The policy (anti-loop).** `tick` evaluates it on every call. The common path is a stat and a few small JSON
+reads (about 0.1 ms). Each call runs at most one step. State lives in `~/.ccbridge/audits/<repo-key>.json`; every
+write holds one flock and is atomic.
+
+- **Sustained trigger:** the repo has the board's `burn` or `cache` alert in two checks at least
+  `token_audit_sustain_min` (30) minutes apart. A single spike never triggers. The board's alerts are checked at
+  most every `token_audit_check_every_min` (15); a config where that is not below the sustain window is refused
+  (nothing runs, one attention line).
+- **Analysis** runs at most once per `token_audit_analysis_every_min` (60) per repo.
+- **New signals only:** a worker starts only when the analysis has a signal that was not in the last audit's
+  signals. Otherwise the status says "same causes as the audit of DATE".
+- **Caps:** at most one worker per repo per `token_audit_cooldown_h` (24). Across all repos, at most one audit
+  worker runs at a time and at most `token_audit_max_per_day` (3) start per 24 h. No worker starts while a job
+  ended by a usage-limit stop within `token_audit_limit_hours` (5): beacon's `usage_limit` why, or a claude job's
+  error result with the limit text.
+- **Measuring:** after a follow-up task finishes, the repo gets no new audit until `token_audit_measure_jobs` (5)
+  more jobs have run. Then ccbridge records the change in tokens per turn and cache reuse against the 5 jobs
+  before the task.
+- **auto_off:** once `token_audit_max_fruitless` (2) audits each improved tokens per turn by less than
+  `token_audit_min_gain` (10%), automatic audits stop for that repo. `tick` / `watch` / the board show one
+  attention line, and `ccbridge audit reset REPO` turns automatic audits back on.
+- **No self-trigger:** the audit job's and the follow-up task's own tokens are tagged. The board shows them, but
+  they never count toward that repo's `burn` alert.
+
+`ccbridge audit status [REPO]` prints the last audit and its signals, the cooldown left, auto_off and why no new
+audit starts. The board's Token usage detail shows the same information for each repo.
 
 ## Configuration — `~/.ccbridge/config.json`
 

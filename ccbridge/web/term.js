@@ -60,8 +60,9 @@
   const RETRY_MAX_MS = 15000;
   const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
   const REPOS_RETRY_MS = 5000;
+  const GONE_TRIES = 12;                               // list reads after the open repo vanished (a rename in progress)
   const TOKEN_RE = /^[0-9a-f]{64}$/;
-  const RENAME_STATES = ["renaming", "renamed", "failed", "partial"];
+  const RENAME_STATES = ["renaming", "failed", "partial"];   // a successful rename shows nothing (rename.log has it)
   const SECRET_RE = /^[0-9a-f]{64}$/;
   const OPEN_CMD = "ccbridge term open";
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
@@ -97,8 +98,9 @@
       seen.add(x.key);
       const created = Number.isFinite(x.created_ts) && x.created_ts > 0 ? x.created_ts : null;
       const rn = x.rename && typeof x.rename === "object" && RENAME_STATES.includes(x.rename.state)
-        ? { state: x.rename.state, reason: str(x.rename.reason).slice(0, 400), old_path: str(x.rename.old_path).slice(0, 1000) } : null;
-      out.push({ key: x.key, name: str(x.name).slice(0, 200) || x.key, path: str(x.path).slice(0, 1000), created, rename: rn });
+        ? { state: x.rename.state, reason: str(x.rename.reason).slice(0, 400), ts: Number.isFinite(x.rename.ts) ? x.rename.ts : 0 } : null;
+      out.push({ key: x.key, name: str(x.name).slice(0, 200) || x.key, path: str(x.path).slice(0, 1000), created, rename: rn,
+        renamedFrom: str(x.renamed_from).slice(0, 1000) });
     }
     return out;
   }
@@ -110,15 +112,37 @@
     const rest = repos.filter((r) => when(r) === null);
     return mine.map((r, i) => [r, i]).sort((a, b) => when(b[0]) - when(a[0]) || a[1] - b[1]).map((x) => x[0]).concat(rest);
   }
-  /** A repo's rename status line (N2): [text, "ok" | "bad" | ""], or null. */
+  /** A repo's rename status line (N2): [short text, "bad" | "", tooltip (the full reason)], or null. A successful
+   *  rename has no line (the server sends none). */
   function renameLine(rn) {
-    if (!rn) return null;
-    const why = rn.reason ? ": " + rn.reason : "";
-    if (rn.state === "renamed") return ["renamed from " + (shortPath(rn.old_path) || "?") + (rn.reason ? " (" + rn.reason + ")" : ""), "ok"];
-    if (rn.state === "renaming") return ["renaming…", ""];
-    if (rn.state === "partial") return ["rename failed, partially rolled back" + why, "bad"];
-    return ["rename failed" + why, "bad"];
+    if (!rn || !RENAME_STATES.includes(rn.state)) return null;
+    if (rn.state === "renaming") return ["renaming…", "", "renaming…"];
+    const text = rn.state === "partial" ? "rename partly rolled back" : "rename failed";
+    return [text, "bad", text + (rn.reason ? ": " + rn.reason : "")];
   }
+  /** The panes poll's `waiting` (termwait: which Claude panes wait for Ve's answer) -> Map repo key -> [{pane, kind}]
+   *  sorted by pane; anything malformed is dropped. */
+  const WAIT_KINDS = { question: "question", asked: "question", elicitation: "input", permission: "permission" };
+  function normalizeWaiting(w) {
+    const out = new Map();
+    if (!w || typeof w !== "object" || Array.isArray(w)) return out;
+    for (const key of Object.keys(w)) {
+      if (!validKey(key) || !Array.isArray(w[key])) continue;
+      const list = w[key].filter((x) => x && Number.isInteger(x.pane) && x.pane >= 0 && x.pane <= 99 && Object.prototype.hasOwnProperty.call(WAIT_KINDS, x.kind))
+        .map((x) => ({ pane: x.pane, kind: x.kind })).sort((a, b) => a.pane - b.pane);
+      if (list.length) out.set(key, list);
+    }
+    return out;
+  }
+  /** The marker text of a repo's waiting panes ("waiting for you: pane 1 question, pane 3 permission"), or "". */
+  function waitText(list) {
+    if (!list || !list.length) return "";
+    return "waiting for you: " + list.map((x) => "pane " + x.pane + " " + WAIT_KINDS[x.kind]).join(", ");
+  }
+  /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
+  function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind).join(",")).join("|"); }
+  /** The key a failed rename's line is dismissed by (Ve opened that repo): repo + the record's time. */
+  function renameSeenKey(r) { return r && r.rename && r.rename.state !== "renaming" ? r.key + "|" + r.rename.ts : null; }
   function filterRepos(repos, q) {
     const s = str(q).trim().toLowerCase();
     if (!s) return repos;
@@ -219,7 +243,7 @@
   }
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
-    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, filterRepos, normalizePanes, paneState, fmtTokens,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   // ---------------------------------------------------------------- the Terminal view
@@ -234,7 +258,8 @@
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
       locked: false, loginP: null, loginErr: "", grid: null, plus: null, dlg: null,
-      pollTimer: null, newBusy: false, newErr: "", ready: false };
+      pollTimer: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
+      waiting: new Map() };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -368,6 +393,11 @@
       }
       return j || {};
     }
+    function retryRepos() {
+      if (!S.shown || doc.hidden) return;
+      if (S.reposTimer !== null) env.clearTimeout(S.reposTimer);
+      S.reposTimer = env.setTimeout(() => { S.reposTimer = null; if (S.shown && !doc.hidden) loadRepos(); }, REPOS_RETRY_MS);
+    }
     async function loadRepos(force) {
       if (S.reposBusy && !force) return;
       S.reposBusy = true;
@@ -379,9 +409,16 @@
         S.repos = orderRepos(normalizeRepos(JSON.parse(await res.text())), S.made);
         S.reposErr = "";
         if (before !== S.repos.length && env.onChange) env.onChange();
+        // The open repo left the list: matched by the path it had when it was opened, not by the previous list (one
+        // read in the middle of a rename has neither its old entry nor `renamedFrom`), so the list is read again a
+        // few times (GONE_TRIES, then nothing more) until the rename is recorded.
+        const gone = S.at !== null && S.at.key === S.key && S.at.path && !S.repos.some((r) => r.key === S.key);
+        const moved = gone ? S.repos.find((r) => r.renamedFrom === S.at.path) : null;
+        if (moved && S.shown) { if (env.go) env.go(moved.key); else show(moved.key); }   // the open repo was renamed
+        else if (gone && S.gone < GONE_TRIES) { S.gone++; retryRepos(); }
       } catch (e) {
         S.reposErr = "Repositories could not be loaded (" + String(e && e.message || e).slice(0, 120) + "); retrying.";
-        if (S.shown) S.reposTimer = env.setTimeout(() => { S.reposTimer = null; if (S.shown) loadRepos(); }, REPOS_RETRY_MS);
+        retryRepos();
       } finally {
         S.reposBusy = false;
       }
@@ -472,6 +509,7 @@
       const rest = shown.filter((x) => x.key !== key);
       const next = rest.length ? rest[Math.min(Math.max(i, 0), rest.length - 1)] : null;
       if (S.open === key) closeRepo();
+      if (S.at && S.at.key === key) S.at = null;       // deleted here, not renamed: nothing to follow
       S.repos = (S.repos || []).filter((x) => x.key !== key);
       delete S.made[key];
       if (env.onChange) env.onChange();     // the reload below sees the filtered count: it would not tell the board
@@ -531,12 +569,14 @@
           a.setAttribute("title", r.path || r.name);
           if (on) a.setAttribute("aria-current", "page");
           a.append(el("span", "tn", r.name), el("span", "tp", shortPath(r.path)));
-          const rl = renameLine(r.rename);
+          const rl = S.renameSeen.has(renameSeenKey(r)) ? null : renameLine(r.rename);
           if (rl) {
             const st = el("span", rl[1] ? "trst " + rl[1] : "trst", rl[0]);
-            st.setAttribute("title", rl[0]);
+            st.setAttribute("title", rl[2]);
             a.append(st);
           }
+          const wt = waitText(S.waiting.get(r.key));
+          if (wt) a.append(el("span", "twait", wt));
           const w = el("div", on ? "trepow on" : "trepow");
           const del = button("tdel", "", "Move " + r.name + " to the Trash", () => { onDelete(r, del); });
           del.setAttribute("title", "Move to the Trash\u2026");
@@ -731,7 +771,10 @@
           if (p.ws !== ws) return;
           p.opened = true;
           p.retries = 0;
-          p.term.reset();                           // the server replays the pane's buffer: no doubled output
+          // The server replays the pane's buffer (no doubled output), and before it the modes set earlier that are
+          // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
+          // cannot know what the program turned off while the repo was not open.
+          p.term.reset();
           setMsg(p, "");
           sendSize(p, true);
         });
@@ -743,8 +786,10 @@
             if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; paint(p); }
             return;
           }
-          if (d instanceof ArrayBuffer) p.term.write(new Uint8Array(d));
-          else if (ArrayBuffer.isView(d)) p.term.write(d);
+          const b = d instanceof ArrayBuffer ? new Uint8Array(d)
+            : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
+          if (!b) return;
+          p.term.write(b);
         });
         ws.addEventListener("close", () => {
           if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
@@ -974,12 +1019,14 @@
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         p.runEl = el("span", "trun hidden");
         p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
-        hd.append(p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+        p.waitEl = el("span", "twait hidden");
+        hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
       } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
         p.bStart = p.bStop = p.bNew = null;
         p.ctxEl = el("span", "tctx hidden");
         p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
-        hd.append(p.ctxEl, p.rulesEl);
+        p.waitEl = el("span", "twait hidden");
+        hd.append(p.waitEl, p.ctxEl, p.rulesEl);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
@@ -1042,6 +1089,25 @@
       paintMeter(p);
       paintStarted(p);
       paintRules(p);
+      paintWait(p);
+    }
+    /** The pane header's "waiting for you" marker (termwait, from the panes poll). */
+    function paintWait(p) {
+      if (!p.waitEl) return;
+      const x = (S.waiting.get(S.open) || []).find((w) => w.pane === p.def.pane);
+      const text = x ? "waiting for you: " + WAIT_KINDS[x.kind] : "";
+      if (p.waitEl.textContent !== text) p.waitEl.textContent = text;
+      p.waitEl.className = "twait" + (text ? "" : " hidden");
+    }
+    /** The panes poll's `waiting` (every repo's panes that wait for Ve): the list and the headers follow it
+     *  (no request of its own; the tab title has its count from the board's own poll: runs.json). A server without it (older) leaves the markers as they are. */
+    function gotWaiting(j) {
+      if (!j || !Object.prototype.hasOwnProperty.call(j, "waiting")) return;
+      const m = normalizeWaiting(j.waiting);
+      if (waitSig(m) === waitSig(S.waiting)) return;
+      S.waiting = m;
+      if (S.shown) renderList();
+      for (const p of S.panes) paintWait(p);
     }
     /** The rules marker: a stale pane ("rules updated: restarts when idle"), else its last restart for 10 minutes. */
     function paintRules(p) {
@@ -1061,12 +1127,15 @@
     function schedulePoll() {
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
+      if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
       S.pollTimer = env.setTimeout(() => {
         S.pollTimer = null;
-        if (gen !== S.gen || S.open === null) return;
+        if (gen !== S.gen || S.open === null || doc.hidden) return;
         const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
         api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
           if (gen !== S.gen) return;
+          reposVersion(j && j.repos_version);
+          gotWaiting(j);
           const st = normalizePanes(j);
           syncEureka(st, gen);
           for (const p of S.panes) {
@@ -1078,9 +1147,33 @@
               p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);   // restarted by ccbridge
             }
           }
-        }, () => null).then(() => { if (gen === S.gen) schedulePoll(); });
+        }, (e) => { if (gen === S.gen && e && e.status === 404) loadRepos(); })   // the open repo went (renamed?)
+          .then(() => { if (gen === S.gen) schedulePoll(); });
       }, POLL_MS);
     }
+    /** The poll's `repos_version` (the server's fingerprint of the repo registry): the repo list again only when it
+     *  changed, so a repo a pane created, renamed or deleted shows within one poll, with no request of its own. */
+    function reposVersion(v) {
+      if (!isStr(v) || !v) return;
+      const was = S.reposVer;
+      if (was !== null && was !== v && S.reposBusy) return;   // a read under way may be older: the next poll decides
+      S.reposVer = v;
+      if (was !== null && was !== v) loadRepos();
+    }
+    /** The page or the tab is back (visibilitychange / window focus): the repo list once and the poll again; hidden:
+     *  the poll and the list's retry stop (nothing runs while hidden). */
+    function onVisible() {
+      if (doc.hidden) {
+        if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
+        if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }
+        return;
+      }
+      if (!S.shown || S.locked) return;
+      loadRepos();
+      if (S.open !== null && S.ready && S.pollTimer === null) schedulePoll();
+    }
+    if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
+    if (win.addEventListener) win.addEventListener("focus", onVisible);
     /** The poll's pane list: the Eureka card appears when ccbridge opened pane 7 and goes when it was closed (the
      *  shell's card then shows again: paintGrid). */
     function syncEureka(st, gen) {
@@ -1120,6 +1213,8 @@
     }
     function openRepo(repo) {
       closeRepo();
+      const seen = renameSeenKey(repo);
+      if (seen) { S.renameSeen.add(seen); renderList(); }   // Ve opened it: its failed rename's line goes
       const gen = S.gen;
       S.open = repo.key;
       const grid = el("div", "tgrid");
@@ -1133,7 +1228,8 @@
       title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), S.plus);
       main.replaceChildren(title, grid);
       paintGrid();
-      const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key)).then(normalizePanes, (e) => ({ error: e }));
+      const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key))
+        .then((j) => { if (gen === S.gen) { reposVersion(j && j.repos_version); gotWaiting(j); } return normalizePanes(j); }, (e) => ({ error: e }));
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
         if (!st.error) {      // every shown Claude pane (2..3) the server still knows (running or exited) gets its card;
@@ -1209,7 +1305,7 @@
       if (S.locked) { if (!S.loginP) lockedView(); return; }
       if (S.repos === null) { if (S.open === null) placeholder(S.reposErr || "Loading…"); return; }
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
-      if (repo) { if (S.open !== repo.key) openRepo(repo); return; }
+      if (repo) { S.at = { key: repo.key, path: repo.path }; S.gone = 0; if (S.open !== repo.key) openRepo(repo); return; }
       if (S.key) placeholder("Unknown repository: " + S.key);
       else placeholder(S.repos.length ? "Pick a repository on the left: a terminal and a Claude Code session open there (+ adds more sessions)." : "No repositories.");
     }

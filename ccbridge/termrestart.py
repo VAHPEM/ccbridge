@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, ptyhost, termhandoff, termlaunch, termsess
+from . import config, ptyhost, ptymodes, termhandoff, termlaunch, termsess, termwait
 
 QUIET = 180.0                 # seconds without typing before a restart
 EVERY = 15.0                  # seconds between the board server's rounds
@@ -180,13 +180,19 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None):
     sep = _sep(reason, "same conversation" if mode == "resume" else "new conversation with a handoff summary")
     spec = {"mode": mode, "handoff": handoff} if mode == "summary" else {"mode": "resume"}
     try:
-        termsess.start(key, repo, pane, prelude=old + sep, restart=spec)
+        termsess.start(key, repo, pane, prelude=old + sep, restart=spec, asked=_asked(d))
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
                  "new": new, "mode": mode, "context_tokens": tokens}
         log(entry)
     return entry
+
+
+def _asked(d):
+    """When the turn the pane in `d` ended with a question Ve has not answered (it keeps waiting), else None."""
+    kind, at = termwait.open_ask(d)
+    return at if kind == "asked" else None
 
 
 def _blocked(rec, key, pane, repo, cfg):
@@ -219,7 +225,7 @@ def _drop_ask(d, ask):
 
 def _sep(reason, how):
     """The one line between the old output and the new session."""
-    return (f"\x1b[?1049l\x1b[0m\r\n\x1b[2m--- ccbridge {time.strftime('%Y-%m-%d %H:%M')}: {reason}; pane "
+    return (f"{ptymodes.RESET}\x1b[0m\r\n\x1b[2m--- ccbridge {time.strftime('%Y-%m-%d %H:%M')}: {reason}; pane "
             f"restarted ({how}) ---\x1b[0m\r\n").encode()
 
 
@@ -237,7 +243,8 @@ def after_rename(stopped, spellings, dest):
         done.add((nk, pane))
         reason = "repo renamed"
         try:
-            got = termsess.start(nk, dest, pane, prelude=termsess.replay(nk, pane) + _sep(reason, "in the new path"))
+            got = termsess.start(nk, dest, pane, prelude=termsess.replay(nk, pane) + _sep(reason, "in the new path"),
+                                 asked=_asked(termsess.pane_path(nk, pane)))
         except Exception as e:  # noqa: BLE001 - one pane failing must not keep the others stopped
             got = f"{type(e).__name__}: {e}"
         if pane:

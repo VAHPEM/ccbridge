@@ -177,7 +177,7 @@ class TestRulesStale(RestartBase):
                 self.assertIn("termhook.py", h[ev][0]["hooks"][0]["command"])
             matchers = {e["matcher"]: e["hooks"][0]["command"].split()[-2] for e in h["Notification"]}
             self.assertEqual(matchers["idle_prompt"], "idle")
-            self.assertIn("permission_prompt", [m for m, ev in matchers.items() if ev == "wait"][0])
+            self.assertEqual(matchers["permission_prompt"], "perm")           # waiting too (termhook.STATES)
             self.assertEqual(h["SessionStart"][0]["matcher"], "startup|resume|clear")
             self.assertTrue(all(e["hooks"][0]["command"].endswith(" " + termlaunch.DIR_SLOT)
                                 for es in h.values() for e in es))

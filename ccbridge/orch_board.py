@@ -2,7 +2,8 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
+from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks,
+               tokaudit_tick)
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -251,6 +252,9 @@ def _board_items(cfg, include_done, factory):
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig})
+    for i in tokaudit_tick.items(cfg) if factory else []:    # auto_off / Ask-Ve: one line per repo, Ve decides
+        todo.append(f"  {i['attention']}")
+        items.append(i)
     if limited:
         lines.append(usage_warning(limited))
     from .jobstray import summary
@@ -345,6 +349,7 @@ def _tick_items(cfg, window, only=None, factory=True):
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
+        started += tokaudit_tick.tick_step(cfg)      # token audit: at most one step (README "Token audit")
     text, items = board_items(cfg, factory=factory)
     if factory and extra:       # a --req task's `started:` item: the same rule as its attention
         eurekas = _eurekas(_req_states())

@@ -58,7 +58,8 @@ class TestListingFields(ListingBase):
         self.assertEqual(sorted(r["key"] for r in rows), sorted([self.key, made["key"]]))
         mine = next(r for r in rows if r["key"] == made["key"])
         self.assertIn("created_ts", mine)
-        self.assertEqual(mine["rename"], {"state": "failed", "reason": "r" * 1000, "old_path": made["path"]})
+        self.assertEqual(dict(mine["rename"], ts=0), {"state": "failed", "reason": "r" * 1000, "ts": 0})
+        self.assertIsInstance(mine["rename"]["ts"], int)
 
     def test_repos_created_ts_survives_a_rename_and_says_where_from(self):
         made = self.new_repo()
@@ -68,14 +69,15 @@ class TestListingFields(ListingBase):
         dest = os.path.join(os.path.dirname(made["path"]), "shiny")
         mine = next(r for r in self.listing() if r["key"] == key_of(dest))
         self.assertEqual((mine["name"], mine["created_ts"]), ("shiny", ts))
-        self.assertEqual(mine["rename"], {"state": "renamed", "reason": "", "old_path": made["path"]})
+        self.assertNotIn("rename", mine)                         # a successful rename is no note
+        self.assertEqual(mine["renamed_from"], made["path"])     # only where from: the tab follows an open repo
 
     def test_repos_created_ts_not_on_an_unregistered_repo_which_still_shows_its_rename(self):
         real = os.path.realpath(self.repo)
         termrepos.set_status(real, state="failed", reason="x", old_path=real, pid=1)
         [board] = self.listing()
         self.assertEqual(set(board), BASIC | {"rename"})
-        self.assertEqual(board["rename"], {"state": "failed", "reason": "x", "old_path": real})
+        self.assertEqual(dict(board["rename"], ts=0), {"state": "failed", "reason": "x", "ts": 0})
 
     def test_repos_created_ts_listing_survives_a_broken_rename_status(self):
         with mock.patch.object(termrepos, "rename_status", side_effect=TypeError("bad record")):
@@ -104,7 +106,7 @@ class TestPageReload(ListingBase):
           const t = await H.boot({hash: "#/terminal", repos: %s});
           return t.page().byClass("trepo").map((a) => [txt(a.byClass("tn")[0]), a.byClass("trst").map(txt)]);
         """ % json.dumps(served))
-        self.assertEqual(out, [["new-repository", ["rename failed: nope"]], ["repo", []]])
+        self.assertEqual(out, [["new-repository", ["rename failed"]], ["repo", []]])
 
 
 if __name__ == "__main__":

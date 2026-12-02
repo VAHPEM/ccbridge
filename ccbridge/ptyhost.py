@@ -10,7 +10,7 @@ its environment), holds the master side and serves clients on the Unix socket `s
 Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_msg` / `MsgReader`).
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
   b"x" JSON {"code": int|null, "state": "exited"|"stopped"} when the child is gone, then the host closes.
-- client -> host: b"i" bytes written to the PTY as is (typing: `input.json` {"at", "draft"}, `termhook.typed`; ccbridge
+- client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge
   itself never writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the
   foreground group); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
 
@@ -34,7 +34,7 @@ import sys
 import termios
 import time
 
-from . import proctree, termhook
+from . import proctree, ptymodes, termhook
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -147,6 +147,7 @@ class Host:
         self.code = None
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
         self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
+        self.modes = ptymodes.Modes()      # DEC modes the output turned on: sent before the ring on connect
         self.sel = selectors.DefaultSelector()
 
     def p(self, name):
@@ -161,7 +162,7 @@ class Host:
                                       s.get("rows", 24))
         self.child = Shim(self.pid)
         os.set_blocking(self.master, False)
-        self.ring += base64.b64decode(s.get("prelude") or "")[-RING:]   # an earlier session's output, shown again
+        self.ring += self.modes.feed(base64.b64decode(s.get("prelude") or "")[-RING:])   # earlier output, again
         # state.json before the socket: a client that connects can read it
         table = proctree.ps_table() or {}                  # the child's identity: a dead host's leftovers
         me = proc_info(os.getpid())
@@ -189,7 +190,7 @@ class Host:
 
     # ---- output and clients
     def output(self, data):
-        self.ring += data
+        self.ring += self.modes.feed(data)
         if len(self.ring) > RING:
             del self.ring[:len(self.ring) - RING]
         for c in list(self.clients):
@@ -236,7 +237,7 @@ class Host:
         c.setblocking(False)
         self.clients[c] = {"rd": MsgReader(), "out": bytearray()}
         self.sel.register(c, selectors.EVENT_READ, "client")
-        ring = bytes(self.ring)
+        ring = self.modes.prefix(len(self.ring)) + bytes(self.ring)   # modes the ring's tail lost first
         for i in range(0, len(ring), CHUNK):
             self.queue(c, frame(b"o", ring[i:i + CHUNK]))
 

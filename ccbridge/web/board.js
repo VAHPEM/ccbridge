@@ -168,7 +168,30 @@
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
       tokens_1h: normTokens(x.tokens_1h),
       panes: normTokens(x.panes), panes_7d: normTokens(x.panes_7d),
-      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4) };
+      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4),
+      audit: normAudit(x.audit) };
+  }
+  /** A repo's token audit (README "Token audit"; null: never audited): last audit, its signals, cooldown, auto_off. */
+  function normAudit(a) {
+    if (!isObj(a)) return null;
+    const t = (v) => (isStr(v) && v ? v.slice(0, 300) : null);
+    return { last: t(a.last_audit), status: t(a.last_status), analysis: t(a.last_analysis),
+      signals: (Array.isArray(a.signals) ? a.signals : []).filter((v) => isStr(v) && /^[a-z_]{1,40}$/.test(v)).slice(0, 12),
+      cooldown_s: count(a.cooldown_left_s) || 0, auto_off: t(a.auto_off), blocked: t(a.blocked), note: t(a.note),
+      ask_ve: count(a.ask_ve) || 0, enabled: a.enabled !== false };
+  }
+  /** The audit's lines in the repo's token dialog. */
+  function auditLines(a) {
+    const out = [a.last ? "Last audit " + a.last + (a.status ? " (" + a.status + ")" : "") : "No audit worker yet"];
+    if (a.analysis) out.push("Last analysis " + a.analysis);
+    out.push("Signals: " + (a.signals.length ? a.signals.join(", ") : "none"));
+    if (a.cooldown_s > 0) out.push("Cooldown: " + Math.floor(a.cooldown_s / 3600) + " h " + Math.floor(a.cooldown_s % 3600 / 60) + " min left");
+    if (!a.enabled) out.push("Token audits are off (config token_audit)");
+    else if (a.auto_off) out.push("Automatic audits OFF: " + a.auto_off);
+    else if (a.blocked) out.push("No new audit: " + a.blocked);
+    if (a.ask_ve > 0) out.push(a.ask_ve + " item(s) wait for Ve (nothing is installed without his yes)");
+    if (a.note) out.push(a.note);
+    return out;
   }
   function normalizeNeed(x) {
     if (!isObj(x) || !validRunId(x.run)) return null;
@@ -188,7 +211,7 @@
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
-          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [] };
+          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [], audit: null };
         m.set(r.project, x);
       }
       x.runs++;
@@ -213,7 +236,7 @@
     const sl = isObj(doc.slots) ? doc.slots : {};
     const u = isObj(doc.usage) ? doc.usage : {};
     return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
+      generated: num(doc.generated), termWaiting: count(doc.terminal_waiting), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
         others: (Array.isArray(u.other_repos) ? u.other_repos : []).map(normalizeRepo)    // known repos without runs
           .filter((x) => x && !seen.has(x.project) && seen.add(x.project)) } };
   }
@@ -393,7 +416,12 @@
     out.push(pages);
     return out;
   }
-  function tabTitle(needs) { return needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge"; }
+  /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting]" for the Terminal
+   *  repos whose Claude pane waits for his answer (runs.json `terminal_waiting`: current on every tab). */
+  function tabTitle(needs, waiting) {
+    const t = needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge";
+    return waiting > 0 ? "[" + waiting + " waiting] " + t : t;
+  }
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
@@ -682,6 +710,7 @@
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
     normalizeEureka, eurekaFor, budgetText, eurekaCount, statusWord,
     fmtTokens, normTokens, usageRows, termProject, repoPlans, DONE_PLANS, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
+    normAudit, auditLines,
   };
 
   // ---------------------------------------------------------------- the app
@@ -690,7 +719,7 @@
     const win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
-      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null },
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null,
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
@@ -816,7 +845,7 @@
         S.cache.delete("/api/runs.json");
         throw e;
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage]);
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting]);
       S.loaded = true;
       if (sig === S.sig) return;          // only `generated` moved
       S.sig = sig;
@@ -827,6 +856,7 @@
       S.handling = n.handling;
       S.slots = n.slots;
       S.usage = n.usage;
+      S.termWaiting = n.termWaiting;
       S.dirty = true;
     }
     async function pollEureka() {
@@ -1172,7 +1202,7 @@
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
-      const t = tabTitle(S.needs);
+      const t = tabTitle(S.needs, S.termWaiting);
       if (doc.title !== t) doc.title = t;
     }
 
@@ -1289,6 +1319,10 @@
             out.append(add(keyed(el("div", "dalert"), "da:" + i), el("div", "dak", ALERT_CHIP[a.kind]), el("div", "dat", a.text),
               el("div", "dmu", ALERT_ADVICE[a.kind])));
           });
+        }
+        if (x.audit) {
+          out.append(el("div", "dsh", "Token audit"));
+          auditLines(x.audit).forEach((line, i) => out.append(keyed(el("div", "daudit", line), "dau:" + i)));
         }
       }
       return out;

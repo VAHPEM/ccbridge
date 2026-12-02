@@ -17,11 +17,11 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
 /** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
  *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 always exist). newRepo: the answer of
  *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
- *  cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
+ *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]). cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
-  ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; for (const r of w) r(); };
+    secret: SECRET, reposVersion: "v1", waiting: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+  ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
   const answer = (status, body) => ({ status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
@@ -35,7 +35,11 @@ function makeTermServer(opts) {
     if ((u.pathname === "/api/term/start" && ts.hold) || (u.pathname === "/api/term/panes" && ts.holdPanes)) {
       await new Promise((r) => ts.waiters.push(r));
     }
-    if (u.pathname === "/api/term/repos") return answer(200, { repos: ts.repos });
+    if (u.pathname === "/api/term/repos") {
+      const repos = ts.repos;                               // ts.holdRepos: the answer is late, its content is not
+      if (ts.holdRepos) await new Promise((r) => ts.waiters.push(r));
+      return answer(200, { repos });
+    }
     if (u.pathname === "/api/term/login") {
       ts.logins.push(body && body.secret);
       if (method !== "POST" || !body || body.secret !== ts.secret) return answer(403, { error: "bad secret" });
@@ -50,7 +54,7 @@ function makeTermServer(opts) {
     }
     if (u.pathname === "/api/term/panes") {
       const key = u.searchParams.get("repo");
-      if (!ts.panes[key]) return answer(404, { error: "unknown repo" });
+      if (!ts.panes[key]) return answer(404, { error: "unknown repo", repos_version: ts.reposVersion });
       const out = [];
       ts.panes[key].forEach((x, i) => {
         if (!x) return;
@@ -61,7 +65,7 @@ function makeTermServer(opts) {
         if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
         out.push(e);
       });
-      return answer(200, { repo: key, panes: out });
+      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting });
     }
     if (u.pathname === "/api/term/repos/new") {
       if (method !== "POST") return answer(405, { error: "method not allowed" });
@@ -175,10 +179,12 @@ async function boot(opts) {
   const win = W.makeWin(opts.hash);
   win.location.host = "127.0.0.1:8765";
   win.location.protocol = "http:";
-  const runs = opts.runs || W.fixture("runs.json");
-  const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200, body: runs },
+  let ts = null, runs = opts.runs || W.fixture("runs.json");
+  const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200,
+    get body() { return Object.assign({}, runs, { terminal_waiting: ts ? term.normalizeWaiting(ts.waiting).size : 0 }); },   // webruns
+    set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
-  const ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
+  ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();

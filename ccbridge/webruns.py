@@ -12,7 +12,7 @@ import os
 import re
 import time
 
-from . import config, resources, webusage
+from . import config, resources, termwait, webusage
 from .webread import graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -415,4 +415,4 @@ def runs_doc(root, now=None):
     repos = repos_of(runs, helpers, needs, now)
     usage = webusage.annotate(root, runs, repos, now)
     return {"schema": "ccbridge.runs/2", "slots": slots(ts), "repos": repos, "runs": runs, "needs": needs,
-            "usage": usage}
+            "usage": usage, "terminal_waiting": termwait.repo_count()}

@@ -13,12 +13,15 @@ comes from `termlaunch.pane_command` (`fresh` passed, and the pane's remembered 
 does not import is a TermError, not a shell. `listed(key)`: panes 0 and 1 always, panes 2-6 only while they have a
 state.json (started once and not forgotten); `forget(key, pane)` (pane >= 2): stop, then remove the pane's directory.
 `prefs` / `set_prefs`: the pane's model / effort choice in its `prefs.json` (kept across starts, gone on forget).
-`started`: the --model / --effort the running host was started with (`started.json`, from its argv).
+`started`: the --model / --effort the running host was started with (`started.json`, from its argv; it also keeps
+the pane's key, repo, number and `termrestart.fingerprint` of the rules it loaded). `prelude` / `restart`: see start.
 Standard library only."""
+import base64
 import fcntl
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -166,9 +169,10 @@ def status(key, pane):
             "exit_code": code if isinstance(code, int) and not isinstance(code, bool) else None}
 
 
-def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
+def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, prelude=None, restart=None):
     """Start the pane's host unless one runs. -> "running". TermError when the host does not come up, or while a
-    `repo rename` owns the repo (review R2 B04)."""
+    `repo rename` owns the repo (review R2 B04). `termrestart` gives `prelude` (bytes shown before the new output)
+    and `restart` (passed to the launcher)."""
     from . import termrepos
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
     if renaming is not None and renaming(os.path.realpath(str(repo_path))):
@@ -186,19 +190,33 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None):
                 kill_leftovers(old)                   # its host died unrecorded: its tree first (R1 F6)
             sock = sock_path(d)
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
+            choice.update({"restart": restart} if restart else {})
+            fp = None
+            if kind(pane) in ("claude", "eureka"):    # hashed before the launcher reads them: a change between is stale
+                from . import termrestart
+                fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), int(pane))
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
-            for name in ("state.json", "s", "replay.bin", "started.json", "role.json"):
+            _drop_fork(d)
+            for name in ("state.json", "s", "replay.bin", "started.json", "role.json", "activity.json", "input.json",
+                         "restart.json"):
                 try:
                     os.unlink(d / name)
                 except FileNotFoundError:
                     pass
-            if kind(pane) in ("claude", "eureka"):    # what this host runs with (`started`)
+            if kind(pane) in ("claude", "eureka"):    # what this host runs with (`started`), its rules' fingerprint
+                from . import termlaunch
+                real = os.path.realpath(str(repo_path))
+                slot = json.dumps(shlex.quote(str(d)))[1:-1]       # where its hooks write: in --settings, no env
+                cmd = dict(cmd, argv=[str(a).replace(termlaunch.DIR_SLOT, slot) for a in cmd["argv"]])
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
-                                                             "effort": _flag(cmd["argv"], "--effort")})
+                                                             "effort": _flag(cmd["argv"], "--effort"), "key": key,
+                                                             "repo": real, "pane": int(pane),
+                                                             "rules": fp})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),
-                                                      "cols": cols, "rows": rows,
+                                                      "cols": cols, "rows": rows, "prelude":
+                                                      base64.b64encode(prelude or b"").decode("ascii"),
                                                       **({"role": "eureka"} if pane == EUREKA_PANE else {})})
             if pane == EUREKA_PANE:                   # spec.json is unlinked by the host once read: the role stays here
                 ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path))})
@@ -248,11 +266,19 @@ def _tail(p, n=400):
         return "(no host.log)"
 
 
+def _drop_fork(d):
+    """A handoff fork (`termhandoff`) of the session that ends here is killed, never orphaned (review round 3 F03)."""
+    if (d / "restart.json").exists():
+        from . import termrestart
+        termrestart.drop_ask(d)
+
+
 def stop(key, pane):
     """Kill the pane's whole process tree (through its host; a dead host's tagged leftovers directly)."""
     with _lock(key, pane):
         d = pane_dir(key, pane)
         with _Flock(d):
+            _drop_fork(d)
             s = connect(d)
             deadline = time.time() + STOP_WAIT        # one deadline for the whole stop (R1 N2)
             if s is not None:

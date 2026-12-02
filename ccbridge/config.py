@@ -29,6 +29,8 @@ DEFAULTS = {
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
+    "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
@@ -43,6 +45,11 @@ DEFAULTS = {
     "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
     "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
+    # the Factory's token alert (`jobtokens.alerts`: one `tick` / `watch` line per job, per task): one worker session
+    # at 658k context cost ~37 USD-equivalent alone (2026-11-23), healthy jobs rotate at max_session_context_tokens
+    "usage_job_usd_max": 20.0,          # a job's cost equivalent above this (about half that runaway session)
+    "usage_job_ctx_max": 300_000,       # a job's session context above this (2x beacon's 150k rotation limit)
+    "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
 }
@@ -128,7 +135,11 @@ def validate(cfg):
                          "number above 0")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
-    for key in ("term_chrome", "worker_chrome"):
+    n = cfg["pane_resume_max_tokens"]
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n < float("inf") or n != int(n):
+        raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
+    cfg["pane_resume_max_tokens"] = int(n)
+    for key in ("term_chrome", "worker_chrome", "pane_auto_restart"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy"):

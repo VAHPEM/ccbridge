@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, orchestrator
+from . import __version__, orch_mast, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -61,9 +61,7 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
-    p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
-                   help="with --allow-labhand: the lab tools go through the Mast gateway (mast serve --config "
-                        "POLICY; default: config mast_policy); the direct labhand tools are denied")
+    orch_mast.auto_args(p, bare=True)
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's mouse, keyboard, screen); "
                         "the job holds mac-desktop (refused while another live job holds it)")
@@ -86,10 +84,7 @@ def build_parser():
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
-    p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
-                   help="with --allow-labhand: the worker's lab tools go through the Mast gateway (mast serve "
-                        "--config POLICY; default: config mast_policy, ~/mast/examples/policy-labhand.toml); the "
-                        "direct labhand tools are denied; digest / result mark sample-derived text")
+    orch_mast.auto_args(p)
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
                         "screen); implies --hold mac-desktop. Not with --race")
@@ -139,6 +134,8 @@ def build_parser():
     p.add_argument("resources", nargs="*", metavar="R")
     p.add_argument("--clear", action="store_true", help="hold nothing")
     p.add_argument("--why")
+    p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why "
+                   "(recorded)")
     p.set_defaults(fn=cmd_task_hold)
     p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
     p.add_argument("task")

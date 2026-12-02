@@ -15,18 +15,20 @@ from .orch_base import (
 )
 from .orch_finish import backups_in, is_wired
 # check_mast is re-exported: orchestrator.check_mast
-from .orch_mast import check_mast, kept_on_failure, link_warning, _wire_mast  # noqa: F401
+from .orch_mast import auto_log, check_mast, hold_check, kept_on_failure, link_warning, _wire_mast  # noqa: F401
 from . import eureka_pane, orch_reqtasks
 
 
 # --- tasks ---------------------------------------------------------------------------------------
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
-                allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None):
+                allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
+                mast_auto=None):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
+    `mast_auto`: the automatic Mast decision (`orch_mast.auto_decide`), kept in task.json and logged in decisions.md.
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`)."""
     refuse_inside_worker()
@@ -59,7 +61,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt,
                            model=model, sets=list(sets or []), allow_labhand=allow_labhand,
                            allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
-                           **({"plan": plan} if plan else {}))
+                           **({"plan": plan} if plan else {}), **({"mast_auto": mast_auto} if mast_auto else {}))
+    auto_log(t, mast_auto)
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
     lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")
@@ -374,7 +377,7 @@ def _accept_policy(t):
                    "the orchestrator read the changed source policy and approved it for the next start")
 
 
-def set_holds(t, holds=(), clear=False, why=""):
+def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     """`ccbridge task hold TASK R [R ...]` / `--clear`: the resources the task's NEXT job holds. -> lines."""
     refuse_inside_worker()
     if clear and holds:
@@ -398,9 +401,10 @@ def set_holds(t, holds=(), clear=False, why=""):
     if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
         new = sorted(new + [resources.MAC])
     old = list(d.get("holds") or [])
+    mast_lines = hold_check(t, new, no_mast, why)     # refused before the holds change
     t.update(holds=new)
     t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
-    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"]
+    out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + mast_lines
     if kept:
         out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this "
                    "Mac's one mouse and keyboard)")

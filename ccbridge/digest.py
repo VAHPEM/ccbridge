@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import jobs, stream
+from . import jobs, jobtokens, stream
 from .runner import beacon_env
 
 
@@ -147,6 +147,9 @@ def digest_claude(job, full=False, max_chars=16000):
             f"turns {r.get('num_turns', '?')} · tools {s['tool_calls']}",
             f"cwd {m.get('cwd')} · session {s['session_id'] or m.get('session_id')} · "
             f"mode {s['permission_mode'] or m.get('permission_mode')} · model {s['model'] or m.get('model') or '?'}"]
+    tok = jobtokens.line(jobtokens.of_job(job, st))
+    if tok:
+        head.append(tok)
     if m.get("parent"):
         head.append(f"resumes job {m['parent']}")
     try:
@@ -201,6 +204,9 @@ def digest_beacon(job, full=False, max_chars=16000):
     out = [f"BEACON JOB {job.id} · {st} · {fmt_dur(job.elapsed())} · {fmt_cost(r.get('cost_usd'))}"
            + (f" · ended: {r['why']}" if r.get("why") else ""),
            f"project {m.get('cwd')} · run {run} · mode {m.get('permission_mode')}"]
+    tok = jobtokens.line(jobtokens.of_job(job, st))
+    if tok:
+        out.append(tok)
     if st in jobs.ACTIVE and usage_limit(run):
         out.append("USAGE LIMIT: " + usage_text(usage_limit(run)) + "; new jobs would hit the same limit")
     elif st not in jobs.ACTIVE and (r.get("why") or "").endswith("usage_limit"):

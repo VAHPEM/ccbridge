@@ -206,7 +206,7 @@ class TestRun(Base):
             CLAUDE_CODE_INVOKED_SKILLS""".split()                              # literal: a dropped name fails here
         self.assertEqual(sorted(termlaunch.SESSION_MARKERS), sorted(names))
         self.assertLessEqual(set(names), set(termlaunch.MARKERS))           # one list: a pane drops them too
-        pane_only = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG")
+        pane_only = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG", "CCBRIDGE_TERM_DIR")
         self.assertEqual(sorted(ledgerio.PANE_VARS), sorted(pane_only))
         markers = dict.fromkeys(names + list(pane_only), "parent")
         # beacon's / ccbridge's job markers (what refuse_inside_worker and the kill tag rely on) stay, and so do

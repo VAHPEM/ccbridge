@@ -25,7 +25,7 @@ import os
 import sys
 import time
 
-from . import config, orchestrator, tasks
+from . import config, jobtokens, orchestrator, tasks
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -55,6 +55,10 @@ def event_line(item, sig):
         what = "usage limit: " + att.split(";")[0]
     elif kind == "race":
         what = "race: " + att.split(";")[0]
+    elif kind == "tokens":               # `jobtokens.alerts`: tokens:job:<id> / tokens:task, once each
+        key = "task total" if rest == "task" else f"job {rest.partition(':')[2]} "
+        what = next((jobtokens.watch_text(tid, p.strip(), LINE_MAX) for p in att.split(";")
+                     if p.strip().startswith("token alert") and key in p), f"token alert: `ccbridge task show {tid}`")
     elif kind == "state":
         st = rest.split(":", 1)[0]
         if st in ("queued", "waiting_req"):
@@ -75,7 +79,7 @@ def event_line(item, sig):
 
 def _state_part(att):
     """An attention text without its question / candidate / proposed-problem parts (those are events of their own)."""
-    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)")
+    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)", "token alert")
     return "; ".join(p.strip() for p in att.split(";") if p.strip() and not any(o in p for o in own))
 
 

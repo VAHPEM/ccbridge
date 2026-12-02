@@ -182,6 +182,8 @@ def make_server(port, root, bind="127.0.0.1", web_dir=None):
 
 def serve(port, root, bind="127.0.0.1", web_dir=None):
     with make_server(port, root, bind, web_dir) as srv:
+        from . import termrestart
+        termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
         srv.serve_forever()
 
 

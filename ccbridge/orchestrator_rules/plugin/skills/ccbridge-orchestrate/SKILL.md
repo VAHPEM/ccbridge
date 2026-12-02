@@ -167,20 +167,21 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   changes too.
 
 ## 7. Token discipline
-- Every turn re-reads your whole context: keep it small. Wait with Monitor + `ccbridge watch`;
-  read digests, `questions`, `problems` and one `board` line per task; never raw logs or whole files; filter every
-  command's output (`| tail -n 20`, `grep`); long reading (a diff review, a log hunt) is a worker task.
-- Past about 150k tokens: `/compact` with a short note of what matters, or start a new conversation (the tab's New
-  conversation) after writing a handoff into your notes file (plan id, task ids + state, next actions).
-- Worker model per task size: `ccbridge task new --model <model>` where available (small, mechanical tasks a smaller
-  model; hard design / debugging the default). The generated rules stay byte-stable (prompt cache): never ask for
-  timestamps or changing lists in them.
+- Wait with Monitor + `ccbridge watch`; read digests, `questions`, `problems` and one `board` line per task; never
+  raw logs or whole files; long reading (a diff review, a log hunt) is a worker task.
+- Past about 150k tokens: `/compact` with a short note, or a new conversation after a handoff in your notes file
+  (plan id, task ids + state, next actions).
+- Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
+  specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
+  end at a checkpoint. Never skip verification or weaken review.
+- `ccbridge task new --model <model>` sets a worker's model. The generated rules stay byte-stable (prompt
+  cache): never ask for timestamps or changing lists in them.
 - A resumed Claude Code session keeps its old model unless `--model` is passed (`--model default` switches back).
 - Keep reasoning in your notes, `task note` and the plan ledger, not in the conversation.
 - Read ledger state cheaply: `sqlite3 ~/beacon-runs/<task>/ledger.db "select id,status from nodes where kind='problem'"`.
 - Long checks: scripts under `~/.ccbridge/briefs/checks/`, output under `~/.ccbridge/scratch/` (not `/tmp`).
 - Workers: watch `ctx` on `board`; far above the rotation limit, `stop` at a checkpoint and `task continue`. A task
-  that keeps growing gets split. Near the usage limit run fewer jobs.
+  that keeps growing gets split.
 - Load tests leave nothing behind: the spec makes the worker stop its load in a `finally`; afterwards check
   `pgrep -f multiprocessing.spawn` and kill only orphans whose cwd is that task's worktree.
 

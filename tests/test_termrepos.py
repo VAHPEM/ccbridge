@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import config, jobs, tasks, termlaunch, termrename, termrepos, termsess  # noqa: E402
+from ccbridge import config, jobs, ptyhost, tasks, termlaunch, termrename, termrepos, termsess  # noqa: E402
 from term_helpers import key_of, sh, wait_until  # noqa: E402
 
 
@@ -254,17 +254,60 @@ class TestTermreposRename(Base):
         self.assertEqual(json.loads((self.home / "term" / "sessions.json").read_text()), {f"{self.old}#1": sid})
         self.assertIn("FAILED", (self.home / "term" / "rename.log").read_text())
 
-    def test_termrepos_rename_stops_running_pane(self):
-        key = key_of(self.old)
-        self.assertEqual(termsess.start(key, self.old, 0, command=sh("exec /bin/sleep 60")), "running")
+    @staticmethod
+    def _screen(key, pane):
+        """What a fresh client of the running pane sees (its replay ring)."""
+        s, rd, out = termsess.attach(key, pane), ptyhost.MsgReader(), b""
+        if s is None:
+            return out
+        s.settimeout(0.3)
         try:
-            termrepos.rename(self.old, "p", detach=False)
-            self.assertNotEqual(termsess.status(key, 0)["state"], "running")
-            new_key = key_of(str(self.work / "p"))
-            self.assertEqual(termsess.status(new_key, 0)["state"], "stopped")
-        finally:
-            termsess.stop(key, 0)
-            termsess.stop(key_of(str(self.work / "p")), 0)
+            while True:
+                data = s.recv(65536)
+                if not data:
+                    break
+                out += b"".join(p for k, p in rd.feed(data) if k == b"o")
+        except OSError:
+            pass
+        s.close()
+        return out
+
+    def test_termrepos_rename_restarts_panes_in_new_path(self):
+        """P4 (live case 2 Dec): the panes a rename stopped start again in the new path, their conversation resumed
+        and their earlier output shown first; a pane that was not running stays stopped."""
+        key, new = key_of(self.old), str(self.work / "p")
+        nkey = key_of(new)
+        sid, _ = termlaunch.session_for(self.old, 1)
+        calls = []
+
+        def cmd(repo_path, pane, *, fresh=False, **choice):
+            calls.append((repo_path, pane, fresh))
+            n = len(calls)
+            return {"argv": ["/bin/sh", "-c", f"printf 'OUT-{n}\\n'; exec /bin/cat"], "cwd": repo_path,
+                    "env": {"PATH": "/usr/bin:/bin", "TERM": "xterm"}}
+        with mock.patch.object(termsess, "pane_command", cmd):
+            for pane in (0, 1):
+                self.assertEqual(termsess.start(key, self.old, pane), "running")
+            self.assertTrue(wait_until(lambda: b"OUT-2" in self._screen(key, 1)))
+            try:
+                out = termrepos.rename(self.old, "p", detach=False)
+                self.assertEqual(sorted((p, r) for _, p, r in out["restarted"]), [(0, "running"), (1, "running")])
+                for pane in (0, 1):
+                    self.assertNotEqual(termsess.status(key, pane)["state"], "running")
+                    self.assertEqual(termsess.status(nkey, pane)["state"], "running")
+                self.assertEqual(termsess.status(nkey, 2)["state"], "stopped")
+                self.assertEqual(calls[2:], [(new, 0, False), (new, 1, False)])    # not fresh: resumed
+                self.assertEqual(termlaunch.session_for(new, 1)[0], sid, "the same conversation, in the new path")
+                self.assertTrue(wait_until(lambda: b"OUT-4" in self._screen(nkey, 1)))
+            finally:
+                for k in (key, nkey):
+                    for pane in (0, 1):
+                        termsess.stop(k, pane)
+        old_out = termsess.replay(nkey, 1)
+        self.assertIn(b"OUT-2", old_out, "the earlier output is shown again")
+        self.assertIn(b"repo renamed", old_out)
+        self.assertLess(old_out.index(b"OUT-2"), old_out.index(b"repo renamed"))
+        self.assertLess(old_out.index(b"repo renamed"), old_out.index(b"OUT-4"))
 
     def test_termrepos_from_pane_detection(self):
         self.assertTrue(termrepos.from_pane(self.old, {"CCBRIDGE_TERM_PANE": "1"}, "/"))

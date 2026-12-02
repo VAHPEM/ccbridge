@@ -2,7 +2,7 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import config, digest, eureka_store, jobs, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
+from . import config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -32,7 +32,10 @@ def task_view(cfg, t, held=None, queued=None, st=None):
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
-         "usage": None, "usage_ended": None}
+         "usage": None, "usage_ended": None,
+         "tokens": jobtokens.of_view(t), "token_alerts": []}
+    if d.get("mode") != "plan" and st not in tasks.FINAL + ("lost", "stopped"):
+        v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
     run = d.get("beacon_run")
     if run and j and j.meta.get("kind") == "beacon":
         if st == "running":
@@ -84,6 +87,7 @@ def attention(v):
     if v.get("usage"):
         parts.insert(0, digest.usage_text(v["usage"]) + ": nothing to do until then; new jobs would hit the same "
                      "limit (the job resumes by itself)")
+    parts += [text for _, text in v.get("token_alerts") or ()]       # once each in tick / watch: signals
     probs = v["problems"]
     if st == "plan":
         if probs and all(p["status"] in ("done", "abandoned") for p in probs):
@@ -128,6 +132,7 @@ def signals(v):
         out.add(f"state:{v['status']}:{v['job']}:{v['error'] or ''}")
     if v.get("usage"):           # one token per wait: tick signals when a job enters it, not while it lasts
         out.add(f"usage:{v['job']}:{int(v['usage']['until'])}")
+    out |= {sig for sig, _ in v.get("token_alerts") or ()}
     return sorted(out)
 
 
@@ -158,6 +163,7 @@ def _line(v, indent="  "):
             + (f" · lost to {v['lost_to']}" if v.get("lost_to") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
+            + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
             + (f" · model {v['model']}" if v.get("model") else "")    # "" = Claude Code's own default
             + (" · mac" if v.get("mac") else "")       # --allow-mac: the labhand-mac tools (this Mac's desktop)
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway

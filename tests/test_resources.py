@@ -22,9 +22,20 @@ from test_tasks import TaskBase  # noqa: E402
 from ccbridge import jobs, resources, tasks  # noqa: E402
 
 R = "windows-desktop"
+NO_MAST = ("--no-mast", "--why", "test: the direct lab wiring is what is tested")
+
+
+def no_mast(args):
+    """Lab work turns Mast on by itself: these tests run the direct lab wiring, so they opt out (with the reason)."""
+    if "--mast" in args or "--no-mast" in args or any(a.startswith("--mast=") for a in args):
+        return ()
+    words = {w for a in args for w in a.replace("=", ",").split(",")}
+    return NO_MAST if words & {"--allow-labhand", "kali", "windows-desktop", "utm"} else ()
 
 
 class ResBase(TaskBase):
+    LAB_OPT_OUT = True      # lab work turns Mast on by itself: these tests opt out (no_mast)
+
     def setUp(self):
         super().setUp()
         self.n = 0
@@ -45,7 +56,7 @@ class ResBase(TaskBase):
         """A task on a directory of its own (no git, so no worktree), -> (task, CLI output)."""
         before = {t.id for t in tasks.all_tasks()}
         p = self.cc("task", "new", "--repo", str(self.dir()), "--spec", str(self.spec), "--checklist", str(self.ck),
-                    *more, extra_env=env, check=check)
+                    *more, *(no_mast(more) if self.LAB_OPT_OUT else ()), extra_env=env, check=check)
         new = [t for t in tasks.all_tasks() if t.id not in before]
         return (new[0] if new else None), p
 
@@ -484,7 +495,7 @@ class TestResourceRace(ResBase):
         for _ in range(2):
             procs.append(subprocess.Popen(
                 [sys.executable, "-m", "ccbridge", "task", "new", "--repo", str(self.dir()), "--spec", str(self.spec),
-                 "--checklist", str(self.ck), "--hold", R], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
+                 "--checklist", str(self.ck), "--hold", R, *NO_MAST], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True))
         pids = sorted(str(p.pid) for p in procs)
         self.assertEqual(sorted(ready.readline().strip() for _ in range(2)), pids)   # both are about to lock

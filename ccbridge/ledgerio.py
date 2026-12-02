@@ -244,7 +244,7 @@ def _kill_group(p):
 
 
 CHECK_TAIL = 15      # lines of a pre-check's output shown
-PANE_VARS = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG")   # a pane's: never a verify's
+PANE_VARS = ("CCBRIDGE_TERM_TOKEN", "CCBRIDGE_TERM_PANE", "CCBRIDGE_TERM_HOST_TAG", "CCBRIDGE_TERM_DIR")   # a pane's: never a verify's
 
 
 def helper_env(beacon_home, base=None):

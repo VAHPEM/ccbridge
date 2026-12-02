@@ -13,7 +13,8 @@ per-name override / notes / reports (R2 B03: copied, not moved, when another kno
 undo; a failing step undoes the ones before it: "rolled back" only when every undo worked, else "partially rolled
 back" naming what stayed.
 Every outcome goes to `rename.log` and the repo's status (renamed | failed | partial, with the reason). Panes are not
-restarted: a failed rename leaves them startable (no "renaming" mark left), a done one starts in the new path."""
+restarted by a failed rename (startable: no "renaming" mark left); a done one starts again those that ran, in the new
+path, resuming their conversations (`termrestart.after_rename`)."""
 import json
 import os
 import shutil
@@ -335,7 +336,8 @@ def _do_rename(real, new_name):
         tr.put_status(real, state="renaming", **termguard.owner_fields(), **rec)
     state, reason = "failed", ""
     try:
-        stopped = _stop_panes(*spellings_of(real))
+        aliases = spellings_of(real)
+        stopped = _stop_panes(*aliases)
         note = f"; {len(stopped)} pane(s) were stopped: start them again" if stopped else ""
         with resources.lock(), tr._locked():
             why = tr._refusal(real, new_name)
@@ -364,6 +366,10 @@ def _do_rename(real, new_name):
             for where in ([real, dest] if state == "partial" else [real]):   # partial: the repo may be at either
                 tr.set_status(where, state=state, reason=reason, **rec)
     out = {"name": new_name, "path": dest, "old_path": real}
+    from . import termrestart
+    again = termrestart.after_rename(stopped, aliases, dest)
+    if again:
+        out["restarted"] = [list(x) for x in again]
     if kept:
         out["kept"] = kept
     return out
@@ -396,7 +402,7 @@ def rename(path, new_name, *, detach=None):
                               new_name], cwd=root, env=tr.helper_env(), stdin=subprocess.DEVNULL, stdout=log,
                              stderr=log, start_new_session=True, close_fds=True)
     tr.set_status(real, state="renaming", pid=p.pid, pstart=termguard.pstart(p.pid), old_path=real, path=dest, name=new_name)
-    tr._log(f"scheduled {real} -> {dest} (detached helper pid {p.pid}; the panes stop, start them in the new path)")
+    tr._log(f"scheduled {real} -> {dest} (detached helper pid {p.pid}; the panes stop, then start again in the new path)")
     return {"name": new_name, "path": dest, "old_path": real, "detached": True}
 
 

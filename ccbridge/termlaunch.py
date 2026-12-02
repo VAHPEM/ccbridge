@@ -21,6 +21,8 @@ import fcntl
 import json
 import os
 import re
+import shlex
+import sys
 import uuid
 from pathlib import Path
 from urllib.parse import quote
@@ -34,6 +36,8 @@ PERMISSION_MODE = "auto"
 OVERRIDE_MAX = 16000                  # characters of the per-repo override kept (the prompt stays small)
 TOKEN_VAR = "CCBRIDGE_TERM_TOKEN"   # retired pane token (R2 A01): only stripped, never set
 PANE_VAR = "CCBRIDGE_TERM_PANE"
+DIR_VAR = "CCBRIDGE_TERM_DIR"       # retired (review F02): only stripped; the hooks get the pane dir on their command line
+DIR_SLOT = "@CCBRIDGE_PANE_DIR@"    # in the hook commands; `termsess.start` puts the pane's own dir there
 API_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
 # what a parent Claude Code session leaves in its children: never in a pane (the board server may have been started
 # from one) nor in a job (`runner.child_env`: an orchestrator pane starts jobs). Not every CLAUDE_*: the login token
@@ -45,7 +49,7 @@ SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_
                    "CLAUDE_CODE_STARTER_MAY_HOLD_CONNECTOR_FILE", "CLAUDE_CODE_INVOKED_SKILLS", "CLAUDE_PROJECT_DIR")
 # a pane also drops the beacon / ccbridge job markers (refuse_inside_worker, the job kill tag, a verify's env)
 MARKERS = ("BEACON_RUN", "BEACON_WATCHDOG", "BEACON_CANDIDATE", "BEACON_API_URL", proctree.TAG_VAR,
-           TOKEN_VAR, PANE_VAR) + SESSION_MARKERS
+           TOKEN_VAR, PANE_VAR, DIR_VAR) + SESSION_MARKERS
 PANES = range(8)                      # pane 0 the shell, 1-6 Claude Code (the board opens 0 and 1, "+" the rest), 7 Eureka
 CLAUDE_PANES = range(1, 7)
 EUREKA_PANE = 7                       # = termsess.EUREKA_PANE: `eureka_launch.command` describes it
@@ -189,7 +193,28 @@ def settings():
     `Write(path)` rule ("not matched by file permission checks")."""
     home = config.home()
     allow = [p for d in (home / "briefs", home / "scratch", home / "reports") for p in _forms(d)]
-    return {"permissions": {"allow": _rules(("Edit",), allow)}}
+    return {"permissions": {"allow": _rules(("Edit",), allow)}, "hooks": hooks()}
+
+
+# Claude Code hook events -> `termhook.py` event (idle tracking for `termrestart`). SessionStart not for `compact`
+# (fired inside a running turn, F01); a Notification for a prompt waiting for Ve, or `idle_prompt` (the end of a turn
+# interrupted with Esc, which runs no Stop)
+WAIT = "permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input"
+HOOKS = (("SessionStart", "startup|resume|clear", "start"), ("UserPromptSubmit", None, "prompt"),
+         ("Stop", None, "stop"), ("StopFailure", None, "stop"), ("Notification", "idle_prompt", "idle"),
+         ("Notification", WAIT, "wait"), ("SubagentStart", None, "substart"), ("SubagentStop", None, "substop"))
+
+
+def hooks():
+    """The `hooks` of a claude / Eureka pane's `--settings`: each event runs `termhook.py EVENT DIR_SLOT` (it only
+    records; `-I`: no ccbridge module next to it shadows the standard library)."""
+    script = Path(__file__).resolve().parent / "termhook.py"
+    out = {}
+    for event, matcher, arg in HOOKS:
+        entry = {"hooks": [{"type": "command", "timeout": 10, "command":
+                            f"{shlex.quote(sys.executable)} -I {shlex.quote(str(script))} {arg} {DIR_SLOT}"}]}
+        out.setdefault(event, []).append(dict(entry, matcher=matcher) if matcher else entry)
+    return out
 
 
 # --- sessions -------------------------------------------------------------------------------
@@ -265,11 +290,11 @@ def pane_env(base=None):
     return env, removed, added
 
 
-def pane_command(repo_path, pane, *, fresh=False, model=None, effort=None):
+def pane_command(repo_path, pane, *, fresh=False, model=None, effort=None, restart=None):
     """Contract B: {"argv": [...], "cwd": repo, "env": {...}} for pane 0 (login shell) or 1-6 (claude orchestrator);
     `model` (one of MODELS) / `effort` (one of EFFORTS) only for a claude pane, None = Claude Code's default
     (a resumed conversation then gets `--model default`)."""
-    return describe(repo_path, pane, fresh=fresh, model=model, effort=effort)["command"]
+    return describe(repo_path, pane, fresh=fresh, model=model, effort=effort, restart=restart)["command"]
 
 
 def check_choice(model=None, effort=None):
@@ -280,8 +305,14 @@ def check_choice(model=None, effort=None):
         raise ValueError(f"effort must be one of {list(EFFORTS)} or None, got {effort!r}")
 
 
-def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
-    """pane_command's result plus the env keys removed / added (`ccbridge term argv` prints those, never values)."""
+def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=None):
+    """pane_command's result plus the env keys removed / added (`ccbridge term argv` prints those, never values).
+    `restart` (`termrestart`, panes 1-7): {"mode": "resume"} keeps the conversation (pane 7 too), {"mode":
+    "summary", "handoff": text} starts a new one whose first message is `text`."""
+    if restart is not None and (pane == 0 or restart.get("mode") not in ("resume", "summary")):
+        raise ValueError(f"restart must be resume / summary of a pane 1-7, got {restart!r}")
+    handoff = restart.get("handoff") or "" if restart and restart["mode"] == "summary" else None
+    fresh = True if handoff is not None else fresh
     repo = _check(repo_path, pane)
     check_choice(model, effort)
     env, removed, added = pane_env()
@@ -289,7 +320,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
         if model or effort:
             raise ValueError("the Eureka pane takes no model / effort choice")
         from . import eureka_launch
-        argv = eureka_launch.command(repo, config.load())
+        argv = eureka_launch.command(repo, config.load(), resume=bool(restart and handoff is None), handoff=handoff)
         env[PANE_VAR] = f"{repo_name(repo)}:eureka"
         added += [PANE_VAR]
     elif pane == 0:
@@ -311,6 +342,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None):
         argv += [EFFORT_FLAG, effort] if effort and EFFORT_FLAG else []
         # Claude in Chrome: only this flag (or Ve's own "Enabled by default") turns it on, project settings cannot
         argv += ["--chrome"] if cfg["term_chrome"] else []
+        argv += [handoff] if handoff else []                 # the new conversation's first message (positional)
         env[PANE_VAR] = f"{name}:{pane}"
         added += [PANE_VAR]
     return {"command": {"argv": argv, "cwd": repo, "env": env}, "removed": removed, "added": sorted(added)}

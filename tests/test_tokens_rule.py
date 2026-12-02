@@ -1,0 +1,78 @@
+# -*- coding: utf-8 -*-
+"""One token rule, three readers: `orchestrator_rules/tokens.md` is the single source text; the worker contract
+(single jobs and task sessions), the orchestrator panes' rules.md (section 4), Eureka's eureka.md (section 10) and
+the plugin skill (section 7) hold it verbatim, so they cannot drift. Hermetic: scratch CCBRIDGE_HOME."""
+import os
+import re
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+from ccbridge import contract, eureka_launch, termlaunch  # noqa: E402
+
+RULES_DIR = ROOT / "ccbridge" / "orchestrator_rules"
+SOURCE = RULES_DIR / "tokens.md"
+SKILL = RULES_DIR / "plugin" / "skills" / "ccbridge-orchestrate" / "SKILL.md"
+
+
+def flat(text):
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def section(text, heading):
+    """The markdown section that starts with `heading` (up to the next `## `)."""
+    return text.split(heading, 1)[1].split("\n## ", 1)[0]
+
+
+class TestTokenRuleShared(unittest.TestCase):
+    def setUp(self):
+        self.rule = flat(SOURCE.read_text(encoding="utf-8"))
+
+    def test_token_rule_shared_source_covers_before_during_and_correctness(self):
+        low = self.rule.lower()
+        for needle in ("model by task kind", "sonnet: mechanical", "design, security, review",   # before work
+                       "jobs within the usage limit", "specs cite files",
+                       "rg -n", "line ranges", "targeted tests", "whole suite once",          # during work
+                       "tail -n 20", "1/3 of the window", "checkpoint",
+                       "never skip verification or weaken review"):                            # correctness
+            self.assertIn(needle, low, needle)
+
+    def test_token_rule_shared_contract_reads_the_file(self):
+        self.assertEqual(contract.TOKEN_RULE_FILE.resolve(), SOURCE.resolve())
+        self.assertIn(self.rule, flat(contract.TOKEN_RULES))
+        self.assertIn(self.rule, flat(contract.CONTRACT))
+        self.assertIn(self.rule, flat(contract.beacon_prompt("t1", "spec")))
+
+    def test_token_rule_shared_orchestrator_rules_section_4(self):
+        text = RULES_DIR.joinpath("rules.md").read_text(encoding="utf-8")
+        self.assertIn(self.rule, flat(section(text, "## 4. Token discipline")))
+
+    def test_token_rule_shared_eureka_rules_section_10(self):
+        text = RULES_DIR.joinpath("eureka.md").read_text(encoding="utf-8")
+        self.assertIn(self.rule, flat(section(text, "## 10. Watch and tokens")))
+
+    def test_token_rule_shared_plugin_skill_section_7(self):
+        self.assertIn(self.rule, flat(section(SKILL.read_text(encoding="utf-8"), "## 7. Token discipline")))
+
+    def test_token_rule_shared_reaches_every_pane_prompt(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(Path(tmp) / "ccb"),
+                                             "CLAUDE_CONFIG_DIR": str(Path(tmp) / "cc")}):
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            self.assertIn(self.rule, flat(termlaunch.build_prompt(str(repo), 1)))
+            self.assertIn(self.rule, flat(eureka_launch.build_prompt(str(repo))))
+
+    def test_token_rule_shared_drift_is_caught(self):
+        # an edit to one copy only (here: the source) no longer matches the readers' text
+        edited = self.rule.replace("whole suite once", "whole suite twice")
+        text = RULES_DIR.joinpath("rules.md").read_text(encoding="utf-8")
+        self.assertNotIn(edited, flat(text))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import config, digest, jobs, orchestrator, resources, tasks
+from . import config, digest, jobs, jobtokens, orchestrator, resources, tasks
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -137,11 +137,15 @@ def cmd_task_show(args):
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
         print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
+    tok = jobtokens.line(jobtokens.of_view(t))         # a plan: its linked tasks' jobs
+    if tok:
+        print(tok + (" (linked tasks)" if d.get("mode") == "plan" else ""))
     for j in t.jobs:
-        r = j.result or {}
+        r, st = j.result or {}, j.status()
         held = jobs.holds_now(j)
-        print(f"  job {j.id} · {j.status()} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
-              + (f" · holds {', '.join(held)}" if held else ""))
+        short = jobtokens.short(jobtokens.of_job(j, st))
+        print(f"  job {j.id} · {st} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
+              + (f" · {short}" if short else "") + (f" · holds {', '.join(held)}" if held else ""))
     print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
     print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
     print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))

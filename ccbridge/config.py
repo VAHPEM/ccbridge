@@ -43,6 +43,11 @@ DEFAULTS = {
     "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
     "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
+    # the Factory's token alert (`jobtokens.alerts`: one `tick` / `watch` line per job, per task): one worker session
+    # at 658k context cost ~37 USD-equivalent alone (2026-11-23), healthy jobs rotate at max_session_context_tokens
+    "usage_job_usd_max": 20.0,          # a job's cost equivalent above this (about half that runaway session)
+    "usage_job_ctx_max": 300_000,       # a job's session context above this (2x beacon's 150k rotation limit)
+    "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
 }

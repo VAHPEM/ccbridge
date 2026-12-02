@@ -69,6 +69,9 @@ from .cli_reqs import (  # noqa: F401
 from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
 )
+from .cli_log import (  # noqa: F401
+    cmd_log
+)
 from .cli_parser import (  # noqa: F401
     build_parser
 )

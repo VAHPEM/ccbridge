@@ -667,6 +667,52 @@ and start time checked against that pane's `state.json`), with no job kill tag o
 started from a pane, carries its own). A worker job never has a pane host as an ancestor. Older versions kept a pane
 token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so you may delete it.
 
+## Log tab (run board)
+
+The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows two streams of log lines,
+each by repo with today's line count:
+
+- **Claude**: the lines that orchestrator panes and workers write with `ccbridge log`.
+- **Mast**: the Mast audit logs (one JSONL file per session, format in `~/mast/docs/ENVELOPE.md`, "Audit log") of
+  every `--mast` task's run (`<run>/mast/audit/`), under the task's repo, plus a standalone `~/.mast/audit/*.jsonl`
+  under "(standalone)". Each event is shown as fields (time, event, upstream / tool, decision, sizes, finding ids,
+  session); unknown keys as key=value; raw content (only with Mast's `audit_content = true`) shows 300 characters
+  behind "expand".
+
+```
+ccbridge log [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
+ccbridge log --level warn "verify of P2 timed out at 600 s; raised verify_timeout to 900"
+```
+
+One JSON line `{"at", "repo", "level", "source", "msg", "by"}` goes to
+`~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
+never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
+`by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
+for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell` otherwise. Limits: a message over 4 KB is cut and marked; at most `log_max_per_min`
+(60) lines per writer per minute (more: refused, exit 2); a day file stops at `log_max_day_bytes` (5 MB) with one
+"log full" line, and one writer may write that many bytes a day over all repos together (UTC day); `ccbridge cleanup` removes day files older than `log_keep_days` (14).
+
+What to log (workers are told this in their contract, orchestrators in their rules): notable events: a decision with
+its reason, a measurement, a failure and what was tried. Not chatter; never secrets or raw sample text.
+
+Workers may run `ccbridge log` although they may run no other orchestrator command: it writes only under
+`~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions (the board shows them as text).
+A `--mast` worker is the exception: its sandbox denies writes to `~/.ccbridge/logs/`, so the command is refused there
+(exit 2). That is by design: a worker that handles untrusted content must not be able to edit log files directly. Its
+tool calls are in the stream "Mast".
+
+The page lists at most 256 repos of the stream "Claude": those of tasks and the Terminal first, then the latest
+written. A repo that is not listed still opens by its link (`#/logs/claude/<repo key>`).
+
+The page: pick a stream and a repo on the left; on the right the newest lines first, 200 per page ("Older" /
+"Newest"), filters level, source / by and text. It reads once when shown and when the browser tab becomes visible
+again, then every 15 s while it is shown and visible (the board's own cadence), nothing while hidden; "Refresh" reads
+now. Everything is rendered as text. The server reads only the tail of each file (bounded bytes and files per
+request). Endpoints (read-only GET, the Terminal login cookie and an own or no `Origin` required, like the
+Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
+`GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
+the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
+
 ## Eureka (research and experiments)
 
 Eureka answers the questions that evidence can settle. Each repo gets its own Eureka orchestrator; the Factory (your
@@ -763,7 +809,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker |
-| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too); exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
+| `log [--repo PATH] [--level info\|warn\|error] [--source NAME] [-v] MESSAGE` | append one line to the run board's Log tab (stream "Claude"); the one command a worker may run (see "Log tab") |
+| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove Log tab day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
 Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
@@ -920,6 +967,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local server of the run board |
+| `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "Log tab"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |

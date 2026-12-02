@@ -1,0 +1,50 @@
+# -*- coding: utf-8 -*-
+"""The Log tab is documented: README's own section, docs/ARCHITECTURE.md rows, CLAUDE.md's map and its invariant
+that `ccbridge log` is the one command a worker may run (it writes only ~/.ccbridge/logs/, never read as
+instructions)."""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULES = ("logs.py", "cli_log.py", "logread.py", "logmast.py", "weblogs.py", "logs.js")
+
+
+def read(rel):
+    return (ROOT / rel).read_text(encoding="utf-8")
+
+
+def section(text, head):
+    start = text.index(head)
+    nxt = text.find("\n## ", start + len(head))
+    return text[start:nxt if nxt >= 0 else len(text)]
+
+
+class LogDocs(unittest.TestCase):
+    def test_log_docs_readme_section(self):
+        s = section(read("README.md"), "\n## Log tab")
+        for want in ("ccbridge log", "log_max_per_min", "log_max_day_bytes", "log_keep_days", "/api/term/logs",
+                     "~/.mast/audit", "15 s", "never secrets"):
+            self.assertIn(want, s)
+        self.assertIn("| `log [--repo PATH]", read("README.md"))
+
+    def test_log_docs_architecture_rows(self):
+        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/")]
+        for m in MODULES:
+            self.assertTrue(any(f"`{m}`" in r.split(" | ")[0] or f"/{m}`" in r.split(" | ")[0] for r in rows), m)
+        inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")
+        self.assertIn("`ccbridge log` is the one command a worker may run", inv)
+
+    def test_log_docs_claude_md_map_and_invariant(self):
+        text = read("CLAUDE.md")
+        mp = section(text, "\n## Map")
+        for m in MODULES:
+            self.assertIn(m, mp)
+        inv = section(text, "\n## Invariants")
+        bullet = inv[inv.index("**Workers cannot reach orchestrator commands**"):]
+        bullet = bullet[:bullet.index("\n- ")]
+        for want in ("`ccbridge log`", "`~/.ccbridge/logs/`", "never read as instructions"):
+            self.assertIn(want, bullet)
+
+
+if __name__ == "__main__":
+    unittest.main()

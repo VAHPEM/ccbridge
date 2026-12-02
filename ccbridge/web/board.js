@@ -426,8 +426,11 @@
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>]  (the Terminal tab: term.js, no query)
+  //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null };
+    side: "all", q: "", page: 1, term: null, logStream: null, logKey: null };
+  const LOG_STREAM_RE = /^(?:claude|mast)$/;
+  const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone)$/;
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
@@ -457,6 +460,12 @@
     if (parts[0] === "terminal" && parts.length <= 2) {
       r.view = "terminal";
       r.term = validProject(parts[1]) ? parts[1] : null;
+      return r;
+    }
+    if (parts[0] === "logs" && parts.length <= 3) {
+      r.view = "logs";
+      r.logStream = LOG_STREAM_RE.test(str(parts[1])) ? parts[1] : null;
+      r.logKey = r.logStream && LOG_KEY_RE.test(str(parts[2])) ? parts[2] : null;
       return r;
     }
     if (parts[0] === "r" && validProject(parts[1])) {
@@ -496,6 +505,10 @@
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
+    if (r.view === "logs") {
+      const st = LOG_STREAM_RE.test(str(r.logStream)) ? r.logStream : "";
+      return "#/logs" + (st ? "/" + st + (LOG_KEY_RE.test(str(r.logKey)) ? "/" + r.logKey : "") : "");
+    }
     let path = "#/";
     if (r.project && validProject(r.project) && r.view !== "home") {
       path += "r/" + e(r.project);
@@ -720,7 +733,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null,
-      usage: { total_7d: null }, dlg: null, lastTerm: null,
+      usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
@@ -1192,13 +1205,16 @@
       // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
       const nav = el("div");
       const term = r.view === "terminal";
+      const logs = r.view === "logs";
       // the Terminal tab's own repo list, never the Repositories count: no number until term.js has loaded it
       const tc = T ? T.repoCount() : null;
-      const repoTab = add(anchor("#/", term ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const repoTab = add(anchor("#/", term || logs ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
         el("span", null, "Terminal"), tc === null ? null : el("span", "c", String(tc)));
-      if (!term) repoTab.setAttribute("aria-current", "page"); else termTab.setAttribute("aria-current", "page");
-      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"));
+      const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
+        logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
+      (term ? termTab : logs ? logTab : repoTab).setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
@@ -1988,6 +2004,19 @@
       return true;
     }
 
+    // ---- #/logs[/<stream>[/<key>]]: logs.js (env.logs, its own script tag) owns L.host, like T.host above
+    let L = null;
+    function logsPage(page) {
+      if (!L && env.logs && typeof env.logs.createLogs === "function") {
+        L = env.logs.createLogs({ document: doc, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout });
+      }
+      if (!L) return false;
+      setClass(page, "tpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== L.host) page.replaceChildren(L.host);
+      L.show(S.route.logStream, S.route.logKey);
+      return true;
+    }
+
     function render() {
       if (!S.dirty) return;
       S.dirty = false;
@@ -2000,13 +2029,17 @@
       if (r.view === "terminal" && r.term) S.lastTerm = r.term;
       renderTop();
       const page = $("page");
+      if (L && r.view !== "logs") L.hide();             // before the Terminal branch returns: no log poll behind it
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
+      if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
+      if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
       const next = el("div");
       if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
+      else if (r.view === "logs") { next.className = "tpage"; next.append(keyed(empty("The log view could not be loaded (/web/logs.js)."), "lload")); }
       else if (r.view === "terminal") {
         next.className = "tpage";
         next.append(keyed(empty(Tfail ? "The terminal view could not be loaded (/web/term.js)." : "Loading terminal…"), "tload"));
@@ -2038,7 +2071,7 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (S.route.view === "terminal") return;          // keys there belong to the panes (the filter is hidden)
+      if (S.route.view === "terminal" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
@@ -2095,6 +2128,7 @@
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
+    logs: window.ccbLogs,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       confirm: (t) => window.confirm(t), getComputedStyle: (e) => window.getComputedStyle(e),
     },

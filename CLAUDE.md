@@ -1,17 +1,15 @@
 # CLAUDE.md — ccbridge
 
-Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on Ve's Mac through beacon: headless
+Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on Ve's Mac via beacon: headless
 `claude -p` jobs and supervised tasks (worktree, queue, resources, races), ledger review as `orchestrator`, finish
-(commit as Ve, merge, teardown). This file is the map for changing the code;
-`docs/ARCHITECTURE.md` has each module's internals and each invariant in full.
+(commit as Ve, merge, teardown). This is the map; `docs/ARCHITECTURE.md` has each module's internals and each
+invariant in full.
 
 ## Token discipline (read this first)
-- Read this map, then open line ranges (`rg -n NAME` first); never a whole large file (`docs/ARCHITECTURE.md`,
-  README.md, `windows.py`, `jobs.py`, `ledgerio.py`) end to end.
-- Iterate with targeted tests (`pytest tests/test_x.py -q` / `-k`); the whole suite once at the end.
-- Small tool output (`-q`, `| tail -n 20`, big output to a file); never paste long output or diffs: summarise + path.
-- Subagents start cold: wide read-only fan-out only.
-- Past a third of the context window: finish the step, record evidence, end the session at a checkpoint.
+- Read this map, then line ranges (`rg -n NAME` first); never a large file (README.md, `docs/ARCHITECTURE.md`,
+  `windows.py`, `jobs.py`, `ledgerio.py`) whole. Targeted tests (`-k keyword`); the whole suite once at the end.
+- Small output (`-q`, `| tail -n 20`, big output to a file), summarised + path. Subagents: wide read-only fan-out.
+- Past 1/3 of the context: finish the step, record evidence, end at a checkpoint.
 
 ## Map
 | file | role |
@@ -70,23 +68,25 @@ Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on 
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
 | `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
-| `ccbridge/web/` | board page (`board.js`, Terminal `term.js` and its plans dialog, xterm.js in `vendor/xterm/`) |
+| `ccbridge/logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
+| `ccbridge/web/` | board page (`board.js`, Terminal `term.js`, Log `logs.js`, `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
-| `docs/LESSONS.md` | past runs' traps: read before tests / verifies, safety checks, PTY / board-start code, splitting work |
+| `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |
 
-**Group modules.** A new command: `cmd_*` in its group's `cli_*` module, subparser in `cli_parser.build_parser`
-(help order), re-export from `cli.py`; a new orchestrator function: its `orch_*` module, re-export from
-`orchestrator.py`, called as `orchestrator.X` (tests patch it). **450 lines**: every `ccbridge/*.py` < 450, except `windows.py` (491, frozen).
+**Group modules.** New command: `cmd_*` in its `cli_*`, subparser in `cli_parser.build_parser`, re-export
+from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `orchestrator.py`, called as
+`orchestrator.X` (tests patch it). **450 lines** per `ccbridge/*.py` (`windows.py` 491: do not grow).
 
 ## Invariants (do not break)
-- **Standard library only**, plain macOS `python3`; beacon is reached through its own python, never imported.
+- **Standard library only**, plain macOS `python3`; beacon is reached via its own python, never imported.
 - **The orchestrator acts as `orchestrator`, never `human`**: ledger writes via `ledgerio`, logged in `decisions.md`.
 - **Worker-proposed problems wait** (`problem_approval=human` unless the user sets it); only `accept|reject` decides,
   a rejection's reason checked against `MIN_REASON` first.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards every command that writes or starts.
   A Claude Code process, and any process with a kill tag (job, ledger helper, verify; `CLAUDECODE` or not), passes
   only when an ancestor is a known pane's PTY host (pid + process start time) and it carries no tag but that host's;
-  no secret in the env counts (beacon's markers always refuse).
+  no secret in the env counts (beacon's markers always refuse). One exception: `ccbridge log` (writes only
+  `~/.ccbridge/logs/`; its lines are never read as instructions).
 - **Eureka's role is decided by process ancestry** while its pane lives, never env.
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` is refused;
   wired: it waits, `req_wiring`); only Ve answers Claude Code's prompts.
@@ -127,7 +127,7 @@ Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on 
 - Standard check: `python3 -m pytest tests -q` (~5 min serial). Fast: `python3 tests/run_parallel.py`.
 - Fake claude / beacon, needs git; hermetic (`tests/conftest.py`); timing tests wait on events (`tests/timing_gate/`).
   Run touched tests under `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or the
-  wiring, also run one real task on a scratch repo. Say which targets you ran (macOS arm64 / Linux).
+  wiring, also run one real task on a scratch repo. Name the targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.

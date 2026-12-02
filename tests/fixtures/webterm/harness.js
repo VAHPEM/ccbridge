@@ -172,7 +172,7 @@ const REPOS = [
 ];
 
 /** The board app (board.js createApp) with term.js wired in; opts: hash, xterm (default true), repos, panes,
- *  confirm (default true), noTerm (loadTerm rejects), runs (runs.json's body), routes (more board API routes). */
+ *  confirm (default true), noTerm (loadTerm rejects), logs (the Log tab's module), runs (runs.json's body), routes (more board API routes). */
 async function boot(opts) {
   opts = opts || {};
   const doc = W.makeDoc();
@@ -200,7 +200,7 @@ async function boot(opts) {
     if (url.endsWith("addon-fit.js") && !made) made = makeXterm(win);
   };
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0),
+    clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0), logs: opts.logs,
     loadTerm: async () => { if (opts.noTerm) throw new Error("404 /web/term.js"); return term; },
     termEnv: { WebSocket: WS, ResizeObserver: RO, loadAsset, clipboard: { writeText: (t) => { copied.push(t); } },
       confirm: (t) => { confirms.push(t); return opts.confirm === undefined ? true : opts.confirm; },

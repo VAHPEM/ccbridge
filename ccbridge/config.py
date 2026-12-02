@@ -68,6 +68,11 @@ DEFAULTS = {
     "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
+    # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
+    # day file and per writer and day, days kept
+    "log_max_per_min": 60,
+    "log_max_day_bytes": 5_000_000,
+    "log_keep_days": 14,
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))

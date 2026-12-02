@@ -1,0 +1,60 @@
+# -*- coding: utf-8 -*-
+"""The board's Log tab endpoints (read-only; `graphserver.Handler.answer` routes `/api/term/logs*` here after its
+loopback `Host` check, before `webterm`). They sit under `/api/term/` because the Terminal login cookie they need
+is set with `Path=/api/term` (termauth): a browser sends it nowhere else.
+
+- `GET /api/term/logs`: the two streams ("claude", "mast"), each with its repos and today's line counts;
+- `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=`: one page, newest first (`logread.query`).
+
+Like the Terminal endpoints that read: the Terminal login cookie (`termauth.session`) and an own or no `Origin`
+(`webterm.origin_ok`, with its `Sec-Fetch-Site` rule) are required; any other method answers 405 (do_POST and the
+rest never reach this module), so nothing is writable through HTTP: the log files are written only by `ccbridge log`
+(logs.py) and by Mast. Stream and key are matched against fixed patterns and file ids against the listing
+(logread), never joined to a path from the request. Answers are JSON, `no-store`; the page renders them as text."""
+import re
+from urllib.parse import parse_qs, urlsplit
+
+from . import logread, termauth, webterm
+
+PREFIX = "/api/term/logs"
+PAGE_RE = re.compile(r"/api/term/logs/(claude|mast)/([0-9a-f]{12}|standalone)")
+PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200}
+
+
+def route(h, head=False):
+    """Answer a GET / HEAD of `/api/term/logs...` -> True; False for any other path."""
+    url = urlsplit(h.path)
+    path = url.path
+    if path != PREFIX and not path.startswith(PREFIX + "/"):
+        return False
+    if not webterm.origin_ok(h):
+        webterm.send_json(h, 403, {"error": "forbidden origin"}, head, store=True)
+        return True
+    if termauth.session(h.headers.get("Cookie"), h.port) is None:
+        webterm.send_json(h, 401, {"error": "locked"}, head, store=True)
+        return True
+    try:
+        if path == PREFIX:
+            doc = logread.index()
+        else:
+            m = PAGE_RE.fullmatch(path)
+            if not m:
+                webterm.send_json(h, 404, {"error": "unknown log"}, head, store=True)
+                return True
+            try:
+                q = parse_qs(url.query, max_num_fields=len(PARAMS) * 2)
+            except ValueError:
+                q = None
+            args = {k: (q.get(k) or [""])[-1] for k in PARAMS} if q is not None else None
+            if args is None or set(q) - set(PARAMS) or any(len(v) > PARAMS[k] for k, v in args.items()):
+                webterm.send_json(h, 400, {"error": "bad query"}, head, store=True)
+                return True
+            doc = logread.query(m.group(1), m.group(2), args["cursor"] or None, args["level"], args["by"], args["q"])
+    except logread.BadRequest as e:
+        webterm.send_json(h, 400 if "cursor" in str(e) else 404, {"error": str(e)}, head, store=True)
+        return True
+    except Exception as e:  # noqa: BLE001 - never a traceback page
+        webterm.send_json(h, 500, {"error": f"log read failed: {type(e).__name__}"}, head, store=True)
+        return True
+    webterm.send_json(h, 200, doc, head, store=True)
+    return True

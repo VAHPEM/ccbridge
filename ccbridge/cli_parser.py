@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_audit, orch_mast, orchestrator
+from . import __version__, cli_audit, cli_log, orch_mast, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -439,4 +439,5 @@ def build_parser():
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_watch)
+    cli_log.add_parser(sub)     # `log`: the board's Log tab (stream Claude); workers may run it
     return ap

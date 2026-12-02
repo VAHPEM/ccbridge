@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import config, digest, eureka_guard, jobs, mast, mast_guard, mast_taint, orchestrator, resources, view
+from . import config, digest, eureka_guard, jobs, mast, mast_guard, mast_taint, orch_mast, orchestrator, resources, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, chrome_fields, claude_command, display_command
 from .cli_base import (
@@ -149,10 +149,16 @@ def cmd_beacon(args):
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)))
-    try:
-        fields["mast"] = orchestrator.check_mast(cfg, getattr(args, "mast", None), args.allow_labhand)
-    except OrchestratorError as e:
+    try:        # Mast on by itself for untrusted work (orch_mast.auto_decide); every refusal before the job exists
+        policy, rec, mast_lines = orch_mast.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
+                                                   args.allow_labhand)
+        fields["mast"] = orchestrator.check_mast(cfg, policy, args.allow_labhand)
+    except (OrchestratorError, orch_mast.MastRefused) as e:
         raise UsageError(str(e))
+    if rec:
+        fields["mast_auto"] = rec
+    for line in mast_lines:
+        print(line)
     if args.no_setup:
         _refuse_mac_leak(project, fields["allow_mac"])
     wires = not args.no_setup or bool(fields["mast"])

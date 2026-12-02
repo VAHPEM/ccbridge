@@ -131,6 +131,14 @@
       effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null };
   }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
+  const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
+  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, last: {at, mode, reason}|null}, or null. */
+  function rulesOf(x) {
+    if (!x || typeof x !== "object") return null;
+    const l = x.last && typeof x.last === "object" && typeof x.last.at === "number" ? x.last : null;
+    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting),
+      last: l ? { at: l.at, mode: l.mode === "summary" ? "summary" : "resume", reason: str200(l.reason) || "" } : null };
+  }
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
   /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6, and 7: Eureka), in pane order. */
   function normalizePanes(j) {
@@ -143,6 +151,7 @@
         effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null,
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
+      e.rules = rulesOf(x.rules);
       by.set(x.pane, e);
     }
     return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
@@ -589,6 +598,7 @@
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
       paintStarted(p);
+      paintRules(p);
     }
     /** The header's "runs <model>": what the running session was started with, marked when the menu says otherwise. */
     function paintStarted(p) {
@@ -963,11 +973,13 @@
         p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         p.runEl = el("span", "trun hidden");
-        hd.append(p.runEl, p.selModel, p.selEffort, p.ctxEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+        p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
+        hd.append(p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
       } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
         p.bStart = p.bStop = p.bNew = null;
         p.ctxEl = el("span", "tctx hidden");
-        hd.append(p.ctxEl);
+        p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
+        hd.append(p.ctxEl, p.rulesEl);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
@@ -1026,8 +1038,24 @@
       p.ctx = s.context_tokens;
       p.today = s.tokens_today;
       if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }
+      p.rules = s.rules || null;
       paintMeter(p);
       paintStarted(p);
+      paintRules(p);
+    }
+    /** The rules marker: a stale pane ("rules updated: restarts when idle"), else its last restart for 10 minutes. */
+    function paintRules(p) {
+      if (!p.rulesEl) return;
+      const r = p.state === "running" ? p.rules : null;
+      const recent = r && r.last && Date.now() / 1000 - r.last.at < 600 ? r.last : null;
+      const text = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle" : "rules updated: restart to apply")
+        : recent ? "restarted: rules updated" : "";
+      const tip = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
+        : "Started before ccbridge recorded rule fingerprints: restart it yourself to load the current rules")
+        : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : "same conversation") + ")" : "";
+      if (p.rulesEl.textContent !== text) p.rulesEl.textContent = text;
+      p.rulesEl.className = "tctx amber" + (text ? "" : " hidden");
+      p.rulesEl.setAttribute("title", tip);
     }
     /** Every POLL_MS while a repo is open: the context meters (and remembered choices) again. */
     function schedulePoll() {
@@ -1044,7 +1072,11 @@
           for (const p of S.panes) {
             if (p.def.kind === "shell") continue;
             const was = seen.get(p) || [];
-            apply(p, paneState(st, p.def.pane), p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
+            const s = paneState(st, p.def.pane);
+            apply(p, s, p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
+            if (p.def.kind === "claude" && s.state === "running" && p.state !== "running" && !p.busy && p.term) {
+              p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);   // restarted by ccbridge
+            }
           }
         }, () => null).then(() => { if (gen === S.gen) schedulePoll(); });
       }, POLL_MS);

@@ -29,6 +29,8 @@ DEFAULTS = {
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
     "term_chrome": True,                # Terminal tab Claude panes start with `--chrome` (Claude in Chrome)
+    "pane_auto_restart": True,          # a Claude pane whose rules changed restarts by itself once idle (termrestart)
+    "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
@@ -50,6 +52,21 @@ DEFAULTS = {
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
+    # token audit (`tokaudit*`, README "Token audit"): a repo whose `burn` / `cache` alert holds gets a $0 analysis,
+    # a small read-only worker only for causes the last audit did not have, then one safe-changes task; anti-loop caps
+    "token_audit": True,                # off: no check, analysis, worker or follow-up at all
+    "token_audit_sustain_min": 30,      # the alert in two checks at least this far apart (one spike never triggers)
+    "token_audit_check_every_min": 15,  # tick recomputes the board's alerts at most this often
+    "token_audit_analysis_every_min": 60,   # step 1 at most once per this per repo
+    "token_audit_cooldown_h": 24,       # per repo at most one worker per this
+    "token_audit_max_per_day": 3,       # audit workers started in any 24 h, all repos
+    "token_audit_limit_hours": 5,       # no worker within this of a job's usage-limit stop
+    "token_audit_measure_jobs": 5,      # after a follow-up: jobs that must run before the next audit (and measured)
+    "token_audit_min_gain": 0.10,       # tokens per turn must drop at least this much, else the audit was fruitless
+    "token_audit_max_fruitless": 2,     # that many fruitless audits: automatic audits off for the repo (`audit reset`)
+    "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
+    "token_audit_max_turns": 12,        # the worker's --max-turns
+    "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -133,7 +150,11 @@ def validate(cfg):
                          "number above 0")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
-    for key in ("term_chrome", "worker_chrome"):
+    n = cfg["pane_resume_max_tokens"]
+    if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n < float("inf") or n != int(n):
+        raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
+    cfg["pane_resume_max_tokens"] = int(n)
+    for key in ("term_chrome", "worker_chrome", "pane_auto_restart"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy"):

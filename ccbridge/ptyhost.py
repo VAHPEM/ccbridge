@@ -10,14 +10,17 @@ its environment), holds the master side and serves clients on the Unix socket `s
 Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_msg` / `MsgReader`).
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
   b"x" JSON {"code": int|null, "state": "exited"|"stopped"} when the child is gone, then the host closes.
-- client -> host: b"i" bytes written to the PTY as is; b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the
+- client -> host: b"i" bytes written to the PTY as is (typing: `input.json` {"at", "draft"}, `termhook.typed`; ccbridge
+  itself never writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the
   foreground group); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
 
 state.json (atomic, 0600): {"state": "running"|"exited"|"stopped", "exit_code", "host_pid", "child_pid", "tag",
 "started", "ended"}. "exited" = the child ended by itself (whatever it left behind in its tree is killed too);
 "stopped" = killed by b"k" or SIGTERM to the host. At the end the host writes replay.bin (the ring) and state.json,
 sends b"x" to every client, then removes the socket and exits: a client that cannot connect reads state.json.
+spec.json's "prelude" (base64: an earlier session's output, `termsess.start(prelude=)`) seeds the ring.
 Standard library only."""
+import base64
 import errno
 import fcntl
 import json
@@ -31,7 +34,7 @@ import sys
 import termios
 import time
 
-from . import proctree
+from . import proctree, termhook
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -143,6 +146,7 @@ class Host:
         self.pending_in = bytearray()
         self.code = None
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
+        self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
         self.sel = selectors.DefaultSelector()
 
     def p(self, name):
@@ -157,6 +161,7 @@ class Host:
                                       s.get("rows", 24))
         self.child = Shim(self.pid)
         os.set_blocking(self.master, False)
+        self.ring += base64.b64decode(s.get("prelude") or "")[-RING:]   # an earlier session's output, shown again
         # state.json before the socket: a client that connects can read it
         table = proctree.ps_table() or {}                  # the child's identity: a dead host's leftovers
         me = proc_info(os.getpid())
@@ -250,6 +255,7 @@ class Host:
             return self.drop(c)
         for kind, payload in msgs:
             if kind == b"i":
+                termhook.typed(self.p("input.json"), payload, self.typed)     # typing and its unsent draft
                 self.write_in(payload)
             elif kind == b"r":
                 self.resize(payload)

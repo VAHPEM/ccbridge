@@ -58,6 +58,7 @@ function makeTermServer(opts) {
         if (i) Object.assign(e, { model: x.model || null, effort: x.effort || null,
           context_tokens: x.context_tokens === undefined ? null : x.context_tokens, tokens_today: x.tokens_today || 0 });
         if (i && x.state === "running" && x.started !== undefined) e.started = x.started;
+        if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
         out.push(e);
       });
       return answer(200, { repo: key, panes: out });

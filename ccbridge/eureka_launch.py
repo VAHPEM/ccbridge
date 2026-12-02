@@ -90,17 +90,21 @@ def settings():
     allow = termlaunch._forms(home / "scratch" / "eureka")
     deny = [p for d in (home / "eureka", home / "term") for p in termlaunch._forms(d)]
     return {"permissions": {"allow": termlaunch._rules(("Edit",), allow),
-                            "deny": termlaunch._rules(("Edit",), deny)}}
+                            "deny": termlaunch._rules(("Edit",), deny)}, "hooks": termlaunch.hooks()}
 
 
-def command(repo, cfg=None):
-    """The Eureka pane's argv (a fresh conversation every time; see the module docstring)."""
+def command(repo, cfg=None, resume=False, handoff=None):
+    """The Eureka pane's argv (a fresh conversation every time; see the module docstring). A rules restart
+    (`termrestart`): `resume` keeps the stored conversation (`--resume`, no initial prompt; a fresh one when Claude
+    Code stored none), `handoff` = a fresh one whose initial prompt ends with that summary of the old one."""
     from .cli_base import find_claude
     cfg = cfg if cfg is not None else config.load()
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
-    sid, _ = termlaunch.session_for(repo, termlaunch.EUREKA_PANE, fresh=True)
-    return [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
+    sid, stored = termlaunch.session_for(repo, termlaunch.EUREKA_PANE, fresh=not resume)
+    head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             "--settings", json.dumps(settings(), separators=(",", ":")),
             "--plugin-dir", str(termlaunch.PLUGIN_DIR),
-            "--append-system-prompt", build_prompt(repo, cfg),
-            "--session-id", sid, initial_prompt(repo)]
+            "--append-system-prompt", build_prompt(repo, cfg)]
+    if resume and stored:
+        return head + ["--resume", sid]
+    return head + ["--session-id", sid, initial_prompt(repo) + (f"\n\n{handoff}" if handoff else "")]

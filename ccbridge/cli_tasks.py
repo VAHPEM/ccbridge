@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import config, digest, jobs, jobtokens, orchestrator, resources, tasks
+from . import config, digest, jobs, jobtokens, orch_mast, orchestrator, resources, tasks
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -43,6 +43,11 @@ def cmd_task_new(args):
         except (orchestrator.OrchestratorError, LookupError) as e:
             raise UsageError(str(e))
     cfg = config.load()
+    try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
+        mast_policy, mast_rec, mast_lines = orch_mast.auto_decide(
+            cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome)
+    except orch_mast.MastRefused as e:
+        raise UsageError(str(e))
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
     title = args.title or title_of(spec, "task")
@@ -51,8 +56,8 @@ def cmd_task_new(args):
             cfg, args.repo, title, spec, checklist, race, worktree_mode=args.worktree, links=args.link or [],
             model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
             sets=args.set or [], allow_labhand=args.allow_labhand, window=not args.no_window,
-            mast_policy=args.mast, plan=plan, chrome=args.chrome)
-        print("\n".join(lines))
+            mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome)
+        print("\n".join(mast_lines + lines))
         for sid in (rec or {}).get("siblings") or []:
             print(f"  run board: {orchestrator.board_url(cfg, sid)}")
         if args.wait:
@@ -62,8 +67,8 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=args.mast, plan=plan, chrome=args.chrome, **rq)
-    print("\n".join(lines))
+        holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome, **rq)
+    print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if args.wait:
@@ -131,6 +136,8 @@ def cmd_task_show(args):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         print("access " + "; ".join(access))
+    if orch_mast.auto_show(d.get("mast_auto"), d):
+        print(orch_mast.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
         off = chrome_fields(cfg, d)["chrome_off"]      # what the next job gets
         print("browser " + (f"off: {off}" if off else "on (--chrome)"))
@@ -188,7 +195,8 @@ def cmd_task_abandon(args):
 
 def cmd_task_hold(args):
     t = tasks.resolve(args.task)
-    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "")))
+    print("\n".join(orchestrator.set_holds(t, args.resources, clear=args.clear, why=args.why or "",
+                                                no_mast=args.no_mast)))
     return 0
 
 

@@ -244,7 +244,7 @@ def usage(repo_path, pane, config_dir=None, today=None):
 def pane_entry(key, rp, p):
     """One entry of GET /api/term/panes: `termsess.status`, plus for a claude pane its prefs, `started` (while it
     runs) and the context meter; the Eureka pane (kind "eureka") gets `role: "eureka"`, `started` and the meter, no
-    prefs (it has no model choice)."""
+    prefs (it has no model choice); a running one also `rules` (`termrestart.marker`)."""
     from . import termsess
     st = termsess.status(key, p)
     if st["kind"] == "eureka":
@@ -254,6 +254,10 @@ def pane_entry(key, rp, p):
             st.update(termsess.prefs(key, p))
         if st["state"] == "running":
             st["started"] = termsess.started(key, p)
+            try:                                      # the rules marker (stale / last restart): termrestart
+                st["rules"] = __import__("ccbridge.termrestart", fromlist=["x"]).marker(key, p)
+            except (OSError, ValueError):
+                st["rules"] = None
         try:
             st.update(usage(rp, p))
         except (OSError, ValueError):

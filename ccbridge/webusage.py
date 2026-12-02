@@ -31,7 +31,7 @@ import os
 import re
 import threading
 
-from . import config, termctx
+from . import config, termctx, tokaudit_state
 
 KEYS = ("input", "cache_write", "cache_read", "output")
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -279,17 +279,21 @@ class _Repo:
         self.all, self.d7, self.h24, self.h1 = _empty(), _empty(), _empty(), _empty()
         self.panes, self.panes_7d = _empty(), _empty()
         self.burn = self.before = 0             # tokens in the burn window / in the 7 days before it
+        self.a7 = _empty()                      # d7 without the token audits' own runs: what the alerts see
         self.ctx = 0.0                          # largest context per turn of a running job
 
-    def add(self, series, now, hours, pane=False):
+    def add(self, series, now, hours, pane=False, alert=True):
         _add(self.all, series.own, series.usd)
         if pane:
             _add(self.panes, series.own, series.usd)
-        windows = [(self.d7, 7 * DAY), (self.h24, DAY), (self.h1, HOUR)] + ([(self.panes_7d, 7 * DAY)] if pane else [])
+        windows = [(self.d7, 7 * DAY), (self.h24, DAY), (self.h1, HOUR)] + ([(self.panes_7d, 7 * DAY)] if pane else []) \
+            + ([(self.a7, 7 * DAY)] if alert else [])
         for acc, span in windows:
             w = series.window(now - span)
             if w:
                 _add(acc, *w)
+        if not alert:                           # a token audit's own run: never its repo's burn (no self-trigger)
+            return
         end = now - hours * HOUR
         w = series.window(end)
         self.burn += sum(w[0]) if w else 0
@@ -378,6 +382,14 @@ def _add_interactive(per, where, ran, now, hours):
     termctx.forget_gone()
 
 
+def _audit(repo, now):
+    from . import tokaudit_tick          # late: it reaches jobtokens, which imports this module
+    try:
+        return tokaudit_tick.board_info(repo, config.load(), now) if repo else None
+    except (SystemExit, Exception):      # noqa: BLE001 - never break the board
+        return None
+
+
 def annotate(root, runs, repos, now):
     """Adds `tokens` to each run and `tokens` / `tokens_7d` / `tokens_24h` / `tokens_1h` / `panes` / `panes_7d` /
     `alerts` to each repo; returns the top-level `usage` {total_7d, total_24h, total_1h,
@@ -388,6 +400,7 @@ def annotate(root, runs, repos, now):
     hours = th["usage_burn_hours"]
     per = {}                             # project -> _Repo
     seen, ran = set(), {}                # ran: project -> [(path, _Sess)] of its run sessions
+    skip = tokaudit_state.excluded()     # the token audits' follow-up runs: shown, never in an alert
     where = {}                           # real repo path -> project, for the interactive sessions
     for r in runs:
         if r.get("repo"):
@@ -401,8 +414,8 @@ def annotate(root, runs, repos, now):
             ran.setdefault(r["project"], []).append((path, s))
             series = s.series
             _add(tok, series.own, series.usd)
-            p.add(series, now, hours)
-        if sess and r.get("status") == "running":
+            p.add(series, now, hours, alert=r["id"] not in skip)
+        if sess and r.get("status") == "running" and r["id"] not in skip:
             p.ctx = max(p.ctx, sess[-1][1].context())
         r["tokens"] = tok
     known = {}                           # a repo the Terminal tab knows, without runs: real path -> its name
@@ -421,7 +434,8 @@ def annotate(root, runs, repos, now):
     for repo in [*repos, *others]:
         p = per.get(repo["project"]) or _Repo()
         repo.update(tokens=p.all, tokens_7d=p.d7, tokens_24h=p.h24, tokens_1h=p.h1, panes=p.panes,
-                    panes_7d=p.panes_7d, alerts=alerts_of(p.d7, p.burn, p.before, p.ctx, th))
+                    panes_7d=p.panes_7d, alerts=alerts_of(p.a7, p.burn, p.before, p.ctx, th),
+                    audit=_audit(repo.get("repo"), now))
         for key, t in (("total_7d", p.d7), ("total_24h", p.h24), ("total_1h", p.h1)):
             _merge(totals[key], t)
         by.append({"project": repo["project"], "total_7d": p.d7["total"]})

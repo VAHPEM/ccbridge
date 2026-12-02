@@ -316,7 +316,7 @@ class TestMastRev3BareJob(MastTaskBase):
         st.setdefault("permissions", {}).setdefault("deny", []).append("mcp__labhand")
         sp.parent.mkdir(exist_ok=True)
         sp.write_text(json.dumps(st))
-        p = self.bare(d)
+        p = self.bare(d, "--no-mast", "--why", "the test checks the direct lab wiring")       # without Mast: opted out (mast_auto)
         self.assertIn("denies mcp__labhand", p.stdout)
         [last] = [j for j in jobs.all_jobs() if j.id not in (job.id, old.id, new.id, old2.id)]
         self.cc("wait", last.id, "--timeout", "120", "--interval", "0.1", check=False)

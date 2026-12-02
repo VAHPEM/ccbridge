@@ -168,7 +168,30 @@
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
       tokens_1h: normTokens(x.tokens_1h),
       panes: normTokens(x.panes), panes_7d: normTokens(x.panes_7d),
-      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4) };
+      alerts: (Array.isArray(x.alerts) ? x.alerts : []).map(normAlert).filter(Boolean).slice(0, 4),
+      audit: normAudit(x.audit) };
+  }
+  /** A repo's token audit (README "Token audit"; null: never audited): last audit, its signals, cooldown, auto_off. */
+  function normAudit(a) {
+    if (!isObj(a)) return null;
+    const t = (v) => (isStr(v) && v ? v.slice(0, 300) : null);
+    return { last: t(a.last_audit), status: t(a.last_status), analysis: t(a.last_analysis),
+      signals: (Array.isArray(a.signals) ? a.signals : []).filter((v) => isStr(v) && /^[a-z_]{1,40}$/.test(v)).slice(0, 12),
+      cooldown_s: count(a.cooldown_left_s) || 0, auto_off: t(a.auto_off), blocked: t(a.blocked), note: t(a.note),
+      ask_ve: count(a.ask_ve) || 0, enabled: a.enabled !== false };
+  }
+  /** The audit's lines in the repo's token dialog. */
+  function auditLines(a) {
+    const out = [a.last ? "Last audit " + a.last + (a.status ? " (" + a.status + ")" : "") : "No audit worker yet"];
+    if (a.analysis) out.push("Last analysis " + a.analysis);
+    out.push("Signals: " + (a.signals.length ? a.signals.join(", ") : "none"));
+    if (a.cooldown_s > 0) out.push("Cooldown: " + Math.floor(a.cooldown_s / 3600) + " h " + Math.floor(a.cooldown_s % 3600 / 60) + " min left");
+    if (!a.enabled) out.push("Token audits are off (config token_audit)");
+    else if (a.auto_off) out.push("Automatic audits OFF: " + a.auto_off);
+    else if (a.blocked) out.push("No new audit: " + a.blocked);
+    if (a.ask_ve > 0) out.push(a.ask_ve + " item(s) wait for Ve (nothing is installed without his yes)");
+    if (a.note) out.push(a.note);
+    return out;
   }
   function normalizeNeed(x) {
     if (!isObj(x) || !validRunId(x.run)) return null;
@@ -188,7 +211,7 @@
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
-          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [] };
+          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [], audit: null };
         m.set(r.project, x);
       }
       x.runs++;
@@ -682,6 +705,7 @@
     handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, liveDur, PAGE_ROWS, HOME_ROWS,
     normalizeEureka, eurekaFor, budgetText, eurekaCount, statusWord,
     fmtTokens, normTokens, usageRows, termProject, repoPlans, DONE_PLANS, ALERT_CHIP, ALERT_ADVICE, fmtInt, fmtPct, cacheHit, tokenParts,
+    normAudit, auditLines,
   };
 
   // ---------------------------------------------------------------- the app
@@ -1289,6 +1313,10 @@
             out.append(add(keyed(el("div", "dalert"), "da:" + i), el("div", "dak", ALERT_CHIP[a.kind]), el("div", "dat", a.text),
               el("div", "dmu", ALERT_ADVICE[a.kind])));
           });
+        }
+        if (x.audit) {
+          out.append(el("div", "dsh", "Token audit"));
+          auditLines(x.audit).forEach((line, i) => out.append(keyed(el("div", "daudit", line), "dau:" + i)));
         }
       }
       return out;

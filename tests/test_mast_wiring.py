@@ -46,6 +46,8 @@ def fake_mast(d):
 
 
 class MastTaskBase(ResBase):
+    LAB_OPT_OUT = False     # these tests choose --mast / --no-mast themselves
+
     def setUp(self):
         super().setUp()
         self.policy = self.tmp / "policy.toml"
@@ -97,14 +99,16 @@ class TestMastWiringTask(MastTaskBase):
         self.wait_job(t)
 
     def test_mast_wiring_absent_without_flag(self):
-        t, _ = self.task("--allow-labhand")
+        t, _ = self.task("--allow-labhand", "--no-mast", "--why", "the test checks the direct lab wiring")       # Mast is on by itself otherwise (mast_auto)
         [argv] = self.setups()
         self.assertIn("--allow-labhand", argv)
         mcp, st = self.files(t.data["workdir"])
         self.assertNotIn("mast", mcp["mcpServers"])
         self.assertFalse((Path(t.data["workdir"]) / SETTINGS).exists())
         self.assertIsNone(tasks.resolve(t.id).data.get("mast"))
-        self.assertNotIn("Mast", self.cc("task", "show", t.id).stdout)
+        show = self.cc("task", "show", t.id).stdout
+        self.assertNotIn("labhand through Mast", show)
+        self.assertIn("mast off: --no-mast, why: the test checks the direct lab wiring", show)
         self.wait_job(t)
 
     def test_mast_wiring_default_policy_from_config(self):
@@ -194,7 +198,7 @@ class TestLinkMast(MastTaskBase):
         self.assertIn("before `task finish`", warn)
 
     def test_link_mast_no_warning_with_one_flag(self):
-        for more in (("--link", "outdata"), ("--mast", str(self.policy))):
+        for more in (("--link", "outdata", "--no-mast", "--why", "the test checks the direct lab wiring"), ("--mast", str(self.policy))):   # no Mast: opted out (mast_auto)
             out = self.new(*more)
             self.assertIn("linked ", out)
             self.assertNotIn("WARNING: --mast with --link", out)

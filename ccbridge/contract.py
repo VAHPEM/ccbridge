@@ -1,21 +1,24 @@
 # -*- coding: utf-8 -*-
 """What every headless Claude Code session started by ccbridge is told (--append-system-prompt)."""
 
+from pathlib import Path
+
 # Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a
 # long session costs more per turn; measured by the orchestrator 2026-11-22/23 (one session at 658k tokens cost
-# ~37 USD-equivalent alone). Given to single jobs (CONTRACT) and task sessions (beacon_prompt). Keep it under ~1 KB.
-TOKEN_RULES = """\
-- Token discipline (every turn re-reads the whole context, so keep it small):
-  - Read the project's CLAUDE.md map first; open files by the line ranges you need (rg -n, then read that
-    range), never whole large files.
-  - Iterate with targeted tests (one file, pytest -k <keyword>); run the whole suite once at the end.
-  - Keep tool output small: -q, | tail -n 20; write big output to a file and read only the part you need.
-  - Do not paste long outputs, diffs or files into messages or evidence: summarise and give the path.
-  - Subagents start cold and cost a full context each: only for wide read-only fan-out, never small lookups.
-  - Past about a third of the context window, finish the current step, record what you have (the ledger's
-    evidence in a beacon run) and end the session at a checkpoint: beacon resumes in a fresh session from
-    the ledger.
-"""
+# ~37 USD-equivalent alone). The token rule has ONE source text, `orchestrator_rules/tokens.md`: rules.md section 4
+# (orchestrators), eureka.md section 10 and the plugin skill's section 7 hold it verbatim (tests/test_tokens_rule.py
+# checks they do). Single jobs (CONTRACT) and task sessions (beacon_prompt) get it with the worker's own lines below.
+# Keep TOKEN_RULES under ~1 KB.
+TOKEN_RULE_FILE = Path(__file__).resolve().parent / "orchestrator_rules" / "tokens.md"
+TOKEN_RULE = TOKEN_RULE_FILE.read_text(encoding="utf-8")
+TOKEN_RULES = ("- Token discipline (every turn re-reads the whole context, so keep it small):\n"
+               + "".join("  " + line + "\n" for line in TOKEN_RULE.strip("\n").splitlines()) + """\
+  - Read the project's CLAUDE.md map first; never whole large files; iterate with pytest -k <keyword>.
+  - Big output to a file; do not paste long outputs, diffs or files into messages or evidence: summarise
+    and give the path. Subagents start cold: only for wide read-only fan-out, never small lookups.
+  - Past about a third of the context window, record what you have (the ledger's evidence in a beacon
+    run) and end at a checkpoint: beacon resumes in a fresh session from the ledger.
+""")
 
 # The browser (jobs started with --chrome act in Ve's real, signed-in Chrome). Three lines: it is always loaded.
 BROWSER_RULES = """\

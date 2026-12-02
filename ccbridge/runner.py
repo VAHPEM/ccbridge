@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobkill, jobs, mast_sandbox, proctree, stream
+from . import config, jobkill, jobs, jobtokens, mast_sandbox, proctree, stream
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -264,6 +264,8 @@ def run_claude(job, meta, cfg, state):
 
 def run_beacon(job, meta, cfg, state):
     cmd = beacon_command(meta, append_prompt_of(job))
+    # the run's sessions so far: the ones added from now on are this job's (`jobtokens`: its token usage)
+    job.update(**{jobtokens.BEFORE_KEY: jobtokens.session_names(meta.get("beacon_run"))})
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
         child = spawn_child(job, cmd, meta["cwd"], err, state)
@@ -337,6 +339,12 @@ def main(job_dir):
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
+    try:                        # the job's token usage, kept with it (`task show`, the board, the token alert)
+        usage = jobtokens.measure(job)
+    except Exception:   # noqa: BLE001 - a usage never costs the job its end
+        usage = None
+    if usage is not None:
+        result["usage"] = usage
     jobs.write_json(job.p("result.json"), result)
     job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
                exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))

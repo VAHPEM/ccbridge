@@ -92,5 +92,8 @@ backs it. The Factory checks feasibility and Ve approves; you do not.
 - Arm `ccbridge watch` with **Monitor** (one line per event: `req_new`, `req_reply`, `req_budget_exhausted`, your
   tasks' questions); re-arm it after a resume. Never poll with `/loop` or sleep loops.
 - Your notes file (facts below) holds the REQ in hand and its task ids; re-read it after a resume.
-- Read digests and `ccbridge questions`, never raw logs; `| tail -n 20`; hand long reading to workers.
+- Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
+  specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
+  end at a checkpoint. Never skip verification or weaken review.
+- Read digests and `ccbridge questions`, never raw logs; hand long reading to workers.
 - Reply in Vietnamese if Ve types here; REQ texts in English.

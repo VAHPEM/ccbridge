@@ -33,13 +33,11 @@ stop conditions (section 8). One exception: the brainstorm (section 12).
 - **Verify yourself, then merge one task at a time** (`ccbridge task finish`); compare a kept `.beacon-bak` first.
 
 ## 4. Token discipline
-- **Wait with Monitor + `ccbridge watch --task <id>`** (a line per event needing you).
-  There is no `send_later` here; never poll with `/loop`, reminders or `tick` loops while idle.
-  Monitor is session-scoped: re-arm it.
-- Read digests and `ccbridge questions`, never raw logs; filter output (`| tail -n 20`, `-q`); long output
-  to `~/.ccbridge/scratch/`. Hand long reading to workers.
-- Past ~150k tokens: `/compact` or a new conversation (handoff in your notes).
-- Worker model by task size (`task new --model`).
+- Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
+  specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
+  end at a checkpoint. Never skip verification or weaken review.
+- Monitor (session-scoped) + `ccbridge watch`. There is no `send_later` here: never poll with `/loop` or `tick`
+  loops while idle. `ccbridge questions`, never raw logs. 150k: /compact. `task new --model`. Hand long reading to workers.
 
 ## 5. Several orchestrators share one ccbridge
 - **You own only the plans and tasks you created**: note their ids at once (re-read on resume).

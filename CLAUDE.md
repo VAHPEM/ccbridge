@@ -52,7 +52,7 @@ Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on 
 | `ccbridge/webterm.py` | Terminal tab endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
 | `ccbridge/termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / reads / token usage / eureka.json |
-| `ccbridge/jobs.py` | job dir and `meta.json`, runner spawn, liveness, `ps_snapshot`, status, stop |
+| `ccbridge/jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
 | `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `ccbridge/stream.py` | stream-json parsing |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |

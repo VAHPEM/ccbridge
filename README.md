@@ -754,6 +754,27 @@ Two levers on the worker side:
 The measurement behind 150000 (443 past worker sessions: context growth per turn, the cost of a fresh session,
 the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs/token-costs.md).
 
+**One token rule, every reader.** `ccbridge/orchestrator_rules/tokens.md` is the single text of the token rule:
+before work, the model by task kind (sonnet for mechanical work, the default model for design, security and
+reviews), parallel jobs within the usage limit, specs that point at files; during work, `rg -n` then line ranges,
+targeted tests then the whole suite once, small output, a checkpoint past about a third of the context window;
+never at the cost of correctness (no skipped verification, no weaker review). Every worker gets it in its contract
+(`contract.TOKEN_RULES` reads the file), and the orchestrator rules (`rules.md` section 4), Eureka's (`eureka.md`
+section 10) and the plugin skill (section 7) hold it verbatim: `tests/test_tokens_rule.py` fails when one drifts.
+
+**Usage recorded.** At a job's end the runner stores its token usage in `result.json` (`usage`: input, output,
+cache read, cache write, total, `usd` = the sessions' `total_cost_usd`, sessions, the last-turn context), read by
+the board's own stream-json reader (`webusage`): a single job's `stream.jsonl`, a task job's beacon sessions
+added while it ran. A running job is measured live; a job from before this has none and shows nothing. A task sums
+its jobs, a plan its linked tasks: the board line shows `tok 1.2M $3.40`, `task show` and `digest` the full line
+(`jobtokens.py`).
+
+**Token alert.** A task's last job above `usage_job_usd_max` (20 USD-equivalent: about half the one runaway
+session measured at 658k context, ~37 USD) or `usage_job_ctx_max` (300000: twice beacon's 150000 rotation limit,
+so the session failed to rotate), or a task's jobs together above `usage_task_usd_max` (50), give the Factory one
+attention line in `tick` and `watch` (signals `tokens:job:<id>` / `tokens:task`, each new once) with the action:
+stop at a checkpoint (`ccbridge stop JOB`) and `ccbridge task continue`, or split the task.
+
 ### Token usage on the run board
 
 The **Token usage** box shows each repo's last 7 days, with the total of all repos and of the **last hour** (what is

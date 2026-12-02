@@ -1,68 +1,71 @@
 # CLAUDE.md — ccbridge
 
-Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on Ve's Mac via beacon: headless
-`claude -p` jobs and supervised tasks (worktree, queue, resources, races), ledger review as `orchestrator`, finish
-(commit as Ve, merge, teardown). This is the map; `docs/ARCHITECTURE.md` has each module's internals and each
-invariant in full.
+Bridge from an orchestrator (Cowork or a board pane) to Claude Code on Ve's Mac via beacon: `claude -p` jobs,
+supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module internals and invariants in full.
 
 ## Token discipline (read this first)
 - Read this map, then line ranges (`rg -n NAME` first); never a large file (README.md, `docs/ARCHITECTURE.md`,
-  `windows.py`, `jobs.py`, `ledgerio.py`) whole. Targeted tests (`-k keyword`); the whole suite once at the end.
-- Small output (`-q`, `| tail -n 20`, big output to a file), summarised + path. Subagents: wide read-only fan-out.
-- Past 1/3 of the context: finish the step, record evidence, end at a checkpoint.
+  `windows.py`, `jobs.py`, `ledgerio.py`) whole.
+- Hot big files (`web/board.js`, `web/term.js`, `orchestrator_rules/rules.md`,
+  `tests/test_web_board.py`, `tests/test_web_terminal.py`, `tests/test_term_restart.py`): `rg -n`, windows of <= 120
+  lines. Never read `web/vendor/xterm/`.
+- Big output (> 5k chars) to a file; summary + path. Targeted tests (`-k`); whole suite once.
+- Never park on a long job (idle > 5 min drops the prompt cache): checkpoint, resume fresh.
+- Model by task kind: Sonnet mechanical; Opus only design / security. Subagents: wide read-only fan-out.
+- Past 1/3 of the context: finish the step, record evidence, end.
 
 ## Map
-| file | role |
+| file (in `ccbridge/` unless a path) | role |
 |---|---|
-| `ccbridge/__init__.py` / `__main__.py` | `__version__` / `python -m` |
-| `ccbridge/cli.py` | facade: `main` (exit codes 1 failed / 2 usage or refused / 3 running), re-exports every `cli_*` name |
-| `ccbridge/cli_parser.py` | `build_parser`: argparse of every command, in help order |
-| `ccbridge/cli_base.py` | shared CLI helpers (`UsageError`, `EXIT_RUNNING`, briefs, `wait_for`) |
-| `ccbridge/cli_jobs.py` | single jobs (`run`, `resume`, `beacon`) and job readers (`status`, `wait`, ...) |
-| `ccbridge/cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold`, `race` |
-| `ccbridge/cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
-| `ccbridge/cli_plans.py` | `plan ...` and `graph` |
-| `ccbridge/cli_board.py` / `cli_audit.py` | `resources`, `board`, `tick` / `audit ...` |
-| `ccbridge/cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
-| `ccbridge/cli_stray.py` | `stray list` / `ack` (leftover processes), `doctor`'s stray rows |
-| `ccbridge/cli_frozen.py` | `refresh-frozen`: `beacon/` + `labhand/` -> beacon_home (start lock) |
-| `ccbridge/cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
-| `ccbridge/cli_autostart.py` | `serve`, `autostart install\|uninstall\|status` (login LaunchAgent) |
-| `ccbridge/orchestrator.py` | facade: re-exports every `orch_*` name |
-| `ccbridge/orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
-| `ccbridge/orch_tasks.py` | task lifecycle: create, start (queue, start lock), continue, holds |
-| `ccbridge/orch_finish.py` | finish (checks, commit, merge), abandon, teardown, backups |
-| `ccbridge/orch_plans.py` | plans and a run's beacon config (`ccbridge config TASK`) |
-| `ccbridge/orch_board.py` | board, attention, signals, tick (starts queued tasks) |
-| `ccbridge/orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
-| `ccbridge/orch_race.py` | race mode (`--race N`): record, settle, declare, finish / abandon hooks |
-| `ccbridge/orch_graphs.py` | `refresh-graphs`: missing graph.json from a ledger copy |
-| `ccbridge/resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
-| `ccbridge/tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
-| `ccbridge/ledgerio.py` | the channel into beacon's ledger (beacon's python); re-exports `boardserver` |
-| `ccbridge/boardserver.py` | `ensure_server`: `launchctl kickstart` if the LaunchAgent is loaded (TCC), else direct |
-| `ccbridge/proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
-| `ccbridge/worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups, droppings |
-| `ccbridge/graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
+| `__init__.py` / `__main__.py` | `__version__` / `python -m` |
+| `cli.py` | facade: `main` (exit codes 1 failed / 2 usage or refused / 3 running), re-exports every `cli_*` name |
+| `cli_parser.py` | `build_parser`: argparse of every command, in help order |
+| `cli_base.py` | shared CLI helpers (`UsageError`, `EXIT_RUNNING`, briefs, `wait_for`) |
+| `cli_jobs.py` | single jobs (`run`, `resume`, `beacon`) and job readers (`status`, `wait`, ...) |
+| `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold`, `race` |
+| `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
+| `cli_plans.py` | `plan ...` and `graph` |
+| `cli_board.py` / `cli_audit.py` | `resources`, `board`, `tick` / `audit ...` |
+| `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
+| `cli_stray.py` | `stray list` / `ack` (leftover processes), `doctor`'s stray rows |
+| `cli_frozen.py` | `refresh-frozen`: `beacon/` + `labhand/` -> beacon_home (start lock) |
+| `cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
+| `cli_autostart.py` | `serve`, `autostart install\|uninstall\|status` (login LaunchAgent) |
+| `orchestrator.py` | facade: re-exports every `orch_*` name |
+| `orch_base.py` | shared: `OrchestratorError` / `OperationFailed`, `refuse_inside_worker`, beacon steps, `ledger_op` |
+| `orch_tasks.py` | task lifecycle: create, start (queue, start lock), continue, holds |
+| `orch_finish.py` | finish (checks, commit, merge), abandon, teardown, backups |
+| `orch_plans.py` | plans and a run's beacon config (`ccbridge config TASK`) |
+| `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
+| `orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
+| `orch_race.py` | race mode (`--race N`): record, settle, declare, finish / abandon hooks |
+| `orch_graphs.py` | `refresh-graphs`: missing graph.json from a ledger copy |
+| `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
+| `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
+| `ledgerio.py` | the channel into beacon's ledger (beacon's python); re-exports `boardserver` |
+| `boardserver.py` | `ensure_server`: `launchctl kickstart` if the LaunchAgent is loaded (TCC), else direct |
+| `proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
+| `worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups, droppings |
+| `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ccbridge/ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host (0600 socket, replay + DEC modes); WebSocket (1 MiB) |
 | `ccbridge/termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termpoll.py` | Terminal: pane -> host, ctx, restarts, waiting + notice, repos version |
-| `ccbridge/webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
-| `ccbridge/termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
+| `webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
+| `termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / reads / token usage / eureka.json |
 | `ccbridge/jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
-| `ccbridge/runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
-| `ccbridge/stream.py` | stream-json parsing |
+| `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
+| `stream.py` | stream-json parsing |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
-| `ccbridge/windows.py` | closing ccbridge's own Terminal windows |
+| `windows.py` | closing ccbridge's own Terminal windows |
 | `ccbridge/eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
 | `ccbridge/orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap / guard / argv / API |
-| `ccbridge/contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
-| `ccbridge/termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
+| `contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
+| `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
 | `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos / rename / delete (Trash) / guards / `repo ...` |
-| `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
-| `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `cli_watch.py` | `watch`: a line per orchestrator event |
+| `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` | token audit (README): policy, tick hook, worker |
 | `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
@@ -73,9 +76,8 @@ invariant in full.
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |
 
-**Group modules.** New command: `cmd_*` in its `cli_*`, subparser in `cli_parser.build_parser`, re-export
-from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `orchestrator.py`, called as
-`orchestrator.X` (tests patch it). **450 lines** per `ccbridge/*.py` (`windows.py` 491: do not grow).
+**Group modules.** New command: `cmd_*` in its `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
+orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X` (tests patch it). **450 lines** per `ccbridge/*.py` (`windows.py` 491: do not grow).
 
 ## Invariants (do not break)
 - **Standard library only**, plain macOS `python3`; beacon is reached via its own python, never imported.
@@ -113,6 +115,8 @@ from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `or
 - **No model API from ccbridge's side**: beacon's model budgets 0 unless the user sets them; no API key in the
   worker's environment.
 - **`task finish --no-commit` creates no commit or merge and discards nothing** (a clean worktree is removed).
+- **Untrusted work gets Mast by itself** (lab tools, lab hold, `--untrusted`); out only by `--no-mast --why`.
+- **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A refused finish changes nothing**: every refusing check runs before teardown / unlinking / committing.
 - **Only ccbridge's own Terminal windows are closed**, only when their job no longer runs, never by title; closing
   needs no permission and never touches a job.
@@ -124,10 +128,10 @@ from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `or
 - **Plans never touch a checkout** nor count as open tasks.
 
 ## Test
-- Standard check: `python3 -m pytest tests -q` (~5 min serial). Fast: `python3 tests/run_parallel.py`.
-- Fake claude / beacon, needs git; hermetic (`tests/conftest.py`); timing tests wait on events (`tests/timing_gate/`).
-  Run touched tests under `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or the
-  wiring, also run one real task on a scratch repo. Name the targets run.
+- Standard check: `python3 -m pytest tests -q` (~5 min). Fast: `python3 tests/run_parallel.py`.
+- Hermetic (`tests/conftest.py`), needs git; timing tests wait on events (`tests/timing_gate/`). Touched tests under
+  `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or wiring, also run one real task
+  on a scratch repo. Name the targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.

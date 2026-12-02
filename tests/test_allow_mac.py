@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_resources import ResBase, status_read_late  # noqa: E402
+from test_resources import ResBase, no_mast, status_read_late  # noqa: E402
 
 from ccbridge import jobs, orch_base, resources, tasks  # noqa: E402
 
@@ -188,7 +188,7 @@ class TestAllowMacHold(MacBase):
 class TestAllowMacBeaconJob(MacBase):
     def beacon_job(self, *more, env=None, check=True):
         return self.cc("beacon", "--cwd", str(self.dir()), "--checklist", str(self.ck), "--no-window", *more,
-                       extra_env=env, check=check)
+                       *no_mast(more), extra_env=env, check=check)
 
     def test_allow_mac_beacon_job_passes_flag_and_holds(self):
         self.beacon_job("--allow-mac", env={"FAKE_BEACON_WAIT_FILE": self.go("j")})

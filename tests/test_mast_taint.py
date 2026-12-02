@@ -161,7 +161,8 @@ class TestMastTaintDigest(TaintBase):
 
     def test_mast_taint_without_mast_unchanged(self):
         d = self.dir()
-        self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--allow-labhand", "--no-window")
+        self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--allow-labhand", "--no-mast", "--why", "the test checks the direct lab wiring",
+                "--no-window")
         job = jobs.resolve()
         self.cc("wait", job.id, "--timeout", "120", "--interval", "0.1", check=False)
         self.assertFalse(self.cc("digest", job.id).stdout.startswith("[mast]"))

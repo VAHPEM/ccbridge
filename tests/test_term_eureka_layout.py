@@ -2,7 +2,7 @@
 """The Terminal tab's Eureka card (docs/design/EUREKA.md "Pane plan", Layout): the pure `cards()` layout for 1-3
 Claude panes with / without pane 7; the shell's card hidden, never stopped (no stop / start POST for pane 0), and shown
 again when pane 7 goes; `hiddenPanes` never stops 0 or 7; the Eureka card has no close / model / Start / Stop
-controls; "+" stays enabled while Claude panes < 3. Node harness of tests/test_web_terminal.py."""
+controls (only Restart); "+" stays enabled while Claude panes < 3. Node harness of tests/test_web_terminal.py."""
 import unittest
 
 from test_web_board import NODE
@@ -57,7 +57,7 @@ class EurekaCard(unittest.TestCase):
         self.assertEqual(out["layout"], "tgrid n3")
         self.assertEqual(out["cards"], [["pane0", "Terminal", "tcard tterm"], ["pane1", "Claude Code 1", "tcard"],
                                         ["pane7", "Eureka", "tcard teureka"]])
-        self.assertEqual(out["labels"], ["Maximize"])          # no Start / Stop / New conversation / close
+        self.assertEqual(out["labels"], ["Restart", "Maximize"])          # no Start / Stop / New conversation / close
         self.assertEqual(out["selects"], 0)                    # no model / effort selector
         self.assertTrue(out["close"])
         self.assertIsNone(out["plus"])                         # "+" enabled: 1 Claude pane < 3

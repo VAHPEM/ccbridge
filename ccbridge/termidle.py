@@ -1,0 +1,279 @@
+# -*- coding: utf-8 -*-
+"""Terminal: a repo that has gone **quiet** (done, or only waiting for Ve): one macOS notification per episode, and
+each repo's state for the Terminal tab's poll (`termpoll`: `states()`).
+
+- **Quiet**: for `QUIET_FOR` s on end the repo has a running Claude pane (1-6, Eureka 7), each of them ended its turn
+  or has a dialog open for Ve (`_dialog`; a permission he gave, whose turn goes on, is activity), in both cases with no
+  subagent and no background command (`termrestart`'s own checks: its `_turn` and `_background`; what Ve typed or left
+  unsent is no activity), no task of the repo has a running or queued job, no task-less job runs in its folder, and
+  none of its REQs is `working`. A pane without a hook record, or a process list that could not be read, is unknown: not quiet.
+- **Kind**: "waiting" with an open task (plans are none: `tasks.open_tasks_on`), an open REQ (`eureka_store.OPEN`) or
+  an unanswered question of a pane ("done" would be wrong then), else "done".
+- **Episode**: a repo is *armed* by activity seen (something runs, or a turn / a job started since the last round);
+  its next quiet spell posts one notification and disarms it. So a pane that restarts, a failed `ps`, or a repo first
+  seen quiet (the board server's start, a pane just opened) posts nothing. The turn a session begins with when ccbridge
+  restarted it (`own_turn`, `_own`: catch up, arm the watch again) does not arm, unless it left something running or
+  changed a task, a job or a REQ. Config `term_notify` or `term_notify_idle`
+  false: disarmed, the states go on. At most one per repo per `termnotify.PER_REPO` s (held back, not lost).
+- **Repo identity** is its folder's (st_dev, st_ino): a rename keeps the episode, a folder that is gone has none. A repo
+  without a running pane for `FORGET` s was stopped, not restarted or renamed: its episode is over, said or not. One
+  whose folder is away (a disk unmounted) while a pane still names it is kept.
+- **Clocks**: durations are monotonic (a wall clock set forward ends no wait); a turn is new when its time was not seen
+  before, whatever the clock says (only the first look compares it with the board server's start); `since` is wall time,
+  for the page.
+
+`termnotify`'s thread calls `Watcher.round()` every few seconds; it works every `EVERY` s, the cheap checks first: the
+task files are read only for a repo whose panes are quiet, and a pane whose background is clear is not asked again
+(`ps`) until its hook record changes (only a turn starts background work). The text is built ONLY from the folder's
+name, the kind and counts, never from Claude's output. State in memory only. Standard library only."""
+import os
+import sys
+import time
+
+from . import config, eureka_store, jobs, termalias, termnotify, termrestart, termsess, termwait, webread, webruns
+
+QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
+EVERY = 15.0                    # seconds between two looks
+FORGET = 120.0                  # a repo without a running pane for this long is forgotten (a restart, a rename: not)
+WAIT_KEYS = termwait.ANSWERS["permission"]
+ACTIVE, UNKNOWN, QUIET = "active", "unknown", "quiet"
+_states = {}                    # what `states()` answers: replaced whole by each look
+
+
+def states():
+    """{repo key: None | {"kind": "done"|"waiting", "since": unix time, "open_tasks": n}} of the repos with a running
+    Claude pane, as of the last look ({} without the board server's loop)."""
+    return dict(_states)
+
+
+def quiet_count():
+    """How many repos are quiet and have no question open (those count in `terminal_waiting`): runs.json
+    `terminal_quiet`, the tab title; starts no process, never raises."""
+    quiet = {key for key, st in states().items() if st}
+    return len(quiet - set(termwait.all_waiting(ps=False))) if quiet else 0
+
+
+def text(name, kind, open_tasks, open_reqs=0):
+    name = termnotify.clean(name)
+    if kind == "done":
+        return f"{name}: done, nothing left running"
+    counts = ((int(open_tasks), "task"), (int(open_reqs), "request"))
+    what = ", ".join(f"{n} open {w}{'' if n == 1 else 's'}" for n, w in counts if n)
+    return f"{name}: waiting for you ({what or 'a question is open'}, nothing running)"
+
+
+def identity(path):
+    """(st_dev, st_ino) of the folder `path`, None when it is gone."""
+    try:
+        st = os.stat(path)
+    except (OSError, TypeError, ValueError):
+        return None
+    return st.st_dev, st.st_ino
+
+
+def running_panes():
+    """[(pane dir, started.json)] of every Claude pane whose host runs."""
+    out = []
+    for e in sorted(os.scandir(termsess.term_dir()), key=lambda e: e.name):
+        rec = termwait._json(os.path.join(e.path, "started.json"))
+        key, repo, pane = rec.get("key"), rec.get("repo"), rec.get("pane")
+        if (isinstance(key, str) and isinstance(repo, str) and isinstance(pane, int)
+                and 1 <= pane <= termsess.EUREKA_PANE and termwait.alive(termsess.read_state(e.path))):
+            out.append((e.path, rec))
+    return out
+
+
+def _own(rec, act):
+    """Is the last turn of the pane (its started.json, activity.json) the one ccbridge's own first message began?"""
+    return rec.get("own_turn") is True and act.get("turn") is not None and act["turn"] == act.get("first")
+
+
+def _dialog(d, act):
+    """Does the pane in `d` wait for an answer of Ve's: a question `termwait` knows, or a prompt that names no kind
+    (`agent_needs_input`: `wait_at`), until he types a key that answers one?"""
+    if termwait.pane_ask(d)[0] is not None:
+        return True
+    at = termwait._time(act.get("wait_at"))
+    if act.get("state") != "waiting" or at is None:
+        return False
+    typed = termwait._json(os.path.join(d, "input.json"))
+    return not any((termwait._time(typed.get(k)) or 0) > at for k in WAIT_KEYS)
+
+
+class Work:
+    """The tasks, jobs and REQs of one look, read once: {repo identity: ...}; a repo renamed since is found under its
+    folder of today (`webruns.repo_now`)."""
+
+    def __init__(self):
+        self.ids, self.tasks, self.jobs, self.reqs = {}, {}, {}, {}
+        renames, root = termalias.renames(), config.tasks_dir()
+        for name in os.listdir(root) if root.is_dir() else ():
+            d = webread.read_json(str(root / name / "task.json"))
+            if d:
+                self.tasks.setdefault(self._id(webruns.repo_now(d, renames).get("repo")), []).append(d)
+        root = config.jobs_dir()
+        for name in os.listdir(root) if root.is_dir() else ():
+            m = webread.read_json(str(root / name / "meta.json"))
+            if m and not m.get("task"):
+                for top in self._above(m.get("cwd")):
+                    self.jobs.setdefault(top, []).append((name, m.get("status")))
+        if (config.home() / "eureka").is_dir():
+            for r in eureka_store.all_reqs():
+                self.reqs.setdefault(self._id(webruns.repo_now(r, renames).get("repo")), []).append(r)
+
+    def _id(self, path):
+        if not isinstance(path, str) or not path:
+            return None
+        if path not in self.ids:
+            self.ids[path] = identity(path)
+        return self.ids[path]
+
+    def _above(self, cwd):
+        """The identities of `cwd` and the folders above it (a job without a task may run in a repo's subfolder)."""
+        out = set()
+        while isinstance(cwd, str) and os.path.isabs(cwd):
+            out.add(self._id(cwd))
+            if os.path.dirname(cwd) == cwd:
+                break
+            cwd = os.path.dirname(cwd)
+        return out - {None}
+
+    @staticmethod
+    def _runs(jid, status):
+        return status in jobs.ACTIVE and jobs.Job(config.jobs_dir() / jid).status() in jobs.ACTIVE
+
+    def of(self, who):
+        """(does something run or wait in the queue?, open tasks, open REQs, {ids of every job}, {(id, status) of every
+        task and REQ}) of the repo `who`."""
+        reqs = [(str(r.get("id")), str(r.get("state"))) for r in self.reqs.get(who, ())]
+        busy, n, ids, marks = any(st == "working" for _, st in reqs), 0, set(), set(reqs)
+        for jid, status in self.jobs.get(who, ()):
+            ids.add(jid)
+            busy = busy or self._runs(jid, status)
+        for d in self.tasks.get(who, ()):
+            js = [j for j in d.get("jobs") or [] if isinstance(j, str)]
+            ids.update(js)
+            marks.add((str(d.get("id")), str(d.get("status"))))
+            if d.get("mode") == "plan" or d.get("status") in webruns.FINAL:
+                continue
+            n += 1
+            meta, jst = webruns.job_state(js[-1]) if js else (None, None)
+            busy = busy or d.get("status") == "queued" or (meta is not None and self._runs(js[-1], jst))
+        return busy, n, sum(st in eureka_store.OPEN for _, st in reqs), ids, marks
+
+
+class _Repo:
+    def __init__(self):
+        self.armed, self.since, self.sent = False, None, float("-inf")   # since: (monotonic, wall) of the quiet's start
+        self.jobs, self.marks, self.own = None, None, False     # as of the last look at the work; an own turn since?
+        self.paths, self.seen = set(), 0.0                      # the folder's names in its panes' started.json
+
+
+class Watcher:
+    def __init__(self, run=None, clock=time.time, mono=time.monotonic, panes=running_panes, work=Work):
+        self.run, self.clock, self.mono, self.panes, self.work = run or termnotify.osascript, clock, mono, panes, work
+        self.started, self.next = clock(), float("-inf")
+        self.repos, self.clear = {}, {}    # identity -> _Repo; pane dir -> the hook record its background was clear at
+        self.turns = None                  # {(pane, turn's time): when last seen}; no repo key: a rename changes it
+
+    def _new_turns(self, live, now):
+        """{(pane, turn)} of `live` [(dir, started.json, activity.json, repo identity)] not seen before. A turn of a pane
+        whose folder is away stays new until the folder is back."""
+        turns = {(rec["pane"], act["turn"]): who for _, rec, act, who in live if termwait._time(act.get("turn")) is not None}
+        if self.turns is None:             # first look: what began before the board server did is old
+            wall = self.clock()
+            self.turns = {t: now for t in turns if not self.started < t[1] <= wall}
+        new = set(turns) - set(self.turns)
+        self.turns.update((t, now) for t, who in turns.items() if who is not None or t not in new)
+        self.turns = {t: at for t, at in self.turns.items() if now - at < FORGET}
+        return new
+
+    def _pane(self, d, act):
+        """(ACTIVE | UNKNOWN | QUIET, does it wait for an answer?) of the running pane dir `d`."""
+        if not act:
+            return UNKNOWN, False
+        asks = _dialog(d, act)
+        # a dialog excuses only the turn that shows it, not what runs beside it
+        if act.get("agents") or not asks and termrestart._turn(act):
+            return ACTIVE, asks
+        mark = (termsess.read_state(d).get("host_start"), act.get("at"), act.get("event"))
+        if self.clear.get(d) != mark:
+            why = termrestart._background(d)
+            if why:
+                return (UNKNOWN if why == "process list unavailable" else ACTIVE), asks
+            self.clear[d] = mark
+        return QUIET, asks
+
+    def _look(self, r, who, panes, work):
+        """(ACTIVE | UNKNOWN | QUIET, does that arm the repo?, did a job start since the last look?, open tasks, open
+        REQs, a question open?) of the repo `who`; `panes`: [(dir, started.json, activity.json)]."""
+        got = [(self._pane(d, act), rec, act) for d, rec, act in panes]
+        active = [(rec, act) for (st, _), rec, act in got if st == ACTIVE]
+        if active:
+            arms = any(act.get("agents") or act.get("state") == "idle" or not _own(rec, act) for rec, act in active)
+            return ACTIVE, arms, False, 0, 0, False
+        if any(g[0][0] == UNKNOWN for g in got):
+            return UNKNOWN, False, False, 0, 0, False
+        busy, n, reqs, ids, marks = work().of(who)
+        began = r.jobs is not None and bool(ids - r.jobs)
+        arms = busy or began or (r.own and r.marks is not None and marks != r.marks)
+        r.jobs, r.marks, r.own = ids, marks, False
+        return (ACTIVE if busy else QUIET), arms, began, n, reqs, any(g[0][1] for g in got)
+
+    def round(self):
+        """One look, when it is due (`EVERY`); -> the texts posted."""
+        global _states
+        now = self.mono()
+        if now < self.next:
+            return []
+        self.next = now + EVERY
+        on = termnotify.enabled("term_notify", "term_notify_idle")
+        live = [(d, rec, termwait._json(os.path.join(d, "activity.json")), identity(rec["repo"]))
+                for d, rec in self.panes()]
+        new = self._new_turns(live, now)
+        found, read = {}, []
+        for d, rec, act, who in live:
+            if who is not None:
+                found.setdefault(who, []).append((d, rec, act))
+
+        def work():
+            if not read:
+                read.append(self.work())
+            return read[0]
+        out, sent = {}, []
+        for who, panes in found.items():
+            r = self.repos.setdefault(who, _Repo())
+            r.seen, r.paths = now, {rec["repo"] for _, rec, _ in panes}
+            state, name = None, os.path.basename(panes[0][1]["repo"].rstrip("/"))
+            turns = [_own(rec, act) for _, rec, act in panes if (rec["pane"], act.get("turn")) in new]
+            r.own = r.own or any(turns)
+            try:
+                st, arms, began, n, reqs, asks = self._look(r, who, panes, work)
+            except Exception as e:  # noqa: BLE001 - one repo's failure never stops the others
+                print(f"termidle: {type(e).__name__}: {e}", file=sys.stderr)
+                st, arms, began, n, reqs, asks = UNKNOWN, False, False, 0, 0, False
+            r.armed = on and (r.armed or arms or not all(turns))
+            if st != QUIET:
+                r.since = None
+            elif r.since is None or began or turns:
+                r.since = (now, self.clock())
+            if r.since and now - r.since[0] >= QUIET_FOR:
+                state = {"kind": "waiting" if n or reqs or asks else "done", "since": r.since[1], "open_tasks": n}
+                if r.armed and now - r.sent >= termnotify.PER_REPO:
+                    msg = text(name, state["kind"], n, reqs)
+                    r.armed, r.sent = False, now
+                    termnotify.post(self.run, msg)
+                    sent.append(msg)
+            out.update((rec["key"], state) for _, rec, _ in panes)
+        away = {rec["repo"] for _, rec, _, who in live if who is None}
+        for who in set(self.repos) - set(found):
+            r = self.repos[who]
+            r.since = None                               # no running pane: not quiet, and no new episode either
+            if r.paths & away:
+                r.seen = now                             # its pane runs on, only the folder is away
+            elif now - r.seen >= FORGET:
+                del self.repos[who]
+        dirs = {p[0] for p in live}
+        self.clear = {d: m for d, m in self.clear.items() if d in dirs}
+        _states = out
+        return sent

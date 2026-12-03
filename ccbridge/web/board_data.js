@@ -152,7 +152,7 @@
     const sl = isObj(doc.slots) ? doc.slots : {};
     const u = isObj(doc.usage) ? doc.usage : {};
     return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated), termWaiting: count(doc.terminal_waiting), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
+      generated: num(doc.generated), termWaiting: count(doc.terminal_waiting), termQuiet: count(doc.terminal_quiet), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
         others: (Array.isArray(u.other_repos) ? u.other_repos : []).map(normalizeRepo)    // known repos without runs
           .filter((x) => x && !seen.has(x.project) && seen.add(x.project)) } };
   }

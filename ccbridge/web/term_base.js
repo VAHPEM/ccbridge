@@ -131,6 +131,24 @@
   }
   /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
   function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind).join(",")).join("|"); }
+  /** The panes poll's `quiet` (termidle: the repos where nothing has run for 2 minutes) -> Map repo key -> {kind,
+   *  tasks}; null (not quiet) and anything malformed is dropped. */
+  function normalizeQuiet(q) {
+    const out = new Map();
+    if (!q || typeof q !== "object" || Array.isArray(q)) return out;
+    for (const key of Object.keys(q)) {
+      const x = q[key];
+      if (validKey(key) && x && (x.kind === "done" || x.kind === "waiting")) out.set(key, { kind: x.kind, tasks: count(x.open_tasks) || 0 });
+    }
+    return out;
+  }
+  /** A quiet repo's marker text (the macOS notification's words), or "". */
+  function quietText(x) {
+    if (!x) return "";
+    if (x.kind === "done") return "done, nothing left running";
+    return "waiting for you: " + (x.tasks ? x.tasks + (x.tasks === 1 ? " open task, " : " open tasks, ") : "") + "nothing running";
+  }
+  function quietSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + x.kind + x.tasks).join("|"); }
   /** The key a failed rename's line is dismissed by (Ve opened that repo): repo + the record's time. */
   function renameSeenKey(r) { return r && r.rename && r.rename.state !== "renaming" ? r.key + "|" + r.rename.ts : null; }
   function filterRepos(repos, q) {
@@ -156,8 +174,14 @@
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
   /** What restarting a pane with these `rules` / this waiting kind would cut off, as far as ccbridge knows, or "". */
   function restartCuts(rules, waits) {
+    const all = (rules && rules.busy) || "";
+    const req = /^working on [^;]*/.exec(all);                // the Eureka pane's REQs come first (termrestart.eureka_busy)
+    if (req) {
+      const rest = restartCuts({ busy: all.slice(req[0].length).replace(/^; /, "") }, waits);
+      return req[0] + (rest ? "; " + rest : "");
+    }
     if (waits) return "it waits for your answer (" + WAIT_KINDS[waits] + ")";
-    const b = rules && rules.busy;
+    const b = all;
     return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
       : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
   }
@@ -240,7 +264,7 @@
   }
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
-    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, filterRepos, normalizePanes, paneState, fmtTokens,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,

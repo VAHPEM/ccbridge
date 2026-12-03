@@ -77,6 +77,7 @@ class TestAutostart(AutostartBase):
         self.assertEqual(pl["ProgramArguments"], [str(ROOT / "bin" / "ccbridge"), "serve"])   # this checkout (C03)
         self.assertIs(pl["RunAtLoad"], True)
         self.assertNotIn("KeepAlive", pl)                          # no fight with ensure_server
+        self.assertEqual(pl["ProcessType"], "Interactive")         # the server inherits it: Background throttles it
         self.assertIs(pl["AbandonProcessGroup"], True)             # the detached server outlives `serve`
         log = str(self.home.resolve() / "autostart.log")
         self.assertEqual((pl["StandardOutPath"], pl["StandardErrorPath"]), (log, log))

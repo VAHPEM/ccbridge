@@ -47,32 +47,32 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `proctree.py` | kill a helper's whole process tree (ppid + kill tag), identity-checked |
 | `worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups, droppings |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
-| `ccbridge/ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host (0600 socket, replay + DEC modes); WebSocket (1 MiB) |
-| `termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termpoll.py` | panes, repo poll |
+| `ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host (0600 socket, replay + DEC modes); WebSocket (1 MiB) |
+| `termsess.py` / `termctx.py` / `termrestart.py` / `termscan.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
 | `webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
 | `termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
-| `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / reads / token usage / eureka.json |
-| `ccbridge/jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
+| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / its cache, gzip / reads / token usage / eureka.json |
+| `jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
 | `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `stream.py` | stream-json parsing |
-| `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
+| `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
-| `ccbridge/eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
+| `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
 | `ccbridge/orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
-| `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap / guard / argv / API |
+| `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
 | `ccbridge/termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README): policy, tick, worker |
+| `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
 | `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
-| `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
-| `ccbridge/logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
+| `jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
+| `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, Log `logs.js`, `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |

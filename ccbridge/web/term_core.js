@@ -20,8 +20,8 @@
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
       locked: false, loginP: null, loginErr: "", grid: null, plus: null, menu: null, dlg: null,
-      pollTimer: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
-      waiting: new Map() };
+      pollTimer: null, pollGen: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
+      waiting: new Map(), quiet: new Map() };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);

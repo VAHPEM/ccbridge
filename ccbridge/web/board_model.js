@@ -161,11 +161,13 @@
     out.push(pages);
     return out;
   }
-  /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting]" for the Terminal
-   *  repos whose Claude pane waits for his answer (runs.json `terminal_waiting`: current on every tab). */
-  function tabTitle(needs, waiting) {
+  /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting, Q quiet]" for the
+   *  Terminal repos whose Claude pane waits for his answer and the other ones where nothing runs any more (runs.json
+   *  `terminal_waiting`, `terminal_quiet`: current on every tab); a count of 0 is left out. */
+  function tabTitle(needs, waiting, quiet) {
     const t = needs.length > 0 ? "(" + needs.length + ") ccbridge" : "ccbridge";
-    return waiting > 0 ? "[" + waiting + " waiting] " + t : t;
+    const pre = [waiting > 0 ? waiting + " waiting" : "", quiet > 0 ? quiet + " quiet" : ""].filter(Boolean).join(", ");
+    return pre ? "[" + pre + "] " + t : t;
   }
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]

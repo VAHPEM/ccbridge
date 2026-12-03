@@ -173,7 +173,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
     """Start the pane's host unless one runs. -> "running". TermError when the host does not come up, or while a
     `repo rename` owns the repo (review R2 B04). `termrestart` gives `prelude` (bytes shown before the new output)
     and `restart` (passed to the launcher), and `asked`: when the old session asked Ve what he has not answered yet
-    (started.json `asked_at`: the new session's first hook takes it over, `termhook`)."""
+    (started.json `asked_at`: the new session's first hook takes it over, `termhook`). started.json `own_turn`: the
+    session begins with a message of ccbridge's own (`restart`): that turn is no news for Ve (`termidle`)."""
     from . import termrepos
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
     if renaming is not None and renaming(os.path.realpath(str(repo_path))):
@@ -199,7 +200,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
             _drop_fork(d)
             for name in ("state.json", "s", "replay.bin", "started.json", "role.json", "activity.json", "input.json",
-                         "restart.json"):
+                         "restart.json", "rearm.json"):
                 try:
                     os.unlink(d / name)
                 except FileNotFoundError:
@@ -207,12 +208,15 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             if kind(pane) in ("claude", "eureka"):    # what this host runs with (`started`), its rules' fingerprint
                 from . import termlaunch
                 real = os.path.realpath(str(repo_path))
+                extra = {"asked_at": asked} if asked else {}
+                if restart and (restart.get("message") or restart.get("handoff")):
+                    extra["own_turn"] = True
                 slot = json.dumps(shlex.quote(str(d)))[1:-1]       # where its hooks write: in --settings, no env
                 cmd = dict(cmd, argv=[str(a).replace(termlaunch.DIR_SLOT, slot) for a in cmd["argv"]])
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort"), "key": key,
                                                              "repo": real, "pane": int(pane),
-                                                             "rules": fp, **({"asked_at": asked} if asked else {})})
+                                                             "rules": fp, **extra})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),

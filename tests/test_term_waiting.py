@@ -88,7 +88,8 @@ class TestWaitingStates(WaitBase):
         self.hook(d, "stop", self.transcript(line("user", "x"), line("assistant", "SECRET-TEXT here?")))
         raw = (d / "activity.json").read_text()
         self.assertNotIn("SECRET", raw)
-        self.assertEqual(set(json.loads(raw)), {"state", "event", "at", "agents", "turn", "ask", "ask_at"})
+        self.assertEqual(set(json.loads(raw)), {"state", "event", "at", "agents", "turn", "first", "wait_at", "ask",
+                                                "ask_at"})
 
     def test_term_waiting_states_bounded_read_of_a_big_transcript(self):
         d = self.pane()

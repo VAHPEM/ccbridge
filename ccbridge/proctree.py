@@ -21,6 +21,8 @@ import re
 import secrets
 import signal
 import subprocess
+import sys
+import time
 
 TAG_VAR = "CCBRIDGE_KILL_TAG"
 _TAG_RE = re.compile(r"(?:^|\s)" + TAG_VAR + r"=([0-9a-f,]+)(?=\s|$)")
@@ -77,6 +79,40 @@ def ps_table():
         exe = (base[3] if base else text).split(None, 1)
         table[pid] = (ppid, pgid, start, _tags(env), exe[0][-80:] if exe else "")   # the executable only: no env
     return table or None
+
+
+def env_tags(pid):
+    """The kill tags in the environment of one process, as `ps -E` would show them, without a `ps` (macOS: sysctl
+    KERN_PROCARGS2, what `ps` itself asks); none when it is gone, not ours, or hides its environment."""
+    import ctypes
+    size, most = ctypes.c_size_t(ctypes.sizeof(ctypes.c_int)), ctypes.c_int(0)
+    try:
+        sysctl = ctypes.CDLL(None).sysctl
+    except (OSError, AttributeError):
+        return frozenset()
+    none = ctypes.c_size_t(0)
+    if sysctl((ctypes.c_int * 2)(1, 8), 2, ctypes.byref(most), ctypes.byref(size), None, none) or most.value <= 4:
+        return frozenset()                                                  # CTL_KERN, KERN_ARGMAX: the most it can be
+    buf, size = ctypes.create_string_buffer(most.value), ctypes.c_size_t(most.value)
+    if sysctl((ctypes.c_int * 3)(1, 49, pid), 3, buf, ctypes.byref(size), None, none) or size.value <= 4:
+        return frozenset()
+    raw = ctypes.string_at(buf, size.value)                                 # argc, executable, padding, argv, environment
+    rest = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")[int.from_bytes(raw[:4], sys.byteorder):]
+    return frozenset(t for x in rest if x.startswith(TAG_VAR.encode() + b"=") for t in _tags(x.decode("ascii", "replace")))
+
+
+def wait_through(p, limit=60.0):
+    """Wait for the short-lived child `p` to its end even when an interrupt (Ctrl-C, a signal handler that raises)
+    arrives meanwhile; killed after `limit` seconds. -> the first such exception, for the caller to raise, or None."""
+    cut, end = None, time.monotonic() + limit
+    while p.returncode is None:
+        try:
+            p.wait(timeout=max(0.1, end - time.monotonic()))
+        except subprocess.TimeoutExpired:
+            p.kill()
+        except BaseException as e:  # noqa: BLE001 - handed back, not swallowed
+            cut = cut or e
+    return cut
 
 
 def _start(row):

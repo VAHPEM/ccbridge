@@ -366,7 +366,9 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     file times), `duration_s` (finished, or now, minus created), `graph` (the run's board route,
     `#/r/<project>/plan|run/<id>`), `data`. For an open run
     `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
-    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds. The counts are null for a run without `graph.json` (an
+    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
+    that died without recording its end, in a closed run, ended when it last wrote to its output, activity
+    log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
     older beacon). `repos`: one per project, newest activity first, with its run / running counts,
     `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
@@ -520,7 +522,7 @@ repo or a later rename succeeds. The list follows renames, new and deleted repos
 existing 15 s poll (while a repo is open) carries a fingerprint of the repo registry files and the list is read again
 only when it changes, and once when the page or window comes back to the front; nothing runs while the page is hidden.
 An open repo that is renamed stays open under its new name. The panes that
-ran start again by themselves in the new path, resuming their conversations, their earlier output shown first (after
+ran start again by themselves in the new path, resuming their conversations, their earlier output shown first, an armed `ccbridge watch` armed again as after a rules restart (after
 a failure they stay stopped: start them again in the old path). While a rename runs, the repo's
 panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
 
@@ -582,6 +584,21 @@ instead of resuming; asks first in the page).
   waiting for you (question)", at most one per repo per minute; `ccbridge config` key `term_notify: false` turns
   it off). Typing into the pane, or Claude going on, clears it. Panes started before this change show nothing
   until their next start.
+- **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one macOS notification:
+  "<repo>: done, nothing left running", or "<repo>: waiting for you (2 open tasks, nothing running)" when open tasks, an
+  open REQ or an unanswered question remain. Quiet means: at least one Claude pane (1-6, Eureka) is running, every one of them has
+  ended its turn (or has a dialog open for you) with no subagent or background command left (its own `ccbridge watch`
+  does not count), no task is running or queued, no job runs in the repo and no REQ is `working`. Text you typed but
+  did not send does not count as activity.
+  One notification per quiet spell: the next one needs a new turn or job first, so a pane or board restart, a rename
+  or a pane you just opened repeats nothing. The first turn of a pane ccbridge restarted (it catches up and arms its
+  watch again) counts only when it changed a task, a job or a REQ, or used a subagent or a background command. A spell
+  not yet announced when you stop the repo's last pane for more than 2 minutes is dropped. `ccbridge config term_notify_idle=false` turns only this one off,
+  `term_notify=false` both. On the board such a repo's row shows "done, nothing left running" or "waiting for you: 2
+  open tasks, nothing running" for as long as it is quiet (also with the notifications off, and after a board restart),
+  and the tab's title counts it: "[1 waiting, 2 quiet]". A repo with an open question shows and counts only as that.
+  A repo driven only from the app chat (no pane) is not watched. A pane started before
+  ccbridge recorded its turns keeps its repo out until its next start.
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
@@ -612,28 +629,36 @@ pane resumes its previous conversation (each pane of each repo keeps its own) un
 **Rules updated: restarts when idle.** Each Claude Code pane (1-6, and the Eureka pane) records a fingerprint of the
 rules it loaded (`orchestrator_rules/rules.md` or `eureka.md`, the mechanics plugin, the repo's override). When they
 change, only the affected panes show "rules updated: restarts when idle" and the board server restarts each one by
-itself once it is idle: its turn has ended (Claude Code hooks in the pane's `--settings`), no permission or other
-prompt waits for you, no subagent or background command runs, nobody typed into it for 3 minutes, nothing you typed
-is still unsent, and no worker's wiring is in the checkout. A busy pane is checked again every 15 s; ccbridge never
-types into a pane, interrupts a turn or answers a prompt (a turn you stopped with Esc counts as ended once Claude
-Code reports it idle). A conversation below `pane_resume_max_tokens` (150000) is resumed with the new rules; for a
-longer one a separate headless Claude Code works on a fork of the conversation (the pane is untouched) and writes a
-handoff into the pane's own state dir, which workers cannot reach; the pane then starts a new conversation with that
-handoff as its first message (no API key: one extra request on your subscription; if the fork fails or times out
-after 10 minutes, the pane resumes instead). Either way the pane shows its earlier output
-again, above one separator line. Restarts are logged in `~/.ccbridge/term/restarts.jsonl` (the pane header shows
-the last one for 10 minutes); `ccbridge config pane_auto_restart=false` turns it off. A pane started before this
-feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by itself.
+itself once it is idle: its turn has ended (Claude Code hooks in the pane's `--settings`), no permission or other prompt
+waits for you, no subagent or background command runs (its own `ccbridge watch` does not count), nobody typed into it
+for 3 minutes, nothing you typed is still unsent, and no worker's wiring is in the checkout. A pane that had its watch
+armed gets one first message at start-up: catch up with `ccbridge tick --wait 0`, arm the watch again, continue. Jobs
+started from the pane run on through its restart or stop (only a job started by ccbridge before this was so is waited
+for). A busy pane is checked again every 15 s; ccbridge never types into a pane, interrupts a turn or answers a prompt
+(a turn you stopped with Esc counts as ended once Claude Code reports it idle). A conversation below
+`pane_resume_max_tokens` (150000) is resumed with the new rules; for a longer one a separate headless Claude Code works
+on a fork of the conversation (the pane is untouched) and writes a handoff into the pane's own state dir, which workers
+cannot reach; the pane then starts a new conversation with that handoff as its first message (no API key: one extra
+request on your subscription; if the fork fails or times out after 10 minutes, the pane resumes instead). Either way the
+pane shows its earlier output again, above one separator line. Restarts are logged in `~/.ccbridge/term/restarts.jsonl`
+(the pane header shows the last one for 10 minutes); `ccbridge config pane_auto_restart=false` turns it off. A pane
+started before this feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by
+itself.
 
 **The Restart button, and why `/restart` does not help.** Beside either yellow "rules updated" line there is a
 **Restart** button: it stops the pane and starts it again with the same conversation (what Stop, then Start does), and
-the yellow line goes away. If ccbridge sees that a turn, subagents or a background command run, that the pane waits
-for your answer, or that you typed something not sent yet, it asks first. If ccbridge restarts the pane itself while
+the yellow line goes away. It always asks first, at once, with what the page knows: a turn, subagents or a background
+command that runs, a question that waits for your answer, something you typed and did not send. The pane's state is
+read again behind the question and its text follows; after your answer it is read once more, and a new reason is asked
+about again. A pane whose `ccbridge watch` was armed gets the same first message as after an automatic restart (also
+after Stop, then Start; not for New conversation). If ccbridge restarts the pane itself while
 the question is open, the question goes away and nothing is stopped. A pane from before this feature does not report
-its turns or prompts (a running command or unsent input is still seen, and asked about), so there the button can stop
-it in the middle of a turn. Claude Code's own `/restart`
+its turns or prompts (a running command or unsent input is still seen), so there the question says that ccbridge cannot
+see what it does. Claude Code's own `/restart`
 (offered after a Claude Code update) starts Claude Code again inside the same pane with the same arguments: ccbridge's
-new rules are not loaded, so the yellow line rightly stays. The Eureka pane has no button (ccbridge opens and closes it).
+new rules are not loaded, so the yellow line rightly stays. The Eureka pane's
+card always has the button (it has no Stop or Start: ccbridge opens and closes it); its question names the REQ it works
+on, and the restart keeps its conversation, its role and its card. It is refused while a worker's wiring is in the checkout.
 
 **Stopping.** Stop kills the pane's whole process tree (the shell or Claude Code and everything it started) and
 shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. Panes never stop by themselves when
@@ -776,7 +801,7 @@ further task or job of the REQ starts.
 **Eureka pane.** `req new` opens the repo's Eureka orchestrator in the Terminal tab (pane 7, card "Eureka"), through
 the board server (port 8765; if the pane cannot be opened the REQ is still created, with a warning: `eureka open
 --repo R` later). It closes by itself 10 minutes after the repo's last open REQ ended (`eureka close` at once); the
-page cannot start, stop or close it. With three Claude Code panes open, the card of a running shell steps aside for it (the shell
+page cannot open, stop or close it, only restart it (its Restart button). With three Claude Code panes open, the card of a running shell steps aside for it (the shell
 keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
 for Ve's own orchestrator, not a sandbox.
@@ -997,6 +1022,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `graph_port` | `8765` | the local server of the run board |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "Log tab"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
+| `term_notify` / `term_notify_idle` | `true` / `true` | macOS notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 
@@ -1245,7 +1271,10 @@ From then on, after every boot and login, Chrome can open `http://127.0.0.1:8765
 `~/ccbridge/bin/ccbridge serve` once at login, which starts the board (the same `ensure_server` every ccbridge
 command uses, so a board running old code is still replaced from the main checkout) and exits; launchd never
 restarts or fights it (`RunAtLoad`, no `KeepAlive`). Output goes to `~/.ccbridge/autostart.log` (0600). The
-agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. The
+agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. An agent
+installed before 4 Dec 2026 runs the board at background priority (`ps -o pri` of the server: 4), which makes it several
+times slower: re-run `install` once, then restart the board server (a running one, and its panes, keep the old
+priority). The
 Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 

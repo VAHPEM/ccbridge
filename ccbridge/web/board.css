@@ -277,6 +277,10 @@ border-bottom:0;border-radius:2px 2px 0 0}
 .twait::before{content:"\25CF  ";color:var(--need)}
 .tch .twait{display:inline-block;border:1px solid var(--need);border-radius:10px;padding:0 7px;margin-right:6px}
 .twait.hidden{display:none}
+/* nothing runs in this repo any more (termidle): done, or open tasks wait for Ve */
+.tquiet{display:block;font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tquiet::before{content:"\2713  ";color:var(--ok)}
+.tquiet.waiting{color:var(--needfg)}.tquiet.waiting::before{content:"\25CB  ";color:var(--need)}
 .tbody{flex:1;min-height:0;padding:4px 0 0 6px;background:var(--bg);overflow:hidden}
 .tnone{padding:16px;color:var(--mu);font-size:13px}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}

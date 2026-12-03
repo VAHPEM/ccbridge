@@ -14,7 +14,7 @@
     const win = env.window;
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
-      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null,
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
@@ -140,7 +140,7 @@
         S.cache.delete("/api/runs.json");
         throw e;
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting]);
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting, n.termQuiet]);
       S.loaded = true;
       if (sig === S.sig) return;          // only `generated` moved
       S.sig = sig;
@@ -152,6 +152,7 @@
       S.slots = n.slots;
       S.usage = n.usage;
       S.termWaiting = n.termWaiting;
+      S.termQuiet = n.termQuiet;
       S.dirty = true;
     }
     async function pollEureka() {
@@ -200,11 +201,13 @@
       let ok = true;
       try {
         await pollRuns();
-        // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
-        const eureka = pollEureka().catch(() => {});
-        const res = await Promise.allSettled(graphIds().map(pollGraph));
-        if (res.some((x) => x.status === "rejected")) ok = false;
-        await eureka;
+        if (!doc.hidden) {                                // hidden meanwhile: nothing more is fetched
+          // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
+          const eureka = pollEureka().catch(() => {});
+          const res = await Promise.allSettled(graphIds().map(pollGraph));
+          if (res.some((x) => x.status === "rejected")) ok = false;
+          await eureka;
+        }
       } catch (e) {
         ok = false;
       } finally {

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""The run board's file reads (`webruns` builds runs.json from them): JSON files parsed once per (mtime_ns, size),
-never above `JSON_MAX` bytes, and graph.json reduced to what runs.json uses (counts, open questions, problem
+"""The run board's file reads (`webruns` builds runs.json from them): JSON files parsed once per (mtime_ns, size,
+inode), never above `JSON_MAX` bytes, and graph.json reduced to what runs.json uses (counts, open questions, problem
 statuses) before it is cached, so a big graph.json (evidence content) never stays in memory whole.
 
 A file being rewritten (partial / malformed JSON), too big or not an object reads as missing (None)."""
@@ -11,7 +11,7 @@ import threading
 JSON_MAX = 16 * 1024 * 1024    # bytes: a bigger task.json / meta.json / graph.json reads as missing (null counts)
 TEXT_MAX = 200
 
-_cache, _lock = {}, threading.Lock()     # path -> ((mtime_ns, size), derived value); never a whole graph.json
+_cache, _lock = {}, threading.Lock()     # path -> ((mtime_ns, size, inode), derived value); never a whole graph.json
 
 
 def _list(v):
@@ -28,14 +28,15 @@ def _short(v):
 
 
 def read_json(path, derive=None):
-    """derive(parsed JSON object of `path`) (the object itself without `derive`), cached by (mtime_ns, size); None
-    when missing, unreadable, partial, bigger than JSON_MAX or not an object. Only the derived value is cached. Two
-    requests at once may both parse a changed file: harmless, the cache entry is replaced whole."""
+    """derive(parsed JSON object of `path`) (the object itself without `derive`), the same object again while
+    (mtime_ns, size, inode) hold; None when missing, unreadable, partial, bigger than JSON_MAX or not an object. Only
+    the derived value is cached. Two requests at once may both parse a changed file: harmless, the entry is replaced
+    whole and its key is of the bytes it was made from."""
     try:
         st = os.stat(path)
     except OSError:
         return None
-    key = (st.st_mtime_ns, st.st_size)
+    key = (st.st_mtime_ns, st.st_size, st.st_ino)
     with _lock:
         hit = _cache.get(path)
     if hit and hit[0] == key:
@@ -46,7 +47,7 @@ def read_json(path, derive=None):
     try:
         with open(path, "rb") as fh:
             st = os.fstat(fh.fileno())       # the key of the bytes read, even when the file was replaced since
-            key = (st.st_mtime_ns, st.st_size)
+            key = (st.st_mtime_ns, st.st_size, st.st_ino)
             raw = fh.read(JSON_MAX + 1)
             if len(raw) > JSON_MAX:          # grew past the cap since the stat
                 return None
@@ -60,6 +61,34 @@ def read_json(path, derive=None):
     with _lock:
         _cache[path] = (key, val)
     return val
+
+
+def read_pid(path):
+    """The pid in a `runner.pid`, cached like `read_json`; None when missing, empty or garbled (then read again)."""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        with _lock:
+            hit = _cache.get(path)
+        if hit and hit[0] == key:
+            return hit[1]
+        with open(path) as fh:
+            st = os.fstat(fh.fileno())
+            pid = int(fh.read(64).strip() or 0) or None
+    except (OSError, ValueError):
+        return None
+    if pid:
+        with _lock:
+            _cache[path] = ((st.st_mtime_ns, st.st_size, st.st_ino), pid)
+    return pid
+
+
+def forget(dirs):
+    """Drops what is cached of the files directly in one of `dirs` (a deleted run, task or job)."""
+    dirs = set(dirs)
+    with _lock:
+        for p in [p for p in _cache if os.path.dirname(p) in dirs] if dirs else ():
+            del _cache[p]
 
 
 def problems(g):

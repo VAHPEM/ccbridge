@@ -35,14 +35,18 @@ def spellings_of(real):
 
 
 def _stop_panes(*paths):
-    """Stop every pane of the repo under every key form of every path. -> [(key, pane)] that were running."""
-    from . import termsess
+    """Stop every pane of the repo under every key form of every path. -> [(key, pane)] that were running. A pane
+    whose watch was armed is noted first (its dir moves with the repo): `termrestart.after_rename`, or Ve's Start after
+    a failed rename, has it armed again."""
+    from . import termrestart, termsess
     was = []
     for key in [k for p in paths for k in tr.pane_keys(p)]:
         for pane in tr.PANES:
             if tr.pane_dir_path(key, pane).is_dir():
                 if termsess.status(key, pane).get("state") == "running":
                     was.append((key, pane))
+                    if termsess.kind(pane) != "shell":
+                        termrestart.note_watch(termsess.pane_path(key, pane), pane)
                 termsess.stop(key, pane)
     return was
 

@@ -78,8 +78,10 @@
         const no = button("tb", "Cancel", null, () => done(false));
         const row = el("div", "trow");
         row.append(ok, no);
-        box.append(el("p", null, text), row);
-        const d = { box, done, cancel: () => done(false) };
+        const line = el("p", null, text);
+        box.append(line, row);
+        const say = (t) => { if (line.textContent !== t) { line.textContent = t; box.setAttribute("aria-label", t); } };
+        const d = { box, done, say, cancel: () => done(false) };     // say: the question's text, changed in place
         S.dlg = d;
         main.append(box);
         try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }

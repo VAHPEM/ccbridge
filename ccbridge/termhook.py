@@ -6,7 +6,7 @@ Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, the command `ter
 child of the pane, and a worker job it starts, never learns the pane dir (review F02). It imports nothing of
 ccbridge.) It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
 {"state": "busy"|"idle"|"waiting", "event", "at", "agents": [subagent ids running], "turn": the last prompt's
-time}.
+time, "first": the session's first prompt's time, "wait_at": when a `wait` came that nothing ended yet (`termidle`)}.
 EVENT: `start` (SessionStart startup / resume / clear: idle, no agent; a `compact` one is ignored: an auto-compact
 runs inside a turn that goes on, review F01) | `prompt` (UserPromptSubmit: busy) | `stop` (Stop / StopFailure: the
 turn ended) | `idle` (Notification `idle_prompt`, "Claude finished and is waiting for input": the end of a turn Ve
@@ -202,8 +202,11 @@ def update(d, event, payload):
             agents.remove(aid)
         now, state = time.time(), STATES.get(event, doc.get("state"))
         ask, ask_at = _ask(d, event, doc, payload, now)
+        first = now if event == "prompt" and not doc.get("turn") else doc.get("first")
+        wait_at = now if event == "wait" else doc.get("wait_at") if state == "waiting" else None
         _write(path, {"state": state, "event": event, "at": now, "agents": agents,
-                      "turn": now if event == "prompt" else doc.get("turn"), "ask": ask, "ask_at": ask_at})
+                      "turn": now if event == "prompt" else doc.get("turn"), "first": first, "wait_at": wait_at,
+                      "ask": ask, "ask_at": ask_at})
     finally:
         os.close(fd)
 

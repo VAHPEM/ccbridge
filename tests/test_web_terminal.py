@@ -1405,3 +1405,196 @@ class TermPlanWaves(unittest.TestCase):
         self.assertRegex(css, r"\.tplans:hover,\.tplans:focus-visible\{color:var\(--ac\)")
         term = code_only(term_src())
         self.assertIn('"Plans of " + r.name', term)
+
+
+# ---------------------------------------------------------------------------------------------- Restart asks at once
+RESTART = """
+  const rules = (o) => Object.assign({stale: true, auto: true, waiting: null, busy: "", last: null}, o || {});
+  const open = async (r1, r7) => {
+    const list = [null, {state: "running", exit_code: null, rules: r1}];
+    if (r7) { list.push(null, null, null, null, null, {state: "running", exit_code: null, rules: r7}); }
+    const t = await H.boot({hash: "#/terminal/mast", panes: {mast: list}});
+    await t.openAll();
+    t.card = (k) => t.split().find((x) => x.k === k).c;
+    t.b = (k) => t.btn(t.card(k || "pane1"), "Restart");
+    t.q = () => (t.dialog() ? txt(t.dialog().findAll((e) => e.tagName === "P")[0]) : null);
+    t.msg = (k) => txt(t.card(k).byClass("tmsg")[0]);
+    t.from = t.ts.log.length;
+    t.posts = () => t.ts.log.slice(t.from).filter((l) => l.method === "POST").map((l) => [l.path, l.body]);
+    return t;
+  };
+"""
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class RestartAsksAtOnce(unittest.TestCase):
+    def test_restart_confirm_immediate_without_any_answer(self):
+        out = run_node(RESTART + """
+          const r = {};
+          for (const [k, o] of [["turn", {busy: "turn running"}], ["idle", {}], ["old", {auto: false, busy: null}]]) {
+            const t = await open(rules(o));
+            t.ts.holdPanes = true;                              // no request is ever answered
+            t.b().click();
+            r[k] = t.q();                                       // in the same turn of the event loop
+            await t.settle();
+            r[k + "2"] = [t.q() === r[k], t.posts().length, t.b().disabled];
+            await t.answerDialog(false);
+            r[k + "3"] = [t.b().disabled, t.posts().length];
+          }
+          const e = await open(rules({stale: false}), rules({stale: false, busy: "working on REQ-4; turn running"}));
+          e.ts.holdPanes = true; e.b("pane7").click();
+          r.eureka = e.q();
+          return r;
+        """)
+        self.assertIn("turn running", out["turn"])
+        self.assertIn("nothing that this would cut off", out["idle"])
+        for k in ("turn", "idle", "old", "eureka"):              # review round 2 F1: the watch ends with it
+            self.assertIn("Its ccbridge watch, if armed, ends too: the new session is told to arm it again.", out[k])
+        self.assertIn("cannot see what it does", out["old"])
+        for k in ("turn", "idle", "old"):
+            self.assertEqual((out[k + "2"], out[k + "3"]), ([True, 0, True], [False, 0]), k)
+        self.assertIn("Restart Eureka now? ccbridge sees: working on REQ-4; turn running.", out["eureka"])
+
+    def test_restart_confirm_immediate_text_follows_the_state(self):
+        out = run_node(RESTART + """
+          const r = {};
+          const t = await open(rules());
+          t.ts.panes.mast[1].rules = rules({busy: "turn running"});       // began after the page's last poll
+          t.b().click();
+          r.first = t.q(); const box = t.dialog();
+          await t.settle();
+          r.after = [t.q(), t.dialog() === box, box.getAttribute("aria-label") === t.q(), t.posts().length];
+          await t.answerDialog(true);                                     // what it says now was agreed to: no second question
+          r.done = [t.q(), t.posts().map((x) => x[0])];
+          const g = await open(rules());                                  // ccbridge restarted it: the question goes by itself
+          g.ts.panes.mast[1].rules = rules({stale: false});
+          g.b().click(); const had = !!g.q(); await g.settle();
+          r.gone = [had, g.q(), g.posts().length];
+          return r;
+        """)
+        self.assertIn("nothing that this would cut off", out["first"])
+        self.assertIn("turn running", out["after"][0])
+        self.assertEqual(out["after"][1:], [True, True, 0])
+        self.assertEqual(out["done"], [None, ["/api/term/stop", "/api/term/start"]])
+        self.assertEqual(out["gone"], [True, None, 0])
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class EurekaRestart(unittest.TestCase):
+    def test_eureka_restart_button_one_request_and_a_new_socket(self):
+        out = run_node(RESTART + """
+          const t = await open(rules({stale: false}), rules({stale: false, busy: "working on REQ-4"}));
+          const socks = () => t.WS.all.filter((w) => w.url.endsWith("pane=7")).length;
+          const s0 = socks();
+          t.b("pane7").click(); t.b("pane7").click(); await t.settle();
+          const q = t.q();
+          t.ts.hold = true;
+          await t.answerDialog(true);
+          const p7 = t.ts.panes.mast[7];
+          t.ts.panes.mast[7] = null;                            // the poll between the server's stop and its start
+          t.b("pane7").click(); await t.timers.fire();
+          const during = [!!t.split().find((x) => x.k === "pane7"), t.b("pane7").disabled, t.q()];
+          t.ts.panes.mast[7] = p7;
+          t.ts.release(); await t.settle(); await t.openAll();
+          return {q, during, posts: t.posts(), socks: socks() - s0, live: t.WS.live().filter((w) => w.url.endsWith("pane=7")).length,
+                  state: txt(t.card("pane7").byClass("tst")[0]), msg: t.msg("pane7")};
+        """)
+        self.assertIn("working on REQ-4", out["q"])
+        self.assertEqual(out["during"], [True, True, None])
+        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "restart"}]])
+        self.assertEqual((out["socks"], out["live"], out["state"], out["msg"]), (1, 1, "running", ""))
+
+    def test_eureka_restart_cancel_refusal_and_a_new_session(self):
+        out = run_node(RESTART + """
+          const r = {};
+          const fresh = (o) => rules(Object.assign({stale: false}, o || {}));
+          const a = await open(fresh(), fresh());
+          a.b("pane7").click(); await a.answerDialog(false);
+          r.cancel = a.posts().length;
+          a.ts.fail["/api/term/eureka"] = "the checkout holds task t-1's wiring";
+          a.b("pane7").click(); await a.answerDialog(true); await a.openAll();
+          r.refused = [a.msg("pane7"), txt(a.card("pane7").byClass("tst")[0]), a.WS.live().filter((w) => w.url.endsWith("pane=7")).length, a.b("pane7").disabled];
+          // restarted by ccbridge while the question is open: the question goes, nothing is sent
+          const b = await open(fresh(), fresh());
+          b.b("pane7").click(); await b.settle();
+          b.ts.panes.mast[7].rules = fresh({last: {at: 99, mode: "resume", reason: "rules updated (a -> b)"}});
+          await b.answerDialog(true);
+          r.other = [b.q(), b.posts().length, b.msg("pane7")];
+          // an exited Eureka pane (no Start button) can be started again
+          const c = await open(fresh(), fresh());
+          c.WS.live().find((w) => w.url.endsWith("pane=7")).recv(JSON.stringify({type: "exit", code: 0}));
+          c.ts.panes.mast[7].state = "exited"; delete c.ts.panes.mast[7].rules;
+          c.b("pane7").click(); await c.settle(); await c.answerDialog(true); await c.openAll();
+          r.exited = [c.posts().length, txt(c.card("pane7").byClass("tst")[0]), c.WS.live().filter((w) => w.url.endsWith("pane=7")).length];
+          return r;
+        """)
+        self.assertEqual(out["cancel"], 0)
+        self.assertEqual(out["refused"], ["Restart failed: the checkout holds task t-1's wiring", "running", 1, False])
+        self.assertEqual(out["other"], [None, 0, ""])
+        self.assertEqual(out["exited"], [1, "running", 1])
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class RepoIdleBadge(unittest.TestCase):
+    """A repo gone quiet (termidle): the row's marker from the panes poll's `quiet`, the title's count from runs.json."""
+    PRE = """
+      const rows = (t) => t.page().byClass("trepo").map((a) => [txt(a.byClass("tn")[0]),
+        a.byClass("twait").concat(a.byClass("tquiet")).map((e) => e.className + ": " + txt(e))]);
+    """
+
+    def test_repo_idle_badge_rows_and_title_follow_the_poll(self):
+        out = run_node(self.PRE + """
+          const t = await H.boot({shell: true, hash: "#/terminal/ccbridge"});
+          await t.openAll();
+          const look = () => [rows(t), t.doc.title];
+          const before = look();
+          t.ts.quiet = {ccbridge: {kind: "done", since: 5, open_tasks: 0}, mast: {kind: "waiting", since: 6, open_tasks: 2}, labhand: null};
+          await t.timers.fire();
+          const quiet = look(), delays = t.timers.delays().filter((d) => ![15000, 2500, 60].includes(d));
+          t.ts.waiting = {mast: [{pane: 1, kind: "question", at: 7}]};
+          await t.timers.fire();
+          const asked = look();
+          t.ts.waiting = {};
+          t.ts.quiet = {ccbridge: null, mast: {kind: "waiting", since: 6, open_tasks: 1}};
+          await t.timers.fire();
+          const fewer = look();
+          await t.go("#/");
+          t.ts.quiet = {};
+          await t.timers.fire();
+          const home = t.doc.title;
+          await t.go("#/terminal/ccbridge");
+          await t.openAll();
+          return {before, quiet, delays, asked, fewer, home, after: look()};
+        """)
+        none = [["ccbridge", []], ["mast", []], ["labhand", []]]
+        done = ["ccbridge", ["tquiet done: done, nothing left running"]]
+        self.assertEqual(out["before"], [none, "(2) ccbridge"])
+        self.assertEqual(out["quiet"], [[done, ["mast", ["tquiet waiting: waiting for you: 2 open tasks, nothing running"]],
+                                         ["labhand", []]], "[2 quiet] (2) ccbridge"])
+        self.assertEqual(out["delays"], [])                              # no new timer
+        self.assertEqual(out["asked"], [[done, ["mast", ["twait: waiting for you: pane 1 question"]], ["labhand", []]],
+                                        "[1 waiting, 1 quiet] (2) ccbridge"])    # a question: one marker, counted once
+        self.assertEqual(out["fewer"], [[["ccbridge", []], ["mast", ["tquiet waiting: waiting for you: 1 open task, nothing running"]],
+                                         ["labhand", []]], "[1 quiet] (2) ccbridge"])
+        self.assertEqual(out["home"], "(2) ccbridge")                    # the title follows on every tab
+        self.assertEqual(out["after"], [none, "(2) ccbridge"])
+
+    def test_repo_idle_badge_tolerates_malformed_and_older_servers(self):
+        out = run_node(self.PRE + """
+          const m = T.normalizeQuiet({a: {kind: "done", open_tasks: 0}, b: {kind: "waiting", open_tasks: "<b>"}, c: {kind: "bogus"},
+                                      d: null, "../x": {kind: "done"}, e: "done", f: []});
+          const t = await H.boot({shell: true, hash: "#/terminal/ccbridge"});
+          await t.openAll();
+          t.ts.quiet = {mast: {kind: "done", since: 5, open_tasks: 0}};
+          await t.timers.fire();
+          t.ts.quiet = undefined;                                        // JSON drops the key: an older server
+          await t.timers.fire();
+          return {m: Array.from(m.entries()), text: T.quietText(m.get("b")), none: T.quietText(undefined),
+                  bad: [null, [], "x", 3].map((x) => T.normalizeQuiet(x).size), kept: rows(t)[1],
+                  t0: B.tabTitle([], 0, 0), t1: B.tabTitle([], null, null), t2: B.tabTitle([1], 2, 3), t3: B.tabTitle([], 0, 1)};
+        """)
+        self.assertEqual(out["m"], [["a", {"kind": "done", "tasks": 0}], ["b", {"kind": "waiting", "tasks": 0}]])
+        self.assertEqual((out["text"], out["none"], out["bad"]), ("waiting for you: nothing running", "", [0, 0, 0, 0]))
+        self.assertEqual(out["kept"], ["mast", ["tquiet done: done, nothing left running"]])
+        self.assertEqual([out["t0"], out["t1"], out["t2"], out["t3"]],
+                         ["ccbridge", "ccbridge", "[2 waiting, 3 quiet] (1) ccbridge", "[1 quiet] ccbridge"])

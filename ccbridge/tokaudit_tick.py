@@ -165,10 +165,10 @@ def followup_items(ts, sts):
     return out
 
 
-def board_info(repo, cfg, now=None):
+def board_info(repo, cfg, now=None, rows=None):
     """The run board's audit fields of one repo, or None when it never had an audit state. Read as it will be once the
-    lock's next holder has moved a renamed repo's state (`tokaudit_state.placed`)."""
-    rows = termalias.renames()
+    lock's next holder has moved a renamed repo's state (`tokaudit_state.placed`). `rows`: `termalias.renames()`."""
+    rows = termalias.renames() if rows is None else rows
     keys = dict((state.repo_key(p), p) for p in reversed(termalias.origins(repo, rows)))
     found = [state.load(k, p) for k, p in keys.items() if state.state_path(k).exists()]
     if rows:

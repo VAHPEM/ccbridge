@@ -9,10 +9,10 @@ GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
                          every other path under /web/vendor/ is 404
 
-runs.json comes from plain file reads only (`webruns`: cached per (mtime_ns, size), no subprocess per request; a
-file being rewritten reads as missing: null fields, never a 500).
-Every /api answer: JSON, no-cache, nosniff, strong ETag (304 on If-None-Match); / and /web/: CSP + nosniff."""
-import hashlib
+runs.json comes from plain file reads only (`webruns`: incremental, no subprocess per request; a file being rewritten
+reads as missing: null fields, never a 500).
+Every /api answer: JSON, no-cache, nosniff, strong ETag (304 on If-None-Match), gzipped when Accept-Encoding allows it
+and it is worth it (`webcache.GZIP_MIN`..`GZIP_MAX`), so `Vary: Accept-Encoding`; / and /web/: CSP + nosniff."""
 import json
 import os
 import re
@@ -20,7 +20,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, webeureka, webread, webruns
+from . import config, webcache, webeureka, webread, webruns
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
@@ -38,30 +38,35 @@ CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 
 _lock = threading.Lock()
-_last = {}                               # endpoint -> {"key": hash without "generated", "body": bytes}
+_last = {}                               # endpoint -> (its JSON text without "generated", webcache.Encoded)
+_runs = {}                               # runs root -> webcache.Flight
 
 
 def _stable_body(name, doc, generated):
-    """`doc` as JSON bytes with "generated" = when its content last changed, so an unchanged board keeps its ETag."""
+    """`doc` as JSON with "generated" (its last key) = when its content last changed, so an unchanged board keeps its
+    ETag. -> webcache.Encoded, the same one while nothing changed."""
     doc.pop("generated", None)
-    key = hashlib.sha256(json.dumps(doc, sort_keys=True).encode()).hexdigest()
+    text = json.dumps(doc, ensure_ascii=False)
     with _lock:
         last = _last.get(name)
-        if last and last["key"] == key:
-            return last["body"]
-    body = json.dumps(dict(doc, generated=generated()), ensure_ascii=False).encode("utf-8")
+        if last and last[0] == text:
+            return last[1]
+    sep = ", " if doc else ""
+    body = webcache.Encoded(f'{text[:-1]}{sep}"generated": {json.dumps(generated())}}}'.encode("utf-8"))
     with _lock:
-        _last[name] = {"key": key, "body": body}
+        _last[name] = (text, body)
     return body
 
 
 def runs_body(root):
-    """runs.json bytes."""
-    return _stable_body("runs", webruns.runs_doc(root), time.time)
+    """runs.json, encoded. Requests that came while a build ran share the next one (`webcache.Flight`)."""
+    with _lock:
+        flight = _runs.setdefault(str(root), webcache.Flight())
+    return flight.get(lambda: _stable_body("runs", webruns.runs_doc(root), time.time))
 
 
 def eureka_body(root):
-    """eureka.json bytes."""
+    """eureka.json, encoded."""
     doc = webeureka.eureka_doc(root)
     now = doc["generated"]
     return _stable_body("eureka", doc, lambda: now)
@@ -122,15 +127,23 @@ def vendor_file(web_dir, name):
         return 404, b"not found\n", "text/plain; charset=utf-8"
 
 
-def etag(body):
-    return '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
-
-
 def _send(h, status, body, ctype, headers, head):
-    tag = etag(body)
+    """`body`: bytes or a `webcache.Encoded`. JSON goes out gzipped when the request allows it and it is worth it; the
+    two forms have their own ETag, and If-None-Match with either one means the client has this content."""
+    enc = body if isinstance(body, webcache.Encoded) else webcache.Encoded(body)
+    gz = False
+    if ctype == JSON_TYPE:
+        headers = (*headers, ("Vary", "Accept-Encoding"))
+        gz = status == 200 and enc.worth_gzip() and webcache.accepts_gzip(h.headers.get("Accept-Encoding"))
+    tag = enc.etag(gz)
     inm = h.headers.get("If-None-Match") or ""
-    if status == 200 and (inm.strip() == "*" or tag in [x.strip() for x in inm.split(",")]):
+    given = [x.strip() for x in inm.split(",")]
+    if status == 200 and (inm.strip() == "*" or enc.etag() in given or enc.etag(True) in given):
         status, body = 304, b""
+    elif gz:
+        body, headers = enc.gz(), (*headers, ("Content-Encoding", "gzip"))
+    else:
+        body = enc.raw
     h.send_response(status)
     if status != 304:
         h.send_header("Content-Type", ctype)

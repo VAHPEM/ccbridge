@@ -12,7 +12,10 @@
   no prompt waiting for Ve (Notification permission_prompt / elicitation_*) and no subagent running; a SessionStart
   of an auto-compact (inside a running turn) changes nothing. UserPromptSubmit also fires on turns Claude Code starts
   by itself (a background task's completion, a queued message): those count as busy too, relied on here. No Bash
-  command of the session still runs (a descendant whose argv names Claude Code's `shell-snapshots`: background work);
+  command of the session still runs (a descendant whose argv names Claude Code's `shell-snapshots`: background work),
+  except its own `ccbridge watch` (`only_watch`: the rules keep it armed, so it would block every restart), and no
+  ccbridge job that the pane's stop would kill runs (`_scan`: one whose runner is still tied to the pane, as before
+  `jobs.spawn_runner` detached it; a job started since outlives the pane and is not waited for);
   nobody typed into the pane for `QUIET` seconds and nothing typed is unsent (the PTY host's input.json {"at",
   "draft"}: no restart over a draft, either mode). Nothing here ever kills a turn, types into a pane or answers a
   prompt: a pane that is not idle is checked again on the next round.
@@ -25,6 +28,10 @@
   writes a handoff file (`termhandoff`: the pane is not touched, its conversation unchanged); then the pane restarts in
   a new conversation whose first message is that handoff. A new prompt in the pane meanwhile kills the fork (asked
   again once idle); a fork that fails, times out or writes no valid handoff: restart with `--resume` instead.
+- **Watch**: it ends with the old session. A pane that had it armed (the Eureka pane: always) gets one message at
+  start-up (`rearm`: `tick --wait 0`, arm it again, continue), after the handoff in mode summary: no event is lost.
+  The page's Stop / Start and Restart (`page_stop`, `page_start`; New conversation: no message) and a repo rename
+  (`termrename._stop_panes`, `after_rename`) do the same.
 - **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one
   separator line naming the reason, so the pane's screen shows the earlier output again.
 - **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old",
@@ -32,18 +39,22 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 
-from . import config, ptyhost, ptymodes, termhandoff, termlaunch, termsess, termwait
+from . import config, ptyhost, ptymodes, termhandoff, termlaunch, termscan, termsess, termwait
+from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
 EVERY = 15.0                  # seconds between the board server's rounds
 HANDOFF_MAX = 40000           # characters of a handoff given to the new conversation
 LOG_TAIL = 64 * 1024
+REARM = "rearm.json"          # in the pane dir: a stop ended its armed watch, the next session is told to arm it
+_FP = re.compile(r"[0-9a-f]{16}")
 _last = {}                    # (key, pane) -> why the last round did not restart it (the marker shows it)
 _round = threading.Lock()
 
@@ -88,28 +99,6 @@ def stale(rec):
     return rec["rules"] != fingerprint(rec["repo"], rec["pane"]), True
 
 
-def _shell_children(pid):
-    """Bash commands of Claude Code (argv naming `shell-snapshots`) that still run under `pid`."""
-    try:
-        out = subprocess.run(["ps", "-axo", "pid=,ppid=,command="], capture_output=True, text=True,
-                             timeout=10).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    kids, cmd = {}, {}
-    for line in out.splitlines():
-        parts = line.split(None, 2)
-        if len(parts) >= 2 and parts[0].isdigit() and parts[1].isdigit():
-            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
-            cmd[int(parts[0])] = parts[2] if len(parts) > 2 else ""
-    seen, todo = set(), list(kids.get(pid, []))
-    while todo:
-        p = todo.pop()
-        if p not in seen:
-            seen.add(p)
-            todo += kids.get(p, [])
-    return [p for p in seen if "/shell-snapshots/" in cmd.get(p, "")]
-
-
 def _turn(act):
     """Why the session with hook record `act` (activity.json, not empty) is in the middle of something, else ""."""
     if act.get("state") != "idle":
@@ -118,22 +107,73 @@ def _turn(act):
 
 
 def _background(d):
-    """Why a Bash command of the pane in dir `d` still runs, or may (the process list could not be read), else ""."""
-    child = termsess.read_state(d).get("child_pid")
-    bg = _shell_children(child) if isinstance(child, int) else None
-    return "process list unavailable" if bg is None else "background command running" if bg else ""
+    """Why a command of the pane in dir `d` still runs, or may (the process list could not be read), else "". Its own
+    `ccbridge watch` is none: the new session arms it again (`rearm`)."""
+    got = _scan(d)
+    if got is None:
+        return "process list unavailable"
+    if got["jobs"]:
+        return "ccbridge job running (started from this pane)"
+    return "background command running" if len(got["shells"]) > len(got["watch"]) else ""
 
 
-def busy(d):
+def rearm(pane, reason, asked=None):
+    """The first message of a restarted pane whose `ccbridge watch` ended with the old session (a start-up argument,
+    never typed into a pane): catch up, arm it again, go on. `reason` is fixed text of the caller's, never a file's:
+    the pane's own processes can write the files of its dir, and this message speaks as ccbridge."""
+    notes = " Re-read your notes file." if pane == termsess.EUREKA_PANE else ""
+    again = " You had asked Ve something that has no answer yet: end this turn by asking it again." if asked else ""
+    return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
+            "Run `ccbridge tick --wait 0` once to catch up, arm one `ccbridge watch` with Monitor again as your rules "
+            f"say, then continue where you were.{again}")
+
+
+def note_watch(d, pane):
+    """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm)? Then
+    REARM says so until a session starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
+    armed = pane == termsess.EUREKA_PANE or bool((_scan(d) or {}).get("watch"))
+    if armed:
+        ptyhost.write_json(str(Path(d) / REARM), {"at": time.time()})
+    return armed
+
+
+def page_stop(key, pane):
+    """The page's Stop of pane 0-6, also the first half of its Restart."""
+    if termsess.kind(pane) == "claude" and termsess.status(key, pane)["state"] == "running":
+        note_watch(termsess.pane_path(key, pane), pane)
+    return termsess.stop(key, pane)
+
+
+def page_start(key, repo, pane, fresh=False):
+    """The page's Start of pane 0-6, also the second half of its Restart: a conversation that goes on and whose watch
+    a stop ended gets the same first message as after an automatic restart (an open question of its stays open)."""
+    d = termsess.pane_path(key, pane)
+    if fresh or termsess.kind(pane) != "claude" or not (d / REARM).exists():
+        return termsess.start(key, repo, pane, fresh=fresh)
+    asked = _asked(d)
+    note = rearm(pane, "by Ve, from the page", asked)
+    return termsess.start(key, repo, pane, restart={"mode": "resume", "message": note}, asked=asked)
+
+
+def busy(d, ps=True):
     """What a restart of the pane in dir `d` would cut off now, for the page's question before it: "" = nothing known,
     None = the same without a hook record (a pane from before the hooks). It looks at the processes itself: the last
     round's outcome (`_last`) names only the first reason it met ("auto restart off", "typed recently"), not what
-    runs. One `ps` per read, of a stale pane only (`marker`)."""
+    runs. One `ps` per read at most (`termscan.one_table`), of a stale pane only (`marker`; `ps` false: none)."""
     act = _json(Path(d) / "activity.json")
     why = _turn(act) if act else ""
     if not why and _json(Path(d) / "input.json").get("draft") is True:
         why = "unsent input in the pane"
-    return why or _background(d) or ("" if act else None)
+    return why or (_background(d) if ps else "") or ("" if act else None)
+
+
+def eureka_busy(d, repo, ps):
+    """`busy` of the Eureka pane (its Restart button is always there, so a fresh one is asked about too): first the
+    REQs it works on ("working on REQ-3; turn running")."""
+    from . import eureka_pane
+    why = busy(d, ps)
+    ids = [r["id"] for r in (eureka_pane.open_reqs(repo) if repo else ()) if r.get("state") in ("working", "input_required")]
+    return "; ".join(x for x in ("working on " + ", ".join(ids) if ids else "", why) if x) or why
 
 
 def idle(d, now=None):
@@ -190,16 +230,20 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None):
     """Stop the pane, start it again (`mode` resume | summary) with its old output first; logs. -> the log entry, or
     why not when the pane is no longer idle (a prompt sent since the round's idle check: never cut off)."""
     key, repo, pane = rec["key"], rec["repo"], rec["pane"]
+    termscan.renew()
     ok, why = idle(d, now)                     # again, right before the stop: the round's check may be stale
     if not ok:
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
+    asked = _asked(d)
+    note = rearm(pane, "rules updated", asked) if note_watch(d, pane) else None
     termsess.stop(key, pane)
     old = termsess.replay(key, pane)
     sep = _sep(reason, "same conversation" if mode == "resume" else "new conversation with a handoff summary")
     spec = {"mode": mode, "handoff": handoff} if mode == "summary" else {"mode": "resume"}
+    spec.update({"message": note} if note else {})
     try:
-        termsess.start(key, repo, pane, prelude=old + sep, restart=spec, asked=_asked(d))
+        termsess.start(key, repo, pane, prelude=old + sep, restart=spec, asked=asked)
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
@@ -250,8 +294,9 @@ def _sep(reason, how):
 
 def after_rename(stopped, spellings, dest):
     """Start again, in `dest`, the panes a `repo rename` stopped ([(key, pane)] under the old path's `spellings`):
-    same key form, its conversation resumed (`sessions.json` was migrated), its old output first. -> [(key, pane,
-    "running" | error)]; each start is logged. Called once the rename is done (status "renamed")."""
+    same key form, its conversation resumed (`sessions.json` was migrated), its old output first, and the
+    re-arm message when its watch was armed (REARM, in the old dir when the new path had a dir of its own). -> [(key,
+    pane, "running" | error)]; each start is logged. Called once the rename is done (status "renamed")."""
     from . import termrepos as tr
     out, done = [], set()
     for key, pane in stopped:
@@ -262,8 +307,12 @@ def after_rename(stopped, spellings, dest):
         done.add((nk, pane))
         reason = "repo renamed"
         try:
+            d = termsess.pane_path(nk, pane)
+            asked = _asked(d)
+            armed = pane and any((p / REARM).exists() for p in (d, termsess.pane_path(key, pane)))
+            spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked)} if armed else None
             got = termsess.start(nk, dest, pane, prelude=termsess.replay(nk, pane) + _sep(reason, "in the new path"),
-                                 asked=_asked(termsess.pane_path(nk, pane)))
+                                 restart=spec, asked=asked)
         except Exception as e:  # noqa: BLE001 - one pane failing must not keep the others stopped
             got = f"{type(e).__name__}: {e}"
         if pane:
@@ -293,6 +342,10 @@ def check_pane(d, cfg, now=None):
     pane, key, repo = rec.get("pane"), rec.get("key"), rec.get("repo")
     if pane not in range(1, 8) or not key or not repo or Path(d) != termsess.pane_path(key, pane):
         return "not a claude pane"
+    if not isinstance(repo, str) or not os.path.isdir(repo):      # before a stop: it could not be started again
+        return "its repo is not a directory"
+    if rec.get("rules") and not (isinstance(rec["rules"], str) and _FP.fullmatch(rec["rules"])):
+        rec["rules"] = "unknown"                   # no fingerprint (any process of the pane can write it): stale
     ask = _json(Path(d) / "restart.json")
     why = _blocked(rec, key, pane, repo, cfg)
     ok = not why
@@ -333,10 +386,10 @@ def check_all(cfg=None):
     """One round over every pane dir with a started.json (the board server's loop). -> {(key, pane): outcome}."""
     cfg = cfg if cfg is not None else config.load()
     out = {}
-    with _round:
+    with _round, termscan.one_table():
         for sub in sorted(termsess.term_dir().iterdir()):
             rec = _json(sub / "started.json") if sub.is_dir() else {}
-            if not rec.get("key"):
+            if not rec.get("key") or not isinstance(rec["key"], str) or not isinstance(rec.get("pane"), int):
                 continue
             try:
                 res = check_pane(sub, cfg)
@@ -354,7 +407,8 @@ def marker(key, pane):
         return None
     is_stale, auto = stale(rec) if rec.get("repo") and rec.get("pane") else (True, False)
     return {"stale": is_stale, "auto": auto, "waiting": _last.get((key, pane)) if is_stale else None,
-            "busy": busy(d) if is_stale else None,
+            "busy": eureka_busy(d, rec.get("repo"), is_stale) if pane == termsess.EUREKA_PANE
+            else busy(d) if is_stale else None,
             "last": last_restart(rec.get("repo"), pane)}
 
 

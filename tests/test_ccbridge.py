@@ -255,9 +255,9 @@ class TestRun(Base):
     def test_child_env_strips_session_markers_from_the_runner(self):
         """The runner is the worker's parent: `ps -E` there must not show the pane's token."""
         names = termlaunch.SESSION_MARKERS + ledgerio.PANE_VARS
-        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name)
+        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name, runner_pid=1)
         with mock.patch.dict(os.environ, dict.fromkeys(names, "pane")), \
-                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(pid=1)) as popen:
+                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(returncode=0)) as popen:
             jobs.spawn_runner(job)
         env = popen.call_args.kwargs["env"]
         self.assertEqual(sorted(set(names) & set(env)), [])
@@ -267,9 +267,9 @@ class TestRun(Base):
         """No API key in the ledger helper (a plan's verify runs repo code) or the runner (`ps -E` from the worker)."""
         keys = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "BEACON_API_KEY", "BEACON_API_KEY_FILE")
         self.assertEqual(runner.API_KEYS, keys)
-        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name)
+        job = mock.Mock(dir=self.tmp, p=lambda name: self.tmp / name, runner_pid=1)
         with mock.patch.dict(os.environ, dict.fromkeys(keys, "sk-x")), \
-                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(pid=1)) as popen:
+                mock.patch.object(jobs.subprocess, "Popen", return_value=mock.Mock(returncode=0)) as popen:
             jobs.spawn_runner(job)
             envs = [popen.call_args.kwargs["env"], ledgerio.helper_env("/bh"),
                     ledgerio.helper_env("/bh", dict(os.environ))]

@@ -20,49 +20,40 @@ wherever their transcript is. Headless sessions (`sdk-cli`: the workers, counted
 A `message.id` repeated across a repo's conversations counts once; their time is each line's `timestamp`, usd 0.
 
 Each file is parsed once per (inode, size, mtime_ns); a file that only grew is read on from where the last read
-stopped (at a line boundary), so a poll reads just the new lines; a shrunk or replaced file is read again. The first
+stopped (at a line boundary), so a poll reads just the new lines; one that changed without growing, was replaced, or no
+longer has the `CHECK` bytes last read (rewritten in place to a longer text) is read again. The sums made of them are kept between builds (`websums`). The first
 read of an interactive transcript above `PANE_TAIL` starts that far from its end. Unreadable / malformed lines are
 skipped, never fatal. `annotate` adds `tokens` to each run, `tokens` / `tokens_7d` / `tokens_24h` / `tokens_1h` /
 `panes` / `panes_7d` / `alerts` to each repo and returns the top-level `usage`."""
 import bisect
 import datetime
+import hashlib
 import json
 import os
 import re
 import threading
 
-from . import config, termalias, termctx, tokaudit_state
+from . import config, termalias, termctx, tokaudit_state, webcache, webparts, websums
+from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
-KEYS = ("input", "cache_write", "cache_read", "output")
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
        "cache_read": "cache_read_input_tokens", "output": "output_tokens"}
 NAME_TS = re.compile(r"(\d{8}-\d{6})")
 CTX_TURNS = 20
-HOUR, DAY = 3600.0, 86400.0
 READ_CHUNK = 1 << 20
+CHECK = 256 * 1024          # a grown file is compared this far back, not whole: that costs 0.2 ms
 LINE_MAX = termctx.LINE_MAX
 PANE_TAIL = 64 * 1024 * 1024
 ZERO = (0, 0, 0, 0)
 _cache = {}                 # path -> _Sess (run session files)
 _panes = {}                 # path -> _Sess (interactive transcripts)
-_series = {}                # project -> (signature, [_Series]) of its interactive conversations (all their files)
+_series = {}                # project -> websums.Claims of its interactive conversations
+_sums = {}                  # (root, run id) -> websums.Run; (root, project, "panes") -> one, too; (.., "repo") -> websums.Repo
+_names = {}                 # (root, run id) -> the names of its session files at the last build
+_lists = []                 # the project folders' listings of the last build
+_dirs = set()               # the folders listed for interactive conversations (`webcache.listing`)
 _lock = threading.Lock()
-
-
-def compact(n):
-    """1.4B / 404M / 8.2k / 950: one decimal under 10, none above."""
-    n = float(n or 0)
-    units = ((1e9, "B"), (1e6, "M"), (1e3, "k"))
-    for i, (div, suf) in enumerate(units):
-        if abs(n) >= div:
-            v = n / div
-            t = f"{v:.1f}"
-            if abs(float(t)) >= 10:
-                t = f"{v:.0f}"
-            if abs(float(t)) >= 1000 and i:              # 999.96k reads 1.0M, like the page's fmtTokens
-                return compact(units[i - 1][0])
-            return t + suf
-    return "1.0k" if round(abs(n)) >= 1000 else f"{n:.0f}"
+_building = threading.Lock()            # `annotate`, whole: what it keeps has one writer
 
 
 def _counters(u):
@@ -116,11 +107,12 @@ class _Series:
 
 
 class _Sess:
-    """One session file's running parse state."""
-    __slots__ = ("size", "mtime", "ino", "offset", "skip", "msgs", "result", "usd", "ctx", "ts", "series")
+    """One session file's running parse state; `mark`: (end, length, hash) of the last bytes read."""
+    __slots__ = ("size", "mtime", "ino", "offset", "mark", "skip", "msgs", "result", "usd", "ctx", "ts", "series")
 
     def __init__(self, ts, offset=0):
         self.size = self.mtime = self.ino = 0
+        self.mark = None
         self.offset, self.skip = offset, offset > 0          # a read starting mid-file drops its first partial line
         self.msgs, self.result, self.usd, self.ctx, self.ts = {}, None, 0.0, [], ts
         self.series = _Series(())
@@ -172,6 +164,14 @@ def _name_ts(name):
         return None
 
 
+def _read_on(f, s):
+    """The bytes before `s.offset` that were read last, or None when the file has others there now."""
+    end, n, digest = s.mark
+    f.seek(end - n)
+    old = f.read(n)
+    return old[:max(0, n - (end - s.offset))] if hashlib.sha256(old).digest() == digest else None
+
+
 def session(path, cache=None, tail_max=None):
     """The parse state of one session file, read only as far as it changed since the last call."""
     cache = _cache if cache is None else cache
@@ -179,21 +179,25 @@ def session(path, cache=None, tail_max=None):
         st = os.stat(path)
     except OSError:
         return None
+    s = cache.get(path)
+    if s is not None and s.mtime == st.st_mtime_ns and s.size == st.st_size and s.ino == st.st_ino:
+        return s
     with _lock:
         s = cache.get(path)
-        if s is not None and (s.size, s.mtime, s.ino) == (st.st_size, st.st_mtime_ns, st.st_ino):
-            return s
-        if s is None or st.st_size < s.offset or st.st_ino != s.ino:
-            start = max(0, st.st_size - tail_max) if tail_max else 0
-            s = _Sess(_name_ts(os.path.basename(path)), start)
         try:
             with open(path, "rb") as f:
+                last = _read_on(f, s) if s is not None and st.st_size > s.size and st.st_ino == s.ino else None
+                if last is None:
+                    start = max(0, st.st_size - tail_max) if tail_max else 0
+                    s, last = _Sess(_name_ts(os.path.basename(path)), start), b""
+                s.ino = 0                            # a read that fails half way: all of it again next time
                 f.seek(s.offset)
                 tail = b""
                 while True:
                     buf = f.read(READ_CHUNK)
                     if not buf:
                         break
+                    last = (last + buf)[-CHECK:]
                     lines = (tail + buf).split(b"\n")
                     tail = lines.pop()
                     for line in lines:
@@ -206,99 +210,51 @@ def session(path, cache=None, tail_max=None):
                     s.feed(tail)                                  # read again once it grows (feeding twice: no-op)
         except OSError:
             return cache.get(path)
-        s.size, s.mtime, s.ino = st.st_size, st.st_mtime_ns, st.st_ino
         s.snapshot()
+        s.mark = (s.offset + len(tail), len(last), hashlib.sha256(last).digest())
+        s.size, s.mtime, s.ino = st.st_size, st.st_mtime_ns, st.st_ino       # last: the check without the lock reads them
         cache[path] = s
         return s
+
+
+def _listing(folder, seen):
+    seen.add(folder)
+    _dirs.add(folder)
+    return webcache.listing(folder)
 
 
 def interactive_series(project, convs, seen, ran=()):
     """[_Series], one per conversation of `convs` [(session id, transcript)] over its transcript and its subagents'
     files; a `message.id` counts once across all of them (a forked or resumed conversation repeats its history) and
-    not at all when one of the repo's run sessions `ran` [(path, _Sess)] has it (a worker's history, forked)."""
+    not at all when one of the repo's run sessions `ran` has it (a worker's history, forked)."""
     loaded = []
-    for _, first in sorted(convs):
-        files = []
-        for path in map(str, termctx.with_subagents(first)):
+    for sid, first in sorted(convs):
+        subs, files = first[:-len(".jsonl")] + "/subagents", []
+        for path in (first, *(f"{subs}/{n}" for n in _listing(subs, seen))):
             s = session(path, _panes, PANE_TAIL)
             if s is not None:
                 seen.add(path)
-                files.append((path, s))
-        loaded.append(files)
-    with _lock:
-        sig = tuple(tuple((p, s.size, s.mtime, s.ino) for p, s in files) for files in (ran, *loaded))
-        got = _series.get(project)
-        if got is None or got[0] != sig:
-            claimed, out = set().union(*(s.msgs for _, s in ran)), []
-            for files in loaded:
-                msgs = {}
-                for _, s in files:
-                    msgs.update((k, v) for k, v in s.msgs.items() if k not in claimed)
-                claimed.update(msgs)
-                if msgs:
-                    out.append(_Series(msgs.values()))
-            got = _series[project] = (sig, out)
-        return got[1]
+                files.append(s)
+        loaded.append((sid, files))
+    if project not in _series:
+        _series[project] = websums.Claims(_Series)
+    return _series[project].series(ran, loaded)
 
 
 def run_sessions(root, rid):
-    """[(file name, _Sess)] of one run dir, oldest first."""
-    d = os.path.join(root, rid, "sessions")
-    try:
-        names = sorted(n for n in os.listdir(d) if n.endswith(".jsonl"))
-    except OSError:
-        return []
-    out = []
-    for n in names:
-        s = session(os.path.join(d, n))
-        if s is not None:
-            out.append((n, s))
-    return out
+    """[_Sess] of one run dir, oldest first (by file name)."""
+    d = f"{root}/{rid}/sessions"
+    names, old = webcache.listing(d), _names.get((root, rid), ())
+    if names is not old:
+        _drop(d, set(old).difference(names))
+        _names[(root, rid)] = names
+    return [s for s in [session(f"{d}/{n}") for n in names] if s is not None]
 
 
-def _empty():
-    return {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0, "total": 0, "usd": 0.0, "sessions": 0}
-
-
-def _add(acc, c, usd, sessions=1):
-    for k, v in zip(KEYS, c):
-        acc[k] += v
-    acc["total"] += sum(c)
-    acc["usd"] = round(acc["usd"] + usd, 4)
-    acc["sessions"] += sessions
-
-
-def _merge(acc, other):
-    _add(acc, [other[k] for k in KEYS], other["usd"], other["sessions"])
-
-
-class _Repo:
-    """One project's sums while `annotate` runs."""
-
-    def __init__(self):
-        self.all, self.d7, self.h24, self.h1 = _empty(), _empty(), _empty(), _empty()
-        self.panes, self.panes_7d = _empty(), _empty()
-        self.burn = self.before = 0             # tokens in the burn window / in the 7 days before it
-        self.a7 = _empty()                      # d7 without the token audits' own runs: what the alerts see
-        self.ctx = 0.0                          # largest context per turn of a running job
-
-    def add(self, series, now, hours, pane=False, alert=True):
-        _add(self.all, series.own, series.usd)
-        if pane:
-            _add(self.panes, series.own, series.usd)
-        windows = [(self.d7, 7 * DAY), (self.h24, DAY), (self.h1, HOUR)] + ([(self.panes_7d, 7 * DAY)] if pane else []) \
-            + ([(self.a7, 7 * DAY)] if alert else [])
-        for acc, span in windows:
-            w = series.window(now - span)
-            if w:
-                _add(acc, *w)
-        if not alert:                           # a token audit's own run: never its repo's burn (no self-trigger)
-            return
-        end = now - hours * HOUR
-        w = series.window(end)
-        self.burn += sum(w[0]) if w else 0
-        w = series.window(end - 7 * DAY, end)
-        self.before += sum(w[0]) if w else 0
+def _drop(d, names):
+    with _lock:
+        for n in names:
+            _cache.pop(f"{d}/{n}", None)
 
 
 def _thresholds():
@@ -341,17 +297,20 @@ def alerts_of(t7, burn, before, ctx, th):
     return out
 
 
-def _interactive(where):
+def _interactive(where, seen):
     """{project: [(session id, transcript)]} of the interactive conversations of `where`'s repo paths, each once; one
     still under a renamed repo's old path is that repo's (`termalias`)."""
-    found, renames = {}, termalias.renames()     # session id -> (project, transcript)
+    found, renames, lists = {}, termalias.renames(), []     # found: session id -> (project, transcript)
     where = termalias.with_old_paths(where, renames)
     for path in where:
         try:
-            for f in sorted(termctx.project_dir(path).glob("*.jsonl")):
-                project = termalias.project_of(path, f, where, renames) if termctx.entrypoint(str(f)) == "cli" else None
+            folder = termctx.project_dir(path)
+            lists.append(_listing(str(folder), seen))
+            for name in lists[-1]:
+                f = f"{folder}/{name}"
+                project = termalias.project_of(path, f, where, renames) if termctx.entrypoint(f) == "cli" else None
                 if project:
-                    found.setdefault(f.stem, (project, f))
+                    found.setdefault(name[:-len(".jsonl")], (project, f))
         except Exception:                # noqa: BLE001 - an unreadable folder or launcher must not break the board
             continue
     try:
@@ -359,90 +318,127 @@ def _interactive(where):
             if where.get(path) and sid not in found:
                 f = termctx.locate(path, sid)
                 if f is not None and termctx.entrypoint(str(f)) != "sdk-cli":
-                    found[sid] = (where[path], f)
+                    found[sid] = (where[path], str(f))
     except Exception:                    # noqa: BLE001 - same
         pass
+    if lists != _lists:                  # some transcript came or went
+        _lists[:] = lists
+        termctx.forget_gone()
     out = {}
     for sid, (project, f) in found.items():
         out.setdefault(project, []).append((sid, f))
     return out
 
 
-def _add_interactive(per, where, ran, now, hours):
-    """Each project's interactive conversations into its sums."""
-    seen, convs = set(), _interactive(where)
+def _pane_sums(root, where, ran, now, hours):
+    """{project: websums.Run} of each project's interactive conversations."""
+    seen, out = set(), {}                # seen: the transcripts and folders of this build
+    convs = _interactive(where, seen)
     for project, found in convs.items():
         try:
-            for series in interactive_series(project, found, seen, ran.get(project, ())):
-                per.setdefault(project, _Repo()).add(series, now, hours, pane=True)
+            series = interactive_series(project, found, seen, ran.get(project, ()))
         except (OSError, ValueError):
             continue
+        if series:
+            out[project] = _kept((root, project, "panes"), series, now, hours)
     with _lock:                          # forget transcripts and projects no longer there
         for path in [k for k in _panes if k not in seen]:
             del _panes[path]
         for project in [k for k in _series if k not in convs]:
             del _series[project]
-    termctx.forget_gone()
+    for folder in _dirs - seen:
+        _dirs.discard(folder)
+        webcache.forget_list(folder)
+    return out
 
 
-def _audit(repo, now):
+def _kept(key, series, now, hours):
+    """The sums of `series`, the last build's while they hold."""
+    got = _sums.get(key)
+    if got is None or not got.holds(series, now, hours):
+        got = _sums[key] = websums.Run(list(series), now, hours)
+    return got
+
+
+def _audit(repo, now, cfg, renames):
+    """`cfg`: the loaded config, None when it is broken (then no repo shows its audit)."""
     from . import tokaudit_tick          # late: it reaches jobtokens, which imports this module
     try:
-        return tokaudit_tick.board_info(repo, config.load(), now) if repo else None
+        return tokaudit_tick.board_info(repo, cfg, now, renames) if repo and cfg is not None else None
     except (SystemExit, Exception):      # noqa: BLE001 - never break the board
         return None
 
 
-def annotate(root, runs, repos, now):
+def annotate(root, runs, repos, now, reals=None):
     """Adds `tokens` to each run and `tokens` / `tokens_7d` / `tokens_24h` / `tokens_1h` / `panes` / `panes_7d` /
     `alerts` to each repo; returns the top-level `usage` {total_7d, total_24h, total_1h,
     by_repo: [{project, total_7d}] in repo order, then `other_repos`'s, other_repos: [{project, repo, runs: 0, and a
     repo's usage fields}]: repos the Terminal tab knows that have interactive usage but no runs}. The totals include
-    them; `repos` stays one per project with runs."""
+    them; `repos` stays one per project with runs. `reals`: the build's real paths (`webparts.Reals`)."""
+    with _building:
+        return _annotate(root, runs, repos, now, webparts.Reals() if reals is None else reals)
+
+
+def _annotate(root, runs, repos, now, reals):
     th = _thresholds()
     hours = th["usage_burn_hours"]
-    per = {}                             # project -> _Repo
-    seen, ran = set(), {}                # ran: project -> [(path, _Sess)] of its run sessions
+    parts, ran, ctx = {}, {}, {}         # project -> its runs' [(sums, alert?)], their [_Sess], largest context per turn
+    keys = set()                         # of `_sums`, used by this build
     skip = tokaudit_state.excluded()     # the token audits' follow-up runs: shown, never in an alert
     where = {}                           # real repo path -> project, for the interactive sessions
     for r in runs:
+        rid, project = r["id"], r["project"]
         if r.get("repo"):
-            where.setdefault(os.path.realpath(r["repo"]), r["project"])
-        sess = run_sessions(root, r["id"])
-        tok = _empty()
-        p = per.setdefault(r["project"], _Repo())
-        for name, s in sess:
-            path = os.path.join(root, r["id"], "sessions", name)
-            seen.add(path)
-            ran.setdefault(r["project"], []).append((path, s))
-            series = s.series
-            _add(tok, series.own, series.usd)
-            p.add(series, now, hours, alert=r["id"] not in skip)
-        if sess and r.get("status") == "running" and r["id"] not in skip:
-            p.ctx = max(p.ctx, sess[-1][1].context())
-        r["tokens"] = tok
+            where.setdefault(reals[r["repo"]], project)
+        sess = run_sessions(root, rid)
+        keys.add((root, rid))
+        part = _kept((root, rid), [s.series for s in sess], now, hours)
+        parts.setdefault(project, []).append((part, rid not in skip))
+        ran.setdefault(project, []).extend(sess)
+        if sess and r.get("status") == "running" and rid not in skip:
+            ctx[project] = max(ctx.get(project, 0.0), sess[-1].context())
+        r["tokens"] = dict(part.tokens)
     known = {}                           # a repo the Terminal tab knows, without runs: real path -> its name
     for path in termctx.known_repos():
         if path not in where and os.path.basename(path):
             where[path] = known[path] = os.path.basename(path)
-    _add_interactive(per, where, ran, now, hours)
+    panes, per = _pane_sums(root, where, ran, now, hours), {}
+    for project in {*parts, *panes}:
+        keys |= {(root, project, "panes"), (root, project, "repo")}
+        mine, got = (parts.get(project, []), panes.get(project)), _sums.get((root, project, "repo"))
+        if got is None or not got.holds(*mine):
+            got = _sums[(root, project, "repo")] = websums.Repo(*mine)
+        per[project] = got
     listed = {repo["project"] for repo in repos}
     others = {}                          # project -> its entry; two folders of one name are one, like runs' repos
     for path, project in sorted(known.items()):
         if project not in listed and project in per and per[project].all["total"]:
             others.setdefault(project, {"project": project, "repo": path, "runs": 0})
     others = [others[k] for k in sorted(others)]
-    totals = {"total_7d": _empty(), "total_24h": _empty(), "total_1h": _empty()}
+    totals = {"total_7d": websums.empty(), "total_24h": websums.empty(), "total_1h": websums.empty()}
+    try:
+        cfg, renames = config.load(), termalias.renames()
+    except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
+        cfg = renames = None
     by = []
     for repo in [*repos, *others]:
-        p = per.get(repo["project"]) or _Repo()
-        repo.update(tokens=p.all, tokens_7d=p.d7, tokens_24h=p.h24, tokens_1h=p.h1, panes=p.panes,
-                    panes_7d=p.panes_7d, alerts=alerts_of(p.a7, p.burn, p.before, p.ctx, th),
-                    audit=_audit(repo.get("repo"), now))
+        p = per.get(repo["project"]) or websums.Repo()
+        repo.update(tokens=dict(p.all), tokens_7d=dict(p.d7), tokens_24h=dict(p.h24), tokens_1h=dict(p.h1),
+                    panes=dict(p.panes), panes_7d=dict(p.panes_7d),
+                    alerts=alerts_of(p.a7, p.burn, p.before, ctx.get(repo["project"], 0.0), th),
+                    audit=_audit(repo.get("repo"), now, cfg, renames))
         for key, t in (("total_7d", p.d7), ("total_24h", p.h24), ("total_1h", p.h1)):
-            _merge(totals[key], t)
+            websums.merge(totals[key], t)
         by.append({"project": repo["project"], "total_7d": p.d7["total"]})
-    with _lock:                          # forget files no longer listed (run dirs removed)
-        for path in [k for k in _cache if k.startswith(root + os.sep) and k not in seen]:
-            del _cache[path]
+    _forget(root, keys)
     return dict(totals, by_repo=by, other_repos=others)
+
+
+def _forget(root, keys):
+    """Drops what is kept of this root's runs that are gone (`keys`: what this build used of `_sums`)."""
+    for k in [k for k in _sums if k[0] == root and k not in keys]:
+        del _sums[k]
+    for k in [k for k in _names if k[0] == root and k not in keys]:
+        d = f"{root}/{k[1]}/sessions"
+        _drop(d, _names.pop(k))
+        webcache.forget_list(d)

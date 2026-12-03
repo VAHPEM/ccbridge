@@ -206,7 +206,7 @@
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
-      const t = tabTitle(S.needs, S.termWaiting);
+      const t = tabTitle(S.needs, S.termWaiting, S.termQuiet);
       if (doc.title !== t) doc.title = t;
     }
 

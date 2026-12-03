@@ -2,27 +2,29 @@
 """The run board's data (Contract B v2, `GET /api/runs.json`), from plain file reads: every task.json under
 ~/.ccbridge/tasks, its last job's meta.json / result.json, and <beacon_runs>/<run>/graph.json (beacon writes it).
 
-Each file is parsed once per (mtime_ns, size) (`webread`: capped, graph.json cached slim); no subprocess and no
-`ps` per request: a job recorded as live counts as running while its runner pid exists (`os.kill(pid, 0)`). A file being rewritten (partial /
-malformed JSON) reads as missing: that run's fields go null or it is skipped, never a 500. Times come from
-task.json (created_ts / created, updated, finished), never from file mtimes. `webapi` serves the result."""
-import datetime
-import math
+Each file is parsed once per (mtime_ns, size, inode) (`webread`: capped, graph.json cached slim); no subprocess and no
+`ps` per request: a job recorded as live counts as running while its runner pid exists (`os.kill(pid, 0)`). A file being
+rewritten (partial / malformed JSON) reads as missing: that run's fields go null or it is skipped, never a 500. Times
+come from task.json (created_ts / created, updated, finished), never from file mtimes, except the end of a job that died without
+recording one (`_last_activity`). `webapi` serves the result.
+
+Incremental (`webcache`): a build stats every file, but derives a task's own part (`webparts`) again only when its
+task.json, the renames or the time zone changed; usage likewise (`webusage`). A part holds nothing that depends on the
+time, a process or another run: job states, durations, plans, queue reasons and needs are made by every build. Parts are
+never handed out: each build copies them, so the document of one build is its caller's to change."""
 import os
-import re
 import time
 
-from . import config, resources, termalias, termwait, webusage
-from .webread import graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
+from . import config, resources, termwait, webcache, webparts, webread, webusage
+from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
+                       project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
+from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
-RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
-FINAL = ("done", "abandoned")
-ACTIVE = ("starting", "running")
 SETTLED = ("done", "abandoned", "inconclusive")      # inconclusive: settled, not done (beacon)
 RUNS_MAX = 5000
 ACTIVITY_DAYS = 14
 TEXT_MAX = 200
-REVIEW_PREFIX = "Independent review"
+
 
 def _alive(pid):
     try:
@@ -38,108 +40,23 @@ def _alive(pid):
     return True
 
 
-def _pid_file(path):
-    try:
-        with open(path) as fh:
-            return int(fh.read().strip() or 0) or None
-    except (OSError, ValueError):
-        return None
-
-
-def job_state(jid):
+def job_state(jid, jobs=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting`)."""
+    (a starting job without a runner yet stays `starting`). `jobs`: the jobs folder, when the caller has it."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
-    d = config.jobs_dir() / jid
-    m = read_json(str(d / "meta.json"))
+    d = f"{jobs or config.jobs_dir()}/{jid}"
+    m = read_json(d + "/meta.json")
     if m is None:
         return None, None
     st = m.get("status") or "unknown"
     if not isinstance(st, str):
         st = "unknown"
     if st in ACTIVE:
-        pid = _pid_file(d / "runner.pid") or m.get("runner_pid")
+        pid = webread.read_pid(d + "/runner.pid") or m.get("runner_pid")
         if pid and not _alive(pid):
             st = "lost"
     return m, st
-
-
-def task_status(d, jst):
-    """`tasks.Task.status` from the task's data and its last job's cheap status."""
-    st = d.get("status") or "new"
-    if not isinstance(st, str):
-        st = "new"
-    if st in FINAL or st in ("queued", "waiting_req", "failed_to_start", "lost"):
-        return st
-    if d.get("mode") == "plan":
-        return "plan"
-    if jst is None:
-        return st
-    if jst in ACTIVE:
-        return "running"
-    return "review" if jst == "done" else "needs_orchestrator"
-
-
-def _list(v):
-    return v if isinstance(v, list) else []
-
-
-def _str(v):
-    return v if isinstance(v, str) else ""
-
-
-def _num(v):
-    try:
-        return float(v or 0)
-    except (TypeError, ValueError):
-        return 0.0
-
-
-def ts_of(v):
-    """A plausible unix time (finite, 0 < t < 1e11) from a number / numeric string, else None (fromtimestamp
-    raises on 1e20, nan, inf: one garbled field must not 500 the board)."""
-    x = _num(v)
-    return x if math.isfinite(x) and 0 < x < 1e11 else None
-
-
-def parse_ts(s):
-    """Unix time of an ISO-8601 string as ccbridge writes it (`jobs.now_iso`: +0100 offsets) or None."""
-    if not isinstance(s, str) or not s:
-        return None
-    for fmt in ("%Y-%m-%dT%H:%M:%S%z", "%Y-%m-%dT%H:%M:%S.%f%z"):
-        try:
-            return ts_of(datetime.datetime.strptime(s, fmt).timestamp())
-        except (ValueError, OverflowError, OSError):
-            continue
-    return None
-
-
-def iso(ts):
-    return datetime.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds") if ts else None
-
-
-def load_tasks():
-    """[{id, d, jid, meta, jst, status}] for every readable task.json (unreadable ones skipped); `repo` in `d` is
-    where the repo is now (`repo_now`)."""
-    root = config.tasks_dir()
-    try:
-        names = sorted(os.listdir(root))
-    except OSError:
-        return []
-    out, renames = [], termalias.renames()
-    for name in names:
-        if not RUN_ID.fullmatch(name):
-            continue
-        d = read_json(str(root / name / "task.json"))
-        if d is None:
-            continue
-        d = repo_now(d, renames)
-        jl = [j for j in _list(d.get("jobs")) if isinstance(j, str)]
-        meta, jst = job_state(jl[-1]) if jl else (None, None)
-        out.append({"id": name, "d": d, "jid": jl[-1] if jl else None, "meta": meta, "jst": jst,
-                    "status": task_status(d, jst)})
-    return out
 
 
 class _T:
@@ -167,57 +84,6 @@ def queued_reasons(ts):
     return out
 
 
-def run_name(d, root):
-    """The beacon run dir name of a task when its run lies directly under beacon_runs, else None."""
-    run = _str(d.get("beacon_run"))
-    if run and os.path.dirname(os.path.normpath(run)) == os.path.normpath(root):
-        name = os.path.basename(os.path.normpath(run))
-        if RUN_ID.fullmatch(name):
-            return name
-    return None
-
-
-def kind_of(d):
-    if d.get("mode") == "plan":
-        return "plan"
-    return "review" if _str(d.get("title")).startswith(REVIEW_PREFIX) else "task"
-
-
-def project_of(d):
-    """A run's `project`: the basename of its task's repo, "other" without one."""
-    repo = _str(d.get("repo"))
-    return os.path.basename(os.path.normpath(repo)) if repo else "other"
-
-
-def board_route(d, tid, root):
-    """The run board's hash route to a task (`task.json` data `d`, id `tid`): `#/r/<project>/plan/<id>` for a plan,
-    `#/r/<project>/run/<id>` for any other run, with project and id exactly as runs.json gives them."""
-    return route_of(project_of(repo_now(d)), kind_of(d), run_name(d, os.path.normpath(config.expand(root))) or tid)
-
-
-def route_of(project, kind, rid):
-    from urllib.parse import quote
-    return f"#/r/{quote(project, safe='')}/{'plan' if kind == 'plan' else 'run'}/{quote(rid, safe='')}"
-
-
-def labels(d, kind):
-    out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
-    out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"),
-                                   ("race", "race")) if d.get(key)]
-    return out
-
-
-def _created(d):
-    return ts_of(d.get("created_ts")) or parse_ts(d.get("created"))
-
-
-def repo_now(d, renames=None):
-    """`d` (a task.json, goal, REQ or idea) with `repo` where that repo is after `ccbridge repo rename` (`termalias`)."""
-    repo = d.get("repo")
-    now = termalias.current(repo, _created(d), renames)
-    return d if now == repo else dict(d, repo=now)
-
-
 def infer_plan(t, plans):
     """The single plan on the task's repo created before it and not finished before it was created, else None."""
     c = t["created"]
@@ -235,53 +101,45 @@ def secs(a, b, whole_minutes):
     return s - s % 60 if whole_minutes else s
 
 
-def _job(t, now, is_open):
+def _last_activity(job, run):
+    """When a job that died without an end last wrote something: the newest mtime of its own output files and of its
+    run's activity log and session files; None without any."""
+    paths = [f"{job}/{n}" for n in ("runner.log", "stream.jsonl", "stderr.log", "watch.out")]
+    paths += [f"{run}/activity.jsonl"] + [f"{run}/sessions/{n}" for n in webcache.listing(run + "/sessions")]
+    out = None
+    for p in paths:
+        try:
+            out = max(out or 0.0, os.stat(p).st_mtime)
+        except OSError:
+            pass
+    return out
+
+
+def _job(t, now, is_open, job, run):
+    """`job`, `run`: its own folder and its run's. In a closed run only a live job runs until `now`, in whole minutes;
+    one that died without an `ended_ts` ended at its last activity, so it no longer changes the document."""
     m = t["meta"]
     if m is None:
         return None
     start = ts_of(m.get("started_ts")) or ts_of(m.get("created_ts")) or now
-    end = ts_of(m.get("ended_ts")) or now
-    return {"id": t["jid"], "state": t["jst"], "elapsed_s": secs(start, end, is_open)}
+    end = ts_of(m.get("ended_ts"))
+    if end is None and not is_open and t["jst"] not in ACTIVE:
+        end = _last_activity(job, run) or t["h"]["finished"] or start
+    return {"id": t["jid"], "state": t["jst"], "elapsed_s": secs(start, end or now, is_open or end is None)}
 
 
-def _base(t, root):
-    """The fields of a run that need no other run: (run dict, graph dict or None, helper fields)."""
-    d, tid = t["d"], t["id"]
-    name = run_name(d, root) or tid
-    kind = kind_of(d)
-    repo = _str(d.get("repo"))
-    links = d.get("links") if kind == "plan" else None
-    links = {k: v for k, v in links.items() if isinstance(k, str) and isinstance(v, str)} \
-        if isinstance(links, dict) else {}
-    plan = d.get("plan")
-    st = t["status"]
-    is_open = st not in FINAL
-    created = _created(d)
-    finished = None if is_open else (parse_ts(d.get("finished")) or parse_ts(d.get("updated")))
-    run = {"id": name, "kind": kind, "title": _str(d.get("title")) or tid, "status": st, "open": is_open,
-           "project": project_of(d), "repo": repo,
-           "worktree": bool(d.get("worktree")), "labels": labels(d, kind),
-           "plan": plan if isinstance(plan, str) and plan else None, "inferred_plan": None, "links": links,
-           "req": _str(d.get("req")) or None, "after_req": _str(d.get("after_req")) or None}
-    g = read_graph(os.path.join(root, name, "graph.json"))
-    run.update(graph_counts(g))
-    helper = {"id": name, "tid": tid, "repo": _real(repo), "created": created,
-              "finished": finished,
-              "updated": max((x for x in (parse_ts(d.get("updated")), finished, created) if x), default=None)}
-    return run, g, helper
-
-
-_reals = {}
-
-
-def _real(path):
-    """realpath of a repo path, memoised (a plan's --workdir may be the unresolved form of a task's repo top)."""
-    if not path:
-        return ""
-    r = _reals.get(path)
-    if r is None:
-        r = _reals[path] = os.path.realpath(path)
-    return r
+def repo_paths(root):
+    """[(project, [its runs' repo paths, newest run first, each once])] in the order of runs.json's `repos`: what
+    `/api/term/repos` needs, from the task.json files alone (no job, graph or session file is even looked at)."""
+    reals = webparts.Reals()
+    by = {}
+    for r in webparts.newest(webparts.records(os.path.normpath(config.expand(root)), reals), reals)[:RUNS_MAX]:
+        e = by.setdefault(r["run"]["project"], [0.0, {}])
+        e[0] = max(e[0], r["h"]["updated"] or 0.0)
+        if r["run"]["repo"]:
+            e[1].setdefault(r["run"]["repo"])
+    order = sorted(by, key=lambda p: (by[p][0], p), reverse=True)
+    return [(p, list(by[p][1])) for p in order]
 
 
 def _cut(s):
@@ -333,10 +191,6 @@ def needs_of(run, g, t):
     return out
 
 
-def _day(ts):
-    return datetime.datetime.fromtimestamp(ts).date()
-
-
 def repos_of(runs, helpers, needs, now):
     """One REPO per project with runs, newest `updated` first."""
     today = _day(now)
@@ -350,8 +204,8 @@ def repos_of(runs, helpers, needs, now):
         for r in rs:
             h = helpers[r["id"]]
             upd = max(upd, h["updated"] or 0.0)
-            if h["created"]:
-                age = (today - _day(h["created"])).days
+            if h["day"]:
+                age = (today - h["day"]).days
                 if 0 <= age < ACTIVITY_DAYS:
                     act[ACTIVITY_DAYS - 1 - age] += 1
         out.append((upd, {"project": proj, "repo": next((r["repo"] for r in rs if r["repo"]), ""),
@@ -367,64 +221,73 @@ def repos_of(runs, helpers, needs, now):
     return [u for _, u in out]
 
 
-def slots(ts):
+def slots(jobs, states):
+    """-> ({running, max}, the names in the jobs folder `jobs`); `states`: the job states the build already has."""
     try:
         mx = int(config.load()["max_parallel"])
     except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
         mx = 3
     running = 0
     try:
-        names = os.listdir(config.jobs_dir())
+        names = os.listdir(jobs)
     except OSError:
         names = []
     for jid in names:
-        _, st = job_state(jid)
+        _, st = states.get(jid) or job_state(jid, jobs)
         running += st in ACTIVE
-    return {"running": running, "max": mx}
+    return {"running": running, "max": mx}, names
 
 
 def runs_doc(root, now=None):
     """The runs.json dict (Contract B v2) without "generated" (`webapi.runs_body` adds it)."""
-    now = time.time() if now is None else now
     root = os.path.normpath(config.expand(root))
-    ts = load_tasks()
+    board = webparts.board_of(root)
+    with board.building:
+        return _runs_doc(root, board, time.time() if now is None else now)
+
+
+def _runs_doc(root, board, now):
+    reals, jobs, states = webparts.Reals(), str(config.jobs_dir()), {}
+    ts = []
+    for r in webparts.records(root, reals):
+        jid = r["jid"]
+        if jid and jid not in states:
+            states[jid] = job_state(jid, jobs)
+        meta, jst = states[jid] if jid else (None, None)
+        ts.append(dict(r, meta=meta, jst=jst, status=task_status(r["d"], jst)))
     reasons = queued_reasons(ts)
     rows = []
-    for t in ts:
-        try:
-            run, g, h = _base(t, root)
-        except (TypeError, ValueError, AttributeError, KeyError, OverflowError, OSError):   # a shape no ccbridge
-            continue                                                                        # writes: skip
-        rows.append((run, g, h, t))
-    rows.sort(key=lambda x: (x[2]["created"] or 0.0, x[0]["id"]), reverse=True)
-    seen, uniq = set(), []
-    for row in rows:                                   # two dossiers naming one run dir: the newest wins
-        if row[0]["id"] not in seen:
-            seen.add(row[0]["id"])
-            uniq.append(row)
-    rows = uniq[:RUNS_MAX]
-    plans = [h for run, _, h, _ in rows if run["kind"] == "plan"]
+    for t in webparts.newest(ts, reals)[:RUNS_MAX]:
+        t["repo"] = reals[t["run"]["repo"]]
+        rows.append((dict(t["run"], status=t["status"]), read_graph(f"{root}/{t['run']['id']}/graph.json"), t))
+    plans = [dict(t["h"], repo=t["repo"]) for run, _, t in rows if run["kind"] == "plan"]
     plans.sort(key=lambda h: h["created"] or 0.0)
     member = {}
-    for run, _, _, _ in rows:
+    for run, _, _ in rows:
         if run["kind"] == "plan":
             for tid in run["links"].values():
                 member.setdefault(tid, run["id"])
     runs, helpers, needs = [], {}, []
-    for run, g, h, t in rows:
+    for run, g, t in rows:
+        h = t["h"]
+        run.update(board.counts.get(run["id"], (g,), lambda: graph_counts(g)))
         if run["kind"] != "plan":
             run["plan"] = run["plan"] or member.get(run["id"]) or member.get(h["tid"])
             if run["plan"] is None:
-                run["inferred_plan"] = infer_plan(h, plans)
-        end = h["finished"] if not run["open"] and h["finished"] else now
-        run.update(job=_job(t, now, run["open"]), ctx=None, queued_reason=reasons.get(t["id"]),
-                   created=iso(h["created"]), updated=iso(h["updated"]), finished=None if run["open"] else iso(h["finished"]),
+                run["inferred_plan"] = infer_plan(dict(h, repo=t["repo"]), plans)
+        end = (None if run["open"] else h["finished"]) or now       # closed without any date (by hand): until now
+        run.update(job=_job(t, now, run["open"], f"{jobs}/{t['jid']}", f"{root}/{run['id']}"), ctx=None, queued_reason=reasons.get(t["id"]), **h["iso"],
                    duration_s=secs(h["created"], end, run["open"]) if h["created"] else None,
-                   graph=route_of(run["project"], run["kind"], run["id"]), data=f"/api/run/{run['id']}.json")
+                   graph=h["graph"], data=f"/api/run/{run['id']}.json")
+        run["labels"], run["links"] = list(run["labels"]), dict(run["links"])
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t)
     repos = repos_of(runs, helpers, needs, now)
-    usage = webusage.annotate(root, runs, repos, now)
-    return {"schema": "ccbridge.runs/2", "slots": slots(ts), "repos": repos, "runs": runs, "needs": needs,
-            "usage": usage, "terminal_waiting": termwait.repo_count()}
+    usage = webusage.annotate(root, runs, repos, now, reals)
+    from . import termidle                # it imports this module
+    used, names = slots(jobs, states)
+    board.counts.end()
+    board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})
+    return {"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
+            "usage": usage, "terminal_waiting": termwait.repo_count(), "terminal_quiet": termidle.quiet_count()}

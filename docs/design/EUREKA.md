@@ -298,11 +298,14 @@ orchestrator, not a sandbox.
   the CLI (Ve's process, the secret is 0600 Ve's), `GET /api/term/token` with that cookie, then
   `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and `Origin: http://127.0.0.1:<port>`;
   (4) `termauth.revoke(value)` in a `finally` (never evicts Ve's browser logins). No board server -> `PaneError`.
-- Server side (`webterm_eureka.post`): validates `op` in ("open", "close") and the key (`webterm.repo_path`), then
+- Server side (`webterm_eureka.post`): validates `op` in ("open", "close", "restart") and the key (`webterm.repo_path`), then
   `eureka_pane.server_open(key, rp)` = `termsess.start(key, rp, 7, fresh=True)`; `server_close(key)` =
   `termsess.forget(key, 7)`; a close with `"if_idle": true` (reap) keeps a pane whose repo has an open REQ, checked
   under the pane's lock. The page cannot start / stop / close / prefs pane 7
-  (`pane_post` 403); it can attach to it (WebSocket) and type, like any pane.
+  (`pane_post` 403), except for the card's Restart button: op "restart" -> `eureka_pane.server_restart(key, rp)` = stop
+  + `termsess.start(restart={"mode": "resume"})` of a LISTED pane (never opens one; 409 and nothing changed when not
+  listed, wired / about to be, renamed, or restarting already) under `guard_lock()`, the rules rounds' lock and the
+  pane's. The new host writes state.json and role.json of the same dir again: the role is the new host's alone. It can attach to it (WebSocket) and type, like any pane.
 - Launch (`eureka_launch.command`): argv = `[claude, "--permission-mode", "auto", "--settings", <eureka settings>,
   "--plugin-dir", <plugin>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <fresh uuid from
   termlaunch.session_for(repo, 7, fresh=True)>, initial_prompt(repo)]`. The initial prompt is claude's positional
@@ -311,7 +314,8 @@ orchestrator, not a sandbox.
   with Monitor." `build_prompt` = `orchestrator_rules/eureka.md` + facts (repo, pane, ccbridge path, board link,
   notes file `~/.ccbridge/scratch/eureka/<name>/notes.md`). `settings()`: edits allowed under
   `~/.ccbridge/scratch/eureka/`, Edit denied under `~/.ccbridge/eureka/` and `~/.ccbridge/term/` (its writes go
-  through ccbridge only). No `--chrome`, no `--resume` (each open is a fresh conversation; state lives in the REQs).
+  through ccbridge only). No `--chrome`, no `--resume` (each open is a fresh conversation; state lives in the REQs; a restart, by the rules
+  rounds or the page's button, resumes).
 - Env: `termlaunch.pane_env()` (no secret, no API key, no job marker), `CCBRIDGE_TERM_PANE=<name>:eureka` (a label).
 - Role record and check: `termsess.start` of pane 7 writes `role.json` `{"role": "eureka", "repo"}` into the pane dir
   (the contract field lives where it persists: the PTY host deletes spec.json once read); it is kept for the pane's

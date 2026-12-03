@@ -17,10 +17,10 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
 /** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
  *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 exist at first, stopped; opts.shell: 0 runs). newRepo: the answer of
  *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
- *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]). cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
+ *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet: its `quiet` (termidle). cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, reposVersion: "v1", waiting: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+    secret: SECRET, reposVersion: "v1", waiting: {}, quiet: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -65,7 +65,7 @@ function makeTermServer(opts) {
         if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
         out.push(e);
       });
-      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting });
+      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet });
     }
     if (u.pathname === "/api/term/repos/new") {
       if (method !== "POST") return answer(405, { error: "method not allowed" });
@@ -96,6 +96,14 @@ function makeTermServer(opts) {
       const x = ts.panes[body.repo][body.pane] || (ts.panes[body.repo][body.pane] = { state: "stopped", exit_code: null });
       x.model = body.model; x.effort = body.effort;
       return answer(200, { pane: body.pane, model: body.model, effort: body.effort });
+    }
+    if (u.pathname === "/api/term/eureka") {                 // webterm_eureka: the page only restarts an open pane 7
+      const x = body && ts.panes[body.repo] && ts.panes[body.repo][7];
+      if (ts.hold) await new Promise((r) => ts.waiters.push(r));
+      if (!x || body.op !== "restart") return answer(409, { error: "the Eureka pane is not open" });
+      if (ts.fail[u.pathname]) return answer(409, { error: ts.fail[u.pathname] });
+      x.state = "running";
+      return answer(200, { pane: 7, state: "running" });
     }
     if (u.pathname === "/api/term/start" || u.pathname === "/api/term/stop") {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
@@ -181,7 +189,8 @@ async function boot(opts) {
   win.location.protocol = "http:";
   let ts = null, runs = opts.runs || W.fixture("runs.json");
   const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200,
-    get body() { return Object.assign({}, runs, { terminal_waiting: ts ? term.normalizeWaiting(ts.waiting).size : 0 }); },   // webruns
+    get body() { return Object.assign({}, runs, { terminal_waiting: ts ? term.normalizeWaiting(ts.waiting).size : 0,
+      terminal_quiet: ts ? Array.from(term.normalizeQuiet(ts.quiet).keys()).filter((k) => !term.normalizeWaiting(ts.waiting).has(k)).length : 0 }); },   // webruns
     set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
   ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });

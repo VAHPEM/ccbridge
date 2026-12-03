@@ -2,7 +2,7 @@
 """The Terminal tab's endpoints (Contract A), mounted on the board server (`graphserver.Handler` calls `route` for
 every `/api/term/...` path after its loopback-Host check).
 
-GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: board repos (`webruns.runs_doc`
+GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: board repos (`webruns.repo_paths`
                                          order), then `termrepos.extra_repos()`; existing directories only; key =
                                          sha256 of the real path [:12] (one per path, F3), name = basename; plus
                                          `created_ts` (registry) and `rename` (any repo): `termrepos.page_fields`
@@ -19,7 +19,7 @@ POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Toke
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
 POST /api/term/close {"repo","pane"}           same rules; pane 0, 2..6: `termsess.forget` (stop + forget the pane)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
-POST /api/term/eureka {"repo","op"}      same rules: open / close the Eureka pane 7 (`webterm_eureka`)
+POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 (`webterm_eureka`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal}; confirm (the folder's name) -> to the Trash
@@ -116,27 +116,25 @@ def token_ok(h, given):
 def repos(root):
     """The board's repositories whose path is an existing directory, one entry per distinct real path (project order,
     then newest run first): key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes),
-    name = the basename (display only), plus its `termrepos.page_fields`."""
-    doc, out = webruns.runs_doc(root), {}
-    paths = {}
-    for r in doc.get("runs") or []:
-        if isinstance(r.get("project"), str) and isinstance(r.get("repo"), str) and r["repo"]:
-            paths.setdefault(r["project"], []).append(r["repo"])
-    extra, mod = [], termrepos_mod()
+    name = the basename (display only), plus its `termrepos.page_fields`. Every Terminal request looks its repo up here
+    (`repo_path`), so it must be cheap: `webruns.repo_paths` reads only the task.json files that changed."""
+    out, extra, mod = {}, [], termrepos_mod()
     if mod is not None:
         try:
             extra = [x for x in mod.extra_repos() if isinstance(x, dict) and isinstance(x.get("path"), str)]
         except Exception:  # noqa: BLE001 - a broken extra list never hides the board's repos
             extra = []
-    for r in list(doc.get("repos") or []) + [{"repo": x["path"]} for x in extra]:
-        for path in paths.get(r.get("project"), []) + [r.get("repo")]:
-            if not isinstance(path, str) or not path or not os.path.isdir(path):
-                continue
-            key = repo_key(path)
-            if key not in out:
-                out[key] = {"key": key, "name": os.path.basename(os.path.normpath(path)) or path, "path": path}
-    for key, e in out.items() if mod is not None else ():     # `extra`: registry rows, board-listed repos too
-        e.update(mod.page_fields(e["path"], [x for x in extra if repo_key(x["path"]) == key]))
+    rows = {}                                                 # key -> its registry rows, board-listed repos too
+    for x in extra:
+        rows.setdefault(repo_key(x["path"]), []).append(x)
+    for path in [p for _, paths in webruns.repo_paths(root) for p in paths] + [x["path"] for x in extra]:
+        if not path or not os.path.isdir(path):
+            continue
+        key = repo_key(path)
+        if key not in out:
+            out[key] = {"key": key, "name": os.path.basename(os.path.normpath(path)) or path, "path": path}
+    for key, e in out.items() if mod is not None else ():
+        e.update(mod.page_fields(e["path"], rows.get(key, [])))
     return list(out.values())
 
 
@@ -227,7 +225,7 @@ def route(h, method, head=False):
         return new_repo(h)
     if path == "/api/term/repos/delete":            # the handler lives in termdelete (this file's 450-line cap)
         return __import__("ccbridge.termdelete", fromlist=["x"]).web_delete(h, doc, repo_path(h, doc.get("repo")))
-    if path == "/api/term/eureka":                  # ccbridge opens / closes pane 7 (webterm_eureka)
+    if path == "/api/term/eureka":                  # ccbridge opens / closes / restarts pane 7 (webterm_eureka)
         return __import__("ccbridge.webterm_eureka", fromlist=["x"]).post(h, doc)
     return pane_post(h, path, doc)
 
@@ -256,16 +254,17 @@ def pane_post(h, path, doc):
     if rp is None:
         send_json(h, 404, {"error": "unknown repo"})
         return True
+    from . import termrestart                              # (it imports the launcher)
     try:
         if path == "/api/term/prefs":
             send_json(h, 200, dict(termsess.set_prefs(key, pane, **choice), pane=pane))
             return True
         if path == "/api/term/start":
-            state = termsess.start(key, rp, pane, fresh=doc.get("fresh", False))
+            state = termrestart.page_start(key, rp, pane, fresh=doc.get("fresh", False))
         elif path == "/api/term/close":
             state = termsess.forget(key, pane)
         else:
-            state = termsess.stop(key, pane)
+            state = termrestart.page_stop(key, pane)
     except ValueError as e:
         send_json(h, 400 if path == "/api/term/prefs" else 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True

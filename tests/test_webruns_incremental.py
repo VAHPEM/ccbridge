@@ -454,10 +454,12 @@ class TestSameAsFresh(Base):
         w.edit(w.home / "tasks" / w.tids[0] / "task.json", repo=w.repos[0], mode=None)
         w.check("start")
         self.assertEqual(len(kept("/subagents")), 15)                         # a file, its listing, its folder
-        shutil.rmtree(f.with_suffix(""))
+        last = str(f.with_suffix(""))                    # whole: a bare "c4" may be in the temporary folder's random name
+        self.assertEqual(len(kept(last)), 4)                                  # those and its transcript
+        shutil.rmtree(last)
         f.unlink()
         w.check("one gone")
-        self.assertEqual((len(kept("/subagents")), kept("c4")), (12, []))     # the others stay warm
+        self.assertEqual((len(kept("/subagents")), kept(last)), (12, []))     # the others stay warm
         shutil.rmtree(w.home / "tasks" / w.tids[0])
         w.check("its repo is not on the board any more")
         self.assertEqual(kept(""), [])

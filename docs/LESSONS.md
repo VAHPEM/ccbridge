@@ -365,5 +365,30 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## An automatic follow-up can break the repo's docs tests
 - **Trap:** a token-audit follow-up whose checklist checks only its own edit.
 - **Showed up:** one edited `CLAUDE.md` past its size limit.
-- **Rule:** a follow-up's checklist must include the repo's own docs tests. **Open item:** the code does not add them
-  yet; run them when verifying a follow-up.
+- **Rule:** a follow-up's checklist must include the repo's own docs tests. A token-audit follow-up now gets them
+  (`tokaudit_docs.find`, a text scan of the repo's tests); when verifying, run any docs test the scan missed.
+
+## A live Terminal check during a whole suite breaks every later test
+- **Trap:** adding entries to the real `~/.ccbridge/term/` (repo new / rename, a pane started from the board) while a
+  whole suite runs on the same Mac. `tests/conftest.py`'s L1 guard compares that folder to its snapshot from the
+  suite's start, so every later test errors at teardown.
+- **Showed up:** 3 Dec, 475 errors; the suite was re-run.
+- **Rule:** run live checks before or after a suite, never during one.
+
+## Split a lazily loaded page script behind its own loader
+- **Trap:** splitting a lazily loaded file (`term.js`) and listing the parts in `index.html`: every page loaded them,
+  one failed part left a dead tab, and pages opened before the upgrade broke (review F01 / F02 of the split).
+- **Rule:** the board loads only the entry file. The entry loads its parts (`<script>` with `async = false`, a promise
+  `board.js` awaits) and rejects when a part is missing, so the existing fallback note shows.
+
+## A review demo can outlive a decision
+- **Trap:** a reviewer's demo encodes the defect as the reviewer saw it; a different fix decided by the orchestrator
+  can make a demo impossible to pass.
+- **Showed up:** 3 Dec, F03 decided as "rename the old project folder aside"; F05's demo could no longer pass.
+- **Rule:** check the demos against the decision, fix the demo (keep the original as `.orig`) and record it; do not
+  bend the product.
+
+## Timing tests right after a reboot
+- **Trap:** reading a timing failure in the first minutes after the Mac restarts (load average ~40) as a regression.
+- **Showed up:** `test_board_subprocess_count` and similar timing tests can fail once then.
+- **Rule:** re-run the file before concluding.

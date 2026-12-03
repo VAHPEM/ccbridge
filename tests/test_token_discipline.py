@@ -37,7 +37,7 @@ class TokenDiscipline(unittest.TestCase):
         rules = contract.TOKEN_RULES
         self.assertLess(len(rules.encode("utf-8")), 1024)
         low = norm(rules).lower()
-        for needle in ("claude.md", "line ranges", "targeted tests", "-k", "whole suite once",
+        for needle in ("claude.md", "line ranges", "targeted tests only", "-k", "whole suite: orchestrator, once, pre-merge",
                        "tail -n 20", "do not paste", "subagents", "read-only fan-out",
                        "third of the context window", "checkpoint", "fresh session from the ledger"):
             self.assertIn(needle, low, needle)

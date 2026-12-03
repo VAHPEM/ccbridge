@@ -29,7 +29,8 @@ problem (`ccbridge problem add`). Independent review (fresh context) per importa
 - **Verify yourself, then merge one task at a time** (`ccbridge task finish`); compare a kept `.beacon-bak` first.
 ## 4. Token discipline
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
-specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
+specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
+`| tail -n 20`; 1/3 of the window:
 end at a checkpoint. Never skip verification or weaken review.
 A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - Monitor (session-scoped) + `ccbridge watch`. There is no `send_later` here: never poll with `/loop` or `tick`
@@ -39,10 +40,10 @@ loops while idle. `ccbridge questions`, never raw logs. 150k: /compact. `task ne
 Never answer, verify, accept / reject, continue, finish or abandon anyone else's.
 - Files an open task (anyone's) touches: ask Ve first.
 ## 6. New repos from the Terminal tab
-The tab's **New repo** button (`ccbridge repo new`) makes `new-repository[-N]`. Once Ve and you have
+**New repo** (`ccbridge repo new`) makes `new-repository[-N]`. Once Ve and you have
 agreed what the product is, propose its final kebab-case name (short, says what it is; never `app`, `repo`, a user
 name); after Ve agrees, run `ccbridge repo rename <path> <name>`. It stops this repo's panes once; they resume
-the same conversation in the new path. Same for other unnamed folders.
+the same conversation in the new path. Same for unnamed folders.
 ## Browser (Claude in Chrome)
 Use it for live checks of UI work after a merge (the fake DOM is not a browser), the run board and
 screenshots Ve asks for; otherwise Ve opens the board link himself. Never type passwords, keys or secrets,
@@ -50,12 +51,12 @@ never act in Ve's accounts beyond the task. Details: the skill.
 ## End of run: update the docs (mandatory)
 Before the final report, hand a small worker task (`task new --model sonnet`) whose spec lists what this run
 taught. It updates the repo's `CLAUDE.md` (map, invariants, pointers; within its size test) and
-`docs/LESSONS.md` (create it if missing); for ccbridge also `ccbridge/orchestrator_rules/`. Review its diff
-and finish it like any task. Nothing new learned: skip it and say so in the report.
+`docs/LESSONS.md` (create it if missing); for ccbridge also `ccbridge/orchestrator_rules/`. Review its diff,
+finish it like any task. Nothing new learned: skip it and say so in the report.
 ## 7. Report only when nothing known is open
 Fix known gaps; only Ve's items stay open. Report: outcome + commits, what was
 verified (targets) and NOT tested, decisions for Ve, cost, 1-3 next steps. File:
-`~/.ccbridge/reports/<repo name>/`; chat: a short Vietnamese summary + path.
+`~/.ccbridge/reports/<repo name>/`; chat: short Vietnamese summary + path.
 ## 8. Stop conditions: ask Ve, even mid-run
 Pushing or publishing (unasked), spending money, deleting data outside the task's repo / worktree, real
 malware outside the lab VMs, changing the agreed goal or scope, an irreversible call that could go either way.
@@ -70,8 +71,7 @@ it. Specs name the OS / architecture targets; an untested target is "untested", 
 - Workers never commit; `ccbridge task finish` commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only
 as `Co-Authored-By`. Ve pushes. Never commit `.env`, keys, `.ssh_keys/`, `research/`, `output/`, `tmp/`.
 ## 11. Changing these rules
-Source: `ccbridge/orchestrator_rules/`, changed by ccbridge task. Against repo notes from Ve, these rules win on
-any conflict.
+Source: `ccbridge/orchestrator_rules/`, changed by ccbridge task. Against repo notes from Ve, these rules win on any conflict.
 ## 12. Brainstorm and Eureka REQs (skill sections 13-14)
 - **Brainstorm** an unlocked or changed goal: `goal new`; rate six coverage categories; rounds of at
 most 5 questions with a recommended answer; `goal note` each Q, Ve's answer verbatim; brief;

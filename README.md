@@ -861,7 +861,8 @@ the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs
 **One token rule, every reader.** `ccbridge/orchestrator_rules/tokens.md` is the single text of the token rule:
 before work, the model by task kind (sonnet for mechanical work, the default model for design, security and
 reviews), parallel jobs within the usage limit, specs that point at files; during work, `rg -n` then line ranges,
-targeted tests then the whole suite once, small output, a checkpoint past about a third of the context window;
+targeted tests only (a worker or reviewer never runs the whole suite: the orchestrator runs it once, before merge),
+small output, a checkpoint past about a third of the context window;
 never at the cost of correctness (no skipped verification, no weaker review). Every worker gets it in its contract
 (`contract.TOKEN_RULES` reads the file), and the orchestrator rules (`rules.md` section 4), Eureka's (`eureka.md`
 section 10) and the plugin skill (section 7) hold it verbatim: `tests/test_tokens_rule.py` fails when one drifts.
@@ -1315,5 +1316,5 @@ board over; panes started before keep their old attribution until reopened).
   `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
 - Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs them in parallel with the
   standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests -q` serially
-  (about 5 minutes); both measured 2026-11-22, see CLAUDE.md "Test". A task verify that runs the whole suite needs
-  `verify_timeout` above that: e.g. 300 for the parallel runner, 900 for the serial suite.
+  (about 5 minutes); both measured 2026-11-22, see CLAUDE.md "Test". Task verifies use targeted tests,
+  never the whole suite: the orchestrator runs it once, serially, on current main before `task finish`.

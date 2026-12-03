@@ -34,6 +34,12 @@ LOG_RULE = """\
   Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).
 """
 
+# Tests (3 Dec: whole suites in every worker and reviewer ran the Mac hot). Always loaded, beside the token rule.
+TEST_RULE = """\
+- Tests, worker or reviewer: run only those related to the change (-k, the touched test files, the tests the
+  brief names; a reviewer: its demos too), never the whole suite: the orchestrator runs it once, before merge.
+"""
+
 CONTRACT = """\
 You are running headless (claude -p), started by ccbridge on behalf of Ve's orchestrator: a Claude
 session in the Claude app that wrote your brief and will read your output and report to Ve.
@@ -49,7 +55,7 @@ Nobody answers questions while you work, and AskUserQuestion is not available.
   Never present an untested target or path as working.
 - After writing code, re-read it once for bugs (boundaries, error and failure paths, resource
   leaks, platform assumptions) before calling it done, and say what you checked.
-{browser}{log}{tokens}- End your final message with this block, these headings exactly, in English:
+{browser}{log}{tests}{tokens}- End your final message with this block, these headings exactly, in English:
 
 ## CCBRIDGE REPORT
 STATUS: done | partial | blocked
@@ -59,7 +65,8 @@ VERIFICATION: commands run and their results; targets tested; what was NOT teste
 DECISIONS: choices you made without asking, and why (or "none")
 OPEN: what is unfinished or needs Ve (or "none")
 NEXT: suggested next steps
-""".replace("{browser}", BROWSER_RULES).replace("{log}", LOG_RULE).replace("{tokens}", TOKEN_RULES)
+""".replace("{browser}", BROWSER_RULES).replace("{log}", LOG_RULE).replace("{tokens}", TOKEN_RULES).replace(
+    "{tests}", TEST_RULE)
 
 # Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task.
 BEACON_CONTRACT = """\
@@ -82,7 +89,7 @@ log) answers the run's questions and verifies candidates that have no verify com
   it, evidence_ids: what shows it). The proposal waits for the orchestrator to accept or reject it, so
   do not work on it yet: keep working on the other problems meanwhile. A sub-step of an existing
   problem is a solution or an approach (add_node), never a new problem.
-{browser}{log}{subagents}{tokens}
+{browser}{log}{subagents}{tests}{tokens}
 # Task specification
 {spec}
 """
@@ -130,7 +137,7 @@ def beacon_prompt(task_id, spec, limit=16000, note=""):
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
-                                 tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE)
+                                 tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
     note = (note or "").strip()
     if note:
         out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"

@@ -5,15 +5,13 @@ description: "Mechanics for a ccbridge orchestrator pane: plan on the run board,
 
 # ccbridge orchestration mechanics (you are the orchestrator)
 
-Ve prompts once, answers once, reads your final report; the rest is yours. Your always-given rules (division of
-labour, stop conditions, several panes, Vietnamese replies) apply; this file is how to do each step. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `--help` on any command.
+Your always-given rules apply; this file is how to do each step. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `--help` on any command.
 
 ## 0. Tools
 - Run ccbridge from your Bash tool; filter its output (`| tail -n 20`, `board | grep -E ...`).
-- Repo work goes to workers. Edit yourself: only the two exceptions in rules section 1 (broken bridge; a really small
-  fix outside every open task's files), never in a worker's worktree; any doubt: a worker.
-- `ccbridge doctor` checks claude, login, paths, config and beacon. `ccbridge view <job>` / `tail <job>` show what a
-  job's Terminal window shows; prefer them over screenshots.
+- Repo work goes to workers; edit yourself: only the two exceptions in rules section 1; any doubt: a worker.
+- `ccbridge doctor` checks claude, login, paths, config and beacon. `ccbridge view <job>` / `tail <job>` show a
+  job's Terminal window; prefer them over screenshots.
 - Your notes file (path in the facts block) is your memory: plan id, your task ids + state, promises to workers,
   next steps. Update it at every check-in; re-read it after a resume.
 
@@ -32,9 +30,10 @@ labour, stop conditions, several panes, Vietnamese replies) apply; this file is 
 5. At the end `ccbridge task finish <plan>` closes it (plans never commit or touch a checkout).
 
 ## 2. The dossier (English), saved under `~/.ccbridge/briefs/`
-Claude Code loads the repo's CLAUDE.md; point to the parts that matter. ccbridge appends its worker contract.
+Claude Code loads the repo's CLAUDE.md; point to what matters. ccbridge appends its worker contract.
 `spec.md` is the authority for scope and done. Give every new brief file a name not used before, write it with an
-explicit rewrite, start only after the write succeeded (a reused name started a task with an old spec).
+explicit rewrite, start only after the write succeeded
+(a reused name started a task with an old spec).
 
 ```markdown
 # <title>
@@ -46,6 +45,8 @@ explicit rewrite, start only after the write succeeded (a reused name started a 
 ## Constraints
 Do not commit (the orchestrator commits at finish); never push; targets to test: ...; files not to touch: ...;
 you may propose problems (`propose_problem`): they wait for the orchestrator
+Tests: only those related to your change (`-k`, the touched files); never the whole suite: the orchestrator runs it
+once before merging.
 ## Context (why, relevant files, prior findings, approaches already ruled out)
 ```
 
@@ -62,12 +63,12 @@ independently verifiable done criterion (the behaviour, the test that fails with
 - No `verify:` = the candidate waits for YOUR verification. `--set verify_visibility=command` for engineering runs.
 - **A verify must fail on the base code**: run each in the base checkout first. One that passes cannot tell done
   from not done: require test names the worker must add (`pytest -k <keyword>`, exit 5 when none exist) or a phrase
-  not there yet. The whole suite is a regression gate inside a specific problem's verify, never its own problem.
+  not there yet. Verifies run targeted tests, never the whole suite.
 - `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
   `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
   expected exit code.
 - `verify_timeout` is 100 s for tasks (600 s for plans): raise it with `ccbridge config <task> verify_timeout=<s>
-  --why ...` (a whole-suite verify under load needs ~900). A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
+  --why ...`. A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
   yourself and `ccbridge verify`, or raise the limit and propose again.
 - Specs point, not paste: name files and demos.
 
@@ -101,7 +102,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays what is still pending and the done lines of finished tasks it watches, so check your notes before acting.
   Stop it before the final report.
-- **Before touching a task, re-read its dossier**: `ccbridge task show <task>` (only your own tasks). Never carry a fact
+- **Before touching a task, re-read its dossier**: `ccbridge task show <task>`. Never carry a fact
   from one task to another unless the spec says so.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
   call decide (effectiveness first, then cost) and say why:
@@ -120,7 +121,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full` if needed); then `task continue`. A
   failure: stderr, `doctor`, fix, continue. Stalled ("act as the lighthouse"): read evidence and dead
   ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`, then continue.
-- `ccbridge stop <job>` when a job clearly goes wrong (SIGINT first). `ccbridge board` = every task: problems done,
+- `ccbridge stop <job>` when a job goes wrong (SIGINT first). `ccbridge board` = every task: problems done,
   questions (`q`), candidates (`v`), job, context; act only on your own rows.
 - **A token-audit follow-up task of your repo is yours** (`held`, item `audit-followup`): read its spec (only
   CLAUDE.md / docs / rules / config text), start it with `task continue`, verify and finish it like any task;
@@ -137,10 +138,12 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   differs from its file (or `.beacon-bak.old*`) is kept and named; compare before deleting anything. Read-only
   tasks finish with `--no-commit`.
 - Main moved (check before finish): the worker (`problem add` or `task continue --note`) runs `git merge --no-commit
-  --no-ff main`, resolves, re-tests and leaves it staged; finish completes the merge commit. Moved again: finish
+  --no-ff main`, resolves, re-runs related tests, leaves it staged; finish completes the merge commit. Moved again: finish
   commits the branch and refuses the merge; the worker merges main again (never reset, abort or `stash -u`). If main
   changed `CLAUDE.md`, compare the kept `CLAUDE.md.beacon-bak` with `git show <old base>:CLAUDE.md` before deleting it.
-- Merge check: the repo's standard check on current main, in the background, output under `~/.ccbridge/scratch/`.
+- Merge check, before `task finish`: you run the whole suite once, serially, on current main or the merged result, in
+  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end (others
+  may merge mid-suite).
 - A check can fail only because the running tools were in use: re-run it with them idle (the repo notes name such
   checks); never relax the check.
 - `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a `git pull` or hand
@@ -148,7 +151,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   changes how the board starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
-  merged (one writer for the docs, so no conflicts). Spec: the traps seen (how each showed up, the rule or test that
+  merged (one writer for the docs). Spec: the traps seen (how each showed up, the rule or test that
   now prevents it) from your notes, review findings and `task note`s; edits limited to `CLAUDE.md`, `docs/LESSONS.md`
   (and `docs/ARCHITECTURE.md` to receive moved detail; for ccbridge also `ccbridge/orchestrator_rules/`); every
   statement checked against the code; no one-off bugs. Review the diff, finish. Nothing new: say so in the report.
@@ -158,12 +161,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   goes in a later wave. Cheap end-to-end probes first.
 - Cut by repo; inside a repo by write set (same files -> ONE worker); by target for measurements; read-only work
   parallelises freely. Fix contracts first (signatures, file / JSON formats, branch names written into each spec);
-  the last wave integrates and runs the whole suite.
+  the last wave integrates and runs the integration tests.
 - Exclusive resources one at a time: `--hold R` (the repo notes list the names; `task hold <task> R... | --clear`);
   the scheduler starts a holder only when no live job holds R and no older queued task waits for it.
 - **Independent review**: a reviewer task with a fresh context sees only the spec and `git diff <base>...ccbridge/<id>`,
   treats the implementer's worktree as read-only (copies it to run anything), backs each finding with a demo that
-  passes while the defect exists. Its checklist verify accepts any severity notation. You run the demos; after the
+  passes while the defect exists. Its spec carries demos and related tests only (never the whole suite). Its
+  checklist verify accepts any severity notation. You run the demos; after the
   fix round the same demos must fail: copy the whole `review/` folder (missing helper: exit 1) and require
   the demo's own FIXED line, not only `test $? -eq 1`. Close it with `--no-commit`. Review fix rounds of important
   changes too.
@@ -175,7 +179,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - Past about 150k tokens: `/compact` with a short note, or a new conversation after a handoff in your notes file
   (plan id, task ids + state, next actions).
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
-  specs cite files; `rg -n`, line ranges; targeted tests, whole suite once; `| tail -n 20`; 1/3 of the window:
+  specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
+  `| tail -n 20`; 1/3 of the window:
   end at a checkpoint. Never skip verification or weaken review.
   A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - `ccbridge task new --model <model>` sets a worker's model. The generated rules stay byte-stable (prompt

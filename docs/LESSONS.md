@@ -91,8 +91,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## Checklist verifies
 - **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.
 - **Rule:** every verify must fail on the base code (`problem add --verify` / `set-verify` run it first; nothing runs
-  the ones written into a task's checklist, so try them). A task keeps beacon's default `verify_timeout` (100 s): a
-  whole-suite verify needs `--set verify_timeout=600` to 900.
+  the ones written into a task's checklist, so try them). A task keeps beacon's default `verify_timeout` (100 s): verifies
+  run targeted tests, never the whole suite.
 - **Trap:** a verify script that only works on a candidate, or that reads a crash as the expected exit code.
 - **Showed up:** the pre-run of `problem add --verify` / `set-verify` has `BEACON_CANDIDATE` empty
   (`ledgerio.run_check`: there is no candidate yet). A demo-based check (`REVIEW_CODE="$BEACON_CANDIDATE"`) crashed on
@@ -412,3 +412,12 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** a reviewer rsynced the tree with `.claude/` and `.mcp.json`, then could not delete its copy
   (beacon's guard).
 - **Rule:** review specs copy with `--exclude .git --exclude .claude --exclude .mcp.json`.
+
+## The whole suite runs once, by the orchestrator, before merge
+- **Trap:** every worker ending with its own whole suite, reviewers and task verifies running it too, and several
+  orchestrators doing it in parallel.
+- **Showed up:** 3 Dec, the Mac ran very hot: one orchestrator ran 7 whole suites in a day (~13 min each, many git /
+  python children), every worker ran one at its end, a reviewer ran one, other orchestrators ran theirs beside them.
+- **Rule:** workers run only the tests related to their change, reviewers only their demos and related tests, verifies
+  are targeted. The orchestrator runs the whole suite once, serially, on current main (or the merged result) before
+  `task finish`, and notes `git rev-parse HEAD` at its start and end.

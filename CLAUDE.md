@@ -9,7 +9,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 - Hot big files (`orchestrator_rules/rules.md`,
   `tests/test_web_board.py`, `tests/test_web_terminal.py`, `tests/test_term_restart.py`): `rg -n`, windows of <= 120
   lines. Never read `web/vendor/xterm/`.
-- Big output (> 5k chars) to a file; summary + path. Targeted tests (`-k`); whole suite once.
+- Big output (> 5k chars) to a file; summary + path. Only `-k`; suite: orchestrator.
 - Never park on a long job (idle > 5 min drops the prompt cache): checkpoint, resume fresh.
 - Model by task kind: Sonnet mechanical; Opus only design / security. Subagents: wide read-only fan-out.
 - Past 1/3 of the context: finish the step, record evidence, end.

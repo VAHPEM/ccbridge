@@ -531,9 +531,9 @@ Two ways, the same tests (fake claude/beacon, needs git):
 Timing-sensitive tests wait on events (`tests/timing_gate/`: a gate that starts a timeout's count once the slow child
 has started, marks when tick has taken its baseline / done a round, `slow_env` for the `test_load_robust_*` tests; a
 held fake beacon writes `<wait file>.waiting`, and a started job is checked while it is held), so the suite is
-slower, not flaky, under load (the runner at `-j 20`, load ~30, stays green). A task whose verify runs the whole
-suite needs a `verify_timeout` well above its time: for the parallel runner `--set verify_timeout=300`, for the
-serial suite `--set verify_timeout=900` (more when other suites run at the same time). After changing stream parsing,
+slower, not flaky, under load (the runner at `-j 20`, load ~30, stays green). Workers, reviewers and task
+verifies run only related tests; the orchestrator runs the whole suite once, serially, on current main before
+`task finish`. After changing stream parsing,
 the ledger helper or the beacon wiring, also run one real task on a scratch repo
 (`ccbridge task new …`, `tick --wait 170`, answer, finish) and read the digest. Say which targets
 you ran (macOS arm64 and/or Linux); never infer an untested one.

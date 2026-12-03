@@ -64,6 +64,8 @@ def cmd_config(args):
         return cmd_run_config(args, args.pairs[0], args.pairs[1:])
     if args.why:
         raise UsageError("--why goes with `ccbridge config <task> KEY=VALUE`")
+    if args.init or args.pairs:
+        orchestrator.refuse_inside_worker()     # the file rules every pane's tasks (`ab on` refuses the same)
     if args.init:
         if config.path().exists():
             print(f"{config.path()} already exists")

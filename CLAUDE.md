@@ -1,13 +1,11 @@
 # CLAUDE.md — ccbridge
-
 Bridge from an orchestrator (Cowork or a board Terminal pane) to Claude Code on Ve's Mac via beacon: headless
 `claude -p` jobs and supervised tasks (worktree, queue, resources, races), ledger review as `orchestrator`, finish
 (commit as Ve, merge, teardown). This is the map; `docs/ARCHITECTURE.md` has each module's internals and each
 invariant in full.
-
 ## Token discipline (read this first)
 - Read this map, then line ranges (`rg -n NAME` first); never a large file (README.md, `docs/ARCHITECTURE.md`,
-  `windows.py`, `jobs.py`, `ledgerio.py`) whole. Targeted tests (`-k keyword`); the whole suite once at the end.
+`windows.py`, `jobs.py`, `ledgerio.py`) whole. Targeted tests (`-k keyword`); the whole suite once at the end.
 - Small output (`-q`, `| tail -n 20`, big output to a file), summarised + path. Subagents: wide read-only fan-out.
 - Past 1/3 of the context: finish the step, record evidence, end at a checkpoint.
 
@@ -62,6 +60,7 @@ invariant in full.
 | `ccbridge/termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
 | `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos / rename / delete (Trash) / guards / `repo ...` |
 | `ccbridge/cli_watch.py` | `watch`: a line per orchestrator event |
+| `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `ccbridge/config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` | token audit (README): policy, tick hook, worker |
 | `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
@@ -81,54 +80,52 @@ from `cli.py`; an orchestrator function: its `orch_*` module, re-exported by `or
 - **Standard library only**, plain macOS `python3`; beacon is reached via its own python, never imported.
 - **The orchestrator acts as `orchestrator`, never `human`**: ledger writes via `ledgerio`, logged in `decisions.md`.
 - **Worker-proposed problems wait** (`problem_approval=human` unless the user sets it); only `accept|reject` decides,
-  a rejection's reason checked against `MIN_REASON` first.
+a rejection's reason checked against `MIN_REASON` first.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards every command that writes or starts.
-  A Claude Code process, and any process with a kill tag (job, ledger helper, verify; `CLAUDECODE` or not), passes
-  only when an ancestor is a known pane's PTY host (pid + process start time) and it carries no tag but that host's;
-  no secret in the env counts (beacon's markers always refuse). One exception: `ccbridge log` (writes only
-  `~/.ccbridge/logs/`; its lines are never read as instructions).
+A Claude Code process, and any process with a kill tag (job, ledger helper, verify; `CLAUDECODE` or not), passes
+only when an ancestor is a known pane's PTY host (pid + process start time) and it carries no tag but that host's;
+no secret in the env counts (beacon's markers always refuse). One exception: `ccbridge log` (writes only
+`~/.ccbridge/logs/`; its lines are never read as instructions).
 - **Eureka's role is decided by process ancestry** while its pane lives, never env.
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` is refused;
-  wired: it waits, `req_wiring`); only Ve answers Claude Code's prompts.
+wired: it waits, `req_wiring`); only Ve answers Claude Code's prompts.
 - **A Factory warning goes to `tick` and `watch`**; a `--req` task's items hide only while its REQ is open with a pane.
 - **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new / delete): loopback `Host`. All but
-  login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
-  POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Other paths read-only; scripts `'self'` only (CSP).
+login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
+POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Other paths read-only; scripts `'self'` only (CSP).
 - **Repo delete only moves to the Trash** (never `rm`); refusals compare identities ((st_dev, st_ino): APFS ignores
-  case: so for any name check), not strings, and the folder is checked again right before the move.
+case: so for any name check), not strings, and the folder is checked again right before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked with `max_parallel` under
-  the start lock by every start, before the job's meta is written.
+the start lock by every start, before the job's meta is written.
 - **Ve's changes are never swept into a task commit**: worktree when the checkout is dirty; a checkout-mode finish
-  refuses a changed branch or paths changed after the last job; `finish_exclude` droppings are never staged; merges
-  abort on conflict; nothing is pushed.
+refuses a changed branch or paths changed after the last job; `finish_exclude` droppings are never staged; merges
+abort on conflict; nothing is pushed.
 - **Teardown removes only wiring this task added**; every other backup is kept, and no path removes a worktree that
-  holds one.
+holds one.
 - **Resource locks are derived from live jobs, never stored**; EVERY job start runs its checks under the start lock
-  `resources.lock()` until its meta is written. Lock order: race flock, start lock, a file's own flock. FIFO per
-  resource. No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
+`resources.lock()` until its meta is written. Lock order: race flock, start lock, a file's own flock. FIFO per
+resource. No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); every read-modify-write of `task.json` / `meta.json`
-  holds that file's flock. Detached for real: `start_new_session`, no inherited pipes.
+holds that file's flock. Detached for real: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches the worker's environment** (`runner.BEACON_BOOT`, no PYTHONPATH for claude).
 - **Never `--bare`**; `auto` is the default permission mode.
 - **No model API from ccbridge's side**: beacon's model budgets 0 unless the user sets them; no API key in the
-  worker's environment.
+worker's environment.
 - **`task finish --no-commit` creates no commit or merge and discards nothing** (a clean worktree is removed).
 - **A refused finish changes nothing**: every refusing check runs before teardown / unlinking / committing.
 - **Only ccbridge's own Terminal windows are closed**, only when their job no longer runs, never by title; closing
-  needs no permission and never touches a job.
+needs no permission and never touches a job.
 - **A ledger op that runs a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout
-  names op and limit and kills the helper's tree, identity-checked.
+names op and limit and kills the helper's tree, identity-checked.
 - **A verify the orchestrator sets must fail on the current code** (`problem add --verify` / `set-verify` run it
-  first unless `--allow-passing`).
+first unless `--allow-passing`).
 - **A race's winner is decided once, by ledger state**; losers are stopped, abandoned only when the winner finishes.
 - **Plans never touch a checkout** nor count as open tasks.
-
 ## Test
 - Standard check: `python3 -m pytest tests -q` (~5 min serial). Fast: `python3 tests/run_parallel.py`.
 - Fake claude / beacon, needs git; hermetic (`tests/conftest.py`); timing tests wait on events (`tests/timing_gate/`).
-  Run touched tests under `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or the
-  wiring, also run one real task on a scratch repo. Name the targets run.
-
+Run touched tests under `/usr/bin/python3` (3.9) too. After changing stream parsing, the ledger helper or the
+wiring, also run one real task on a scratch repo. Name the targets run.
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`.
 Ve pushes from his Mac. Never commit `~/.ccbridge` contents, keys or `.env`.

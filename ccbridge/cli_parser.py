@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_audit, cli_log, orch_mast, orchestrator
+from . import __version__, cli_ab, cli_audit, cli_log, orch_mast, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -81,6 +81,8 @@ def build_parser():
                    help="auto: a worktree when another task is open on the repo or the checkout is not clean")
     p.add_argument("--link", action="append", help="another untracked path the worktree gets as a symlink")
     p.add_argument("--model")
+    p.add_argument("--no-ab", action="store_true", help="keep it out of the A/B experiment: "
+                   "independent / security reviews, research, docs, REQ work")
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
@@ -439,5 +441,6 @@ def build_parser():
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_watch)
+    cli_ab.add_parser(sub)
     cli_log.add_parser(sub)     # `log`: the board's Log tab (stream Claude); workers may run it
     return ap

@@ -2,6 +2,7 @@
 """Settings: defaults, ~/.ccbridge/config.json, then CCBRIDGE_* environment overrides."""
 import json
 import os
+import re
 from pathlib import Path
 
 DEFAULTS = {
@@ -10,6 +11,10 @@ DEFAULTS = {
     "model": "",                        # older name of worker_model (used when worker_model is "")
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
+    # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; a user file's
+    # object is merged over this one key by key (`_merge`)
+    "ab_experiment": {"enabled": False, "name": "g4-1", "block_size": 6, "arms": {
+        "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
     "window": True,                     # open a Terminal window that follows each job
     "notify": True,                     # macOS notification when a job or a task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
@@ -134,6 +139,41 @@ def _file():
     return user
 
 
+def _merge(cfg, more):
+    """cfg.update(more), but `ab_experiment` is merged key by key (into a new dict: never into DEFAULTS), so
+    `{"enabled": true}` alone keeps the name and the arms."""
+    old, new = cfg.get("ab_experiment"), more.get("ab_experiment")
+    cfg.update(more)
+    if isinstance(old, dict) and isinstance(new, dict):
+        cfg["ab_experiment"] = {**old, **new}
+    return cfg
+
+
+def check_ab(ab):
+    """ValueError unless `ab` is a usable `ab_experiment` object (its names become a file name and task.json ids)."""
+    def name_ok(x):
+        return isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,59}", x)
+    if not isinstance(ab, dict) or set(ab) != set(DEFAULTS["ab_experiment"]):
+        raise ValueError("must be an object with the keys " + ", ".join(DEFAULTS["ab_experiment"]))
+    if not isinstance(ab["enabled"], bool):
+        raise ValueError("enabled must be true or false")
+    if not name_ok(ab["name"]):
+        raise ValueError("name must be letters, digits, '.', '_' or '-' (at most 60)")
+    arms, size = ab["arms"], ab["block_size"]
+    if not isinstance(arms, dict) or not arms or not all(name_ok(a) for a in arms):
+        raise ValueError("arms must be an object of named arms")
+    for arm, what in arms.items():
+        if not isinstance(what, dict) or not set(what) <= {"model", "sets"}:
+            raise ValueError(f"arm {arm} must be an object with model and / or sets")
+        check_model(what.get("model", ""))
+        sets = what.get("sets", [])
+        if not isinstance(sets, list) or not all(isinstance(s, str) and s.partition("=")[0].strip() and "=" in s
+                                                 for s in sets):
+            raise ValueError(f"arm {arm}: sets must be a list of KEY=VALUE strings")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1 or size % len(arms):
+        raise ValueError(f"block_size must be a multiple of the number of arms ({len(arms)})")
+
+
 def validate(cfg):
     if cfg["permission_mode"] and cfg["permission_mode"] not in PERMISSION_MODES:
         raise SystemExit(f"ccbridge: permission_mode must be one of {', '.join(PERMISSION_MODES)}")
@@ -171,6 +211,10 @@ def validate(cfg):
             check_model(cfg[key])
         except ValueError as e:
             raise SystemExit(f"ccbridge: {key}: {e}")
+    try:
+        check_ab(cfg["ab_experiment"])
+    except ValueError as e:
+        raise SystemExit(f"ccbridge: ab_experiment: {e}")
     bd = cfg["beacon_defaults"]
     if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
         raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
@@ -200,8 +244,7 @@ def beacon_default_sets(cfg):
 
 
 def load() -> dict:
-    cfg = dict(DEFAULTS)
-    cfg.update(_file())
+    cfg = _merge(dict(DEFAULTS), _file())
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
@@ -216,15 +259,17 @@ def load() -> dict:
     return validate(cfg)
 
 
-def save(updates):
-    """Write `updates` into config.json (creating it with every default if missing)."""
-    cur = dict(DEFAULTS)
-    cur.update(_file())
-    cur.update(updates)
-    validate(cur)
+def save(updates, defaults=True):
+    """Write `updates` into config.json, with every default it lacks (`defaults=False`: only what it already has).
+    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys."""
+    from . import jobs                  # jobs imports this module
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    tmp = p.with_name(p.name + ".tmp")
-    tmp.write_text(json.dumps(cur, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    os.replace(tmp, p)
+    with jobs.locked(p.with_name("config.lock")):
+        user = _file()
+        cur = _merge(_merge(dict(DEFAULTS), user), updates)
+        validate(cur)
+        if not defaults:
+            cur = _merge(user, updates)
+        jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

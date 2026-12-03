@@ -155,9 +155,12 @@ def followup_items(ts, sts):
     out = []
     for key, held in sorted(by.items()):
         repo, ids = held[0].data.get("repo") or "", [t.id for t in held]
+        bare = [t.id for t in held if t.data.get("docs_tests") == 0]
+        none = f"; no docs test found for {', '.join(bare)} (its checklist runs none)" if bare else ""
         out.append({"id": f"audit-followup:{key}", "status": tasks.HELD, "waits_for_finish": False, "kind": "audit",
                     "repo": repo, "attention": "token audit: apply safe changes waiting for this repo's orchestrator: "
-                    f"{', '.join(ids)} ({os.path.basename(repo)}): read its spec, then `ccbridge task continue {ids[0]}`",
+                    f"{', '.join(ids)} ({os.path.basename(repo)}): read its spec, then "
+                    f"`ccbridge task continue {ids[0]}`{none}",
                     "signals": [f"audit:followup:{i}" for i in ids]})
     return out
 

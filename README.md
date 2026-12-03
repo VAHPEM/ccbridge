@@ -913,7 +913,9 @@ is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns 
    It is created with `--worktree yes` and `--model sonnet`, **`held`: no job starts**, and `tick` never starts it.
    `tick` / `watch` / the board show one line (`audit-followup:<repo key>`, also in a `watch --task` of that repo)
    until that repo's orchestrator reads it and runs `ccbridge task continue <id>`, or abandons it. Its spec is the `## Safe changes` list and its
-   checklist has one problem per change. A change's verify is kept only in a narrow form
+   checklist has one problem per change, then one that runs the repo's tests (`tests/`,
+   `test/`; Python only, pytest or unittest) which read the changed docs (none found: no such problem, and the line
+   says so); a CLAUDE.md size limit those tests define is stated in the audit brief and the spec. A change's verify is kept only in a narrow form
    (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
    The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,
    `.claude/rules/`, docs or notes text are kept. Any other change is moved to `## Ask Ve`: a ccbridge config

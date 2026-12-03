@@ -266,6 +266,7 @@ class ModelServer(V2Base):
         self.assertEqual(self.entry(1)["started"], {"model": "fable", "effort": "max"})
         (termsess.pane_path(self.key, 1) / "started.json").unlink()        # a host from before the record
         self.assertIsNone(self.entry(1)["started"])
+        self.post("/api/term/start", {"repo": self.key, "pane": 0})
         self.assertNotIn("started", self.entry(0))
 
     def test_model_apply_now_restart_keeps_the_session_id(self):

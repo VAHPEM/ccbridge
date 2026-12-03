@@ -372,8 +372,8 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
     run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
     `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
-    answers, verifies and merges all of these), `"ve"` only for `decision`, the question flagged by
-    `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
+    answers, verifies and merges all of these) and for a `held` token-audit follow-up (kind `audit_followup`), `"ve"` only
+    for the `decision` flagged by `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
   - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
@@ -438,9 +438,9 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
 
 The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab** next to the Repositories tab
 (`#/terminal`, `#/terminal/<repo>`). On the left a column of repositories (the board's own repos that exist on this
-Mac, plus the repos made with **+ New**); click one and the right side shows a split view, full height: the
-**Terminal** and **Claude Code 1** side by side. Opening a repo starts only the Terminal and Claude Code 1 (each only
-if it does not run yet).
+Mac, plus the repos made with **+ New**); click one and the right side shows its Claude Code
+panes, full height. Opening a repo starts only **Claude Code 1** (if it does not run yet); a plain shell opens only
+when you ask for it (**+** → **Terminal**).
 
 **Claude in Chrome.** Every Claude Code pane starts with `--chrome`, so its orchestrator can drive your real Chrome
 (your sign-ins; each session works in its own tab group) for live checks of the UI; the Terminal pane never gets it.
@@ -460,10 +460,14 @@ turn, and in auto mode the classifier's approval replaces the extension's per-si
 `ccbridge config term_chrome=false` (panes started afterwards; it does not override your own "Enabled by default"
 setting in Claude Code).
 
-**Split view (no tabs).** Click **+** (right of the repo's name) to start the next Claude Code pane; the view splits
-by itself: **2 panes** = Terminal | Claude Code 1 side by side; **3 panes** = the Terminal on the left, Claude Code 1
-and 2 stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes (the Terminal + 3 Claude Code); **+** is greyed
-out at 4. An **Eureka** pane can appear besides them (see "Eureka" below). Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
+**Split view (no tabs).** Click **+** (right of the repo's name) and choose **Claude Code** (the next Claude Code
+pane) or **Terminal** (your login shell in the repo). Keyboard: the arrow keys move, Enter chooses, Escape closes the
+menu; so does a click outside it. The view splits by itself: **1 pane** fills the area; **2 panes** are side by side;
+**3 panes** = the first on the left, the other two stacked on the right; **4 panes** = a 2x2 grid. At most 4 panes
+(one Terminal + 3 Claude Code): a choice at its limit is greyed out and says why, and **+** itself is when neither
+is possible. The Terminal's card shows only while its shell runs: **Stop** (or **x**, which asks first) ends it and
+removes the card; after `exit` the card stays with its last output until you close it or leave the repo. A shell
+that was already running before this change stays until you stop it. An **Eureka** pane can appear besides them (see "Eureka" below). Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
 forgets it (its number becomes free again) and the layout shrinks back. Every layout change resizes the terminals to
 fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
 (Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
@@ -502,11 +506,12 @@ Trash, then retry". A delete killed half-way (server restart) is finished, or un
 
 **+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
-first commit, and opens it at once (Terminal and Claude Code 1 start). Repositories made this way are listed first,
+first commit, and opens it at once (Claude Code 1 starts). Repositories made this way are listed first,
 newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
-notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). A
+notes, override and reports follow (a file another repo of the same name also uses is copied, not taken).
+Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing is copied and the old folder is renamed aside (`<key>.renamed-<UTC time>`). A
 successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
 `ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
 or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
@@ -527,7 +532,7 @@ days; from then on the plain board link works. Without the cookie the Terminal t
 command instead of panes. `ccbridge term logout` ends every login (every browser, and every open terminal
 connection closes within seconds); `ccbridge term open --rotate` also makes a new secret.
 
-- **Terminal** (pane 0): your login shell (`$SHELL -l`) in the repo.
+- **Terminal** (pane 0, only via **+** → **Terminal**): your login shell (`$SHELL -l`) in the repo.
 - **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
   they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude
   Code workers through ccbridge (`task new`, answers, verify, finish), and edit files themselves only when that is
@@ -611,7 +616,17 @@ handoff as its first message (no API key: one extra request on your subscription
 after 10 minutes, the pane resumes instead). Either way the pane shows its earlier output
 again, above one separator line. Restarts are logged in `~/.ccbridge/term/restarts.jsonl` (the pane header shows
 the last one for 10 minutes); `ccbridge config pane_auto_restart=false` turns it off. A pane started before this
-feature shows "rules updated: restart to apply" and is never restarted by itself.
+feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by itself.
+
+**The Restart button, and why `/restart` does not help.** Beside either yellow "rules updated" line there is a
+**Restart** button: it stops the pane and starts it again with the same conversation (what Stop, then Start does), and
+the yellow line goes away. If ccbridge sees that a turn, subagents or a background command run, that the pane waits
+for your answer, or that you typed something not sent yet, it asks first. If ccbridge restarts the pane itself while
+the question is open, the question goes away and nothing is stopped. A pane from before this feature does not report
+its turns or prompts (a running command or unsent input is still seen, and asked about), so there the button can stop
+it in the middle of a turn. Claude Code's own `/restart`
+(offered after a Claude Code update) starts Claude Code again inside the same pane with the same arguments: ccbridge's
+new rules are not loaded, so the yellow line rightly stays. The Eureka pane has no button (ccbridge opens and closes it).
 
 **Stopping.** Stop kills the pane's whole process tree (the shell or Claude Code and everything it started) and
 shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. Panes never stop by themselves when
@@ -754,7 +769,7 @@ further task or job of the REQ starts.
 **Eureka pane.** `req new` opens the repo's Eureka orchestrator in the Terminal tab (pane 7, card "Eureka"), through
 the board server (port 8765; if the pane cannot be opened the REQ is still created, with a warning: `eureka open
 --repo R` later). It closes by itself 10 minutes after the repo's last open REQ ended (`eureka close` at once); the
-page cannot start, stop or close it. With three Claude Code panes open, the shell card steps aside for it (the shell
+page cannot start, stop or close it. With three Claude Code panes open, the card of a running shell steps aside for it (the shell
 keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
 for Ve's own orchestrator, not a sandbox.
@@ -910,8 +925,12 @@ is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns 
    repo's CLAUDE.md, the `docs/LESSONS.md` headings and the exact report format: `## Findings`, `## Safe changes`,
    `## Ask Ve`, `## Not worth it`.
 3. **Follow-up.** `tick` turns a finished `audit.md` into **at most one** task, "Token audit: apply safe changes".
-   It is created with `--worktree yes` and `--model sonnet`. Its spec is the `## Safe changes` list and its
-   checklist has one problem per change. A change's verify is kept only in a narrow form
+   It is created with `--worktree yes` and `--model sonnet`, **`held`: no job starts**, and `tick` never starts it.
+   `tick` / `watch` / the board show one line (`audit-followup:<repo key>`, also in a `watch --task` of that repo)
+   until that repo's orchestrator reads it and runs `ccbridge task continue <id>`, or abandons it. Its spec is the `## Safe changes` list and its
+   checklist has one problem per change, then one that runs the repo's tests (`tests/`,
+   `test/`; Python only, pytest or unittest) which read the changed docs (none found: no such problem, and the line
+   says so); a CLAUDE.md size limit those tests define is stated in the audit brief and the spec. A change's verify is kept only in a narrow form
    (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
    The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,
    `.claude/rules/`, docs or notes text are kept. Any other change is moved to `## Ask Ve`: a ccbridge config

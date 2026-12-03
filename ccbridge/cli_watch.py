@@ -59,7 +59,7 @@ def event_line(item, sig):
         key = "task total" if rest == "task" else f"job {rest.partition(':')[2]} "
         what = next((jobtokens.watch_text(tid, p.strip(), LINE_MAX) for p in att.split(";")
                      if p.strip().startswith("token alert") and key in p), f"token alert: `ccbridge task show {tid}`")
-    elif kind == "audit":                # token audit: auto_off / Ask-Ve items (`tokaudit_tick.items`)
+    elif kind == "audit":                # token audit: auto_off / Ask-Ve / held follow-up (`tokaudit_tick`)
         return _cut(att)
     elif kind == "state":
         st = rest.split(":", 1)[0]
@@ -157,7 +157,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         return t.data.get("plan") if t else None
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
     for item in items:
-        if not (concerns(item) if item.get("kind") in ("req", "goal") else
+        if not (concerns(item) if item.get("kind") in ("req", "goal") or item["id"].startswith("audit-followup:") else
                 watched(item["id"], task_ids, plan_ids, plan_of)):
             continue
         for sig in item.get("signals") or ():

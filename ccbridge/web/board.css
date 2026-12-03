@@ -204,8 +204,8 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .dalert{border:1px solid var(--run);border-radius:8px;padding:10px 12px;margin-top:8px}
 .dak{color:var(--run);font-weight:600}.dat{margin:2px 0 4px}
 .dsec{padding:8px 0}
-/* Terminal tab (term.js): a repo column like the Claude app's conversation list, then a split view (n2: Terminal | Claude 1;
-   n3: Terminal left, Claude 1 / 2 stacked right; n4: 2x2; max: one card alone); board colours only */
+/* Terminal tab (term.js): a repo column like the Claude app's conversation list, then a split view (n1: one card; n2: side by
+   side; n3: the first card left, the other two stacked right; n4: 2x2; max: one card alone); board colours only */
 .tpage{padding:16px 32px;max-width:none}
 .term{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;height:calc(100vh - 140px);min-height:420px}
 .tside{display:flex;flex-direction:column;min-height:0;border-right:1px solid var(--bdm);padding-right:16px}
@@ -223,7 +223,8 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .ttitle .pill{font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);white-space:nowrap;
 overflow:hidden;text-overflow:ellipsis}
 .tgrid{flex:1;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:12px;min-height:0}
-.tgrid.n3,.tgrid.n4{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.tgrid.n3 .tterm{grid-row:1 / span 2}
+.tgrid.n3,.tgrid.n4{grid-template-rows:minmax(0,1fr) minmax(0,1fr)}.tgrid.n3 .tcard:first-child{grid-row:1 / span 2}
+.tgrid.n1{grid-template-columns:minmax(0,1fr)}
 .tgrid.max{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
 .tgrid.max .tcard{display:none}.tgrid.max .tcard.tmax{display:flex;grid-row:auto}
 .ttitle .sp{flex:1}
@@ -234,6 +235,13 @@ overflow:hidden;text-overflow:ellipsis}
 .tplus{border:1px solid var(--bd);background:var(--btn);color:var(--fg);border-radius:6px;font:14px var(--f);line-height:1;
 padding:2px 9px;cursor:pointer}
 .tplus:hover{background:var(--hover)}.tplus[disabled]{opacity:.45;cursor:default}
+.tplusw{position:relative;flex:none}
+.tmenu{position:absolute;top:calc(100% + 4px);right:0;z-index:6;min-width:170px;padding:4px;background:var(--sub);
+border:1px solid var(--bd);border-radius:8px;box-shadow:0 8px 24px var(--shadow,rgba(0,0,0,.4))}
+.tmi{display:flex;flex-direction:column;width:100%;padding:5px 10px;border:0;border-radius:6px;background:none;color:var(--fg);
+font:13px var(--f);text-align:left;white-space:nowrap;cursor:pointer}
+.tmi:hover,.tmi:focus{background:var(--hover)}.tmi[disabled]{color:var(--mu);background:none;cursor:default}
+.tmn{font-size:11px;color:var(--mu)}.tmn:empty{display:none}
 .tctx{font:11px var(--m);color:var(--mu);border:1px solid var(--bdm);border-radius:2em;padding:0 6px;white-space:nowrap}
 .tctx.amber{color:var(--run);border-color:var(--run)}.tctx.red{color:var(--bad);border-color:var(--bad)}.tctx.hidden{display:none}
 .trun{font:11px var(--m);color:var(--mu);white-space:nowrap}.trun.diff{color:var(--run)}.trun.hidden{display:none}
@@ -274,7 +282,7 @@ border-bottom:0;border-radius:2px 2px 0 0}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}
 .tside{border-right:0;padding-right:0;max-height:240px}
 .tgrid,.tgrid.n3,.tgrid.n4{grid-template-columns:minmax(0,1fr);grid-template-rows:none;grid-auto-rows:minmax(360px,auto)}
-.tgrid.n3 .tterm{grid-row:auto}.tgrid.max{grid-auto-rows:70vh}}
+.tgrid.n3 .tcard:first-child{grid-row:auto}.tgrid.max{grid-auto-rows:70vh}}
 /* Terminal tab: a repo row's plans button (right edge, quiet like the trash can) and the board's plans dialog */
 .trepow .trepo{padding-right:34px}
 .tplans{position:absolute;top:12px;right:5px;min-width:22px;height:24px;display:flex;align-items:center;justify-content:center;gap:4px;

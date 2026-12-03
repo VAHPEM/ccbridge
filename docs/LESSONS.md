@@ -213,10 +213,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A worker's uncommitted tree after main moved
 - **Trap:** finishing a worktree whose files other tasks changed on main meanwhile.
 - **Showed up:** one task's docs conflicted with two tasks merged while it ran.
-- **Rule:** the worker updates its own tree: note `git rev-parse HEAD` (the old base), `git stash push -m <task id>`
-  (tracked files only, never `-u`: beacon's wiring is untracked), `git merge --ff-only main`, restore, resolve,
-  re-test. The stash list is shared by every worktree of the repo: restore your own entry with
-  `git stash apply <sha>` and drop that one, never a bare `pop`.
+- **Rule:** the worker runs `git merge --no-commit --no-ff main` in its worktree, resolves, re-tests and leaves the
+  merge staged; `task finish` completes the merge commit. If main moves again, finish commits the branch and refuses
+  the merge: the worker merges main again (never reset, abort or `git stash -u`).
 - At finish, when main changed `CLAUDE.md`, teardown keeps `CLAUDE.md.beacon-bak` (it holds the old text, so it
   differs): compare it with `git show <old base>:CLAUDE.md` before deleting it.
 
@@ -316,9 +315,55 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## Review the fix rounds too
 - **Trap:** reviewing a change once and merging its fixes unreviewed.
 - **Showed up:** independent reviews with demos found 10 real defects in the Eureka run (lost releases, python 3.9,
-  APFS case, terminal-REQ visibility, path identity, leftover wiring), several in fixes of earlier findings.
-- **Rule:** keep reviewing the fix rounds of an important change.
+  APFS case, terminal-REQ visibility, path identity, leftover wiring), several in fixes of earlier findings. The
+  2 Dec run: high-severity ones in every round (AppleScript injection through a folder name, lost orchestrator rules,
+  forged log provenance, a running turn killed after a compact).
+- **Rule:** review every important change, and keep reviewing its fix rounds.
 
 ## Run whole suites serially while jobs run
 - **Trap:** the parallel whole suite (`tests/run_parallel.py`) next to worker jobs: three Mac reboots happened then.
 - **Rule:** while jobs run, `python3 -m pytest -q tests`.
+
+## A problem marked done can be broken by a later edit
+- **Trap:** trusting the ledger's "done" at finish.
+- **Showed up:** workers closed problems, then later edits broke what those verifies had checked.
+- **Rule:** the orchestrator re-runs every verify itself before `task finish`.
+
+## New modules and board API fields have tests elsewhere
+- **Trap:** a verify that runs only the task's own tests.
+- **Showed up:** both of these broke main or a merge in one run.
+- **Rule:** a task that adds a module or a board API field puts `tests/test_claude_md.py` and `tests/test_webapi.py`
+  in its verify.
+
+## Claude Code permission rules under `--permission-mode dontAsk`
+- **Trap:** guessing what an allow rule covers (live-checked with Claude Code 2.1.334).
+- **Showed up:** `Write(//f)` did not let the Write tool write `f`.
+- **Rule:** use `Edit(//f)` (Edit rules cover every file-editing tool). `//` = absolute path; a single leading `/` is
+  relative to the settings source. `--setting-sources ""` keeps user / project / local settings out. `--max-turns` is
+  accepted though hidden from `--help`. A prompt right after the variadic `--tools <list>` is swallowed.
+
+## zsh: `$?` after a command substitution
+- **Trap:** `echo "$(cmd) rc=$?"`: `$?` is the substitution's status.
+- **Showed up:** the orchestrator misread demo results.
+- **Rule:** capture `rc=$?` on its own line first.
+
+## Long Desktop Commander waits drop the bridge
+- **Trap:** one orchestrator wait longer than about 140 s.
+- **Showed up:** the bridge dropped.
+- **Rule:** keep each wait under 120 s and poll output files.
+
+## `pkill -f` hits other workers' suites
+- **Trap:** stopping a test suite with `pkill -f <pattern>`: workers run suites too.
+- **Rule:** find the pid with `lsof` on the suite's output file and kill that one.
+
+## A repo rename leaves auto memory behind
+- **Trap:** expecting Claude Code's auto memory to follow a renamed repo.
+- **Showed up:** it stayed under the old path key (`~/.claude/projects/-<old path>/memory`).
+- **Rule:** rename with `ccbridge repo rename` (`termproject.follow` carries it; `rename.log` says what happened);
+  after a rename by hand, carry the folder to the new path key yourself. A folder two repos share stays.
+
+## An automatic follow-up can break the repo's docs tests
+- **Trap:** a token-audit follow-up whose checklist checks only its own edit.
+- **Showed up:** one edited `CLAUDE.md` past its size limit.
+- **Rule:** a follow-up's checklist must include the repo's own docs tests. **Open item:** the code does not add them
+  yet; run them when verifying a follow-up.

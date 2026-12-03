@@ -305,6 +305,9 @@ def needs_of(run, g, t):
                             text=_cut(f"{_str(n.get('id'))} proposed, waits for accept / reject: "
                                       f"{_str(n.get('title'))}")))
     st = run["status"]
+    if st == "held":            # `tasks.HELD`: a token-audit follow-up nobody has started; board.js words this kind
+        out.append(dict(base, kind="audit_followup", node=None, text=_cut(
+            "token audit: apply safe changes waiting for this repo's orchestrator: `ccbridge task continue " + run["id"] + "`")))
     settled = bool(probs) and all(n.get("status") in SETTLED for n in probs)
     if not any(n["who"] == "orchestrator" for n in out) and (st == "review" or (st in ("plan", "needs_orchestrator") and settled)):
         out.append(dict(base, kind="finish", node=None,

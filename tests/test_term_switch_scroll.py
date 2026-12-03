@@ -66,7 +66,7 @@ class TestSwitchScroll(TermBase):
         self.assertEqual(out["after"], [1000, 1006, 1049, 2004])      # mouse tracking again: the wheel reaches Claude
         self.assertEqual(out["shell"], [])                             # per pane: the shell never set them
         self.assertTrue(out["exact"])
-        self.assertGreaterEqual(out["disposed"], 4)                    # the old xterms are gone (not the cause)
+        self.assertGreaterEqual(out["disposed"], 3)                    # the old xterms are gone (not the cause)
 
     def test_term_switch_scroll_modes_turned_off_stay_off(self):
         out = self.page(self.replay("printf '\\033[?1049h\\033[?1000h\\033[?1006h\\033[?1000l'"))

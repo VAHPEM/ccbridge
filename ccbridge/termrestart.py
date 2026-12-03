@@ -110,28 +110,47 @@ def _shell_children(pid):
     return [p for p in seen if "/shell-snapshots/" in cmd.get(p, "")]
 
 
+def _turn(act):
+    """Why the session with hook record `act` (activity.json, not empty) is in the middle of something, else ""."""
+    if act.get("state") != "idle":
+        return "waiting for Ve's answer" if act.get("state") == "waiting" else "turn running"
+    return "subagents running" if act.get("agents") else ""
+
+
+def _background(d):
+    """Why a Bash command of the pane in dir `d` still runs, or may (the process list could not be read), else ""."""
+    child = termsess.read_state(d).get("child_pid")
+    bg = _shell_children(child) if isinstance(child, int) else None
+    return "process list unavailable" if bg is None else "background command running" if bg else ""
+
+
+def busy(d):
+    """What a restart of the pane in dir `d` would cut off now, for the page's question before it: "" = nothing known,
+    None = the same without a hook record (a pane from before the hooks). It looks at the processes itself: the last
+    round's outcome (`_last`) names only the first reason it met ("auto restart off", "typed recently"), not what
+    runs. One `ps` per read, of a stale pane only (`marker`)."""
+    act = _json(Path(d) / "activity.json")
+    why = _turn(act) if act else ""
+    if not why and _json(Path(d) / "input.json").get("draft") is True:
+        why = "unsent input in the pane"
+    return why or _background(d) or ("" if act else None)
+
+
 def idle(d, now=None):
     """-> (idle?, why not) of the pane in dir `d` (see the module docstring)."""
     now = time.time() if now is None else now
     act = _json(Path(d) / "activity.json")
     if not act:
         return False, "no hook signal yet"
-    if act.get("state") != "idle":
-        return False, "waiting for Ve's answer" if act.get("state") == "waiting" else "turn running"
-    if act.get("agents"):
-        return False, "subagents running"
+    if _turn(act):
+        return False, _turn(act)
     typed = _json(Path(d) / "input.json")
     if isinstance(typed.get("at"), (int, float)) and now - typed["at"] < QUIET:
         return False, "typed recently"
     if typed and typed.get("draft") is not False:          # a host before drafts were recorded: unknown, wait
         return False, "unsent input in the pane"
-    child = termsess.read_state(d).get("child_pid")
-    bg = _shell_children(child) if isinstance(child, int) else None
-    if bg is None:
-        return False, "process list unavailable"
-    if bg:
-        return False, "background command running"
-    return True, ""
+    why = _background(d)
+    return not why, why
 
 
 def wired(repo):
@@ -328,13 +347,14 @@ def check_all(cfg=None):
 
 
 def marker(key, pane):
-    """The board's `rules` entry of a running claude / Eureka pane: {"stale", "auto", "waiting", "last"}."""
+    """The board's `rules` entry of a running claude / Eureka pane: {"stale", "auto", "waiting", "busy", "last"}."""
     d = termsess.pane_path(key, pane)
     rec = _json(d / "started.json")
     if not rec:
         return None
     is_stale, auto = stale(rec) if rec.get("repo") and rec.get("pane") else (True, False)
     return {"stale": is_stale, "auto": auto, "waiting": _last.get((key, pane)) if is_stale else None,
+            "busy": busy(d) if is_stale else None,
             "last": last_restart(rec.get("repo"), pane)}
 
 

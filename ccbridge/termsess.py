@@ -10,8 +10,8 @@ is kept in memory: after a board server restart a pane whose socket accepts a co
 one whose host is gone reads its state.json; a host that died without recording its end reads as "exited" with
 exit code null. `start` is idempotent (a running pane is left alone, `fresh` ignored); the child's command always
 comes from `termlaunch.pane_command` (`fresh` passed, and the pane's remembered model / effort); a launcher that
-does not import is a TermError, not a shell. `listed(key)`: panes 0 and 1 always, panes 2-6 only while they have a
-state.json (started once and not forgotten); `forget(key, pane)` (pane >= 2): stop, then remove the pane's directory.
+does not import is a TermError, not a shell. `listed(key)`: pane 1 always, the others only while they have a
+state.json (started once and not forgotten); `forget(key, pane)` (any pane but 1): stop, then remove the pane's directory.
 `prefs` / `set_prefs`: the pane's model / effort choice in its `prefs.json` (kept across starts, gone on forget).
 `started`: the --model / --effort the running host was started with (`started.json`, from its argv; it also keeps
 the pane's key, repo, number and `termrestart.fingerprint` of the rules it loaded). `prelude` / `restart`: see start.
@@ -34,7 +34,7 @@ from . import config, proctree, ptyhost
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
-ALWAYS = (0, 1)                    # listed even before their first start
+ALWAYS = (1,)                      # listed even before its first start, never closed
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
@@ -344,15 +344,15 @@ def attach(key, pane, repo_path=None):
 
 
 def listed(key):
-    """The panes the page shows: 0 and 1, and every other pane with a state.json (started, not forgotten)."""
+    """Pane 1, and every other pane with a state.json (started, not forgotten); the page shows pane 0 only running."""
     return [p for p in PANES if p in ALWAYS or (pane_path(key, p) / "state.json").exists()]
 
 
 def forget(key, pane, keep=None):
-    """Close pane >= 2: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten".
+    """Close a pane other than 1: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten".
     `keep()` (optional) is asked under the pane's lock right before the stop: true -> nothing changes, "kept"."""
     if not isinstance(pane, int) or isinstance(pane, bool) or pane not in PANES or pane in ALWAYS:
-        raise ValueError(f"only panes {PANES[len(ALWAYS)]}..{PANES[-1]} can be closed, got {pane!r}")
+        raise ValueError(f"only panes 0 and 2..{PANES[-1]} can be closed, got {pane!r}")
     with _lock(key, pane):
         if keep is not None and keep():
             return "kept"

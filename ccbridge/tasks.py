@@ -21,6 +21,7 @@ from pathlib import Path
 from . import config, jobs
 
 FINAL = ("done", "abandoned")
+HELD = "held"        # created without a start (`create_task(start=False)`): no job, no queue place until `task continue`
 
 
 class Task:
@@ -66,7 +67,8 @@ class Task:
     def status(self):
         """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start | lost (a race
         sibling that lost the race: stopped, out of the queue) | stopped (a race sibling that never started, after
-        its race reopened) | waiting_req (`task new --after REQ`: no job, no queue place until the REQ ends)."""
+        its race reopened) | waiting_req (`task new --after REQ`: no job, no queue place until the REQ ends) | held
+        (created without a start: only `task continue` starts it; its first job ends the state)."""
         d = self.data
         st = d.get("status") or "new"
         if st in FINAL or st in ("queued", "failed_to_start", "lost", "waiting_req"):

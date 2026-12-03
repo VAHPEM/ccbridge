@@ -1,10 +1,11 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
-   then a split view of up to 4 cards (no tab strip): 2 panes = Terminal (pane 0, a plain shell) | Claude Code 1 side
-   by side; 3 = the Terminal on the left, Claude Code 1 and 2 stacked on the right; 4 = a 2x2 grid. "+" (title row)
-   starts the next free Claude pane (1-3, MAX_SHOWN) and switches the layout, disabled at 4; an extra pane's header x
+   then a split view of up to 4 cards (no tab strip): 1 card fills the area, 2 are side by side, 3 = the first on the
+   left and two stacked on the right, 4 = a 2x2 grid. Opening a repo starts Claude Code 1 (pane 1) only. "+" (title
+   row) opens a menu: "Claude Code" starts the next free Claude pane (1-3, MAX_SHOWN), "Terminal" the repo's one plain
+   shell (pane 0); an item at its limit is disabled and says why, "+" itself when both are. The shell's card shows only
+   while its pane runs (or ended by itself with the page open): Stop or x removes it. An extra pane's header x
    closes it after an in-page confirm and the layout shrinks; Maximize works per pane; every layout change refits the
-   terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor started. Opening a repo starts panes 0
-   and 1 only. Pane 7 (EUREKA_PANE) is the repo's Eureka orchestrator, opened and closed by ccbridge: while it is
+   terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor started. Pane 7 (EUREKA_PANE) is the repo's Eureka orchestrator, opened and closed by ccbridge: while it is
    listed it has a card titled "Eureka" (no Start / Stop, model selector or close x; the page only attaches to it),
    found by the 15 s poll; `cards()` (pure) gives the cards shown: with 3 Claude panes and Eureka the Terminal card is
    only hidden (its pane keeps running, nothing is POSTed for it) and shows again when pane 7 is gone. Each Claude card has a model / effort
@@ -30,24 +31,31 @@
   const MAX_CLAUDE = 6;                  // Claude panes 1..6 the server may report per repo
   const AUTO_STOP_HIDDEN = true;         // running panes above MAX_SHOWN are stopped on load (review R3 F8)
   const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
-  /** The split layout's grid class for n cards (Terminal included): n2 | n3 | n4. */
-  function layoutClass(n) { return "n" + Math.max(2, Math.min(MAX_SHOWN + 1, n | 0)); }
+  /** The split layout's grid class for n cards (Terminal included): n1 | n2 | n3 | n4. */
+  function layoutClass(n) { return "n" + Math.max(1, Math.min(MAX_SHOWN + 1, n | 0)); }
   const EUREKA_PANE = 7;                 // the repo's Eureka orchestrator: opened / closed by ccbridge, never by the page
   function paneDef(n) {
     return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" }
       : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
   }
-  /** The cards shown, in order, for the listed panes (numbers or {pane} entries): [0] + Claude panes 1..3 + [7] (the
-   *  Eureka pane, when listed) while that is at most 4 cards; with 3 Claude panes and the Eureka pane the shell is
+  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..3 + [7]
+   *  (the Eureka pane), each when open, while that is at most 4 cards; with 3 Claude panes and the Eureka pane the shell is
    *  left out ([1, 2, 3, 7]). Leaving it out is page-only: its pane keeps running and returns when pane 7 goes. */
   function cards(panes) {
     const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
     const claude = [];
     for (let n = 1; n <= MAX_SHOWN; n++) if (nums.has(n)) claude.push(n);
-    const out = [0].concat(claude, nums.has(EUREKA_PANE) ? [EUREKA_PANE] : []);
+    const out = (nums.has(0) ? [0] : []).concat(claude, nums.has(EUREKA_PANE) ? [EUREKA_PANE] : []);
     return out.length <= MAX_SHOWN + 1 ? out : out.slice(1);
   }
-  const AUTOSTART = [0, 1];              // opening a repo starts these (when not running); the rest only via "+"
+  /** Why "+" cannot add a pane of `kind` ("claude" | "shell") to the open panes (numbers), or "" when it can. */
+  function plusLimit(kind, nums) {
+    if (kind === "claude") return [1, 2, 3].every((n) => nums.includes(n)) ? "at most " + MAX_SHOWN + " Claude Code panes" : "";
+    return nums.includes(0) ? "already open" : cards(nums.concat([0])).includes(0) ? "" : "no room: close a Claude Code pane first";
+  }
+  const PLUS_KINDS = [["claude", "Claude Code"], ["shell", "Terminal"]];
+  const PLUS_FULL = "Every pane is open (Terminal and " + MAX_SHOWN + " Claude Code): close one first";
+  const AUTOSTART = [1];                 // opening a repo starts these (when not running); the rest only via "+"
   const PANES = AUTOSTART.map(paneDef);
   const MODELS = ["default", "opus", "sonnet", "haiku", "fable"];
   const EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
@@ -68,6 +76,7 @@
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
     "this Mac run the command below; it opens this page with the secret, which this browser then keeps as a " +
     "cookie (30 days).";
+  const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
   // xterm theme key -> the board's CSS variable (board.css :root, dark and light) and a fallback
@@ -156,15 +165,22 @@
   }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
-  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, last: {at, mode, reason}|null}, or null. */
+  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, last: {at, mode, reason}|null}, or null. */
   function rulesOf(x) {
     if (!x || typeof x !== "object") return null;
     const l = x.last && typeof x.last === "object" && typeof x.last.at === "number" ? x.last : null;
-    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting),
+    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting), busy: str200(x.busy),
       last: l ? { at: l.at, mode: l.mode === "summary" ? "summary" : "resume", reason: str200(l.reason) || "" } : null };
   }
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
-  /** The server's pane list -> entries for panes 0, 1 and every other listed pane (2..6, and 7: Eureka), in pane order. */
+  /** What restarting a pane with these `rules` / this waiting kind would cut off, as far as ccbridge knows, or "". */
+  function restartCuts(rules, waits) {
+    if (waits) return "it waits for your answer (" + WAIT_KINDS[waits] + ")";
+    const b = rules && rules.busy;
+    return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
+      : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
+  }
+  /** The server's pane list -> entries for pane 1 and every other listed pane (0, 2..6, and 7: Eureka), in pane order. */
   function normalizePanes(j) {
     const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
     for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
@@ -242,7 +258,7 @@
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
@@ -257,7 +273,7 @@
     const RO = env.ResizeObserver || win.ResizeObserver || null;
     const S = { made: {}, repos: null, reposErr: "", reposBusy: false, reposTimer: null, q: "", key: null, open: null, shown: false,
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
-      locked: false, loginP: null, loginErr: "", grid: null, plus: null, dlg: null,
+      locked: false, loginP: null, loginErr: "", grid: null, plus: null, menu: null, dlg: null,
       pollTimer: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
       waiting: new Map() };
 
@@ -283,7 +299,7 @@
      *  button. */
     function dlgKey(e) {
       const d = S.dlg;
-      if (!d || !d.box.parentNode) return;
+      if (!d || !d.box.parentNode) { menuKey(e); return; }
       const stop = () => { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
       if (e.key === "Escape") { stop(); d.cancel(); }
       else if (e.key === "Tab") {
@@ -298,7 +314,41 @@
       }
     }
     function focusable(x) { return x.tagName === "BUTTON" && !x.disabled; }
-    if (doc.addEventListener) doc.addEventListener("keydown", dlgKey, true);
+    /** The open "+" menu's keys: arrows / Home / End move, Enter chooses (Space: the browser's click), Escape closes
+     *  it back to "+", Tab closes it and moves on. ArrowDown on "+" opens it. */
+    function menuKey(e) {
+      const stop = () => { if (e.preventDefault) e.preventDefault(); if (e.stopPropagation) e.stopPropagation(); };
+      const m = S.menu;
+      if (!m) {
+        if (e.key === "ArrowDown" && S.plus && doc.activeElement === S.plus && !S.plus.disabled) { stop(); openMenu(); }
+        return;
+      }
+      if (e.key === "Escape") { stop(); closeMenu(true); return; }
+      if (e.key === "Tab") { closeMenu(true); return; }       // the browser then moves on from "+"
+      const f = m.items.map((x) => x.b).filter(focusable);
+      const i = f.indexOf(doc.activeElement);
+      if (e.key === "Enter") {
+        if (i < 0) return;
+        stop();
+        if (!e.repeat) f[i].click();                          // a held Enter that opened the menu chooses nothing
+        return;
+      }
+      const to = e.key === "ArrowDown" ? (i + 1) % f.length : e.key === "ArrowUp" ? (i <= 0 ? f.length : i) - 1
+        : e.key === "Home" ? 0 : e.key === "End" ? f.length - 1 : null;
+      if (to === null) return;
+      stop();
+      if (f[to]) f[to].focus();
+    }
+    /** A press outside the open "+" menu closes it (the press itself still does what it does). */
+    function menuPress(e) {
+      if (!S.menu) return;
+      for (let n = e.target; n; n = n.parentNode) if (n === S.menu.wrap) return;
+      closeMenu(false);
+    }
+    if (doc.addEventListener) {
+      doc.addEventListener("keydown", dlgKey, true);
+      doc.addEventListener("mousedown", menuPress, true);
+    }
 
     // ---- the persistent skeleton
     const host = el("div", "term");
@@ -637,6 +687,7 @@
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
+      if (p.bRules) setDisabled(p.bRules, p.busy || p.checking);
       paintStarted(p);
       paintRules(p);
     }
@@ -657,7 +708,9 @@
       const seq = ++p.startSeq;
       api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)).then((j) => {
         if (!alive(p) || seq !== p.startSeq) return;
-        p.started = paneState(normalizePanes(j), p.def.pane).started;
+        const s = paneState(normalizePanes(j), p.def.pane);
+        p.started = s.started;
+        p.rules = s.rules || null;                  // the new session's: a stale marker is gone
         paint(p);
       }, () => null);                               // the next poll reads it
     }
@@ -684,7 +737,7 @@
         p.bMax.textContent = on ? "Restore" : "Maximize";
         p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
       }
-      if (S.plus) setDisabled(S.plus, !S.ready || claudePanes().length >= MAX_SHOWN || freePane() === null);   // ready: panes list read
+      paintPlus();
       for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
     function closeWs(p) {
@@ -753,6 +806,7 @@
       if (!alive(p) || p.busy) return;
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); paint(p); return; }
       if (st.state !== "running" && p.def.kind === "eureka") { p.state = st.state; setMsg(p, ""); paint(p); return; }  // ccbridge's
+      if (st.state !== "running" && p.def.kind === "shell") { removePane(p); return; }   // stopped meanwhile: only "+" starts one
       if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
       if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; paint(p); attach(p); }
     }
@@ -814,6 +868,7 @@
         p.exitCode = null;
         setMsg(p, "");
         p.started = undefined;
+        p.rules = null;
         refreshStarted(p);
         if (p.hint) p.hint.className = "thint hidden";   // the saved model / effort now applies
         return true;
@@ -855,7 +910,52 @@
       if (p.busy || p.state === "running") return;
       doStart(p, false).then((ok) => { if (ok) reattach(p); });
     }
-    function onStop(p) { if (!p.busy && p.state === "running") doStop(p); }
+    function onStop(p) {
+      if (p.busy || p.state !== "running") return;
+      doStop(p).then((ok) => { if (ok && alive(p) && p.def.kind === "shell") removePane(p); });   // a stopped shell has no card
+    }
+    /** The rules marker's "Restart" (one click): the pane's state is read again, then what Ve would do by hand: stop,
+     *  and start resuming the same conversation. Asks first when ccbridge knows of something this would cut off; an
+     *  answer counts only for what was asked: the state is read again, and a pane ccbridge restarted is left alone. */
+    async function onRulesRestart(p) {
+      if (p.busy || p.checking || p.state !== "running") return;
+      const seq = p.startSeq;
+      const same = () => alive(p) && !p.busy && p.state === "running" && p.startSeq === seq;   // not restarted meanwhile
+      for (let agreed = ""; ;) {
+        let cuts = "";
+        p.checking = true;
+        paint(p);
+        try {
+          const j = await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key));
+          if (!alive(p)) return;
+          gotWaiting(j);
+          const w = (S.waiting.get(p.key) || []).find((x) => x.pane === p.def.pane);
+          const s = paneState(normalizePanes(j), p.def.pane);
+          if (!same() || s.state !== "running") return;     // ended, or ccbridge is restarting it right now
+          if (!s.rules) throw new Error("no rules record");
+          if (!s.rules.stale) {                             // ccbridge restarted it since the last read
+            p.rules = s.rules;
+            p.started = s.started;
+            return;
+          }
+          cuts = restartCuts(s.rules, w && w.kind);
+        } catch (e) {
+          if (alive(p)) setMsg(p, "Not restarted: its state could not be read: " + String(e && e.message || e));
+          return;
+        } finally {
+          p.checking = false;
+          if (alive(p)) paint(p);
+        }
+        if (!cuts || cuts === agreed) break;
+        const answer = ask("Restart " + p.def.title + " now? ccbridge sees: " + cuts + ". The restart cuts that off; the conversation continues.", "Restart");
+        S.dlg.owner = p;
+        S.dlg.rules = true;                                 // dropped once the marker goes (paintRules)
+        if (!(await answer) || !same()) return;
+        agreed = cuts;
+      }
+      if (!(await doStop(p)) || !alive(p) || p.busy) return;
+      if (await doStart(p, false)) reattach(p);
+    }
     async function onNew(p) {
       if (p.busy) return;
       if (p.state === "running") {
@@ -894,10 +994,57 @@
       for (let n = 2; n <= MAX_SHOWN; n++) if (!paneBy(n)) return n;
       return null;
     }
-    /** "+": the next free Claude pane gets a card (the layout grows), focus and a start (its number is taken at once,
-     *  so a double click or a close in flight never hands out one number twice). */
-    function onPlus() {
-      const n = freePane();
+    const openNums = () => S.panes.map((p) => p.def.pane);
+    /** "+" and its open menu's items: disabled at the limits (`plusLimit`), with the reason. */
+    function paintPlus() {
+      if (!S.plus) return;
+      const why = PLUS_KINDS.map(([k]) => plusLimit(k, openNums()));
+      const full = why.every((w) => w);
+      setDisabled(S.plus, !S.ready || full);                  // ready: the panes list was read
+      S.plus.setAttribute("title", S.ready && full ? PLUS_FULL : "New pane: Claude Code or Terminal");
+      if (!S.menu) return;
+      if (full) { closeMenu(false); return; }
+      S.menu.items.forEach((x, i) => {
+        setDisabled(x.b, !!why[i]);
+        x.note.textContent = why[i];
+      });
+    }
+    function openMenu() {
+      if (S.menu || !S.plus || S.plus.disabled) return;
+      const box = el("div", "tmenu");
+      box.setAttribute("role", "menu");
+      box.setAttribute("aria-label", "new pane");
+      const items = PLUS_KINDS.map(([k, word]) => {
+        const b = button("tmi", null, null, () => { closeMenu(false); onPlus(k); });
+        b.setAttribute("role", "menuitem");
+        b.setAttribute("tabindex", "-1");
+        const note = el("span", "tmn", "");
+        b.append(el("span", null, word), note);
+        return { b, note };
+      });
+      box.append(...items.map((x) => x.b));
+      const wrap = S.plus.parentNode;
+      wrap.append(box);
+      S.menu = { wrap, box, items };
+      S.plus.setAttribute("aria-expanded", "true");
+      paintPlus();
+      const first = items.find((x) => focusable(x.b));
+      if (first) first.b.focus();
+    }
+    function closeMenu(back) {
+      const m = S.menu;
+      if (!m) return;
+      S.menu = null;
+      if (m.box.parentNode) m.box.parentNode.removeChild(m.box);
+      if (!S.plus) return;
+      S.plus.setAttribute("aria-expanded", "false");
+      if (back && S.plus.focus) S.plus.focus();
+    }
+    /** A choice of the "+" menu: the next free Claude pane, or the shell (pane 0), gets a card (the layout grows), focus
+     *  and a start (its number is taken at once, so a double click or a close in flight never hands it out twice). */
+    function onPlus(kind) {
+      if (plusLimit(kind, openNums())) return;
+      const n = kind === "shell" ? 0 : freePane();
       if (n === null || S.open === null || !S.ready) return;   // before the list: a known pane would be mounted twice
       const p = buildPane(paneDef(n), S.open, S.gen);
       if (S.max !== null) S.max = null;          // the new pane is seen at once
@@ -912,11 +1059,14 @@
       });
     }
     async function onClose(p) {
-      if (p.busy || !alive(p) || p.def.pane < 2 || p.def.kind !== "claude") return;
+      if (p.busy || !alive(p) || !p.bClose) return;
+      const sh = p.def.kind === "shell";
       const lost = [["model", p.model], ["effort", p.effort]].filter((x) => x[1]);       // Close drops them
       const gone = lost.length ? " Its " + lost.map((x) => x[0] + " choice (" + x[1] + ")").join(" and ")
         + (lost.length > 1 ? " are" : " is") + " forgotten." : "";
-      if (!(await ask("Close " + p.def.title + "? Its session is stopped and the layout shrinks." + gone, "Close")) || !alive(p) || p.busy) return;
+      const text = sh ? "Close Terminal? Its shell and everything it runs are stopped."
+        : "Close " + p.def.title + "? Its session is stopped and the layout shrinks." + gone;
+      if (!(sh && p.state !== "running") && (!(await ask(text, "Close")) || !alive(p) || p.busy)) return;   // an ended shell: at once
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       closeWs(p);
@@ -996,7 +1146,7 @@
       return s;
     }
     function buildPane(def, key, gen) {
-      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, ws: null, opened: false, retries: 0, seq: 0,
+      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, opened: false, retries: 0, seq: 0,
         timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
         model: null, effort: null, ctx: null, today: 0,
         started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };
@@ -1019,7 +1169,8 @@
         p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
         p.runEl = el("span", "trun hidden");
         p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
-        p.waitEl = el("span", "twait hidden");
+        p.bRules = button("tb", "Restart", "restart " + def.title + " with the current rules", () => { onRulesRestart(p); });
+        p.waitEl = el("span", "twait hidden");                 // bRules is in the header only while the pane is stale
         hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
       } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
         p.bStart = p.bStop = p.bNew = null;
@@ -1033,7 +1184,7 @@
       }
       p.bMax = button("tb", "Maximize", null, () => onMax(p));
       hd.append(p.bMax);
-      if (def.pane >= 2 && def.kind === "claude") {   // the extra panes close (0 and 1 always stay; Eureka: ccbridge)
+      if (def.pane !== 1 && def.kind !== "eureka") {   // the extra panes close (1 always stays; Eureka: ccbridge)
         p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
         p.bClose.setAttribute("title", "Close " + def.title);
         hd.append(p.bClose);
@@ -1078,14 +1229,14 @@
       if (S.max === p.def.pane) S.max = null;
       paintGrid();
     }
-    /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read. */
+    /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read (its rules
+     *  marker then is the old session's too). */
     function apply(p, s, keep, keepRun) {
       if (!keep) { p.model = s.model; p.effort = s.effort; }
-      if (!keepRun) p.started = s.started;
+      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; }
       p.ctx = s.context_tokens;
       p.today = s.tokens_today;
       if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }
-      p.rules = s.rules || null;
       paintMeter(p);
       paintStarted(p);
       paintRules(p);
@@ -1109,19 +1260,29 @@
       if (S.shown) renderList();
       for (const p of S.panes) paintWait(p);
     }
-    /** The rules marker: a stale pane ("rules updated: restarts when idle"), else its last restart for 10 minutes. */
+    /** The rules marker: a stale pane (with its "Restart" button; the Eureka pane has none: ccbridge opens and closes
+     *  it), else its last restart for 10 minutes. */
     function paintRules(p) {
       if (!p.rulesEl) return;
       const r = p.state === "running" ? p.rules : null;
       const recent = r && r.last && Date.now() / 1000 - r.last.at < 600 ? r.last : null;
-      const text = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle" : "rules updated: restart to apply")
+      const text = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle"
+        : p.bRules ? "rules updated: Restart to apply (keeps the conversation)" : "rules updated: restart to apply")
         : recent ? "restarted: rules updated" : "";
       const tip = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
-        : "Started before ccbridge recorded rule fingerprints: restart it yourself to load the current rules")
+        : "Started before ccbridge recorded rule fingerprints: it never restarts by itself") + (p.bRules ? ". " + NOT_SLASH : "")
         : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : "same conversation") + ")" : "";
       if (p.rulesEl.textContent !== text) p.rulesEl.textContent = text;
       p.rulesEl.className = "tctx amber" + (text ? "" : " hidden");
       p.rulesEl.setAttribute("title", tip);
+      if (!p.bRules) return;
+      const show = !!(r && r.stale);
+      if (!show && S.dlg && S.dlg.rules && S.dlg.owner === p) S.dlg.done(false);   // its question is about a session that is gone
+      if (show) {
+        p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Stops the pane now, even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
+          : "Stops the pane (asks first when a turn runs or it waits for you)") + " and starts it again with the same conversation");
+        if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
+      } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }
     /** Every POLL_MS while a repo is open: the context meters (and remembered choices) again. */
     function schedulePoll() {
@@ -1201,6 +1362,7 @@
     }
     function closeRepo() {
       S.gen++;
+      closeMenu(false);
       dropAsk();
       if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
       for (const p of S.panes) dispose(p);
@@ -1219,13 +1381,15 @@
       S.open = repo.key;
       const grid = el("div", "tgrid");
       S.grid = grid;
-      S.plus = button("tplus", "+", "new Claude Code session", () => onPlus());
-      S.plus.setAttribute("title", "New Claude Code pane (at most " + MAX_SHOWN + ")");
+      S.plus = button("tplus", "+", "new pane", () => { if (S.menu) closeMenu(true); else openMenu(); });
+      S.plus.setAttribute("aria-haspopup", "menu");
+      S.plus.setAttribute("aria-expanded", "false");
+      const plusBox = el("span", "tplusw");                   // the menu opens under "+", inside this box
+      plusBox.append(S.plus);
       S.panes = [];
-      addPane(buildPane(paneDef(0), repo.key, gen));
       addPane(buildPane(paneDef(1), repo.key, gen));
       const title = el("div", "ttitle");
-      title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), S.plus);
+      title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), plusBox);
       main.replaceChildren(title, grid);
       paintGrid();
       const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key))
@@ -1233,7 +1397,8 @@
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
         if (!st.error) {      // every shown Claude pane (2..3) the server still knows (running or exited) gets its card;
-          // panes 4-6 (the 6-pane era) are neither shown nor started
+          // panes 4-6 (the 6-pane era) are neither shown nor started; the shell only while it runs
+          if (st.some((s) => s.pane === 0 && s.state === "running")) addPane(buildPane(paneDef(0), repo.key, gen));
           for (const s of st) if (s.pane >= 2 && s.pane <= MAX_SHOWN && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
           if (st.some((s) => s.pane === EUREKA_PANE)) addPane(buildPane(paneDef(EUREKA_PANE), repo.key, gen));
           // never the shell nor the Eureka pane: only the 6-pane era's 4..6
@@ -1254,7 +1419,7 @@
           p.busy = false;
           if (p.def.kind !== "shell") apply(p, s);
           paint(p);
-          // panes 0 and 1 start when they do not run; others (2-3) only via "+" or their own Start
+          // pane 1 starts when it does not run; others (0, 2-3) only via "+" or their own Start
           const go = p.state === "running" ? Promise.resolve(true)
             : AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
           go.then((ok) => { if (ok) attach(p); });
@@ -1280,7 +1445,7 @@
         line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
       };
       say(panes.length + " hidden pane" + (panes.length > 1 ? "s" : "") + " running (Claude Code " + panes.join(", ") + ") ");
-      title.insertBefore(line, S.plus);
+      title.insertBefore(line, S.plus.parentNode);
       if (AUTO_STOP_HIDDEN) stopAll();
       else line.append(button("tb", "Stop", "stop the hidden panes", () => { stopAll(); }));
     }
@@ -1307,7 +1472,7 @@
       const repo = S.key ? S.repos.find((r) => r.key === S.key) : null;
       if (repo) { S.at = { key: repo.key, path: repo.path }; S.gone = 0; if (S.open !== repo.key) openRepo(repo); return; }
       if (S.key) placeholder("Unknown repository: " + S.key);
-      else placeholder(S.repos.length ? "Pick a repository on the left: a terminal and a Claude Code session open there (+ adds more sessions)." : "No repositories.");
+      else placeholder(S.repos.length ? "Pick a repository on the left: a Claude Code session opens there (+ adds Claude Code or Terminal panes)." : "No repositories.");
     }
 
     /** The Terminal route shows `key` (null: none picked). Idempotent: the board calls it on every render. */

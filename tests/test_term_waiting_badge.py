@@ -50,7 +50,7 @@ class TestPageWaiting(unittest.TestCase):
 
     def test_term_waiting_badge_list_header_and_title_follow_the_poll(self):
         out = self.node("""
-          const t = await H.boot({hash: "#/terminal/ccbridge"});
+          const t = await H.boot({shell: true, hash: "#/terminal/ccbridge"});
           await t.openAll();
           const before = [rows(t), heads(t), t.doc.title];
           t.ts.waiting = {ccbridge: [{pane: 1, kind: "permission", at: 5}], mast: [{pane: 3, kind: "asked", at: 6},

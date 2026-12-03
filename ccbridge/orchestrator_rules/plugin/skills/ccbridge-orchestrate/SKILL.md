@@ -167,6 +167,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   fix round the same demos must fail: copy the whole `review/` folder (missing helper: exit 1) and require
   the demo's own FIXED line, not only `test $? -eq 1`. Close it with `--no-commit`. Review fix rounds of important
   changes too.
+- while the A/B experiment is on, create reviews, docs and research tasks with `--no-ab`.
 
 ## 7. Token discipline
 - Wait with Monitor + `ccbridge watch`; read digests, `questions`, `problems` and one `board` line per task; never
@@ -293,11 +294,10 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   only Ve answers it.
 
 ## 15. Lessons
-- Rule changes restart idle panes; ccbridge never types into one.
 - Permission rules under `dontAsk`: allow `Edit(//f)`, not `Write(//f)`; `//` is absolute, `/` relative to the
   settings source; `--setting-sources ""` drops user / project / local settings; no prompt right after `--tools`.
 - Desktop Commander waits: under 120 s each (140 s drops the bridge); poll output files.
-- Never `pkill -f` a suite (workers run suites too): find the pid with `lsof` on its output file.
+- Never `pkill -f` a suite: find the pid with `lsof` on its output file.
 - One contract split across parallel tasks: an integration check with nothing faked before live acceptance.
 - A reviewer's demo of a contract you then change cannot be the verify: write a test-based one.
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.

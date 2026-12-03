@@ -318,6 +318,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   APFS case, terminal-REQ visibility, path identity, leftover wiring), several in fixes of earlier findings. The
   2 Dec run: high-severity ones in every round (AppleScript injection through a folder name, lost orchestrator rules,
   forged log provenance, a running turn killed after a compact).
+- **Showed up:** 3 Dec, the fix-round reviews found 3 new defects (Trash) and 6 (board).
 - **Rule:** review every important change, and keep reviewing its fix rounds.
 
 ## Run whole suites serially while jobs run
@@ -392,3 +393,22 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** reading a timing failure in the first minutes after the Mac restarts (load average ~40) as a regression.
 - **Showed up:** `test_board_subprocess_count` and similar timing tests can fail once then.
 - **Rule:** re-run the file before concluding.
+
+## A main merged mid-suite invalidates the suite
+- **Trap:** reading a whole suite's failures when main moved while it ran.
+- **Showed up:** 3 Dec 13:37, another orchestrator merged into main the minute a suite started; 108 failures came
+  from mixed code (an old module rejected a config key written by new code).
+- **Rule:** note `git rev-parse HEAD` when a suite starts and ends; if it moved, discard and re-run.
+
+## One home per demo case
+- **Trap:** a review demo that runs several cases in one temporary home.
+- **Showed up:** three cases shared one, so the first case's repo covered the later ones and the demo could never
+  report "fixed" (F12 of the board fix-round review).
+- **Rule:** give each case its own fresh home; the orchestrator checks a demo that cannot pass before bending the
+  product.
+
+## Review specs exclude the worker wiring from the copy
+- **Trap:** a reviewer's copy of the implementer's tree that takes the worker wiring along.
+- **Showed up:** a reviewer rsynced the tree with `.claude/` and `.mcp.json`, then could not delete its copy
+  (beacon's guard).
+- **Rule:** review specs copy with `--exclude .git --exclude .claude --exclude .mcp.json`.

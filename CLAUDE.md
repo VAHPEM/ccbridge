@@ -63,7 +63,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap / guard / argv / API |
 | `contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
-| `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos / rename / delete (Trash) / guards / `repo ...` |
+| `ccbridge/termrepos.py` / `termrename.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | repos, rename, its Claude data, delete, guards |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README): policy, tick, worker |

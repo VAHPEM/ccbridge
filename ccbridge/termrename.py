@@ -6,12 +6,11 @@ first) check everything and record the repo as "renaming" (`termrepos.put_status
 meanwhile); stop every pane 0..7 (`termsess.PANES`, both key forms, R2 B01) outside the locks; then under both locks
 again re-check (a task or job may have started meanwhile), move the folder and migrate what is keyed by its path (in
 every spelling of the folder, by identity: `spellings_of`) or name: the registry, `sessions.json`, the pane
-directories, this repo's Claude Code conversations (R2 B02: only the transcripts `sessions.json` maps to this repo or
-whose recorded `cwd` lies in it; the whole slug folder only when no other known repo shares it, by identity), the
-per-name override / notes / reports (R2 B03: copied, not moved, when another known repo shares the file, by identity:
-`namesake_of`, delete's rule too, as APFS ignores case; a target that exists is kept and reported). Each step has an
-undo; a failing step undoes the ones before it: "rolled back" only when every undo worked, else "partially rolled
-back" naming what stayed.
+directories, the per-name override / notes / reports (R2 B03: copied, not moved, when another known repo shares the
+file, by identity: `namesake_of`, delete's rule too, as APFS ignores case; a target that exists is kept and reported).
+Each step has an undo; a failing step undoes the ones before it: "rolled back" only when every undo worked, else "partially rolled
+back" naming what stayed. Then, still under the locks, Claude Code's project data (conversations, auto memory) follows
+to the new path's key: `termproject.follow`, which never fails the rename.
 Every outcome goes to `rename.log` and the repo's status (renamed | failed | partial, with the reason). Panes are not
 restarted by a failed rename (startable: no "renaming" mark left); a done one starts again those that ran, in the new
 path, resuming their conversations (`termrestart.after_rename`)."""
@@ -23,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, resources, termguard, termrepos as tr
+from . import config, resources, termguard, termproject, termrepos as tr
 
 
 def spellings_of(real):
@@ -46,34 +45,6 @@ def _stop_panes(*paths):
                     was.append((key, pane))
                 termsess.stop(key, pane)
     return was
-
-
-def _move_tree(src, dst, undos):
-    """Move `src` to `dst`; when `dst` exists merge the files into it (never overwriting one). Undos -> `undos`."""
-    src, dst = Path(src), Path(dst)
-    if not dst.exists():
-        os.rename(src, dst)
-        undos.append(lambda: os.rename(dst, src))
-    else:
-        _move_items([(item, dst / item.name) for item in sorted(src.iterdir())], undos, src)
-
-
-def _move_items(pairs, undos, src_dir=None):
-    """Move each (a, b) whose b is free; remove `src_dir` when it ends up empty. Each step's undo goes to `undos`
-    as it is made, so a later failure loses none."""
-    for a, b in pairs:
-        if not b.parent.exists():
-            b.parent.mkdir(parents=True)
-            undos.append(b.parent.rmdir)
-        if not os.path.lexists(b):
-            os.rename(a, b)
-            undos.append(lambda a=a, b=b: os.rename(b, a))
-    if src_dir is not None:
-        try:
-            src_dir.rmdir()
-        except OSError:
-            return
-        undos.append(src_dir.mkdir)
 
 
 def _edit_sessions(edit):
@@ -167,61 +138,6 @@ def _rewrite_repo(p, old, new, undos):
     os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
 
 
-def _transcript_cwd(path, lines=40):
-    """The working directory a Claude Code transcript records (its first `cwd`), or None."""
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            for _, line in zip(range(lines), f):
-                try:
-                    doc = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(doc, dict) and isinstance(doc.get("cwd"), str) and doc["cwd"]:
-                    return doc["cwd"]
-    except OSError:
-        pass
-    return None
-
-
-def _ours(cwd, aliases, real):
-    return any(cwd == a or cwd.startswith(a.rstrip(os.sep) + os.sep) for a in aliases) or tr._inside(cwd, real)
-
-
-def _move_conversations(aliases, real, dest, others, undos):
-    """Move this repo's Claude Code conversations to the new path's slug folder (R2 B02). Undos -> `undos`."""
-    proj, sessions = tr.claude_projects(), tr._sessions()
-    mine, theirs = set(), set()
-    for k, sid in sessions.items():
-        path = k.rpartition("#")[0]                       # an alias: a key left under another spelling
-        (mine if path in aliases or os.path.realpath(path) in (real, dest) else theirs).add(sid)
-    slugs = sorted({tr.project_slug(a) for a in aliases})
-    # the same folder by identity, not by slug string (APFS ignores case); `others` holds no spelling of this repo
-    shared = any(termguard.same(proj / tr.project_slug(p), proj / s) for p in others for s in slugs)
-    dst = proj / tr.project_slug(dest)
-    for slug in slugs:
-        src = proj / slug
-        if not src.is_dir():
-            continue
-        take, foreign = [], False
-        for f in sorted(src.glob("*.jsonl")):
-            cwd = _transcript_cwd(f)
-            if f.stem in mine:
-                yes = True
-            elif f.stem in theirs or (cwd and not _ours(cwd, aliases, real)):
-                yes = False
-            else:
-                yes = bool(cwd) or not shared
-            foreign = foreign or not yes
-            if yes:
-                take.append((f, dst / f.name))
-                if (src / f.stem).is_dir():                # its side folder (subagents, tool results)
-                    take.append((src / f.stem, dst / f.stem))
-        if not foreign and not shared:
-            _move_tree(src, dst, undos)                    # all of it is ours: the whole folder, as before
-        elif take:
-            _move_items(take, undos)
-
-
 def per_name_paths(name):
     """What is keyed by a repo's name: override, reports, Claude and Eureka pane notes (rename and delete)."""
     from . import eureka_launch, termlaunch
@@ -286,8 +202,7 @@ def _migrate(real, dest, new_name, others):
     undo, old_name = [], os.path.basename(real)
     try:
         # all before the move, by identity: this folder's other spellings, and the repos that are not it
-        aliases, namesakes = spellings_of(real), other_folders(others, real)
-        owner = namesake_of(others, real)
+        aliases, owner = spellings_of(real), namesake_of(others, real)
         if os.path.lexists(dest):                          # re-checked right before the move (R2 B04)
             raise FileExistsError(f"destination exists: {dest}")
         os.rename(real, dest)
@@ -304,7 +219,6 @@ def _migrate(real, dest, new_name, others):
         left = _set_sessions(ordered, dest, undo)
         for a in ordered:
             _migrate_pane_dirs(a, dest, undo)
-        _move_conversations(aliases, real, dest, namesakes, undo)
         kept = _per_name_files(old_name, new_name, owner, undo)[1]
         return undo, left + kept
     except BaseException as e:
@@ -345,6 +259,7 @@ def _do_rename(real, new_name):
                 reason = f"rename refused after stopping the panes: {why}{note}"
                 raise ValueError(reason)
             others = tr.known_paths() - {real}
+            spellings, theirs = spellings_of(real), other_folders(others, real)   # by identity: before the move
             try:
                 undos, kept = _migrate(real, dest, new_name, others)
             except BaseException as e:
@@ -356,13 +271,17 @@ def _do_rename(real, new_name):
                 else:
                     reason = f"rename failed, rolled back: {type(e).__name__}: {e}{note}"
                 raise ValueError(reason) from e
+            state = "moved"                                 # done: whatever happens below, never recorded as failed
+            kept = kept + termproject.follow(spellings, dest, theirs)             # never raises
             tr.put_status(dest, state="renamed", reason="; ".join(kept), **rec)
             state = "renamed"
     except BaseException as e:
         reason = reason or f"rename failed before the move: {type(e).__name__}: {e}"
         raise
     finally:
-        if state != "renamed":
+        if state == "moved":                                # a second interrupt, or the record could not be written
+            tr.set_status(dest, state="renamed", reason="; ".join(kept), **rec)
+        elif state != "renamed":
             for where in ([real, dest] if state == "partial" else [real]):   # partial: the repo may be at either
                 tr.set_status(where, state=state, reason=reason, **rec)
     out = {"name": new_name, "path": dest, "old_path": real}

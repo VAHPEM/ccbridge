@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import config, digest, jobs, jobtokens, orch_mast, orchestrator, resources, tasks
+from . import ab_experiment, config, digest, jobs, jobtokens, orch_mast, orchestrator, resources, tasks
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -67,7 +67,8 @@ def cmd_task_new(args):
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
-        holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome, **rq)
+        holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
+        no_ab=bool(getattr(args, "no_ab", False)), **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
@@ -120,6 +121,8 @@ def cmd_task_show(args):
     print(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
         print(f"plan {d['plan']}")
+    if ab_experiment.line(d.get("ab")):
+        print(ab_experiment.line(d["ab"]))
     links = d.get("links") if isinstance(d.get("links"), dict) else {}
     if d.get("mode") == "plan":
         print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(

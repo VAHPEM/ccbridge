@@ -984,6 +984,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
+| `ab_experiment` | `enabled: false` | the A/B experiment on new tasks (`ccbridge ab status`): [docs/ab-experiment.md](docs/ab-experiment.md) |
 | `frozen_source` | `~/labhand` | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
 | `graph_port` | `8765` | the local server of the run board |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "Log tab"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |

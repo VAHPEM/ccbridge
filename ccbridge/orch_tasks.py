@@ -6,7 +6,7 @@ import json
 import os
 import time
 
-from . import config, jobs, ledgerio, mast, mast_guard, mast_protect, resources, tasks, view, worktree
+from . import ab_experiment, config, jobs, ledgerio, mast, mast_guard, mast_protect, resources, tasks, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, chrome_fields, display_command
 from .orch_base import (
@@ -23,7 +23,7 @@ from . import eureka_pane, orch_reqtasks
 def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto", links=(), model="",
                 mode=None, sets=(), allow_labhand=False, window=True, holds=(), task_id=None, extra=None,
                 allow_mac=False, mast_policy=None, plan=None, chrome=None, req=None, after=None, base=None,
-                mast_auto=None, start=True):
+                mast_auto=None, start=True, no_ab=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
@@ -31,8 +31,10 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `mast_auto`: the automatic Mast decision (`orch_mast.auto_decide`), kept in task.json and logged in decisions.md.
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
-    `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does."""
+    `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
+    `no_ab`: `--no-ab`, never an arm of the A/B experiment (`ab_experiment`, off by default)."""
     refuse_inside_worker()
+    in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
     if allow_mac and (extra or {}).get("race"):
@@ -59,16 +61,22 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     mode = mode if mode is not None else cfg["permission_mode"]
     with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
         use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
+        ab = None
+        if in_ab:        # after every refusal: a refused task uses up no draw
+            model, sets, ab = ab_experiment.assign(cfg, model, sets)
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt,
                            model=model, sets=list(sets or []), allow_labhand=allow_labhand,
                            allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
-                           **({"plan": plan} if plan else {}), **({"mast_auto": mast_auto} if mast_auto else {}))
+                           **({"plan": plan} if plan else {}), **({"mast_auto": mast_auto} if mast_auto else {}),
+                           **({"ab": ab} if ab else {}))
     auto_log(t, mast_auto)
     t.p("spec.md").write_text(spec_text, encoding="utf-8")
     t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
     lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")
              + (" · Mac access (labhand-mac)" if allow_mac else "")
              + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")]
+    if ab:
+        lines += [ab_experiment.line(ab), f"  {ab_experiment.HINT}"]
     fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
               "worktree_reason": why}
     if use_wt:

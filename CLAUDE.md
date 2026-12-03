@@ -48,7 +48,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `worktree.py` | git: worktree, links, commit as Ve, merge, remove, backups, droppings |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ccbridge/ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host (0600 socket, replay + DEC modes); WebSocket (1 MiB) |
-| `ccbridge/termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termpoll.py` | Terminal: pane -> host, ctx, restarts, waiting + notice, repos version |
+| `termsess.py` / `termctx.py` / `termrestart.py` / `termhook.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termpoll.py` | panes, repo poll |
 | `webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
 | `termauth.py` | Terminal login secret (0600), per-login cookies, rotate / revoke |
 | `ccbridge/webapi.py` / `webruns.py` / `webread.py` / `webusage.py` / `webeureka.py` | board read API + CSP / runs.json / reads / token usage / eureka.json |
@@ -65,6 +65,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
 | `ccbridge/termrepos.py` / `termrename.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | repos, rename, its Claude data, delete, guards |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
+| `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README): policy, tick, worker |
 | `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |

@@ -186,10 +186,10 @@ class TestFollowup(FollowupBase):
             self.assertTrue(all('"git"' in r for r in runs), (p.name, runs))
 
     def test_token_audit_followup_board_shows_audit_status(self):
-        js = (ROOT / "ccbridge" / "web" / "board.js").read_text()
+        import test_web_board as wb
+        js = wb.board_src()
         for name in ("normAudit", "auditLines", "ask_ve", "Automatic audits OFF", "Cooldown"):
             self.assertIn(name, js)
-        import test_web_board as wb
         if not wb.NODE:
             self.skipTest("node not found")
         info = {"enabled": True, "last_audit": "2026-12-02 10:00", "last_status": "written", "signals": ["peak_ctx", "Bad!"],

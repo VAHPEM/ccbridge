@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_web_board import NODE, WEB, code_only, read
+from test_web_board import BOARD_JS, NODE, WEB, board_src, code_only, read
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")
@@ -62,14 +62,14 @@ class TermStatic(unittest.TestCase):
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/term/")) throw', js)
 
     def test_fallback_board_loads_only_fixed_assets(self):
-        js = code_only(read("board.js"))
+        js = code_only(board_src())
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css"])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         self.assertRegex("term.js", r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         ["/web/board.css", "/web/board.js", "/web/logs.css", "/web/logs.js"])   # term.js only on demand
+                         sorted(["/web/board.css", "/web/logs.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -1393,7 +1393,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertEqual(out["missing"][2:], [["Tasks"], 1])
 
     def test_term_plan_waves_one_renderer_and_css(self):
-        js = code_only(read("board.js"))
+        js = code_only(board_src())
         self.assertEqual(js.count('"Not linked to a step"'), 1)            # planBoard: one implementation
         self.assertEqual(js.count('kv("Steps"'), 1)
         self.assertEqual(len(re.findall(r"function waveGraph\(", js)), 1)

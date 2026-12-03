@@ -1,0 +1,216 @@
+/* ccbridge run board, pieces every page shares (rows, boxes, chips, pager, breadcrumb) and the top bar.
+   A part of the app: `B.parts` in order, each called once with the app's object `A` (env + what the parts before it
+   added). What a later part adds is called as `A.name()`. */
+(function () {
+  "use strict";
+  const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
+  const { runIcon, statusWord, stripTitle, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
+    tasksOfPlan, needsByRun, needSentence, handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, tabTitle,
+    routeHash, runRoute } = B;
+
+  B.parts.push(function (A) {
+    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
+
+    // ---- shared pieces
+    /** A compact token total as a button: a click (or Enter / Space) opens the token details dialog of `src`
+     *  ({kind: "repo"|"run", key}). Inside a row link: the click is the button's own (no navigation). */
+    function dlgButton(cls, text, src, k) {
+      const b = keyed(el("button", cls, text), k);
+      b.setAttribute("type", "button");
+      b.setAttribute("aria-haspopup", "dialog");
+      b.setAttribute("aria-expanded", S.dlg && S.dlg.btn === k ? "true" : "false");
+      return onClick(b, (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); A.openDlg(src, k); });
+    }
+    function tokSpan(t, cls, suffix, src, k) { return dlgButton("tokb " + cls, fmtTokens(t.total) + suffix, src, k); }
+    function alertChip(a, project) {
+      return dlgButton("tokb chip warn", ALERT_CHIP[a.kind], { kind: "repo", key: project }, "al:" + project + ":" + a.kind);
+    }
+    function needBadge(n) { return n > 0 ? el("span", "need", n + (n === 1 ? " needs you" : " need you")) : null; }
+    function labelsOf(r) {
+      const box = el("div", "lbls");
+      for (const l of r.labels) box.append(el("span", "lbl", l));
+      if (r.req) {
+        const e = el("span", "lbl", "Eureka");
+        e.setAttribute("title", "Eureka task of " + r.req);
+        box.append(e);
+      }
+      return box;
+    }
+    function meta(r) {
+      const m = el("div", "meta");
+      add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
+      if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", { kind: "run", key: r.id }, "tk:run:" + r.id));
+      return m;
+    }
+    function runSub(r) {
+      const sub = el("div", "sub");
+      const parts = [];
+      const plan = planOf(r) ? S.byId.get(planOf(r)) : null;
+      if (r.kind === "plan") {
+        sub.append(el("span", null, ["Plan", progressText(r, "steps"), tasksOfPlan(S.runs, r).length + " tasks"].filter(Boolean).join(" · ")));
+        return sub;
+      }
+      const word = r.kind === "review" ? "Review" : "Task";
+      if (plan) {
+        add(sub, el("span", null, word + " in "), el("b", null, stripTitle(plan.title)));
+        parts.push("");
+      } else sub.append(el("span", null, word));
+      const prog = progressText(r, "problems");
+      if (prog) parts.push(prog);
+      if (r.queued_reason) parts.push("queued: " + r.queued_reason);
+      const rest = parts.filter(Boolean).join(" · ");
+      if (rest) sub.append(el("span", null, " · " + rest));
+      return sub;
+    }
+    /** run id -> the kinds of Claude's open items on it */
+    function handlingByRun() {
+      const m = new Map();
+      for (const n of S.handling) m.set(n.run, (m.get(n.run) || []).concat(n.kind));
+      return m;
+    }
+    function runRow(r, nb, hb) {
+      const a = anchor(runRoute(r), "row");
+      const mid = el("div", "mid");
+      const hk = (hb && hb.get(r.id)) || [];
+      const chip = !nb.get(r.id) && hk.length ? el("span", "chip", handlingChip(hk)) : null;
+      const wait = r.status === "waiting_req" ? el("span", "chip wait", statusWord(r)) : null;
+      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), wait, chip);
+      add(mid, tt, runSub(r));
+      add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
+      return a;
+    }
+    function box(title, extra, ico) {
+      const b = el("div", "box");
+      const h = el("div", "bh");
+      if (ico) h.append(icon(ico));
+      if (title) h.append(el("b", null, title));
+      if (extra) { h.append(el("span", "sp")); for (const x of extra) if (x) h.append(x); }
+      b.append(h);
+      return b;
+    }
+    function empty(text) { return el("div", "empty", text); }
+    function sideLink(href, text, n, on, ico) {
+      const a = anchor(href, on ? "on" : "");
+      if (on) a.setAttribute("aria-current", "page");
+      add(a, ico ? icon(ico) : null, el("span", "t", text), el("span", "n", n === null || n === undefined ? "" : String(n)));
+      return a;
+    }
+    function titleRow(ico, text, muted) {
+      const t = el("div", "title");
+      add(t, ico ? icon(ico) : null, add(el("h1", null, text), muted ? el("span", "mu", " " + muted) : null));
+      return t;
+    }
+    function needsLine(n) {
+      const r = S.byId.get(n.run);
+      const a = anchor(r ? runRoute(r, n.node) : routeHash({ view: "run", project: n.project, id: n.run, p: n.node }), "row nrow");
+      if (n.text) a.setAttribute("title", n.text);
+      const mid = el("div", "mid");
+      const sub = [n.project];
+      if (n.text && !isCliHint(n.text)) sub.push(n.text);
+      add(mid, el("div", "tt", needSentence(n, r ? r.title : "")), el("div", "sub", sub.join(" · ")));
+      add(a, icon("i-need"), mid);
+      return a;
+    }
+    /** One item of Claude's queue: neutral, a plain sentence and the run's title; a click opens the run. */
+    function handlingLine(n) {
+      const r = S.byId.get(n.run);
+      const a = anchor(r ? runRoute(r, n.node) : routeHash({ view: "run", project: n.project, id: n.run, p: n.node }), "row hrow");
+      if (n.text) a.setAttribute("title", n.text);
+      add(a, icon("i-todo"), add(el("div", "mid"), el("div", "tt", handlingSentence(n)),
+        el("div", "sub", [stripTitle(r ? r.title : "") || n.run, n.project].join(" · "))));
+      return a;
+    }
+    /** `‹ Previous 1 2 3 … 9 Next ›` under a paged list; null for a single page. */
+    function pager(r, pg) {
+      if (pg.pages <= 1) return null;
+      const nav = el("nav", "pager");
+      nav.setAttribute("aria-label", "pages");
+      const btn = (k, text, page, cls) => {
+        const b = keyed(el("button", cls || "pg", text), "pg:" + k);
+        b.setAttribute("type", "button");
+        if (page === null) b.setAttribute("disabled", "");
+        else onClick(b, () => navigate(Object.assign({}, r, { page: page, p: null }), true));
+        return b;
+      };
+      nav.append(btn("prev", "‹ Previous", pg.page > 1 ? pg.page - 1 : null, "pg pn"));
+      let gaps = 0;
+      for (const it of pagerItems(pg.page, pg.pages)) {
+        if (it === "…") { nav.append(keyed(el("span", "gap", "…"), "gap" + (gaps++))); continue; }
+        const b = btn(String(it), String(it), it, it === pg.page ? "pg on" : "pg");
+        if (it === pg.page) b.setAttribute("aria-current", "page");
+        nav.append(b);
+      }
+      nav.append(btn("next", "Next ›", pg.page < pg.pages ? pg.page + 1 : null, "pg pn"));
+      return nav;
+    }
+    /** A box of run rows, one page of them, the pager under it. */
+    function runList(b, list, r, emptyText) {
+      const pg = pageOf(list, r.page);
+      const nbr = needsByRun(S.needs);
+      const hbr = handlingByRun();
+      for (const x of pg.rows) b.append(runRow(x, nbr, hbr));
+      if (!list.length) b.append(empty(emptyText));
+      const frag = el("div", "listw");
+      add(frag, b, pager(r, pg));
+      return frag;
+    }
+    /** The main column's tab bar (plan / task pages). */
+    function tabBar(items) {
+      const nav = el("nav", "subnav");
+      for (const [href, label, on, n] of items) {
+        const a = anchor(href, on ? "on" : "");
+        if (on) a.setAttribute("aria-current", "page");
+        add(a, el("span", null, label), n !== null && n !== undefined && n !== "" ? el("span", "c", String(n)) : null);
+        nav.append(a);
+      }
+      return nav;
+    }
+    /** `repo / plan / task` above a plan or task page's title. */
+    function breadcrumb(project, plan, run) {
+      const bc = el("nav", "bc");
+      bc.setAttribute("aria-label", "breadcrumb");
+      bc.append(anchor(routeHash({ view: "repo", project }), null, project));
+      if (plan) add(bc, el("span", "s", "/"), run ? anchor(runRoute(plan), null, stripTitle(plan.title)) : el("span", "here", stripTitle(plan.title)));
+      if (run) add(bc, el("span", "s", "/"), el("span", "here", stripTitle(run.title)));
+      return bc;
+    }
+
+    // ---- top bar
+    /** A repo with runs, or one only the Token usage box knows (usage, no runs). */
+    function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
+    function renderTop() {
+      const r = S.route;
+      const run = r.id ? S.byId.get(r.id) : null;
+      const project = run ? run.project : r.project;
+      const crumb = el("div");
+      if (!project) crumb.append(anchor("#/", "o b", "ccbridge"));
+      else {
+        const repo = usageRepo(project);
+        const path = repo ? repo.repo : (run ? run.repo : "");
+        add(crumb, anchor("#/", "s", "ccbridge"), el("span", "s", "/"), icon("i-repo"),
+          anchor(routeHash({ view: "repo", project }), "o b", project), path ? el("span", "pill", shortHome(path)) : null);
+      }
+      // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
+      const nav = el("div");
+      const term = r.view === "terminal";
+      const logs = r.view === "logs";
+      // the Terminal tab's own repo list, never the Repositories count: no number until term.js has loaded it
+      const tc = A.termCount();
+      const repoTab = add(anchor("#/", term || logs ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
+        el("span", null, "Terminal"), tc === null ? null : el("span", "c", String(tc)));
+      const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
+        logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
+      (term ? termTab : logs ? logTab : repoTab).setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(logTab, "tab:logs"));
+      morphKids($("crumb"), crumb);
+      morphKids($("nav"), nav);
+      setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
+      const t = tabTitle(S.needs, S.termWaiting);
+      if (doc.title !== t) doc.title = t;
+    }
+
+    Object.assign(A, { tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+      needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
+  });
+})();

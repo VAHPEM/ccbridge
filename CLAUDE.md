@@ -6,7 +6,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 ## Token discipline (read this first)
 - Read this map, then line ranges (`rg -n NAME` first); never a large file (README.md, `docs/ARCHITECTURE.md`,
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
-- Hot big files (`web/board.js`, `web/term.js`, `orchestrator_rules/rules.md`,
+- Hot big files (`web/term.js`, `orchestrator_rules/rules.md`,
   `tests/test_web_board.py`, `tests/test_web_terminal.py`, `tests/test_term_restart.py`): `rg -n`, windows of <= 120
   lines. Never read `web/vendor/xterm/`.
 - Big output (> 5k chars) to a file; summary + path. Targeted tests (`-k`); whole suite once.
@@ -72,7 +72,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
 | `ccbridge/jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `ccbridge/logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
-| `ccbridge/web/` | board page (`board.js`, Terminal `term.js`, Log `logs.js`, `vendor/xterm/`) |
+| `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js`, Log `logs.js`, `vendor/xterm/`) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |
 

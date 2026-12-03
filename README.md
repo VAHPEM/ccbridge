@@ -511,7 +511,8 @@ newest first, then the board's repositories. Rename it later with `ccbridge repo
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
 notes, override and reports follow (a file another repo of the same name also uses is copied, not taken).
-Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing is copied and the old folder is renamed aside (`<key>.renamed-<UTC time>`). A
+Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing (or the longer copy of a transcript) is copied and the old folder goes to the Trash
+(set aside as `.renamed-<UTC time>/<key>` when that fails or it has another version of a file; it stays if something could not be copied). A
 successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
 `ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
 or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
@@ -522,6 +523,12 @@ An open repo that is renamed stays open under its new name. The panes that
 ran start again by themselves in the new path, resuming their conversations, their earlier output shown first (after
 a failure they stay stopped: start them again in the old path). While a rename runs, the repo's
 panes cannot be started. (Needs the `termrepos` module; without it the button shows `termrepos missing`.)
+
+**A renamed repo on the board.** The Repositories list and the Log tab show only the new name: runs, plans, Eureka items,
+token usage, token audits and log lines from before the rename appear under it (no run, task or log is rewritten; the record is
+`~/.ccbridge/term/renames.json`, older renames come from the rename status and `rename.log`). Only what began with the
+renamed repo moves: a new repo made later at the old path, or one deleted there before, keeps its own under that name.
+The token audit's state file moves with the repo: its cooldown and an automatic switch-off hold under the new name.
 
 **Open it with `ccbridge term open`.** The first time (and in any new browser) run `ccbridge term open` in a terminal:
 it opens `http://127.0.0.1:<port>/#/terminal?k=<secret>` in your default browser (and prints it; `--print` only

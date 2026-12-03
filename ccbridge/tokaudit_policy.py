@@ -15,7 +15,7 @@ restarts the window it broke instead of firing early. The cheap path: one listdi
 import os
 import time
 
-from . import jobs, jobtokens, tasks, tokaudit, tokaudit_scan as scan, tokaudit_state as state
+from . import jobs, jobtokens, tasks, termalias, tokaudit, tokaudit_scan as scan, tokaudit_state as state
 
 DAY = 86400
 _ts = scan.ts_of
@@ -176,14 +176,19 @@ def _left(now, ts, span):
 
 
 def repo_jobs(repo, skip):
-    """The repo's ended jobs (its tasks' jobs, plain jobs in it), audit work left out, oldest first."""
-    tids = {t.id for t in tasks.all_tasks() if scan._same_repo(t.data.get("repo"), repo)}
+    """The repo's ended jobs (its tasks' jobs, plain jobs in it; those from before a rename too), audit work left out,
+    oldest first."""
+    rows = termalias.renames()
+
+    def now_at(p, d):
+        return termalias.current(p, d.get("created_ts") or _ts(d.get("created")), rows)
+    tids = {t.id for t in tasks.all_tasks() if scan._same_repo(now_at(t.data.get("repo"), t.data), repo)}
     out = []
     for j in jobs.all_jobs():
         m = j.meta
         if m.get("token_audit") or j.id in skip or m.get("task") in skip:
             continue
-        if (m.get("task") in tids or scan._inside(m.get("cwd"), repo)) and isinstance(m.get("ended_ts"), (int, float)):
+        if (m.get("task") in tids or scan._inside(now_at(m.get("cwd"), m), repo)) and isinstance(m.get("ended_ts"), (int, float)):
             out.append(j)
     return sorted(out, key=lambda j: j.meta.get("created_ts") or 0)
 

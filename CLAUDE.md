@@ -56,14 +56,14 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json`, stop before spawn |
 | `stream.py` | stream-json parsing |
 | `ccbridge/digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
-| `windows.py` | closing ccbridge's own Terminal windows |
+| `windows.py` | closes ccbridge's Terminal windows |
 | `ccbridge/eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
 | `ccbridge/orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap / guard / argv / API |
-| `contract.py` | what every worker is told: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
+| `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka), prompt from `orchestrator_rules/rules.md`, env (no secret) |
-| `ccbridge/termrepos.py` / `termrename.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | repos, rename, its Claude data, delete, guards |
+| `ccbridge/termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |

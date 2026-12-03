@@ -5,7 +5,7 @@
 import os
 import time
 
-from . import tasks, tokaudit_policy as policy, tokaudit_state as state, tokaudit_worker as worker
+from . import tasks, termalias, tokaudit_policy as policy, tokaudit_state as state, tokaudit_worker as worker
 
 FINAL_TASK = ("done", "abandoned", "failed_to_start", "lost")
 FAILED_TASK = ("failed_to_start", "lost")       # final without a change: an attention line, never "open" forever
@@ -166,12 +166,18 @@ def followup_items(ts, sts):
 
 
 def board_info(repo, cfg, now=None):
-    """The run board's audit fields of one repo, or None when it never had an audit state."""
-    now = time.time() if now is None else now
-    p = state.state_path(state.repo_key(repo))
-    if not p.exists():
-        return None
-    st = state.load(state.repo_key(repo), repo)
+    """The run board's audit fields of one repo, or None when it never had an audit state. Read as it will be once the
+    lock's next holder has moved a renamed repo's state (`tokaudit_state.placed`)."""
+    rows = termalias.renames()
+    keys = dict((state.repo_key(p), p) for p in reversed(termalias.origins(repo, rows)))
+    found = [state.load(k, p) for k, p in keys.items() if state.state_path(k).exists()]
+    if rows:
+        found = state.placed(found, rows)
+    st = next((st for st in found if st["key"] == state.repo_key(repo)), None)
+    return _fields(st, cfg, time.time() if now is None else now) if st else None
+
+
+def _fields(st, cfg, now):
     last = policy.last_audit(st)
     cd = policy._c(cfg, "token_audit_cooldown_h", 24) * 3600
     left = int(max(0, cd - max(0, now - last["started"]))) if last else 0
@@ -191,7 +197,7 @@ def status_lines(cfg, repo=None, now=None):
     if policy.config_error(cfg):
         out.append("config refused: " + policy.config_error(cfg))
     for st in sts:
-        b = board_info(st["repo"], cfg, now) or {}
+        b = _fields(st, cfg, now)                           # each state file as it is, under the path it has
         la = st.get("last_analysis") or {}
         out.append(f"{policy._name(st)} ({st['repo']}): "
                    + (f"last audit {b.get('last_audit')} ({b.get('last_status')})" if b.get("last_audit") else "no audit yet")

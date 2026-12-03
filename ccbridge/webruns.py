@@ -12,7 +12,7 @@ import os
 import re
 import time
 
-from . import config, resources, termwait, webusage
+from . import config, resources, termalias, termwait, webusage
 from .webread import graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -120,19 +120,21 @@ def iso(ts):
 
 
 def load_tasks():
-    """[{id, d, jid, meta, jst, status}] for every readable task.json (unreadable ones skipped)."""
+    """[{id, d, jid, meta, jst, status}] for every readable task.json (unreadable ones skipped); `repo` in `d` is
+    where the repo is now (`repo_now`)."""
     root = config.tasks_dir()
     try:
         names = sorted(os.listdir(root))
     except OSError:
         return []
-    out = []
+    out, renames = [], termalias.renames()
     for name in names:
         if not RUN_ID.fullmatch(name):
             continue
         d = read_json(str(root / name / "task.json"))
         if d is None:
             continue
+        d = repo_now(d, renames)
         jl = [j for j in _list(d.get("jobs")) if isinstance(j, str)]
         meta, jst = job_state(jl[-1]) if jl else (None, None)
         out.append({"id": name, "d": d, "jid": jl[-1] if jl else None, "meta": meta, "jst": jst,
@@ -190,7 +192,7 @@ def project_of(d):
 def board_route(d, tid, root):
     """The run board's hash route to a task (`task.json` data `d`, id `tid`): `#/r/<project>/plan/<id>` for a plan,
     `#/r/<project>/run/<id>` for any other run, with project and id exactly as runs.json gives them."""
-    return route_of(project_of(d), kind_of(d), run_name(d, os.path.normpath(config.expand(root))) or tid)
+    return route_of(project_of(repo_now(d)), kind_of(d), run_name(d, os.path.normpath(config.expand(root))) or tid)
 
 
 def route_of(project, kind, rid):
@@ -207,6 +209,13 @@ def labels(d, kind):
 
 def _created(d):
     return ts_of(d.get("created_ts")) or parse_ts(d.get("created"))
+
+
+def repo_now(d, renames=None):
+    """`d` (a task.json, goal, REQ or idea) with `repo` where that repo is after `ccbridge repo rename` (`termalias`)."""
+    repo = d.get("repo")
+    now = termalias.current(repo, _created(d), renames)
+    return d if now == repo else dict(d, repo=now)
 
 
 def infer_plan(t, plans):

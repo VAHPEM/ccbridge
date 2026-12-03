@@ -12,7 +12,7 @@ import re
 import stat
 from pathlib import Path
 
-from . import logs, mast, tasks
+from . import logs, mast, tasks, termalias, webruns
 
 STANDALONE = "standalone"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.jsonl")
@@ -59,13 +59,13 @@ def _files(d, prefix, seen):
 
 def sources():
     """-> {repo key: {"name", "repo", "files": [(file id, path, mtime)] newest first}} of every Mast audit source."""
-    seen, out = [0], {}
+    seen, out, renames = [0], {}, termalias.renames()
     for t in tasks.all_tasks():
         d = t.data
         run, repo = d.get("beacon_run"), d.get("repo")
         if not d.get("mast") or not isinstance(run, str) or not isinstance(repo, str) or not TASK_RE.fullmatch(t.id):
             continue
-        real = os.path.realpath(repo)
+        real = os.path.realpath(webruns.repo_now(d, renames)["repo"])       # where a renamed repo is now
         src = out.setdefault(logs.repo_key(real), {"name": os.path.basename(real), "repo": real, "files": []})
         src["files"] += _files(mast.audit_dir(run), t.id + "/", seen)
     alone = _files(standalone_dir(), STANDALONE + "/", seen)

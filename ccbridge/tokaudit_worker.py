@@ -18,6 +18,7 @@ Ve as one attention line (`ccbridge audit ack <repo>` clears it). Nothing is ins
 import os
 import re
 import uuid
+from pathlib import Path
 
 from . import config, jobs, jobtokens, resources, runner, tokaudit_docs, tokaudit_state as state
 
@@ -148,7 +149,7 @@ def poll(cfg, st, a, now):
 
 
 def finish(st, a):
-    out = state.root() / st["key"] / a["stamp"] / "audit.md"
+    out = (Path(a["dir"]) if a.get("dir") else state.root() / st["key"] / a["stamp"]) / "audit.md"   # dir: renamed since
     name = os.path.basename(st["repo"])
     try:
         text = out.read_text(encoding="utf-8", errors="replace")

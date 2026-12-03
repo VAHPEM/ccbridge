@@ -6,6 +6,7 @@ every section and each Coverage category is Clear or Partial; a locked goal's br
 (0444). `goal new --supersedes G` marks G superseded. Files are written only through `eureka_store`."""
 import os
 import re
+import time
 
 from . import eureka_store as store, jobs
 from .orch_base import OrchestratorError
@@ -154,7 +155,7 @@ def goal_new(cfg, repo, title, supersedes=None):
         store.update_goal(old, mark)
         lines.append(f"{old} superseded by {gid}")
     doc = {"id": gid, "repo": real, "title": title, "state": "drafting", "created": jobs.now_iso(),
-           "locked_at": None, "approved_by": None, "approval_words": None, "brief_sha256": None,
+           "created_ts": time.time(), "locked_at": None, "approved_by": None, "approval_words": None, "brief_sha256": None,
            "supersedes": old, "superseded_by": None, "notes": 0, "exit": None}
     store.create_goal(doc)
     return doc, [f"goal {gid} created (drafting) · dir {store.goal_dir(gid)}"] + lines

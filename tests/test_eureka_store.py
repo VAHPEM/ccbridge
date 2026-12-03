@@ -475,7 +475,7 @@ def test_eureka_idea_ids_and_files(home, repo):
     a = orch_ideas.idea_park(str(repo), "  try a cache  ")
     b = orch_ideas.idea_park(str(repo), "second")
     assert (a["id"], b["id"]) == ("I-1", "I-2") and store.resolve_idea("2") == "I-2"
-    assert set(a) == {"id", "repo", "from_task", "text", "state", "created", "updated", "req", "why"}
+    assert set(a) == {"id", "repo", "from_task", "text", "state", "created", "created_ts", "updated", "req", "why"}
     assert (a["text"], a["state"], a["req"], a["why"], a["from_task"]) == ("try a cache", "parked", None, None, None)
     assert store.read_idea("I-1") == a and stat.S_IMODE(os.stat(store.idea_dir("I-1")).st_mode) == 0o700
     # a lost ids.json never reuses an idea id

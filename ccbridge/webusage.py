@@ -31,7 +31,7 @@ import os
 import re
 import threading
 
-from . import config, termctx, tokaudit_state
+from . import config, termalias, termctx, tokaudit_state
 
 KEYS = ("input", "cache_write", "cache_read", "output")
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -342,18 +342,21 @@ def alerts_of(t7, burn, before, ctx, th):
 
 
 def _interactive(where):
-    """{project: [(session id, transcript)]} of the interactive conversations of `where`'s repo paths, each once."""
-    found = {}                           # session id -> (project, transcript)
-    for path, project in where.items():
+    """{project: [(session id, transcript)]} of the interactive conversations of `where`'s repo paths, each once; one
+    still under a renamed repo's old path is that repo's (`termalias`)."""
+    found, renames = {}, termalias.renames()     # session id -> (project, transcript)
+    where = termalias.with_old_paths(where, renames)
+    for path in where:
         try:
             for f in sorted(termctx.project_dir(path).glob("*.jsonl")):
-                if termctx.entrypoint(str(f)) == "cli":
+                project = termalias.project_of(path, f, where, renames) if termctx.entrypoint(str(f)) == "cli" else None
+                if project:
                     found.setdefault(f.stem, (project, f))
         except Exception:                # noqa: BLE001 - an unreadable folder or launcher must not break the board
             continue
     try:
         for path, sid in termctx.pane_sessions():
-            if path in where and sid not in found:
+            if where.get(path) and sid not in found:
                 f = termctx.locate(path, sid)
                 if f is not None and termctx.entrypoint(str(f)) != "sdk-cli":
                     found[sid] = (where[path], f)

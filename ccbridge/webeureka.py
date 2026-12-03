@@ -16,7 +16,7 @@ import os
 import re
 import threading
 
-from . import config, jobs, webruns
+from . import config, jobs, termalias, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -226,10 +226,10 @@ def _idea(iid, d):
 
 
 def _each(entries, build):
-    out = []
+    out, renames = [], termalias.renames()
     for _, key, d in entries:
         try:
-            row = build(key, d)
+            row = build(key, webruns.repo_now(d, renames))
         except (TypeError, ValueError, AttributeError, KeyError, OverflowError, OSError):   # a shape no ccbridge
             continue                                                                        # writes: skip
         if row is not None:

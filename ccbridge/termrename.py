@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, resources, termguard, termproject, termrepos as tr
+from . import config, resources, termalias, termguard, termproject, termrepos as tr, tokaudit_state
 
 
 def spellings_of(real):
@@ -247,6 +247,7 @@ def _do_rename(real, new_name):
         why = tr._refusal(real, new_name) or (busy and f"another {st['state'][:-3]}e (pid {st.get('pid')}) is running")
         if why:
             raise ValueError(f"rename refused: {why}")
+        known = termalias.settle()                          # the status overwritten next may be a rename's only record
         tr.put_status(real, state="renaming", **termguard.owner_fields(), **rec)
     state, reason = "failed", ""
     try:
@@ -260,6 +261,10 @@ def _do_rename(real, new_name):
                 raise ValueError(reason)
             others = tr.known_paths() - {real}
             spellings, theirs = spellings_of(real), other_folders(others, real)   # by identity: before the move
+            rec["aliases"] = termalias.spellings(real, spellings)[1:]
+            # the run board's record if this process is killed after the move (`termalias._died_moved`)
+            tr.put_status(real, state="renaming", inode=os.stat(real).st_ino, **termguard.owner_fields(),
+                          **dict(rec, at=time.time()))
             try:
                 undos, kept = _migrate(real, dest, new_name, others)
             except BaseException as e:
@@ -272,6 +277,9 @@ def _do_rename(real, new_name):
                     reason = f"rename failed, rolled back: {type(e).__name__}: {e}{note}"
                 raise ValueError(reason) from e
             state = "moved"                                 # done: whatever happens below, never recorded as failed
+            rec["at"] = time.time()                         # in the status too: the run board's record if the next fails
+            unrecorded = termalias.record(real, dest, rec["aliases"], rec["at"], known)             # never raises
+            kept = kept + ([unrecorded] if unrecorded else [])
             kept = kept + termproject.follow(spellings, dest, theirs)             # never raises
             tr.put_status(dest, state="renamed", reason="; ".join(kept), **rec)
             state = "renamed"
@@ -289,6 +297,7 @@ def _do_rename(real, new_name):
     again = termrestart.after_rename(stopped, aliases, dest)
     if again:
         out["restarted"] = [list(x) for x in again]
+    tokaudit_state.follow()                                 # never raises; outside the start lock (a tick's order)
     if kept:
         out["kept"] = kept
     return out

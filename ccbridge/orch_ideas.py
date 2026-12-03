@@ -4,9 +4,10 @@ of its scope. The Factory parks it (`~/.ccbridge/eureka/ideas/I-<n>/idea.json`),
 created from it) or drops it with a reason. Factory only: the role gate refuses Eureka (fail-closed). Files are
 written only through `eureka_store`.
 
-idea.json: {"id", "repo", "from_task": id|null, "text", "state": "parked"|"promoted"|"dropped", "created", "updated",
-"req": "REQ-<n>"|null, "why": str|null}. parked -> promoted | dropped; both final."""
+idea.json: {"id", "repo", "from_task": id|null, "text", "state": "parked"|"promoted"|"dropped", "created",
+"created_ts" (exact, for `termalias`), "updated", "req": "REQ-<n>"|null, "why": str|null}. parked -> promoted | dropped; both final."""
 import os
+import time
 
 from . import eureka_store as store, jobs, tasks
 from .orch_base import OrchestratorError
@@ -22,7 +23,7 @@ def idea_park(repo, text, from_task=None) -> dict:
     tid = tasks.resolve(from_task).id if from_task else None    # LookupError (exit 2) for an unknown task
     now = jobs.now_iso()
     doc = {"id": store.next_id("idea"), "repo": real, "from_task": tid, "text": text, "state": "parked",
-           "created": now, "updated": now, "req": None, "why": None}
+           "created": now, "created_ts": time.time(), "updated": now, "req": None, "why": None}
     return store.create_idea(doc)
 
 

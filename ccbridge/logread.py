@@ -6,13 +6,14 @@ Only tails are read: a page reads files backwards from a cursor, newest line fir
 `FILES_MAX` files per request, and stops at `PAGE` lines; a line longer than `LINE_MAX` is never parsed (one
 "line too long" row stands for it). A cursor is `<file id>|<end offset>|<skip>`; the file id must be one of the
 listing's own ids (never a path from the request), so no request reaches a file outside the stream's folders.
+Lines logged under a renamed repo's old path show under its new one, split by their time (`claude_views`).
 Today's line counts read at most `COUNT_MAX` bytes per index request (a bigger count is "n+")."""
 import datetime
 import itertools
 import os
 import stat
 
-from . import logmast, logs, tasks, termctx
+from . import logmast, logs, tasks, termalias, termctx
 
 READ_MAX = 512 * 1024
 CHUNK = 128 * 1024
@@ -22,6 +23,9 @@ REPOS_MAX = 256           # repos of the "claude" stream in one index answer
 SCAN_MAX = 4096           # entries of logs/ looked at for it
 PAGE = 200
 COUNT_MAX = 2 * 1024 * 1024
+SPLIT_MAX = 8 * 1024 * 1024        # bytes of a day file read to see which of its stretches have lines
+SPLIT_KEEP = 1024                  # day files whose stretches are remembered
+_split = {}                        # day file -> (signature, `_stretches`' answer)
 FIELD_MAX = 300
 MSG_MAX = 4400            # a message is at most logs.MAX_MSG bytes plus its cut mark
 STREAMS = ("claude", "mast")
@@ -97,9 +101,10 @@ def count_lines(path, budget):
 
 
 def page(files, cursor, parse, match, show_markers=True):
-    """One page of a stream: `files` = [(file id, path)] newest first (at most FILES_MAX), `cursor` = None or
-    "<id>|<end>|<skip>", `parse(raw)` -> row dict, `match(row, raw)` -> bool. -> {"lines", "older", "read"}."""
-    ids = [f for f, _ in files]
+    """One page of a stream: `files` = [(file id, path, keep)] newest first (`keep(row)` -> whether the line belongs to
+    the page, row None: one too long to parse; None: all do), `cursor` = None or "<id>|<end>|<skip>", `parse(raw)` -> row dict, `match(row, raw)` ->
+    bool. -> {"lines", "older", "read"}."""
+    ids = [f[0] for f in files]
     if cursor:
         try:
             fid, end_s, skip_s = cursor.rsplit("|", 2)
@@ -119,14 +124,14 @@ def page(files, cursor, parse, match, show_markers=True):
             break
         items, used, resume = read_back(files[idx][1], end, min(budget, CHUNK), skip)
         budget -= used
-        full = False
+        full, keep = False, files[idx][2]
         for (r_end, r_skip), raw in items:
             if raw is None:
-                if show_markers:
+                if show_markers and (keep is None or keep(None)):
                     out.append({"too_long": True, "file": ids[idx]})
             else:
                 row = parse(raw)
-                if match(row, raw):
+                if (keep is None or keep(row)) and match(row, raw):
                     out.append(row)
             if len(out) >= PAGE:
                 end, skip, full = r_end, r_skip, True
@@ -148,7 +153,7 @@ text = logmast.text
 
 
 def claude_repo(key):
-    """-> {"name", "repo", "dir"} of one repo folder of the "claude" stream (never a symlink), or None. Opened by its
+    """-> {"name", "repo", "path" (`repo` uncut), "dir"} of one repo folder of the "claude" stream (never a symlink), or None. Opened by its
     key, never through the index's capped listing: no number of other folders hides a repo's page."""
     if not logs.KEY_RE.fullmatch(key or ""):
         return None
@@ -161,7 +166,8 @@ def claude_repo(key):
     meta = logs.jobs.read_json(os.path.join(d, "repo.json"), {})
     meta = meta if isinstance(meta, dict) else {}
     repo = meta.get("repo") if isinstance(meta.get("repo"), str) else ""
-    return {"name": text(meta.get("name") or os.path.basename(repo) or key, 120), "repo": text(repo, 400), "dir": d}
+    return {"name": text(meta.get("name") or os.path.basename(repo) or key, 120), "repo": text(repo, 400), "path": repo,
+            "dir": d}
 
 
 def known_keys():
@@ -217,6 +223,107 @@ def claude_row(raw):
         "msg": text(rec.get("msg", ""), MSG_MAX)})
 
 
+def _time(row):
+    at = termctx.parse_ts(row.get("at"))
+    return at.timestamp() if at else None
+
+
+def _span(path):
+    """The times of a day file's first and last line; its mtime for a line without one."""
+    fd = _open(path)
+    if fd is None:
+        return 0.0, 0.0
+    with os.fdopen(fd, "rb") as f:
+        head, mtime = f.read(LINE_MAX).split(b"\n", 1)[0], os.fstat(f.fileno()).st_mtime
+    tail = read_back(path, None, LINE_MAX)[0]
+    last = (_time(claude_row(tail[0][1])) if tail and tail[0][1] is not None else None) or mtime
+    return min(_time(claude_row(head)) or last, last), last
+
+
+def _stretches(path, p, renames):
+    """`termalias.stretches` of the day file `p` logged as `path`, as [(index, start, its last line's time, place)]
+    without those that have no line (between two repos of one path: nobody's), and what `keeper` needs. Cached."""
+    try:
+        st = os.stat(p)
+    except OSError:
+        return [], [], 0.0
+    sig = (path, st.st_mtime_ns, st.st_size, repr(renames))
+    hit = _split.get(p)
+    if hit and hit[0] == sig:
+        return hit[1]
+    first, last = _span(p)
+    found, ends = termalias.stretches(path, first, last, renames), {}
+    if len(found) > 1:
+        items, _, rest = read_back(p, None, SPLIT_MAX)
+        for _, raw in items:
+            if raw is not None:
+                at = _time(claude_row(raw)) or last
+                i = termalias.stretch_of(path, at, found, renames)
+                ends[i] = max(at, ends.get(i, at))
+        if rest:                                               # a bigger file: the older ones are taken to have lines
+            ends = {**{i: s[1] for i, s in enumerate(found)}, **ends}
+    used = [(i, s[0], ends.get(i, s[1]), s[2]) for i, s in enumerate(found) if i in ends or not ends]
+    if len(_split) >= SPLIT_KEEP:
+        _split.clear()
+    _split[p] = (sig, (used, found, last))
+    return _split[p][1]
+
+
+def claude_views(key=None):
+    """The "claude" stream by where the repos are now (`termalias`) -> {repo key: {"name", "dir", "files"}}. `dir`: the
+    repo's folder when all of it, and nothing else, is the repo's. Else None, and `files` = [(file id, path, keep)] newest
+    first: the parts of the folders that are. `key`: for that repo's page."""
+    renames = termalias.renames()
+    if key is not None and not renames:
+        raw = {key: claude_repo(key)}
+    else:
+        raw = claude_repos()
+        for k in [key] + [logs.repo_key(o) for r in renames for o in r[0]]:
+            if k is not None and k not in raw:
+                raw[k] = claude_repo(k)
+    out, at = {}, {}                           # at: repo key -> its path
+    parts = {}                                 # repo key -> [(day, its last line, own folder, start, file id, path, keep)]
+
+    def keeper(path, found, i, last, newest):
+        """A line is in one stretch; one too long to parse (row None) shows once per repo, in its newest stretch."""
+        def keep(row):
+            if row is None:
+                return newest
+            return termalias.stretch_of(path, _time(row) or last, found, renames) == i
+        return keep
+
+    def split(k, path, day, p):
+        """Adds the parts of the day file `p` of the repo folder `k`, logged as `path`."""
+        used, found, last = _stretches(path, p, renames)
+        for i, start, end, home in used:
+            hk = logs.repo_key(home)
+            at[hk] = home
+            out.setdefault(hk, {"name": text(os.path.basename(home), 120), "dir": None, "files": []})
+            fid = (day if hk == k else f"{k}/{day}") + (f"@{start}" if i else "")           # a cursor names its part
+            parts.setdefault(hk, []).append((day, int(end), hk == k, start, fid, p,
+                                             keeper(path, found, i, last, all(u[0] <= i or u[3] != home for u in used))
+                                             if len(found) > 1 else None))
+    for k, src in raw.items():
+        if src is None:
+            continue
+        path = src["path"]
+        if not termalias.touched(path, renames):
+            out[k] = {"name": src["name"], "dir": src["dir"], "files": []}
+            continue
+        files = claude_files(src["dir"])
+        if not files and os.path.isdir(path):
+            out.setdefault(k, {"name": src["name"], "dir": None, "files": []})
+        for day, p in files:
+            split(k, path, day, p)
+    for k in [k for k in parts if out[k]["dir"]]:              # the repo's own folder and the parts logged under an old path
+        for day, p in claude_files(out[k]["dir"]):
+            split(k, raw[k]["path"] or at[k], day, p)
+        out[k]["dir"] = None
+    for k, found in parts.items():
+        out[k]["files"] = [f[4:] for f in sorted(found, key=lambda f: f[:4], reverse=True)]
+    return out
+
+
 def matcher(stream, level="", by="", q=""):
     level, by, q = (level or "").lower(), (by or "").lower(), (q or "").lower()
 
@@ -236,15 +343,16 @@ def matcher(stream, level="", by="", q=""):
 def query(stream, key, cursor=None, level="", by="", q=""):
     """One page of `stream` / `key` (newest first). BadRequest for an unknown stream or key or a bad cursor."""
     if stream == "claude":
-        src = claude_repo(key)
+        src = claude_views(key).get(key)
         if src is None:
             raise BadRequest("unknown repo")
-        files, parse = claude_files(src["dir"]), claude_row
+        files = [(f, p, None) for f, p in claude_files(src["dir"])] if src["dir"] else src["files"]
+        parse = claude_row
     elif stream == "mast":
         src = logmast.sources().get(key)
         if src is None:
             raise BadRequest("unknown repo")
-        files, parse = [(f, p) for f, p, _m in src["files"][:FILES_MAX]], logmast.row
+        files, parse = [(f, p, None) for f, p, _m in src["files"][:FILES_MAX]], logmast.row
     else:
         raise BadRequest("unknown stream")
     out = page(files, cursor, parse, matcher(stream, level, by, q), show_markers=not (level or by or q))
@@ -257,20 +365,26 @@ def index():
     at most COUNT_MAX bytes in all (a count that did not fit says "more")."""
     budget, today = [COUNT_MAX], datetime.date.today()
 
-    def count(paths):
+    def count(files):
         n, more = 0, False
-        for p in paths:
-            c, bigger, used = count_lines(p, budget[0])
+        for p, keep in files:
+            if keep is None:
+                c, bigger, used = count_lines(p, budget[0])
+            else:
+                items, used, rest = read_back(p, None, budget[0])
+                c, bigger = sum(raw is not None and keep(claude_row(raw)) for _, raw in items), rest is not None
             budget[0] -= used
             n, more = n + c, more or bigger
         return n, more
     mine = []
-    for key, src in claude_repos().items():
-        n, more = count([os.path.join(src["dir"], f"{today.isoformat()}.jsonl")])
+    day = f"{today.isoformat()}.jsonl"
+    for key, src in claude_views().items():
+        n, more = count([(os.path.join(src["dir"], day), None)] if src["dir"] else
+                        [(p, keep) for _f, p, keep in src["files"] if os.path.basename(p) == day])
         mine.append({"key": key, "name": src["name"], "today": n, "more": more})
     masts = []
     for key, src in sorted(logmast.sources().items()):
-        fresh = [p for _f, p, m in src["files"][:FILES_MAX] if datetime.date.fromtimestamp(m) == today]
+        fresh = [(p, None) for _f, p, m in src["files"][:FILES_MAX] if datetime.date.fromtimestamp(m) == today]
         n, more = count(fresh)
         masts.append({"key": key, "name": src["name"], "today": n, "more": more})
     return {"streams": [{"id": "claude", "name": "Claude", "repos": mine},

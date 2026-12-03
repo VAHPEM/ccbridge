@@ -8,6 +8,7 @@ import hashlib
 import json
 import math
 import os
+import time
 
 from . import eureka_role, eureka_store as store, jobs, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
@@ -133,7 +134,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
             doc = {"id": store.next_id("req"), "key": key, "kind": kind, "repo": real, "question": question,
                    "decision": decision, "goal": gid, "from_task": tid, "base": sha,
                    "budget": {"sessions": sessions, "usd": usd}, "default": default or None, "blocks": blocked,
-                   "state": "submitted", "created": now, "updated": now,
+                   "state": "submitted", "created": now, "created_ts": time.time(), "updated": now,
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new"}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
                    "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval}

@@ -366,7 +366,9 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     file times), `duration_s` (finished, or now, minus created), `graph` (the run's board route,
     `#/r/<project>/plan|run/<id>`), `data`. For an open run
     `duration_s` and `job.elapsed_s` are rounded down to whole minutes, so the document (and its ETag)
-    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds. The counts are null for a run without `graph.json` (an
+    changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
+    that died without recording its end, in a closed run, ended when it last wrote to its output, activity
+    log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
     older beacon). `repos`: one per project, newest activity first, with its run / running counts,
     `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
@@ -1245,7 +1247,10 @@ From then on, after every boot and login, Chrome can open `http://127.0.0.1:8765
 `~/ccbridge/bin/ccbridge serve` once at login, which starts the board (the same `ensure_server` every ccbridge
 command uses, so a board running old code is still replaced from the main checkout) and exits; launchd never
 restarts or fights it (`RunAtLoad`, no `KeepAlive`). Output goes to `~/.ccbridge/autostart.log` (0600). The
-agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. The
+agent's PATH holds the python3 and git found when you installed it; re-run `install` after moving either. An agent
+installed before 4 Dec 2026 runs the board at background priority (`ps -o pri` of the server: 4), which makes it several
+times slower: re-run `install` once, then restart the board server (a running one, and its panes, keep the old
+priority). The
 Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 

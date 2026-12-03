@@ -2,7 +2,7 @@
 """The Terminal tab's endpoints (Contract A), mounted on the board server (`graphserver.Handler` calls `route` for
 every `/api/term/...` path after its loopback-Host check).
 
-GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: board repos (`webruns.runs_doc`
+GET  /api/term/repos                     public: {"repos": [{"key", "name", "path"}]}: board repos (`webruns.repo_paths`
                                          order), then `termrepos.extra_repos()`; existing directories only; key =
                                          sha256 of the real path [:12] (one per path, F3), name = basename; plus
                                          `created_ts` (registry) and `rename` (any repo): `termrepos.page_fields`
@@ -116,27 +116,25 @@ def token_ok(h, given):
 def repos(root):
     """The board's repositories whose path is an existing directory, one entry per distinct real path (project order,
     then newest run first): key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes),
-    name = the basename (display only), plus its `termrepos.page_fields`."""
-    doc, out = webruns.runs_doc(root), {}
-    paths = {}
-    for r in doc.get("runs") or []:
-        if isinstance(r.get("project"), str) and isinstance(r.get("repo"), str) and r["repo"]:
-            paths.setdefault(r["project"], []).append(r["repo"])
-    extra, mod = [], termrepos_mod()
+    name = the basename (display only), plus its `termrepos.page_fields`. Every Terminal request looks its repo up here
+    (`repo_path`), so it must be cheap: `webruns.repo_paths` reads only the task.json files that changed."""
+    out, extra, mod = {}, [], termrepos_mod()
     if mod is not None:
         try:
             extra = [x for x in mod.extra_repos() if isinstance(x, dict) and isinstance(x.get("path"), str)]
         except Exception:  # noqa: BLE001 - a broken extra list never hides the board's repos
             extra = []
-    for r in list(doc.get("repos") or []) + [{"repo": x["path"]} for x in extra]:
-        for path in paths.get(r.get("project"), []) + [r.get("repo")]:
-            if not isinstance(path, str) or not path or not os.path.isdir(path):
-                continue
-            key = repo_key(path)
-            if key not in out:
-                out[key] = {"key": key, "name": os.path.basename(os.path.normpath(path)) or path, "path": path}
-    for key, e in out.items() if mod is not None else ():     # `extra`: registry rows, board-listed repos too
-        e.update(mod.page_fields(e["path"], [x for x in extra if repo_key(x["path"]) == key]))
+    rows = {}                                                 # key -> its registry rows, board-listed repos too
+    for x in extra:
+        rows.setdefault(repo_key(x["path"]), []).append(x)
+    for path in [p for _, paths in webruns.repo_paths(root) for p in paths] + [x["path"] for x in extra]:
+        if not path or not os.path.isdir(path):
+            continue
+        key = repo_key(path)
+        if key not in out:
+            out[key] = {"key": key, "name": os.path.basename(os.path.normpath(path)) or path, "path": path}
+    for key, e in out.items() if mod is not None else ():
+        e.update(mod.page_fields(e["path"], rows.get(key, [])))
     return list(out.values())
 
 

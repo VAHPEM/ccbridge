@@ -7,7 +7,7 @@ import unittest
 
 from term_helpers import ServerBase
 from test_term_waiting import stand_in
-from test_web_board import NODE, code_only, read
+from test_web_board import NODE, code_only, read, term_src
 from test_web_terminal import run_node
 
 from ccbridge import termhook, termsess
@@ -88,7 +88,7 @@ class TestPageWaiting(unittest.TestCase):
         css = read("board.css")
         self.assertIn(".twait{", css)
         self.assertIn(".twait.hidden{display:none}", css)
-        js = code_only(read("term.js"))
+        js = code_only(term_src())
         self.assertEqual(js.count("POLL_MS);"), 1)
         self.assertNotIn("setInterval", js)
 

@@ -10,7 +10,7 @@ import re
 import threading
 import unittest
 
-from test_web_board import BOARD_JS, NODE
+from test_web_board import BOARD_JS, NODE, TERM_JS, term_src
 from test_web_terminal import run_node
 from test_webapi import ROOT, WebBase, free_port
 
@@ -37,13 +37,13 @@ class TestVendorFiles(unittest.TestCase):
 
     def test_vendor_no_cdn(self):
         web = ROOT / "ccbridge" / "web"
-        for name in ["index.html", "term.js"] + BOARD_JS:
+        for name in ["index.html"] + TERM_JS + BOARD_JS:
             text = (web / name).read_text()
             self.assertNotRegex(text, r"""(src|href)\s*=\s*["']?(https?:)?//""", name)
             self.assertNotRegex(text, r"""["'](https?:)?//[a-z0-9.-]*(unpkg|jsdelivr|cdnjs|cdn)\b""", name)
         for name in SERVED:
             self.assertNotIn(b"//unpkg.com", (VENDOR / name).read_bytes())
-        self.assertIn('"/web/vendor/xterm/xterm.js"', (web / "term.js").read_text())
+        self.assertIn('"/web/vendor/xterm/xterm.js"', term_src())
 
     @unittest.skipIf(NODE is None, "node not installed")
     def test_vendor_globals_match_term_adapter(self):

@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from test_web_board import BOARD_JS, NODE, WEB, board_src, code_only, read
+from test_web_board import BOARD_JS, NODE, TERM_JS, WEB, board_src, code_only, read, term_src
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HARNESS = os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")
@@ -43,7 +43,7 @@ def css_vars(css, light):
 # ---------------------------------------------------------------------------------------------- static checks
 class TermStatic(unittest.TestCase):
     def test_fallback_sinks_none_in_term_js(self):
-        js = code_only(read("term.js"))
+        js = code_only(term_src())
         forbidden = [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write",
                      r"\beval\s*\(", r"\bnew\s+Function\b", r"set(Timeout|Interval)\s*\(\s*[\"'`]", r"\bsetInterval\b",
                      r"\.style\s*[.=\[]", r"\bimport\s*\(", r"\bwindow\.open\b", r"\blocation\s*\.\s*(hash|href|assign|replace)\b",
@@ -67,7 +67,8 @@ class TermStatic(unittest.TestCase):
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css"])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
-        self.assertRegex("term.js", r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
+        for name in TERM_JS:
+            self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
                          sorted(["/web/board.css", "/web/logs.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
@@ -109,8 +110,9 @@ class TermStatic(unittest.TestCase):
 
     @unittest.skipIf(NODE is None, "node not installed")
     def test_fallback_node_check_syntax(self):
-        p = subprocess.run([NODE, "--check", os.path.join(WEB, "term.js")], capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        for name in TERM_JS:
+            p = subprocess.run([NODE, "--check", os.path.join(WEB, name)], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
 
 
 # ---------------------------------------------------------------------------------------------- the tab and routes
@@ -650,7 +652,7 @@ class SplitLayout(unittest.TestCase):
         self.assertIn(".tgrid.max .tcard{display:none}.tgrid.max .tcard.tmax{display:flex", css)
         for gone in (".ttab", ".tcol"):
             self.assertNotIn(gone, css)
-        self.assertNotIn("tablist", code_only(read("term.js")))
+        self.assertNotIn("tablist", code_only(term_src()))
 
 
 # ---------------------------------------------------------------------------------------------- Claude panes: new repo, model, ctx
@@ -1401,5 +1403,5 @@ class TermPlanWaves(unittest.TestCase):
         self.assertRegex(css, r"\.dlg\.dplans\{[^}]*max-height:86vh;overflow:auto")
         self.assertRegex(css, r"\.graph\{[^}]*overflow-x:auto")                  # many waves scroll sideways
         self.assertRegex(css, r"\.tplans:hover,\.tplans:focus-visible\{color:var\(--ac\)")
-        term = code_only(read("term.js"))
+        term = code_only(term_src())
         self.assertIn('"Plans of " + r.name', term)

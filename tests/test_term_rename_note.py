@@ -10,7 +10,7 @@ from unittest import mock
 
 from term_helpers import key_of
 from test_term_repos_listing import ListingBase
-from test_web_board import NODE, read
+from test_web_board import NODE, read, term_src
 from test_web_terminal import run_node
 
 from ccbridge import termrepos
@@ -93,7 +93,7 @@ class TestPageNoSuccessNote(unittest.TestCase):
     def test_term_rename_no_note_css_has_no_green(self):
         css = read("board.css")
         self.assertNotIn(".trst.ok", css)
-        self.assertNotIn("renamed from", read("term.js"))
+        self.assertNotIn("renamed from", term_src())
 
 
 if __name__ == "__main__":

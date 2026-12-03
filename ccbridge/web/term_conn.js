@@ -1,0 +1,170 @@
+/* ccbridge Terminal tab, a pane's connection: its WebSocket (attach, reconnect), size and fit, start and stop.
+   A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
+   added). What a later part adds is called as `A.name()`. */
+(function () {
+  "use strict";
+  const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const { clampSize, FIT_MS, retryDelay, paneState, normalizePanes, wsUrl, isStr, parseServerText } = L;
+
+  L.parts.push(function (A) {
+    const { env } = A;
+    const { alive, api, WS, getToken, win, S } = A;
+
+    function setMsg(p, text) {
+      if (p.msg.textContent !== text) p.msg.textContent = text;
+      p.msg.className = text ? "tmsg" : "tmsg hidden";
+    }
+    function closeWs(p) {
+      const ws = p.ws;
+      p.ws = null;
+      p.opened = false;
+      p.last = null;
+      if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
+    }
+    function clearTimers(p) {
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
+    }
+    function send(p, obj) {
+      const ws = p.ws;
+      if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+      return false;
+    }
+    function sendSize(p, force) {
+      if (!p.term || !p.ws || !p.opened) return;
+      const sz = p.term.fit() || {};
+      const cols = clampSize(sz.cols);
+      const rows = clampSize(sz.rows);
+      if (cols === null || rows === null) return;
+      if (!force && p.last && p.last.cols === cols && p.last.rows === rows) return;
+      p.last = { cols, rows };
+      send(p, { type: "resize", cols, rows });
+    }
+    function scheduleFit(p) {
+      if (p.fitTimer !== null || !alive(p)) return;
+      p.fitTimer = env.setTimeout(() => {
+        p.fitTimer = null;
+        if (!alive(p) || !p.term) return;
+        if (p.ws && p.opened) sendSize(p, false); else p.term.fit();
+      }, FIT_MS);
+    }
+    function scheduleReconnect(p) {
+      if (!alive(p) || p.timer !== null) return;
+      const d = retryDelay(p.retries++);
+      setMsg(p, "Connection lost; reconnecting in " + Math.max(1, Math.round(d / 1000)) + " s.");
+      p.timer = env.setTimeout(() => { p.timer = null; reconnect(p); }, d);
+    }
+    /** After a dropped socket: the pane's state again (the board server may have restarted), a start when the
+     *  server no longer has it (an exited pane stays exited), then a new socket. */
+    async function reconnect(p) {
+      if (!alive(p)) return;
+      let st;
+      try { st = paneState(normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key))), p.def.pane); }
+      catch (e) { if (alive(p)) scheduleReconnect(p); return; }
+      if (!alive(p) || p.busy) return;
+      if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); A.paint(p); return; }
+      if (st.state !== "running" && p.def.kind === "eureka") { p.state = st.state; setMsg(p, ""); A.paint(p); return; }  // ccbridge's
+      if (st.state !== "running" && p.def.kind === "shell") { A.removePane(p); return; }   // stopped meanwhile: only "+" starts one
+      if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
+      if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; A.paint(p); attach(p); }
+    }
+    function attach(p) {
+      if (!alive(p) || !p.term || p.ws || p.state !== "running" || !WS) return;
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      const seq = ++p.seq;
+      getToken().then(() => {                       // the socket itself carries no token: cookie + Origin
+        if (!alive(p) || p.ws || p.state !== "running" || seq !== p.seq) return;
+        let ws;
+        try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { scheduleReconnect(p); return; }
+        ws.binaryType = "arraybuffer";
+        p.ws = ws;
+        p.opened = false;
+        ws.addEventListener("open", () => {
+          if (p.ws !== ws) return;
+          p.opened = true;
+          p.retries = 0;
+          // The server replays the pane's buffer (no doubled output), and before it the modes set earlier that are
+          // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
+          // cannot know what the program turned off while the repo was not open.
+          p.term.reset();
+          setMsg(p, "");
+          sendSize(p, true);
+        });
+        ws.addEventListener("message", (ev) => {
+          if (p.ws !== ws) return;
+          const d = ev.data;
+          if (isStr(d)) {
+            const m = parseServerText(d);
+            if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
+            return;
+          }
+          const b = d instanceof ArrayBuffer ? new Uint8Array(d)
+            : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
+          if (!b) return;
+          p.term.write(b);
+        });
+        ws.addEventListener("close", () => {
+          if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)
+          const opened = p.opened;
+          p.ws = null;
+          p.opened = false;
+          p.last = null;
+          if (!opened) S.token = null;              // refused handshake (401: cookie gone; 403): ask the server again
+          if (alive(p) && p.state === "running") scheduleReconnect(p);
+        });
+      }, () => { if (alive(p)) scheduleReconnect(p); });
+    }
+    async function doStart(p, fresh) {
+      if (p.def.kind === "eureka") return false;      // opened by ccbridge only (the server answers 403)
+      p.busy = true;
+      A.paint(p);
+      try {
+        await p.saving.catch(() => null);               // a choice still being saved reaches this start
+        await api("POST", "/api/term/start", { repo: p.key, pane: p.def.pane, fresh: !!fresh });
+        if (!alive(p)) return false;
+        p.state = "running";
+        p.exitCode = null;
+        setMsg(p, "");
+        p.started = undefined;
+        p.rules = null;
+        A.refreshStarted(p);
+        if (p.hint) p.hint.className = "thint hidden";   // the saved model / effort now applies
+        return true;
+      } catch (e) {
+        if (alive(p)) setMsg(p, "Start failed: " + String(e && e.message || e));
+        return false;
+      } finally {
+        if (alive(p)) { p.busy = false; A.paint(p); }
+      }
+    }
+    async function doStop(p) {
+      if (p.def.kind === "eureka") return false;      // closed by ccbridge only
+      p.busy = true;
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      closeWs(p);
+      A.paint(p);
+      try {
+        await api("POST", "/api/term/stop", { repo: p.key, pane: p.def.pane });
+        if (!alive(p)) return false;
+        p.state = "stopped";
+        p.exitCode = null;
+        setMsg(p, "");
+        return true;
+      } catch (e) {
+        if (alive(p)) setMsg(p, "Stop failed: " + String(e && e.message || e));
+        return false;
+      } finally {
+        if (alive(p)) {
+          p.busy = false;
+          A.paint(p);
+          if (p.state === "running") attach(p);     // the stop failed: back to the running pane
+        }
+      }
+    }
+    /** A (re)started process: a new socket, so its output starts on a reset screen (the old one, kept open by the
+     *  server after an exit, would block attach). */
+    function reattach(p) { closeWs(p); attach(p); }
+
+    Object.assign(A, { scheduleFit, doStart, reattach, doStop, setMsg, attach, closeWs, send, clearTimers });
+  });
+})();

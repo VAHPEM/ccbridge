@@ -10,7 +10,7 @@ from unittest import mock
 
 from term_helpers import key_of
 from test_term_repos_listing import ListingBase
-from test_web_board import NODE, code_only, read
+from test_web_board import NODE, code_only, read, term_src
 from test_web_terminal import run_node
 
 from ccbridge import termpoll, termrepos
@@ -128,7 +128,7 @@ class TestPageLive(unittest.TestCase):
         """)
         self.assertEqual(out["pending"], [])
         self.assertEqual(out["requests"], [])
-        js = code_only(read("term.js"))
+        js = code_only(term_src())
         self.assertNotIn("setInterval", js)
         self.assertEqual(js.count("POLL_MS);"), 1)        # the one existing poll timer, no second periodic request
 

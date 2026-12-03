@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 from term_helpers import PATH, ROOT, TermBase, key_of, wait_until
+from test_web_board import term_src
 
 from ccbridge import config, eureka_launch, ptyhost, termctx, termhandoff, termlaunch, termrestart, termsess
 
@@ -184,7 +185,7 @@ class TestRulesStale(RestartBase):
         self.assertIn(termlaunch.DIR_VAR, termlaunch.MARKERS, "never passed on to a nested pane / job")
 
     def test_pane_rules_stale_board_marker(self):
-        js = (ROOT / "ccbridge" / "web" / "term.js").read_text()
+        js = term_src()
         self.assertIn("rules updated: restarts when idle", js)
         self.assertIn("e.rules = rulesOf(x.rules)", js)
 

@@ -1,0 +1,299 @@
+/* ccbridge Terminal tab, the pane cards: header and state, layout, buttons, the model / effort selector (remembered on
+   the server and applied at the pane's next start; the page never types into a running pane, review R2 D01: a slash
+   command plus Enter could answer a permission dialog, so the card shows the command to type, with a Copy button),
+   the context meter, "Copy /compact" (the same copy-able hint).
+   A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
+   added). What a later part adds is called as `A.name()`. */
+(function () {
+  "use strict";
+  const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, cards, layoutClass, MODELS, EFFORTS,
+    NOT_INSTALLED } = L;
+
+  L.parts.push(function (A) {
+    const { env } = A;
+    const { setDisabled, api, alive, S, paneBy, paintPlus, scheduleFit, el, button, copyText, doStart, reattach,
+      doStop, ask, closeWs, setMsg, attach, theme, font, send, RO, clearTimers } = A;
+
+    function paint(p) {
+      const run = p.state === "running";
+      p.dot.className = "tdot s-" + p.state;
+      p.word.textContent = stateWord(p);
+      if (p.bStart) { setDisabled(p.bStart, run || p.busy); setDisabled(p.bStop, !run || p.busy); }
+      if (p.bNew) setDisabled(p.bNew, p.busy);
+      if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
+      if (p.bClose) setDisabled(p.bClose, p.busy);
+      if (p.bRules) setDisabled(p.bRules, p.busy || p.checking);
+      paintStarted(p);
+      A.paintRules(p);
+    }
+    /** The header's "runs <model>": what the running session was started with, marked when the menu says otherwise. */
+    function paintStarted(p) {
+      if (!p.runEl) return;
+      const s = p.started;
+      const show = p.state === "running" && s !== undefined;
+      const text = !show ? "" : s === null ? "runs: unknown" : "runs: " + (s.model || "default") + (s.effort ? " · " + s.effort : "");
+      const diff = show && s !== null && (s.model !== p.model || s.effort !== p.effort);
+      if (p.runEl.textContent !== text) p.runEl.textContent = text;
+      p.runEl.className = "trun" + (diff ? " diff" : "") + (show ? "" : " hidden");
+      p.runEl.setAttribute("title", !show ? "" : s === null ? "Started before the model was recorded: restart the pane to see it"
+        : "Model" + (s.effort ? " and effort" : "") + " this session was started with" + (diff ? "; the menu's choice differs and applies at the next start" : ""));
+    }
+    function refreshStarted(p) {
+      if (p.def.kind !== "claude") return;
+      const seq = ++p.startSeq;
+      api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)).then((j) => {
+        if (!alive(p) || seq !== p.startSeq) return;
+        const s = paneState(normalizePanes(j), p.def.pane);
+        p.started = s.started;
+        p.rules = s.rules || null;                  // the new session's: a stale marker is gone
+        paint(p);
+      }, () => null);                               // the next poll reads it
+    }
+    function paintMeter(p) {
+      if (!p.ctxEl) return;
+      const lv = ctxLevel(p.ctx);
+      const text = p.ctx === null ? "" : "ctx " + fmtTokens(p.ctx);
+      const tip = CTX_TIP + (p.today ? " (today: " + fmtTokens(p.today) + " tokens)" : "");
+      p.ctxEl.textContent = text;
+      p.ctxEl.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
+      p.ctxEl.setAttribute("title", tip);
+    }
+    /** The layout: the cards `cards()` shows (the shell's card is only hidden, its pane untouched), grid class by
+     *  their count (n2 / n3 / n4), a maximized pane alone; "+" state; every shown terminal refit. */
+    function paintGrid() {
+      if (!S.grid) return;
+      const shown = cards(S.panes.map((p) => p.def.pane));
+      if (S.max !== null && (!paneBy(S.max) || !shown.includes(S.max))) S.max = null;
+      S.grid.className = "tgrid " + layoutClass(shown.length) + (S.max === null ? "" : " max");
+      for (const p of S.panes) {
+        const on = S.max === p.def.pane;
+        p.card.className = "tcard" + (p.def.kind === "shell" ? " tterm" : p.def.kind === "eureka" ? " teureka" : "")
+          + (on ? " tmax" : "") + (shown.includes(p.def.pane) ? "" : " hidden");
+        p.bMax.textContent = on ? "Restore" : "Maximize";
+        p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
+      }
+      paintPlus();
+      for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
+    }
+    /** The card's hint row: a lead text, then (optional) a command to type yourself with its Copy button. */
+    function showHint(p, lead, cmd) {
+      if (!p.hint) return;
+      const kids = [el("span", null, lead)];
+      if (cmd) {
+        const copy = button("tcopy", "Copy", "copy " + cmd, () => copyText(cmd, copy));
+        kids.push(el("code", "tcmd", cmd), copy);
+      }
+      p.hint.replaceChildren(...kids);
+      p.hint.className = "thint";
+    }
+    function onStart(p) {
+      if (p.busy || p.state === "running") return;
+      doStart(p, false).then((ok) => { if (ok) reattach(p); });
+    }
+    function onStop(p) {
+      if (p.busy || p.state !== "running") return;
+      doStop(p).then((ok) => { if (ok && alive(p) && p.def.kind === "shell") removePane(p); });   // a stopped shell has no card
+    }
+    async function onNew(p) {
+      if (p.busy) return;
+      if (p.state === "running") {
+        if (!(await ask("Stop " + p.def.title + " and start a new conversation?", "New conversation")) || !alive(p)) return;
+        if (p.busy || !(await doStop(p)) || !alive(p)) return;
+      }
+      if (await doStart(p, true)) reattach(p);
+    }
+    function onMax(p) {
+      if (!alive(p)) return;
+      S.max = S.max === p.def.pane ? null : p.def.pane;
+      paintGrid();
+      if (p.term) p.term.focus();
+    }
+    async function onClose(p) {
+      if (p.busy || !alive(p) || !p.bClose) return;
+      const sh = p.def.kind === "shell";
+      const lost = [["model", p.model], ["effort", p.effort]].filter((x) => x[1]);       // Close drops them
+      const gone = lost.length ? " Its " + lost.map((x) => x[0] + " choice (" + x[1] + ")").join(" and ")
+        + (lost.length > 1 ? " are" : " is") + " forgotten." : "";
+      const text = sh ? "Close Terminal? Its shell and everything it runs are stopped."
+        : "Close " + p.def.title + "? Its session is stopped and the layout shrinks." + gone;
+      if (!(sh && p.state !== "running") && (!(await ask(text, "Close")) || !alive(p) || p.busy)) return;   // an ended shell: at once
+      p.busy = true;
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      closeWs(p);
+      paint(p);
+      try {
+        await api("POST", "/api/term/close", { repo: p.key, pane: p.def.pane });
+      } catch (e) {
+        if (!alive(p)) return;
+        p.busy = false;
+        setMsg(p, "Close failed: " + String(e && e.message || e));
+        paint(p);
+        if (p.state === "running") attach(p);
+        return;
+      }
+      if (alive(p)) removePane(p);
+    }
+    /** The menu's model / effort: saved first (so "no" and a stopped pane keep it for the next start); a running pane
+     *  is then offered a restart that continues its conversation (stop + start: the server resumes the same session). */
+    async function onChoice(p, what) {
+      const sel = what === "model" ? p.selModel : p.selEffort;
+      const v = sel.value === "default" ? null : sel.value;
+      const before = p[what];
+      const n = ++p.choices;
+      if (S.dlg && S.dlg.owner === p) S.dlg.done(false);    // an open restart question of this pane is outdated
+      p[what] = v;
+      const body = { repo: p.key, pane: p.def.pane, model: p.model, effort: p.effort };
+      const post = () => api("POST", "/api/term/prefs", body);
+      p.pending++;
+      p.saving = p.saving.then(post, post);           // one at a time: the last choice is the one kept
+      try {
+        await p.saving;
+      } catch (e) {
+        if (!alive(p)) return;
+        if (p[what] === v) { p[what] = before; sel.value = before || "default"; }
+        setMsg(p, "Could not save the " + what + ": " + String(e && e.message || e));
+        paintStarted(p);
+        return;
+      } finally { p.pending--; }
+      if (!alive(p) || n !== p.choices) return;
+      setMsg(p, "");
+      paintStarted(p);
+      const word = what === "model" ? "Model" : "Effort";
+      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }
+      const s = p.started;
+      if (s && s.model === p.model && s.effort === p.effort) { showHint(p, word + " saved: " + p.def.title + " already runs with it."); return; }
+      const kept = () => showHint(p, word + " saved: applies at the next start. To switch now, type in the pane:", "/" + what + " " + (v || "default"));
+      if (p.busy) { kept(); return; }
+      const parts = [];
+      if (s ? s.model !== p.model : what === "model") parts.push(p.model || "the default model");
+      if (s ? s.effort !== p.effort : what === "effort") parts.push(p.effort ? "effort " + p.effort : "the default effort");
+      if (p.hint) p.hint.className = "thint hidden";
+      const asked = p.startSeq;
+      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart");
+      S.dlg.owner = p;
+      const ok = await answer;
+      if (!alive(p) || n !== p.choices) return;
+      if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
+      if (!ok || p.busy) { kept(); return; }
+      if (p.startSeq !== asked) return;              // started again meanwhile: it already has the choice
+      if (!(await doStop(p)) || !alive(p) || p.busy) return;
+      if (await doStart(p, false)) reattach(p);
+    }
+    function onCompact(p) {
+      showHint(p, "Type in the pane when it waits for you:", "/compact");
+      copyText("/compact", null);
+    }
+    function choice(cls, label, values, value, fn) {
+      const s = el("select", cls);
+      s.setAttribute("aria-label", label);
+      for (const v of values) {
+        const o = el("option", null, v);
+        o.setAttribute("value", v);
+        s.append(o);
+      }
+      s.value = value || "default";
+      s.addEventListener("change", fn);
+      return s;
+    }
+    function buildPane(def, key, gen) {
+      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, opened: false, retries: 0, seq: 0,
+        timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
+        model: null, effort: null, ctx: null, today: 0,
+        started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };
+      p.card = el("div", "tcard");
+      p.card.setAttribute("data-k", "pane" + def.pane);
+      const hd = el("div", "tch");
+      p.dot = el("span", "tdot s-stopped");
+      p.dot.setAttribute("aria-hidden", "true");
+      p.word = el("span", "tst", "");
+      hd.append(p.dot, el("b", "tt", def.title), p.word, el("span", "sp"));
+      p.bStart = def.kind === "eureka" ? null : button("tb", "Start", "start " + def.title, () => onStart(p));
+      p.bStop = def.kind === "eureka" ? null : button("tb", "Stop", "stop " + def.title, () => onStop(p));
+      if (def.kind === "claude") {
+        p.selModel = choice("tsel", "model of " + def.title + " (applies at the next start)", MODELS, null, () => { onChoice(p, "model"); });
+        p.selEffort = choice("tsel", "effort of " + def.title + " (applies at the next start)", EFFORTS, null, () => { onChoice(p, "effort"); });
+        p.selModel.setAttribute("title", "model: applies at the next start");
+        p.selEffort.setAttribute("title", "effort: applies at the next start");
+        p.ctxEl = el("span", "tctx hidden");
+        p.bCompact = button("tb", "Copy /compact", "copy /compact to type into " + def.title + " yourself", () => onCompact(p));
+        p.bNew = button("tb", "New conversation", "new conversation in " + def.title, () => { onNew(p); });
+        p.runEl = el("span", "trun hidden");
+        p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
+        p.bRules = button("tb", "Restart", "restart " + def.title + " with the current rules", () => { A.onRulesRestart(p); });
+        p.waitEl = el("span", "twait hidden");                 // bRules is in the header only while the pane is stale
+        hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
+      } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
+        p.bStart = p.bStop = p.bNew = null;
+        p.ctxEl = el("span", "tctx hidden");
+        p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
+        p.waitEl = el("span", "twait hidden");
+        hd.append(p.waitEl, p.ctxEl, p.rulesEl);
+      } else {
+        hd.append(p.bStart, p.bStop);
+        p.bNew = null;
+      }
+      p.bMax = button("tb", "Maximize", null, () => onMax(p));
+      hd.append(p.bMax);
+      if (def.pane !== 1 && def.kind !== "eureka") {   // the extra panes close (1 always stays; Eureka: ccbridge)
+        p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
+        p.bClose.setAttribute("title", "Close " + def.title);
+        hd.append(p.bClose);
+      }
+      p.msg = el("div", "tmsg hidden");
+      p.msg.setAttribute("role", "status");
+      p.hint = def.kind === "claude" ? el("div", "thint hidden") : null;
+      p.body = el("div", "tbody");
+      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body);
+      paint(p);
+      paintMeter(p);
+      return p;
+    }
+    /** A pane into S.panes and its card into the grid, both in pane order; the layout follows the count. */
+    function addPane(p) {
+      const after = S.panes.find((q) => q.def.pane > p.def.pane) || null;
+      S.panes.splice(after ? S.panes.indexOf(after) : S.panes.length, 0, p);
+      S.grid.insertBefore(p.card, after ? after.card : null);
+      paintGrid();
+    }
+    function mount(p, ad) {
+      if (ad) {
+        try { p.term = ad.create(p.body, theme(), font()); } catch (e) { p.term = null; }
+      }
+      if (p.term) {
+        p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
+        if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
+      } else p.body.append(el("div", "tnone", NOT_INSTALLED));
+    }
+    function dispose(p) {
+      p.dead = true;
+      closeWs(p);
+      clearTimers(p);
+      if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
+      if (p.offData) { p.offData(); p.offData = null; }
+      if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
+    }
+    function removePane(p) {
+      dispose(p);
+      S.panes = S.panes.filter((q) => q !== p);
+      if (p.card.parentNode) p.card.parentNode.removeChild(p.card);
+      if (S.max === p.def.pane) S.max = null;
+      paintGrid();
+    }
+    /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read (its rules
+     *  marker then is the old session's too). */
+    function apply(p, s, keep, keepRun) {
+      if (!keep) { p.model = s.model; p.effort = s.effort; }
+      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; }
+      p.ctx = s.context_tokens;
+      p.today = s.tokens_today;
+      if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }
+      paintMeter(p);
+      paintStarted(p);
+      A.paintRules(p);
+      A.paintWait(p);
+    }
+
+    Object.assign(A, { paint, removePane, refreshStarted, buildPane, addPane, mount, apply, dispose, paintGrid });
+  });
+})();

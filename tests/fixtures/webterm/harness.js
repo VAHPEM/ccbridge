@@ -1,4 +1,4 @@
-// Drives board.js + term.js under plain node for tests/test_web_terminal.py: the webboard harness's fake DOM /
+// Drives board.js + term.js (which requires its term_*.js) under plain node for tests/test_web_terminal.py: the webboard harness's fake DOM /
 // history / timers, plus a fake Contract A server (/api/term/*), a fake WebSocket, a fake xterm.js (window.Terminal,
 // window.FitAddon) and a fake ResizeObserver. Anything not implemented throws loudly.
 "use strict";
@@ -245,4 +245,4 @@ async function boot(opts) {
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 
-module.exports = { boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };
+module.exports = { W, makeTermServer, makeWS, makeXterm, makeRO, boot, term, board: W.board, makeDoc: W.makeDoc, settle: W.settle, VARS, REPOS, TOKEN, TOKEN2, SECRET };

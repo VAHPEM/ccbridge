@@ -1,0 +1,248 @@
+/* ccbridge Terminal tab, pure logic: constants and limits, `cards()` (which panes have a card), the server's answers
+   normalised, token formats, the WebSocket url and frames, the xterm.js adapter (window.Terminal + window.FitAddon).
+   First of the Terminal files (term.js, loaded by board.js on the tab's first visit, loads the term_*.js in order): it
+   makes the shared object `L` (window.ccbTermParts; under node this module's exports). */
+(function () {
+  "use strict";
+  const L = { parts: [] };                     // the shared object: pure logic, and the view's parts in order
+  if (typeof module !== "undefined" && module.exports) module.exports = L; else window.ccbTermParts = L;
+
+  const VENDOR_CSS = "/web/vendor/xterm/xterm.css";
+  const VENDOR_JS = ["/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js"];
+  const MAX_CLAUDE = 6;                  // Claude panes 1..6 the server may report per repo
+  const AUTO_STOP_HIDDEN = true;         // running panes above MAX_SHOWN are stopped on load (review R3 F8)
+  const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
+  /** The split layout's grid class for n cards (Terminal included): n1 | n2 | n3 | n4. */
+  function layoutClass(n) { return "n" + Math.max(1, Math.min(MAX_SHOWN + 1, n | 0)); }
+  const EUREKA_PANE = 7;                 // the repo's Eureka orchestrator: opened / closed by ccbridge, never by the page
+  function paneDef(n) {
+    return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" }
+      : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
+  }
+  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..3 + [7]
+   *  (the Eureka pane), each when open, while that is at most 4 cards; with 3 Claude panes and the Eureka pane the shell is
+   *  left out ([1, 2, 3, 7]). Leaving it out is page-only: its pane keeps running and returns when pane 7 goes. */
+  function cards(panes) {
+    const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
+    const claude = [];
+    for (let n = 1; n <= MAX_SHOWN; n++) if (nums.has(n)) claude.push(n);
+    const out = (nums.has(0) ? [0] : []).concat(claude, nums.has(EUREKA_PANE) ? [EUREKA_PANE] : []);
+    return out.length <= MAX_SHOWN + 1 ? out : out.slice(1);
+  }
+  /** Why "+" cannot add a pane of `kind` ("claude" | "shell") to the open panes (numbers), or "" when it can. */
+  function plusLimit(kind, nums) {
+    if (kind === "claude") return [1, 2, 3].every((n) => nums.includes(n)) ? "at most " + MAX_SHOWN + " Claude Code panes" : "";
+    return nums.includes(0) ? "already open" : cards(nums.concat([0])).includes(0) ? "" : "no room: close a Claude Code pane first";
+  }
+  const PLUS_KINDS = [["claude", "Claude Code"], ["shell", "Terminal"]];
+  const PLUS_FULL = "Every pane is open (Terminal and " + MAX_SHOWN + " Claude Code): close one first";
+  const AUTOSTART = [1];                 // opening a repo starts these (when not running); the rest only via "+"
+  const PANES = AUTOSTART.map(paneDef);
+  const MODELS = ["default", "opus", "sonnet", "haiku", "fable"];
+  const EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
+  const CTX_AMBER = 150000;
+  const CTX_RED = 300000;
+  const CTX_TIP = "/compact, or New conversation with a short handoff";
+  const POLL_MS = 15000;                 // context meters refreshed while a repo is open
+  const STATES = ["running", "exited", "stopped"];
+  const RETRY_MIN_MS = 500;
+  const RETRY_MAX_MS = 15000;
+  const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
+  const REPOS_RETRY_MS = 5000;
+  const GONE_TRIES = 12;                               // list reads after the open repo vanished (a rename in progress)
+  const TOKEN_RE = /^[0-9a-f]{64}$/;
+  const RENAME_STATES = ["renaming", "failed", "partial"];   // a successful rename shows nothing (rename.log has it)
+  const SECRET_RE = /^[0-9a-f]{64}$/;
+  const OPEN_CMD = "ccbridge term open";
+  const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
+    "this Mac run the command below; it opens this page with the secret, which this browser then keeps as a " +
+    "cookie (30 days).";
+  const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
+  const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
+    "The pane still runs on the server; Start / Stop work.";
+  // xterm theme key -> the board's CSS variable (board.css :root, dark and light) and a fallback
+  const THEME_VARS = [
+    ["background", "--bg", "#0d1117"], ["foreground", "--fg", "#e6edf3"], ["cursor", "--ac", "#4493f8"],
+    ["cursorAccent", "--bg", "#0d1117"], ["selectionBackground", "--tsel", "#4493f866"],
+    ["black", "--bd", "#30363d"], ["red", "--bad", "#f85149"], ["green", "--ok", "#3fb950"],
+    ["yellow", "--run", "#d29922"], ["blue", "--ac", "#4493f8"], ["magenta", "--need", "#a371f7"],
+    ["cyan", "--tcyan", "#39c5cf"], ["white", "--logfg", "#c9d1d9"], ["brightBlack", "--mu", "#7d8590"],
+    ["brightRed", "--bad", "#f85149"], ["brightGreen", "--ok", "#3fb950"], ["brightYellow", "--run", "#d29922"],
+    ["brightBlue", "--ac", "#4493f8"], ["brightMagenta", "--needfg", "#d2a8ff"], ["brightCyan", "--tcyan", "#39c5cf"],
+    ["brightWhite", "--fg", "#e6edf3"],
+  ];
+  const COLOR_RE = /^(#[0-9a-fA-F]{3,8}|rgba?\([0-9., %]+\))$/;
+
+  const isStr = (x) => typeof x === "string";
+  const str = (x) => (isStr(x) ? x : "");
+  function validKey(k) {
+    return isStr(k) && k.length > 0 && k.length <= 128 && k !== "." && k !== ".." && !/[\/\\\u0000-\u001f\u007f]/.test(k);
+  }
+  function termHash(key) { return validKey(key) ? "#/terminal/" + encodeURIComponent(key) : "#/terminal"; }
+  function shortPath(p) { return str(p).replace(/^\/(Users|home)\/[^\/]+\//, "~/"); }
+  function normalizeRepos(j) {
+    const out = [];
+    const seen = new Set();
+    for (const x of (j && Array.isArray(j.repos) ? j.repos : []).slice(0, 2000)) {
+      if (!x || !validKey(x.key) || seen.has(x.key)) continue;
+      seen.add(x.key);
+      const created = Number.isFinite(x.created_ts) && x.created_ts > 0 ? x.created_ts : null;
+      const rn = x.rename && typeof x.rename === "object" && RENAME_STATES.includes(x.rename.state)
+        ? { state: x.rename.state, reason: str(x.rename.reason).slice(0, 400), ts: Number.isFinite(x.rename.ts) ? x.rename.ts : 0 } : null;
+      out.push({ key: x.key, name: str(x.name).slice(0, 200) || x.key, path: str(x.path).slice(0, 1000), created, rename: rn,
+        renamedFrom: str(x.renamed_from).slice(0, 1000) });
+    }
+    return out;
+  }
+  /** The sidebar order: repos created from the Terminal tab first, newest first (their `created` time, or the time
+   *  this page made them: `made`, key -> ms), then the board's repos in the server's order. */
+  function orderRepos(repos, made) {
+    const when = (r) => (r.created !== null && r.created !== undefined ? r.created * 1000 : (made && made[r.key]) || null);
+    const mine = repos.filter((r) => when(r) !== null);
+    const rest = repos.filter((r) => when(r) === null);
+    return mine.map((r, i) => [r, i]).sort((a, b) => when(b[0]) - when(a[0]) || a[1] - b[1]).map((x) => x[0]).concat(rest);
+  }
+  /** A repo's rename status line (N2): [short text, "bad" | "", tooltip (the full reason)], or null. A successful
+   *  rename has no line (the server sends none). */
+  function renameLine(rn) {
+    if (!rn || !RENAME_STATES.includes(rn.state)) return null;
+    if (rn.state === "renaming") return ["renaming…", "", "renaming…"];
+    const text = rn.state === "partial" ? "rename partly rolled back" : "rename failed";
+    return [text, "bad", text + (rn.reason ? ": " + rn.reason : "")];
+  }
+  /** The panes poll's `waiting` (termwait: which Claude panes wait for Ve's answer) -> Map repo key -> [{pane, kind}]
+   *  sorted by pane; anything malformed is dropped. */
+  const WAIT_KINDS = { question: "question", asked: "question", elicitation: "input", permission: "permission" };
+  function normalizeWaiting(w) {
+    const out = new Map();
+    if (!w || typeof w !== "object" || Array.isArray(w)) return out;
+    for (const key of Object.keys(w)) {
+      if (!validKey(key) || !Array.isArray(w[key])) continue;
+      const list = w[key].filter((x) => x && Number.isInteger(x.pane) && x.pane >= 0 && x.pane <= 99 && Object.prototype.hasOwnProperty.call(WAIT_KINDS, x.kind))
+        .map((x) => ({ pane: x.pane, kind: x.kind })).sort((a, b) => a.pane - b.pane);
+      if (list.length) out.set(key, list);
+    }
+    return out;
+  }
+  /** The marker text of a repo's waiting panes ("waiting for you: pane 1 question, pane 3 permission"), or "". */
+  function waitText(list) {
+    if (!list || !list.length) return "";
+    return "waiting for you: " + list.map((x) => "pane " + x.pane + " " + WAIT_KINDS[x.kind]).join(", ");
+  }
+  /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
+  function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind).join(",")).join("|"); }
+  /** The key a failed rename's line is dismissed by (Ve opened that repo): repo + the record's time. */
+  function renameSeenKey(r) { return r && r.rename && r.rename.state !== "renaming" ? r.key + "|" + r.rename.ts : null; }
+  function filterRepos(repos, q) {
+    const s = str(q).trim().toLowerCase();
+    if (!s) return repos;
+    return repos.filter((r) => [r.name, r.key, r.path].some((t) => t.toLowerCase().includes(s)));
+  }
+  /** What a running pane was started with: {model, effort} (null = Claude Code's default), or null (unrecorded). */
+  function startedWith(x) {
+    if (!x || typeof x !== "object") return null;
+    return { model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
+      effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null };
+  }
+  const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
+  const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
+  /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, last: {at, mode, reason}|null}, or null. */
+  function rulesOf(x) {
+    if (!x || typeof x !== "object") return null;
+    const l = x.last && typeof x.last === "object" && typeof x.last.at === "number" ? x.last : null;
+    return { stale: x.stale === true, auto: x.auto === true, waiting: str200(x.waiting), busy: str200(x.busy),
+      last: l ? { at: l.at, mode: l.mode === "summary" ? "summary" : "resume", reason: str200(l.reason) || "" } : null };
+  }
+  function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
+  /** What restarting a pane with these `rules` / this waiting kind would cut off, as far as ccbridge knows, or "". */
+  function restartCuts(rules, waits) {
+    if (waits) return "it waits for your answer (" + WAIT_KINDS[waits] + ")";
+    const b = rules && rules.busy;
+    return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
+      : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
+  }
+  /** The server's pane list -> entries for pane 1 and every other listed pane (0, 2..6, and 7: Eureka), in pane order. */
+  function normalizePanes(j) {
+    const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
+    for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
+      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || (x.pane > MAX_CLAUDE && x.pane !== EUREKA_PANE)) continue;
+      const e = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
+        exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null,
+        model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
+        effort: EFFORTS.includes(x.effort) && x.effort !== "default" ? x.effort : null,
+        context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
+      if (x.started !== undefined) e.started = startedWith(x.started);
+      e.rules = rulesOf(x.rules);
+      by.set(x.pane, e);
+    }
+    return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
+  }
+  function paneState(list, n) { return list.find((x) => x.pane === n) || blankPane(n); }
+  function fmtTokens(n) {
+    if (!Number.isFinite(n) || n < 0) return "";
+    if (n < 1000) return String(Math.round(n));
+    if (n < 1000000) return Math.round(n / 1000) + "k";
+    return (n / 1000000).toFixed(1) + "M";
+  }
+  function ctxLevel(n) { return n === null || !Number.isFinite(n) ? "" : n >= CTX_RED ? "red" : n >= CTX_AMBER ? "amber" : ""; }
+  function retryDelay(n) { return Math.min(RETRY_MAX_MS, RETRY_MIN_MS * Math.pow(2, Math.max(0, n))); }
+  function clampSize(n) {
+    const v = Math.floor(Number(n));
+    return Number.isFinite(v) && v > 0 ? Math.min(1000, Math.max(2, v)) : null;
+  }
+  function wsUrl(loc, key, pane) {
+    const proto = loc && loc.protocol === "https:" ? "wss:" : "ws:";
+    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + pane;
+  }
+  /** A server text frame -> {type: "exit", code} or null (anything else is ignored). */
+  function parseServerText(data) {
+    let j = null;
+    try { j = JSON.parse(data); } catch (e) { return null; }
+    if (j && j.type === "exit") return { type: "exit", code: Number.isInteger(j.code) ? j.code : null };
+    return null;
+  }
+  /** get(name) -> a CSS variable's value; the xterm theme from the board's variables (fallbacks for bad values). */
+  function themeFrom(get) {
+    const t = {};
+    for (const [k, name, d] of THEME_VARS) {
+      const v = str(get(name)).trim();
+      t[k] = COLOR_RE.test(v) ? v : d;
+    }
+    return t;
+  }
+  function stateWord(p) {
+    if (p.state === "exited") return p.exitCode === null ? "exited" : "exited (" + p.exitCode + ")";
+    return p.state;
+  }
+  /** xterm.js's documented API behind a small interface; null when the library is not loaded. */
+  function makeAdapter(win) {
+    const T = win && win.Terminal;
+    const FA = win && win.FitAddon;
+    const Fit = FA && typeof FA.FitAddon === "function" ? FA.FitAddon : (typeof FA === "function" ? FA : null);
+    if (typeof T !== "function" || !Fit) return null;
+    return {
+      create(elem, theme, font) {
+        const t = new T({ theme, fontFamily: font || undefined, fontSize: 13, cursorBlink: true, scrollback: 5000 });
+        const fit = new Fit();
+        t.loadAddon(fit);
+        t.open(elem);
+        return {
+          write(b) { t.write(b); },
+          onData(fn) { const d = t.onData(fn); return () => { if (d && d.dispose) d.dispose(); }; },
+          fit() { try { fit.fit(); } catch (e) { /* not laid out yet */ } return { cols: t.cols, rows: t.rows }; },
+          reset() { t.reset(); },
+          focus() { t.focus(); },
+          setTheme(th) { t.options.theme = th; },
+          dispose() { t.dispose(); },
+        };
+      },
+    };
+  }
+
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, filterRepos, normalizePanes, paneState, fmtTokens,
+    ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
+
+  Object.assign(L, LOGIC, { LOGIC, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+    REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, AUTO_STOP_HIDDEN });
+})();

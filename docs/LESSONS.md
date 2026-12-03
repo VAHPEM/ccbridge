@@ -359,9 +359,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A repo rename leaves auto memory behind
 - **Trap:** expecting Claude Code's auto memory to follow a renamed repo.
 - **Showed up:** it stayed under the old path key (`~/.claude/projects/-<old path>/memory`).
-- **Rule:** after a rename, check for that folder and carry it to the new path key. `ccbridge repo rename` moves it
-  only with the whole conversation folder (not one shared with another repo, nor when the new one already has a
-  `memory`).
+- **Rule:** rename with `ccbridge repo rename` (`termproject.follow` carries it; `rename.log` says what happened);
+  after a rename by hand, carry the folder to the new path key yourself. A folder two repos share stays.
 
 ## An automatic follow-up can break the repo's docs tests
 - **Trap:** a token-audit follow-up whose checklist checks only its own edit.

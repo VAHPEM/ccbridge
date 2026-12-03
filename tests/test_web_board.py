@@ -37,12 +37,20 @@ def node_bin():
 
 
 NODE = node_bin()
+# the board's scripts in load order: index.html lists exactly these after logs.js
+BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo.js",
+            "board_plan.js", "board_dialog.js", "board.js"]
 
 
 def code_only(js):
     """board.js without // and /* */ comments (string contents kept; good enough for these regexes)."""
     js = re.sub(r"/\*.*?\*/", "", js, flags=re.S)
     return re.sub(r"(?m)^\s*//.*$", "", js)
+
+
+def board_src():
+    """The source of all the board's scripts as one text: what the static checks read."""
+    return "\n".join(read(n) for n in BOARD_JS)
 
 
 def run_node(body, timeout=60):
@@ -76,12 +84,12 @@ def app(body, **kw):
 # ---------------------------------------------------------------------------------------------- static checks
 class CspStatic(unittest.TestCase):
     def test_csp_files_exist(self):
-        for name in ("index.html", "board.js", "board.css"):
+        for name in ["index.html", "board.css"] + BOARD_JS:
             self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
 
     def test_sink_none_in_board_js(self):
-        js = code_only(read("board.js"))
+        js = code_only(board_src())
         forbidden = [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write",
                      r"\beval\s*\(", r"\bnew\s+Function\b", r"\bFunction\s*\(", r"set(Timeout|Interval)\s*\(\s*[\"'`]",
                      r"\bsetInterval\b", r"\.style\s*[.=\[]", r"\bcreateContextualFragment\b", r"\bDOMParser\b",
@@ -91,7 +99,7 @@ class CspStatic(unittest.TestCase):
             self.assertIsNone(re.search(pat, js), "forbidden in board.js: " + pat)
 
     def test_sink_setattribute_fixed_names(self):
-        js = code_only(read("board.js"))
+        js = code_only(board_src())
         calls = re.findall(r"setAttribute\(\s*([^,]+),", js)
         self.assertTrue(calls)
         # one exception: the DOM patcher copies attributes by name, the names taken from the literal MORPH_ATTRS list
@@ -116,11 +124,11 @@ class CspStatic(unittest.TestCase):
         self.assertIsNone(re.search(r"\son[a-z]+\s*=", html, re.I))
         self.assertIsNone(re.search(r"\sstyle\s*=", html, re.I))
         scripts = re.findall(r"<script\b([^>]*)>(.*?)</script>", html, re.I | re.S)
-        self.assertEqual(len(scripts), 2)                     # logs.js (the Log tab), then board.js
+        self.assertEqual(len(scripts), 1 + len(BOARD_JS))     # logs.js (the Log tab), then the board's files
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), ["/web/board.css", "/web/board.js", "/web/logs.css", "/web/logs.js"])
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/logs.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))
@@ -134,7 +142,7 @@ class CspStatic(unittest.TestCase):
             self.assertIn(color, css, "mockup v3 palette: " + color)
 
     def test_csp_fetch_only_api(self):
-        js = code_only(read("board.js"))
+        js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
         self.assertEqual(sites, ["path"], "the only fetch call is fetchJSON's env.fetch(path, ...)")
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
@@ -147,7 +155,7 @@ class CspStatic(unittest.TestCase):
         self.assertIn("const path = runApi(id);", js)
 
     def test_csp_ids_used_exist_in_index(self):
-        js = read("board.js")
+        js = board_src()
         html = read("index.html")
         used = set(re.findall(r'\$\("([a-z-]+)"\)', js))
         self.assertTrue(used)
@@ -189,8 +197,9 @@ class CspStatic(unittest.TestCase):
 @unittest.skipIf(NODE is None, "node not installed")
 class NodeCheck(unittest.TestCase):
     def test_node_check_syntax(self):
-        p = subprocess.run([NODE, "--check", os.path.join(WEB, "board.js")], capture_output=True, text=True)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        for name in BOARD_JS:
+            p = subprocess.run([NODE, "--check", os.path.join(WEB, name)], capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
 
 
 # ---------------------------------------------------------------------------------------------- pure logic
@@ -2002,7 +2011,7 @@ class TokenDetails(unittest.TestCase):
         self.assertEqual(out["repo"][0], 0)
         self.assertGreater(out["repo"][1], 0)
         self.assertEqual(out["nonButton"], 0)
-        js_src = read("board.js")
+        js_src = board_src()
         self.assertNotIn("tokenTip", js_src)
         css = read("board.css")
         self.assertNotIn("cursor:help", css)
@@ -2044,7 +2053,7 @@ class RepoPageNav(unittest.TestCase):
         for item in ("All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Tasks without a plan58"):
             self.assertIn(item, out["side"])                      # the views stay reachable from the left column
         self.assertIn("Run board: one page for a whole run5", out["side"])   # every plan listed (no cap)
-        self.assertNotRegex(code_only(read("board.js")), r'\["plans", "Plans", "i-plan"')
+        self.assertNotRegex(code_only(board_src()), r'\["plans", "Plans", "i-plan"')
 
     def test_repo_page_nav_old_routes_still_render(self):
         out = app("""

@@ -1,0 +1,250 @@
+/* ccbridge run board, the home page (repositories, token usage box) and the repo page (left column, Eureka panel, runs).
+   A part of the app: `B.parts` in order, each called once with the app's object `A` (env + what the parts before it
+   added). What a later part adds is called as `A.name()`. */
+(function () {
+  "use strict";
+  const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
+  const { HOME_ROWS, KINDS, hasOwn, runIcon, words, statusWord, stripTitle, isRunning, planOf, liveDur, fmtAgo,
+    fmtTokens, ALERT_CHIP, usageRows, sparkLevels, eurekaFor, budgetText, eurekaCount, tasksOfPlan, matchText,
+    repoRuns, sideCounts, pageOf, routeHash, runRoute } = B;
+
+  B.parts.push(function (A) {
+    const { now, S, $, el, add, anchor, icon, keyed, listen, onClick, navigate, toggle, tokSpan, alertChip, needBadge,
+      box, empty, sideLink, titleRow, needsLine, handlingLine, pager, runList, usageRepo } = A;
+
+    // ---- #/ home
+    function sparkOf(x) {
+      const spark = el("div", "spark");
+      spark.setAttribute("title", "runs per day, last 14 days");
+      for (const lv of sparkLevels(x.activity)) spark.append(el("i", "h" + lv));
+      return spark;
+    }
+    function repoRow(x) {
+      const row = keyed(el("div", "repo"), "repo:" + x.project);
+      const left = el("div");
+      const h3 = add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs));
+      for (const k of Object.keys(ALERT_CHIP)) {         // one chip per kind; its dialog lists every alert in full
+        const a = x.alerts.find((y) => y.kind === k);
+        if (a) h3.append(alertChip(a, x.project));
+      }
+      left.append(h3);
+      const plan = x.active_plans[0];
+      let line = "";
+      if (plan) line = "Plan in progress: " + stripTitle(plan.title) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
+      else if (x.last_run) line = "Last run: " + stripTitle(x.last_run.title) + " (" + statusWord(S.byId.get(x.last_run.id) || x.last_run) + ")";
+      left.append(el("p", null, line));
+      const m = el("div", "m");
+      const eu = eurekaCount(x.project, S.eureka);
+      add(m, x.running ? add(el("span"), icon("i-run"), el("span", null, " " + x.running + " running")) : el("span", null, "idle"),
+        el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")),
+        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, now())),
+        eu ? el("span", "eucount", eu) : null);
+      left.append(m);
+      add(row, left, sparkOf(x));
+      return row;
+    }
+    /** Home's right column: alerts first (one line each, to the repo), then the top 6 repos by 7-day tokens. */
+    function usageBox() {
+      const tot = S.usage.total_7d ? S.usage.total_7d.total
+        : S.repos.reduce((a, x) => a + (x.tokens_7d ? x.tokens_7d.total : 0), 0);
+      const hour = S.usage.total_1h;                  // what is being spent now (absent from an older server)
+      const b = box("Token usage", [el("span", "small", "Last 7 days · " + fmtTokens(tot)
+        + (hour ? " · last hour " + fmtTokens(hour.total) : ""))]);
+      b.className = "box mt usage";
+      const all = S.repos.concat(S.usage.others || []);
+      for (const x of all) {
+        x.alerts.forEach((a, i) => {                    // a repo may carry two burn alerts (tokens in the burn window and job context)
+          const l = keyed(anchor(routeHash({ view: "repo", project: x.project }), "ualert"), "ua:" + x.project + ":" + i);
+          add(l, el("b", null, x.project), el("span", null, " " + ALERT_CHIP[a.kind] + ": " + a.text));
+          b.append(l);
+        });
+      }
+      const rows = usageRows(all, 6);
+      for (const r of rows) {
+        const x = usageRepo(r.project);
+        const line = keyed(anchor(routeHash({ view: "repo", project: r.project }), "urow"), "ur:" + r.project);
+        const bar = add(el("span", "ubar"), el("i", "w" + r.level));
+        add(line, el("span", "un", r.project), bar, tokSpan(x.tokens_7d, "uv", "", { kind: "repo", key: r.project }, "tk:u7:" + r.project));
+        b.append(line);
+      }
+      if (!rows.length) b.append(empty("No sessions in the last 7 days."));
+      return b;
+    }
+    function renderHome(page) {
+      page.className = "dash";
+      const main = add(el("main"), titleRow(null, "Repositories"));
+      const q = S.route.q;
+      const repos = S.repos.filter((x) => matchText([x.project, x.repo].concat(x.active_plans.map((p) => p.title)), q));
+      if (!S.loaded) main.append(empty("Loading…"));
+      else if (!repos.length) main.append(empty(S.repos.length ? "No repository matches the filter." : "No runs yet."));
+      const pg = pageOf(repos, S.route.page, HOME_ROWS);   // one list, API order, 8 per page
+      for (const x of pg.rows) main.append(repoRow(x));
+      const nav = pager(S.route, pg);
+      if (nav) main.append(keyed(nav, "home-pager"));
+      const aside = el("aside");
+      const nb = box("Needs you", [el("span", "need", String(S.needs.length))], "i-need");
+      for (const n of S.needs) nb.append(needsLine(n));
+      if (!S.needs.length) nb.append(empty("Nothing needs your decision."));
+      const hb = box("Claude is handling (" + S.handling.length + ")", null, null);
+      hb.className = "box mt quiet";
+      for (const n of S.handling) hb.append(handlingLine(n));
+      if (!S.handling.length) hb.append(empty("Nothing waits on Claude."));
+      const live = S.runs.filter((r) => r.open && (isRunning(r) || r.status === "queued"))   // not a job that ended
+        .sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0));
+      const sl = S.slots.max !== null ? (S.slots.running || 0) + " of " + S.slots.max + " slots" : "";
+      const rb = box("Running now", [el("span", "small", sl)]);
+      rb.className = "box mt";
+      for (const r of live) {
+        const a = anchor(runRoute(r), "row lrow");
+        add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
+          el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : statusWord(r)));
+        rb.append(a);
+      }
+      if (!live.length) rb.append(empty("Nothing runs."));
+      add(aside, nb, hb, rb, usageBox());
+      add(page, main, aside);
+    }
+
+    // ---- the repo's left column: the same on the repo, plan and task pages; only the highlight moves
+    function repoSide(project, r) {
+      const c = sideCounts(S.runs, S.needs, project, S.handling);
+      const side = el("aside", "side");
+      const base = { view: "repo", project, tab: "runs" };
+      const on = (s) => r.view === "repo" && ((r.tab === "runs" && r.side === s && !r.plan) || (r.tab === "needs" && s === "needs"));
+      const run = r.view === "run" ? S.byId.get(r.id) : null;
+      const runPlan = run ? planOf(run) : null;
+      add(side, el("h4", null, "Runs"),
+        sideLink(routeHash(base), "All runs", c.all, on("all"), "i-play"),
+        sideLink(routeHash(Object.assign({}, base, { side: "running" })), "Running", c.running, on("running")),
+        sideLink(routeHash(Object.assign({}, base, { side: "needs" })), "Needs you", c.needs, on("needs")),
+        sideLink(routeHash(Object.assign({}, base, { side: "claude" })), "Waiting on Claude", c.claude, on("claude")));
+      const plans = S.runs.filter((x) => x.project === project && x.kind === "plan");
+      if (plans.length) side.append(el("h4", null, "Plans"));
+      for (const p of plans) {
+        side.append(sideLink(routeHash({ view: "plan", project, id: p.id }), stripTitle(p.title), tasksOfPlan(S.runs, p).length,
+          (r.view === "plan" && r.id === p.id) || (r.view === "repo" && r.plan === p.id) || (!!runPlan && runPlan === p.id), runIcon(p)));
+      }
+      add(side, el("h4", null, "Other"),
+        sideLink(routeHash(Object.assign({}, base, { side: "noplan" })), "Tasks without a plan", c.noplan,
+          on("noplan") || (!!run && (!runPlan || !S.byId.has(runPlan)))));
+      return side;
+    }
+    function select(label, value, options, onChange) {
+      const s = el("select", "sel");
+      s.setAttribute("aria-label", label);
+      for (const [v, t] of options) {
+        const o = el("option", null, t);
+        o.setAttribute("value", v);
+        s.append(o);
+      }
+      s.value = value;
+      s._h = onChange;
+      listen(s, "change");
+      return s;
+    }
+    // ---- Eureka (above the repo page's runs list). Pure: built from its arguments alone, textContent only.
+    function eurekaChip(state) {
+      const tone = { locked: "ok", completed: "ok", promoted: "ok", working: "run", input_required: "run", failed: "bad", rejected: "bad" };
+      return el("span", "chip" + (hasOwn(tone, state) ? " t-" + tone[state] : ""), words(state));
+    }
+    /** A promoted idea's REQ: the REQ's row is on this panel (no page of its own), so the button scrolls to it. */
+    function reqButton(id) {
+      const b = el("button", "eureq", id);
+      b.setAttribute("type", "button");
+      return onClick(b, () => {
+        const row = Array.from($("page").querySelectorAll(".req")).find((x) => x.getAttribute("data-k") === "eu:" + id);
+        if (row && row.scrollIntoView) row.scrollIntoView({ block: "center" });
+      });
+    }
+    /** Parked and promoted ideas; the dropped ones only when asked for. */
+    function ideaRows(project, ideas, reqs) {
+      const key = "eu:dropped:" + project;
+      const shown = S.open.has(key);
+      const out = [keyed(el("div", "euh", "Ideas"), "euh:ideas")];
+      for (const i of ideas) {
+        if (i.state === "dropped" && !shown) continue;
+        const row = keyed(el("div", "eur idea"), "eu:" + i.id);
+        const link = i.req && reqs.some((q) => q.id === i.req) ? reqButton(i.req) : (i.req ? el("span", "id", i.req) : null);
+        out.push(add(row, el("span", "id", i.id), el("span", "eut", i.text), eurekaChip(i.state), link));
+      }
+      const dropped = ideas.filter((i) => i.state === "dropped").length;
+      if (dropped) {
+        const b = keyed(el("button", "eumore", shown ? "hide dropped" : "show " + dropped + " dropped"), key);
+        b.setAttribute("type", "button");
+        b.setAttribute("aria-expanded", shown ? "true" : "false");
+        out.push(onClick(b, () => toggle(key)));
+      }
+      return out;
+    }
+    /** `doc`: eureka.json; null when the project has no goal, REQ or idea (or there is no endpoint). */
+    function eurekaPanel(project, doc) {
+      const { goals, reqs, ideas } = eurekaFor(project, doc);
+      if (!goals.length && !reqs.length && !ideas.length) return null;
+      const b = keyed(box("Eureka"), "eureka");
+      b.className = "box eureka";
+      if (goals.length) b.append(keyed(el("div", "euh", "Goals"), "euh:goals"));
+      for (const g of goals) {
+        const row = keyed(el("div", "eur goal"), "eu:" + g.id);
+        add(row, el("span", "id", g.id), el("span", "eut", g.title), eurekaChip(g.state),
+          g.exit ? el("span", "chip exit", g.exit) : null);
+        b.append(row);
+      }
+      if (reqs.length) b.append(keyed(el("div", "euh", "REQs"), "euh:reqs"));
+      for (const q of reqs) {
+        const row = keyed(el("div", "eur req"), "eu:" + q.id);
+        if (q.question) row.setAttribute("title", q.question);
+        const use = el("span", "euu", budgetText(q));
+        add(row, el("span", "id", q.id), el("span", "eut", q.kind), eurekaChip(q.state),
+          q.verdict ? el("span", "euv", words(q.verdict)) : null, use);
+        if (q.waiting_tasks.length) {
+          const w = el("span", "euw", "waiting:");
+          for (const id of q.waiting_tasks) w.append(anchor(routeHash({ view: "run", project, id }), null, id));
+          row.append(w);
+        }
+        // the orchestrator's to do, in its quiet colour: never one of Ve's "Needs you"
+        if (q.needs_ack) row.append(el("span", "chip ack", "needs ack"));
+        b.append(row);
+      }
+      if (ideas.length) add(b, ...ideaRows(project, ideas, reqs));
+      return b;
+    }
+
+    function renderRepo(page) {
+      const r = S.route;
+      page.className = "page";
+      const main = el("main");
+      if (r.tab === "needs") {
+        main.append(titleRow(null, "Needs you"));
+        const b = box(null);
+        const items = S.needs.filter((n) => n.project === r.project);
+        for (const n of items) b.append(needsLine(n));
+        if (!items.length) b.append(empty("Nothing needs your decision."));
+        main.append(b);
+      } else if (r.tab === "plans") {
+        main.append(titleRow(null, "Plans"));
+        const plans = S.runs.filter((x) => x.project === r.project && x.kind === "plan");
+        main.append(runList(box(null), plans, r, "No plans in " + r.project + "."));
+      } else {
+        const label = { all: "All runs", running: "Running", needs: "Needs you", claude: "Waiting on Claude",
+          noplan: "Tasks without a plan" }[r.side];
+        main.append(titleRow(null, label));
+        const panel = eurekaPanel(r.project, S.eureka);
+        if (panel) main.append(panel);
+        const mine = S.runs.filter((x) => x.project === r.project);
+        const list = repoRuns(S.runs, S.needs, r, S.handling);
+        const statuses = [...new Set(mine.map((x) => x.status))].sort();
+        const plans = mine.filter((x) => x.kind === "plan");
+        const set = (k) => (v) => navigate(Object.assign({}, r, { [k]: v, p: null, page: 1 }), true);   // filters: page 1
+        const b = box(list.length + (list.length === 1 ? " run" : " runs"), [
+          select("Status", r.status, [["", "Status: all"]].concat(statuses.map((s) => [s, statusWord({ status: s })])), set("status")),
+          select("Kind", r.kind, [["", "Kind: all"]].concat(KINDS.map((k) => [k, k])), set("kind")),
+          select("Plan", r.plan, [["", "Plan: all"], ["none", "no plan"]].concat(plans.map((p) => [p.id, stripTitle(p.title)])), set("plan")),
+        ]);
+        main.append(runList(b, list, r, S.loaded ? (mine.length ? "No runs match." : "No runs for " + r.project + ".") : "Loading…"));
+      }
+      add(page, repoSide(r.project, r), main);
+    }
+
+    Object.assign(A, { renderHome, repoSide, renderRepo });
+  });
+})();

@@ -289,29 +289,6 @@ class TestRenameNamesake(Base):
         self.assertTrue(fired)
         self.assertTrue(os.path.isdir(self._r["path"]))
 
-    def _conversations(self, *names):
-        self._r = termrepos.create(str(self.work))
-        proj = termrepos.claude_projects()
-        src = proj / termrepos.project_slug(self._r["path"])
-        src.mkdir(parents=True)
-        for n in names:
-            (src / n).write_text("{}\n")
-        return src, proj / termrepos.project_slug(str(self.work / "p"))
-
-    def test_termrename_conversation_merge_failing_midway_undoes_the_earlier_ones(self):
-        src, dst = self._conversations("a.jsonl", "b.jsonl")
-        dst.mkdir()                                            # the new slug exists: merge file by file
-        self._fail_midway(termrename.os, "rename", lambda a, b: str(a).endswith("b.jsonl"))
-        self.assertEqual(sorted(os.listdir(src)), ["a.jsonl", "b.jsonl"])
-        self.assertEqual(os.listdir(dst), [])
-
-    def test_termrename_conversation_take_failing_midway_undoes_the_earlier_ones(self):
-        src, dst = self._conversations("a.jsonl", "b.jsonl")
-        (src / "z.jsonl").write_text('{"cwd": "/elsewhere"}\n')    # foreign: only a and b are taken
-        self._fail_midway(termrename.os, "rename", lambda a, b: str(a).endswith("b.jsonl"))
-        self.assertEqual(sorted(os.listdir(src)), ["a.jsonl", "b.jsonl", "z.jsonl"])
-        self.assertFalse(dst.exists())                         # the folder it made is gone too
-
     def _panes(self):
         self._r = termrepos.create(str(self.work))
         old, new = self._r["path"], str(self.work / "p")

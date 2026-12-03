@@ -506,7 +506,8 @@ first commit, and opens it at once (Terminal and Claude Code 1 start). Repositor
 newest first, then the board's repositories. Rename it later with `ccbridge repo rename <path-or-name> <new-name>`
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
-notes, override and reports follow (a file another repo of the same name also uses is copied, not taken). A
+notes, override and reports follow (a file another repo of the same name also uses is copied, not taken).
+Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing is copied and the old folder is renamed aside (`<key>.renamed-<UTC time>`). A
 successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
 `ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
 or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that
@@ -913,7 +914,9 @@ is a config key (`ccbridge config KEY=VALUE`). `token_audit` (default on) turns 
    It is created with `--worktree yes` and `--model sonnet`, **`held`: no job starts**, and `tick` never starts it.
    `tick` / `watch` / the board show one line (`audit-followup:<repo key>`, also in a `watch --task` of that repo)
    until that repo's orchestrator reads it and runs `ccbridge task continue <id>`, or abandons it. Its spec is the `## Safe changes` list and its
-   checklist has one problem per change. A change's verify is kept only in a narrow form
+   checklist has one problem per change, then one that runs the repo's tests (`tests/`,
+   `test/`; Python only, pytest or unittest) which read the changed docs (none found: no such problem, and the line
+   says so); a CLAUDE.md size limit those tests define is stated in the audit brief and the spec. A change's verify is kept only in a narrow form
    (`[! ]grep -q[F] '<literal>' <relative path>` or `test -f|-s <relative path>`); any other command is dropped.
    The orchestrator reviews and finishes it like any task. Only `Kind: safe-auto` changes to CLAUDE.md,
    `.claude/rules/`, docs or notes text are kept. Any other change is moved to `## Ask Ve`: a ccbridge config

@@ -15,14 +15,14 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
   "--logfg": " #c9d1d9", "--mu": " #7d8590", "--needfg": " #d2a8ff", "--m": " ui-monospace, Menlo, monospace" };
 
 /** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
- *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 always exist). newRepo: the answer of
+ *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 exist at first, stopped; opts.shell: 0 runs). newRepo: the answer of
  *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
  *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]). cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
     secret: SECRET, reposVersion: "v1", waiting: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
-  for (const r of ts.repos) ts.panes[r.key] = [0, 1].map(() => ({ state: "stopped", exit_code: null }));
+  for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
   const answer = (status, body) => ({ status, headers: { get: () => null }, text: async () => JSON.stringify(body) });
   ts.handle = async (p, o) => {
@@ -89,7 +89,7 @@ function makeTermServer(opts) {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       if (u.pathname.endsWith("close")) {
-        if (!(body.pane >= 2 && body.pane <= 6)) return answer(400, { error: "pane cannot be closed" });
+        if (body.pane === 1 || !(body.pane >= 0 && body.pane <= 6)) return answer(400, { error: "pane cannot be closed" });
         ts.panes[body.repo][body.pane] = null;
         return answer(200, { pane: body.pane, state: "forgotten" });
       }
@@ -172,7 +172,7 @@ const REPOS = [
 ];
 
 /** The board app (board.js createApp) with term.js wired in; opts: hash, xterm (default true), repos, panes,
- *  confirm (default true), noTerm (loadTerm rejects), logs (the Log tab's module), runs (runs.json's body), routes (more board API routes). */
+ *  shell (pane 0 runs in every repo: a shell left running), confirm (default true), noTerm (loadTerm rejects), logs (the Log tab's module), runs (runs.json's body), routes (more board API routes). */
 async function boot(opts) {
   opts = opts || {};
   const doc = W.makeDoc();
@@ -184,7 +184,7 @@ async function boot(opts) {
     get body() { return Object.assign({}, runs, { terminal_waiting: ts ? term.normalizeWaiting(ts.waiting).size : 0 }); },   // webruns
     set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
-  ts = makeTermServer({ repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
+  ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();
@@ -221,6 +221,13 @@ async function boot(opts) {
     close: c.byClass("tx")[0] }));
   const layout = () => { const g = page().byClass("tgrid")[0]; return g ? g.className : null; };
   const plus = () => page().byClass("tplus")[0];
+  const menuItems = () => page().byClass("tmi");
+  /** "+" and its menu's item (default: Claude Code). */
+  const add = (word) => {
+    plus().click();
+    const b = menuItems().find((x) => x.childNodes[0].textContent === (word || "Claude Code"));
+    if (b) b.click();
+  };
   const dialog = () => page().byClass("tconfirm")[0] || null;
   /** Answer the in-page confirm (true: its OK button). */
   const answerDialog = async (yes) => {
@@ -234,7 +241,7 @@ async function boot(opts) {
   /** A Terminal repo row's plans button. */
   const plansBtn = (key) => page().findAll((e) => e.getAttribute("data-k") === "tplans:" + key)[0] || null;
   const key = async (k, extra) => { const ev = doc.dispatch("keydown", Object.assign({ key: k, target: doc.activeElement || doc.body }, extra || {})); await W.settle(); return ev; };
-  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, dialog, answerDialog,
+  return { dlg, plansBtn, key, app, doc, win, srv, ts, timers, WS, RO, assets, confirms, copied, $, go, page, cards, btn, xt, liveX, openAll, split, layout, plus, menuItems, add, dialog, answerDialog,
     settle: W.settle, TOKEN, TOKEN2, SECRET };
 }
 

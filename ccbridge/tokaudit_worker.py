@@ -12,13 +12,14 @@ past `token_audit_max_tokens` (measured like any job: `jobtokens.of_job`).
 Step 3 (`followup`): `audit.md`'s `## Safe changes` become at most one task "Token audit: apply safe changes"
 (`--worktree yes`, `--model sonnet`, one problem per change); a change whose Kind is not safe-auto or whose file is
 not CLAUDE.md, `.claude/rules/`, docs / notes text (a ccbridge config change included) is moved to `## Ask Ve`;
-a Verify becomes a checklist verify only in the narrow form `VERIFY`. Ask-Ve items wait for
+a Verify becomes a checklist verify only in the narrow form `VERIFY`. A last problem runs the repo's
+docs tests and the spec states their CLAUDE.md size limit (`tokaudit_docs`). Ask-Ve items wait for
 Ve as one attention line (`ccbridge audit ack <repo>` clears it). Nothing is installed by this feature, ever."""
 import os
 import re
 import uuid
 
-from . import config, jobs, jobtokens, resources, runner, tokaudit_state as state
+from . import config, jobs, jobtokens, resources, runner, tokaudit_docs, tokaudit_state as state
 
 TITLE = "Token audit: apply safe changes"
 SECTIONS = ("Findings", "Safe changes", "Ask Ve", "Not worth it")
@@ -89,12 +90,14 @@ def brief(repo, md_path, out):
             return ""
     lessons = [ln.rstrip() for ln in read(os.path.join(repo, "docs", "LESSONS.md"), 400000).splitlines()
                if ln.startswith("#")]
+    limit = tokaudit_docs.find(repo, [])["limit"]
     return (f"You audit the token use of the repo {repo} (read-only: you change nothing in it). Below: the "
             "deterministic analysis of its last 7 days, its CLAUDE.md and the headings of docs/LESSONS.md. Read only "
             "what you need, by line ranges (Read with offset / limit), at most a few files. For each fired signal "
             "propose the cheapest fix. Safe changes only touch CLAUDE.md, .claude/rules/, docs or the notes text; a "
             "ccbridge config change and installing anything (MCP server, plugin, dependency, tool) go to Ask Ve.\n\n"
-            + FORMAT.format(out=out) + "\n# analysis.md\n\n" + read(md_path) + "\n# CLAUDE.md\n\n"
+            + (limit + "\n\n" if limit else "") + FORMAT.format(out=out) + "\n# analysis.md\n\n" + read(md_path)
+            + "\n# CLAUDE.md\n\n"
             + (read(os.path.join(repo, "CLAUDE.md")) or "(none)\n") + "\n# docs/LESSONS.md headings\n\n"
             + ("\n".join(lessons[:80]) or "(none)") + "\n")
 
@@ -204,11 +207,17 @@ def parse(text):
     return {"findings": lines("Findings"), "safe": safe, "ask": ask, "not": lines("Not worth it")}
 
 
-def followup_docs(repo, safe):
-    """(spec, checklist) of the follow-up task: the Safe changes verbatim, one problem per change."""
+def followup_docs(repo, safe, found=None):
+    """(spec, checklist) of the follow-up task: the Safe changes verbatim, one problem per change, then one for the
+    repo's docs tests (`found`: `tokaudit_docs.find` of the changed files)."""
+    if found is None:
+        found = tokaudit_docs.find(repo, [b["fields"].get("file", "").strip("` ") for b in safe])
     spec = (f"# {TITLE}\n\nApply exactly these changes to {repo} (from a token audit's `## Safe changes`; nothing "
             "else, nothing installed, no dependency, MCP server or plugin):\n\n"
-            + "\n\n".join("\n".join(b["text"]).strip() for b in safe) + "\n")
+            + "\n\n".join("\n".join(b["text"]).strip() for b in safe) + "\n"
+            + (f"\n## Size limit\n\n{found['limit']}\n" if found["limit"] else "")
+            + (f"\n## Docs tests\n\nAfter the changes, these must pass: `{found['command']}`\n"
+               if found["command"] else ""))
     rows = [f"# {TITLE}"]
     for i, b in enumerate(safe, 1):
         f = b["fields"]
@@ -216,6 +225,9 @@ def followup_docs(repo, safe):
         v = safe_verify(f.get("verify", ""))
         if v:
             rows.append(f"  verify: {v}")
+    if found["command"]:
+        rows += [f"- [ ] P{len(safe) + 1}: the repo's docs tests pass (check after every other change)",
+                 f"  verify: {found['command']}"]
     return spec, "\n".join(rows) + "\n"
 
 
@@ -227,7 +239,8 @@ def followup(cfg, st, a, orchestrator):
         a["status"] = "closed"
         return f"token audit {name}: no safe change to apply" + (
             f"; {len(a.get('ask_ve') or [])} item(s) wait for Ve" if a.get("ask_ve") else "")
-    spec, checklist = followup_docs(st["repo"], a["safe"])
+    found = tokaudit_docs.find(st["repo"], [b["fields"].get("file", "").strip("` ") for b in a["safe"]])
+    spec, checklist = followup_docs(st["repo"], a["safe"], found)
     from . import tasks
     tid = tasks.new_id_base(TITLE)
     a["task"] = tid                              # excluded from the repo's alerts before its job starts
@@ -235,9 +248,12 @@ def followup(cfg, st, a, orchestrator):
     try:
         t, lines = orchestrator.create_task(cfg, st["repo"], TITLE, spec, checklist, worktree_mode="yes",
                                             model=str(cfg.get("token_audit_model") or "sonnet"), window=False,
-                                            task_id=tid, extra={"token_audit": st["key"]}, start=False)
+                                            task_id=tid, start=False,
+                                            extra={"token_audit": st["key"], "docs_tests": len(found["tests"])},
+                                            sets=["verify_timeout=600"] if found["command"] else [])
     except Exception as e:                       # noqa: BLE001 - recorded, never fatal for tick
         a.update(task=None, followup_error=str(e)[:300], status="closed")
         return f"token audit {name}: could not create the follow-up task: {str(e)[:200]}"
     a.update(task=t.id, run=os.path.basename(t.data.get("beacon_run") or t.id))
-    return f"token audit {name}: follow-up task {t.id} created ({len(a['safe'])} change(s)); " + "; ".join(lines[-1:])
+    return (f"token audit {name}: follow-up task {t.id} created ({len(a['safe'])} change(s)); " + "; ".join(lines[-1:])
+            + ("" if found["tests"] else "; no docs test found: the checklist has no docs-tests problem"))

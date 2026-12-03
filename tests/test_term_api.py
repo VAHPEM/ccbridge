@@ -50,19 +50,19 @@ class TestPanes(ServerBase):
     def test_panes_lifecycle(self):
         p = self.panes()
         self.assertEqual([(x["pane"], x["kind"], x["state"], x["exit_code"]) for x in p],
-                         [(0, "shell", "stopped", None), (1, "claude", "stopped", None)])   # 2-6 only once started
+                         [(1, "claude", "stopped", None)])   # 0 and 2-6 only once started
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "running"}))
-        self.assertEqual(self.panes()[1]["state"], "running")
+        self.assertEqual(self.panes()[0]["state"], "running")
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "stopped"}))
-        p = self.panes()[1]
+        p = self.panes()[0]
         self.assertEqual(p["state"], "stopped")
         self.assertIsInstance(p["exit_code"], int)
         termsess.pane_command = sh("exit 5")
         self.post("/api/term/start", {"repo": self.key, "pane": 2})
-        self.assertTrue(wait_until(lambda: self.panes()[2]["state"] == "exited"))
-        self.assertEqual(self.panes()[2]["exit_code"], 5)
+        self.assertTrue(wait_until(lambda: self.panes()[1]["state"] == "exited"))
+        self.assertEqual(self.panes()[1]["exit_code"], 5)
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 3}),
                          (200, {"pane": 3, "state": "stopped"}))           # a pane never started
 
@@ -128,7 +128,7 @@ class TestWebSocketEndToEnd(ServerBase):
         self.assertEqual(st, 401)                                    # R2 A02: a login is bound to its port
         self.cookie = f"{termauth.cookie_name(port)}={termauth.new_login(port, self.secret)}"
         st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
-        self.assertEqual(json.loads(body)["panes"][2]["state"], "running")
+        self.assertEqual(json.loads(body)["panes"][1]["state"], "running")
         c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
         self.addCleanup(c2.close_sock)
         out, _ = c2.read_until(lambda o: o.count(b"kept") >= 2)

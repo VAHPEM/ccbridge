@@ -10,14 +10,14 @@ POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of 
                                          fragment) -> 200 + Set-Cookie `ccb_term_<port>` (64 random hex, never
                                          derived from the secret); wrong: 403
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
-GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0, 1, and
+GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (1, and 0,
                                          2-6 while not forgotten): kind / state / exit code; a claude pane also
                                          model / effort (`termsess.prefs`), context_tokens / tokens_today (usage);
                                          + `repos_version` (also on its 404): `termpoll`
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
                                          pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
 POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
-POST /api/term/close {"repo","pane"}           same rules; pane 2..6: `termsess.forget` (stop + forget the pane)
+POST /api/term/close {"repo","pane"}           same rules; pane 0, 2..6: `termsess.forget` (stop + forget the pane)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
 POST /api/term/eureka {"repo","op"}      same rules: open / close the Eureka pane 7 (`webterm_eureka`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it

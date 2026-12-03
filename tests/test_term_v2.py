@@ -62,14 +62,14 @@ class TestPaneRange(V2Base):
             termlaunch.pane_command(str(self.repo), 8)
 
     def test_pane_range_list_is_dynamic(self):
-        self.assertEqual(self.ids(), [0, 1])                  # 0 and 1 even before any start
+        self.assertEqual(self.ids(), [1])                     # pane 1 even before any start
         self.post("/api/term/start", {"repo": self.key, "pane": 3})
-        self.assertEqual(self.ids(), [0, 1, 3])
+        self.assertEqual(self.ids(), [1, 3])
         self.post("/api/term/stop", {"repo": self.key, "pane": 3})
         p = self.panes()
-        self.assertEqual([(x["pane"], x["state"]) for x in p], [(0, "stopped"), (1, "stopped"), (3, "stopped")])
+        self.assertEqual([(x["pane"], x["state"]) for x in p], [(1, "stopped"), (3, "stopped")])
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 5})[0], 200)   # never started
-        self.assertEqual(self.ids(), [0, 1, 3])
+        self.assertEqual(self.ids(), [1, 3])
 
 
 class TestClosePane(V2Base):
@@ -82,15 +82,15 @@ class TestClosePane(V2Base):
         self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 3}), (200, {"pane": 3, "state": "forgotten"}))
         self.assertTrue(wait_until(lambda: not alive(child)))
         self.assertFalse(d.exists())
-        self.assertEqual(self.ids(), [0, 1])
+        self.assertEqual(self.ids(), [1])
         self.assertEqual(termsess.prefs(self.key, 3), {"model": None, "effort": None})
         # closing again (nothing there) is harmless; starting it again is a fresh pane
         self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 3})[0], 200)
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 3})[1]["state"], "running")
-        self.assertEqual(self.ids(), [0, 1, 3])
+        self.assertEqual(self.ids(), [1, 3])
 
     def test_close_pane_refusals(self):
-        for pane in (0, 1, 8, "x", None):
+        for pane in (1, 8, "x", None):
             st, doc = self.post("/api/term/close", {"repo": self.key, "pane": pane})
             self.assertEqual(st, 400, pane)
         self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 7})[0], 403)
@@ -164,7 +164,7 @@ class TestNewRepo(V2Base):
         self.assertEqual(st, 200, doc)
         self.assertEqual(doc, {"key": key_of(made), "name": "new-repository", "path": str(made)})
         self.assertEqual([r["key"] for r in self.repos()], [self.key, doc["key"]])
-        self.assertEqual(self.ids(doc["key"]), [0, 1])                     # its panes are reachable
+        self.assertEqual(self.ids(doc["key"]), [1])                     # its panes are reachable
         self.assertEqual(self.post("/api/term/start", {"repo": doc["key"], "pane": 0})[0], 200)
 
     def test_new_repo_real_termrepos_end_to_end(self):
@@ -308,7 +308,6 @@ class TestPaneModel(V2Base):
         p = {x["pane"]: x for x in self.panes()}
         self.assertEqual((p[2]["model"], p[2]["effort"]), ("opus", "max"))
         self.assertEqual((p[1]["model"], p[1]["effort"]), (None, None))
-        self.assertNotIn("model", p[0])
         self.post("/api/term/stop", {"repo": self.key, "pane": 2})
         self.assertEqual(self.post("/api/term/prefs", {"repo": self.key, "pane": 2, "model": None, "effort": "low"})[0], 200)
         self.post("/api/term/start", {"repo": self.key, "pane": 2})
@@ -358,7 +357,6 @@ class TestContextMeter(V2Base):
         p = {x["pane"]: x for x in self.panes()}
         self.assertEqual(p[1]["context_tokens"], 2 + 500 + 83000)
         self.assertEqual(p[1]["tokens_today"], (3 + 1000 + 20000 + 10) + (2 + 500 + 83000 + 7))
-        self.assertNotIn("context_tokens", p[0])
         with open(f, "a") as fh:                                          # it grows: only the new part is read
             fh.write(usage_line("m3", self.now(), 1, 1, 150000, out=0) + "\n" + '{"type": "assist')
         self.assertEqual(termctx.usage(self.repo, 1)["context_tokens"], 150002)

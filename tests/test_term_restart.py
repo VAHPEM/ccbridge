@@ -406,7 +406,7 @@ class TestRulesMarkerPage(unittest.TestCase):
         out = run_node("""
           const p = (rules) => ({state: "running", exit_code: null, started: {model: null, effort: null}, rules});
           const now = Date.now() / 1000;
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p(),
+          const t = await H.boot({shell: true, hash: "#/terminal/mast", panes: {mast: [p(),
             p({stale: true, auto: true, waiting: "turn running", last: null}),
             p({stale: false, auto: true, waiting: null, last: {at: now - 5, mode: "summary", reason: "rules updated (a -> b)"}}),
             p({stale: true, auto: false, waiting: null, last: null})]}});
@@ -422,7 +422,7 @@ class TestRulesMarkerPage(unittest.TestCase):
         self.assertIn("now: turn running", s1[0][2])
         self.assertEqual(s2[0][:2], ["restarted: rules updated", "tctx amber"])
         self.assertIn("handoff summary", s2[0][2])
-        self.assertEqual(s3[0][:2], ["rules updated: restart to apply", "tctx amber"])
+        self.assertEqual(s3[0][:2], ["rules updated: Restart to apply (keeps the conversation)", "tctx amber"])
         self.assertEqual(out["after"][0][:2], ["", "tctx amber hidden"])
 
     def test_pane_restart_context_page_reattaches_restarted_pane(self):

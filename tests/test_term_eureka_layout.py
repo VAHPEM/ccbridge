@@ -36,10 +36,10 @@ class Cards(unittest.TestCase):
         self.assertEqual(out["entries"], [1, 2, 3, 7])
         self.assertEqual(out["old"], [0, 1])                   # panes 4-6 never get a card
         self.assertEqual(out["old7"], [1, 2, 3, 7])
-        self.assertEqual(out["junk"], [0])
+        self.assertEqual(out["junk"], [])
         self.assertEqual(out["def7"], {"pane": 7, "kind": "eureka", "title": "Eureka"})
         self.assertEqual(out["pane"], 7)
-        self.assertEqual(out["norm"], [0, 1, 7])               # pane 7 accepted, 8 not
+        self.assertEqual(out["norm"], [1, 7])               # pane 7 accepted, 8 not
 
 
 @unittest.skipIf(NODE is None, "node not installed")
@@ -89,10 +89,10 @@ class EurekaCard(unittest.TestCase):
 
     def test_plus_to_third_claude_pane_hides_shell_without_touching_it(self):
         out = run_node(P + """
-          const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), p("running"), null, null, null, null, p("running")]}});
+          const t = await H.boot({shell: true, hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), p("running"), null, null, null, null, p("running")]}});
           await t.openAll();
           const before = [t.layout(), t.split().map((x) => x.cls)];
-          t.plus().click(); await t.settle();
+          t.add(); await t.settle();
           return {before, after: [t.layout(), t.split().map((x) => [x.k, x.cls])], plus: t.plus().getAttribute("disabled"), posts: %s};
         """ % POSTS)
         self.assertEqual(out["before"], ["tgrid n4", ["tcard tterm", "tcard", "tcard", "tcard teureka"]])

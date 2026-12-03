@@ -1,0 +1,319 @@
+/* ccbridge run board, the app's state `S`, element builders, the DOM patcher, polling, navigation.
+   A part of the app: `B.parts` in order, each called once with the app's object `A` (env + what the parts before it
+   added). What a later part adds is called as `A.name()`. */
+(function () {
+  "use strict";
+  const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
+  const { MORPH_ATTRS, isStr, validRunId, runApi, safeHref, nextDelay, normalizeEureka, normalizeRuns, normalizeGraph,
+    parseRoute, takeSecret, routeHash } = B;
+
+  B.parts.push(function (A) {
+    const { env } = A;
+
+    const doc = env.document;
+    const win = env.window;
+    const now = () => (env.now ? env.now() : Date.now());
+    const S = {
+      route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null,
+      usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
+      eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
+      sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
+      errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
+    };
+    const $ = (id) => doc.getElementById(id);
+
+    function el(tag, cls, text) {
+      const e = doc.createElement(tag);
+      if (cls) e.className = cls;
+      if (text !== undefined && text !== null) e.textContent = String(text);
+      return e;
+    }
+    function add(parent, ...kids) { for (const k of kids) if (k) parent.append(k); return parent; }
+    function anchor(href, cls, text) {
+      const a = el("a", cls, text);
+      if (safeHref(href)) a.setAttribute("href", href);
+      return a;
+    }
+    function icon(cls) { const i = el("span", "ico " + cls); i.setAttribute("aria-hidden", "true"); return i; }
+    function keyed(e, k) { e.setAttribute("data-k", k); return e; }
+    /** The handler lives in e._h: the patcher hands a reused element the fresh closure of the latest render (and a
+     *  listener when the reused element was built without one, e.g. a pager button that was disabled). */
+    function listen(e, type) {
+      e._bound = type;
+      e.addEventListener(type, (ev) => {
+        if (type === "click" && ev && ev.stopPropagation) ev.stopPropagation();
+        if (e._h) e._h(type === "change" ? e.value : ev);
+      });
+    }
+    function onClick(e, fn) { e._h = fn; listen(e, "click"); return e; }
+
+    // ---- the DOM patcher: every render builds a fresh tree and patches the document to it, so elements that did not
+    // change are kept as they are (focus, text selection, an open <select>, scroll offsets, expanded rows).
+    function keyOf(x) {
+      if (x.nodeType !== 1) return null;
+      const k = x.getAttribute("data-k");
+      if (k !== null) return x.tagName + "|" + k;
+      const h = x.tagName === "A" ? x.getAttribute("href") : null;
+      return h !== null ? "A|" + h : null;
+    }
+    function sameKind(a, b) { return a.nodeType === b.nodeType && (a.nodeType !== 1 || a.tagName === b.tagName); }
+    function morph(o, n) {
+      for (const name of MORPH_ATTRS) {
+        const v = n.getAttribute(name);
+        if (v === null) { if (o.getAttribute(name) !== null) o.removeAttribute(name); }
+        else if (o.getAttribute(name) !== v) o.setAttribute(name, v);
+      }
+      if (o._h !== n._h) o._h = n._h;
+      if (n._bound && !o._bound) listen(o, n._bound);
+      const nv = o.tagName === "SELECT" ? n.value : null;   // before morphKids may move n's options into o
+      morphKids(o, n);
+      if (nv !== null && o.value !== nv) o.value = nv;
+    }
+    function morphKids(o, n) {
+      const olds = Array.from(o.childNodes);
+      const news = Array.from(n.childNodes);
+      const byKey = new Map();
+      for (const c of olds) {
+        const k = keyOf(c);
+        if (k !== null) { if (!byKey.has(k)) byKey.set(k, []); byKey.get(k).push(c); }
+      }
+      const used = new Set();
+      let cur = 0;
+      const plan = news.map((nc) => {
+        const k = keyOf(nc);
+        if (k !== null) {
+          const c = (byKey.get(k) || []).find((x) => !used.has(x));
+          if (c) { used.add(c); return c; }
+          return null;
+        }
+        while (cur < olds.length && (used.has(olds[cur]) || keyOf(olds[cur]) !== null)) cur++;
+        if (cur < olds.length && sameKind(olds[cur], nc)) { used.add(olds[cur]); return olds[cur++]; }
+        return null;
+      });
+      for (const c of olds) if (!used.has(c)) o.removeChild(c);       // first, so a kept element never has to move
+      news.forEach((nc, i) => {
+        const m = plan[i];
+        let node = nc;
+        if (m) {
+          node = m;
+          if (m.nodeType === 3) { if (m.nodeValue !== nc.nodeValue) m.nodeValue = nc.nodeValue; }
+          else morph(m, nc);
+        }
+        const at = o.childNodes[i] || null;
+        if (at !== node) o.insertBefore(node, at);
+      });
+    }
+    function setText(e, t) { if (e.textContent !== t) e.textContent = t; }
+    function setClass(e, c) { if (e.className !== c) e.className = c; }
+
+    // ---- fetching (same-origin /api/ only, ETag revalidation)
+    /** -> {status: 200|404|413|4xx|"bad", changed, json}; throws on network errors and 5xx / other statuses. */
+    async function fetchJSON(path) {
+      if (!isStr(path) || !path.startsWith("/api/")) throw new Error("refused path");
+      const prev = S.cache.get(path);
+      const headers = {};
+      if (prev && prev.etag) headers["If-None-Match"] = prev.etag;
+      const res = await env.fetch(path, { headers, cache: "no-store", credentials: "same-origin", redirect: "error" });
+      if (res.status === 304 && prev) return { status: prev.status, changed: false, json: prev.json };
+      // the server answered: 404 (no graph.json yet), 413 (graph.json too large) and other 4xx are states, not outages
+      if (res.status !== 200 && !(res.status >= 400 && res.status < 500)) throw new Error("HTTP " + res.status);
+      const text = await res.text();
+      const etag = res.headers && res.headers.get ? res.headers.get("ETag") : null;
+      let status = res.status;
+      let json = null;
+      if (status === 200) {
+        try { json = JSON.parse(text); } catch (e) { status = "bad"; }
+      }
+      const changed = !prev || prev.status !== status || prev.text !== text;
+      if (!changed) { prev.etag = etag || prev.etag; return { status, changed: false, json: prev.json }; }
+      S.cache.set(path, { status, etag, text, json });
+      return { status, changed: true, json };
+    }
+    async function pollRuns() {
+      const r = await fetchJSON("/api/runs.json");
+      if (r.status !== 200) throw new Error("runs.json " + r.status);
+      if (!r.changed && S.loaded) return;
+      let n;
+      try {
+        n = normalizeRuns(r.json);
+      } catch (e) {                       // the wrong shape: an error on every poll until it changes, not only once
+        S.cache.delete("/api/runs.json");
+        throw e;
+      }
+      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting]);
+      S.loaded = true;
+      if (sig === S.sig) return;          // only `generated` moved
+      S.sig = sig;
+      S.runs = n.runs;
+      S.byId = new Map(n.runs.map((x) => [x.id, x]));
+      S.repos = n.repos;
+      S.needs = n.needs;
+      S.handling = n.handling;
+      S.slots = n.slots;
+      S.usage = n.usage;
+      S.termWaiting = n.termWaiting;
+      S.dirty = true;
+    }
+    async function pollEureka() {
+      const r = await fetchJSON("/api/eureka.json");
+      if (!r.changed) return;
+      const data = r.status === 200 ? normalizeEureka(r.json) : null;
+      const sig = JSON.stringify(data);                // only `generated` may have moved
+      if (sig === S.eurekaSig) return;
+      S.eurekaSig = sig;
+      S.eureka = data;
+      S.dirty = true;
+    }
+    async function pollGraph(id) {
+      const path = runApi(id);
+      if (!path) return;
+      const r = await fetchJSON(path);
+      if (!r.changed && S.graphs.has(id)) return;
+      if (r.status === 200) S.graphs.set(id, { status: "ok", g: normalizeGraph(r.json) });
+      else if (r.status === 404) S.graphs.set(id, { status: "missing", g: null });
+      else if (r.status === 413) S.graphs.set(id, { status: "toolarge", g: null });
+      else if (r.status === "bad") S.graphs.set(id, { status: "bad", g: null });
+      else S.graphs.set(id, { status: "error", code: r.status, g: null });
+      S.dirty = true;
+    }
+    /** Only the run the page shows needs its graph.json; the others' caches are dropped. */
+    function graphIds() {
+      const v = S.route.view;
+      const ids = (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
+      const dp = S.dlg && S.dlg.src.kind === "plans" ? S.dlg.src.plan : null;      // the plans dialog's wave board
+      if (validRunId(dp) && !ids.includes(dp)) ids.push(dp);
+      return ids;
+    }
+    function prune() {
+      const keep = new Set(graphIds());
+      for (const id of [...S.graphs.keys()]) if (!keep.has(id)) S.graphs.delete(id);
+      for (const path of [...S.cache.keys()]) {
+        if (path !== "/api/runs.json" && path !== "/api/eureka.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
+      }
+    }
+    async function tick() {
+      if (S.timer !== null) env.clearTimeout(S.timer);    // a direct call must not leave the pending poll behind
+      S.timer = null;
+      if (S.stopped || doc.hidden) return;
+      if (S.busy) { S.again = true; return; }
+      S.busy = true;
+      let ok = true;
+      try {
+        await pollRuns();
+        // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
+        const eureka = pollEureka().catch(() => {});
+        const res = await Promise.allSettled(graphIds().map(pollGraph));
+        if (res.some((x) => x.status === "rejected")) ok = false;
+        await eureka;
+      } catch (e) {
+        ok = false;
+      } finally {
+        S.busy = false;
+      }
+      S.errors = ok ? 0 : S.errors + 1;
+      banner();
+      A.render();
+      if (S.again) { S.again = false; schedule(0); } else schedule();
+    }
+    function schedule(delay) {
+      if (S.timer !== null) env.clearTimeout(S.timer);
+      S.timer = null;
+      if (S.stopped || doc.hidden) return;
+      S.timer = env.setTimeout(tick, delay === undefined ? nextDelay(S.errors) : delay);
+    }
+    function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
+    function banner() {
+      const b = $("banner");
+      if (!S.errors) { setClass(b, "banner hidden"); setText(b, ""); return; }
+      setClass(b, "banner");
+      setText(b, "server unreachable, retrying in " + Math.round(nextDelay(S.errors) / 1000) + " s");
+    }
+
+    // ---- navigation. Internal links are followed here (pushState): a new page opens at its top. Each history entry
+    // carries a key ({k}); the scroll offset of the page being left is kept per key, so back / forward restore it.
+    // Selects and the pager use navigate().
+    const ys = new Map();
+    let entryKey = null;
+    let keySeq = 0;
+    function newKey() { keySeq++; return Date.now() + "." + keySeq; }
+    function keepScroll() { if (entryKey !== null) ys.set(entryKey, Math.round(win.scrollY || 0)); }
+    function pushEntry(h) {
+      keepScroll();
+      entryKey = newKey();
+      win.history.pushState({ k: entryKey }, "", h);
+    }
+    function scrollTop() { if (win.scrollTo) win.scrollTo(0, 0); }
+    function navigate(r, push) {
+      const h = routeHash(r);
+      if (h === routeHash(S.route) && h === win.location.hash) return;
+      if (push) pushEntry(h); else win.history.replaceState({ k: entryKey }, "", h);
+      applyRoute();
+    }
+    function follow(h) {
+      if (h === win.location.hash) { scrollTop(); return; }
+      pushEntry(h);
+      applyRoute();
+      if (!S.route.p) scrollTop();                // a ?p= deep link scrolls to its node instead
+    }
+    function onDocClick(e) {
+      if (!e || e.defaultPrevented || (e.button || 0) !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      let a = e.target;
+      for (let i = 0; a && i < 64 && a.tagName !== "A"; i++) a = a.parentNode;
+      if (!a || a.tagName !== "A" || !a.getAttribute) return;
+      const h = a.getAttribute("href");
+      if (!isStr(h) || !h.startsWith("#/")) return;   // anything else: the browser's own way
+      if (e.preventDefault) e.preventDefault();
+      follow(h);
+    }
+    function onPopState(e) {
+      keepScroll();                               // the page being left: still on screen while popstate runs
+      const st = e && e.state;
+      entryKey = st && isStr(st.k) ? st.k : null;
+      applyRoute();
+      const y = entryKey !== null ? ys.get(entryKey) : undefined;
+      if (y !== undefined && win.scrollTo) win.scrollTo(0, y);
+    }
+    /** At start: this history entry gets its key; the login secret leaves the URL first. */
+    function startHistory() {
+      if (win.history && "scrollRestoration" in win.history) win.history.scrollRestoration = "manual";
+      const hs = win.history ? win.history.state : null;
+      entryKey = hs && isStr(hs.k) ? hs.k : newKey();
+      grabSecret();
+      if (!hs || hs.k !== entryKey) win.history.replaceState({ k: entryKey }, "", win.location.hash || "#/");
+    }
+    function nodeKey(runId, nodeId) { return "n:" + runId + ":" + nodeId; }
+    /** `ccbridge term open`'s secret: out of the address bar and this history entry before anything else. */
+    function grabSecret() {
+      const ts = takeSecret(win.location.hash);
+      if (!ts) return;
+      win.history.replaceState({ k: entryKey }, "", ts.hash || "#/");
+      A.giveSecret(ts.secret);
+    }
+    function applyRoute() {
+      grabSecret();
+      const prev = S.route;
+      const r = parseRoute(win.location.hash);
+      S.route = r;
+      if (S.dlg && S.dlg.from !== A.pageOfRoute(r)) { S.dlg = null; A.dropDlg(); }
+      if (r.p && r.id && (r.p !== prev.p || r.id !== prev.id)) {      // a deep link opens the node and its parents
+        let id = r.p;
+        for (let i = 0; i < 64 && id; i++) { S.open.add(nodeKey(r.id, id)); id = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : null; }
+        S.scrollKey = r.p;
+      }
+      const f = $("filter");
+      if (f.value !== r.q && doc.activeElement !== f) f.value = r.q;
+      prune();
+      S.dirty = true;
+      A.render();
+      if (r.id !== prev.id || r.view !== prev.view) pollSoon();
+    }
+    function toggle(key) {
+      if (S.open.has(key)) S.open.delete(key); else S.open.add(key);
+      S.dirty = true;
+      A.render();
+    }
+
+    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, setClass, tick,
+      pollSoon, navigate, onDocClick, onPopState, startHistory, nodeKey, applyRoute, toggle });
+  });
+})();

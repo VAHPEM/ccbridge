@@ -50,7 +50,7 @@ SESSION_MARKERS = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "CLAUDE_CODE_SESSION_
 # a pane also drops the beacon / ccbridge job markers (refuse_inside_worker, the job kill tag, a verify's env)
 MARKERS = ("BEACON_RUN", "BEACON_WATCHDOG", "BEACON_CANDIDATE", "BEACON_API_URL", proctree.TAG_VAR,
            TOKEN_VAR, PANE_VAR, DIR_VAR) + SESSION_MARKERS
-PANES = range(8)                      # pane 0 the shell, 1-6 Claude Code (the board opens 0 and 1, "+" the rest), 7 Eureka
+PANES = range(8)                      # pane 0 the shell, 1-6 Claude Code (the board opens 1, "+" the rest), 7 Eureka
 CLAUDE_PANES = range(1, 7)
 EUREKA_PANE = 7                       # = termsess.EUREKA_PANE: `eureka_launch.command` describes it
 SESSION_PANES = range(1, 8)           # panes with a Claude Code conversation (sessions.json)

@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from test_log_mast_stream import ev, mast_task
-from test_web_board import NODE, ROOT, code_only, read, run_node
+from test_web_board import BOARD_JS, NODE, ROOT, code_only, read, run_node
 from test_web_terminal import run_node as run_term_node
 
 from ccbridge import logmast, logread, logs
@@ -97,7 +97,7 @@ def test_log_tab_ui_static_csp_and_sinks():
     assert re.findall(r"env\.fetch\(([^,)]*)", js) == ["url"]                # only getJson fetches
     assert sorted(set(re.findall(r"getJson\(([^)]*)\)", js))) == ['"/api/term/logs"', "url"]
     html = read("index.html")
-    assert re.findall(r'<script src="([^"]+)" defer></script>', html) == ["/web/logs.js", "/web/board.js"]
+    assert re.findall(r'<script src="([^"]+)" defer></script>', html) == ["/web/logs.js"] + ["/web/" + n for n in BOARD_JS]
     css = read("logs.css")
     assert re.search(r"@import|url\(|expression\(", css) is None
 

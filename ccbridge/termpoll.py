@@ -11,7 +11,7 @@ deleted): the page re-reads the list and follows a rename (`renamed_from`). Stan
 import hashlib
 import os
 
-from . import termctx, termsess, termwait
+from . import termctx, termscan, termsess, termwait
 
 
 def repos_version():
@@ -39,7 +39,8 @@ def panes_answer(key, repo_path):
     if rp is None:
         return 404, {"error": "unknown repo", "repos_version": repos_version()}
     try:
-        panes = [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]
+        with termscan.one_table():                        # one `ps` however many stale panes
+            panes = [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]
     except (termsess.TermError, OSError) as e:
         return 500, {"error": f"{type(e).__name__}: {e}"[:300]}
     return 200, {"repo": key, "panes": panes, "repos_version": repos_version(), "waiting": termwait.all_waiting()}

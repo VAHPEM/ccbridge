@@ -8,7 +8,7 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
                     at creation, then by the runner only)
     meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
-    runner.pid      pid of the runner (written once by the CLI, read by everyone)
+    runner.pid      pid of the runner (written once at the start, read by everyone)
     child.pid       pid of claude / beacon watch (written once by the runner)
     stream.jsonl    Claude Code's stream-json output, line by line (kind claude)
     watch.out       beacon watch's stdout (kind beacon)
@@ -28,6 +28,7 @@ import os
 import re
 import signal
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -270,20 +271,31 @@ def new_job(title, kind, **meta):
     raise RuntimeError("could not allocate a job directory")
 
 
+# spawn_runner's first process: starts the runner in a session of its own, writes its pid (argv 1) and ends
+_DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new_session=True); "
+           "open(sys.argv[1], 'w').write(f'{p.pid}\\n'); p.returncode = 0")
+
+
 def spawn_runner(job):
-    """Start the detached runner for `job` (new session, no inherited pipes); records runner.pid."""
-    import sys
-    from . import ledgerio, termlaunch   # here: the board server imports jobs and must start without them
+    """Start the detached runner for `job` (new session, no inherited pipes, double fork: launchd's child); records
+    runner.pid. A pane's stop kills what descends from its host or carries its tag: a job started from a pane outlives
+    it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's."""
+    from . import ledgerio, proctree, ptyhost, termlaunch   # here: the board server must start without them
     drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
     env = {k: v for k, v in os.environ.items() if k not in drop}
-    root = str(config.repo_root())
-    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    tags, host = env.get(proctree.TAG_VAR, "").split(","), os.environ.get(ptyhost.HOST_TAG_VAR)
+    if host and host in tags:
+        env[proctree.TAG_VAR] = ",".join([t for t in tags if t != host] + [proctree.new_tag()])
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     with open(job.p("runner.log"), "ab") as log:
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], cwd=str(job.dir),
-                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
-                             start_new_session=True, close_fds=True)
-    job.p("runner.pid").write_text(f"{p.pid}\n")
-    return p.pid
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(job.p("runner.pid")),
+                              sys.executable, "-m", "ccbridge", "_runner", str(job.dir)], cwd=str(job.dir),
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env, start_new_session=True)
+    if cut := proctree.wait_through(p):     # an interrupt waits until the runner's pid is known: it runs all the same
+        raise cut
+    if p.returncode or not job.runner_pid:
+        raise OSError(f"the runner did not start (exit {p.returncode}): see {job.p('runner.log')}")
+    return job.runner_pid
 
 
 def proc_start(pid):

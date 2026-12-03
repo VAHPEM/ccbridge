@@ -118,7 +118,7 @@
     }
     async function refresh() {
       clearTimer();
-      if (!S.shown) return;
+      if (!S.shown || doc.hidden) return;                  // hidden: read once the page is visible (visibilitychange)
       const seq = ++S.seq;
       const url = pageUrl(S.stream, S.key, S.cursor, S.filters);
       status.textContent = "loading…";

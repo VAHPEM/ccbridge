@@ -200,11 +200,13 @@
       let ok = true;
       try {
         await pollRuns();
-        // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
-        const eureka = pollEureka().catch(() => {});
-        const res = await Promise.allSettled(graphIds().map(pollGraph));
-        if (res.some((x) => x.status === "rejected")) ok = false;
-        await eureka;
+        if (!doc.hidden) {                                // hidden meanwhile: nothing more is fetched
+          // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
+          const eureka = pollEureka().catch(() => {});
+          const res = await Promise.allSettled(graphIds().map(pollGraph));
+          if (res.some((x) => x.status === "rejected")) ok = false;
+          await eureka;
+        }
       } catch (e) {
         ok = false;
       } finally {

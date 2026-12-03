@@ -156,8 +156,14 @@
   function blankPane(n) { return { pane: n, state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 }; }
   /** What restarting a pane with these `rules` / this waiting kind would cut off, as far as ccbridge knows, or "". */
   function restartCuts(rules, waits) {
+    const all = (rules && rules.busy) || "";
+    const req = /^working on [^;]*/.exec(all);                // the Eureka pane's REQs come first (termrestart.eureka_busy)
+    if (req) {
+      const rest = restartCuts({ busy: all.slice(req[0].length).replace(/^; /, "") }, waits);
+      return req[0] + (rest ? "; " + rest : "");
+    }
     if (waits) return "it waits for your answer (" + WAIT_KINDS[waits] + ")";
-    const b = rules && rules.busy;
+    const b = all;
     return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
       : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
   }

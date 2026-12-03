@@ -97,6 +97,14 @@ function makeTermServer(opts) {
       x.model = body.model; x.effort = body.effort;
       return answer(200, { pane: body.pane, model: body.model, effort: body.effort });
     }
+    if (u.pathname === "/api/term/eureka") {                 // webterm_eureka: the page only restarts an open pane 7
+      const x = body && ts.panes[body.repo] && ts.panes[body.repo][7];
+      if (ts.hold) await new Promise((r) => ts.waiters.push(r));
+      if (!x || body.op !== "restart") return answer(409, { error: "the Eureka pane is not open" });
+      if (ts.fail[u.pathname]) return answer(409, { error: ts.fail[u.pathname] });
+      x.state = "running";
+      return answer(200, { pane: 7, state: "running" });
+    }
     if (u.pathname === "/api/term/start" || u.pathname === "/api/term/stop") {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });

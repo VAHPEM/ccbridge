@@ -310,11 +310,13 @@ def check_choice(model=None, effort=None):
 def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=None):
     """pane_command's result plus the env keys removed / added (`ccbridge term argv` prints those, never values).
     `restart` (`termrestart`, panes 1-7): {"mode": "resume"} keeps the conversation (pane 7 too), {"mode":
-    "summary", "handoff": text} starts a new one whose first message is `text`."""
+    "summary", "handoff": text} starts a new one whose first message is `text`; "message" (either mode): sent at
+    start-up too, after the handoff (the positional prompt, which `--resume ID` takes as well)."""
     if restart is not None and (pane == 0 or restart.get("mode") not in ("resume", "summary")):
         raise ValueError(f"restart must be resume / summary of a pane 1-7, got {restart!r}")
     handoff = restart.get("handoff") or "" if restart and restart["mode"] == "summary" else None
     fresh = True if handoff is not None else fresh
+    first = "\n\n".join(x for x in (handoff, (restart or {}).get("message")) if x).replace("\0", "")   # no argv holds a NUL
     repo = _check(repo_path, pane)
     check_choice(model, effort)
     env, removed, added = pane_env()
@@ -322,7 +324,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         if model or effort:
             raise ValueError("the Eureka pane takes no model / effort choice")
         from . import eureka_launch
-        argv = eureka_launch.command(repo, config.load(), resume=bool(restart and handoff is None), handoff=handoff)
+        argv = eureka_launch.command(repo, config.load(), resume=bool(restart and handoff is None), first=first)
         env[PANE_VAR] = f"{repo_name(repo)}:eureka"
         added += [PANE_VAR]
     elif pane == 0:
@@ -344,7 +346,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         argv += [EFFORT_FLAG, effort] if effort and EFFORT_FLAG else []
         # Claude in Chrome: only this flag (or Ve's own "Enabled by default") turns it on, project settings cannot
         argv += ["--chrome"] if cfg["term_chrome"] else []
-        argv += [handoff] if handoff else []                 # the new conversation's first message (positional)
+        argv += [first] if first else []                     # the session's first message (positional)
         env[PANE_VAR] = f"{name}:{pane}"
         added += [PANE_VAR]
     return {"command": {"argv": argv, "cwd": repo, "env": env}, "removed": removed, "added": sorted(added)}

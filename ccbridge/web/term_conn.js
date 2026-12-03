@@ -161,10 +161,38 @@
         }
       }
     }
+    /** The Eureka pane's restart: the server stops and starts it (a page never starts it: ccbridge opens it).
+     *  The socket stays until the answer, so a refusal's message is not wiped by a new one opening. */
+    async function restartEureka(p) {
+      p.busy = true;
+      if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
+      A.paint(p);
+      let ok = false;
+      try {
+        const j = await api("POST", "/api/term/eureka", { repo: p.key, op: "restart" });
+        if (!alive(p)) return false;
+        p.state = j.state === "exited" ? "exited" : "running";
+        p.exitCode = null;
+        setMsg(p, "");
+        p.started = undefined;
+        p.rules = null;
+        A.refreshStarted(p);
+        ok = p.state === "running";
+      } catch (e) {
+        if (alive(p)) setMsg(p, "Restart failed: " + String(e && e.message || e));
+      } finally {
+        if (alive(p)) {
+          p.busy = false;
+          A.paint(p);
+          if (!ok) attach(p);                       // only when it runs and its socket is gone (reconnect reads its state)
+        }
+      }
+      return ok;
+    }
     /** A (re)started process: a new socket, so its output starts on a reset screen (the old one, kept open by the
      *  server after an exit, would block attach). */
     function reattach(p) { closeWs(p); attach(p); }
 
-    Object.assign(A, { scheduleFit, doStart, reattach, doStop, setMsg, attach, closeWs, send, clearTimers });
+    Object.assign(A, { scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, closeWs, send, clearTimers });
   });
 })();

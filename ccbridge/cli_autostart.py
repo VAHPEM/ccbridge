@@ -6,7 +6,10 @@ call: the checkout that ran `install` (review R2 C03), refused when that file is
 
 The agent has RunAtLoad and no KeepAlive: `serve` exits after one `ensure_server`, which keeps owning the server
 (fingerprint restart from the main checkout, the graph-server lock); launchd never restarts or fights it.
-AbandonProcessGroup: the detached server (its own session) is not killed when `serve` exits. Its PATH holds the
+AbandonProcessGroup: the detached server (its own session) is not killed when `serve` exits.
+ProcessType Interactive: the server and the panes it starts inherit it, and people type and click there; Background
+(throttled CPU and I/O, priority 4) made every request several times slower. Not Standard: it lifts the CPU throttle
+but stretches short timers about 4x (`sleep(5 ms)`: 21 ms, Interactive 6 ms), which a key's echo would feel. Its PATH holds the
 dirs of the python3 and git found at install time, ~/.local/bin (where the pane's agent CLI is usually
 installed) and the system dirs; CCBRIDGE_HOME, when set, is written resolved (launchd would resolve a relative one
 against $HOME); stdout / stderr go to <CCBRIDGE_HOME>/autostart.log (0600). Loading: `launchctl bootstrap|bootout gui/<uid>`; launchctl is
@@ -55,7 +58,8 @@ def plist_dict():
     if os.environ.get("CCBRIDGE_HOME"):          # the agent serves the same ccbridge home as the installing shell
         env["CCBRIDGE_HOME"] = str(config.home().resolve())
     return {"Label": LABEL, "ProgramArguments": [program(), "serve"], "RunAtLoad": True,
-            "AbandonProcessGroup": True, "ProcessType": "Background", "WorkingDirectory": home,
+            # ProcessType: not Standard, which stretches short timers about 4x (bad for key echo); see the module text
+            "AbandonProcessGroup": True, "ProcessType": "Interactive", "WorkingDirectory": home,
             "EnvironmentVariables": env,
             "StandardOutPath": log, "StandardErrorPath": log}
 

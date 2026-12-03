@@ -249,6 +249,128 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertEqual(ws.status, 101)
         ws.close_sock()
 
+    # ------------------------------------------------------------------ the page's Restart
+    def role_of(self, pid):
+        """`eureka_role.caller_role()` as a process `pid` of this machine would get it (real hosts, a real `ps`)."""
+        from ccbridge import eureka_role, orch_base
+        with mock.patch.object(orch_base.os, "getpid", lambda: pid):
+            return eureka_role.caller_role()
+
+    def test_eureka_restart_new_host_alone_has_the_role(self):
+        from ccbridge import orch_base
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "running"}))
+        d = termsess.pane_path(self.key, 7)
+        self.recorded()
+        old, real = termsess.read_state(d), os.path.realpath(self.repo)
+        self.assertEqual(self.role_of(old["child_pid"]), ("eureka", real))
+        self.assertEqual(self.eureka("restart"), (200, {"pane": 7, "state": "running"}))
+        new = termsess.read_state(d)
+        self.assertNotEqual(new["host_pid"], old["host_pid"])
+        self.assertFalse(termsess.host_alive(old, d))
+        self.assertEqual(list(orch_base._known_pane_hosts()), [new["host_pid"]])      # one host, the new one
+        self.assertEqual(self.role_of(new["child_pid"]), ("eureka", real))
+        for pid in (old["child_pid"], old["host_pid"], os.getpid()):
+            self.assertEqual(self.role_of(pid), ("factory", None))
+        self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": real})
+        rec = wait_until(lambda: [json.loads(f.read_text()) for f in sorted(self.tmp.glob("argv.*"), key=lambda p: p.stat().st_mtime)][1:])
+        self.assertIn("--append-system-prompt", rec[0]["argv"])
+        self.assertNotIn("ANTHROPIC_API_KEY", rec[0]["env"])
+        self.assertEqual(termsess.listed(self.key), [1, 7])
+        self.assertEqual(termctx.pane_entry(self.key, str(self.repo), 7)["rules"]["last"]["reason"], "restarted from the page")
+
+    def test_eureka_restart_resumes_the_stored_conversation(self):
+        seen = []
+
+        def command(repo, pane, *, fresh=False, restart=None, **kw):
+            seen.append((pane, fresh, restart))
+            return {"argv": ["/bin/cat"], "cwd": str(self.repo), "env": {}}
+        self.assertEqual(self.eureka()[0], 200)
+        with mock.patch.object(termsess, "pane_command", command):
+            self.assertEqual(self.eureka("restart")[0], 200)
+        self.assertEqual([s[:2] + (s[2]["mode"],) for s in seen], [(7, False, "resume")])
+        self.assertIn("ccbridge tick --wait 0", seen[0][2]["message"])          # its watch ended with the old host
+
+    def test_eureka_restart_auth(self):
+        self.assertEqual(self.eureka()[0], 200)
+        d = termsess.pane_path(self.key, 7)
+        host = termsess.read_state(d)["host_pid"]
+        body = {"repo": self.key, "op": "restart"}
+        full = {"X-CCB-Token": self.token, "Origin": self.origin, "Cookie": self.cookie}
+        for drop, want in (("Cookie", 401), ("X-CCB-Token", 403)):
+            st, _, _ = self.req("/api/term/eureka", "POST", headers={k: v for k, v in full.items() if k != drop}, body=body)
+            self.assertEqual(st, want, drop)
+        self.assertEqual(self.eureka("restart", **{"X-CCB-Token": "0" * 64})[0], 403)
+        self.assertEqual(self.eureka("restart", Origin="http://evil.example")[0], 403)
+        self.assertEqual(self.eureka("restart", Origin=f"http://127.0.0.1:{self.port + 1}")[0], 403)
+        self.assertEqual(self.req("/api/term/eureka", "POST", host="evil.example", headers=full, body=body)[0], 403)
+        self.assertEqual(self.post("/api/term/eureka", {"repo": "nope", "op": "restart"})[0], 404)
+        self.assertEqual(termsess.read_state(d)["host_pid"], host)                    # untouched by all of them
+        self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 7})[0], 403)
+
+    def test_eureka_restart_refusals_change_nothing(self):
+        st, doc = self.eureka("restart")
+        self.assertEqual(st, 409)                                                     # never opens a pane
+        self.assertIn("not open", doc["error"])
+        self.assertFalse(termsess.pane_path(self.key, 7).exists())
+        self.assertEqual(self.eureka()[0], 200)
+        d = termsess.pane_path(self.key, 7)
+        host = termsess.read_state(d)["host_pid"]
+        with mock.patch.object(eureka_pane, "wait_reason", lambda real: "t-b"):       # a worker's wiring in the checkout
+            st, doc = self.eureka("restart")
+        self.assertEqual((st, "t-b" in doc["error"]), (409, True))
+        with mock.patch.object(termrepos, "renaming", lambda p: True):
+            self.assertEqual(self.eureka("restart")[0], 409)
+        with mock.patch.object(eureka_pane, "_restarting", {self.key}):               # a second click, another tab
+            st, doc = self.eureka("restart")
+        self.assertEqual((st, "already" in doc["error"]), (409, True))
+        self.assertEqual(termsess.read_state(d)["host_pid"], host)
+        self.assertEqual(eureka_pane._restarting, set())
+
+    def test_eureka_restart_holds_the_guard_round_and_pane_locks(self):
+        """No task wires the checkout, no automatic restart and no close in between; a close that waited then wins."""
+        import fcntl
+        import threading
+        from ccbridge import termrestart
+        self.assertEqual(self.eureka()[0], 200)
+        seen, real_start = [], termsess.start
+        closed = []
+
+        def start(*a, **kw):
+            fd = os.open(str(config.home() / "eureka_guard.lock"), os.O_RDWR)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                seen.append("free")
+            except OSError:
+                seen.append("held")
+            finally:
+                os.close(fd)
+            seen.append(termrestart._round.locked())
+            t = threading.Thread(target=lambda: closed.append(eureka_pane.server_close(self.key)))
+            t.start()
+            t.join(0.2)
+            seen.append(t.is_alive())
+            self.addCleanup(t.join)
+            return real_start(*a, **kw)
+        with mock.patch.object(termsess, "start", start):
+            self.assertEqual(self.eureka("restart"), (200, {"pane": 7, "state": "running"}))
+        self.assertEqual(seen, ["held", True, True])
+        self.assertTrue(wait_until(lambda: closed == ["forgotten"]))
+        self.assertFalse(termsess.pane_path(self.key, 7).exists())                    # one end state: closed, no host left
+
+    def test_eureka_restart_marker_names_the_req_it_works_on(self):
+        self.assertEqual(self.eureka()[0], 200)
+        d = termsess.pane_path(self.key, 7)
+        busy = lambda: termctx.pane_entry(self.key, str(self.repo), 7)["rules"]["busy"]   # noqa: E731
+        self.assertIsNone(busy())                                                     # no hook record, no REQ
+        self.write_req("REQ-1", self.repo, "completed", iso(time.time()))
+        self.write_req("REQ-2", self.tmp / "elsewhere", "working", iso(time.time()))
+        (d / "activity.json").write_text(json.dumps({"state": "idle"}))
+        self.assertEqual(busy(), "")
+        self.write_req("REQ-3", self.repo, "working", iso(time.time()))
+        self.assertEqual(busy(), "working on REQ-3")
+        (d / "activity.json").write_text(json.dumps({"state": "busy"}))
+        self.assertEqual(busy(), "working on REQ-3; turn running")
+
     # ------------------------------------------------------------------ the CLI side through this server
     def cfg(self):
         return dict(config.load(), graph_port=self.port)

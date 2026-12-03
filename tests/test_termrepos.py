@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import (config, jobs, ptyhost, tasks, termdelete, termlaunch, termrename, termrepos,  # noqa: E402
-                      termsess)
+                      termalias, termsess, webparts, webread, webruns, webterm)
 from term_helpers import key_of, sh, wait_until  # noqa: E402
 
 
@@ -120,6 +120,83 @@ class TestTermreposCreate(Base):
         self.assertEqual(plain(termrepos.extra_repos()), [a])
         (self.home / "term" / "repos.json").write_text("not json")
         self.assertEqual(termrepos.extra_repos(), [])
+
+
+class TestReposCache(Base):
+    """GET /api/term/repos (`webterm.repos`) is made from kept parts: the same JSON, and a changed input at once."""
+    def setUp(self):
+        super().setUp()
+        self.runs = self.t / "runs"
+        self.runs.mkdir()
+        self.n = 0
+
+    def repo(self, name):
+        (self.work / name).mkdir()
+        return str(self.work / name)
+
+    def task(self, tid, repo, **kw):
+        self.n += 1
+        d = self.home / "tasks" / tid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "task.json").write_text(json.dumps(dict(
+            {"id": tid, "title": tid, "status": "done", "jobs": [], "repo": repo,
+             "created_ts": 1_700_000_000 + self.n}, **kw)))
+
+    def repos(self):
+        """The list, checked against one made with nothing kept."""
+        got = webterm.repos(str(self.runs))
+        with mock.patch.object(webread, "_cache", {}), mock.patch.object(webparts, "_boards", {}), \
+                mock.patch.object(termrepos, "_docs", {}):
+            self.assertEqual(json.dumps(webterm.repos(str(self.runs))), json.dumps(got))
+        return got
+
+    def paths(self):
+        return [r["path"] for r in self.repos()]
+
+    def test_repos_cache_unchanged_reads_no_task_file_and_builds_no_runs_json(self):
+        a = self.repo("a")
+        for i in range(100):
+            self.task(f"t-{i}", a)
+        reg = termrepos.create(str(self.work))["path"]
+        first = self.repos()
+        self.assertEqual([r["path"] for r in first], [a, reg])
+        real, opened = open, []
+        with mock.patch("builtins.open", lambda f, *x, **k: opened.append(str(f)) or real(f, *x, **k)), \
+                mock.patch.object(webruns, "_runs_doc", side_effect=AssertionError("a whole runs.json")):
+            self.assertEqual(webterm.repos(str(self.runs)), first)
+        self.assertEqual([f for f in opened if f.endswith(("task.json", "repos.json", "rename_status.json"))], [])
+
+    def test_repos_cache_changed_input_shows_at_the_next_request(self):
+        a, b, c = self.repo("a"), self.repo("b"), self.repo("c")
+        self.task("t-1", a)
+        self.assertEqual(self.paths(), [a])
+        self.task("t-2", b)                                               # a new task
+        self.assertEqual(self.paths(), [b, a])
+        self.task("t-1", c)                                               # rewritten in place, the same size
+        self.assertEqual(self.paths(), [c, b])
+        reg = termrepos.create(str(self.work))["path"]                    # the registry
+        self.assertEqual(self.paths(), [c, b, reg])
+        (self.home / "tasks" / "t-2" / "task.json").unlink()              # a task gone
+        self.assertEqual(self.paths(), [c, reg])
+        os.rmdir(c)                                                       # a repo folder gone, and back
+        self.assertEqual(self.paths(), [reg])
+        os.mkdir(c)
+        self.assertEqual(self.paths(), [c, reg])
+        termrepos.set_status(c, state="failed", reason="no")              # a rename's status
+        self.assertEqual(self.repos()[0]["rename"]["reason"], "no")
+        self.task("t-1", c, created_ts=time.time())                       # a run of the folder that is there now
+        self.assertEqual(self.paths(), [c, reg])
+        new = str(self.work / "new")
+        os.rename(c, new)
+        self.assertIsNone(termalias.record(c, new, ts=time.time() + 10))  # a renamed repo
+        self.assertEqual(self.paths(), [new, reg])
+
+    def test_repos_cache_registry_rows_are_the_callers(self):
+        termrepos.create(str(self.work))
+        rows = termrepos._read_registry()
+        rows[0]["name"] = "spoiled"
+        rows.clear()
+        self.assertEqual([r["name"] for r in termrepos._read_registry()], ["new-repository"])
 
 
 class TestTermreposRename(Base):

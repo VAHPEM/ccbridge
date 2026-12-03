@@ -52,7 +52,11 @@ def launch(job, cfg, args):
     if busy:          # cannot happen while every start takes the start lock; kept as a last check
         orchestrator.fail_job(job, f"job {busy.id} already runs in {job.meta['cwd']}")
         raise UsageError(_busy_text(busy, job.meta["cwd"]))
-    pid = jobs.spawn_runner(job)
+    try:
+        pid = jobs.spawn_runner(job)
+    except OSError as e:
+        orchestrator.fail_job(job, str(e))
+        raise
     m = job.meta
     print(f"job {job.id} started (runner pid {pid})")
     print(f"  kind {m['kind']} · cwd {m['cwd']} · mode {m.get('permission_mode') or 'default'}"

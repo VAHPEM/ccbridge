@@ -218,15 +218,18 @@ class RestartButton(unittest.TestCase):
         out = run_node(self.BOOT + """
           const t = await boot(rules());
           const r = {mark: t.mark(), tip: t.cards()[0].byClass("tctx")[1].getAttribute("title"), title: t.b().getAttribute("title")};
-          t.b().click(); t.b().click(); await t.settle(); await t.openAll();
+          t.b().click(); t.b().click(); await t.settle();
+          r.q = txt(t.dialog().findAll((e) => e.tagName === "P")[0]);
+          await t.answerDialog(true); await t.openAll();
           return Object.assign(r, {dialog: t.dialog(), calls: t.calls(), after: t.mark(), b: !t.b(),
             state: txt(t.cards()[0].byClass("tst")[0]), ws: t.WS.live().length, sockets: t.WS.all.length});
         """)
         self.assertEqual(out["mark"], ["rules updated: Restart to apply (keeps the conversation)", "tctx amber"])
         self.assertIn("/restart does not apply ccbridge's rules", out["tip"])
-        self.assertIn("Stops the pane now", out["title"])
-        self.assertIsNone(out["dialog"])                                  # no hooks: nothing known to ask about
-        self.assertEqual(out["calls"], [self.GET, self.STOP, self.START, self.GET])     # a double click: once
+        self.assertIn("stops the pane even in the middle of a turn", out["title"])
+        self.assertIn("ccbridge cannot see what it does", out["q"])       # no hooks
+        self.assertIsNone(out["dialog"])
+        self.assertEqual(out["calls"], [self.GET, self.GET, self.STOP, self.START, self.GET])     # a double click: once
         self.assertEqual((out["after"], out["b"], out["state"]), (["", "tctx amber hidden"], True, "running"))
         self.assertEqual((out["ws"], out["sockets"]), (1, 2))
 
@@ -249,6 +252,8 @@ class RestartButton(unittest.TestCase):
           }
           const idle = await boot(rules({auto: true, busy: ""}));
           idle.b().click(); await idle.settle();
+          r.idleQ = txt(idle.dialog().findAll((e) => e.tagName === "P")[0]);
+          await idle.answerDialog(true);
           r.idle = [idle.dialog(), idle.calls()];
           return r;
         """)
@@ -258,31 +263,32 @@ class RestartButton(unittest.TestCase):
             self.assertIn(word, q, k)
             self.assertEqual((held, no), (1, 1), k)                       # nothing stopped before the answer / on Cancel
             self.assertEqual(calls, [self.GET, self.GET, self.STOP, self.START, self.GET], k)     # read again after the answer
-        self.assertEqual(out["idle"], [None, [self.GET, self.STOP, self.START, self.GET]])
+        self.assertEqual(out["idle"], [None, [self.GET, self.GET, self.STOP, self.START, self.GET]])
+        self.assertIn("sees nothing that this would cut off", out["idleQ"])
 
     def test_term_restart_button_stops_nothing_when_unsure(self):
         out = run_node(self.BOOT + """
           const r = {};
           const t = await boot(rules());
-          t.ts.down = true; t.b().click(); await t.settle();
+          t.ts.down = true; t.b().click(); await t.settle(); await t.answerDialog(true);
           r.down = [txt(t.cards()[0].byClass("tmsg")[0]), t.calls().filter((c) => c[0] === "POST").length, t.b().disabled];
           t.ts.down = false;
           t.ts.panes.mast[1].rules = rules({stale: false, auto: true});      // ccbridge restarted it meanwhile
           t.from = t.ts.log.length; t.b().click(); await t.settle();
           r.fresh = [t.calls(), t.mark(), !t.b()];
           const s = await boot(rules());
-          s.ts.fail["/api/term/stop"] = "no"; s.b().click(); await s.settle();
+          s.ts.fail["/api/term/stop"] = "no"; s.b().click(); await s.settle(); await s.answerDialog(true);
           r.stop = [s.calls().filter((c) => c[0] === "POST"), txt(s.cards()[0].byClass("tst")[0]), !!s.b()];
           const e = await H.boot({hash: "#/terminal/mast", panes: {mast: [null, {state: "running", exit_code: null}, null, null, null, null, null,
             {state: "running", exit_code: null, rules: rules()}]}});
-          r.eureka = [txt(e.cards()[1].byClass("tctx")[1]), e.btn(e.cards()[1], "Restart") || null];
+          r.eureka = [txt(e.cards()[1].byClass("tctx")[1]), !!e.btn(e.cards()[1], "Restart")];
           return r;
         """)
         self.assertIn("Not restarted", out["down"][0])
         self.assertEqual(out["down"][1:], [0, False])
         self.assertEqual(out["fresh"], [[self.GET], ["", "tctx amber hidden"], True])
         self.assertEqual(out["stop"], [[self.STOP], "running", True])
-        self.assertEqual(out["eureka"], ["rules updated: restart to apply", None])       # opened / closed by ccbridge only
+        self.assertEqual(out["eureka"], ["rules updated: Restart to apply (keeps the conversation)", True])
 
     def test_term_restart_stale_answer_never_stops_a_fresh_pane(self):
         """The question is open when ccbridge's own idle restart replaces the session (review F01)."""
@@ -365,7 +371,7 @@ class RestartServer(V2Base):
         self.addCleanup(child.wait)
         self.addCleanup(os.killpg, child.pid, signal.SIGKILL)
         state = termsess.read_state(d)
-        self.assertTrue(wait_until(lambda: termrestart._shell_children(child.pid)))
+        self.assertTrue(wait_until(lambda: (subprocess.run(["pgrep", "-P", str(child.pid)], capture_output=True).stdout)))
         with mock.patch.object(termsess, "read_state", lambda x: dict(state, child_pid=child.pid)), \
                 mock.patch.object(termrestart, "wired", lambda r: ""):
             self.assertEqual(rules()["busy"], "background command running")            # no round yet
@@ -375,7 +381,7 @@ class RestartServer(V2Base):
                 self.assertEqual((rules()["waiting"], rules()["busy"]), (why, "background command running"))
             (d / "activity.json").unlink()
             self.assertEqual(rules()["busy"], "background command running")
-            with mock.patch.object(termrestart, "_shell_children", lambda pid: None):
+            with mock.patch.object(termrestart, "_scan", lambda pane_dir: None):
                 self.assertEqual(rules()["busy"], "process list unavailable")           # unknown: asked, not assumed idle
 
     def test_term_restart_button_busy_from_the_hooks(self):

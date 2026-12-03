@@ -13,7 +13,8 @@ Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ
 pane's launch when later) is older than IDLE_CLOSE: idle time comes from req.json files and the pane's own state,
 so no extra state file and no writer in the board server outside `/api/term/*`. Failures: `PaneError`.
 Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp)` =
-`termsess.start(key, rp, 7, fresh=True)`, `server_close(key)` = `termsess.forget(key, 7)`.
+`termsess.start(key, rp, 7, fresh=True)`, `server_close(key)` = `termsess.forget(key, 7)`,
+`server_restart(key, rp)` = stop + start of a listed pane with `--resume` (the card's Restart button).
 REQ state is read (never written) from `~/.ccbridge/eureka/reqs/*/req.json` (EUREKA.md "Contracts"); a malformed
 file is skipped. Standard library only.
 
@@ -25,6 +26,7 @@ opens it later). Checkouts are compared by the identity of their git toplevel, n
 import http.client
 import json
 import os
+import threading
 import time
 from datetime import datetime
 
@@ -34,6 +36,9 @@ IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` c
 OPEN_STATES = ("submitted", "working", "input_required")
 LOGIN_TTL = 120.0                        # s the CLI's one-shot login lives at most (revoked right after use)
 HTTP_TIMEOUT = 60.0                      # s per request (opening waits for the host: termsess.START_WAIT)
+
+
+_restarting, _restart_guard = set(), threading.Lock()     # repo keys whose Restart runs (a second click is refused)
 
 
 class PaneError(Exception):
@@ -106,6 +111,45 @@ def server_close(key, rp=None, if_idle=False):
     checked under the pane's lock right before the stop (a REQ that arrived after reap's scan keeps its pane)."""
     keep = (lambda: bool(open_reqs(rp))) if if_idle and rp else None
     return termsess.forget(key, termsess.EUREKA_PANE, keep=keep)
+
+
+def server_restart(key, rp):
+    """The page's Restart (Ve): stop pane 7 and start it again with the same conversation and its old output first ->
+    "running" | "exited". Only a pane ccbridge opened (listed) and whose checkout holds no worker wiring; a refusal
+    (PaneError) changes nothing. The new host is the board's child in the same pane dir: state.json (pid, start time)
+    and role.json are written again by `termsess.start`, so the role follows it and the old host's tree is dead.
+    Locks: `guard_lock()` (no task wires the checkout meanwhile), the rules rounds' (no automatic restart in between),
+    the pane's (no close / open in between)."""
+    from . import termrepos, termrestart
+    pane, real = termsess.EUREKA_PANE, os.path.realpath(str(rp))
+    d = termsess.pane_path(key, pane)
+    with _restart_guard:
+        if key in _restarting:
+            raise PaneError("the Eureka pane is being restarted already")
+        _restarting.add(key)
+    try:
+        with guard_lock(), termrestart._round, termsess._lock(key, pane):
+            if pane not in termsess.listed(key):
+                raise PaneError("the Eureka pane is not open: ccbridge opens it (`ccbridge eureka open`)")
+            if termsess.read_state(d).get("repo") not in (None, real):
+                raise PaneError("the Eureka pane runs for another path: close it first")
+            if termrepos.renaming(real):
+                raise PaneError(f"{real} is being renamed or deleted")
+            why = wait_reason(real)
+            if why is not None:
+                raise PaneError(wait_text(real, why))
+            rec, asked = termrestart._json(d / "started.json"), termrestart._asked(d)
+            termsess.stop(key, pane)
+            note = termrestart.rearm(pane, "by Ve, from the page", asked)          # its watch ended with the old host
+            state = termsess.start(key, real, pane, restart={"mode": "resume", "message": note}, asked=asked,
+                                   prelude=termsess.replay(key, pane) + termrestart._sep("Restart", "same conversation"))
+            termrestart.log({"at": time.time(), "repo": real, "pane": pane, "reason": "restarted from the page",
+                             "old": rec.get("rules"), "new": termrestart._json(d / "started.json").get("rules"),
+                             "mode": "resume", "context_tokens": None})
+            return state
+    finally:
+        with _restart_guard:
+            _restarting.discard(key)
 
 
 # --- CLI side ------------------------------------------------------------------------------------

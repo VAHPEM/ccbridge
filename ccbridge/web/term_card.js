@@ -40,7 +40,7 @@
         : "Model" + (s.effort ? " and effort" : "") + " this session was started with" + (diff ? "; the menu's choice differs and applies at the next start" : ""));
     }
     function refreshStarted(p) {
-      if (p.def.kind !== "claude") return;
+      if (p.def.kind === "shell") return;
       const seq = ++p.startSeq;
       api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)).then((j) => {
         if (!alive(p) || seq !== p.startSeq) return;
@@ -223,12 +223,13 @@
         p.bRules = button("tb", "Restart", "restart " + def.title + " with the current rules", () => { A.onRulesRestart(p); });
         p.waitEl = el("span", "twait hidden");                 // bRules is in the header only while the pane is stale
         hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
-      } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close
+      } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close, only Restart
         p.bStart = p.bStop = p.bNew = null;
         p.ctxEl = el("span", "tctx hidden");
         p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
         p.waitEl = el("span", "twait hidden");
-        hd.append(p.waitEl, p.ctxEl, p.rulesEl);
+        p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onRulesRestart(p); });
+        hd.append(p.waitEl, p.ctxEl, p.rulesEl, p.bRules);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;

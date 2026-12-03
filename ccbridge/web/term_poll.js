@@ -10,48 +10,85 @@
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win,
+    const { alive, paint, api, S, setMsg, ask, doStop, doStart, restartEureka, reattach, renderList, doc, apply, loadRepos, win,
       paneBy, removePane, buildPane, addPane, ensureAdapter, mount, attach } = A;
 
-    /** The rules marker's "Restart" (one click): the pane's state is read again, then what Ve would do by hand: stop,
-     *  and start resuming the same conversation. Asks first when ccbridge knows of something this would cut off; an
-     *  answer counts only for what was asked: the state is read again, and a pane ccbridge restarted is left alone. */
+    /** The last restart the page knows of (null: not read yet): another one = another session. */
+    const lastAt = (p) => (p.state !== "running" || !p.rules ? null : p.rules.last ? p.rules.last.at : 0);
+    const differs = (was, at) => was !== null && at !== null && was !== at;
+    /** What a restart of `p` would cut off, from what the page knows now. */
+    function cutsOf(p) {
+      const w = (S.waiting.get(p.key) || []).find((x) => x.pane === p.def.pane);
+      return p.state === "running" ? restartCuts(p.rules, w && w.kind) : "";
+    }
+    function restartText(p, cuts) {
+      return "Restart " + p.def.title + " now? " + (cuts ? "ccbridge sees: " + cuts + ". The restart cuts that off; the conversation continues."
+        : p.state === "running" && (!p.rules || p.rules.busy === null) ? "ccbridge cannot see what it does: a turn that runs is cut off; the conversation continues."
+          : "ccbridge sees nothing that this would cut off; the conversation continues.")
+        + (p.state === "running" ? " Its ccbridge watch, if armed, ends too: the new session is told to arm it again." : "");
+    }
+    /** The pane's state read again (its `rules`, `started`, the waiting markers). -> true: still the session asked
+     *  about (`same`), and one to restart; false: ended, or restarted meanwhile. Throws when it cannot be read. */
+    async function reread(p, same) {
+      const at = lastAt(p);
+      const j = await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key));
+      if (!same()) return false;
+      gotWaiting(j);
+      const s = normalizePanes(j).find((x) => x.pane === p.def.pane);
+      if (!s || s.state !== p.state) return false;          // ended, or ccbridge is restarting it right now
+      if (p.state === "running" && !s.rules) throw new Error("no rules record");
+      p.rules = s.rules;
+      p.started = s.started;
+      paint(p);
+      return p.def.kind === "eureka" ? !differs(at, lastAt(p)) : s.rules.stale;   // else restarted since the last read
+    }
+    /** A pane's "Restart": the question shows at once, from the state the page has, and no request is waited for; the
+     *  state is read again behind it and the question's text follows. An answer counts only for what was asked: the
+     *  state is read once more, another reason is asked about again, and a pane ccbridge restarted meanwhile is left
+     *  alone. Then what Ve would do by hand: stop, and start resuming the same conversation (the Eureka pane: one
+     *  request, the server does both). */
     async function onRulesRestart(p) {
-      if (p.busy || p.checking || p.state !== "running") return;
-      const seq = p.startSeq;
-      const same = () => alive(p) && !p.busy && p.state === "running" && p.startSeq === seq;   // not restarted meanwhile
-      for (let agreed = ""; ;) {
-        let cuts = "";
-        p.checking = true;
-        paint(p);
-        try {
-          const j = await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key));
-          if (!alive(p)) return;
-          gotWaiting(j);
-          const w = (S.waiting.get(p.key) || []).find((x) => x.pane === p.def.pane);
-          const s = paneState(normalizePanes(j), p.def.pane);
-          if (!same() || s.state !== "running") return;     // ended, or ccbridge is restarting it right now
-          if (!s.rules) throw new Error("no rules record");
-          if (!s.rules.stale) {                             // ccbridge restarted it since the last read
-            p.rules = s.rules;
-            p.started = s.started;
+      const eureka = p.def.kind === "eureka";
+      if (p.busy || p.checking || (p.state !== "running" && !eureka)) return;
+      const seq = p.startSeq, state = p.state;
+      const same = () => alive(p) && !p.busy && p.state === state && p.startSeq === seq;       // not restarted meanwhile
+      p.checking = true;                                    // one question per pane
+      paint(p);
+      try {
+        for (let first = true; ; first = false) {
+          let asked = cutsOf(p);
+          const answer = ask(restartText(p, asked), "Restart");
+          const d = S.dlg;
+          d.owner = p;
+          d.rules = true;                                   // dropped once the session it is about is gone (paintRules)
+          d.state = state;
+          d.at = lastAt(p);
+          if (first) {
+            reread(p, () => same() && S.dlg === d).then((ok) => {
+              if (S.dlg !== d) return;
+              if (!ok) { d.done(false); return; }
+              asked = cutsOf(p);
+              d.say(restartText(p, asked));
+            }, () => null);                                 // unreadable now: the read after the answer decides
+          }
+          if (!(await answer) || !same()) return;
+          setMsg(p, "Restarting…");
+          let ok = false;
+          try { ok = await reread(p, same); } catch (e) {
+            if (alive(p)) setMsg(p, "Not restarted: its state could not be read: " + String(e && e.message || e));
             return;
           }
-          cuts = restartCuts(s.rules, w && w.kind);
-        } catch (e) {
-          if (alive(p)) setMsg(p, "Not restarted: its state could not be read: " + String(e && e.message || e));
-          return;
-        } finally {
-          p.checking = false;
-          if (alive(p)) paint(p);
+          if (!alive(p)) return;
+          if (!ok) { setMsg(p, ""); return; }
+          const cuts = cutsOf(p);
+          if (!cuts || cuts === asked) break;
+          setMsg(p, "");
         }
-        if (!cuts || cuts === agreed) break;
-        const answer = ask("Restart " + p.def.title + " now? ccbridge sees: " + cuts + ". The restart cuts that off; the conversation continues.", "Restart");
-        S.dlg.owner = p;
-        S.dlg.rules = true;                                 // dropped once the marker goes (paintRules)
-        if (!(await answer) || !same()) return;
-        agreed = cuts;
+      } finally {
+        p.checking = false;
+        if (alive(p)) paint(p);
       }
+      if (eureka) { if (await restartEureka(p)) reattach(p); return; }
       if (!(await doStop(p)) || !alive(p) || p.busy) return;
       if (await doStart(p, false)) reattach(p);
     }
@@ -73,15 +110,15 @@
       if (S.shown) renderList();
       for (const p of S.panes) paintWait(p);
     }
-    /** The rules marker: a stale pane (with its "Restart" button; the Eureka pane has none: ccbridge opens and closes
-     *  it), else its last restart for 10 minutes. */
+    /** The rules marker: a stale pane (with its "Restart" button; the Eureka pane's is always there: it has no Stop /
+     *  Start), else its last restart for 10 minutes. */
     function paintRules(p) {
       if (!p.rulesEl) return;
       const r = p.state === "running" ? p.rules : null;
       const recent = r && r.last && Date.now() / 1000 - r.last.at < 600 ? r.last : null;
       const text = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle"
         : p.bRules ? "rules updated: Restart to apply (keeps the conversation)" : "rules updated: restart to apply")
-        : recent ? "restarted: rules updated" : "";
+        : !recent ? "" : /^rules updated/.test(recent.reason) ? "restarted: rules updated" : "restarted";
       const tip = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
         : "Started before ccbridge recorded rule fingerprints: it never restarts by itself") + (p.bRules ? ". " + NOT_SLASH : "")
         : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : "same conversation") + ")" : "";
@@ -89,41 +126,47 @@
       p.rulesEl.className = "tctx amber" + (text ? "" : " hidden");
       p.rulesEl.setAttribute("title", tip);
       if (!p.bRules) return;
-      const show = !!(r && r.stale);
-      if (!show && S.dlg && S.dlg.rules && S.dlg.owner === p) S.dlg.done(false);   // its question is about a session that is gone
-      if (show) {
-        p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Stops the pane now, even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
-          : "Stops the pane (asks first when a turn runs or it waits for you)") + " and starts it again with the same conversation");
+      const eureka = p.def.kind === "eureka";
+      const show = eureka || !!(r && r.stale);
+      if (S.dlg && S.dlg.rules && S.dlg.owner === p && (!show || (eureka && (S.dlg.state !== p.state || differs(S.dlg.at, lastAt(p)))))) S.dlg.done(false);   // its question is about a session that is gone
+      if (eureka) p.bRules.setAttribute("title", "Stops the Eureka pane and starts it again with the same conversation (asks first)");
+      else if (show) {
+        p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Asks first, then stops the pane even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
+          : "Asks first, then stops the pane") + " and starts it again with the same conversation");
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
       } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }
-    /** Every POLL_MS while a repo is open: the context meters (and remembered choices) again. */
+    /** Every POLL_MS while a repo is open and the page visible: the context meters (and remembered choices) again. */
     function schedulePoll() {
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
       if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
-      S.pollTimer = env.setTimeout(() => {
-        S.pollTimer = null;
-        if (gen !== S.gen || S.open === null || doc.hidden) return;
-        const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
-        api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
-          if (gen !== S.gen) return;
-          reposVersion(j && j.repos_version);
-          gotWaiting(j);
-          const st = normalizePanes(j);
-          syncEureka(st, gen);
-          for (const p of S.panes) {
-            if (p.def.kind === "shell") continue;
-            const was = seen.get(p) || [];
-            const s = paneState(st, p.def.pane);
-            apply(p, s, p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
-            if (p.def.kind === "claude" && s.state === "running" && p.state !== "running" && !p.busy && p.term) {
-              p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);   // restarted by ccbridge
-            }
+      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; if (gen === S.gen) poll(); }, POLL_MS);
+    }
+    /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
+    function poll() {
+      const gen = S.gen;
+      if (S.open === null || doc.hidden || S.pollGen === gen) return;
+      S.pollGen = gen;
+      const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
+      const next = () => { if (gen === S.gen) { S.pollGen = null; schedulePoll(); } };
+      api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
+        if (gen !== S.gen) return;
+        reposVersion(j && j.repos_version);
+        gotWaiting(j);
+        const st = normalizePanes(j);
+        syncEureka(st, gen);
+        for (const p of S.panes) {
+          if (p.def.kind === "shell") continue;
+          const was = seen.get(p) || [];
+          const s = paneState(st, p.def.pane);
+          apply(p, s, p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
+          if (p.def.kind === "claude" && s.state === "running" && p.state !== "running" && !p.busy && p.term) {
+            p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);   // restarted by ccbridge
           }
-        }, (e) => { if (gen === S.gen && e && e.status === 404) loadRepos(); })   // the open repo went (renamed?)
-          .then(() => { if (gen === S.gen) schedulePoll(); });
-      }, POLL_MS);
+        }
+      }, (e) => { if (gen === S.gen && e && e.status === 404) loadRepos(); })   // the open repo went (renamed?)
+        .then(next, (e) => { next(); throw e; });           // an error in applying the answer: the poll goes on, the console has it
     }
     /** The poll's `repos_version` (the server's fingerprint of the repo registry): the repo list again only when it
      *  changed, so a repo a pane created, renamed or deleted shows within one poll, with no request of its own. */
@@ -134,8 +177,8 @@
       S.reposVer = v;
       if (was !== null && was !== v) loadRepos();
     }
-    /** The page or the tab is back (visibilitychange / window focus): the repo list once and the poll again; hidden:
-     *  the poll and the list's retry stop (nothing runs while hidden). */
+    /** The page or the tab is back (visibilitychange / window focus): the repo list once and, when the poll was paused,
+     *  a read at once, then every POLL_MS again; hidden: the poll and the list's retry stop (nothing runs while hidden). */
     function onVisible() {
       if (doc.hidden) {
         if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
@@ -144,7 +187,7 @@
       }
       if (!S.shown || S.locked) return;
       loadRepos();
-      if (S.open !== null && S.ready && S.pollTimer === null) schedulePoll();
+      if (S.open !== null && S.ready && S.pollTimer === null) poll();
     }
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
@@ -153,7 +196,7 @@
     function syncEureka(st, gen) {
       const s = st.find((x) => x.pane === EUREKA_PANE);
       const p = paneBy(EUREKA_PANE);
-      if (!s && p) { removePane(p); return; }
+      if (!s && p) { if (!p.busy) removePane(p); return; }      // busy: its own Restart (not listed between stop and start)
       if (!s || p) {
         if (!p || p.busy) return;
         if (s.state === "running" && p.state !== "running") {        // ccbridge started it again: a new socket

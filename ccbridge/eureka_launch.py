@@ -93,10 +93,10 @@ def settings():
                             "deny": termlaunch._rules(("Edit",), deny)}, "hooks": termlaunch.hooks()}
 
 
-def command(repo, cfg=None, resume=False, handoff=None):
-    """The Eureka pane's argv (a fresh conversation every time; see the module docstring). A rules restart
-    (`termrestart`): `resume` keeps the stored conversation (`--resume`, no initial prompt; a fresh one when Claude
-    Code stored none), `handoff` = a fresh one whose initial prompt ends with that summary of the old one."""
+def command(repo, cfg=None, resume=False, first=None):
+    """The Eureka pane's argv (a fresh conversation every time; see the module docstring). A restart
+    (`termrestart`): `resume` keeps the stored conversation (`--resume`, its next message `first`; a fresh one when
+    Claude Code stored none), else a fresh one; a fresh one's initial prompt ends with `first` (handoff, message)."""
     from .cli_base import find_claude
     cfg = cfg if cfg is not None else config.load()
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
@@ -106,5 +106,5 @@ def command(repo, cfg=None, resume=False, handoff=None):
             "--plugin-dir", str(termlaunch.PLUGIN_DIR),
             "--append-system-prompt", build_prompt(repo, cfg)]
     if resume and stored:
-        return head + ["--resume", sid]
-    return head + ["--session-id", sid, initial_prompt(repo) + (f"\n\n{handoff}" if handoff else "")]
+        return head + ["--resume", sid] + ([first] if first else [])
+    return head + ["--session-id", sid, initial_prompt(repo) + (f"\n\n{first}" if first else "")]

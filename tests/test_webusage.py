@@ -122,6 +122,40 @@ class TestSession(UsageBase):
         f.write_bytes(json.dumps(asst("m3", i=5)).encode() + b"\n")
         self.assertEqual(webusage.session(str(f)).counters(), (5, 0, 0, 0))
 
+    def test_grown_file_rewritten_in_place_is_read_again(self):
+        def lines(*events):
+            return b"".join(json.dumps(e).encode() + b"\n" for e in events)
+        first = lines(asst("m1", i=100), asst("m2", i=1))
+        longer = lines(asst("m3", i=5), asst("m4", i=2), asst("m5", i=3))
+        cases = [(first, longer, 10),
+                 (first[:-1], longer, 10),                            # its last line had no newline yet
+                 (lines(asst("m1", i=100))[:-1], longer, 10),         # so no whole line was read before
+                 (first, first.replace(b"100", b"200") + lines(asst("m6", i=4)), 205)]     # an early line only
+        for n, (old, new, want) in enumerate(cases):
+            with self.subTest(n):
+                f = self.write(f"r{n}", [], raw=old)
+                ino = f.stat().st_ino
+                webusage.session(str(f))
+                self.assertGreater(len(new), len(old))
+                f.write_bytes(new)
+                self.assertEqual(f.stat().st_ino, ino)
+                self.assertEqual(webusage.session(str(f)).counters()[0], want)
+
+    def test_rewritten_in_place_check_is_bounded_and_keeps_appends(self):
+        """Appends in odd pieces are still read on (the same object), also past `CHECK`; then a rewrite shows."""
+        with mock.patch.object(webusage, "CHECK", 300):
+            data = b"".join(json.dumps(asst(f"m{i}", i=1)).encode() + b"\n" for i in range(40))
+            f = self.write("r1", [], raw=data[:50])
+            s = webusage.session(str(f))
+            for at in range(50, len(data), 77):
+                with open(f, "ab") as fh:
+                    fh.write(data[at:at + 77])
+                self.assertIs(webusage.session(str(f)), s)
+                self.assertLessEqual(s.mark[1], 300)
+            self.assertEqual(s.counters(), (40, 0, 0, 0))
+            f.write_bytes(data.replace(b'"input_tokens": 1', b'"input_tokens": 3') + json.dumps(asst("z", i=2)).encode())
+            self.assertEqual(webusage.session(str(f)).counters(), (122, 0, 0, 0))
+
     def test_compact_format(self):
         cases = {0: "0", 950: "950", 8200: "8.2k", 12_345: "12k", 404_000_000: "404M", 1_400_000_000: "1.4B",
                  9_960: "10k", 999_960: "1.0M", 999.6: "1.0k", 9_960_000_000: "10B", 84_000_000: "84M", 310_000: "310k"}

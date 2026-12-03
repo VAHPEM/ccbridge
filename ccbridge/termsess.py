@@ -199,7 +199,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
             _drop_fork(d)
             for name in ("state.json", "s", "replay.bin", "started.json", "role.json", "activity.json", "input.json",
-                         "restart.json"):
+                         "restart.json", "rearm.json"):
                 try:
                     os.unlink(d / name)
                 except FileNotFoundError:

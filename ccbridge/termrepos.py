@@ -56,14 +56,29 @@ def _locked():
         os.close(fd)
 
 
+_docs = {}                                # path -> ((mtime_ns, size, inode), parsed): the two files below
+
+
+def _load(path):
+    """The parsed JSON of a registry file, read again only when it changed (the page's repo list and every Terminal
+    request read both files, the status once per repo). Not to be changed by the caller. Raises OSError, ValueError."""
+    st = os.stat(path)
+    hit = _docs.get(str(path))
+    if hit is None or hit[0] != (st.st_mtime_ns, st.st_size, st.st_ino):
+        with open(path, encoding="utf-8") as f:
+            st = os.fstat(f.fileno())                   # of the bytes read: the file may have been replaced since
+            hit = ((st.st_mtime_ns, st.st_size, st.st_ino), json.load(f))
+        _docs[str(path)] = hit
+    return hit[1]
+
+
 def _read_registry():
     try:
-        with open(registry_path(), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = _load(registry_path())
     except (OSError, ValueError):
         return []
     rows = doc.get("repos") if isinstance(doc, dict) else None
-    return [r for r in rows or [] if isinstance(r, dict) and isinstance(r.get("path"), str)
+    return [dict(r) for r in rows or [] if isinstance(r, dict) and isinstance(r.get("path"), str)
             and isinstance(r.get("name"), str)]
 
 
@@ -350,11 +365,10 @@ def status_path():
 
 def _read_status():
     try:
-        with open(status_path(), encoding="utf-8") as f:
-            doc = json.load(f)
+        doc = _load(status_path())
     except (OSError, ValueError):
         return {}
-    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+    return {k: dict(v) for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
 
 
 def put_status(where, **rec):

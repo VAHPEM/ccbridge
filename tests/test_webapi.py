@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """The run board API (Contract B): ccbridge.webapi behind ccbridge.graphserver. A real server on a thread, a temp
 CCBRIDGE_HOME, beacon_runs and web dir; plain HTTP requests."""
+import gzip
 import http.client
 import json
 import os
@@ -18,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import graphserver, tokaudit_state, webapi, webread, webruns  # noqa: E402
+from ccbridge import graphserver, tokaudit_state, webapi, webread, webruns, webusage  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
        "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
@@ -245,9 +246,12 @@ class TestRuns(WebBase):
         def spy_open(p, *a, **k):
             fh = real_open(p, *a, **k)
             return Spy(fh) if str(p) == str(f) else fh
-        with mock.patch("builtins.open", spy_open):
+        fed, feed = [], webusage._Sess.feed
+        with mock.patch("builtins.open", spy_open), \
+                mock.patch.object(webusage._Sess, "feed", lambda s, line: (fed.append(line), feed(s, line))):
             doc = self.runs_json()
-        self.assertEqual(seeks, [size])                        # read on from where the last read stopped
+        self.assertEqual(seeks, [0, size])      # the bytes last read are compared, then read on from where that stopped
+        self.assertEqual([json.loads(x)["message"]["id"] for x in fed], ["m9"])      # only the new line is parsed
         self.assertEqual(doc["runs"][0]["tokens"]["total"], 2222 + 300_000)
         self.assertEqual([a["text"] for a in doc["repos"][0]["alerts"]], ["job context 101k per turn"])
 
@@ -572,6 +576,61 @@ class TestHeaders(WebBase):
         self.assertEqual(st3, 200)
         sth, hh, bh = self.req("/api/runs.json", method="HEAD")
         self.assertEqual((sth, bh, hh["etag"]), (200, b"", tag))
+
+    def big_board(self):
+        for i in range(20):
+            self.task(f"t-{i}", status="queued", title="tiếng Việt " * 5)
+
+    def test_gzip_same_document_with_its_own_etag(self):
+        self.big_board()
+        st, h, plain = self.req("/api/runs.json")
+        self.assertEqual((st, h["vary"]), (200, "Accept-Encoding"))
+        self.assertNotIn("content-encoding", h)
+        want = {"Accept-Encoding": "gzip, deflate, br, zstd"}
+        st, hz, small = self.req("/api/runs.json", headers=want)
+        self.assertEqual((st, hz["content-encoding"], hz["vary"]), (200, "gzip", "Accept-Encoding"))
+        self.assertEqual(int(hz["content-length"]), len(small))
+        self.assertEqual(gzip.decompress(small), plain)
+        self.assertLess(len(small) * 4, len(plain))
+        self.assertNotEqual(hz["etag"], h["etag"])                   # strong ETags: other bytes, another tag
+        st, hh, body = self.req("/api/runs.json", "HEAD", headers=want)
+        self.assertEqual((st, body, hh["etag"], hh["content-length"]), (200, b"", hz["etag"], hz["content-length"]))
+
+    def test_gzip_etag_304_until_the_board_changes(self):
+        self.big_board()
+        want = {"Accept-Encoding": "gzip"}
+        _, h, _ = self.req("/api/runs.json")
+        _, hz, _ = self.req("/api/runs.json", headers=want)
+        for tag in (hz["etag"], h["etag"]):                          # either form: the client has this content
+            for accept in (want, {}):
+                st, h3, body = self.req("/api/runs.json", headers=dict(accept, **{"If-None-Match": tag}))
+                self.assertEqual((st, body, h3["vary"]), (304, b"", "Accept-Encoding"))
+                self.assertNotIn("content-encoding", h3)
+                self.assertEqual(h3["etag"], (hz if accept else h)["etag"])
+        self.task("t-new", status="queued")
+        st, h4, body = self.req("/api/runs.json", headers=dict(want, **{"If-None-Match": hz["etag"]}))
+        self.assertEqual(st, 200)
+        self.assertNotEqual(h4["etag"], hz["etag"])
+        self.assertIn("t-new", [r["id"] for r in json.loads(gzip.decompress(body))["runs"]])
+
+    def test_gzip_only_when_accepted_and_worth_it(self):
+        self.big_board()
+        for accept, zipped in (("gzip", True), ("GZIP;q=0.5", True), ("*", True), ("br, *;q=0.1", True), ("", False),
+                               ("identity", False), ("br", False), ("gzip;q=0", False), ("gzip;q=0.000, *", False),
+                               ("*;q=0", False), ("gzip;q=x", False)):
+            _, h, body = self.req("/api/runs.json", headers={"Accept-Encoding": accept})
+            self.assertEqual(h.get("content-encoding"), "gzip" if zipped else None, accept)
+            self.assertEqual(body[:2] == b"\x1f\x8b", zipped, accept)
+        want = {"Accept-Encoding": "gzip"}
+        st, h, body = self.req("/api/run/none.json", headers=want)                             # small, an error
+        self.assertEqual((st, h.get("content-encoding"), h["vary"]), (404, None, "Accept-Encoding"))
+        json.loads(body)
+        raw = b'{"nodes": [], "pad": "' + b"x" * 5000 + b'"}'
+        (self.runs / "t-1" / "graph.json").write_bytes(raw)
+        st, h, body = self.req("/api/run/t-1.json", headers=want)
+        self.assertEqual((st, h["content-encoding"], gzip.decompress(body)), (200, "gzip", raw))
+        st, h, _ = self.req("/", headers=want)
+        self.assertEqual((st, h.get("content-encoding"), h.get("vary")), (200, None, None))
 
     def test_api_unchanged_board_keeps_etag(self):
         self.task("t-a", status="queued")

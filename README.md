@@ -511,7 +511,8 @@ newest first, then the board's repositories. Rename it later with `ccbridge repo
 (kebab-case; refused while an open task or a live job uses it). Run from one of the repo's own panes, the rename
 happens after the command returns: every pane of the repo (0-6) stops, the folder moves, and the panes' conversations,
 notes, override and reports follow (a file another repo of the same name also uses is copied, not taken).
-Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing is copied and the old folder is renamed aside (`<key>.renamed-<UTC time>`). A
+Claude Code's sessions and auto memory (`~/.claude/projects/<key>`) follow too; if the new path has some, only what is missing (or the longer copy of a transcript) is copied and the old folder goes to the Trash
+(set aside as `.renamed-<UTC time>/<key>` when that fails or it has another version of a file; it stays if something could not be copied). A
 successful rename shows nothing under the repo (its details are in the log `~/.ccbridge/term/rename.log` and in
 `ccbridge repo list`); while it runs the repo shows `renaming…`; a failure shows one short red line (`rename failed`,
 or `rename partly rolled back` when an undo step failed too) with the reason in its tooltip, gone once you open that

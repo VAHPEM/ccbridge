@@ -66,7 +66,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has module inter
 | `ccbridge/termrepos.py` / `termrename.py` / `termdelete.py` / `termguard.py` / `cli_repo.py` | Terminal repos / rename / delete (Trash) / guards / `repo ...` |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` | token audit (README): policy, tick hook, worker |
+| `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README): policy, tick, worker |
 | `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
 | `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary (Seatbelt denies, Read / Edit rules); every worker's Terminal-secrets deny |
 | `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |

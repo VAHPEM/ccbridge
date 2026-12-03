@@ -119,7 +119,7 @@ class TestFollowup(FollowupBase):
         self.assertTrue(c["task_saved_first"])            # excluded from the repo's burn before its job starts
         self.assertEqual((c["repo"], c["title"]), (self.repo, tokaudit_worker.TITLE))
         self.assertEqual((c["worktree_mode"], c["model"], c["window"]), ("yes", "sonnet", False))
-        self.assertEqual(c["extra"], {"token_audit": self.key})
+        self.assertEqual(c["extra"], {"token_audit": self.key, "docs_tests": 0})
         probs = re.findall(r"^- \[ \] P\d+: (\w+):", c["checklist"], re.M)
         self.assertEqual(probs, SAFE)                     # one problem per safe change
         self.assertIn("  verify: grep -q 'src/a.py' CLAUDE.md", c["checklist"])

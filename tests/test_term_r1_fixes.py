@@ -156,12 +156,21 @@ class TestPaneHostFixes(TermBase):
         old = termsess.STOP_WAIT
         termsess.STOP_WAIT = 1.0
         self.addCleanup(setattr, termsess, "STOP_WAIT", old)
-        t = threading.Thread(target=termsess.stop, args=("chatty", 0), daemon=True)
+        errors = []
+
+        def stop():                                   # still served after the waits: an error, never "stopped"
+            try:
+                termsess.stop("chatty", 0)
+            except termsess.TermError as e:
+                errors.append(str(e))
+        t = threading.Thread(target=stop, daemon=True)
         t0 = time.time()
         t.start()
         t.join(15)
         self.assertFalse(t.is_alive(), "stop() never returned")
         self.assertLess(time.time() - t0, 8)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("still served", errors[0])
 
     def test_accept_emfile_pauses_listener_n2(self):
         class Listener:

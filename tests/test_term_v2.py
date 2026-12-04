@@ -66,6 +66,7 @@ class TestPaneRange(V2Base):
         self.post("/api/term/start", {"repo": self.key, "pane": 3})
         self.assertEqual(self.ids(), [1, 3])
         self.post("/api/term/stop", {"repo": self.key, "pane": 3})
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 3)["state"] != "running", timeout=10))
         p = self.panes()
         self.assertEqual([(x["pane"], x["state"]) for x in p], [(1, "stopped"), (3, "stopped")])
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 5})[0], 200)   # never started

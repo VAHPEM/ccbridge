@@ -124,6 +124,7 @@ class TestForkNotOrphaned(R2Base):
         d, ask = self.running_fork()
         termsess.stop(self.key, 1)                               # Ve stops the pane
         self.gone(d, ask)
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 1)["state"] != "running", timeout=10))
         self.assertEqual(self.check(), "not running")
         self.start(1)                                            # started again by hand (fresh rules)
         (self.rules / "rules.md").write_text("rules v3\n")
@@ -142,6 +143,7 @@ class TestForkNotOrphaned(R2Base):
         with mock.patch.object(termsess, "_drop_fork", lambda d: None):   # a stop that left restart.json behind
             termsess.stop(self.key, 1)
         self.assertTrue((d / "restart.json").exists())
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 1)["state"] != "running", timeout=10))
         self.assertEqual(termrestart.check_all(self.cfg)[(self.key, 1)], "not running")
         self.gone(d, ask)
 

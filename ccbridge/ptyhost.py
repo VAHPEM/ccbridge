@@ -95,11 +95,11 @@ def winsize(cols, rows):
     return struct.pack("HHHH", max(2, min(int(rows), 1000)), max(2, min(int(cols), 1000)), 0, 0)
 
 
-def proc_info(pid):
+def proc_info(pid, until=None):
     """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
     try:
         r = subprocess.run(["ps", "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, errors="replace", timeout=10,
+                           capture_output=True, text=True, errors="replace", timeout=proctree.ps_timeout(until),
                            env=dict(os.environ, LC_ALL="C"))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None

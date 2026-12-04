@@ -261,6 +261,7 @@ class ModelServer(V2Base):
         e = self.entry(1)
         self.assertEqual((e["model"], e["started"]), ("fable", {"model": None, "effort": None}))
         self.post("/api/term/stop", {"repo": self.key, "pane": 1})
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 1)["state"] != "running", timeout=10))
         self.assertNotIn("started", self.entry(1))
         self.post("/api/term/start", {"repo": self.key, "pane": 1})
         self.assertEqual(self.entry(1)["started"], {"model": "fable", "effort": "max"})

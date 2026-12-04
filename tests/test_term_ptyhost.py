@@ -132,6 +132,7 @@ class TestPtyHost(TermBase):
         self.assertTrue(alive(gc) and alive(child))
         self.assertEqual(termsess.stop("repo", 0), "stopped")
         self.assertTrue(wait_until(lambda: not alive(gc) and not alive(child), timeout=5))
+        self.assertTrue(wait_until(lambda: termsess.status("repo", 0)["state"] != "running", timeout=10))
         st = termsess.status("repo", 0)
         self.assertEqual(st["state"], "stopped")
         self.assertIsInstance(st["exit_code"], int)
@@ -149,6 +150,7 @@ class TestPtyHost(TermBase):
         t0 = time.time()
         self.assertEqual(termsess.stop("repo", 0), "stopped")
         took = time.time() - t0
+        self.assertTrue(wait_until(lambda: termsess.status("repo", 0)["state"] != "running", timeout=10))
         st = termsess.status("repo", 0)
         self.assertEqual(st["state"], "stopped")
         # The discriminator is the exit code, an event, not a wall clock: without draining, ptyhost.reap(block=True)

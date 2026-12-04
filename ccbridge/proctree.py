@@ -25,6 +25,7 @@ import sys
 import time
 
 TAG_VAR = "CCBRIDGE_KILL_TAG"
+PS_LIMIT, PS_FLOOR = 10.0, 2.0   # one `ps`; and the least it still gets when its caller's deadline is (nearly) past
 _TAG_RE = re.compile(r"(?:^|\s)" + TAG_VAR + r"=([0-9a-f,]+)(?=\s|$)")
 PS_CMD = ["ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]
 PS_NOENV = ["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]   # a ps without -E: no tags
@@ -44,11 +45,16 @@ def _tags(text):
     return frozenset(t for m in _TAG_RE.findall(text) for t in m.split(",") if len(t) == 32)
 
 
-def _ps(cmd):
+def ps_timeout(until=None):
+    """The limit of one `ps` run for a caller that must end by `until` (time.time(); None: no deadline)."""
+    return PS_LIMIT if until is None else min(PS_LIMIT, max(PS_FLOOR, until - time.time()))
+
+
+def _ps(cmd, until=None):
     """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails."""
     try:
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                           timeout=10, env=dict(os.environ, LC_ALL="C"))
+                           timeout=ps_timeout(until), env=dict(os.environ, LC_ALL="C"))
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -61,13 +67,18 @@ def _ps(cmd):
     return rows
 
 
-def ps_table():
-    """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails. tags = the kill tags
+class Tagless(dict):
+    """A `ps_table` whose kill tags could not be read: what only a tag names may be missing from it."""
+
+
+def ps_table(until=None):
+    """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails (`until`: `ps_timeout`). tags = the kill tags
     in its ENVIRONMENT only (pol-rev5 F6): `ps -E` prints the arguments and then the environment as one text, so the
     environment is the `-E` text past the plain command line of the same process (same start time), read after it;
     a process whose plain line is missing or does not prefix its `-E` line has no tags (never a tag from argv)."""
-    withenv = _ps(PS_CMD)
-    plain = _ps(PS_NOENV)
+    withenv = _ps(PS_CMD, until)
+    plain = _ps(PS_NOENV, until)
+    tagless = withenv is None or plain is None
     if withenv is None:
         withenv, plain = plain, {}
     if not withenv:
@@ -78,7 +89,7 @@ def ps_table():
         env = text[len(base[3]):] if base and base[2] == start and text.startswith(base[3]) else ""
         exe = (base[3] if base else text).split(None, 1)
         table[pid] = (ppid, pgid, start, _tags(env), exe[0][-80:] if exe else "")   # the executable only: no env
-    return table or None
+    return (Tagless(table) if tagless else table) or None
 
 
 def env_tags(pid):
@@ -184,6 +195,79 @@ def kill_found(find, snapshot=ps_table):
     for pid in kill:
         signal_pid(pid, signal.SIGKILL)
     return sorted((pid, final[pid][2], final[pid][4] if len(final[pid]) > 4 else "") for pid in kill)
+
+
+def wait_for(pred, deadline):
+    """True once `pred()` holds, False when it does not by `deadline` (time.time())."""
+    while not pred():
+        if time.time() >= deadline:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def kill_rooted(roots, tag=None, snapshot=ps_table):
+    """`kill_found` of processes that are not children of this one: each of `roots` [(pid, start)] that is still that
+    process, with its descendants, and every process tagged `tag` with theirs."""
+    def find(table):
+        found = members(table, None, tag)
+        for pid, start in roots:
+            if start and pid in table and _start(table[pid]) == start:
+                found |= members(table, pid, None) | {pid}
+        return found
+    return kill_found(find, snapshot)
+
+
+def _exists(pid):
+    try:
+        os.kill(pid, 0)
+    except (ProcessLookupError, PermissionError, OverflowError):  # PermissionError: another user's, not ours
+        return False
+    return True
+
+
+def _is(info, start, tail):
+    """Is `info` (start, command) the process started at `start` (None: unrecorded) whose command ends `tail`?"""
+    return info[1].endswith(tail) and (not start or info[0] == start)     # a zombie's command is not it either
+
+
+def lives(host, tail, info_of):
+    """Does `host` (pid, recorded start or None; None: no host) still run? `info_of(pid)` -> (start, command) or None.
+    False: no host, pid gone, or another process now. None: `ps` cannot tell (not gone, and nothing to signal)."""
+    if not host or not _exists(host[0]):
+        return False
+    info = info_of(host[0])
+    if info is not None:
+        return _is(info, host[1], tail)
+    return None if _exists(host[0]) else False
+
+
+def kill_host(host, tail, info_of, child, tag, until=None):
+    """SIGKILL the tree of `host` (and its `child` (pid, start), and what carries `tag`), only when one look says it is
+    positively still that process; its start is checked again on the frozen processes (`kill_rooted`)."""
+    info = info_of(host[0])
+    if info is not None and _is(info, host[1], tail):
+        kill_rooted([(host[0], info[0]), child], tag, lambda: ps_table(until))
+
+
+def kill_orphans(child, start, tag, until=None):
+    """Kill what a dead parent left: `child` (when its start time is still `start`) with its descendants, and every
+    process tagged `tag` with theirs. -> False when `ps` failed (`ps -E` alone included, with a tag to look for),
+    so they were not (all) looked for."""
+    looked = []
+
+    def snapshot():
+        looked.append(ps_table(until))
+        return looked[-1]
+
+    def find(table):
+        root = child if isinstance(child, int) and start and child in table and _start(table[child]) == start else None
+        return members(table, root, tag) | ({root} if root else set())
+    if not (tag or start):
+        return True
+    kill_found(find, snapshot)
+    last = looked[-1] if looked else None          # the last look follows every stop: it decides
+    return last is not None and not (tag and isinstance(last, Tagless))
 
 
 def kill_tree(p, tag=None, snapshot=ps_table):

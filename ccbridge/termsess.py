@@ -38,6 +38,9 @@ ALWAYS = (1,)                      # listed even before its first start, never c
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
+TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_WAIT) SIGKILL to its tree
+KILL_WAIT = 5.0
+END_WAIT = 5.0                     # start: for a host that recorded its end (it still drains slow clients) to be gone
 FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"   # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
@@ -120,14 +123,20 @@ def read_state(d):
 def host_alive(st, d):
     """True while the host state.json (of pane dir `d`) names still runs: its pid runs `-m ccbridge.ptyhost <d>` and
     started when state.json says (`host_start`; a reused pid, another pane's host, is not it: R1 F7). A host busy
-    ending (killing its tree, its socket's backlog full) refuses connections but has not recorded its end yet."""
-    pid = st.get("host_pid") if st.get("state") == "running" else None
-    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
-        return False
-    info = ptyhost.proc_info(pid)
-    if info is None or not info[1].endswith(f"-m ccbridge.ptyhost {d}"):
-        return False
-    return not st.get("host_start") or info[0] == st["host_start"]
+    ending (killing its tree, its socket's backlog full) refuses connections but has not recorded its end yet.
+    None (`_lives`): `ps` failed, so not known to be gone."""
+    return _lives(_host(st), d) if st.get("state") == "running" else False
+
+
+def _host(st):
+    """(pid, recorded start or None) of the host state.json names, whatever state it records; None: none."""
+    pid = st.get("host_pid")
+    return (pid, st.get("host_start")) if type(pid) is int and pid > 1 else None
+
+
+def _lives(host, d, until=None):
+    """`proctree.lives` of the pane host of dir `d`: True / False / None (`ps` cannot tell)."""
+    return proctree.lives(host, f"-m ccbridge.ptyhost {d}", lambda p: ptyhost.proc_info(p, until))
 
 
 def _lock(key, pane):
@@ -159,7 +168,7 @@ def status(key, pane):
         s.close()
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     st = read_state(d)
-    if host_alive(st, d):
+    if _lives(_host(st), d) is not False:    # whatever it records: it lives, or `ps` cannot tell
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     state = st.get("state")
     if state not in ("exited", "stopped"):
@@ -184,12 +193,15 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
         with _Flock(d):
             s = connect(d)
             old = read_state(d)
-            if s is not None or host_alive(old, d):   # busy (ending or backlog full): never a second host
+            if s is None and old.get("state") != "running" and not proctree.wait_for(
+                    lambda: _lives(_host(old), d) is False, time.time() + END_WAIT):     # ended, yet not gone
+                raise TermError(f"the old pane host (pid {old['host_pid']}) is still alive, or `ps` cannot tell")
+            if s is not None or host_alive(old, d) is not False:   # busy or unknown: never a second host
                 if s is not None:
                     s.close()
                 return _same_repo(old, repo_path)
-            if old.get("state") == "running":
-                kill_leftovers(old)                   # its host died unrecorded: its tree first (R1 F6)
+            if old.get("state") == "running" and not kill_leftovers(old):   # unrecorded death: its tree first (R1 F6)
+                raise TermError("not started: `ps` failed, so what the dead host left was not looked for")
             sock = sock_path(d)
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             choice.update({"restart": restart} if restart else {})
@@ -279,13 +291,21 @@ def _drop_fork(d):
 
 
 def stop(key, pane):
-    """Kill the pane's whole process tree (through its host; a dead host's tagged leftovers directly)."""
+    """Kill the pane's whole process tree (through its host; a dead host's tagged leftovers directly). -> "stopped"
+    only once the host process is gone: one that ignores b"k" gets SIGTERM, then its tree SIGKILL (identity-checked);
+    one still there after that (or a socket still served) is a TermError and the pane stays as it is."""
     with _lock(key, pane):
         d = pane_dir(key, pane)
         with _Flock(d):
             _drop_fork(d)
             s = connect(d)
+            st = read_state(d)                        # who the host is, before the stop
+            host = _host(st)
+            pid = host and host[0]
             deadline = time.time() + STOP_WAIT        # one deadline for the whole stop (R1 N2)
+
+            def ended(until):
+                return proctree.wait_for(lambda: _lives(host, d, until) is False, until)
             if s is not None:
                 try:
                     s.settimeout(STOP_WAIT)
@@ -296,34 +316,35 @@ def stop(key, pane):
                     pass
                 finally:
                     s.close()
-            if host_alive(read_state(d), d):          # it refuses connections or never ended: SIGTERM
-                try:
-                    os.kill(read_state(d)["host_pid"], 15)
-                except OSError:
-                    pass
-                deadline = max(deadline, time.time() + 5)
-                while time.time() < deadline and host_alive(read_state(d), d):
-                    time.sleep(0.05)
+                ended(deadline)                       # it closed the socket: its process follows
+            if _lives(host, d, deadline):             # it refuses connections or never ended: SIGTERM
+                proctree.signal_pid(pid, 15)
+            if not ended(max(deadline, time.time() + TERM_WAIT)):
+                until = time.time() + KILL_WAIT
+
+                def killed():                         # tried again until gone: one failed `ps` skips nothing
+                    proctree.kill_host(host, f"-m ccbridge.ptyhost {d}", lambda p: ptyhost.proc_info(p, until),
+                                       (st.get("child_pid"), st.get("child_start")), st.get("tag") or None, until)
+                    return _lives(host, d, until) is False
+                if not proctree.wait_for(killed, until):
+                    raise TermError(f"not stopped: the pane host (pid {pid}) is still alive, or `ps` cannot tell")
             st = read_state(d)
-            if st.get("state") == "running":           # its host died unrecorded: kill what it left
-                kill_leftovers(st)
-            if st and st.get("state") != "stopped" and connect(d) is None:
+            if st.get("state") == "running" and not kill_leftovers(st, time.time() + KILL_WAIT):   # unrecorded death
+                raise TermError("not stopped: `ps` failed, so what the dead host left was not looked for")
+            s = connect(d)
+            if s is not None:
+                s.close()
+                raise TermError("not stopped: the pane's socket is still served")
+            if st and st.get("state") != "stopped":
                 ptyhost.write_json(str(d / "state.json"), dict(st, state="stopped", ended=st.get("ended")
                                                                or time.time()))
     return "stopped"
 
 
-def kill_leftovers(st):
-    """Kill a dead host's child tree: the child (when its start time is still the recorded one) and its descendants,
-    and every process carrying the host's kill tag (`proctree.kill_found`, identity-checked)."""
-    tag, child, start = st.get("tag") or None, st.get("child_pid"), st.get("child_start")
-
-    def find(table):
-        root = child if isinstance(child, int) and start and child in table \
-            and proctree._start(table[child]) == start else None
-        return proctree.members(table, root, tag) | ({root} if root else set())
-    if tag or start:
-        proctree.kill_found(find)
+def kill_leftovers(st, until=None):
+    """Kill a dead host's child tree and every process carrying its kill tag (`proctree.kill_orphans`, identity-
+    checked). -> False when `ps` failed: something may still live."""
+    return proctree.kill_orphans(st.get("child_pid"), st.get("child_start"), st.get("tag") or None, until)
 
 
 def replay(key, pane):

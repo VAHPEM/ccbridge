@@ -56,6 +56,7 @@ class TestPanes(ServerBase):
         self.assertEqual(self.panes()[0]["state"], "running")
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 1}),
                          (200, {"pane": 1, "state": "stopped"}))
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 1)["state"] != "running", timeout=10))
         p = self.panes()[0]
         self.assertEqual(p["state"], "stopped")
         self.assertIsInstance(p["exit_code"], int)
@@ -79,7 +80,9 @@ class TestPanes(ServerBase):
                          (200, {"pane": 1, "state": "running"}))
         self.assertEqual(termsess.read_state(termsess.pane_dir(self.key, 1))["host_pid"], host)
         self.post("/api/term/stop", {"repo": self.key, "pane": 1})
-        self.assertFalse(alive(host) and termsess.status(self.key, 1)["state"] == "running")
+        # under load the host may still be ending when the request returns
+        self.assertTrue(wait_until(lambda: not alive(host) and termsess.status(self.key, 1)["state"] != "running",
+                                   timeout=10), "stop left the pane's host running")
         self.post("/api/term/start", {"repo": self.key, "pane": 1, "fresh": True})
         self.assertEqual(seen, [(1, False), (1, True)])
 

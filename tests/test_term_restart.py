@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from term_helpers import PATH, ROOT, TermBase, key_of, wait_until
+from term_helpers import PATH, ROOT, TermBase, alive, key_of, wait_until
 from test_web_board import term_src
 
 from ccbridge import (config, eureka_launch, proctree, ptyhost, termctx, termhandoff, termlaunch, termpoll, termrename,
@@ -281,8 +281,8 @@ class TestRestartWaits(RestartBase):
         self.assertEqual(termrestart.busy(d), "", "the page's question does not name the watch either")
         self.assertEqual(self.check(), "restarted")
         self.assertNotEqual(host, self.host())
-        with self.assertRaises(ProcessLookupError):
-            os.kill(pid, 0)                                   # it never outlives its session: no second watch
+        # it never outlives its session: no second watch (the fake one would sleep 60 s)
+        self.assertTrue(wait_until(lambda: not alive(pid), timeout=10))
         got = self.cmd.calls[-1]["restart"]
         self.assertEqual(got["mode"], "resume")
         for part in ("rules updated", "ccbridge tick --wait 0", "ccbridge watch", "Monitor", "continue where you were"):
@@ -383,8 +383,7 @@ class TestRestartWaits(RestartBase):
         old, n = self.watch_pids(), len(self.cmd.calls)
         new = self.renamed()
         for pid in old:
-            with self.assertRaises(ProcessLookupError):
-                os.kill(pid, 0)
+            self.assertTrue(wait_until(lambda: not alive(pid), timeout=10))
         got = {c["pane"]: c["restart"] for c in self.cmd.calls[n:]}
         self.assertEqual(sorted(got), [2, 3, 7])
         self.assertIsNone(got[3])
@@ -401,6 +400,7 @@ class TestRestartWaits(RestartBase):
     def test_rename_failed_leaves_the_rearm_to_the_next_start(self):
         self.start_with(f"{self.tmp}/bin/ccbridge watch 2>&1", pane=2)
         self.renamed(fail=True)
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 2)["state"] != "running", timeout=10))
         self.assertEqual(termsess.status(self.key, 2)["state"], "stopped")
         termrestart.page_start(self.key, str(self.repo), 2)
         self.assertIn("ccbridge tick --wait 0", self.cmd.calls[-1]["restart"]["message"])

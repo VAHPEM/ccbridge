@@ -29,7 +29,9 @@ ERRORS = ("error", "timeout", "unavailable", "oversize")
 
 
 def standalone_dir():
-    return Path(os.path.expanduser("~")) / ".mast" / "audit"
+    """`~/.mast/audit`, or `CCBRIDGE_MAST_AUDIT` (the tests set it: they never read the real one)."""
+    given = os.environ.get("CCBRIDGE_MAST_AUDIT")
+    return Path(given) if given else Path(os.path.expanduser("~")) / ".mast" / "audit"
 
 
 def _files(d, prefix, seen):

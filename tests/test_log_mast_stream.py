@@ -19,6 +19,7 @@ def home(tmp_path, monkeypatch):
     h.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))      # ~/.mast/audit: never Ve's
+    monkeypatch.delenv("CCBRIDGE_MAST_AUDIT", raising=False)
     return h
 
 

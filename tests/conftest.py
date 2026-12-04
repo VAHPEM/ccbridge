@@ -28,6 +28,9 @@ with open(_NO_LAUNCHCTL, "w") as _fh:
 os.chmod(_NO_LAUNCHCTL, 0o755)
 os.environ["CCBRIDGE_LAUNCHCTL"] = _NO_LAUNCHCTL
 atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
+# never the real ~/.mast/audit (the Log tab's standalone Mast source): a folder that does not exist, here and in
+# children (a test of that source removes the variable and sets HOME)
+os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL), "no-mast-audit")
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
 _REAL_TERM = term_guard.real_entries()
 

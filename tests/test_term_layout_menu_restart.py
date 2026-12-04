@@ -106,6 +106,7 @@ class LayoutServer(V2Base):
         self.post("/api/term/start", {"repo": self.key, "pane": 0})
         self.assertEqual(termsess.listed(self.key), [0, 1])
         self.post("/api/term/stop", {"repo": self.key, "pane": 0})
+        self.assertTrue(wait_until(lambda: termsess.status(self.key, 0)["state"] != "running", timeout=10))
         self.assertEqual({x["pane"]: x["state"] for x in self.panes()}[0], "stopped")       # the page shows it only running
         self.assertEqual(self.post("/api/term/close", {"repo": self.key, "pane": 0}), (200, {"pane": 0, "state": "forgotten"}))
         self.assertEqual(termsess.listed(self.key), [1])

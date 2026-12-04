@@ -421,3 +421,43 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** workers run only the tests related to their change, reviewers only their demos and related tests, verifies
   are targeted. The orchestrator runs the whole suite once, serially, on current main (or the merged result) before
   `task finish`, and notes `git rev-parse HEAD` at its start and end.
+
+## The board's LaunchAgent class decides the speed of the server and its panes
+- **Trap:** `ProcessType` `Background` in the LaunchAgent: macOS throttles the server (CPU, I/O, priority 4) and the
+  panes it starts inherit that. `Standard` removes the CPU throttle but stretches short timers about 4x.
+- **Showed up:** 3-4 Dec, the same build took 303 ms throttled against 59 ms (about 5x).
+- **Rule:** keep `Interactive`. A running server keeps its old class after `ccbridge autostart install`: stop it, then
+  `launchctl kickstart gui/<uid>/<label>` (seen 4 Dec 02:09: PRI 4 -> 31).
+
+## Incremental builds: key on what was read, keep time and liveness out
+- **Trap:** trusting a directory's mtime (it changes when entries are added or removed, not when a file inside is
+  rewritten), or caching a part that depends on `now` or on a process being alive.
+- **Showed up:** 3-4 Dec, incremental `runs.json` (88fffcd): a closed run with a lost job counted up to `now`, so the
+  document changed every poll and the ETag never matched.
+- **Rule:** key each part on every file it read (path, mtime_ns, size; `webread` adds the inode); never
+  cache `now` or liveness in a part; a closed run's lost job ends at its last activity; deleted conversations leave the
+  cache. Compare with a fresh build at the same `now`.
+
+## Match whole paths in tests, never bare fragments
+- **Trap:** asserting on a short substring of full paths: `mkdtemp`'s random folder name can contain it.
+- **Showed up:** 4 Dec, a test that matched "c4" in whole paths failed about once in 200 runs (f91b59f); it looked
+  order-dependent.
+- **Rule:** compare the whole path (or an exact component), never a bare fragment.
+
+## Tests pin text in files you did not think they read
+- **Trap:** rewording rules or skill text (to stay under a byte limit) and running only the tests of the edited files.
+- **Showed up:** 3 Dec, the shortening dropped two phrases that `tests/test_termlaunch.py` pins.
+- **Rule:** related tests are every test file that reads a changed text: `rg -l` the changed file names in `tests/`.
+
+## Jobs started from a pane must outlive it
+- **Trap:** the runner kept the pane host's kill tag and ppid, so stopping or restarting the pane killed its jobs.
+- **Showed up:** 3-4 Dec, jobs started from a Terminal pane died with the pane.
+- **Rule:** `jobs.spawn_runner` double forks (the runner is launchd's child) and swaps the host's tag for a fresh one;
+  `refuse_inside_worker` still refuses the runner and the worker (bf3352b).
+
+## A pane's own watch must not block its restart
+- **Trap:** counting every background command as work: the `ccbridge watch` the rules require (Monitor) is one.
+- **Showed up:** 3-4 Dec, panes never restarted by themselves. Seen working live 4 Dec 04:13 (Eureka pane, summary mode
+  with handoff).
+- **Rule:** a watch-only background command does not block. Every restart path (automatic, the page's Restart, a repo
+  rename) starts the new session with a first message that re-arms the watch, built only from validated values.

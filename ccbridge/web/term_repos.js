@@ -5,7 +5,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
-    shortPath, renameSeenKey, renameLine, waitText, quietText } = L;
+    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -158,9 +158,14 @@
             a.append(st);
           }
           const wt = waitText(S.waiting.get(r.key));
-          const qt = quietText(S.quiet.get(r.key));            // one marker per row: an open question says more
-          if (wt) a.append(el("span", "twait", wt));
-          else if (qt) {
+          const qt = quietText(S.quiet.get(r.key));
+          const rt = runningText(S.running.get(r.key));
+          if (wt) a.append(el("span", "twait", wt));           // an open question first; what runs shows beside it
+          if (rt) {
+            const run = el("span", "trunning", rt);
+            run.setAttribute("title", rt);                     // the column may cut it
+            a.append(run);
+          } else if (!wt && qt) {
             const q = el("span", "tquiet " + S.quiet.get(r.key).kind, qt);
             q.setAttribute("title", qt);                       // the column may cut it
             a.append(q);

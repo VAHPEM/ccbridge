@@ -240,8 +240,10 @@ class Sidebar(unittest.TestCase):
         self.assertEqual(out["nomatch"], "No repository matches.")
         self.assertEqual(out["unknown"], "Unknown repository: nope")
         self.assertEqual(out["ws"], 0)
-        # nothing started without a repo; the token is asked once (a 401 would show the locked note at once)
-        self.assertEqual(out["calls"], ["/api/term/repos", "/api/term/token"])
+        # nothing started without a repo (the list's markers are only read); the token is asked once (a 401 would show
+        # the locked note at once)
+        self.assertEqual(out["calls"][:2], ["/api/term/repos", "/api/term/token"])
+        self.assertEqual(set(out["calls"][2:]), {"/api/term/panes?markers=1"})
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""

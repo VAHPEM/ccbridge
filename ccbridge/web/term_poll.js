@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, NOT_SLASH, POLL_MS, isStr,
+  const { paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr,
     EUREKA_PANE, paneDef } = L;
 
   L.parts.push(function (A) {
@@ -100,17 +100,19 @@
       if (p.waitEl.textContent !== text) p.waitEl.textContent = text;
       p.waitEl.className = "twait" + (text ? "" : " hidden");
     }
-    /** The panes poll's `waiting` (every repo's panes that wait for Ve) and `quiet` (the repos where nothing runs any
-     *  more): the list and the headers follow them (no request of its own; the tab title has its counts from the
+    /** The poll's `waiting` (every repo's panes that wait for Ve), `quiet` (the repos where nothing runs any more) and
+     *  `running` (what runs per repo): the list and the headers follow them (the tab title has its counts from the
      *  board's own poll: runs.json). A server without them (older) leaves the markers as they are. */
     function gotWaiting(j) {
       const has = (k) => !!j && Object.prototype.hasOwnProperty.call(j, k);
       const w = has("waiting") ? normalizeWaiting(j.waiting) : S.waiting;
       const q = has("quiet") ? normalizeQuiet(j.quiet) : S.quiet;
+      const run = has("running") ? normalizeRunning(j.running) : S.running;
       const asks = waitSig(w) !== waitSig(S.waiting);
-      if (!asks && quietSig(q) === quietSig(S.quiet)) return;
+      if (!asks && quietSig(q) === quietSig(S.quiet) && runningSig(run) === runningSig(S.running)) return;
       S.waiting = w;
       S.quiet = q;
+      S.running = run;
       if (S.shown) renderList();
       if (asks) for (const p of S.panes) paintWait(p);
     }
@@ -140,7 +142,8 @@
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
       } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }
-    /** Every POLL_MS while a repo is open and the page visible: the context meters (and remembered choices) again. */
+    /** Every POLL_MS while the Terminal tab is shown and the page visible: the context meters (and remembered choices)
+     *  of the open repo again, without one the repo list's markers. */
     function schedulePoll() {
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
@@ -150,7 +153,8 @@
     /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
     function poll() {
       const gen = S.gen;
-      if (S.open === null || doc.hidden || S.pollGen === gen) return;
+      if (S.open === null) { pollMarkers(); return; }
+      if (doc.hidden || S.pollGen === gen) return;
       S.pollGen = gen;
       const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
       const next = () => { if (gen === S.gen) { S.pollGen = null; schedulePoll(); } };
@@ -172,6 +176,19 @@
       }, (e) => { if (gen === S.gen && e && e.status === 404) loadRepos(); })   // the open repo went (renamed?)
         .then(next, (e) => { next(); throw e; });           // an error in applying the answer: the poll goes on, the console has it
     }
+    /** No repo open: the repo list's markers alone, then again after POLL_MS (the same timer). One read at a time. */
+    function pollMarkers() {
+      if (!S.shown || S.locked || S.open !== null || doc.hidden || S.marksBusy) return;
+      S.marksBusy = true;
+      if (S.pollTimer !== null) { env.clearTimeout(S.pollTimer); S.pollTimer = null; }
+      const still = () => S.shown && !S.locked && S.open === null;    // an opened repo's own reads are newer
+      const next = () => { S.marksBusy = false; if (still()) schedulePoll(); };
+      api("GET", "/api/term/panes?markers=1").then((j) => {
+        if (!still()) return;
+        reposVersion(j && j.repos_version);
+        gotWaiting(j);
+      }, () => {}).then(next, (e) => { next(); throw e; });
+    }
     /** The poll's `repos_version` (the server's fingerprint of the repo registry): the repo list again only when it
      *  changed, so a repo a pane created, renamed or deleted shows within one poll, with no request of its own. */
     function reposVersion(v) {
@@ -191,7 +208,8 @@
       }
       if (!S.shown || S.locked) return;
       loadRepos();
-      if (S.open !== null && S.ready && S.pollTimer === null) poll();
+      if (S.open === null) pollMarkers();
+      else if (S.ready && S.pollTimer === null) poll();
     }
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
@@ -221,6 +239,6 @@
       });
     }
 
-    Object.assign(A, { paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll });
+    Object.assign(A, { paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, pollMarkers });
   });
 })();

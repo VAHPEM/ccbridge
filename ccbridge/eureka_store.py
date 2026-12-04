@@ -362,9 +362,10 @@ def read_req(rid) -> dict:
     return d
 
 
-def all_reqs() -> list:
+def all_reqs(dirs_only=False) -> list:
+    """Every REQ, by number. `dirs_only`: pass over plain files in `reqs/` (a `.DS_Store`) instead of raising."""
     sub = root() / "reqs"
-    out = [jobs.read_json(p / "req.json") for p in sub.iterdir()] if sub.is_dir() else []
+    out = [jobs.read_json(p / "req.json") for p in sub.iterdir() if not dirs_only or p.is_dir()] if sub.is_dir() else []
     return sorted((r for r in out if isinstance(r, dict) and r.get("id")), key=lambda r: _num(r["id"], "REQ"))
 
 

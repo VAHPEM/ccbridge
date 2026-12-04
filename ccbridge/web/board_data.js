@@ -137,24 +137,88 @@
     }
     return [...m.values()].sort((a, b) => timeOf(b.updated) - timeOf(a.updated));
   }
-  /** runs.json -> {runs, repos, needs (Ve's), handling (Claude's), slots, generated}; throws on a body that is not the
-   *  contract's shape. */
-  function normalizeRuns(doc) {
+  /** An answer of /api/runs-delta.json on top of `held` ({version, doc}, or null) -> the new {version, doc}. Runs and
+   *  parts that did not change are the same objects as before; `held` is left as it is. Throws when the answer does not
+   *  fit it: never half applied. */
+  function applyDelta(held, d) {
+    if (!isObj(d) || !isStr(d.version) || !d.version) throw new Error("malformed runs-delta.json");
+    if (isObj(d.doc)) return { version: d.version, doc: d.doc };
+    if (!held || d.since !== held.version || !Array.isArray(d.runs) || !isObj(d.parts) || !Array.isArray(d.gone)) {
+      throw new Error("a delta to another version");
+    }
+    const changed = new Map(d.runs.map((r) => [r.id, r]));
+    let used = 0;
+    const take = (id, was) => {
+      if (!changed.has(id)) return was;
+      used++;
+      return changed.get(id);
+    };
+    let runs;
+    if (Array.isArray(d.order)) {
+      const was = new Map(held.doc.runs.map((r) => [r.id, r]));
+      runs = d.order.map((id) => take(id, was.get(id)));
+      if (runs.includes(undefined)) throw new Error("a delta without one of its runs");
+    } else runs = held.doc.runs.map((r) => take(r.id, r));
+    if (used !== d.runs.length) throw new Error("a delta with a run it does not place");
+    const doc = Object.assign({}, held.doc, d.parts, { runs });
+    for (const k of d.gone) delete doc[k];
+    return { version: d.version, doc };
+  }
+  /** Two parsed JSON values with the same content. */
+  function sameJson(a, b) {
+    if (a === b) return true;
+    if (a === null || b === null || typeof a !== "object" || typeof b !== "object" || Array.isArray(a) !== Array.isArray(b)) return false;
+    if (Array.isArray(a)) return a.length === b.length && a.every((x, i) => sameJson(x, b[i]));
+    const keys = Object.keys(a);
+    return keys.length === Object.keys(b).length && keys.every((k) => hasOwn(b, k) && sameJson(a[k], b[k]));
+  }
+  // What the last `normalizeRuns` made (`memory`), so that the next one hands out the same object for a part whose JSON
+  // did not change: "did it change?" is then `===`, for a run as for a whole list.
+  function newMemory() { return { items: new Map(), lists: new Map() }; }
+  /** `make(raw)`, or what it made for an equal `raw` under this kind and key before. */
+  function remember(old, next, kind, key, raw, make) {
+    let of = next.items.get(kind);
+    if (!of) next.items.set(kind, of = new Map());
+    const was = old.items.get(kind);
+    const hit = was && was.get(key);
+    const entry = hit && sameJson(hit.raw, raw) ? hit : { raw, made: make(raw) };
+    of.set(key, entry);
+    return entry.made;
+  }
+  /** `list`, or the list kept under `name` when it holds the same objects in the same order. */
+  function rememberList(old, next, name, list) {
+    const was = old.lists.get(name);
+    const kept = was && was.length === list.length && was.every((x, i) => x === list[i]) ? was : list;
+    next.lists.set(name, kept);
+    return kept;
+  }
+  /** runs.json -> {runs, repos, needs (Ve's), handling (Claude's), slots, generated, memory}; throws on a body that is
+   *  not the contract's shape. `memory`: the last answer's, or none; it is left as it is. */
+  function normalizeRuns(doc, memory) {
     if (!isObj(doc) || !Array.isArray(doc.runs)) throw new Error("malformed runs.json");
-    const runs = uniq(doc.runs.slice(0, MAX_RUNS).map(normalizeRun))
-      .sort((a, b) => timeOf(b.created) - timeOf(a.created));
+    const old = memory || newMemory();
+    const next = newMemory();
+    const each = (kind, raws, keyOf, make) => (Array.isArray(raws) ? raws : [])
+      .map((raw) => remember(old, next, kind, isObj(raw) ? keyOf(raw) : null, raw, make));
+    const list = (name, items) => rememberList(old, next, name, items);
+    const dated = each("run", doc.runs.slice(0, MAX_RUNS), (r) => r.id, (raw) => {
+      const run = normalizeRun(raw);
+      return run && { id: run.id, run, at: timeOf(run.created) };
+    });
+    const runs = list("runs", uniq(dated).sort((a, b) => b.at - a.at).map((x) => x.run));
     const seen = new Set();
-    const repos = Array.isArray(doc.repos)
-      ? doc.repos.map(normalizeRepo).filter((x) => x && !seen.has(x.project) && seen.add(x.project)) : deriveRepos(runs);
-    const all = (Array.isArray(doc.needs) ? doc.needs : []).map(normalizeNeed).filter(Boolean);
-    const needs = all.filter((n) => n.who === "ve");
-    const handling = all.filter((n) => n.who !== "ve");
-    const sl = isObj(doc.slots) ? doc.slots : {};
+    const repoList = (name, raws) => list(name, each(name, raws, (x) => x.project, normalizeRepo)
+      .filter((x) => x && !seen.has(x.project) && seen.add(x.project)));
+    const repos = Array.isArray(doc.repos) ? repoList("repos", doc.repos) : remember(old, next, "derived", "", runs, deriveRepos);
+    const all = each("need", doc.needs, (n) => [n.run, n.kind, n.node].join("|"), normalizeNeed).filter(Boolean);
+    const needs = list("needs", all.filter((n) => n.who === "ve"));
+    const handling = list("handling", all.filter((n) => n.who !== "ve"));
     const u = isObj(doc.usage) ? doc.usage : {};
-    return { runs, repos, needs, handling, slots: { running: count(sl.running), max: count(sl.max) },
-      generated: num(doc.generated), termWaiting: count(doc.terminal_waiting), termQuiet: count(doc.terminal_quiet), usage: { total_7d: normTokens(u.total_7d), total_1h: normTokens(u.total_1h),
-        others: (Array.isArray(u.other_repos) ? u.other_repos : []).map(normalizeRepo)    // known repos without runs
-          .filter((x) => x && !seen.has(x.project) && seen.add(x.project)) } };
+    const others = repoList("others", u.other_repos);          // known repos without runs
+    const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
+    const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]) }));
+    return { runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
+      termQuiet: count(doc.terminal_quiet), usage: Object.assign({ others }, totals), memory: next };
   }
   /** graph.json -> the parts the page shows; tolerant of missing keys. */
   function normalizeGraph(j) {
@@ -178,6 +242,6 @@
     return { title: str(g.title), nodes, questions, events, stops, paused: g.paused === true };
   }
 
-  Object.assign(B, { normalizeEureka, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, normalizeRuns,
+  Object.assign(B, { normalizeEureka, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, applyDelta, normalizeRuns,
     normalizeGraph });
 })();

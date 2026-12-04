@@ -149,6 +149,33 @@
     return "waiting for you: " + (x.tasks ? x.tasks + (x.tasks === 1 ? " open task, " : " open tasks, ") : "") + "nothing running";
   }
   function quietSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + x.kind + x.tasks).join("|"); }
+  /** The poll's `running` (termidle: what runs per repo, counts only) -> Map repo key -> {a RUN_KINDS key: n}; a repo
+   *  with no positive count and anything malformed is dropped. */
+  const RUN_KINDS = { turns: ["pane working", "panes working"], background: ["pane in background work", "panes in background work"],
+    jobs: ["job", "jobs"], queued: ["queued", "queued"], reqs: ["request", "requests"] };
+  function normalizeRunning(m) {
+    const out = new Map();
+    if (!m || typeof m !== "object" || Array.isArray(m)) return out;
+    for (const key of Object.keys(m)) {
+      const x = m[key];
+      if (!validKey(key) || !x || typeof x !== "object") continue;
+      const n = {};
+      for (const k of Object.keys(RUN_KINDS)) if (Number.isInteger(x[k]) && x[k] > 0) n[k] = x[k];
+      if (Object.keys(n).length) out.set(key, n);
+    }
+    return out;
+  }
+  /** A running repo's marker text ("running: pane working, 2 jobs"; only queued tasks: "queued: 3"), or "". */
+  function runningText(x) {
+    if (!x) return "";
+    if (Object.keys(RUN_KINDS).every((k) => k === "queued" || !x[k])) return x.queued ? "queued: " + x.queued : "";
+    const parts = Object.keys(RUN_KINDS).filter((k) => x[k]).map((k) => {
+      const word = RUN_KINDS[k][x[k] === 1 ? 0 : 1];
+      return x[k] === 1 && (k === "turns" || k === "background") ? word : x[k] + " " + word;
+    });
+    return "running: " + parts.join(", ");
+  }
+  function runningSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + runningText(x)).join("|"); }
   /** The key a failed rename's line is dismissed by (Ve opened that repo): repo + the record's time. */
   function renameSeenKey(r) { return r && r.rename && r.rename.state !== "renaming" ? r.key + "|" + r.rename.ts : null; }
   function filterRepos(repos, q) {
@@ -264,7 +291,7 @@
   }
 
   const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
-    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, filterRepos, normalizePanes, paneState, fmtTokens,
+    THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,

@@ -2,6 +2,7 @@
 """The run board's read-only API and web files, served by the graph server (`graphserver.Handler` calls `route`).
 
 GET /api/runs.json       Contract B v2 (`webruns.runs_doc`): slots, repos, every run with a task dossier, needs
+GET /api/runs-delta.json what changed in runs.json since the version the page holds (`webdelta`)
 GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes it; 404 when it has none yet,
                          413 with a JSON error above `webread.JSON_MAX`)
 GET /api/eureka.json     goals, REQs, ideas (`webeureka.eureka_doc`, docs/design/EUREKA.md Board plan)
@@ -18,9 +19,10 @@ import os
 import re
 import threading
 import time
+import urllib.parse
 from pathlib import Path
 
-from . import config, webcache, webeureka, webread, webruns
+from . import config, webcache, webdelta, webeureka, webread, webruns
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
@@ -63,6 +65,11 @@ def runs_body(root):
     with _lock:
         flight = _runs.setdefault(str(root), webcache.Flight())
     return flight.get(lambda: _stable_body("runs", webruns.runs_doc(root), time.time))
+
+
+def delta_body(root, query):
+    """runs-delta.json for a request's query string, encoded."""
+    return webdelta.body(root, runs_body(root), urllib.parse.parse_qs(query).get("since", [""])[0])
 
 
 def eureka_body(root):
@@ -163,9 +170,12 @@ def route(h, head=False):
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)
-    if path in ("/api/runs.json", "/api/eureka.json"):
+    if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json"):
         try:
-            body, st = (runs_body if path == "/api/runs.json" else eureka_body)(root), 200
+            if path == "/api/runs-delta.json":
+                body, st = delta_body(root, h.path.partition("?")[2].partition("#")[0]), 200
+            else:
+                body, st = (runs_body if path == "/api/runs.json" else eureka_body)(root), 200
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)

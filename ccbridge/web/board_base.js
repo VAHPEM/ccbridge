@@ -26,7 +26,7 @@
   // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
   // fixed names the builders set (never on*, style, src); href only ever comes from anchor() behind safeHref
   const MORPH_ATTRS = ["class", "role", "title", "href", "type", "data-k", "aria-label", "aria-hidden", "aria-expanded",
-    "aria-current", "aria-haspopup", "tabindex", "disabled"];
+    "aria-current", "aria-haspopup", "tabindex", "disabled", "value"];
   const KINDS = ["plan", "task", "review"];
   const SIDES = ["all", "running", "needs", "claude", "noplan"];
   // NEED kinds; `who` says whose they are: only "ve" items are "Needs you", the rest is Claude's (the orchestrator's) queue

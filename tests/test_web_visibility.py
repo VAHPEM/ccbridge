@@ -21,7 +21,7 @@ class Runs(unittest.TestCase):
     def test_visibility_runs_poll_pauses_and_resumes_at_once(self):
         out = app(HELP + """
           const t = await H.boot();
-          const n = () => t.srv.log.filter((l) => l.path === "/api/runs.json").length;
+          const n = () => t.srv.log.filter((l) => l.path.startsWith("/api/runs-delta.json")).length;
           hide(t);
           const a = n();
           const timers = t.timers.delays();
@@ -46,13 +46,13 @@ class Runs(unittest.TestCase):
           const p = t.timers.fire();                           // runs.json goes out ...
           hide(t);                                             // ... and the tab is hidden before its answer
           await p;
-          const during = t.srv.log.slice(n).map((l) => l.path);
+          const during = t.srv.log.slice(n).map((l) => l.path.split("?")[0]);
           const timers = t.timers.delays();
           show(t); await t.timers.fire();
-          return {during, timers, back: t.srv.log.slice(n + during.length).map((l) => l.path).slice(0, 2), banner: t.$("banner").className};
+          return {during, timers, back: t.srv.log.slice(n + during.length).map((l) => l.path.split("?")[0]).slice(0, 2), banner: t.$("banner").className};
         """)
-        self.assertEqual((out["during"], out["timers"]), (["/api/runs.json"], []))
-        self.assertEqual((out["back"], out["banner"]), (["/api/runs.json", "/api/eureka.json"], "banner hidden"))
+        self.assertEqual((out["during"], out["timers"]), (["/api/runs-delta.json"], []))
+        self.assertEqual((out["back"], out["banner"]), (["/api/runs-delta.json", "/api/eureka.json"], "banner hidden"))
 
 
 @unittest.skipIf(NODE is None, "node not installed")

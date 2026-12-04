@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { MORPH_ATTRS, isStr, validRunId, runApi, safeHref, nextDelay, normalizeEureka, normalizeRuns, normalizeGraph,
+  const { MORPH_ATTRS, isStr, validRunId, runApi, safeHref, nextDelay, normalizeEureka, normalizeRuns, normalizeGraph, applyDelta,
     parseRoute, takeSecret, routeHash } = B;
 
   B.parts.push(function (A) {
@@ -17,7 +17,8 @@
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
-      sig: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
+      held: null,                                     // runs.json as the page holds it: {version, doc}
+      memory: null, shown: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
     const $ = (id) => doc.getElementById(id);
@@ -107,13 +108,15 @@
     function setClass(e, c) { if (e.className !== c) e.className = c; }
 
     // ---- fetching (same-origin /api/ only, ETag revalidation)
+    function send(path, etag) {
+      if (!isStr(path) || !path.startsWith("/api/")) throw new Error("refused path");
+      return env.fetch(path, { headers: etag ? { "If-None-Match": etag } : {}, cache: "no-store", credentials: "same-origin",
+        redirect: "error" });
+    }
     /** -> {status: 200|404|413|4xx|"bad", changed, json}; throws on network errors and 5xx / other statuses. */
     async function fetchJSON(path) {
-      if (!isStr(path) || !path.startsWith("/api/")) throw new Error("refused path");
       const prev = S.cache.get(path);
-      const headers = {};
-      if (prev && prev.etag) headers["If-None-Match"] = prev.etag;
-      const res = await env.fetch(path, { headers, cache: "no-store", credentials: "same-origin", redirect: "error" });
+      const res = await send(path, prev && prev.etag);
       if (res.status === 304 && prev) return { status: prev.status, changed: false, json: prev.json };
       // the server answered: 404 (no graph.json yet), 413 (graph.json too large) and other 4xx are states, not outages
       if (res.status !== 200 && !(res.status >= 400 && res.status < 500)) throw new Error("HTTP " + res.status);
@@ -129,23 +132,37 @@
       S.cache.set(path, { status, etag, text, json });
       return { status, changed: true, json };
     }
+    /** What changed in runs.json since the version of `held` (everything without one) -> the JSON text, null: nothing. */
+    async function askRuns(held) {
+      const res = await send("/api/runs-delta.json" + (held ? "?since=" + encodeURIComponent(held.version) : ""),
+        held && '"' + held.version + '"');
+      if (res.status === 304 && held) return null;
+      if (res.status !== 200) throw new Error("runs-delta.json " + res.status);
+      return res.text();
+    }
+    /** An answer applied to `held` and checked, nothing of the app's state touched: throws before anything changes. */
+    function readRuns(held, text) {
+      const next = applyDelta(held, JSON.parse(text));
+      return { next, n: normalizeRuns(next.doc, S.memory) };
+    }
     async function pollRuns() {
-      const r = await fetchJSON("/api/runs.json");
-      if (r.status !== 200) throw new Error("runs.json " + r.status);
-      if (!r.changed && S.loaded) return;
-      let n;
+      let held = S.held;
+      let text = await askRuns(held);
+      if (text === null) return;
+      let got;
       try {
-        n = normalizeRuns(r.json);
-      } catch (e) {                       // the wrong shape: an error on every poll until it changes, not only once
-        S.cache.delete("/api/runs.json");
-        throw e;
+        got = readRuns(held, text);
+      } catch (e) {                 // not an answer to what the page holds: drop that, ask for everything at once
+        S.held = null;
+        if (!held) throw e;         // everything was wrong: an error on every poll until it changes
+        got = readRuns(null, await askRuns(null));
       }
-      const sig = JSON.stringify([n.runs, n.repos, n.needs, n.handling, n.slots, n.usage, n.termWaiting, n.termQuiet]);
-      S.loaded = true;
-      if (sig === S.sig) return;          // only `generated` moved
-      S.sig = sig;
+      const n = got.n;
+      S.held = got.next;
+      S.memory = n.memory;
+      S.loaded = true;              // what changed, and whether this view shows it: `A.shownNow` after the polls
+      if (S.runs !== n.runs) S.byId = new Map(n.runs.map((x) => [x.id, x]));
       S.runs = n.runs;
-      S.byId = new Map(n.runs.map((x) => [x.id, x]));
       S.repos = n.repos;
       S.needs = n.needs;
       S.handling = n.handling;
@@ -153,7 +170,6 @@
       S.usage = n.usage;
       S.termWaiting = n.termWaiting;
       S.termQuiet = n.termQuiet;
-      S.dirty = true;
     }
     async function pollEureka() {
       const r = await fetchJSON("/api/eureka.json");
@@ -189,7 +205,7 @@
       const keep = new Set(graphIds());
       for (const id of [...S.graphs.keys()]) if (!keep.has(id)) S.graphs.delete(id);
       for (const path of [...S.cache.keys()]) {
-        if (path !== "/api/runs.json" && path !== "/api/eureka.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
+        if (path !== "/api/eureka.json" && ![...keep].some((id) => runApi(id) === path)) S.cache.delete(path);
       }
     }
     async function tick() {
@@ -215,6 +231,10 @@
       }
       S.errors = ok ? 0 : S.errors + 1;
       banner();
+      if (!S.dirty && S.shown) {                          // else it is rendered anyway
+        const shown = A.shownNow();
+        S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);
+      }
       A.render();
       if (S.again) { S.again = false; schedule(0); } else schedule();
     }

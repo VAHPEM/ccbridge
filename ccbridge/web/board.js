@@ -1,5 +1,5 @@
 /* ccbridge run board: one page app for every repo's runs (home, repo history, plan wave graph, task steps), fed by
-   the graph server's read-only JSON API (/api/runs.json, /api/run/<id>.json). Plain ES2020, no build step, no
+   the graph server's read-only JSON API (/api/runs-delta.json, /api/run/<id>.json). Plain ES2020, no build step, no
    external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
@@ -70,6 +70,7 @@
     function render() {
       if (!S.dirty) return;
       S.dirty = false;
+      S.shown = A.shownNow();
       const r = S.route;
       if (r.view === "legacy" && S.loaded) {          // #run=<id>: the run's page in the new routes
         const run = S.byId.get(r.id);
@@ -147,7 +148,7 @@
     }
     function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; }
     Object.assign(A, { giveSecret, termCount, render });
-    return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, state: S };
+    return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, shownNow: A.shownNow, state: S };
   }
 
   B.createApp = createApp;

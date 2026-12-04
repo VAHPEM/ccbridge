@@ -165,12 +165,40 @@ function makeServer(routes) {
     const inm = opts && opts.headers ? opts.headers["If-None-Match"] : undefined;
     srv.log.push({ path: p, inm: inm || null, opts });
     if (srv.down) throw new TypeError("Failed to fetch");
-    const r = routes[p] || { status: 404, body: { error: "no graph.json yet" } };
+    const r = routes[p] || (p.split("?")[0] === DELTA ? delta(p, routes["/api/runs.json"]) : null) ||
+      { status: 404, body: { error: "no graph.json yet" } };
     const body = typeof r.body === "string" ? r.body : JSON.stringify(r.body);
     const etag = r.etag || '"' + require("crypto").createHash("sha1").update(body).digest("hex") + '"';
     if (r.status === 200 && inm === etag) return { status: 304, headers: { get: () => etag }, text: async () => "" };
     return { status: r.status, headers: { get: (k) => (k.toLowerCase() === "etag" ? etag : null) }, text: async () => body };
   };
+  /** /api/runs-delta.json made from the runs.json route, as ccbridge/webdelta.py answers it (a route of its own for the
+   *  path wins). */
+  const DELTA = "/api/runs-delta.json";
+  const seen = new Map();                                           // version -> the document it names
+  function delta(p, full) {
+    if (!full) return null;
+    if (full.status !== 200) return full;
+    const text = typeof full.body === "string" ? full.body : JSON.stringify(full.body);
+    const version = require("crypto").createHash("sha1").update(text).digest("hex");
+    let doc;
+    try { doc = JSON.parse(text); } catch (e) { return full; }
+    seen.set(version, doc);
+    const since = new URLSearchParams(p.split("?")[1] || "").get("since");
+    const old = seen.get(since);
+    let body = { version, doc };
+    if (old && Array.isArray(old.runs) && Array.isArray(doc.runs)) {
+      const j = JSON.stringify;
+      const was = new Map(old.runs.map((r) => [r.id, j(r)]));
+      const parts = {};
+      for (const k of Object.keys(doc)) if (k !== "runs" && j(doc[k]) !== j(old[k])) parts[k] = doc[k];
+      body = { version, since, runs: doc.runs.filter((r) => was.get(r.id) !== j(r)), parts,
+        gone: Object.keys(old).filter((k) => !(k in doc)) };
+      const order = doc.runs.map((r) => r.id);
+      if (j(order) !== j(old.runs.map((r) => r.id))) body.order = order;
+    }
+    return { status: 200, body, etag: '"' + version + '"' };
+  }
   return srv;
 }
 

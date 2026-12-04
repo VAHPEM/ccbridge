@@ -107,8 +107,8 @@ class Encoded:
     their own: the same document, other bytes."""
     __slots__ = ("raw", "_tag", "_gz")
 
-    def __init__(self, raw):
-        self.raw, self._tag, self._gz = raw, None, None
+    def __init__(self, raw, tag=None):
+        self.raw, self._tag, self._gz = raw, tag, None   # `tag`: the version this body leads to, not its own hash (`webdelta`)
 
     @property
     def tag(self):

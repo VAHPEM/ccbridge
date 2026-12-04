@@ -6,7 +6,7 @@
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { runIcon, statusWord, stripTitle, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
     tasksOfPlan, needsByRun, needSentence, handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, tabTitle,
-    routeHash, runRoute } = B;
+    routeHash, runRoute, fmtAgo, isRunning } = B;
 
   B.parts.push(function (A) {
     const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
@@ -210,7 +210,58 @@
       if (doc.title !== t) doc.title = t;
     }
 
-    Object.assign(A, { tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+    // ---- what the view on the screen is made from
+    /** The runs a repo's pages can show: its own, every task of its plans, the plans any of these belong to. */
+    function runsAround(projects) {
+      const own = S.runs.filter((r) => projects.includes(r.project));
+      const out = new Set(own);
+      const plans = new Set();
+      for (const r of own) {
+        if (r.kind !== "plan") continue;
+        plans.add(r.id);
+        for (const id of Object.values(r.links)) if (S.byId.has(id)) out.add(S.byId.get(id));
+      }
+      for (const r of S.runs) if (plans.has(planOf(r))) out.add(r);
+      for (const r of Array.from(out)) {
+        const plan = S.byId.get(planOf(r));
+        if (plan) out.add(plan);
+      }
+      return out;
+    }
+    /** Everything from runs.json and the clock that a render of this view reads, as a list to compare item by item with
+     *  the one of the last render (`normalizeRuns` hands out the same object for what did not change). A view that reads
+     *  more must list it here, else it goes stale (tests: delta_page). A view not told apart here lists whole lists:
+     *  rather a render too many. What else a render shows (graph.json, eureka.json, clicks) sets S.dirty itself. */
+    function shownNow() {
+      const r = S.route;
+      const t = now();
+      const run = r.id ? S.byId.get(r.id) : null;
+      const projects = [r.project, run ? run.project : null].filter(Boolean);
+      const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, new Date(t).toDateString(),
+        ...projects.map((p) => (usageRepo(p) || {}).repo),
+        ...(r.view === "home" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t))];
+      if (r.view === "logs" && !S.dlg) return out;
+      const items = S.needs.concat(S.handling);
+      if (r.view === "home" && !S.dlg) {
+        out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);
+        for (const x of S.repos) if (x.last_run) out.push(S.byId.get(x.last_run.id));
+        for (const n of items) out.push(S.byId.get(n.run));
+        for (const x of S.runs) if (x.open && (isRunning(x) || x.status === "queued")) out.push(x);
+        return out;
+      }
+      if ((r.view === "repo" || r.view === "run" || r.view === "plan") && !S.dlg) {
+        const runs = runsAround(projects);
+        if (run) runs.add(run);
+        const ids = new Set(Array.from(runs, (x) => x.id));
+        out.push(...runs, "items");
+        for (const n of items) if (projects.includes(n.project) || ids.has(n.run)) out.push(n, S.byId.get(n.run));
+        return out;
+      }
+      out.push(S.runs, S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);
+      return out;
+    }
+
+    Object.assign(A, { shownNow, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
       needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
   });
 })();

@@ -25,7 +25,7 @@ MAX_LINES = 500
 # what term.js exported before the split: the test hooks keep their names
 HOOKS = """createTerm PANES AUTOSTART MAX_CLAUDE MAX_SHOWN EUREKA_PANE cards layoutClass plusLimit restartCuts NOT_SLASH MODELS
 EFFORTS CTX_AMBER CTX_RED CTX_TIP NOT_INSTALLED LOCKED OPEN_CMD THEME_VARS paneDef validKey termHash shortPath
-normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig filterRepos normalizePanes paneState fmtTokens
+normalizeRepos orderRepos renameLine normalizeWaiting waitText waitSig normalizeQuiet quietText quietSig normalizeRunning runningText runningSig filterRepos normalizePanes paneState fmtTokens
 ctxLevel retryDelay clampSize wsUrl parseServerText themeFrom makeAdapter""".split()
 
 

@@ -474,7 +474,7 @@ class App(unittest.TestCase):
         self.assertTrue(out["slots"])
         self.assertEqual(out["hrefs"], ["#/r/ccbridge", "#/r/mast", "#/r/labhand"])
         self.assertFalse(out["owner"])
-        self.assertEqual(out["paths"], ["/api/runs.json", "/api/eureka.json"])
+        self.assertEqual(out["paths"], ["/api/runs-delta.json", "/api/eureka.json"])
 
     def test_v3_running_now_skips_ended_jobs(self):
         out = app("""
@@ -558,7 +558,7 @@ class App(unittest.TestCase):
                   links: cls(graph, "link").length,
                   checklist: cls(page, "st").map((s) => [txt(cls(s, "id")[0]), txt(cls(s, "stt")[0]), txt(cls(s, "r")[0])]),
                   side: cls(page, "side")[0].findAll((e) => e.tagName === "A").map((a) => [txt(a), a.getAttribute("href")]),
-                  other: txt(page).includes("Other tasks"), paths: [...new Set(t.srv.log.map((l) => l.path))]};
+                  other: txt(page).includes("Other tasks"), paths: [...new Set(t.srv.log.map((l) => l.path.split("?")[0]))]};
         """ % json.dumps(PLAN_URL))
         self.assertEqual(out["title"], "Run board: one page for a whole run plan")
         self.assertEqual(out["sum"], "StatusIn progressStartedtoday 09:00Duration3h 00mSteps2 of 7 doneTasks5 · 3 runningNeeds you2")
@@ -581,7 +581,7 @@ class App(unittest.TestCase):
         self.assertEqual(len(out["tabs"]), 4)                     # no classic graph link (R3g)
         self.assertEqual(out["bc"], "ccbridge/Run board: one page for a whole run")
         self.assertFalse(out["other"])
-        self.assertEqual(out["paths"], ["/api/runs.json", "/api/eureka.json", "/api/run/" + PLAN + ".json"])
+        self.assertEqual(out["paths"], ["/api/runs-delta.json", "/api/eureka.json", "/api/run/" + PLAN + ".json"])
 
     def test_v3_task_steps(self):
         out = app("""
@@ -755,10 +755,10 @@ class App(unittest.TestCase):
           const r2 = JSON.parse(JSON.stringify(t.runs)); r2.runs.find((x) => x.id === %s).title = "renamed task";
           t.routes["/api/runs.json"].body = r2;
           await t.timers.fire();
-          return {inm: second.map((l) => [l.path, !!l.inm]), same304, sameGen, quiet, kept: before === t.$("page").childNodes[0],
+          return {inm: second.map((l) => [l.path.split("?")[0], !!l.inm]), same304, sameGen, quiet, kept: before === t.$("page").childNodes[0],
                   renamed: txt(t.$("page")).includes("renamed task"), opts: second[0].opts.cache, pending: t.timers.pending.size};
         """ % (json.dumps(PAGE_URL), json.dumps(PAGE)))
-        self.assertEqual(out["inm"], [["/api/runs.json", True], ["/api/eureka.json", True], ["/api/run/" + PAGE + ".json", True]])
+        self.assertEqual(out["inm"], [["/api/runs-delta.json", True], ["/api/eureka.json", True], ["/api/run/" + PAGE + ".json", True]])
         self.assertTrue(out["same304"])
         self.assertTrue(out["sameGen"])
         self.assertEqual(out["quiet"], 0)        # a 304 poll touches nothing in the document
@@ -929,7 +929,7 @@ class App(unittest.TestCase):
           return t.srv.log.map((l) => [l.path, l.opts.credentials, l.opts.redirect]);
         """ % json.dumps(PLAN_URL))
         for path, cred, redirect in out:
-            self.assertRegex(path, r"^/api/(runs\.json|eureka\.json|run/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)$")
+            self.assertRegex(path, r"^/api/(runs-delta\.json(\?since=[0-9a-f]+)?|eureka\.json|run/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)$")
             self.assertEqual((cred, redirect), ("same-origin", "error"))
         self.assertNotIn("etc", " ".join(p for p, _, _ in out))
 
@@ -952,7 +952,7 @@ class App(unittest.TestCase):
         self.assertLessEqual(out["inflight"], 1)
         self.assertEqual(out["stopped"], 0)
         self.assertEqual(out["graphs"], [PLAN])               # only the shown run's graph is kept
-        self.assertEqual(sorted(out["cache"]), ["/api/eureka.json", "/api/run/" + PLAN + ".json", "/api/runs.json"])
+        self.assertEqual(sorted(out["cache"]), ["/api/eureka.json", "/api/run/" + PLAN + ".json"])
 
 
 def js(body, **subs):
@@ -1289,7 +1289,7 @@ class Round3(unittest.TestCase):
           t.app.state.graphs.clear(); t.app.state.cache.delete("/api/run/" + $PAGE + ".json");
           const n = t.srv.log.length;
           for (let i = 0; i < 3; i++) await t.timers.fire();
-          const runsPolls = t.srv.log.slice(n).filter((l) => l.path === "/api/runs.json").length;
+          const runsPolls = t.srv.log.slice(n).filter((l) => l.path.startsWith("/api/runs-delta.json")).length;
           const res = {banner: [t.$("banner").className, txt(t.$("banner"))], delays: t.timers.delays(), runsPolls,
                        note: txt(cls(t.$("page"), "note")[0]), link: hrefs(t.$("page")).some((h) => !h.startsWith("#/")),
                        kv: cls(t.$("page"), "kv").length};

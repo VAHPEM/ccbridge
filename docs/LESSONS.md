@@ -461,3 +461,31 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   with handoff).
 - **Rule:** a watch-only background command does not block. Every restart path (automatic, the page's Restart, a repo
   rename) starts the new session with a first message that re-arms the watch, built only from validated values.
+
+## Re-score a detector after every fix round
+- **Trap:** judging a heuristic's fix by the case it fixes. A round regressed one real case.
+- **Rule:** re-score it on the real samples after every fix round.
+
+## Measurement and check files do not live in `/tmp`
+- **Trap / showed up:** a reboot wiped them.
+- **Rule:** keep them under `~/.ccbridge/scratch/`.
+
+## Finish a task from outside its worktree
+- **Trap:** a cwd inside the worktree that `ccbridge task finish` removes breaks the board restart.
+- **Rule:** run `ccbridge task finish` from `~`.
+
+## Big VMs starve the bridge
+- **Trap / showed up:** UTM VMs of ~14 GB on a 16 GB Mac push swap full and the bridge drops.
+- **Rule:** keep the VMs' memory well below the Mac's.
+
+## Tests wait for stopped processes
+- **Trap:** asserting at once that a stopped process is gone.
+- **Rule:** wait for it, bounded.
+
+## Beacon wiring can block a merge of main
+- **Trap:** the `CLAUDE.md` wiring blocks `git merge main` in a worktree, so the merged result goes untested.
+- **Rule:** run the whole suite on a temp worktree = main + the task's patch.
+
+## A failed `ps` is "could not look", never "gone"
+- **Trap:** reading a failed, timed-out or tagless `ps` as proof that nothing runs.
+- **Rule:** three answers (alive / gone / unknown); act on "gone" only (`proctree.lives`, `kill_orphans`).

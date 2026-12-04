@@ -119,6 +119,8 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **`task finish --no-commit` creates no commit or merge and discards nothing** (a clean worktree is removed).
 - **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
+- **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
+- **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
 - **A refused finish changes nothing**: all refusing checks precede teardown / unlink / commit.
 - **Only ccbridge's own Terminal windows are closed**, only once their job stopped, never by title; closing needs no
   permission, never touches a job.

@@ -320,7 +320,56 @@ BOLD_ITEM_QUIET = {
 }
 
 
+# an action held back until Ve agrees (WITHHELD)
+WITHOUT_YES = {
+    "en report then": "The numbers are in the log.\n\nI won't restart the measurement without a yes.",
+    "en will not": "I will not merge it without your go-ahead.",
+    "en can't": "I can't delete the branch without your OK.",
+    "en cannot": "I cannot push without your approval.",
+    "en going to": "I'm not going to restart it without your decision.",
+    "en not without": "I can restart it, but not without your go-ahead.",
+    "en first": "Without your yes, I won't restart it.",
+    "en after and": "The run is stopped, and I won't restart it without your yes.",
+    "en after a label": "- Measurement: I won't restart it without a yes.",
+    "en more after": "I won't merge without your approval, so tell me.",
+    "en restarting": "I will not be restarting anything without your explicit go-ahead.",
+    "vi will not": "Mình sẽ không chạy lại phép đo khi chưa có đồng ý của bạn.",
+    "vi not yet if": "Mình chưa chạy lại nếu bạn chưa đồng ý.",
+    "vi no subject": "Chưa merge nếu bạn chưa duyệt.",
+    "vi not been": "Mình không xoá nhánh khi chưa được bạn đồng ý.",
+    "vi condition first": "Khi chưa có đồng ý của bạn thì mình sẽ không chạy lại.",
+}
+WITHOUT_YES_QUIET = {
+    "past, a gate": "The script stopped without a yes from the gate.",
+    "past, not without": "It was merged, but not without your approval.",
+    "past, said": "I said I won't restart it without a yes.",
+    "past vi": "Mình đã không chạy lại khi chưa có đồng ý của bạn.",
+    "rule never": "The hook never blocks without a reason.",
+    "rule list": "Invariants:\n- workers cannot push without Ve's yes\n- plans never touch a checkout",
+    "rule, own list": "Rules:\n- I won't push without your approval.",
+    "rule named": "The rule: I won't push without your yes.",
+    "rule from now": "From now on I won't push without your yes.",
+    "rule never mine": "I will never push without your approval.",
+    "rule vi": "Mình sẽ không bao giờ push khi chưa có đồng ý của bạn.",
+    "rule of the hook vi": "Hook không chặn khi bạn chưa đồng ý.",
+    "condition": "If the gate fails, I won't retry without a yes.",
+    "another's yes": "I won't merge it without a yes from CI.",
+    "a flag": "The script won't run without a yes/no flag.",
+    "quoted": 'The note had "I won\'t restart it without a yes." in it.',
+    "told": "The message says: I won't restart it without a yes.",
+    "yes or no": "I can't say without a yes or no answer from the log.",
+    "an OK status": "I can't reproduce it without an OK status.",
+    "thanks": "I couldn't have done it without your help, thanks.",
+}
+
+
 class TestPlainQuestion(unittest.TestCase):
+    def test_without_yes_flagged(self):
+        self.check(WITHOUT_YES, True)
+
+    def test_without_yes_quiet(self):
+        self.check(WITHOUT_YES_QUIET, False)
+
     def test_bold_item_invite_flagged_under_any_intro(self):
         for intro in BOLD_ITEM_INTROS:
             self.check({f"{name} / {intro}": intro + text for name, text in BOLD_ITEM.items()}, True)
@@ -383,7 +432,10 @@ class TestPlainQuestion(unittest.TestCase):
                      "bạn gửi " * 100000, "- send x " * 100000, "then a b c need your " * 50000,
                      "when you choose a, b" + ", b" * 100000, "khi bạn chọn a hay " * 50000,
                      "- you choose one of:\n  - a\n" * 30000, "- " + "you choose " * 50000 + ":\n  - a\n  - b", "? " * 100000,
-                     "- a?\n" * 50000, "x:\n" + "- a?\n" * 50000, "'a " * 100000, "nếu bạn đồng ý " * 20000, "a?\n\n" * 50000):
+                     "- a?\n" * 50000, "x:\n" + "- a?\n" * 50000, "'a " * 100000, "nếu bạn đồng ý " * 20000,
+                     "i won't " * 50000, "and i won't x without " * 20000,
+                     "mình chưa x khi " * 50000,
+                     "did " * 100000 + "not without", "a?\n\n" * 50000):
             t = time.process_time()
             termhook.plain_question(text)
             self.assertLess(time.process_time() - t, 3, text[:10])

@@ -4,11 +4,11 @@
 Regex rules, Vietnamese and English, precision first: a wrong "yes" costs an extra turn. Looked at: the last two prose
 paragraphs and the lists around them, without code, quotes, tables and URLs (`_units`). Yes: a closing "?"; a "?" with
 something after it when it requests (REQUEST) or Claude's own proposal follows (PROPOSAL), not when Claude answers it
-(`_question`; in a list, the list's intro counts: an FAQ asks nothing); a cue that asks by itself (STRONG, WHETHER) or
-next to options (WEAK); work that runs when he chooses (ON_CHOICE); a polite request for something he has (SUPPLY); a
-list item that ends with a choice put to Ve, options nested below (NESTED). No: a need that is negated, conditional,
-past, comes only later or is only described (`_cue`). Run by path from an isolated script: it imports nothing of
-ccbridge. Standard library only."""
+(`_question`; in a list, its intro counts: an FAQ asks nothing); a cue that asks by itself (STRONG, WHETHER) or next to
+options (WEAK); an action held back until his yes (WITHHELD); work that runs when he chooses (ON_CHOICE); a polite
+request for something he has (SUPPLY); a list item that ends with a choice put to Ve, options nested below (NESTED). No:
+a need that is negated, conditional, past, comes only later or is only described (`_cue`). Run by path from an isolated
+script: it imports nothing of ccbridge. Standard library only."""
 import re
 import unicodedata
 
@@ -69,6 +69,22 @@ STRONG = re.compile("|".join((
     r"|how you(?:'d| want))\b",
     rf"(?:^|\W)(?:please|pls) {TO_DECIDE}\b",
     r"^(?:(?:how |what |which \w+ )?(?:do you want|would you (?:like|prefer))|(?:shall|should) (?:i|we)|which one)\b")))
+# "I won't restart it without a yes": waits for his yes. First person; its "not" skips _cue (STANDING: quiet)
+NO_I = r"(?:i|we)(?: won't| will not| can't| cannot| can not|(?: am|'m| are|'re) not going to)"
+A_YES = (r"(?:(?:a|an) (?:(?:explicit|clear) )?(?:yes|go-ahead|ok|okay)|your (?:\w+ )?(?:yes|go-ahead|go ahead|ok|okay"
+         r"|approval|decision))\b(?=\W*$| ?[.,;:!?)—]| (?:from (?:you|ve)|first|on|for|to|so|and|but)\b)")
+OK_VI = r"(?:đồng ý|ok|duyệt|cho phép|gật|xác nhận|quyết định|chốt)"   # his yes, and below: it is not there yet
+NO_OK = (rf"(?:(?:chưa|không) (?:có|được) (?:sự |lời )?(?:{OK_VI} (?:của|từ) {YOU}|{YOU} {OK_VI})"
+         rf"|{YOU} (?:chưa|không) {OK_VI})\b")
+WITHHELD = re.compile("|".join((
+    rf"(?:^|[,;:—] |\b(?:and|so|but|then|now) ){NO_I}\b[^.,;:]{{0,80}}?\bwithout {A_YES}",
+    rf"(?:^|[,;—] )(?:but |and )?not without {A_YES}", rf"^without {A_YES},? {NO_I}\b",
+    rf"(?:^|[,;:—] |\b(?:nên|còn|và|nhưng) )(?:(?:mình|tôi|em) (?:sẽ )?(?:không|chưa)|(?:sẽ )?chưa)\b[^.,;:]{{0,80}}?"
+    rf"\b(?:khi|nếu|mà) {NO_OK}",
+    rf"^(?:khi|nếu) {NO_OK}(?: thì|,) (?:mình|tôi|em) (?:sẽ )?(?:không|chưa)\b")))
+STANDING = re.compile(r"\b(?:never|always|from now on|going forward|in (?:the )?future|by default|từ (?:giờ|nay)"
+                      r"|bao giờ|mặc định)\b|^(?:if|when|nếu|khi|sau khi) (?!you\b|bạn\b|chưa\b|không có\b)"
+                      r"|\b(?:was|were|did|had)\b[^.;:]{0,100}\bnot without\b|\b(?:rule|policy|quy tắc|nguyên tắc):")
 # asks only together with options: a list next to it, or alternatives in the same sentence
 WEAK = re.compile("|".join((
     rf"\b{YOU} (?:(?:có thể|muốn|nên|cần|hãy|thích) )*(?:chọn|muốn|quyết định|duyệt|thích)\b",
@@ -150,8 +166,7 @@ GO = re.compile(r"(?:^|[;,:—] ?)(?:just )?say (?:go|yes|ok|the word|§),? and 
 OFFER = re.compile(rf"^(?:khi|lúc|mỗi|muốn|cần|sau này|later|when) (?!{YOU}\b)|\blúc nào\b|\bsau này\b")
 # "1. Add a cache for X? I suggest doing it first.": a step put to Ve, not a FAQ line or a told problem
 ASKING_WORD = re.compile(r"(?:why|how|what|who|where|when|is|are|was|were|do|does|did|has|have|vì sao|tại sao|sao"
-                         r"|làm sao"
-                         r"|là gì)\b")
+                         r"|làm sao|là gì)\b")
 SETTLED = re.compile(r"\W*(?:yes|no|nope|yep|done|có|không|rồi|xong)\b")
 PROPOSAL = re.compile(r"\b(?:i(?:'d| would)? (?:suggest|recommend|propose)|my (?:pick|suggestion|recommendation|vote)"
                       r"|(?:mình|tôi|em) (?:đề xuất|đề nghị|khuyên|nghiêng))\b")
@@ -195,10 +210,9 @@ REQUEST = re.compile("|".join((
     r"|if)\b)",
     r"\bdo you (?:still |already )?have (?!to\b)", rf"\b{YOU} (?:còn|vẫn) cần\b", rf"\b{YOU}\b.* chưa\W*$",
     r"\bnên\b.* hay\b",
-    r"^(?:go ahead|proceed)\b",
+    r"^(?:go ahead|proceed)\b", r"\b(?:any (?:preference|objection)s?|sounds? good|your (?:choice|pick|call))\b",
     r"^(?:merge|push|ship|delete|drop|remove|restart|commit|start|deploy)\b.* (?:now|anyway|too|as is)\W*$",
     r"^(?:keep|use|merge|delete|drop|start)\b.* or\b",
-    r"\b(?:any (?:preference|objection)s?|sounds? good|your (?:choice|pick|call))\b",
     r"^(?:what|which|where)(?:'s| is| are) your\b", r"\byou (?:want|prefer|have in mind)\W*$",
     rf"\b{YOU} (?:(?:có|còn|vẫn|cũng|thực sự|định) )*(?:muốn|đồng ý|thích|chọn|chốt|duyệt|cho phép|ưng|quyết"
     rf"|xác nhận|cần giữ"
@@ -233,8 +247,7 @@ OPEN = re.compile("|".join((
     rf"\b(?:(?:cho )?(?:đến|tới) khi|until|once|unless|trừ khi) {YOU}\b|\b{YOU} (?:choose|pick|chọn)\b")))
 # the line above a list of questions: they are put to Ve / they are content (an FAQ, test names, sample prompts)
 ASK_INTRO = re.compile(rf"\b(?:questions? for you|cần (?:{YOU}|hỏi)|muốn hỏi|hỏi {YOU}|needs? you|from you|cho {YOU}"
-                       rf"|you (?:to|need)"
-                       r"|(?:\d+|one|two|three|four|five|a few|some|my|một|hai|ba|bốn|năm|vài"
+                       rf"|you (?:to|need)|(?:\d+|one|two|three|four|five|a few|some|my|một|hai|ba|bốn|năm|vài"
                        r"|mấy) (?:\w+ )?(?:questions?|câu(?: hỏi)?))"
                        r"\W*$")
 CONTENT = re.compile(r"\b(?:faq|readme|tests?|cases?|checks?|covers?|covered|answers?|answered|added|samples?"
@@ -421,9 +434,12 @@ def plain_question(text):
                     return True
                 continue
             size = len(sentence.rstrip(" .:;"))
-            if item and len(parts) == 1 and any(m.end() - m.start() >= size for m in STRONG.finditer(sentence)):
+            held = WITHHELD.search(sentence)
+            held = held and not (STANDING.search(sentence) or DESCRIBES.search(sentence[:held.start()]))
+            if item and len(parts) == 1 and any(m.end() - m.start() >= size
+                                                for rx in (STRONG, WITHHELD) for m in rx.finditer(sentence)):
                 continue                                # nothing but the phrase: a state or a label in a list
-            if _cue(STRONG, sentence, below if last else "") or _waits_or_requests(sentence) \
+            if held or _cue(STRONG, sentence, below if last else "") or _waits_or_requests(sentence) \
                     or not INDIRECT.search(sentence) and _cue(WHETHER, sentence):
                 return True
             if item and last and _nested_choice(units, i, sentence):

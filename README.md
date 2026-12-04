@@ -376,6 +376,13 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     `question`, `verify`, `proposal`, `finish` (all problems settled) and `job_ended` (the orchestrator
     answers, verifies and merges all of these) and for a `held` token-audit follow-up (kind `audit_followup`), `"ve"` only
     for the `decision` flagged by `ccbridge task ask-ve` (below). A client that finds no `who` treats the item as the orchestrator's.
+  - `GET /api/runs-delta.json[?since=<version>]` (what the page polls): only what changed in `runs.json` since a
+    version the caller holds. The version is also the ETag (send it as `If-None-Match`; 304: still current). A delta is
+    `{"version", "since", "runs" (new or changed runs, whole), "parts" (new or changed top-level parts, whole),
+    "gone", "order" (all run ids; only when runs came, went or moved)}`. Without `since`, for a version the server no
+    longer keeps (more than 8 versions ago, or another server process), or when a delta would not be smaller, it answers
+    `{"version", "doc": <runs.json>}`. The page fetches everything again when a delta does not fit what it holds.
+    `/api/runs.json` is unchanged.
   - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).
@@ -580,7 +587,8 @@ instead of resuming; asks first in the page).
   in plain text (Vietnamese or English, "?" or not), its Stop hook refuses once and tells Claude to ask with
   AskUserQuestion, so the pane shows as waiting. If it still ends without that dialog, the pane is marked waiting anyway,
   unless its last line is `No question for Ve.` (how Claude says the refusal was a mistake). The
-  check is a set of text rules: it can miss an unusual wording. The Eureka pane is only marked, never refused.
+  check is a set of text rules: it can miss an unusual wording. A turn is refused at most once, and not at all when it
+  already used AskUserQuestion. The Eureka pane is only marked, never refused.
 - **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
   input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission", the
   pane header "waiting for you: question", and the browser tab's title starts with "[N waiting]" (N repos, on
@@ -589,6 +597,12 @@ instead of resuming; asks first in the page).
   waiting for you (question)", at most one per repo per minute; `ccbridge config` key `term_notify: false` turns
   it off). Typing into the pane, or Claude going on, clears it. Panes started before this change show nothing
   until their next start.
+- **Still running.** A repo row also says what still runs there, even when no orchestrator pane is doing anything
+  (it ended its turn and waits for workers, or there is no pane): "running: pane working, 2 jobs". The parts: "pane
+  working" (a Claude pane's turn runs), "pane in background work" (no turn, but a subagent or background command of the
+  pane is still running), jobs, queued tasks, and requests (Eureka REQs being worked on). With only queued tasks it
+  reads "queued: 3". The counts are refreshed about every 15 s, also while no repo is open. What cannot be read (a
+  failed `ps`) is not counted, so no marker is not proof that nothing runs.
 - **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one macOS notification:
   "<repo>: done, nothing left running", or "<repo>: waiting for you (2 open tasks, nothing running)" when open tasks, an
   open REQ or an unanswered question remain. Quiet means: at least one Claude pane (1-6, Eureka) is running, every one of them has
@@ -666,8 +680,11 @@ card always has the button (it has no Stop or Start: ccbridge opens and closes i
 on, and the restart keeps its conversation, its role and its card. It is refused while a worker's wiring is in the checkout.
 
 **Stopping.** Stop kills the pane's whole process tree (the shell or Claude Code and everything it started) and
-shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. Panes never stop by themselves when
-you leave the page.
+shows the pane `stopped`; typing `exit` in the shell ends it as `exited (0)`. `stopped` is only said once the pane's
+host process is really gone: one that does not end when asked gets SIGTERM, then its process tree SIGKILL. If it is
+still there, or `ps` cannot tell, Stop fails with an error and the pane stays as it was (a failed `ps` never counts as
+"gone"). The same check keeps a pane `running`, and keeps Start from making a second host. Panes never stop by
+themselves when you leave the page.
 
 **Security.** The panes run as you, with your rights (pane 0 is your login shell), so the Terminal tab is safe to
 leave running only if nothing but your own browser can reach it. Anything on this Mac can connect to

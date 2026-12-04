@@ -301,3 +301,7 @@ More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change
 - Never `pkill -f` a suite: find the pid with `lsof` on its output file.
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.
 - Related tests: every test that reads a changed text (`rg -l` its name in `tests/`), not only edited ones.
+- Heuristics: re-score on real samples after every fix round.
+- Measurement and check files: not in `/tmp` (a reboot wipes it).
+- Run `task finish` from `~`, never from inside the worktree it removes.
+- Wiring blocks `git merge main` in a worktree: run the suite on a temp worktree = main + the task's patch.

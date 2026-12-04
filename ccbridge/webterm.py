@@ -215,7 +215,9 @@ def route(h, method, head=False):
         send_json(h, 403, {"error": "bad token"})
         return True
     if path == "/api/term/panes":                      # + repos_version (the page's live repo list): termpoll
-        send_json(h, *termpoll.panes_answer(one("repo"), lambda k: repo_path(h, k)))
+        rows = repos(h.directory)
+        send_json(h, *(termpoll.markers_answer(rows) if one("markers") == "1" and not one("repo") else
+                       termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows)))
         return True
     doc = read_body(h)
     if isinstance(doc, tuple):

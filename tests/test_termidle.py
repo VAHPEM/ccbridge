@@ -128,7 +128,7 @@ class TestQuiet(IdleBase):
             self.set_job(j, "done")
         req = {"id": "REQ-1", "repo": self.repo, "state": "working"}
         (self.home / "eureka").mkdir()
-        with mock.patch.object(eureka_store, "all_reqs", lambda: [req]):
+        with mock.patch.object(eureka_store, "all_reqs", lambda **_: [req]):
             self.assertEqual(self.wait(300), [])
             req["state"] = "completed"
             self.assertEqual(self.wait(), ["my-repo: waiting for you (1 open task, nothing running)"])

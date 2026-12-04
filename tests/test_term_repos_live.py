@@ -118,7 +118,7 @@ class TestPageLive(unittest.TestCase):
         """)
         self.assertEqual(out, {"mid": False, "after": True})
 
-    def test_term_repos_live_no_new_timer_and_nothing_without_an_open_repo(self):
+    def test_term_repos_live_no_new_timer_and_only_markers_without_an_open_repo(self):
         out = self.node("""
           const t = await H.boot({hash: "#/terminal"});
           const n = t.ts.log.length;
@@ -126,8 +126,8 @@ class TestPageLive(unittest.TestCase):
           for (let i = 0; i < 3; i++) await t.timers.fire();
           return {pending, requests: t.ts.log.slice(n).map((x) => x.path)};
         """)
-        self.assertEqual(out["pending"], [])
-        self.assertEqual(out["requests"], [])
+        self.assertEqual(out["pending"], [15000])             # the one poll timer: the list's markers, no list read
+        self.assertEqual(out["requests"], ["/api/term/panes?markers=1"] * 3)
         js = code_only(term_src())
         self.assertNotIn("setInterval", js)
         self.assertEqual(js.count("POLL_MS);"), 1)        # the one existing poll timer, no second periodic request

@@ -347,7 +347,7 @@ class TestPageFollowsMidRename(unittest.TestCase):
           return {mid, total, idle};
         """)
         self.assertLessEqual(out["total"], 12)
-        self.assertEqual(out["idle"], [])                                # then nothing runs (the board's own poll only)
+        self.assertEqual(out["idle"], [15000])                           # then only the list's markers poll
         out = run_node(self.PRE + """
           const n = gets();
           t.doc.hidden = true; t.doc.dispatch("visibilitychange");

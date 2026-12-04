@@ -208,8 +208,9 @@ HOOKS = (("SessionStart", "startup|resume|clear", "start"), ("UserPromptSubmit",
 
 
 def hooks():
-    """The `hooks` of a claude / Eureka pane's `--settings`: each event runs `termhook.py EVENT DIR_SLOT` (it only
-    records; `-I`: no ccbridge module next to it shadows the standard library)."""
+    """The `hooks` of a claude / Eureka pane's `--settings`: each event runs `termhook.py EVENT DIR_SLOT` (it
+    records; `stop` also refuses a turn that ends with a plain-text question; `-I`: no ccbridge module next to it
+    shadows the standard library)."""
     script = Path(__file__).resolve().parent / "termhook.py"
     out = {}
     for event, matcher, arg in HOOKS:

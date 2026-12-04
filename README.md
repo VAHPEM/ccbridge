@@ -576,6 +576,11 @@ instead of resuming; asks first in the page).
   tracking once, at its start; a pane's replay holds only its last 256 KiB of output. The PTY host remembers which of
   those modes are on and sends them before the replay, so the wheel / trackpad still scrolls the chat after switching
   repos, a reload or a board restart (panes started before this change: restart them once).
+- **Questions come as dialogs.** When a Claude pane (1-6) is about to end its turn with a question or a choice for you
+  in plain text (Vietnamese or English, "?" or not), its Stop hook refuses once and tells Claude to ask with
+  AskUserQuestion, so the pane shows as waiting. If it still ends without that dialog, the pane is marked waiting anyway,
+  unless its last line is `No question for Ve.` (how Claude says the refusal was a mistake). The
+  check is a set of text rules: it can miss an unusual wording. The Eureka pane is only marked, never refused.
 - **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
   input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission", the
   pane header "waiting for you: question", and the browser tab's title starts with "[N waiting]" (N repos, on

@@ -1,12 +1,19 @@
 # -*- coding: utf-8 -*-
 """Terminal: a repo that has gone **quiet** (done, or only waiting for Ve): one macOS notification per episode, and
-each repo's state for the Terminal tab's poll (`termpoll`: `states()`).
+each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what **runs** per repo (`running()`).
+
+- **Running**: counts only: `turns` (panes whose turn runs), `background` (panes with a subagent / background command,
+  no turn), `jobs` (running), `queued` (tasks), `reqs` (working). Also for a repo without a pane: the counts are kept
+  by folder identity and matched to the repo list when asked. A pane that is unknown (a failed `ps`) counts as
+  nothing, so do the REQs when they cannot be read. A job's liveness is the quiet check's own (`jobs.Job.status`: a
+  reused pid is not the job), asked once per look.
 
 - **Quiet**: for `QUIET_FOR` s on end the repo has a running Claude pane (1-6, Eureka 7), each of them ended its turn
   or has a dialog open for Ve (`_dialog`; a permission he gave, whose turn goes on, is activity), in both cases with no
   subagent and no background command (`termrestart`'s own checks: its `_turn` and `_background`; what Ve typed or left
   unsent is no activity), no task of the repo has a running or queued job, no task-less job runs in its folder, and
-  none of its REQs is `working`. A pane without a hook record, or a process list that could not be read, is unknown: not quiet.
+  none of its REQs is `working`. A pane without a hook record, or
+  a process list that could not be read, is unknown: not quiet.
 - **Kind**: "waiting" with an open task (plans are none: `tasks.open_tasks_on`), an open REQ (`eureka_store.OPEN`) or
   an unanswered question of a pane ("done" would be wrong then), else "done".
 - **Episode**: a repo is *armed* by activity seen (something runs, or a turn / a job started since the last round);
@@ -22,10 +29,10 @@ each repo's state for the Terminal tab's poll (`termpoll`: `states()`).
   before, whatever the clock says (only the first look compares it with the board server's start); `since` is wall time,
   for the page.
 
-`termnotify`'s thread calls `Watcher.round()` every few seconds; it works every `EVERY` s, the cheap checks first: the
-task files are read only for a repo whose panes are quiet, and a pane whose background is clear is not asked again
-(`ps`) until its hook record changes (only a turn starts background work). The text is built ONLY from the folder's
-name, the kind and counts, never from Claude's output. State in memory only. Standard library only."""
+`termnotify`'s thread calls `Watcher.round()` every few seconds; it works every `EVERY` s: the task and job files are
+read once per look (`webread`'s cache: unchanged ones are only `stat`ed), and a pane whose background is clear is not
+asked again (`ps`) until its hook record changes (only a turn starts background work). The text is built ONLY from the
+folder's name, the kind and counts, never from Claude's output. State in memory only. Standard library only."""
 import os
 import sys
 import time
@@ -37,13 +44,26 @@ EVERY = 15.0                    # seconds between two looks
 FORGET = 120.0                  # a repo without a running pane for this long is forgotten (a restart, a rename: not)
 WAIT_KEYS = termwait.ANSWERS["permission"]
 ACTIVE, UNKNOWN, QUIET = "active", "unknown", "quiet"
+COUNTS = ("turns", "background", "jobs", "queued", "reqs")
 _states = {}                    # what `states()` answers: replaced whole by each look
+_running = {}                   # folder identity -> {a COUNTS key: n > 0, ...}: replaced whole by each look
 
 
 def states():
     """{repo key: None | {"kind": "done"|"waiting", "since": unix time, "open_tasks": n}} of the repos with a running
     Claude pane, as of the last look ({} without the board server's loop)."""
     return dict(_states)
+
+
+def running(listing):
+    """{repo key: {every COUNTS key: n}} of the repos of `listing` ([{"key", "path"}]) where something runs or waits in
+    the queue, as of the last look; starts no process."""
+    now, out = _running, {}
+    for r in listing if now else ():
+        c = now.get(identity(r.get("path")))
+        if c:
+            out[r["key"]] = {k: c.get(k, 0) for k in COUNTS}
+    return out
 
 
 def quiet_count():
@@ -105,7 +125,7 @@ class Work:
     folder of today (`webruns.repo_now`)."""
 
     def __init__(self):
-        self.ids, self.tasks, self.jobs, self.reqs = {}, {}, {}, {}
+        self.ids, self.tasks, self.jobs, self.reqs, self.live = {}, {}, {}, {}, {}
         renames, root = termalias.renames(), config.tasks_dir()
         for name in os.listdir(root) if root.is_dir() else ():
             d = webread.read_json(str(root / name / "task.json"))
@@ -117,9 +137,14 @@ class Work:
             if m and not m.get("task"):
                 for top in self._above(m.get("cwd")):
                     self.jobs.setdefault(top, []).append((name, m.get("status")))
-        if (config.home() / "eureka").is_dir():
-            for r in eureka_store.all_reqs():
-                self.reqs.setdefault(self._id(webruns.repo_now(r, renames).get("repo")), []).append(r)
+        self.no_reqs = None                            # why the REQs could not be read: `of` is unknown then
+        try:
+            if (config.home() / "eureka").is_dir():
+                for r in eureka_store.all_reqs(dirs_only=True):
+                    self.reqs.setdefault(self._id(webruns.repo_now(r, renames).get("repo")), []).append(r)
+        except Exception as e:  # noqa: BLE001 - the tasks' and jobs' counts go on
+            self.no_reqs, self.reqs = f"REQs unreadable: {type(e).__name__}: {e}", {}
+            print(f"termidle: {self.no_reqs}", file=sys.stderr)
 
     def _id(self, path):
         if not isinstance(path, str) or not path:
@@ -138,13 +163,41 @@ class Work:
             cwd = os.path.dirname(cwd)
         return out - {None}
 
-    @staticmethod
-    def _runs(jid, status):
-        return status in jobs.ACTIVE and jobs.Job(config.jobs_dir() / jid).status() in jobs.ACTIVE
+    def _runs(self, jid, status):
+        """Does the job `jid`, recorded as `status`, still run? Asked once per look (it may cost a `ps`)."""
+        if status not in jobs.ACTIVE:
+            return False
+        if jid not in self.live:
+            self.live[jid] = jobs.Job(config.jobs_dir() / jid).status() in jobs.ACTIVE
+        return self.live[jid]
+
+    def _last_runs(self, js):
+        meta, status = webruns.job_state(js[-1]) if js else (None, None)
+        return meta is not None and self._runs(js[-1], status)
+
+    def repos(self):
+        """The identities of every folder a task, a task-less job or a REQ names."""
+        return (set(self.tasks) | set(self.jobs) | set(self.reqs)) - {None}
+
+    def counts(self, who):
+        """{"jobs": running, "queued": tasks, "reqs": working} of the repo `who`."""
+        n = sum(self._runs(jid, status) for jid, status in self.jobs.get(who, ()))
+        queued = 0
+        for d in self.tasks.get(who, ()):
+            if d.get("mode") == "plan" or d.get("status") in webruns.FINAL:
+                continue
+            if d.get("status") == "queued":
+                queued += 1
+                continue
+            js = [j for j in d.get("jobs") or [] if isinstance(j, str)]
+            n += self._last_runs(js)
+        return {"jobs": n, "queued": queued, "reqs": sum(r.get("state") == "working" for r in self.reqs.get(who, ()))}
 
     def of(self, who):
         """(does something run or wait in the queue?, open tasks, open REQs, {ids of every job}, {(id, status) of every
-        task and REQ}) of the repo `who`."""
+        task and REQ}) of the repo `who`. Raises when the REQs could not be read: unknown, never quiet."""
+        if self.no_reqs:
+            raise OSError(self.no_reqs)
         reqs = [(str(r.get("id")), str(r.get("state"))) for r in self.reqs.get(who, ())]
         busy, n, ids, marks = any(st == "working" for _, st in reqs), 0, set(), set(reqs)
         for jid, status in self.jobs.get(who, ()):
@@ -157,8 +210,7 @@ class Work:
             if d.get("mode") == "plan" or d.get("status") in webruns.FINAL:
                 continue
             n += 1
-            meta, jst = webruns.job_state(js[-1]) if js else (None, None)
-            busy = busy or d.get("status") == "queued" or (meta is not None and self._runs(js[-1], jst))
+            busy = busy or d.get("status") == "queued" or self._last_runs(js)
         return busy, n, sum(st in eureka_store.OPEN for _, st in reqs), ids, marks
 
 
@@ -167,6 +219,7 @@ class _Repo:
         self.armed, self.since, self.sent = False, None, float("-inf")   # since: (monotonic, wall) of the quiet's start
         self.jobs, self.marks, self.own = None, None, False     # as of the last look at the work; an own turn since?
         self.paths, self.seen = set(), 0.0                      # the folder's names in its panes' started.json
+        self.live = {}                                          # the last look's {"turns": n, "background": n}
 
 
 class Watcher:
@@ -209,6 +262,8 @@ class Watcher:
         REQs, a question open?) of the repo `who`; `panes`: [(dir, started.json, activity.json)]."""
         got = [(self._pane(d, act), rec, act) for d, rec, act in panes]
         active = [(rec, act) for (st, _), rec, act in got if st == ACTIVE]
+        turns = sum(st == ACTIVE and not asks and act.get("state") != "idle" for (st, asks), _, act in got)
+        r.live = {"turns": turns, "background": len(active) - turns}
         if active:
             arms = any(act.get("agents") or act.get("state") == "idle" or not _own(rec, act) for rec, act in active)
             return ACTIVE, arms, False, 0, 0, False
@@ -220,9 +275,28 @@ class Watcher:
         r.jobs, r.marks, r.own = ids, marks, False
         return (ACTIVE if busy else QUIET), arms, began, n, reqs, any(g[0][1] for g in got)
 
+    def _count(self, found, work):
+        """{identity: counts} of the repos where something runs: the panes' of this look (`found`), `work()`'s for
+        every repo it names. What cannot be read counts as nothing."""
+        out, w = {}, None
+        try:
+            w = work()
+        except Exception as e:  # noqa: BLE001 - the panes' counts go on
+            print(f"termidle: {type(e).__name__}: {e}", file=sys.stderr)
+        for who in set(found) | (w.repos() if w else set()):
+            c = dict(self.repos[who].live) if who in found else {}
+            try:
+                c.update(w.counts(who) if w else {})
+            except Exception as e:  # noqa: BLE001 - one repo's failure never stops the others
+                print(f"termidle: {type(e).__name__}: {e}", file=sys.stderr)
+            c = {k: v for k, v in c.items() if v}
+            if c:
+                out[who] = c
+        return out
+
     def round(self):
         """One look, when it is due (`EVERY`); -> the texts posted."""
-        global _states
+        global _states, _running
         now = self.mono()
         if now < self.next:
             return []
@@ -244,6 +318,7 @@ class Watcher:
         for who, panes in found.items():
             r = self.repos.setdefault(who, _Repo())
             r.seen, r.paths = now, {rec["repo"] for _, rec, _ in panes}
+            r.live = {}
             state, name = None, os.path.basename(panes[0][1]["repo"].rstrip("/"))
             turns = [_own(rec, act) for _, rec, act in panes if (rec["pane"], act.get("turn")) in new]
             r.own = r.own or any(turns)
@@ -275,5 +350,5 @@ class Watcher:
                 del self.repos[who]
         dirs = {p[0] for p in live}
         self.clear = {d: m for d, m in self.clear.items() if d in dirs}
-        _states = out
+        _states, _running = out, self._count(found, work)
         return sent

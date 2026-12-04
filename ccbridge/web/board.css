@@ -281,6 +281,9 @@ border-bottom:0;border-radius:2px 2px 0 0}
 .tquiet{display:block;font-size:11px;color:var(--mu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tquiet::before{content:"\2713  ";color:var(--ok)}
 .tquiet.waiting{color:var(--needfg)}.tquiet.waiting::before{content:"\25CB  ";color:var(--need)}
+/* work runs in this repo: a turn, background work, jobs, the queue or a request (termidle) */
+.trunning{display:block;font-size:11px;color:var(--run);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.trunning::before{content:"\25B6  "}
 .tbody{flex:1;min-height:0;padding:4px 0 0 6px;background:var(--bg);overflow:hidden}
 .tnone{padding:16px;color:var(--mu);font-size:13px}
 @media (max-width: 900px){.term{grid-template-columns:minmax(0,1fr);height:auto}

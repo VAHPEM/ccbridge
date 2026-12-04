@@ -146,6 +146,7 @@
       if (repo) { S.at = { key: repo.key, path: repo.path }; S.gone = 0; if (S.open !== repo.key) openRepo(repo); return; }
       if (S.key) placeholder("Unknown repository: " + S.key);
       else placeholder(S.repos.length ? "Pick a repository on the left: a Claude Code session opens there (+ adds Claude Code or Terminal panes)." : "No repositories.");
+      A.pollMarkers();                                   // no open repo: the list's markers have their own read
     }
 
     /** The Terminal route shows `key` (null: none picked). Idempotent: the board calls it on every render. */

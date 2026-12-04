@@ -17,10 +17,10 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
 /** The fake board server's Contract A side. repos: [{key, name, path}]; panes: key -> [{state, exit_code, ...}] by pane
  *  number (0..6; a missing / null entry = a forgotten pane, not listed; 0 and 1 exist at first, stopped; opts.shell: 0 runs). newRepo: the answer of
  *  /api/term/repos/new (null: 501 "termrepos missing"); it is added to the repo list.
- *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet: its `quiet` (termidle). cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
+ *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet / running: termidle's. cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, reposVersion: "v1", waiting: {}, quiet: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+    secret: SECRET, reposVersion: "v1", waiting: {}, quiet: {}, running: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -54,6 +54,7 @@ function makeTermServer(opts) {
     }
     if (u.pathname === "/api/term/panes") {
       const key = u.searchParams.get("repo");
+      if (!key && u.searchParams.get("markers")) return answer(200, { repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running });
       if (!ts.panes[key]) return answer(404, { error: "unknown repo", repos_version: ts.reposVersion });
       const out = [];
       ts.panes[key].forEach((x, i) => {
@@ -65,7 +66,7 @@ function makeTermServer(opts) {
         if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
         out.push(e);
       });
-      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet });
+      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running });
     }
     if (u.pathname === "/api/term/repos/new") {
       if (method !== "POST") return answer(405, { error: "method not allowed" });

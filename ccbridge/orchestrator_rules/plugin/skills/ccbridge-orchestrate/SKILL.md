@@ -10,6 +10,8 @@ This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge
 ## 0. Tools
 - Run ccbridge from Bash; filter output (`| tail -n 20`, `board | grep -E ...`).
 - Ask Ve only with AskUserQuestion; never end a turn with a question in plain text (the Stop hook blocks it).
+- Before ending a turn with anything for Ve, do every step that runs on the Mac, costs nothing and can be undone; ask
+  Ve only for what only he can decide or do, with AskUserQuestion; never a list of things you could do yourself.
 - Repo work goes to workers; you edit: only the two exceptions in rules section 1; any doubt: a worker.
 - `ccbridge doctor` checks claude, login, paths, config, beacon. `ccbridge view <job>` / `tail <job>` show a
   job's window; prefer them to screenshots.

@@ -17,7 +17,7 @@ SCAN_MAX = 8000                       # characters of the message's end looked a
 FENCE = re.compile(r"\s{0,3}(?:[-*+] +|\d+[.)] +)?(`{3,}|~{3,})")
 DROP = re.compile(r"`[^`\n]*`|https?://\S+|\"[^\"\n]{0,300}\"|“[^”\n]{0,300}”|«[^»\n]{0,300}»"
                   r"|(?<!\w)'[^'\n]{1,200}'(?!\w)|‘[^’\n]{1,200}’(?!\w)")
-ITEM = re.compile(r"\s*(?:[-*+•] +|[*_]*\(?(?:\d{1,2}|[a-h])[.)][*_]* +)")
+ITEM = re.compile(r"\s*(?:[-*+•–] +|\d\ufe0f?\u20e3 *|[*_]*\(?(?:\d{1,2}|[a-h])[.)][*_]* +)")
 SENTENCE = re.compile(r"(?<=[.!?？…])[*_)\"']*\s+")
 YOU = r"(?:bạn|anh|chị|ve|you)"
 DECIDE = r"(?:chọn|quyết(?: định)?|duyệt|xác nhận|trả lời|cho biết|cho ý kiến|đồng ý|cho phép|chốt)"
@@ -258,10 +258,10 @@ WHY = re.compile(r"(?:why|how|vì sao|tại sao|sao|làm sao)\b")
 OPEN_INTRO = re.compile(r"\b(?:open|left|next|remaining|todo|questions?|còn|tiếp|câu hỏi|decisions?)\b")
 
 
-def _units(text):
+def _units(text, size=SCAN_MAX):
     """The end of `text` as [[paragraph number, is a list item, its lower-case text, its indent, does a block follow]]:
     wrapped lines joined; code blocks, tables and block quotes ("block"), inline code, quoted text and URLs are out."""
-    out, fence, para, size = [], None, 0, 0
+    out, fence, para = [], None, 0
     lines = []
     for ln in text.splitlines():
         m = FENCE.match(ln)
@@ -275,10 +275,10 @@ def _units(text):
             lines.append(None)
         else:
             lines.append(ln)
-    for ln in reversed(lines):                          # the last SCAN_MAX characters, whole lines
-        size += len(ln or "") + 1
+    for ln in reversed(lines):                          # the last `size` characters, whole lines
+        size -= len(ln or "") + 1
         out.append(ln and ln[-SCAN_MAX:])
-        if size > SCAN_MAX:
+        if size < 0:
             break
     lines, out = out[::-1], []
     joined = False                                      # does the next line continue the last unit?

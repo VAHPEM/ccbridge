@@ -586,8 +586,10 @@ instead of resuming; asks first in the page).
 - **Questions come as dialogs.** When a Claude pane (1-6) is about to end its turn with a question or a choice for you
   in plain text (Vietnamese or English, "?" or not), its Stop hook refuses once and tells Claude to ask with
   AskUserQuestion, so the pane shows as waiting. If it still ends without that dialog, the pane is marked waiting anyway,
-  unless its last line is `No question for Ve.` (how Claude says the refusal was a mistake). The
-  check is a set of text rules: it can miss an unusual wording. A turn is refused at most once, and not at all when it
+  unless its last line is `No question for Ve.` (how Claude says the refusal was a mistake). That line
+  does not count when the refused message had a list of things waiting for you ("Việc chờ Ve:", "Waiting for Ve:" and
+  items), or when its own message has one: the pane is then marked waiting; a turn that ends with such a list is refused
+  like a question. The check is a set of text rules: it can miss an unusual wording. A turn is refused at most once, and not at all when it
   already used AskUserQuestion. The Eureka pane is only marked, never refused.
 - **Waiting for you.** When a Claude pane asks you something (an AskUserQuestion dialog, a permission prompt, an
   input dialog, or a turn that ended with a question), its repo row shows "waiting for you: pane 1 permission", the

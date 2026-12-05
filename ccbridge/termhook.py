@@ -18,7 +18,8 @@ turn still waiting on a dialog has not) | `wait` (Notification `permission_promp
 Waiting for Ve (`ask`, with `ask_at`: the board's marker and macOS notification, `termwait`): `askq` (PreToolUse
 AskUserQuestion: "question", waiting) / `askdone` (its PostToolUse: answered, busy again) | `perm` (Notification
 `permission_prompt`: "permission") | `elicit` (`elicitation_dialog` / `elicitation_url_dialog`: "elicitation") |
-`stop`: "asked" when the turn's last assistant text asks Ve something in plain text (`asked`, `plain_question`: only
+`stop`: "asked" when the turn's last assistant text asks Ve something in plain text or ends with an open list of things
+waiting for Ve (`asked`, `plain_question`, `wait_list`: only
 that message, read from the end of `transcript_path`, bounded; only the boolean is kept, never text), else none. A
 turn that simply ended waits for nothing. A `perm` while a question is open is that dialog's own notification: it stays
 the same question. `prompt` / `start` clear it, `idle` keeps only "asked" (Esc on a dialog); a key that answers a
@@ -31,6 +32,9 @@ Eureka pane (role.json: it asks through `req ask`): there the question only mark
 `blocked`: when this hook refused a Stop of the current turn, until the next prompt or AskUserQuestion. The next Stop of
 that turn marks the pane "asked" whatever its text says (Claude may restate the choice in words no rule knows), unless
 its last line is NO_QUESTION, which REASON asks for when Claude was not asking: a wrong block leaves no false badge.
+`wait_list` (kept as long as `blocked`): the refused message had a list of things waiting for Ve (`wait_list`, only the
+boolean is kept). NO_QUESTION then clears nothing, nor when its own message has one: the pane is marked "asked" unless
+Claude used AskUserQuestion.
 `dialog`: when this turn last opened AskUserQuestion, until its end (the transcript's tail may no longer show it).
 An activity.json of the wrong shape counts as far as it is right (`_load`); the next event writes it whole again.
 Never fails the hook (exit 0 always). Standard library only.
@@ -52,9 +56,43 @@ STATES = {"start": "idle", "prompt": "busy", "stop": "idle", "idle": "idle", "wa
 ASKS = {"askq": "question", "perm": "permission", "elicit": "elicitation"}
 TAIL_MAX = 512 * 1024                 # bytes of the transcript read from its end for the turn's last assistant text
 NO_QUESTION = "No question for Ve."
-REASON = ("Your turn ends with a question or a choice for the user in plain text: they get no notification for it. Ask "
-          "the same question now with the AskUserQuestion tool (the same options, your recommended one first), then "
-          "end the turn. If you were not asking the user anything, end the turn with exactly this last line: " + NO_QUESTION)
+REASON = ("Your turn ends with a question, a choice or a list for Ve in plain text: Ve gets no notification for it. "
+          "First do yourself every listed step that runs on this Mac, costs nothing and can be undone. Then ask Ve with "
+          "the AskUserQuestion tool only what only Ve can decide or do (pushing, money, deleting outside the repo, a "
+          "choice of goal), your recommended option first, and end the turn. A message that lists things waiting for Ve "
+          "stays marked: the line below does not clear it, the pane shows Ve as waiting until Ve's next prompt, so ask "
+          "what is left with AskUserQuestion. Only if your message asks Ve nothing and "
+          "lists nothing waiting for Ve, end the turn with exactly this last line: " + NO_QUESTION)
+# The title of a list of things waiting for Ve, whole and in lower case (`termask._units`): what may stand before and
+# after the phrase is listed, so "done while waiting for Ve:" or "nothing waits for Ve:" is none
+_VE = r"(?:ve|bạn|anh|chị)"
+_DO_VI = (r"(?: (?:tự|làm|quyết(?: định)?|duyệt|chọn|chốt|xác nhận|trả lời|cho ý kiến|cung cấp|gửi|xem|giúp|hỗ trợ|xử lý"
+          r"|và|hoặc|hay))")
+_YOU = (r"(?:(?:ve|you)(?!')|(?:ve's|your) (?:input|decisions?|answers?|approval|action|call|choice|confirmation|ok"
+        r"|go-ahead|review|help))")
+_DO = (r"(?: to)?(?: (?:do|decide|approve|review|confirm|pick|choose|answer|check|run|send|provide|act|on|and|or))")
+WAIT_TITLE = (
+    r"\W*(?:\d{1,2}[.)] \W*)?(?:"
+    r"(?:(?:các|những|mấy|vài|hai|ba|[1-9]\d?|phần|còn|lại|việc|mục|thứ|điều|bước|danh sách|đang|vẫn|hiện) ){0,6}"
+    rf"(?:(?:chờ|đợi|cần|nhờ) (?:phía |bên )?{_VE}|{_VE} (?:cần|phải){_DO_VI}|(?:đến )?lượt (?:của )?{_VE}"
+    rf"|(?:(?<=việc )|(?<=phần )|(?<=còn lại ))(?:cho|của|dành cho) {_VE}){_DO_VI}{{0,4}}"
+    r"|(?:(?:still|now|currently|things?|items?|steps?|tasks?|work|actions?|what|what's|is|are|that|the|all|open|left"
+    r"|remaining|only|i|i'm|we|am|next|these|those|some|a few|few|several|one|two|three|four|five|[1-9]\d?) ){0,6}"
+    rf"(?:(?:(?:waiting|pending|blocked|waits?|wait) (?:for|on)|awaiting) {_YOU}|(?:needs?|needed)(?: from)? {_YOU}"
+    rf"|(?:(?<=things )|(?<=items )|(?<=steps )|(?<=tasks )|(?<=actions )|(?<=left )|(?<=remaining ))"
+    rf"for {_YOU}|for (?:ve|you) to do|to[ -]?do for (?:ve|you)"
+    rf"|(?<![\w ])for ve(?=\W*$)|(?:ve|you) (?:needs?|has|have) to(?={_DO}|:)|(?:it's )?(?:your|ve's) turn)(?:{_DO}{{1,4}}| to)?"
+    r")(?: now| today| hôm nay| khi rảnh)?"
+    r"(?:(?: \(|,| [—–-] )(?!\W*(?:none|nothing|không có|không còn)(?: gì)?\W*$)(?!.*\b(?:done|no longer|meanwhile|xong"
+    r"|trong lúc|resolved|closed|answered|cleared|fixed|merged|đã|hết|rồi)\b)[^:]{0,60})?")
+WAIT_HEAD = re.compile(WAIT_TITLE + r"[\s:)*_👇⬇↓\ufe0f]*$")
+WAIT_INLINE = re.compile(WAIT_TITLE + r"\W*:\W*1[.)] .+\W2[.)] ")       # "waiting for ve: (1) ..., (2) ..."
+CLOSED_ITEM = re.compile(r"\W*(?:n/?a|(?:all )?done|xong(?: hết| rồi)?|đã xong(?: hết)?|hết rồi)\W*$")
+# a short line that may follow a wait list the message ends with: a report / file path (inline code is "§"), a sign-off
+TRAILER = re.compile(r"\W*(?:(?:báo cáo|report|chi tiết|details?|kết quả|results?|logs?|files?|output|đường dẫn|paths?|xem"
+                     r"|see)[^.?!:\n]{0,24}:[ §]*\S{0,200}|[\w.~§-]*/[\w./~§-]+|(?:thanks|thank you|cảm ơn|cheers)\W*)$")
+WAIT_SCAN = 40000                      # characters of a message's end searched for a wait list (`termask`: 8000)
+_memo = [None, None]                   # ((text, rules), its `_wait_tail`): one message, looked at up to four times
 AGENTS_MAX = 64
 _termask = None                        # the module termask.py, once loaded
 DIGITS = tuple(b"%d" % i for i in range(1, 10))        # a permission dialog's shortcuts
@@ -133,9 +171,9 @@ def _text(entry):
                        and isinstance(b.get("text"), str))
 
 
-def plain_question(text):
-    """Does the end of `text` ask Ve something (`termask`, loaded only when a turn ends: `-I` keeps ccbridge's folder
-    off sys.path, so by its path)? False when it cannot be loaded."""
+def _rules():
+    """The module `termask`, loaded only when a turn ends (`-I` keeps ccbridge's folder off sys.path, so by its path),
+    or None when it cannot be loaded."""
     global _termask
     if _termask is None:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "termask.py")
@@ -144,9 +182,61 @@ def plain_question(text):
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
         except Exception:  # noqa: BLE001 - a checkout half updated must not fail a turn's end
-            return False
+            return None
         _termask = mod
-    return _termask.plain_question(text)
+    return _termask
+
+
+def plain_question(text):
+    """Does the end of `text` ask Ve something (`termask`)? False when the rules cannot be loaded."""
+    rules = _rules()
+    return rules.plain_question(text) if rules else False
+
+
+def wait_list(text, end=False):
+    """Has `text` an open list of things waiting for Ve (`_wait_tail`)? `end`: one the message ends with: after it only
+    short trailers (TRAILER, the NO_QUESTION line) and at most one other short paragraph. Never raises."""
+    try:
+        rules = _rules()
+        if _memo[0] != (text, rules):
+            _memo[:] = [None, _wait_tail(rules, text)]
+            _memo[0] = (text, rules)
+        tail = _memo[1]
+    except Exception:  # noqa: BLE001 - the hook never fails a turn
+        return False
+    if tail is None or not end:
+        return tail is not None
+    rest = [u for u in tail if u[2].strip() != NO_QUESTION.lower() and not (len(u[2]) < 240 and TRAILER.match(u[2]))]
+    return len(rest) < 2 and all(not u[1] and len(u[2]) < 300 for u in rest)
+
+
+def _wait_tail(rules, text):
+    """The units (`termask._units`, the last WAIT_SCAN characters) after the last list of `text` with a title
+    (WAIT_HEAD), then open items, a table or a block; None when there is none. One paragraph may stand between a title
+    with a colon (or a markdown heading) and its items."""
+    units, found, k = rules._units(text, WAIT_SCAN), None, 0
+    for i, (_, item, body, indent, block) in enumerate(units):
+        if i < k:                                       # an item of the list just found
+            continue
+        title, start = rules.SENTENCE.split(body)[-1], None
+        if WAIT_INLINE.match(body) or block and WAIT_HEAD.match(title):
+            found = i + 1
+            continue
+        below, colon = units[i + 1:i + 3], title.rstrip(" )*_").endswith(":")
+        if not below or not WAIT_HEAD.match(title) or any(rx.match(below[0][2]) for rx in (rules.NONE_ITEM, CLOSED_ITEM)) \
+                or rules.NOTHING.search(below[0][2]):
+            continue
+        if below[0][1]:
+            if not item or colon or below[0][3] > indent or body[:1].isdigit() and not below[0][2][:1].isdigit():
+                start = i + 1
+        elif colon and not item and len(below) > 1 and below[1][1]:
+            start = i + 2
+        if start:
+            k = start + 1
+            while k < len(units) and (units[k][1] or units[k][3] > units[start][3]):
+                k += 1
+            found = k
+    return None if found is None else units[found:]
 
 
 def _tail(path):
@@ -183,8 +273,10 @@ def _final(payload):
 
 
 def asked(payload):
-    """Did the turn that just ended ask Ve something in its last assistant text?"""
-    return plain_question(_final(payload))
+    """Did the turn that just ended ask Ve something in its last assistant text, or end with a list of things waiting
+    for Ve?"""
+    text = _final(payload)
+    return plain_question(text) or wait_list(text, end=True)
 
 
 def _no_question(payload):
@@ -193,6 +285,12 @@ def _no_question(payload):
         return _final(payload).strip().rpartition("\n")[2].strip() == NO_QUESTION
     except Exception:  # noqa: BLE001 - the hook never fails a turn
         return False
+
+
+def _cleared(doc, payload):
+    """Does NO_QUESTION take back the block (`doc`: activity.json)? Not when the refused message or this one has a
+    wait list."""
+    return not doc.get("wait_list") and _no_question(payload) and not wait_list(_final(payload))
 
 
 def used_dialog(d, payload):
@@ -248,6 +346,8 @@ def _load(d):
     out = {k: doc[k] for k in ("at", "turn", "first", "wait_at", "ask_at", "blocked", "dialog") if _is_time(doc.get(k))}
     right = {"state": tuple(STATES.values()), "ask": tuple(ASKS.values()) + ("asked",)}
     out.update((k, doc[k]) for k in right if doc.get(k) in right[k])
+    if doc.get("wait_list") is True:
+        out["wait_list"] = True
     if isinstance(doc.get("agents"), list):
         out["agents"] = [a for a in doc["agents"] if isinstance(a, str)]
     return out
@@ -269,7 +369,7 @@ def _ask(d, event, doc, payload, now):
         return ("asked", at) if at else (None, None)
     if event == "stop":
         if doc.get("blocked") and _goes_on(payload):
-            if _no_question(payload):
+            if _cleared(doc, payload):
                 return None, None
             return "asked", now                   # told to use AskUserQuestion, it did not: the question is still open
         try:
@@ -285,6 +385,7 @@ def _ask(d, event, doc, payload, now):
 def update(d, event, payload, blocked=False):
     """Record `event`; `blocked`: this Stop was refused, the turn goes on (busy: no restart, no "asked")."""
     path = os.path.join(d, "activity.json")
+    waits = blocked and wait_list(_final(payload))
     fd = os.open(os.path.join(d, "activity.lock"), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
@@ -301,14 +402,16 @@ def update(d, event, payload, blocked=False):
         first = now if event == "prompt" and not doc.get("turn") else doc.get("first")
         wait_at = now if event == "wait" else doc.get("wait_at") if state == "waiting" else None
         mine = doc.get("blocked")
+        waits = waits if blocked else doc.get("wait_list")
         if blocked:
             mine = now
-        elif event in ("start", "prompt", "askq") or (event == "stop" and (not _goes_on(payload) or _no_question(payload))):
+        elif event in ("start", "prompt", "askq") or (event == "stop" and (not _goes_on(payload) or _cleared(doc, payload))):
             mine = None
         dialog = now if event == "askq" else None if event in ("start", "prompt", "stop") else doc.get("dialog")
         _write(path, {"state": state, "event": event, "at": now, "agents": agents,
                       "turn": now if event == "prompt" else doc.get("turn"), "first": first, "wait_at": wait_at,
                       "ask": ask, "ask_at": ask_at, **({"blocked": mine} if mine else {}),
+                      **({"wait_list": True} if mine and waits else {}),
                       **({"dialog": dialog} if dialog else {})})
     finally:
         os.close(fd)

@@ -362,6 +362,36 @@ WITHOUT_YES_QUIET = {
     "thanks": "I couldn't have done it without your help, thanks.",
 }
 
+# a list of things waiting for Ve: these titles, followed by items
+WAIT_ITEMS = "\n1. Gửi thêm câu mẫu.\n2. Tạo remote rồi push."
+WAIT_TITLES = (
+    "**Việc chờ Ve:**", "## Việc chờ Ve", "**Việc chờ Ve**", "Chờ Ve:", "Cần Ve:", "Ve cần làm:", "### 3. Những việc còn chờ Ve",
+    "Còn 2 việc cần Ve quyết định:", "Việc Ve cần làm (không gấp):", "Đã merge xong. Chờ Ve:", "⏳ **Đang chờ Ve duyệt**:",
+    "Đến lượt Ve:", "Việc của Ve:", "Waiting for Ve:", "## Waiting for Ve", "**Needs Ve**", "For Ve to do:", "Your turn:",
+    "Still waiting on you:", "Things for Ve to decide:", "What I need from you:", "Needs your decision:",
+    "Waiting for Ve (not urgent):", "You need to do:", "Việc còn lại cho Ve:", "Awaiting Ve:", "Remaining for Ve:", "To do for Ve:", "Ve needs to:",
+    "Việc chờ Ve\n", "## Việc chờ Ve\n\nKhông gấp, làm lúc nào cũng được.\n",
+    # everyday variants: a comma / dash qualifier, counts and verbs, next steps / TODO, an emoji pointer
+    "Waiting for Ve (nothing urgent):", "Việc chờ Ve, không gấp:", "Two things are waiting for you:", "Next steps for you:",
+    "TODO for Ve:", "To-do for Ve:", "Waiting for Ve 👇", "These need Ve:", "Việc chờ Ve (mình không làm được):",
+    "Hai việc chờ Ve:", "Waiting for Ve – when you have time:")
+WAIT_LISTS = tuple(t + WAIT_ITEMS for t in WAIT_TITLES) + (
+    "- Đã xong: bản vá.\n- Chờ Ve:\n  - gửi câu mẫu\n  - push", "**2. Việc chờ Ve**\n- gửi câu mẫu\n- push",
+    "Waiting for Ve: (1) send samples, (2) push the branch.", "Waiting for Ve:\n\n| step | why |\n|---|---|\n| push | remote |",
+    "Việc chờ Ve:" + WAIT_ITEMS + "\n\nBáo cáo: out/report.md", "Waiting for Ve:\n– push the branch\n– pick the users",
+    "Waiting for Ve:\n1\ufe0f\u20e3 push the branch\n2\ufe0f\u20e3 pick the users")
+NO_WAIT_LISTS = tuple(t + WAIT_ITEMS for t in (
+    "Ve approved this yesterday:", "Ve đã duyệt hôm qua:", "Done while waiting for Ve:", "Nothing is waiting for Ve:",
+    "Không có gì chờ Ve:", "Việc không cần Ve:", "Không cần Ve làm gì thêm:", "Waiting for Ve (done):", "Việc chờ Ve (đã xong):",
+    "Steps that no longer need you:", "Waiting for the build:", "Chờ máy rảnh:", "What you asked for:", "Việc tiếp theo:",
+    "Waiting for Ve — meanwhile I fixed:", "Ve's notes:", "You have two new files:", "Waiting for venv:",
+    "Waiting for Ve (resolved):", "Việc chờ Ve (đã giải quyết):", "0 things waiting for Ve:", "Waiting for Ve (none):",
+    "Waiting for Ve, now merged:")) + (
+    "Waiting for Ve:\n- N/A", "Waiting for Ve:\n- All done.", "Chờ Ve:\n- Xong hết.", "Việc chờ Ve:\n- Không có gì", 
+    "Waiting for Ve.\n\nMerged today:\n- the parser", "Chờ Ve:\n- Không có", "## Waiting for Ve\n\nNothing.\n\n- merged the parser",
+    "1. Merged\n2. Waiting for Ve\n3. Docs", "The pane was waiting for Ve.", "Waiting for Ve:", "", "```\nWaiting for Ve:\n- push\n```",
+    "Merged:\n- the list titled \"Waiting for Ve\"\n- the parser")
+
 
 class TestPlainQuestion(unittest.TestCase):
     def test_without_yes_flagged(self):
@@ -554,6 +584,144 @@ class TestStopBlock(TermBase):
             self.assertTrue(self.stop())
             self.stop(text, stop_hook_active=True)
             self.assertEqual(self.act(), ("idle", "asked"), text)
+
+    LISTED = ("Bản đo đã xong, 40 test đạt.\n\n**Việc chờ Ve:**\n1. Nhắn mình \"đo lại\" khi máy rảnh để mình đo bản lớn.\n"
+              "2. Gửi thêm câu bị gán sai.\n3. Bạn chọn vài người dùng thử giúp mình nhé?\n4. Tạo remote rồi push.\n\n"
+              "Báo cáo: out/report.md")
+    LISTED_EN = "Measured.\n\n## Waiting for Ve\n- Push the branch.\n- Pick the trial users.\n\nWhich users should I invite?"
+    MARKED = "Danh sách đó chỉ để Ve biết.\n\nNo question for Ve."
+
+    def test_wait_list_marker_refused(self):
+        for text in (self.LISTED, self.LISTED_EN, unicodedata.normalize("NFD", self.LISTED)):
+            self.run_hook({}, "prompt")
+            self.assertTrue(self.stop(text))
+            self.assertEqual(self.act(), ("busy", None))
+            self.run_hook({"agent_id": "a1"}, "substart")                 # events of the steps it now does itself
+            self.run_hook({"agent_id": "a1"}, "substop")
+            for _ in range(2):                                            # another hook may keep the turn going once more
+                self.assertEqual(self.stop(self.MARKED, stop_hook_active=True), b"")
+                self.assertEqual(self.act(), ("idle", "asked"), text)
+        self.assertNotIn("remote", (self.d / "activity.json").read_text(), "only a boolean is kept")
+
+    def test_wait_list_marker_refused_from_the_transcript(self):
+        says = {"type": "assistant", "message": {"content": [{"type": "text", "text": self.LISTED}]}}
+        self.assertTrue(self.run_hook({"hook_event_name": "Stop", "transcript_path": self.transcript(self.USER, says)}))
+        self.stop(self.MARKED, stop_hook_active=True)
+        self.assertEqual(self.act(), ("idle", "asked"))
+
+    def test_wait_list_marker_ends_with_a_dialog_or_the_turn(self):
+        for event in ("askq", "prompt", "start"):
+            self.assertTrue(self.stop(self.LISTED))
+            self.run_hook({}, event)
+            self.assertNotIn("wait_list", json.loads((self.d / "activity.json").read_text()), event)
+            self.stop(self.MARKED, stop_hook_active=True)
+            self.assertEqual(self.act(), ("idle", None), event)
+
+    def test_wait_list_marker_titles(self):
+        for text in WAIT_LISTS:
+            for form in (text, unicodedata.normalize("NFD", text)):
+                with self.subTest(form):
+                    self.assertIs(termhook.wait_list(form), True)
+
+    def test_marker_still_ok_without_a_wait_list(self):
+        for text in (REPORTED, "Ve approved this yesterday:\n- the port\n\nShould I drop the old table?"):
+            self.run_hook({}, "prompt")
+            self.assertTrue(self.stop(self.LISTED))                       # an earlier turn's list does not count
+            self.run_hook({}, "prompt")
+            self.assertTrue(self.stop(text))
+            self.stop(self.MARKED, stop_hook_active=True)
+            self.assertEqual(self.act(), ("idle", None), text)
+
+    def test_marker_still_ok_titles_that_are_no_wait_list(self):
+        for text in NO_WAIT_LISTS:
+            with self.subTest(text):
+                self.assertIs(termhook.wait_list(text), False)
+
+    def test_marker_still_ok_when_the_list_check_fails(self):
+        for broken in (None, mock.Mock(_units=mock.Mock(side_effect=RuntimeError))):
+            with mock.patch.object(termhook, "_rules", return_value=broken):
+                self.assertIs(termhook.wait_list(self.LISTED), False)
+        self.assertIs(termhook.wait_list(None), False)
+
+    def test_wait_list_marker_bounded_time(self):
+        for text in ("việc " * 50000, "waiting for ve: 1. " * 9000, "- chờ ve:\n" * 30000, "chờ ve làm " * 20000,
+                     "waiting for ve (" * 9000, "the " * 50000 + "\n- a", "*" * 100000, " " * 100000 + "x",
+                     "\u2500" * 100000, "\u2500 " * 50000, "1. \u2500" * 25000, ":" * 100000, "\U0001f447" * 50000):
+            t0 = time.process_time()
+            termhook.wait_list(text)
+            self.assertLess(time.process_time() - t0, 2, text[:20])
+
+    def test_wait_list_in_the_marker_message_keeps_the_mark(self):
+        for final in ("**Waiting for Ve:**\n1. Push the branch.\n2. Pick the users.\n\n" + termhook.NO_QUESTION,
+                      "Đã xong.\n\nViệc chờ Ve:\n- push\n- chọn người dùng\n\nBáo cáo: out/r.md\n\n" + termhook.NO_QUESTION):
+            self.run_hook({}, "prompt")
+            self.assertTrue(self.stop("The parser is fixed.\n\nShould I drop the old table?"))
+            self.stop(final, stop_hook_active=True)
+            self.assertEqual(self.act(), ("idle", "asked"), final)
+
+    def test_wait_list_at_the_end_refused(self):
+        for title in ("**Việc chờ Ve:**", "Waiting for Ve:", "Needs Ve:", "Your turn:", "## Cần Ve"):
+            for tail in ("", "\n\nBáo cáo: out/report.md", "\n\n" + termhook.NO_QUESTION):
+                text = f"Measured.\n\n{title}\n1. Send more sentences.\n2. Push the branch.{tail}"
+                self.run_hook({}, "prompt")
+                self.assertTrue(self.stop(text), text)
+                self.assertEqual(self.act(), ("busy", None))
+                self.stop(self.MARKED, stop_hook_active=True)
+                self.assertEqual(self.act(), ("idle", "asked"), text)
+        self.run_hook({}, "prompt")                       # another hook kept the turn going: not refused, marked
+        self.assertEqual(self.stop("Waiting for Ve:\n- push\n- pick", stop_hook_active=True), b"")
+        self.assertEqual(self.act(), ("idle", "asked"))
+
+    def test_wait_list_at_the_end_not_for_reports(self):
+        for text in ("Waiting for Ve (resolved):\n- the port\n- the name", "Waiting for Ve:\n- N/A",
+                     "Done:\n- merged the parser\n- the docs", "## Report\n- tests pass\n- docs updated",
+                     "Ve approved this yesterday:\n- the port\n- the name", "Done while waiting for Ve:\n- a\n- b",
+                     "Waiting for Ve:\n- push\n- pick\n\n" + "Report. " * 60,
+                     "Waiting for Ve:\n- push\n\nThe parser:\n- fixed\n\nThe docs are updated.",
+                     "Waiting for Ve:\n- push\n\nMerged:\n- the parser\n- the docs"):
+            self.run_hook({}, "prompt")
+            self.assertEqual(self.stop(text), b"", text)
+            self.assertEqual(self.act(), ("idle", None), text)
+
+    def test_wait_list_then_trailers(self):
+        for title in ("**Việc của Ve:**", "Việc cho Ve:", "Phần của Ve:", "**For Ve:**", "Waiting for Ve:"):
+            for tail in ("\n\nBáo cáo: `out/report.md`\n\n" + termhook.NO_QUESTION, "\n\nReport: out/r.md\n\nThanks!",
+                         "\n\nout/r.md\n\nSee the log: `x.log`\n\n" + termhook.NO_QUESTION):
+                text = f"Measured.\n\n{title}\n1. Try the demo.\n2. Pick the users.\n3. Push the branch.{tail}"
+                self.run_hook({}, "prompt")
+                self.assertTrue(self.stop(text), text)            # refused at its first Stop
+                self.stop(text, stop_hook_active=True)
+                self.assertEqual(self.act(), ("idle", "asked"), text)
+        listed = "Waiting for Ve:\n- push\n- pick\n\n"
+        for tail in ("Report fixed in the parser\n\nThe docs were updated in the same pass.",
+                     "The parser:\n- fixed\n\n" + termhook.NO_QUESTION, "Report: " + "the parser is fixed. " * 20):
+            self.assertIs(termhook.wait_list(listed + tail, end=True), False, tail)
+        self.assertFalse(termhook.WAIT_HEAD.match("done for ve:"))
+
+    def test_wait_list_above_the_window_still_seen_bounded(self):
+        listed = "**Waiting for Ve:**\n1. Push the branch.\n2. Pick the users.\n\n"
+        self.assertIs(termhook.wait_list(listed + "The parser is fixed. " * 450), True)       # 9 KB below it
+        self.assertIs(termhook.wait_list(listed + "x\n" * (termhook.WAIT_SCAN // 2 + 10)), False)
+        self.assertIs(termhook.wait_list(listed + "The parser is fixed. " * 450, end=True), False)
+
+    def test_reason_do_it_yourself(self):
+        reason = json.loads(self.stop(self.LISTED))["reason"]
+        keys = ("First do yourself every listed step", "runs on this Mac, costs nothing and can be undone", "Then ask Ve",
+                "AskUserQuestion", "only what only Ve can decide or do", "pushing, money, deleting outside the repo, a choice of goal",
+                "asks Ve nothing and lists nothing waiting for Ve", "exactly this last line: No question for Ve.")
+        at = [reason.find(k) for k in keys]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at), "its own steps come before the question, the marker last")
+
+    def test_reason_wait_list_honest(self):
+        reason = json.loads(self.stop(self.LISTED))["reason"]
+        keys = ("AskUserQuestion", "lists things waiting for Ve stays marked", "the line below does not clear it",
+                "shows Ve as waiting until Ve's next prompt", "ask what is left with AskUserQuestion",
+                "exactly this last line: No question for Ve.")
+        at = [reason.find(k) for k in keys]
+        self.assertNotIn(-1, at)
+        self.assertEqual(at, sorted(at))
+        self.assertNotIn("then end with", reason.lower(), "no promise that the marker clears a wait list")
 
     def test_never_fails_when_termask_cannot_load(self):
         for broken in (None, "def plain_question(:\n", "raise RuntimeError('x')\n", "import nothing_like_this\n",

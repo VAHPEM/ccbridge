@@ -9,11 +9,13 @@ repo's own panes the stop + move + migrate run detached after this command retur
 the same conversations in the new path; the outcome is the repo's rename status, shown by `repo list` and the
 Terminal tab, and a line in ~/.ccbridge/term/rename.log). `repo delete <path-or-name> --confirm <name>` moves the
 folder to the macOS Trash (`termdelete`: refusals, panes stopped, registry and pane state cleaned; refused from one of
-the repo's own panes). `new`, `rename` and `delete` write, so they are guarded like every orchestrator command that
+the repo's own panes), and moves the repo's task history too. `repo forget <path> [--confirm NAME]` moves the task
+history of a repo whose folder is gone (`termforget`; no --confirm: prints what would move). `new`, `rename`, `delete`
+and `forget` write, so they are guarded like every orchestrator command that
 writes (`refuse_inside_worker`)."""
 import json
 
-from . import orchestrator, termdelete, termrepos
+from . import orchestrator, termdelete, termforget, termrepos
 from .cli_base import UsageError
 
 
@@ -39,6 +41,22 @@ def cmd_repo(args):
         if args.op == "delete":
             r = termdelete.delete(args.repo, confirm_name=args.confirm, from_cli=True)
             print(f"deleted {r['name']}: {r['path']} moved to the Trash ({r['trashed_to']})")
+            if r.get("history_trashed_to"):
+                print(f"  its task history moved to {r['history_trashed_to']}")
+            if r.get("history_error"):
+                print(f"  history NOT moved: {r['history_error']}")
+            return 0
+        if args.op == "forget":
+            if args.confirm is None:
+                p = termforget.preview(args.path)
+                h = p["history"]
+                print(f"{p['name']}: {p['path']} ({p['unlisted'] or 'folder exists'}): {h['tasks']} dossier(s), "
+                      f"{h['open']} open")
+                print(f"refused: {p['refusal']}" if p["refusal"] else
+                      f"would move to ~/.Trash/ccbridge history {p['name']} ...; repeat with --confirm {p['name']}")
+                return 0
+            r = termforget.forget(args.path, confirm_name=args.confirm)
+            print(f"forgot {r['name']}: {r['moved']} item(s) moved to {r['trashed_to']}")
             return 0
         r = termrepos.rename(args.repo, args.new_name)
     except ValueError as e:

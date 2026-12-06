@@ -11,8 +11,10 @@ neither be nor contain (the standard macOS user folders, `/Applications`, `/Syst
 `owner_alive(rec)`: the process of a "renaming" / "deleting" record still runs: same pid and, when recorded, the same
 start time (`jobs.proc_start`), so a reused pid never keeps a dead owner's mark alive. `owner_fields()`: what a new
 record stores (pid, pstart, a per-call token). Standard library only."""
+import hashlib
 import os
 import stat
+import time
 import uuid
 
 from . import config
@@ -136,6 +138,74 @@ def scratch_repo(real, home):
 def never_listed(path):
     """The Terminal tab never lists `/`, the home folder or a parent of it (identity, like `path_refusal`)."""
     return isinstance(path, str) and bool(path) and (same(path, os.sep) or inside(_real("~"), path))
+
+
+_HOME = {}      # {"key": expanded home, "at": monotonic time, "ids": set of (dev, ino) of home and its ancestors}
+_SEEN = {}      # path -> (identity of its folder, "ok" | "home") from the last `listable`; path -> key in `_KEYS`
+_KEYS = {}
+
+
+def _home_ids():
+    """Identities of the real home folder and of every ancestor (one `lstat` each, cached ~10 s per build)."""
+    key = os.path.expanduser("~")
+    now = time.monotonic()
+    if _HOME.get("key") != key or now - _HOME.get("at", -99) > 10:
+        p, ids = os.path.realpath(key), set()
+        while True:
+            i = ident(p, follow=False)
+            if i:
+                ids.add(i)
+            parent = os.path.dirname(p)
+            if parent == p:
+                break
+            p = parent
+        _HOME.update(key=key, at=now, ids=ids)
+    return _HOME["ids"]
+
+
+def listable(path):
+    """The Terminal tab lists a repo path: an existing directory that `never_listed` does not exclude.
+    One `os.stat` of the path (its identity against home's cached ancestor identities: `/`, home, its parents)."""
+    if not isinstance(path, str) or not path or "\0" in path:
+        return False
+    try:
+        st = os.stat(path)
+    except (OSError, ValueError):
+        _SEEN.pop(path, None)
+        return False
+    if not stat.S_ISDIR(st.st_mode):
+        _SEEN.pop(path, None)
+        return False
+    i = (st.st_dev, st.st_ino)
+    ok = i not in _home_ids()
+    if len(_SEEN) > 4096:
+        _SEEN.clear()
+        _KEYS.clear()
+    _SEEN[path] = (i, "ok" if ok else "home")
+    return ok
+
+
+def unlisted_why(path, ok):
+    """None when `ok` (= listable(path)); else "home" (`/`, the home folder or a parent of it) or "missing"."""
+    if ok:
+        return None
+    seen = _SEEN.get(path)
+    if seen is not None:
+        return "home" if seen[1] == "home" else "missing"
+    return "missing"
+
+
+def repo_key(path):
+    """The Terminal tab's repo key: sha256 of the real path, first 12 hex. After `listable(path)` the real path is
+    only recomputed when the folder's identity changed (or after ~10 s: a moved parent)."""
+    seen = _SEEN.get(path)
+    hit = _KEYS.get(path)
+    if seen is not None and hit is not None and hit[0] == seen[0] and time.monotonic() - hit[2] < 10:
+        return hit[1]
+    k = hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    if seen is not None:
+        _KEYS[path] = (seen[0], k, time.monotonic())
+    return k
 
 
 def same_folder(real, want):

@@ -22,7 +22,8 @@ folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Find
 `~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and
 the record. A failed move puts the pane state back; a delete whose process died is finished or undone by
 `finish_stale` on the next listing / create / delete. Every outcome goes to `~/.ccbridge/term/delete.log`.
--> {"name", "path", "trashed_to"}."""
+-> {"name", "path", "trashed_to", "history_trashed_to", "history_error"}: after the folder, the repo's task
+history moves too (`termforget`; its failure never undoes the folder move)."""
 import json
 import os
 import subprocess
@@ -382,6 +383,8 @@ def delete(path, *, confirm_name, mover=None, from_cli=False):
     """Move a known repo to the Trash (see the module doc). -> {"name", "path", "trashed_to"}; ValueError."""
     tr._finish_stale()
     real, name, ident = check(path, confirm_name, from_cli=from_cli)
+    from . import termforget
+    items = termforget.find(real)                          # identity, while the folder exists; moved after it
     try:
         trashed_to, kept = _do_delete(real, name, ident, mover or trash)
     except ValueError as e:
@@ -397,7 +400,7 @@ def delete(path, *, confirm_name, mover=None, from_cli=False):
             raise ValueError(f"delete failed, the folder is still at {real}: {type(e).__name__}: {e}") from e
         raise ValueError(f"delete failed after the move ({type(e).__name__}: {e}): check the Trash") from e
     tr._log_to("delete.log", f"ok {real} -> {trashed_to} (pane state: {kept})")
-    return {"name": name, "path": real, "trashed_to": trashed_to}
+    return {"name": name, "path": real, "trashed_to": trashed_to, **termforget.history_after_delete(real, items)}
 
 
 def preview(path):
@@ -405,7 +408,9 @@ def preview(path):
     real = tr.resolve(path)
     with tr._locked():
         why = refusal(real)
-    return {"name": os.path.basename(real), "path": real, "dirty": dirty(real) if not why else None, "refusal": why}
+    from . import termforget
+    return {"name": os.path.basename(real), "path": real, "dirty": dirty(real) if not why else None, "refusal": why,
+            "history": termforget.counts(termforget.find(real))}
 
 
 def web_delete(h, doc, rp):

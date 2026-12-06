@@ -77,14 +77,16 @@ class TestRenameBoardTimes(AliasBase):
 
     # F02
     def test_rename_board_reuse_deleted_repo_keeps_its_runs(self):
+        """(Name kept: the runs of the reused path's own task stay; the deleted repo's history is in the Trash.)"""
         self.run_at("t-deleted", self.x)
         self.delete(self.x)
         self.assertEqual(self.new(), self.x)
         self.run_at("t-second", self.x)
         y = self.rename(self.x, "y")
-        self.assertEqual(self.board(), {"new-repository": {"t-deleted"}, "y": {"t-second"}})
+        # Ve's decision: a deleted repo's history moves to the Trash with it; the reused path starts clean
+        self.assertEqual(self.board(), {"y": {"t-second"}})
         self.rename(y, "z")                                 # the chain keeps it so
-        self.assertEqual(self.board(), {"new-repository": {"t-deleted"}, "z": {"t-second"}})
+        self.assertEqual(self.board(), {"z": {"t-second"}})
 
     def test_rename_board_reuse_lower_bound_of_the_next_name(self):
         """What an earlier repo left at the NEW path is not moved on by the next rename; a delete counts without a birth

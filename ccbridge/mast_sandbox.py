@@ -188,12 +188,51 @@ def term_secret_rules():
     return list(dict.fromkeys(out))
 
 
-def worker_settings(mcp_opt_in=False):
+def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None):
     """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
     Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`mast_protect.worker_mcp_rules`,
-    R2 N1) unless the job opted in."""
+    R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
+    the line the coach's `logfilter hook-command` printed, which never exits 2); then written to a file
+    (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
+    allowed: the hook and the worker may read it)."""
     deny = term_secret_rules() + mast_protect.term_bash_rules() + mast_protect.worker_mcp_rules(opt_in=mcp_opt_in)
-    return json.dumps({"permissions": {"deny": deny}}, separators=(",", ":"))
+    if own_path:
+        home = _home_form(own_path)
+        deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
+            [f"Bash(*{p}*)" for p in [own_path] + ([home, "$HOME" + home[1:]] if home else [])]
+    out = {"permissions": {"deny": deny}}
+    if bash_hook:
+        out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
+    return json.dumps(out, separators=(",", ":"))
+
+
+def write_worker_settings(path, mcp_opt_in, bash_hook):
+    """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
+    name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
+    file never reaches a later session."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path))
+    os.replace(tmp, path)
+    return path
+
+
+def logfilter_file(co, path, logs, mcp_opt_in):
+    """A/B feature logfilter: the coach's `logfilter hook-command` line (`co`: `config.coach`) as the PreToolUse Bash
+    hook of the worker settings file `path` (full logs in `logs`) -> (hook line, None), or (None, why not)."""
+    from . import config
+    r = config.coach_run(co, ["logfilter", "hook-command", "--log-dir", logs, "--settings-file", path], timeout=60)
+    line = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
+    if not line or "\n" in line:
+        return None, (config.coach_failed("logfilter hook-command", r) if not line else
+                      "`logfilter hook-command` printed more than one line")
+    write_worker_settings(path, mcp_opt_in, line)
+    return line, None
 
 
 def write_guard(dirs, files, project=None):

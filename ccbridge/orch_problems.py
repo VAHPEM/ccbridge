@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from . import ledgerio, stream
+from . import config, contract, ledgerio, stream
 from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
@@ -23,8 +23,14 @@ def questions_text(cfg, t):
                    + (f"  options: {opts}" if opts else ""))
     for p in s["pending"]:
         out.append(f"  {p['id']} pending verification: {p['title']}\n    candidate: {p.get('candidate')}"
-                   + (f"\n    verify: {p['verify_cmd']}" if p.get("verify_cmd") else ""))
+                   + (f"\n    verify: {shown_verify(t, p)}" if p.get("verify_cmd") else ""))
     return "\n".join(out)
+
+
+def shown_verify(t, p):
+    """Ledger problem `p`'s verify as ccbridge shows it: a handoff task's original, not the coach's wrapper."""
+    orig, cmd = (t.data.get("handoff_verify") or {}).get(p["id"]), p.get("verify_cmd") or ""
+    return f"{orig}  (A/B feature handoff: run through the coach)" if orig and " handoff verify " in cmd else cmd
 
 
 def problems_text(cfg, t):
@@ -235,7 +241,8 @@ def add_problem(cfg, t, title, rationale, verify=None, allow_passing=False, why=
             f"{pid} was added but {r['failed_step']} failed: {r['error']}",
             f"Now: {pid} exists ({status}, verify {verify_now or '(none)'})." + (f" To finish it: {hint}" if hint else "")]))
     accepted = " (accepted at once: the run has problem_approval=human)" if r.get("proposed") else ""
-    return r, lines + [f"added {pid} [{status}]{accepted}: {title}", f"  verify: {verify_now or '(none)'}"]
+    more = maybe_wrap(cfg, t, pid, verify_now)[1] if verify_now else []     # check_verify_fails ran the original
+    return r, lines + [f"added {pid} [{status}]{accepted}: {title}", f"  verify: {verify_now or '(none)'}"] + more
 
 
 def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
@@ -256,15 +263,188 @@ def set_verify(cfg, t, problem, cmd, allow_passing=False, why=""):
                                 f"reopen {t.id} {problem} --note '...' --why '...'`) or add the finding as a new "
                                 f"problem (`ccbridge problem add {t.id} TITLE --rationale ... --verify CMD --why ...`)"
                                 "; nothing was changed, the verify was not run")
-    lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)
+    lines, _ = check_verify_fails(cfg, t, cmd, allow_passing)       # the original, never the handoff wrapper
+    co, off = _handoff(cfg, t)
     try:
-        ledger_op(cfg, t, "set_verify", problem=problem, verify=cmd)
+        _margin(cfg, t) if co else None
+        ledger_op(cfg, t, "set_verify", problem=problem, verify=wrap_verify(co, t, problem, cmd) if co else cmd)
     except OrchestratorError as e:
         kind = OperationFailed if isinstance(e, OperationFailed) else OrchestratorError   # helper crash: exit 1
         raise kind("\n".join(lines + [f"{e}; {problem}'s verify is unchanged "
-                                      f"({p.get('verify_cmd') or '(none)'})"
+                                      f"({shown_verify(t, p) or '(none)'})"
                                       if not str(e).startswith("ledger op '") else str(e)]))
-    old = p.get("verify_cmd")
+    old = (t.data.get("handoff_verify") or {}).get(problem) or p.get("verify_cmd")
+    t.update(lambda d: d.setdefault("handoff_verify", {}).update({problem: cmd}) if co else
+             (d.get("handoff_verify") or {}).pop(problem, None))
     t.log_decision("set verify", problem, f"{p['title']}\nOld verify: {old or '(none)'}\nNew verify: {cmd}\n"
-                   f"{lines[0].splitlines()[0]}", why)
-    return lines + [f"{problem} verify set (was {old or '(none)'})", f"  verify: {cmd}"]
+                   f"{lines[0].splitlines()[0]}" + ("\n" + WRAP_LINE.strip() if co else ""), why)
+    more = [WRAP_LINE] if co else _not_applied(t, "handoff", off) if off else []
+    return lines + [f"{problem} verify set (was {old or '(none)'})", f"  verify: {cmd}"] + more
+
+# --- A/B features `logfilter` / `handoff` (docs/ab-experiment.md "Features") ---------------------------------------
+MAST_WHY = ("a --mast worker's Bash sandbox lets commands write only in its working tree, and the coach's logs and "
+            "records live under coach_home outside it")
+
+
+def _not_applied(t, name, why):
+    t.note(f"A/B feature {name} not applied: {why}")
+    t.log_decision("feature not applied", name, why, "")
+    return [f"A/B feature {name} not applied: {why}"]
+
+
+def _handoff(cfg, t):
+    """-> (coach, why): coach (`config.coach`) when task `t`'s arm has `handoff` and it applies, else None with why
+    it does not ("" when the task has no such feature)."""
+    d = t.data
+    if "handoff" not in (d.get("features") or []):
+        return None, ""
+    if d.get("mast") or not d.get("base_commit"):
+        return None, MAST_WHY if d.get("mast") else "the task has no base commit (not a git checkout)"
+    co = config.coach(cfg)
+    why = co["problem"] or config.coach_lacks(co, "handoff")      # an older coach: no `handoff` command
+    return (None, why) if why else (co, "")
+
+
+def _hdir(co, t):
+    return os.path.join(co["home"], "handoff", t.id)
+
+
+def wrap_verify(co, t, pid, cmd):
+    """The verify command beacon runs for a handoff task (`config.coach_verify`: never changes its outcome)."""
+    return config.coach_verify(co, _hdir(co, t), t.data["base_commit"], pid, cmd)
+
+
+def _wrap_set(cfg, t, co, pid, cmd):
+    """Set problem `pid`'s verify to the wrapped `cmd` and remember the original in task.json `handoff_verify`."""
+    _margin(cfg, t)
+    ledger_op(cfg, t, "set_verify", problem=pid, verify=wrap_verify(co, t, pid, cmd))
+    t.update(lambda d: d.setdefault("handoff_verify", {}).update({pid: cmd}))
+
+
+def _margin(cfg, t):
+    """Once per task, before its first wrapped verify: the run's verify_timeout + `handoff_verify_margin` (the coach's
+    snapshot of the worktree runs inside it; propose's ledger-op timeout follows the run's verify_timeout)."""
+    m = float(cfg.get("handoff_verify_margin", 60))
+    if t.data.get("handoff_margin") or m <= 0:
+        return
+    vt = ((ledger_op(cfg, t, "config") or {}).get("config") or {}).get("verify_timeout")
+    vt = float(vt) if isinstance(vt, (int, float)) or str(vt or "").replace(".", "", 1).isdigit() else 100.0
+    ledger_op(cfg, t, "set_config", pairs=[("verify_timeout", f"{vt + m:g}")])
+    t.update(handoff_margin={"base": vt, "margin": m})
+    t.log_decision("config", t.id, f"verify_timeout={vt + m:g} (was {vt:g})", f"A/B feature handoff: +{m:g} s "
+                   "for the coach's snapshot of the worktree (config handoff_verify_margin)")
+
+
+WRAP_LINE = "  run through the coach's `handoff verify` (A/B feature handoff; the line above is the original)"
+
+
+def maybe_wrap(cfg, t, pid, cmd):
+    """`problem add --verify` / `set-verify`: for a handoff task, set the wrapped verify -> (done, lines)."""
+    co, why = _handoff(cfg, t)
+    if co is None:
+        return False, (_not_applied(t, "handoff", why) if why else [])
+    try:
+        _wrap_set(cfg, t, co, pid, cmd)
+    except OrchestratorError as e:
+        return False, _not_applied(t, "handoff", f"{pid}'s verify stays unwrapped: {e}")
+    t.log_decision("handoff verify", pid, f"Run through the coach's `handoff verify`; the original: {cmd}", "A/B "
+                   "feature handoff")
+    return True, [WRAP_LINE]
+
+
+def features_start(cfg, t, job, first):
+    """At a task job's start (`orch_tasks.start_task`, after beacon init): `logfilter` puts the coach's PreToolUse
+    hook into the worker's settings file, `handoff` wraps the checklist's verify commands (each start until task.json
+    `handoff_wrapped`). What did not apply is said in progress.md and decisions.md (`task show`). -> report lines."""
+    feats = [f for f in ("logfilter", "handoff") if f in (t.data.get("features") or [])]
+    if not feats:
+        return []
+    if t.data.get("mast"):
+        return _not_applied(t, ", ".join(feats), MAST_WHY) if first else []
+    out = []
+    if "logfilter" in feats:
+        out += _logfilter(cfg, t, job)
+    if "handoff" in feats and not t.data.get("handoff_wrapped"):
+        out += _handoff_checklist(cfg, t)
+    return out
+
+
+def _logfilter(cfg, t, job):
+    from . import mast_sandbox, runner
+    co = config.coach(cfg)
+    if co["problem"]:
+        return _not_applied(t, "logfilter", co["problem"])
+    path, logs = str(job.p("worker_settings.json")), os.path.join(co["home"], "logs", t.id)
+    line, why = mast_sandbox.logfilter_file(co, path, logs, runner.mcp_opt_in(job.meta))
+    if line is None:
+        return _not_applied(t, "logfilter", why)
+    job.update(settings_file=path, settings_hook=line)     # the runner rewrites the file from these at its start
+    t.note(f"A/B feature logfilter: job {job.id} has the coach's PreToolUse Bash hook ({path}); full logs in {logs}")
+    return [f"A/B feature logfilter: Bash hook in {path}; full logs in {logs}"]
+
+
+def _handoff_checklist(cfg, t):
+    """Wrap the open problems' verify commands not yet wrapped (`handoff_verify`; `_margin` first);
+    `handoff_wrapped` once nothing is left to retry."""
+    co, why = _handoff(cfg, t)
+    if co is None:
+        if not t.data.get("base_commit"):
+            t.update(handoff_wrapped=True)            # for good; a coach that is not usable now is retried
+        return _not_applied(t, "handoff", why)
+    try:
+        hv = t.data.get("handoff_verify") or {}
+        probs = [p for p in ledger_state(cfg, t)["problems"] if p.get("verify_cmd") and p["id"] not in hv
+                 and p.get("status") not in ("done", "abandoned")]
+    except (ledgerio.LedgerOpError, OrchestratorError) as e:
+        return _not_applied(t, "handoff", f"the ledger could not be read (retried at the next start): {e}")
+    done, failed = [], []
+    for p in probs:
+        try:
+            _wrap_set(cfg, t, co, p["id"], p["verify_cmd"])
+            done.append(f"{p['id']}: {p['verify_cmd']}")
+        except OrchestratorError as e:
+            failed.append(f"{p['id']}: {e}")
+    if done:
+        t.log_decision("handoff verify", ", ".join(x.partition(":")[0] for x in done),
+                       "Verify commands run through the coach's `handoff verify` (records in "
+                       f"{_hdir(co, t)}); the originals:\n" + "\n".join(done), "A/B feature handoff")
+    if not failed:
+        t.update(handoff_wrapped=True)
+    return ([f"A/B feature handoff: {len(done)} verify command(s) run through `handoff verify`"] if done else []) \
+        + (_not_applied(t, "handoff", "these verify commands stay unwrapped: " + "; ".join(failed)) if failed else [])
+
+
+def reject_note(cfg, t, problem, reason, args):
+    """`ccbridge verify T P --reject R [--failing-test T]... [--expected E] [--actual A] [--repro CMD]` -> (note,
+    report lines): for a handoff task the coach's `handoff reject` text, else (or when it fails) the reason with those
+    values on lines of their own."""
+    refuse_inside_worker()                   # before the coach writes a record, not only at the ledger write
+    fts = getattr(args, "failing_test", None)
+    fts = [fts] if isinstance(fts, str) else [x for x in fts or () if x]
+    vals = [(n, getattr(args, n)) for n in ("expected", "actual", "repro") if getattr(args, n, None)]
+    plain = "\n".join([reason] + [f"failing test: {x}" for x in fts]
+                      + [f"{'reproduce' if n == 'repro' else n}: {v}" for n, v in vals])
+    co, why = _handoff(cfg, t)
+    if co is None:
+        return plain, (_not_applied(t, "handoff", why) if why else [])
+    wd = t.data.get("workdir")
+    kv = [("dir", _hdir(co, t)), ("base", t.data["base_commit"]), ("problem", problem), ("reason", reason)] + \
+        [("failing-test", x) for x in fts] + vals + [("workdir", wd)]      # --name=value: a value may begin with -
+    r = config.coach_run(co, ["handoff", "reject"] + [f"--{n}={v}" for n, v in kv], cwd=wd)
+    text = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
+    return (text, []) if text else (plain, _not_applied(t, "handoff", config.coach_failed("handoff reject", r)
+                                                         + "; the note is the plain reason"))
+
+
+def handoff_status(cfg, t):
+    """`task continue` of a handoff task: the coach's `handoff status`, problems not settled, capped ("" if none)."""
+    co, _ = _handoff(cfg, t)
+    if co is None or not os.path.isdir(_hdir(co, t)):
+        return ""
+    wd = t.data.get("workdir")
+    r = config.coach_run(co, ["handoff", "status", f"--dir={_hdir(co, t)}", f"--workdir={wd}"], cwd=wd)
+    try:
+        keep = {p["id"] for p in ledger_state(cfg, t)["problems"] if p.get("status") not in ("done", "abandoned")}
+    except Exception:  # noqa: BLE001 - the ledger unreadable: every block, as the coach printed it
+        keep = None
+    return contract.handoff_section(r.stdout if r is not None and r.returncode == 0 else "", keep, _hdir(co, t))

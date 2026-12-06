@@ -7,14 +7,17 @@ The secret: 64 hex in `~/.ccbridge/term/board.secret` (file 0600, dir 0700), cre
 `rotate` (`ccbridge term open --rotate`). `ccbridge term open` hands it to Ve's browser in the URL fragment (never
 sent to a server, never logged); the page POSTs it once to `/api/term/login`, which answers with a cookie named
 `ccb_term_<port>` (`cookie_name`: the board's port in the name) whose value is 64 random hex, new on every login
-(never the secret, never derived from it), `HttpOnly; SameSite=Strict; Path=/api/term; Max-Age=MAX_AGE` (7 days).
+(never the secret, never derived from it), `HttpOnly; SameSite=Strict; Path=/api/term; Max-Age=MAX_AGE` (30 days).
 Server-side record (`logins.json`, 0600, under its flock `logins.lock`): sha256(value) -> {port, expiry, the
-secret's fingerprint}; a value is valid only on its port, before its expiry, while the secret it was minted under is
+secret's fingerprint, and `fixed` for a one-shot `ttl` login}; a value is valid only on its port, before its expiry, while the secret it was minted under is
 current, and while its record exists. `rotate` (new secret) and `revoke_all` (`ccbridge term logout`) drop every
 record: every cookie stops working at once, and the board server closes every open terminal WebSocket at its next
-check (`webterm.bridge`, R2 A05). Every comparison is `hmac.compare_digest` on bytes.
+check (`webterm.bridge`, R2 A05). Sliding renewal (`renew`): a browser login used on an authenticated `/api/term/*`
+request gets its record's expiry moved to now + MAX_AGE and the same cookie re-sent, at most once per RENEW_EVERY;
+never a `fixed` (one-shot) login, an expired, revoked, other-secret or other-port one. Every comparison is `hmac.compare_digest` on bytes.
 Browsers send a 127.0.0.1 cookie to every port (RFC 6265 8.5): another local server Ve's browser visits can still
-receive it; the port in the name, the 7 days and logout / rotate limit that, they do not prevent it.
+receive it; the port in the name and logout / rotate limit that, they do not prevent it. With sliding renewal a
+leaked value that keeps being used never expires: only logout / rotate bound it (the 30 days bound only an unused one).
 Standard library only."""
 import fcntl
 import hashlib
@@ -23,12 +26,15 @@ import json
 import os
 import re
 import secrets
+import shlex
 import time
+from pathlib import Path
 
 from . import config
 
 COOKIE = "ccb_term"                 # + "_<port>" (cookie_name)
-MAX_AGE = 7 * 24 * 3600
+MAX_AGE = 30 * 24 * 3600
+RENEW_EVERY = 24 * 3600             # a browser login's record is extended (and its cookie re-sent) at most this often
 MAX_LOGINS = 64                     # records kept (oldest dropped first)
 SECRET_RE = re.compile(r"[0-9a-f]{64}")
 COOKIE_RE = re.compile(r"[0-9a-f]{64}")
@@ -146,7 +152,8 @@ def revoke_all():
 def new_login(port, secret, ttl=None):
     """A fresh cookie value for `port`, recorded server-side (expired records pruned, at most MAX_LOGINS kept).
     `ttl` (seconds): a one-shot login (the CLI's, `eureka_pane`) that lives that long and drops no other record, so
-    it never evicts a browser login; it has the soonest expiry, so a later browser login evicts it first."""
+    it never evicts a browser login; it has the soonest expiry, so a later browser login evicts it first. Its record
+    is marked `fixed`: `renew` never extends it."""
     value, now = secrets.token_hex(32), time.time()
 
     def add(doc):
@@ -154,6 +161,7 @@ def new_login(port, secret, ttl=None):
         live[_digest(value)] = {"port": int(port), "exp": now + (MAX_AGE if ttl is None else float(ttl)),
                                 "fp": _fingerprint(secret)}
         if ttl is not None:
+            live[_digest(value)]["fixed"] = True
             return live
         keep = sorted(live.items(), key=lambda kv: kv[1]["exp"])[-MAX_LOGINS:]
         return dict(keep)
@@ -178,8 +186,53 @@ def login_cookie(given, port):
         return None
     if not hmac.compare_digest(given.encode("ascii"), want.encode("ascii")):
         return None
-    return (f"{cookie_name(port)}={new_login(port, want)}; HttpOnly; SameSite=Strict; Path=/api/term; "
-            f"Max-Age={MAX_AGE}")
+    return _set_cookie(port, new_login(port, want))
+
+
+def _set_cookie(port, value):
+    """The Set-Cookie value for cookie `value` on `port` (a login and its renewals send the same attributes)."""
+    return f"{cookie_name(port)}={value}; HttpOnly; SameSite=Strict; Path=/api/term; Max-Age={MAX_AGE}"
+
+
+def _due(doc, value, port, fp, now):
+    """The key of `value`'s record when it is a live, renewable browser login on `port` under the secret of
+    fingerprint `fp` whose last renewal is RENEW_EVERY old or more, else None. Constant time per comparison."""
+    dv, found = _digest(value).encode("ascii"), None
+    for k, rec in doc.items():
+        if not isinstance(rec, dict) or not isinstance(k, str) or not k.isascii():
+            continue
+        if hmac.compare_digest(dv, k.encode("ascii")) and rec.get("port") == int(port) \
+                and hmac.compare_digest(str(rec.get("fp")).encode(), fp) \
+                and rec.get("fixed", False) is False and now < _exp(rec) <= now + MAX_AGE - RENEW_EVERY:
+            found = k
+    return found
+
+
+def renew(value, port):
+    """Sliding renewal of the browser login of cookie `value` on `port` (the value `session` returned): when it is
+    due, its record's expiry -> now + MAX_AGE (under the flock, re-checked there) and the Set-Cookie value that
+    re-sends the same cookie is returned; else None and nothing is written (the board polls often). Never creates or
+    revives a record; never a `fixed` (one-shot), expired, revoked, other-port or other-secret one."""
+    want = read_secret()
+    if not want or not isinstance(value, str) or not COOKIE_RE.fullmatch(value):
+        return None
+    fp = _fingerprint(want).encode("ascii")
+    if _due(_logins(), value, port, fp, time.time()) is None:
+        return None                                        # the common case: a shared read, no write
+    done = []
+
+    def extend(doc):
+        now = time.time()
+        k = _due(doc, value, port, fp, now)
+        if k is not None:
+            doc[k] = dict(doc[k], exp=now + MAX_AGE)
+            done.append(k)
+        return doc
+    try:
+        _logins(extend)
+    except OSError:                                        # best effort: the request itself is still answered
+        return None
+    return _set_cookie(port, value) if done else None
 
 
 def cookies(header, port):
@@ -220,6 +273,17 @@ def cookie_ok(header, port):
 def still_valid(value, port):
     """The login of cookie `value` on `port` is still live (an open WebSocket re-checks it)."""
     return session(f"{cookie_name(port)}={value}", port) is not None
+
+
+def open_cmd():
+    """The lock page's command (a 401's "open"): this checkout's `bin/ccbridge term open`, home shown as `~`, so it
+    works in a fresh shell without ccbridge on PATH; `ccbridge term open` when the launcher is missing."""
+    exe = Path(__file__).resolve().parent.parent / "bin" / "ccbridge"
+    if not exe.is_file():
+        return "ccbridge term open"
+    p, home = str(exe), os.path.expanduser("~").rstrip("/")
+    shown = "~/" + shlex.quote(p[len(home) + 1:]) if home and p.startswith(home + "/") else shlex.quote(p)
+    return f"{shown} term open"
 
 
 def open_url(port, secret):

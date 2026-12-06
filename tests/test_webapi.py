@@ -275,7 +275,7 @@ class TestRuns(WebBase):
         self.assertEqual(set(repos), {"alpha", "beta", "other"})
         self.assertEqual(doc["repos"][0]["project"], "alpha")                 # updated newest first
         al = repos["alpha"]
-        self.assertEqual(set(al), {"project", "repo", "runs", "running", "needs", "waiting_on_orchestrator",
+        self.assertEqual(set(al), {"project", "repo", "listable", "unlisted", "runs", "running", "needs", "waiting_on_orchestrator",
                                    "updated", "active_plans", "last_run", "activity", "tokens", "tokens_7d",
                                    "tokens_24h", "tokens_1h", "panes", "panes_7d", "alerts", "audit"})
         audit = al["audit"]

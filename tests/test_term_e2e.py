@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 
 from term_helpers import WSClient, free_port, stop_all_hosts, wait_until
 
+OPEN = f"{Path(__file__).resolve().parent.parent / 'bin' / 'ccbridge'} term open"   # the server's HOME is a temp one
+
 ROOT = Path(__file__).resolve().parent.parent
 TIMEOUT = 30
 
@@ -113,7 +115,7 @@ class TestTermE2E(unittest.TestCase):
         self.assertEqual(st, 200, raw)
         attrs = [a.strip() for a in set_cookie.split(";")]
         self.assertEqual(sorted(attrs[1:]), sorted(["HttpOnly", "SameSite=Strict", "Path=/api/term",
-                                                    "Max-Age=604800"]))
+                                                    "Max-Age=2592000"]))
         self.assertNotIn(secret, set_cookie)
         return attrs[0]
 
@@ -124,7 +126,7 @@ class TestTermE2E(unittest.TestCase):
         return out
 
     def test_term_e2e_cookie_login_shell_pane_through_http_and_websocket(self):
-        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked"}))   # no cookie: locked
+        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked", "open": OPEN}))   # no cookie: locked
         secret = self.term_open()
         self.assertRegex(secret, r"^[0-9a-f]{64}$")
         self.assertEqual(self.req("/api/term/login", "POST", headers={"Origin": self.origin},
@@ -197,7 +199,7 @@ class TestTermE2E(unittest.TestCase):
 
         new = self.term_open("--rotate")                   # a new secret: the old cookie is refused at once
         self.assertNotEqual(new, secret)
-        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked"}))
+        self.assertEqual(self.api("/api/term/token"), (401, {"error": "locked", "open": OPEN}))
         self.assertEqual(self.req("/api/term/login", "POST", headers={"Origin": self.origin},
                                   body={"secret": secret})[0], 403)
         self.cookie = self.login(new)

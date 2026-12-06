@@ -15,7 +15,7 @@ never handed out: each build copies them, so the document of one build is its ca
 import os
 import time
 
-from . import config, resources, termwait, webcache, webparts, webread, webusage
+from . import config, resources, termguard, termwait, webcache, webparts, webread, webusage
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
@@ -208,7 +208,14 @@ def repos_of(runs, helpers, needs, now):
                 age = (today - h["day"]).days
                 if 0 <= age < ACTIVITY_DAYS:
                     act[ACTIVITY_DAYS - 1 - age] += 1
-        out.append((upd, {"project": proj, "repo": next((r["repo"] for r in rs if r["repo"]), ""),
+        repo = next((r["repo"] for r in rs if r["repo"]), "")
+        ok = termguard.listable(repo)                 # one stat per project, no subprocess
+        row = {"project": proj, "repo": repo, "listable": ok}
+        if ok:
+            row["term_key"] = termguard.repo_key(repo)
+        else:
+            row["unlisted"] = termguard.unlisted_why(repo, ok)
+        out.append((upd, {**row,
                           "runs": len(rs), "running": sum(1 for r in rs if r["status"] == "running"),
                           "needs": sum(1 for n in needs if n["project"] == proj and n["who"] == "ve"),
                           "waiting_on_orchestrator": sum(1 for n in needs if n["project"] == proj

@@ -53,10 +53,16 @@
   const TOKEN_RE = /^[0-9a-f]{64}$/;
   const RENAME_STATES = ["renaming", "failed", "partial"];   // a successful rename shows nothing (rename.log has it)
   const SECRET_RE = /^[0-9a-f]{64}$/;
-  const OPEN_CMD = "ccbridge term open";
+  const OPEN_CMD = "ccbridge term open";   // fallback; a 401's "open" names the serving checkout's bin/ccbridge
+  const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;   // no control characters; non-ASCII paths pass (shown as text)
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
     "this Mac run the command below; it opens this page with the secret, which this browser then keeps as a " +
-    "cookie (30 days).";
+    "cookie (30 days, renewed while you use this tab).";
+  /** A 401 body's text -> its "open" command (the path of the ccbridge serving this board, home as ~), or null. */
+  function openCmdOf(text) {
+    try { const j = JSON.parse(text); return j && typeof j.open === "string" && OPEN_RE.test(j.open) ? j.open : null; }
+    catch (e) { return null; }
+  }
   const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
@@ -294,6 +300,6 @@
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
-  Object.assign(L, LOGIC, { LOGIC, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+  Object.assign(L, LOGIC, { LOGIC, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, AUTO_STOP_HIDDEN });
 })();

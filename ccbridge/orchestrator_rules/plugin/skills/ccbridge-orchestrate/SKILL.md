@@ -63,7 +63,7 @@ independently verifiable done criterion (the behaviour, the test that fails with
 - No `verify:` = the candidate waits for YOUR verification. `--set verify_visibility=command` for engineering runs.
 - **A verify must fail on the base code**: run each in the base checkout first. One that passes cannot tell done
   from not done: require test names the worker must add (`pytest -k <keyword>`, exit 5 when none exist) or a phrase
-  not there yet. Verifies run targeted tests, never the whole suite.
+  not there yet. Verifies run targeted tests, never the whole suite; no `rg` on the verifier PATH: use grep.
 - `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
   `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
   expected exit code.
@@ -138,7 +138,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   keeps the branch: hand it back to a worker (`task continue --note`). Read finish's output: a `.beacon-bak` that
   differs from its file (or `.beacon-bak.old*`) is kept and named; compare before deleting anything. Read-only
   tasks finish with `--no-commit`.
-- Main moved (check before finish): the worker (`problem add` or `task continue --note`) runs `git merge --no-commit
+- Main moved (check before finish; ask for it in the last round only; a staged merge cannot be redone: finish first): the worker (`problem add` or `task continue --note`) runs `git merge --no-commit
   --no-ff main`, resolves, re-runs related tests, leaves it staged; finish completes the merge commit. Moved again: finish
   commits the branch and refuses the merge; the worker merges main again (never reset, abort or `stash -u`). If main
   changed `CLAUDE.md`, compare the kept `CLAUDE.md.beacon-bak` with `git show <old base>:CLAUDE.md` before deleting it.

@@ -74,6 +74,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   Access.
 - **Rule:** check the returned `trashed_to` or `~/.ccbridge/term/delete.log` (workers are denied that directory: the
   orchestrator or Ve reads it).
+- Also true for `repo forget`: read the printed / returned `trashed_to` folder's `manifest.json` (`moved`, `failed`,
+  `skipped`) by its direct path; listing `~/.Trash` fails.
 
 ## The board server is one process with many requests
 - **Trap:** using the pid to say who owns an operation.
@@ -103,6 +105,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** sessions rotate at 150k context (`beacon_defaults.max_session_context_tokens`; measurements in
   `docs/token-costs.md`). Use `--model sonnet` for mechanical tasks (docs, integration, small fixes); the default
   model for design, security and review.
+- The A/B experiment (`ccbridge/ab_experiment.py`, `docs/ab-experiment.md`) can give a new task an arm (a task showed
+  "A/B g5-1: arm sonnet"); `task new --model` or `--set` of an arm's key means no arm, but a task that must run on the
+  default model (security, design, review, research, docs) takes `--no-ab`.
 - A review of a diff that touches no invariant, security check or design question is mechanical: run it on Sonnet. Opus only for security / design reviews.
 
 ## Checklist verifies
@@ -124,6 +129,12 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** a pipeline's status is the last command's, so the pipe hides pytest's exit code: the verify passed
   while pytest failed.
 - **Rule:** run pytest with `-q -rN` and no pipe, or redirect to a file and test `$?`.
+- **Trap:** `rg` in a verify. **Showed up:** the beacon verifier's PATH has no `rg` (exit 127, "rg: command not found"; a
+  worker asked on 6 Dec). **Rule:** verifies use `grep` / python, never `rg`.
+- **Trap:** a fix round renames a file a review demo reads. **Showed up:** 6 Dec: the shared dialog moved from
+  `ccbridge/web/repo_dialog.js` to `board_repo_dialog.js`; the demo printed "demo could not run" and the problem's verify
+  failed on the finished code. **Rule:** when a round renames a file, update each demo that reads it and the problem's
+  verify (`ccbridge problem set-verify`) in the same round.
 
 ## Headless vs interactive transcripts
 - **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
@@ -239,6 +250,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** the worker runs `git merge --no-commit --no-ff main` in its worktree, resolves, re-tests and leaves the
   merge staged; `task finish` completes the merge commit. If main moves again, finish commits the branch and refuses
   the merge: the worker merges main again (never reset, abort or `git stash -u`).
+- **Trap:** a merge already staged cannot take main again (`fatal: You have not concluded your merge`). On 6 Dec a
+  worker applied main's diff by hand over it: the tree was right but `MERGE_HEAD` stayed the older main.
+  **Rule:** ask for the main merge only in the task's last round (after reviews / fix rounds); with a staged merge and
+  main moved again, finish the task (it commits the branch; its merge succeeds or is refused, then the worker merges
+  main again on the committed branch); never apply main's diff by hand, never edit `MERGE_HEAD`.
 - At finish, when main changed `CLAUDE.md`, teardown keeps `CLAUDE.md.beacon-bak` (it holds the old text, so it
   differs): compare it with `git show <old base>:CLAUDE.md` before deleting it.
 
@@ -520,3 +536,15 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## The lock pages show the checkout's own command
 - **Trap:** telling Ve to run `ccbridge term open`, but `ccbridge` is not on Ve's PATH.
 - **Rule:** the lock pages print the serving checkout's `bin/ccbridge term open`.
+
+## A new file under `ccbridge/web/` needs two more related tests
+- **Trap:** a task adding a board file runs only its own tests.
+- **Showed up:** on 6 Dec both workers' related lists missed `tests/test_board_split.py` (it pins the board's file list
+  and checks each file is needed at boot); only the whole suite caught it (2 failures).
+- **Rule:** adding a file under `ccbridge/web/` puts both `tests/test_board_split.py` and `tests/test_webapi.py` (it
+  checks served files / CSP) in the task's related tests.
+
+## Known limit: Repositories rows share a project by folder basename
+- `webparts.project_of` groups runs.json rows by the repo folder's basename: two repos with the same basename (two
+  `app` folders) share one row whose `repo` is one of them. Remove from list acts on that path; the row then shows the
+  other repo.

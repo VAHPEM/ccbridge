@@ -164,6 +164,24 @@ def _mac_row(row):
         row("OK", "labhand-mac", f"{cmd} ({src}) · {_version_of(path)}")
 
 
+def _coach_row(cfg, row):
+    """agent-usage-coach (A/B features logfilter / handoff): interpreter, package folder, `logfilter hook-command`,
+    `handoff --help` (an older coach has no `handoff`)."""
+    co = config.coach(cfg)
+    if co["problem"]:
+        row("WARN", "coach", f"not usable, A/B features logfilter / handoff are not applied: {co['problem']}")
+        return
+    r = config.coach_run(co, ["logfilter", "hook-command", "--log-dir", os.path.join(co["home"], "logs", "doctor")],
+                         timeout=60)
+    ok = r is not None and r.returncode == 0 and (r.stdout or "").strip()
+    lacks = config.coach_lacks(co, "handoff")
+    head = f"{co['pkg']} · {co['python']} {'.'.join(map(str, co['version']))} · "
+    row("OK" if ok else "WARN", "coach", head + ("`logfilter hook-command` answers" if ok else
+                                                config.coach_failed("logfilter hook-command", r) + ": not usable"))
+    row("WARN" if lacks else "OK", "coach", head + (f"{lacks}: handoff not applied" if lacks else
+                                                    "`handoff --help` answers"))
+
+
 def cmd_doctor(args):
     cfg = config.load()
     rows = []
@@ -220,6 +238,7 @@ def cmd_doctor(args):
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "board started by launchd", f"could not tell: {e}")
     _mac_row(row)
+    _coach_row(cfg, row)
     from .cli_stray import stray_rows
     stray_rows(row)     # pol-rev5 F4: started while a job ran, outside its dir, alive after it ended
     waits = orchestrator.usage_waits(cfg)

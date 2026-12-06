@@ -103,6 +103,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** sessions rotate at 150k context (`beacon_defaults.max_session_context_tokens`; measurements in
   `docs/token-costs.md`). Use `--model sonnet` for mechanical tasks (docs, integration, small fixes); the default
   model for design, security and review.
+- A review of a diff that touches no invariant, security check or design question is mechanical: run it on Sonnet. Opus only for security / design reviews.
 
 ## Checklist verifies
 - **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.
@@ -511,3 +512,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A failed `ps` is "could not look", never "gone"
 - **Trap:** reading a failed, timed-out or tagless `ps` as proof that nothing runs.
 - **Rule:** three answers (alive / gone / unknown); act on "gone" only (`proctree.lives`, `kill_orphans`).
+
+## `/api/term/*` has two routers
+- **Trap:** `graphserver.answer` dispatches `weblogs.route` before `webterm.route`, so an auth side effect added only in `webterm.route` (sliding cookie renewal) skips the Log tab's answers. The independent review caught it (F1) with a demo.
+- **Rule:** an auth side effect goes into both routes (or one shared helper); test it through `graphserver.answer` on a `weblogs` path too.
+
+## The lock pages show the checkout's own command
+- **Trap:** telling Ve to run `ccbridge term open`, but `ccbridge` is not on Ve's PATH.
+- **Rule:** the lock pages print the serving checkout's `bin/ccbridge term open`.

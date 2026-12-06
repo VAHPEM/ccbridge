@@ -129,15 +129,40 @@ SUBAGENT_RULES = """\
 """
 
 NOTE_HEADING = "# Note from the orchestrator for this session"
+HANDOFF_HEADING = "# Handoff from the last review"
 
 
-def beacon_prompt(task_id, spec, limit=16000, note=""):
-    """The contract + spec appended to a task session; `note` (from `task continue --note`) goes last."""
+HANDOFF_LIMIT = 3000
+
+
+def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
+    """The coach's `handoff status` output for the prompt: only the blocks (from a line `P<n> round ...` to the next)
+    of problems in `keep` (None: all), cut at `limit` characters, the cut naming the records' folder `where`."""
+    import re
+    blocks = []
+    for ln in (text or "").strip().splitlines():
+        m = re.match(r"(P\d+) round \d", ln)
+        if m or not blocks:
+            blocks.append((m.group(1) if m else None, []))
+        blocks[-1][1].append(ln)
+    out = "\n".join(ln for pid, lines in blocks if keep is None or pid is None or pid in keep for ln in lines)
+    if len(out) > limit:
+        where = where or "the coach's records"
+        out = out[:limit].rsplit("\n", 1)[0] + f"\n… (cut at {limit} characters; every record is in {where})"
+    return out
+
+
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff=""):
+    """The contract + spec appended to a task session; `handoff` (the coach's `handoff status`, A/B feature handoff),
+    then `note` (from `task continue --note`) go last."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+    handoff = (handoff or "").strip()
+    if handoff:
+        out = out.rstrip("\n") + f"\n\n{HANDOFF_HEADING}\n{handoff}\n"
     note = (note or "").strip()
     if note:
         out = out.rstrip("\n") + f"\n\n{NOTE_HEADING}\n{note}\n"

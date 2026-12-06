@@ -326,3 +326,7 @@ color:var(--ac);cursor:pointer}
 .eureq,.eumore{background:none;border:0;padding:0;color:var(--ac);cursor:pointer;font:12px var(--m)}
 .eumore{display:block;padding:6px 16px;font-family:inherit}
 .chip.t-ok{color:var(--ok);border-color:var(--ok)}.chip.t-run{color:var(--run);border-color:var(--run)}.chip.t-bad{color:var(--bad);border-color:var(--bad)}
+.rdlg{position:fixed;z-index:20;top:72px}
+.repo h3 .rdel{display:flex;align-items:center;justify-content:center;width:24px;height:26px;padding:0;border:0;border-radius:4px;background:none;color:var(--mu);cursor:pointer}
+.repo h3 .rdel:hover,.repo h3 .rdel:focus-visible{color:var(--bad);background:color-mix(in srgb,var(--bad) 15%,transparent)}
+.repo h3 .rrm{font-size:12px;margin-left:auto}.repo h3 .rmark{font-size:12px;cursor:default}

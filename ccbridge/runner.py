@@ -81,6 +81,7 @@ def claude_command(meta, cfg, prompt):
         cmd += ["--max-turns", str(int(meta["max_turns"]))]
     if meta.get("strict_mcp"):
         cmd.append("--strict-mcp-config")       # no --mcp-config with it: no MCP server at all
+    cmd += mcp_args(meta, cfg)
     if meta.get("setting_sources") is not None:  # "" = no user / project / local settings can widen the job
         cmd += ["--setting-sources", str(meta["setting_sources"])]
     for flag, key in (("--allowedTools", "allowed_tools"), ("--disallowedTools", "disallowed_tools")):
@@ -106,7 +107,7 @@ BEACON_BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
 # 2.1.325 (2026-11-16), both run headless in auto mode with no allow rule, and beacon's hooks and deny rules
 # apply inside them. An allow rule would only skip the auto-mode classifier, which refused subagents aimed at
 # beacon's files; in another permission mode (Ve's explicit choice) the contract says to do the work inline.
-def beacon_command(meta, append_prompt=None):
+def beacon_command(meta, append_prompt=None, cfg=None):
     cmd = [meta["beacon_python"], "-c", BEACON_BOOT, meta["beacon_home"], "watch", "--run", meta["beacon_run"],
            "--cwd", meta["cwd"], "--no-prompts"]
     if meta.get("permission_mode"):
@@ -115,15 +116,26 @@ def beacon_command(meta, append_prompt=None):
         cmd += ["--model", meta["model"]]
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
     # the Terminal secrets dir and desktop / file MCP tools (`mast_sandbox.worker_settings`); beacon passes none itself.
-    cmd += ["--extra", "--settings", mast_sandbox.worker_settings(mcp_opt_in(meta)), chrome_flag(meta)]
+    # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
+    cmd += ["--extra", "--settings", meta.get("settings_file") or mast_sandbox.worker_settings(mcp_opt_in(meta)),
+            chrome_flag(meta)]
+    cmd += mcp_args(meta, cfg)
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
     return cmd
 
 
-def mcp_opt_in(meta):
-    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
-    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
+mcp_opt_in = mast_sandbox.mcp_opt_in   # orch_problems calls it here
+
+
+def mcp_args(meta, cfg=None):
+    """The MCP part of a worker's argv (`mast_sandbox.mcp_args`, G-9 T4)."""
+    return mast_sandbox.mcp_args(meta, config.load() if cfg is None else cfg)
+
+
+def mcp_env(meta, cfg=None):
+    """On top of child_env for a trimmed job (`mast_sandbox.mcp_env`)."""
+    return mast_sandbox.mcp_env(meta, config.load() if cfg is None else cfg)
 
 
 def append_prompt_of(job):
@@ -218,11 +230,12 @@ def stop_requested(job):
     return job.p("stop.requested").exists()
 
 
-def spawn_child(job, cmd, cwd, err, state):
+def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
     writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
+    env.update(extra_env or {})     # mcp_env
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
@@ -242,7 +255,7 @@ def run_claude(job, meta, cfg, state):
     last_result = None
     with open(job.p("stream.jsonl"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = spawn_child(job, cmd, meta["cwd"], err, state)
+        child = spawn_child(job, cmd, meta["cwd"], err, state, mcp_env(meta, cfg))
         for line in child.stdout:
             out.write(line)
             out.flush()
@@ -271,13 +284,25 @@ def run_claude(job, meta, cfg, state):
     return status, result
 
 
+def fresh_settings(meta):
+    """A/B logfilter: the job's settings file rewritten at its start (0600, its own path denied to Edit / Write /
+    Bash), so an edit never carries over -> meta; when it cannot be written, meta without it (inline, no hook)."""
+    if meta.get("settings_file"):
+        try:
+            mast_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"))
+        except OSError:
+            return dict(meta, settings_file=None)
+    return meta
+
+
 def run_beacon(job, meta, cfg, state):
-    cmd = beacon_command(meta, append_prompt_of(job))
+    meta = fresh_settings(meta)
+    cmd = beacon_command(meta, append_prompt_of(job), cfg)
     # the run's sessions so far: the ones added from now on are this job's (`jobtokens`: its token usage)
     job.update(**{jobtokens.BEFORE_KEY: jobtokens.session_names(meta.get("beacon_run"))})
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = spawn_child(job, cmd, meta["cwd"], err, state)
+        child = spawn_child(job, cmd, meta["cwd"], err, state, mcp_env(meta, cfg))
         for line in child.stdout:
             out.write(line)
             out.flush()

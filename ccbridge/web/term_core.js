@@ -8,7 +8,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { isStr, SECRET_RE, OPEN_CMD, TOKEN_RE, makeAdapter, VENDOR_CSS, VENDOR_JS, themeFrom, str } = L;
+  const { isStr, SECRET_RE, OPEN_CMD, openCmdOf, TOKEN_RE, makeAdapter, VENDOR_CSS, VENDOR_JS, themeFrom, str } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -65,8 +65,14 @@
     // ---- server calls (same origin, /api/term/ only)
     function lockedErr() { const e = new Error("locked"); e.status = 401; return e; }
     /** A 401 from the server: no (valid) cookie. Panes give way to the locked note. */
-    function setLocked() {
+    function setLocked(res) {
       S.token = null;
+      if (res) {                                    // the 401 names the command that works in a fresh shell
+        res.text().then((t) => {
+          const c = openCmdOf(t);
+          if (c && c !== S.openCmd) { S.openCmd = c; if (S.shown && S.locked) A.sync(); }
+        }).catch(() => {});
+      }
       if (S.locked) return;
       S.locked = true;
       if (S.shown) { A.closeRepo(); A.sync(); }
@@ -74,7 +80,7 @@
     /** The secret from the URL fragment -> POST /api/term/login (the answer sets the cookie); then unlocked. */
     function login(secret) {
       if (!isStr(secret) || !SECRET_RE.test(secret)) {
-        S.loginErr = "The link's secret is malformed: run " + OPEN_CMD + " again.";
+        S.loginErr = "The link's secret is malformed: run " + (S.openCmd || OPEN_CMD) + " again.";
         if (S.shown && S.locked) A.sync();
         return Promise.resolve(false);
       }
@@ -89,7 +95,7 @@
         })
         .catch((e) => {
           S.loginErr = "The link's secret was refused (" + String(e && e.message || e).slice(0, 80) + "): it may be " +
-            "an old one; run " + OPEN_CMD + " again.";
+            "an old one; run " + (S.openCmd || OPEN_CMD) + " again.";
           return false;
         })
         .then((ok) => { if (S.loginP === p) S.loginP = null; if (S.shown) A.sync(); return ok; });
@@ -102,7 +108,7 @@
       if (!S.tokenP) {
         S.tokenP = env.fetch("/api/term/token", { cache: "no-store", credentials: "same-origin", redirect: "error" })
           .then(async (res) => {
-            if (res.status === 401) { setLocked(); throw lockedErr(); }
+            if (res.status === 401) { setLocked(res); throw lockedErr(); }
             if (res.status !== 200) throw new Error("token refused (HTTP " + res.status + ")");
             const j = JSON.parse(await res.text());
             if (!j || !isStr(j.token) || !TOKEN_RE.test(j.token)) throw new Error("bad token answer");
@@ -119,7 +125,7 @@
       const opts = { method, headers: { "X-CCB-Token": tok }, cache: "no-store", credentials: "same-origin", redirect: "error" };
       if (body) { opts.headers["Content-Type"] = "application/json"; opts.body = JSON.stringify(body); }
       const res = await env.fetch(path, opts);
-      if (res.status === 401) { setLocked(); throw lockedErr(); }
+      if (res.status === 401) { setLocked(res); throw lockedErr(); }
       if (res.status === 403 && !retried) {                // a new server start: a new token, once
         if (S.token === tok) S.token = null;
         return api(method, path, body, true);

@@ -369,7 +369,10 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
     that died without recording its end, in a closed run, ended when it last wrote to its output, activity
     log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
-    older beacon). `repos`: one per project, newest activity first, with its run / running counts,
+    older beacon). `repos`: one per project, newest activity first, with `listable` (the folder is an existing directory
+    the Terminal tab lists), `unlisted` (`"missing"` or `"home"`, when not listable), `term_key` (the Terminal tab's repo
+    key, when listable; `POST /api/term/repos/delete {repo: term_key}`; a missing folder's history goes with
+    `POST /api/term/repos/forget {path, confirm?}`, same auth, a preview without `confirm`), its run / running counts,
     `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
     run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
@@ -497,8 +500,20 @@ good), warns when the repo has uncommitted changes, and asks for one click on **
 Every pane of the repo (0-6) stops, the folder goes to the Trash, the repo leaves the list and the view moves to the
 next repo; its pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new
 repo at the same path starts fresh. In the dialog the focus starts on **Cancel** (a stray Enter deletes nothing),
-Escape cancels, Enter presses the focused button, and Tab stays inside it.
-From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`. Refused (with the reason): `/`, your home
+Escape cancels, Enter presses the focused button, and Tab stays inside it. When the repo has task history (dossiers, ledger
+runs, job folders, leftover worktrees), the dialog adds "Its N runs' history goes to the Trash too." and the delete moves it
+there as well.
+The **Repositories tab** (the home page) has the same control on every row: a trash can ("Delete <name>…", the same dialog;
+it needs the Terminal login cookie, else it says to run `ccbridge term open`; it never opens the Terminal tab or a pane).
+A repo whose folder is gone (or the home folder, which is not a repo) shows "folder missing" / "home folder, not a repo"
+and **Remove from list…**: the dialog previews `/api/term/repos/forget` ("N runs' history moves to the Trash"), asks for one
+click, and the row leaves the list.
+From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
+(dossiers, run dirs, job dirs, leftover worktrees) into one Trash folder `~/.Trash/ccbridge history <name>
+<date time>` with a `manifest.json` (a restore is a move back); a failed history move never undoes the folder's
+(`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
+<path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
+the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
 folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macOS folders `~/Library`, `~/Documents`,
 `~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,
 `/System`, `/Library`, `/Users`, or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
@@ -700,14 +715,16 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   `Origin` required, so another site cannot log you in), which answers with the cookie `ccb_term_<port>`: a random
   value new at every login (never the secret, never derived from it), recorded server-side (only its SHA-256, in
   `~/.ccbridge/term/logins.json`) with its port and its expiry, valid only on that port, `HttpOnly` (no script reads
-  it), `SameSite=Strict` (never sent by another site's page), `Path=/api/term`, 7 days. `ccbridge term logout` and
+  it), `SameSite=Strict` (never sent by another site's page), `Path=/api/term`, 30 days, renewed while the tab is used
+  (at most once a day the server moves the login's expiry to 30 days from then and re-sends the same cookie; never a
+  one-shot CLI login). `ccbridge term logout` and
   `--rotate` revoke every login at once, and every open terminal WebSocket is closed (1008) within about a second
   (the server re-checks its login every second and before each keystroke it forwards). Secret, cookie and token are
   compared in constant time. **The limit:** browsers send a `127.0.0.1` cookie to every port of that address, so a
   local program on another port that gets your browser to visit it receives the cookie and could replay it here
   until it expires or you log out; the port in the name does not stop that.
 - **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop / close,
-  model / effort choices, New repository, Delete (`/api/term/repos/delete`) and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
+  model / effort choices, New repository, Delete (`/api/term/repos/delete`), Forget (`/api/term/repos/forget`) and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
   rest of the board) is public.
 - **On top of the cookie, the browser rules**: the board server answers only a loopback `Host` (`127.0.0.1`,
   `localhost`, `[::1]` with its port: against DNS rebinding); every start / stop / pane request carries a random
@@ -1304,7 +1321,7 @@ agent's PATH holds the python3 and git found when you installed it; re-run `inst
 installed before 4 Dec 2026 runs the board at background priority (`ps -o pri` of the server: 4), which makes it several
 times slower: re-run `install` once, then restart the board server (a running one, and its panes, keep the old
 priority). The
-Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
+Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 30 days, renewed while the tab is used); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 
 **The board is started by launchd whenever the agent is loaded.** macOS attributes a process's Automation requests

@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """CLI: the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`,
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
-from . import config, mast_taint, orchestrator, tasks
+from . import config, mast_taint, orch_problems, orchestrator, tasks   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
+from .orch_base import OrchestratorError
 
 
 # --- the orchestrator's answers -------------------------------------------------------------------
@@ -38,11 +39,51 @@ def cmd_verify(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
     accept = args.reject is None
-    note = args.note or ("verified by the orchestrator" if accept else args.reject)
-    orchestrator.ledger_op(cfg, t, "verify", problem=args.problem, accept=accept, note=note)
+    if accept and any(getattr(args, n, None) for n in ("failing_test", "expected", "actual", "repro")):
+        raise UsageError("--failing-test, --expected, --actual and --repro go with --reject")
+    if accept:
+        note = args.note or "verified by the orchestrator"
+    else:       # the reason first (a handoff task: the coach's `handoff reject` text), then --note: both kept
+        if "handoff" in (t.data.get("features") or []):
+            _refuse_not_pending(cfg, t, args.problem)      # the coach's record only for a reject beacon takes
+        note, lines = orch_problems.reject_note(cfg, t, args.problem, args.reject, args)
+        note += f"\n\n{args.note}" if args.note else ""
+        for ln in lines:
+            print(ln)
+    try:
+        orchestrator.ledger_op(cfg, t, "verify", problem=args.problem, accept=accept, note=note)
+    except BaseException:
+        if not accept:
+            _drop_record(cfg, t, note)
+        raise
     t.log_decision("verify" if accept else "reject", args.problem, note, args.why)
     print(f"{args.problem} {'accepted' if accept else 'rejected'} in {t.id}")
     return 0
+
+
+def _refuse_not_pending(cfg, t, pid):
+    """A handoff task's reject: refused (nothing recorded) unless `pid` is pending verification, as beacon requires."""
+    try:
+        pend = [p.get("id") for p in orchestrator.ledger_state(cfg, t).get("pending") or []]
+    except Exception as e:  # noqa: BLE001 - LedgerOpError, OrchestratorError: no reject without the ledger
+        raise OrchestratorError(f"verify refused: the ledger of {t.id} could not be read ({e}); nothing was recorded")
+    if pid not in pend:
+        raise OrchestratorError(f"verify refused: {pid} is not pending verification in {t.id} (pending: "
+                                f"{', '.join(pend) or 'none'}); nothing was recorded")
+
+
+def _drop_record(cfg, t, note):
+    """The ledger refused a reject after the coach recorded it: remove that record (`full record: PATH`, in the
+    task's handoff folder only) and its diff, so `handoff status` never shows a rejection that did not happen."""
+    import os
+    rec = next((ln.split(":", 1)[1].strip() for ln in note.splitlines() if ln.startswith("full record:")), "")
+    d = os.path.realpath(os.path.join(config.coach(cfg)["home"], "handoff", t.id))
+    if rec.endswith(".json") and os.path.dirname(os.path.realpath(rec)) == d:
+        for p in (rec, rec[:-5] + ".diff"):
+            try:
+                os.unlink(p)
+            except OSError:
+                pass
 
 
 def cmd_problems(args):

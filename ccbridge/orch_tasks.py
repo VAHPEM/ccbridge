@@ -16,7 +16,7 @@ from .orch_base import (
 from .orch_finish import backups_in, is_wired
 # check_mast is re-exported: orchestrator.check_mast
 from .orch_mast import auto_log, check_mast, hold_check, kept_on_failure, link_warning, _wire_mast  # noqa: F401
-from . import eureka_pane, orch_reqtasks
+from . import eureka_pane, orch_problems, orch_reqtasks
 
 
 # --- tasks ---------------------------------------------------------------------------------------
@@ -210,10 +210,10 @@ def start_task(t, cfg, window=True):
             if relinked:
                 t.note(f"relinked {', '.join(relinked)} into the worktree")
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note)
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=orch_problems.handoff_status(cfg, t))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
-        steps = []
-        if not os.path.exists(os.path.join(run, "ledger.db")):
+        steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
+        if first:
             steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
                                     d.get("sets"), defaults=config.beacon_default_sets(cfg)))
         wires = not d.get("pre_wired") and not d.get("wired")
@@ -235,6 +235,7 @@ def start_task(t, cfg, window=True):
         elif d.get("allow_mac") and d.get("pre_wired") and not _has_mac_server(wd):
             out.append("WARNING: --allow-mac not applied: the project was wired before this task (setup-project "
                        "skipped) and its .mcp.json has no labhand-mac server")
+        out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
         elif d.get("allow_labhand") and mast_guard.direct_denied_warning(wd):

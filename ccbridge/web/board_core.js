@@ -317,6 +317,7 @@
       const prev = S.route;
       const r = parseRoute(win.location.hash);
       S.route = r;
+      if (S.rdlg && A.pageOfRoute(prev) !== A.pageOfRoute(r)) S.rdlg.done();
       if (S.dlg && S.dlg.from !== A.pageOfRoute(r)) { S.dlg = null; A.dropDlg(); }
       if (r.p && r.id && (r.p !== prev.p || r.id !== prev.id)) {      // a deep link opens the node and its parents
         let id = r.p;

@@ -3,14 +3,17 @@
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
+  const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
+  const { open: dialogOpen, makeApi: makeRepoApi } = RD;       // read at load: the page does not come up without the script
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { HOME_ROWS, KINDS, hasOwn, runIcon, words, statusWord, stripTitle, isRunning, planOf, liveDur, fmtAgo,
     fmtTokens, ALERT_CHIP, usageRows, sparkLevels, eurekaFor, budgetText, eurekaCount, tasksOfPlan, matchText,
     repoRuns, sideCounts, pageOf, routeHash, runRoute } = B;
 
   B.parts.push(function (A) {
-    const { now, S, $, el, add, anchor, icon, keyed, listen, onClick, navigate, toggle, tokSpan, alertChip, needBadge,
-      box, empty, sideLink, titleRow, needsLine, handlingLine, pager, runList, usageRepo } = A;
+    const { env } = A;
+    const { doc, now, S, $, el, add, anchor, icon, keyed, listen, onClick, navigate, toggle, tokSpan, alertChip, needBadge,
+      box, empty, sideLink, titleRow, needsLine, handlingLine, pager, runList, usageRepo, pollSoon } = A;
 
     // ---- #/ home
     function sparkOf(x) {
@@ -18,6 +21,40 @@
       spark.setAttribute("title", "runs per day, last 14 days");
       for (const lv of sparkLevels(x.activity)) spark.append(el("i", "h" + lv));
       return spark;
+    }
+    /** The row's one control: a trash can for a repo whose folder is listed (the Terminal tab's delete dialog), else a
+     *  mark ("folder missing" / "home folder, not a repo") and "Remove from list…". It opens the shared dialog
+     *  (board_repo_dialog.js): the Terminal login cookie + X-CCB-Token, no pane, the Terminal tab never opened. */
+    function repoControl(x) {
+      if (x.listable === true && x.term_key) {
+        const b = keyed(el("button", "rdel"), "rdel:" + x.project);
+        b.setAttribute("type", "button");
+        b.setAttribute("aria-label", "Delete " + x.project + "\u2026");
+        b.setAttribute("title", "Delete " + x.project + "\u2026");
+        const can = el("span", "tcan");
+        can.setAttribute("aria-hidden", "true");
+        b.append(can);
+        return onClick(b, () => openRepoDialog(x, "delete", b));
+      }
+      if (x.listable !== false) return null;
+      const mark = el("span", "chip warn rmark", x.unlisted === "home" ? "home folder, not a repo" : "folder missing");
+      const b = keyed(el("button", "tb rrm", "Remove from list\u2026"), "rrm:" + x.project);
+      b.setAttribute("type", "button");
+      onClick(b, () => openRepoDialog(x, "forget", b));
+      return [mark, b];
+    }
+    let rapi = null;
+    async function openRepoDialog(x, mode, opener) {
+      if (S.rbusy) return;
+      S.rbusy = true;
+      if (!rapi) rapi = makeRepoApi(env.fetch);
+      try {
+        await dialogOpen({ doc, host: doc.body, cls: "rdlg", mode, repo: { name: x.project, path: x.repo, key: x.term_key }, api: rapi, opener,
+          beforeShow: () => { if (S.rdlg) S.rdlg.done(); },
+          onShow: (d) => { S.rdlg = d; },
+          onClose: (d) => { if (S.rdlg === d) S.rdlg = null; },
+          onDone: () => { pollSoon(); } });                  // the row leaves with the next runs.json (its history moved)
+      } finally { S.rbusy = false; }
     }
     function repoRow(x) {
       const row = keyed(el("div", "repo"), "repo:" + x.project);
@@ -27,6 +64,8 @@
         const a = x.alerts.find((y) => y.kind === k);
         if (a) h3.append(alertChip(a, x.project));
       }
+      const ctl = repoControl(x);
+      if (ctl) add(h3, ...[].concat(ctl));
       left.append(h3);
       const plan = x.active_plans[0];
       let line = "";

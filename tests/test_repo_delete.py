@@ -57,7 +57,8 @@ class TestRepoDelete(DeleteBase):
         with mock.patch.object(termsess, "stop", lambda k, p: stopped.append((k, p)) or real_stop(k, p)):
             out = termdelete.delete(self.path, confirm_name="new-repository", mover=self.mover)
         self.assertEqual(out, {"name": "new-repository", "path": self.path,
-                               "trashed_to": str(self.trash / "0-new-repository")})
+                               "trashed_to": str(self.trash / "0-new-repository"),
+                               "history_trashed_to": None, "history_error": None})
         self.assertFalse(os.path.exists(self.path))
         self.assertTrue((self.trash / "0-new-repository" / ".git").is_dir())     # moved whole, nothing removed
         self.assertIn((key, 6), stopped)

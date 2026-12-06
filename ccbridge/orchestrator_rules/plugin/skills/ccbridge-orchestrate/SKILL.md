@@ -29,6 +29,23 @@ This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge
 4. Record each step with `plan add / start / evidence / close / propose` (syntax: `reference.md` here, section 1).
 5. At the end `ccbridge task finish <plan>` closes it (no commit, no checkout change).
 
+**Decisions go to Eureka by default** (a planning step, not an exception; mechanics: section 14).
+- Mark each step that settles a decision with a line under it: `decision: REQ-<n>` (`ccbridge req new`) or
+  `decision: no-req: <reason>`; a step that only looks like one: `decision: build`. Added mid-run or changed:
+  `ccbridge plan decide <plan> P<n> --req REQ-<n> | --no-req "<reason>" | --build --why "..."`.
+- REQ by default when: the success criterion is a number (faster, lighter, fewer, p95, bytes, a rate); you choose
+  between designs, libraries, models or settings; you add a mechanism (cache, lock, background process, gate, retry,
+  threshold) to cure a symptom; security versus convenience; an answered REQ came back with conditions (copy every
+  one into the implementer's gates).
+- `no-req` holds for: cheap to reverse and quick to see; only one sensible option; Ve already decided (quote him).
+  "Faster to build first" is not a reason.
+- Do not wait: file the REQ, start its `--default` and every independent wave while Eureka measures; only tasks that
+  depend on the answer wait (`task new --after REQ`). Never cancel a decision REQ to save time; only when the question
+  no longer matters, and mark the step `no-req` with that reason.
+- `tick`, `watch` and `board` warn about a decision-looking step without a marker and about a step whose REQ was
+  canceled or failed: settle each (a REQ, or a marker and reason) before that step's tasks start.
+- The final report includes the table from `ccbridge plan decisions <plan> --md`.
+
 ## 2. The dossier (English), saved under `~/.ccbridge/briefs/`
 Claude Code loads the repo's CLAUDE.md; point to what matters. ccbridge adds its worker contract.
 `spec.md` is the authority for scope and done. Give every new brief file a name not used before, write it with an
@@ -283,7 +300,8 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   follow-up); technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
   "rewrite the result document". A locked rule cannot absorb a changed requirement: Eureka cancels, you open a new
   REQ.
-- Do not build past an open decision REQ; carry an answered REQ's caveats into the gates.
+- Do not build past an open decision REQ; carry an answered REQ's caveats into the gates. Which decisions get a REQ, the
+  `decision:` markers and the warnings: section 1.
 - **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`. `req cancel`
   only when the question no longer matters.
 - **After deployment**: where result.json predicted numbers, record the real ones:

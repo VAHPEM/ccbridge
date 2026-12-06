@@ -320,5 +320,258 @@ class TestAb(EurekaBase):
             self.assertIn(f"A/B g4-1: arm {arm} ({text})", self.ok("task", "show", t.id))
 
 
+
+P1 = {"enabled": True, "name": "g9-1", "block_size": 2,
+      "arms": {"control": {}, "p1": {"features": ["logfilter", "handoff"]}}}
+
+
+class TestAbMulti(TestAb):
+    """Several experiments at once (`ab_experiments`), `repos`, arm `features`, task.json `ab_all` / `features`."""
+    # TestAb's own tests are not run twice
+    locals().update({k: None for k in dir(TestAb) if k.startswith("test_")})
+
+    def cfg_file(self):
+        return self.home / "config.json"
+
+    def write_cfg(self, **keys):
+        self.cfg_file().write_text(json.dumps(keys))
+
+    def force(self, name, arms, arm, block_size):
+        """The next draw of experiment `name` is `arm`."""
+        (self.home / "ab").mkdir(exist_ok=True)
+        (self.home / "ab" / f"{name}.json").write_text(json.dumps(
+            {"experiment": name, "arms": sorted(arms), "block_size": block_size, "remaining": [arm]}))
+
+    def check(self, old=None, more=()):
+        config.check_abs({"ab_experiment": dict(config.DEFAULTS["ab_experiment"], **(old or {})),
+                          "ab_experiments": list(more)})
+
+    # --- config ------------------------------------------------------------------------------------------------------
+    def test_ab_multi_config_old_alone_is_unchanged(self):
+        self.assertEqual(config.DEFAULTS["ab_experiments"], [])
+        cfg = config.load()
+        self.assertEqual((cfg["ab_experiments"], cfg["ab_experiment"]), ([], config.DEFAULTS["ab_experiment"]))
+        self.assertEqual(ab_experiment.experiments(cfg), [config.DEFAULTS["ab_experiment"]])
+        self.write_cfg(ab_experiment={"enabled": True, "name": "g5-1"})
+        cfg = config.load()
+        self.assertEqual([x["name"] for x in ab_experiment.eligible(cfg)], ["g5-1"])
+
+    def test_ab_multi_config_accepts_repos_and_features(self):
+        self.write_cfg(ab_experiments=[dict(P1, repos=["ccbridge", "agent-usage-coach"]),
+                                       dict(P1, name="g9-2", enabled=False, repos=[],
+                                            arms={"a": {"features": ["advice"]}, "b": {"model": "sonnet"}})])
+        cfg = config.load()
+        self.assertEqual([x["name"] for x in ab_experiment.experiments(cfg)], ["g4-1", "g9-1", "g9-2"])
+        self.assertEqual(config.AB_FEATURES, ("logfilter", "handoff", "advice"))
+
+    def test_ab_multi_config_refuses_bad_experiments(self):
+        bad = {
+            "unknown key": [dict(P1, colour="red")],
+            "unknown arm key": [dict(P1, arms={"a": {"mode": "x"}})],
+            "unknown feature": [dict(P1, arms={"a": {"features": ["logfilter", "turbo"]}})],
+            "features not a list": [dict(P1, arms={"a": {"features": "advice"}})],
+            "repos not a list": [dict(P1, repos="ccbridge")],
+            "repos a path": [dict(P1, repos=["a/b"])],
+            "missing key": [{k: v for k, v in P1.items() if k != "block_size"}],
+            "block size": [dict(P1, block_size=3)],
+            "duplicate in the list": [P1, dict(P1, enabled=False)],
+            "duplicate of ab_experiment": [dict(P1, name="g4-1", enabled=False)],
+        }
+        for what, more in bad.items():
+            with self.subTest(what), self.assertRaises(ValueError):
+                self.check(more=more)
+        with self.assertRaisesRegex(ValueError, "must be a list"):
+            config.check_abs({"ab_experiment": config.DEFAULTS["ab_experiment"], "ab_experiments": {}})
+        with self.assertRaises(ValueError):                         # repos is for ab_experiments items only
+            self.check(old={"repos": ["x"]})
+        with self.assertRaisesRegex(ValueError, "used twice: g9-1"):
+            self.check(more=[P1, dict(P1, enabled=False)])
+
+    def test_ab_multi_config_refuses_two_enabled_experiments_setting_the_same_thing(self):
+        on = {"enabled": True}
+        clash = {
+            "model": ({"arms": {"c": {}, "s": {"model": "sonnet"}}}, {"x": {"model": "opus"}}),
+            "set verify_timeout": ({"arms": {"c": {}, "v": {"sets": ["verify_timeout=9"]}}},
+                                   {"y": {"sets": ["verify_timeout=900"]}}),
+            "feature handoff": ({"arms": {"c": {}, "h": {"features": ["handoff"]}}}, {"z": {"features": ["handoff"]}}),
+        }
+        for what, (old, arms) in clash.items():
+            item = dict(P1, arms=dict(arms, control={}))
+            with self.subTest(what):
+                with self.assertRaisesRegex(ValueError, f"g4-1 and g9-1 both set {what}"):
+                    self.check(dict(old, **on), [item])
+                self.check(old, [item])                             # one of them off: fine
+                self.check(dict(old, **on), [dict(item, enabled=False)])
+                with self.assertRaisesRegex(ValueError, f"g9-1 and g9-2 both set {what}"):
+                    self.check(old, [item, dict(item, name="g9-2")])
+        self.check(on, [P1])                                        # g4-1's model / sets beside g9-1's features
+        self.write_cfg(ab_experiment=on, ab_experiments=[dict(P1, arms={"o": {"model": "opus"}, "c": {}})])
+        with self.assertRaisesRegex(SystemExit, "ab_experiments: enabled experiments g4-1 and g9-1 both set model"):
+            config.load()
+
+    def test_ab_multi_config_command_refuses_and_writes_nothing(self):
+        self.write_cfg(max_parallel=2)
+        good = self.cfg_file().read_text()
+        for bad in ('[{"name": "x"}]', json.dumps([dict(P1, arms={"a": {"features": ["turbo"]}})]), "5"):
+            with self.assertRaisesRegex(SystemExit, "ab_experiments", msg=bad):
+                self.run_cli("config", f"ab_experiments={bad}")
+        self.assertEqual(self.cfg_file().read_text(), good)
+
+    # --- assignment --------------------------------------------------------------------------------------------------
+    def both_on(self, first="control", second="p1", more=()):
+        self.write_cfg(ab_experiment={"enabled": True}, ab_experiments=[P1] + list(more))
+        ab = config.DEFAULTS["ab_experiment"]
+        self.force("g4-1", ab["arms"], first, ab["block_size"])
+        self.force("g9-1", P1["arms"], second, 2)
+
+    def test_ab_multi_assign_one_arm_per_experiment(self):
+        self.both_on("sonnet", "p1")
+        t, out, sets = self.made("--set", "verify_timeout=77")
+        d = t.data
+        self.assertEqual(set(d["ab"]), {"experiment", "arm", "assigned", "applied"})      # `ab` exactly as before
+        self.assertEqual((d["ab"]["experiment"], d["ab"]["arm"], d["ab"]["applied"]), ("g4-1", "sonnet",
+                                                                                       {"model": "sonnet"}))
+        self.assertEqual([set(a) for a in d["ab_all"]], [{"experiment", "arm", "assigned", "applied", "features"}] * 2)
+        self.assertEqual([(a["experiment"], a["arm"], a["applied"], a["features"]) for a in d["ab_all"]],
+                         [("g4-1", "sonnet", {"model": "sonnet"}, []), ("g9-1", "p1", {}, ["handoff", "logfilter"])])
+        self.assertEqual({k: v for k, v in d["ab_all"][0].items() if k != "features"}, d["ab"])
+        self.assertEqual(d["features"], ["handoff", "logfilter"])
+        self.assertEqual((d["model"], d["sets"]), ("sonnet", ["verify_timeout=77"]))
+        self.assertIn("A/B g4-1: arm sonnet (model sonnet)", out)
+        self.assertIn("A/B g9-1: arm p1 (features handoff, logfilter)", out)
+        self.assertEqual(out.count(ab_experiment.HINT), 1, out)
+        self.assertIn(DEFAULT_ROT, sets)
+
+    def test_ab_multi_assign_no_experiment_and_only_a_listed_one(self):
+        t, _out, _sets = self.made()                                # nothing on
+        self.assertNotIn("ab", t.data)
+        self.assertEqual((t.data["ab_all"], t.data["features"]), ([], []))
+        self.write_cfg(ab_experiments=[P1])                         # g4-1 off, g9-1 on
+        self.force("g9-1", P1["arms"], "control", 2)
+        t, out, _sets = self.made()
+        self.assertEqual((t.data["ab"]["experiment"], t.data["ab"]["arm"], t.data["features"]), ("g9-1", "control", []))
+        self.assertEqual([a["experiment"] for a in t.data["ab_all"]], ["g9-1"])
+        self.assertIn("A/B g9-1: arm control (nothing changed)", out)
+        t, _out, _sets = self.made("--no-ab")
+        self.assertEqual(("ab" in t.data, t.data["ab_all"], t.data["features"]), (False, [], []))
+
+    def test_ab_multi_assign_repos_filter(self):
+        self.write_cfg(ab_experiments=[dict(P1, repos=["elsewhere"])])
+        self.force("g9-1", P1["arms"], "p1", 2)
+        before = (self.home / "ab" / "g9-1.json").read_text()
+        t, out, _sets = self.made()
+        self.assertEqual(("ab" in t.data, t.data["ab_all"], t.data["features"]), (False, [], []))
+        self.assertNotIn("A/B", out)
+        self.assertEqual((self.home / "ab" / "g9-1.json").read_text(), before)     # no draw used up
+        self.write_cfg(ab_experiments=[dict(P1, repos=["elsewhere", self.repo.name])])
+        t, _out, _sets = self.made()
+        self.assertEqual((t.data["ab"]["arm"], t.data["features"]), ("p1", ["handoff", "logfilter"]))
+        self.assertTrue(ab_experiment.in_repos({"repos": []}, "/x/y"))
+        self.assertTrue(ab_experiment.in_repos({"repos": ["y"]}, "/x/y/"))
+        self.assertFalse(ab_experiment.in_repos({"repos": ["x"]}, "/x/y"))
+
+    def test_ab_multi_assign_eligibility_is_per_experiment(self):
+        slow = {"enabled": True, "name": "g9-3", "block_size": 2,
+                "arms": {"control": {}, "slow": {"sets": ["verify_timeout=900"]}}}
+        self.both_on("control", "p1", more=[slow])
+        self.force("g9-3", slow["arms"], "slow", 2)
+        t, _out, _sets = self.made("--set", "verify_timeout=5")    # the orchestrator chose what g9-3's arms set
+        self.assertEqual([a["experiment"] for a in t.data["ab_all"]], ["g4-1", "g9-1"])
+        self.assertEqual(t.data["sets"], ["verify_timeout=5"])
+        t, _out, _sets = self.made("--model", "opus")              # a chosen model: no experiment at all
+        self.assertEqual(t.data["ab_all"], [])
+
+    def test_ab_multi_assign_draws_are_independent(self):
+        a, b = dict(P1, name="exp-a", block_size=6), dict(P1, name="exp-b", block_size=4)
+        seq = [ab_experiment.draw(a) for _ in range(3)]
+        state_a = (self.home / "ab" / "exp-a.json").read_text()
+        rest = json.loads(state_a)["remaining"]
+        for _ in range(9):                                          # drawing in b leaves a's sequence alone
+            ab_experiment.draw(b)
+        self.assertEqual((self.home / "ab" / "exp-a.json").read_text(), state_a)
+        seq += [ab_experiment.draw(a) for _ in range(3)]
+        self.assertEqual(seq[3:], rest)
+        self.assertEqual(Counter(seq), {"control": 3, "p1": 3})
+        self.assertEqual(json.loads((self.home / "ab" / "exp-b.json").read_text())["remaining"].__len__(), 3)
+        model, sets, got = ab_experiment.assign([a, b], "", ["k=v"])
+        self.assertEqual([g["experiment"] for g in got], ["exp-a", "exp-b"])
+        self.assertEqual((model, sets), ("", ["k=v"]))
+
+    # --- commands ----------------------------------------------------------------------------------------------------
+    def test_ab_multi_cli_define_on_off_status(self):
+        self.write_cfg(max_parallel=2)
+        out = self.ok("ab", "define", "g9-1", "--arm", "control", "--arm", "p1:features=logfilter,handoff",
+                      "--repos", f"{self.repo.name},agent-usage-coach")
+        self.assertIn("A/B experiment g9-1: OFF (blocks of 4; repos: repo, agent-usage-coach;", out)
+        g91 = {"enabled": False, "name": "g9-1", "block_size": 4, "repos": [self.repo.name, "agent-usage-coach"],
+               "arms": {"control": {}, "p1": {"features": ["logfilter", "handoff"]}}}
+        self.assertEqual(json.loads(self.cfg_file().read_text()), {"max_parallel": 2, "ab_experiments": [g91]})
+        self.ok("ab", "define", "g9-2", "--arm", "c", "--arm", "s:model=sonnet:sets=verify_timeout=9", "--block-size",
+                "6")
+        g92 = {"enabled": False, "name": "g9-2", "block_size": 6,
+               "arms": {"c": {}, "s": {"model": "sonnet", "sets": ["verify_timeout=9"]}}}
+        self.assertEqual(config.load()["ab_experiments"], [g91, g92])
+        out = self.ok("ab", "on", "--name", "g9-1")
+        self.assertIn("A/B experiment g9-1: ON", out)
+        self.assertIn("Ve's approval", out)
+        self.assertEqual(json.loads(self.cfg_file().read_text()),
+                         {"max_parallel": 2, "ab_experiments": [dict(g91, enabled=True), g92]})
+        tasks.new_task("t", ab={"experiment": "g4-1", "arm": "control"},
+                       ab_all=[{"experiment": "g4-1", "arm": "control"}, {"experiment": "g9-1", "arm": "p1"}])
+        tasks.new_task("old", ab={"experiment": "g9-1", "arm": "control"})          # made before ab_all
+        status = self.ok("ab", "status")
+        heads = re.findall(r"^A/B experiment (\S+): (ON|OFF) \(blocks of (\d+); repos: ([^;]+);", status, re.M)
+        self.assertEqual(heads, [("g4-1", "OFF", "6", "every repo"), ("g9-1", "ON", "4", "repo, agent-usage-coach"),
+                                 ("g9-2", "OFF", "6", "every repo")])
+        self.assertRegex(status, r"(?m)^  p1 +assigned +1 · finished +0 · never ran +0 · "
+                                 r"features logfilter, handoff$")
+        self.assertRegex(status, r"(?m)^  control +assigned +1 .* nothing changed$")
+        self.assertRegex(status, r"(?m)^  s +assigned +0 .* model sonnet, verify_timeout=9$")
+        self.assertEqual(status.count(ab_experiment.HINT), 1)
+        self.assertIn("g9-1: OFF", self.ok("ab", "off", "--name", "g9-1"))
+        self.assertIs(config.load()["ab_experiments"][0]["enabled"], False)
+        self.assertIn("g4-1: ON", self.ok("ab", "on"))                  # no name: the old experiment, as before
+        self.assertEqual(json.loads(self.cfg_file().read_text())["ab_experiment"], {"enabled": True})
+        self.assertIn("g4-1: OFF", self.ok("ab", "off", "--name", "g4-1"))
+
+    def test_ab_multi_cli_refusals_write_nothing(self):
+        self.write_cfg(max_parallel=2, ab_experiment={"enabled": True},
+                       ab_experiments=[dict(P1, enabled=False, arms={"c": {}, "s": {"model": "sonnet"}})])
+        good = self.cfg_file().read_text()
+        for argv in (("define", "g4-1", "--arm", "c"), ("define", "g9-1", "--arm", "c"),          # names taken
+                     ("define", "n", "--arm", "c:features=turbo"), ("define", "n", "--arm", "c:mode=x"),
+                     ("define", "n", "--arm", "c", "--arm", "c"),
+                     ("define", "n", "--arm", "c", "--arm", "d", "--block-size", "3"),
+                     ("define", "n", "--arm", ":model=x"), ("define", "../n", "--arm", "c"),
+                     ("define", "n", "--arm", "c", "--repos", "a/b"),
+                     ("on", "--name", "nope"), ("on", "--name", "g9-1")):         # g9-1 and g4-1 both set the model
+            with self.subTest(argv):
+                code, _out, err = self.run_cli("ab", *argv)
+                self.assertEqual(code, 2, err)
+                self.assertEqual(self.cfg_file().read_text(), good)
+        self.assertIn("both set model", self.run_cli("ab", "on", "--name", "g9-1")[2])
+        self.write_cfg(max_parallel=2, ab_experiments=[dict(P1, arms={"c": {}, "s": {"model": "sonnet"}})])
+        good = self.cfg_file().read_text()                          # the old experiment's `ab on` checks it too
+        code, _out, err = self.run_cli("ab", "on")
+        self.assertEqual((code, self.cfg_file().read_text()), (2, good), err)
+        self.assertIn("g4-1 and g9-1 both set model", err)
+        for argv in (("define", "x", "--arm", "c"), ("on", "--name", "g9-1"), ("off", "--name", "g9-1")):
+            p = self.cc("ab", *argv, check=False, extra_env={"CLAUDECODE": "1"})
+            self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertEqual(self.cfg_file().read_text(), good)
+
+    def test_ab_multi_cli_task_show_one_line_per_experiment(self):
+        t = tasks.new_task("t", ab={"experiment": "g4-1", "arm": "sonnet", "applied": {"model": "sonnet"}},
+                           ab_all=[{"experiment": "g4-1", "arm": "sonnet", "applied": {"model": "sonnet"},
+                                    "features": []},
+                                   {"experiment": "g9-1", "arm": "p1", "applied": {},
+                                    "features": ["handoff", "logfilter"]}], features=["handoff", "logfilter"])
+        shown = [ln for ln in self.ok("task", "show", t.id).splitlines() if ln.startswith("A/B ")]
+        self.assertEqual(shown, ["A/B g4-1: arm sonnet (model sonnet)",
+                                 "A/B g9-1: arm p1 (features handoff, logfilter)"])
+        t = tasks.new_task("none", ab_all=[], features=[])
+        self.assertNotIn("A/B", self.ok("task", "show", t.id))
+
+
 if __name__ == "__main__":
     unittest.main()

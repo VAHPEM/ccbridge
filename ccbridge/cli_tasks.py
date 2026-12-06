@@ -121,8 +121,8 @@ def cmd_task_show(args):
     print(f"run board: {orchestrator.board_url(cfg, t.id)}")
     if d.get("plan"):
         print(f"plan {d['plan']}")
-    if ab_experiment.line(d.get("ab")):
-        print(ab_experiment.line(d["ab"]))
+    for ln in ab_experiment.lines(d):            # one line per experiment the task is in
+        print(ln)
     links = d.get("links") if isinstance(d.get("links"), dict) else {}
     if d.get("mode") == "plan":
         print("links " + (", ".join(f"{k} -> {v}" for k, v in sorted(

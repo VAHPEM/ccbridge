@@ -15,6 +15,8 @@ DEFAULTS = {
     # object is merged over this one key by key (`_merge`)
     "ab_experiment": {"enabled": False, "name": "g4-1", "block_size": 6, "arms": {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
+    # more experiments beside it, each with its own draws (docs/ab-experiment.md): a list replaced as a whole
+    "ab_experiments": [],
     "window": True,                     # open a Terminal window that follows each job
     "notify": True,                     # macOS notification when a job or a task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
@@ -150,29 +152,73 @@ def _merge(cfg, more):
     return cfg
 
 
-def check_ab(ab):
-    """ValueError unless `ab` is a usable `ab_experiment` object (its names become a file name and task.json ids)."""
+AB_FEATURES = ("logfilter", "handoff", "advice")     # what an arm's `features` may name (wired by task T2b)
+
+
+def check_ab(ab, listed=False):
+    """ValueError unless `ab` is a usable experiment (its names become a file name and task.json ids): the object of
+    `ab_experiment`, or (`listed`) an item of `ab_experiments`, which may also have `repos`."""
     def name_ok(x):
         return isinstance(x, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,59}", x)
-    if not isinstance(ab, dict) or set(ab) != set(DEFAULTS["ab_experiment"]):
-        raise ValueError("must be an object with the keys " + ", ".join(DEFAULTS["ab_experiment"]))
+    keys = set(DEFAULTS["ab_experiment"])
+    if not isinstance(ab, dict) or not keys <= set(ab) <= keys | ({"repos"} if listed else set()):
+        raise ValueError("must be an object with the keys " + ", ".join(DEFAULTS["ab_experiment"])
+                         + (" (and optionally repos)" if listed else ""))
     if not isinstance(ab["enabled"], bool):
         raise ValueError("enabled must be true or false")
     if not name_ok(ab["name"]):
         raise ValueError("name must be letters, digits, '.', '_' or '-' (at most 60)")
+    repos = ab.get("repos", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) and r and "/" not in r for r in repos):
+        raise ValueError(f"{ab['name']}: repos must be a list of repository names (folder names, no '/')")
     arms, size = ab["arms"], ab["block_size"]
     if not isinstance(arms, dict) or not arms or not all(name_ok(a) for a in arms):
-        raise ValueError("arms must be an object of named arms")
+        raise ValueError(f"{ab['name']}: arms must be an object of named arms")
     for arm, what in arms.items():
-        if not isinstance(what, dict) or not set(what) <= {"model", "sets"}:
-            raise ValueError(f"arm {arm} must be an object with model and / or sets")
+        if not isinstance(what, dict) or not set(what) <= {"model", "sets", "features"}:
+            raise ValueError(f"{ab['name']}: arm {arm} must be an object with model, sets and / or features")
         check_model(what.get("model", ""))
         sets = what.get("sets", [])
         if not isinstance(sets, list) or not all(isinstance(s, str) and s.partition("=")[0].strip() and "=" in s
                                                  for s in sets):
-            raise ValueError(f"arm {arm}: sets must be a list of KEY=VALUE strings")
+            raise ValueError(f"{ab['name']}: arm {arm}: sets must be a list of KEY=VALUE strings")
+        feats = what.get("features", [])
+        if not isinstance(feats, list) or not all(isinstance(f, str) and f in AB_FEATURES for f in feats):
+            raise ValueError(f"{ab['name']}: arm {arm}: features must be a list of " + ", ".join(AB_FEATURES))
     if isinstance(size, bool) or not isinstance(size, int) or size < 1 or size % len(arms):
-        raise ValueError(f"block_size must be a multiple of the number of arms ({len(arms)})")
+        raise ValueError(f"{ab['name']}: block_size must be a multiple of the number of arms ({len(arms)})")
+
+
+def ab_sets_what(ab):
+    """What an experiment's arms set: {"model"} if any arm sets one, "set KEY" per `sets` key, "feature F"."""
+    out = set()
+    for what in ab["arms"].values():
+        out |= ({"model"} if what.get("model") else set()) | {f"feature {f}" for f in what.get("features") or ()}
+        out |= {"set " + s.partition("=")[0].strip() for s in what.get("sets") or ()}
+    return out
+
+
+def check_abs(cfg):
+    """ValueError unless `ab_experiment` and the list `ab_experiments` are usable together: each one valid, no name
+    twice, and no two enabled experiments whose arms set the same thing (one task could not be in both)."""
+    check_ab(cfg["ab_experiment"])
+    more = cfg["ab_experiments"]
+    if not isinstance(more, list):
+        raise ValueError("ab_experiments must be a list of experiments")
+    for ab in more:
+        check_ab(ab, listed=True)
+    every = [cfg["ab_experiment"]] + more
+    names = [ab["name"] for ab in every]
+    twice = sorted({n for n in names if names.count(n) > 1})
+    if twice:
+        raise ValueError("experiment name(s) used twice: " + ", ".join(twice))
+    on = [ab for ab in every if ab["enabled"]]
+    for i, a in enumerate(on):
+        for b in on[i + 1:]:
+            both = sorted(ab_sets_what(a) & ab_sets_what(b))
+            if both:
+                raise ValueError(f"enabled experiments {a['name']} and {b['name']} both set {', '.join(both)}: "
+                                 "one task could not be in both")
 
 
 def validate(cfg):
@@ -216,6 +262,10 @@ def validate(cfg):
         check_ab(cfg["ab_experiment"])
     except ValueError as e:
         raise SystemExit(f"ccbridge: ab_experiment: {e}")
+    try:
+        check_abs(cfg)
+    except ValueError as e:
+        raise SystemExit(f"ccbridge: ab_experiments: {e}")
     bd = cfg["beacon_defaults"]
     if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
         raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
@@ -262,12 +312,16 @@ def load() -> dict:
 
 def save(updates, defaults=True):
     """Write `updates` into config.json, with every default it lacks (`defaults=False`: only what it already has).
-    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys."""
+    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys.
+    `updates` may be a function of the current settings (before the environment) returning them: a
+    read-modify-write under that lock (`ab on --name`, `ab define`)."""
     from . import jobs                  # jobs imports this module
     p = path()
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with jobs.locked(p.with_name("config.lock")):
         user = _file()
+        if callable(updates):
+            updates = updates(_merge(dict(DEFAULTS), user))
         cur = _merge(_merge(dict(DEFAULTS), user), updates)
         validate(cur)
         if not defaults:

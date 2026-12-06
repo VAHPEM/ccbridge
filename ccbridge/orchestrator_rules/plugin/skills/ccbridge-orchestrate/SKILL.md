@@ -67,6 +67,7 @@ independently verifiable done criterion (the behaviour, the test that fails with
 - `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
   `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
   expected exit code.
+- A pipe into `tail` (`pytest ... | tail -n 3 && ...`) hides pytest's exit code: run `pytest -q -rN` with no pipe.
 - `verify_timeout` is 100 s for tasks (600 s for plans): raise it with `ccbridge config <task> verify_timeout=<s>
   --why ...`. A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
   yourself and `ccbridge verify`, or raise the limit and propose again.

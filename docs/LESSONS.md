@@ -12,6 +12,13 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   test that leaves a pane host or a new real pane entry, shims `osascript` / `open` and scrubs inherited variables
   (`tests/hermetic_env.py`). A script outside pytest sets `CCBRIDGE_TEST_FORBID_HOME` to the real `~/.ccbridge`
   itself. It only guards `termsess.term_dir()` (pane state, repo registry): it does not replace a scratch home.
+- **Showed up:** a `mock.patch.dict(os.environ, ...)` started in a test and stopped with `addCleanup`, inside a base
+  class that patches `os.environ` in `setUp` and restores it in `tearDown`, leaks: cleanups run AFTER `tearDown`, so the
+  patch's stop re-applies its snapshot (the base's fake HOME). Later tests' subprocesses lost the user site-packages
+  ("No module named pytest": 10 failures in `tests/test_run_parallel.py` in the whole suite, invisible in targeted runs).
+- **Rule:** set extra env inside the base's patch (`os.environ[...] = ...` after `super().setUp()`, as
+  `tests/test_repo_delete_scratch.py` `TestScratchReviewR2.nested_home` does) or use a `with` block. Cheap detector: run
+  the new test file followed by `tests/test_run_parallel.py`.
 
 ## Timing tests under CPU load
 - **Trap:** a sleep or a tight wall-clock bound that passes alone and fails when the suite runs in parallel.
@@ -19,6 +26,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
+- **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
+  load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
+  `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -40,6 +50,12 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   because it had its own `range(4)`.
 - **Rule:** key by the real path; per-name files move only when no other repo has the name; derive limits from the
   owning module (`termrepos.PANES` is `termsess.PANES`).
+- **Showed up:** a carve-out in a guard must lift only the entry the match belongs to. The scratch exception of
+  `termguard.path_refusal` lifts a "ccbridge's home" entry only for a git repo strictly inside THAT home's own
+  `scratch/` (`termguard.scratch_repo`; `SCRATCH_OWN` = orchestrator, eureka, are excluded). Review F1 showed a single
+  boolean let a nested `CCBRIDGE_HOME` open the other home's state.
+- **Rule:** the Terminal tab never lists `/`, the home folder or its parents (`termguard.never_listed`): old tasks
+  with `repo` = ~ had listed the home folder as a repo.
 
 ## macOS file identity (APFS) and Finder
 - **Trap:** comparing path strings in a safety check; trusting a check made a moment ago.
@@ -103,6 +119,10 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   `test $? -eq 1` read as "fixed" (a worker caught it).
 - **Rule:** copy the reviewer's whole `review/` folder; the verify requires the demo's own FIXED line, not only its
   exit code.
+- **Trap:** `pytest ... | tail -n 3 && next-step` in a verify.
+- **Showed up:** a pipeline's status is the last command's, so the pipe hides pytest's exit code: the verify passed
+  while pytest failed.
+- **Rule:** run pytest with `-q -rN` and no pipe, or redirect to a file and test `$?`.
 
 ## Headless vs interactive transcripts
 - **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
@@ -118,6 +138,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   (21 and 31 on 29 Nov).
 - **Rule:** re-run the suite when the Terminal tab is idle before treating such errors as real. The guard stays strict
   on purpose: a relaxed version was refused as weakening oversight.
+- **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
+  the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
 ## Brief file names are reused at your peril
 - **Trap:** writing a task brief to a path that an earlier run already used.

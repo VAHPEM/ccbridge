@@ -52,6 +52,7 @@
     // change are kept as they are (focus, text selection, an open <select>, scroll offsets, expanded rows).
     function keyOf(x) {
       if (x.nodeType !== 1) return null;
+      if (x._keep) return x._key;
       const k = x.getAttribute("data-k");
       if (k !== null) return x.tagName + "|" + k;
       const h = x.tagName === "A" ? x.getAttribute("href") : null;
@@ -69,6 +70,49 @@
       const nv = o.tagName === "SELECT" ? n.value : null;   // before morphKids may move n's options into o
       morphKids(o, n);
       if (nv !== null && o.value !== nv) o.value = nv;
+    }
+
+    // ---- reuse: a part of a view built from the same inputs as the element now on the page is not built again. `reuse`
+    // hands out a stub (same tag and key, no content) that stands for that element; the patcher keeps the element as it
+    // is when the stub meets it, else builds the part after all. Inputs (`deps`) are compared by identity
+    // (`normalizeRuns` hands out the same object for what did not change) or value (texts, numbers).
+    let reused = new Map();                          // key -> {deps, node}: the parts of the last render
+    let reusing = new Map();                         // the same for the render under way
+    let stubs = [];                                  // the stubs handed out by the render under way
+    function reuseBegin() { reused = reusing; reusing = new Map(); stubs = []; }
+    function sameDeps(a, b) { return a.length === b.length && a.every((x, i) => x === b[i]); }
+    function reuse(key, deps, build) {
+      const was = reused.get(key);
+      const entry = { deps, node: null };
+      reusing.set(key, entry);
+      let e;
+      if (was && was.node && sameDeps(was.deps, deps)) {
+        e = doc.createElement(was.node.tagName);
+        e._key = keyOf(was.node);                      // the stub matches by its element's key (no attribute copied)
+        e._keep = was.node;
+        e._build = build;
+        stubs.push(e);
+      } else entry.node = e = build();               // the patcher moves `node` to the element it lands on
+      e._entry = entry;
+      return e;
+    }
+    /** A stub that did not meet its element: the part, built now. */
+    function built(stub) {
+      stub._used = true;
+      const e = stub._build();
+      e._entry = stub._entry;
+      stub._entry.node = e;
+      return e;
+    }
+    /** After a patch: a stub that came onto the page inside a new element (one the patcher inserted whole) is built. */
+    function settle() {
+      for (let i = 0; i < stubs.length; i++) {        // `built` may hand out more
+        const s = stubs[i];
+        if (s._used || !s.isConnected) continue;
+        const e = built(s);
+        s.parentNode.insertBefore(e, s);
+        s.parentNode.removeChild(s);
+      }
     }
     function morphKids(o, n) {
       const olds = Array.from(o.childNodes);
@@ -98,8 +142,10 @@
         if (m) {
           node = m;
           if (m.nodeType === 3) { if (m.nodeValue !== nc.nodeValue) m.nodeValue = nc.nodeValue; }
-          else morph(m, nc);
-        }
+          else if (nc._keep === m) nc._used = true;                     // a stub on its own element: kept as it is
+          else morph(m, nc._keep ? built(nc) : nc);
+        } else if (nc._keep) node = built(nc);
+        if (nc._entry) nc._entry.node = node;
         const at = o.childNodes[i] || null;
         if (at !== node) o.insertBefore(node, at);
       });
@@ -214,6 +260,7 @@
       if (S.stopped || doc.hidden) return;
       if (S.busy) { S.again = true; return; }
       S.busy = true;
+      const began = now();
       let ok = true;
       try {
         await pollRuns();
@@ -236,7 +283,11 @@
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);
       }
       A.render();
-      if (S.again) { S.again = false; schedule(0); } else schedule();
+      // after a success the next poll comes 2.5 s after this one began, not after it ended (changes show within one
+      // interval); after a failure the full backoff holds, however long the failing poll took
+      const delay = nextDelay(S.errors);
+      const spent = ok ? Math.min(Math.max(0, now() - began), delay) : 0;
+      if (S.again) { S.again = false; schedule(0); } else schedule(delay - spent);
     }
     function schedule(delay) {
       if (S.timer !== null) env.clearTimeout(S.timer);
@@ -337,7 +388,7 @@
       A.render();
     }
 
-    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, setClass, tick,
+    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, reuse, reuseBegin, settle, setClass, tick,
       pollSoon, navigate, onDocClick, onPopState, startHistory, nodeKey, applyRoute, toggle });
   });
 })();

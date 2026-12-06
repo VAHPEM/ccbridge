@@ -13,7 +13,7 @@
   B.parts.push(function (A) {
     const { env } = A;
     const { doc, now, S, $, el, add, anchor, icon, keyed, listen, onClick, navigate, toggle, tokSpan, alertChip, needBadge,
-      box, empty, sideLink, titleRow, needsLine, handlingLine, pager, runList, usageRepo, pollSoon } = A;
+      box, empty, sideLink, titleRow, needsLine, handlingLine, pager, runList, usageRepo, pollSoon, reuse } = A;
 
     // ---- #/ home
     function sparkOf(x) {
@@ -56,7 +56,7 @@
           onDone: () => { pollSoon(); } });                  // the row leaves with the next runs.json (its history moved)
       } finally { S.rbusy = false; }
     }
-    function repoRow(x) {
+    function repoRow(x, t) {
       const row = keyed(el("div", "repo"), "repo:" + x.project);
       const left = el("div");
       const h3 = add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs));
@@ -76,7 +76,7 @@
       const eu = eurekaCount(x.project, S.eureka);
       add(m, x.running ? add(el("span"), icon("i-run"), el("span", null, " " + x.running + " running")) : el("span", null, "idle"),
         el("span", null, x.runs + (x.runs === 1 ? " run" : " runs")),
-        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, now())),
+        x.tokens ? tokSpan(x.tokens, "tok", " tokens", { kind: "repo", key: x.project }, "tk:repo:" + x.project) : null, el("span", null, "updated " + fmtAgo(x.updated, t)),
         eu ? el("span", "eucount", eu) : null);
       left.append(m);
       add(row, left, sparkOf(x));
@@ -117,16 +117,30 @@
       if (!S.loaded) main.append(empty("Loading…"));
       else if (!repos.length) main.append(empty(S.repos.length ? "No repository matches the filter." : "No runs yet."));
       const pg = pageOf(repos, S.route.page, HOME_ROWS);   // one list, API order, 8 per page
-      for (const x of pg.rows) main.append(repoRow(x));
+      // a changed poll builds only the parts whose inputs changed (`reuse`); the button that opened a dialog shows it
+      const btn = S.dlg ? S.dlg.btn : null;
+      const t = now();
+      for (const x of pg.rows) {
+        const last = x.last_run ? S.byId.get(x.last_run.id) : null;
+        main.append(reuse("home:repo:" + x.project, [x, last, eurekaCount(x.project, S.eureka), fmtAgo(x.updated, t), btn],
+          () => repoRow(x, t)));
+      }
       const nav = pager(S.route, pg);
       if (nav) main.append(keyed(nav, "home-pager"));
       const aside = el("aside");
       const nb = box("Needs you", [el("span", "need", String(S.needs.length))], "i-need");
-      for (const n of S.needs) nb.append(needsLine(n));
+      const seen = new Map();                          // two items with one key: the second gets its own
+      const itemKey = (pre, n) => {
+        const k = pre + [n.run, n.kind, n.node, n.who].join("|");
+        const i = seen.get(k) || 0;
+        seen.set(k, i + 1);
+        return k + "#" + i;
+      };
+      for (const n of S.needs) nb.append(reuse(itemKey("home:need:", n), [n, S.byId.get(n.run)], () => needsLine(n)));
       if (!S.needs.length) nb.append(empty("Nothing needs your decision."));
       const hb = box("Claude is handling (" + S.handling.length + ")", null, null);
       hb.className = "box mt quiet";
-      for (const n of S.handling) hb.append(handlingLine(n));
+      for (const n of S.handling) hb.append(reuse(itemKey("home:hand:", n), [n, S.byId.get(n.run)], () => handlingLine(n)));
       if (!S.handling.length) hb.append(empty("Nothing waits on Claude."));
       const live = S.runs.filter((r) => r.open && (isRunning(r) || r.status === "queued"))   // not a job that ended
         .sort((a, b) => (isRunning(b) ? 1 : 0) - (isRunning(a) ? 1 : 0));
@@ -134,13 +148,14 @@
       const rb = box("Running now", [el("span", "small", sl)]);
       rb.className = "box mt";
       for (const r of live) {
-        const a = anchor(runRoute(r), "row lrow");
-        add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
-          el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : statusWord(r)));
-        rb.append(a);
+        rb.append(reuse("home:live:" + r.id, [r], () => {
+          const a = anchor(runRoute(r), "row lrow");
+          return add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
+            el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : statusWord(r)));
+        }));
       }
       if (!live.length) rb.append(empty("Nothing runs."));
-      add(aside, nb, hb, rb, usageBox());
+      add(aside, nb, hb, rb, reuse("home:usage", [S.repos, S.usage.others, S.usage.total_7d, S.usage.total_1h, btn], usageBox));
       add(page, main, aside);
     }
 

@@ -51,7 +51,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `termsess.py` / `termctx.py` / `termrestart.py` / `termscan.py` / `termhook.py` / `termask.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
 | `webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
 | `termauth.py` | Terminal login secret, cookies |
-| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` | board read API + CSP / runs.json / its cache, gzip / reads / token usage / eureka.json / delta polls |
+| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API + CSP / runs.json / its cache, gzip / reads / token usage / eureka.json / delta polls / runs writer |
 | `jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
 | `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parsing |

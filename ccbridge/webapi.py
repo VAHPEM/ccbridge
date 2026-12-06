@@ -11,7 +11,8 @@ GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR`
                          every other path under /web/vendor/ is 404
 
 runs.json comes from plain file reads only (`webruns`: incremental, no subprocess per request; a file being rewritten
-reads as missing: null fields, never a 500).
+reads as missing: null fields, never a 500). While a tab polls, one background thread builds it (`webwriter`) and a
+runs.json or runs-delta request only serves what that thread made; with no poll for a minute the thread stops.
 Every /api answer: JSON, no-cache, nosniff, strong ETag (304 on If-None-Match), gzipped when Accept-Encoding allows it
 and it is worth it (`webcache.GZIP_MIN`..`GZIP_MAX`), so `Vary: Accept-Encoding`; / and /web/: CSP + nosniff."""
 import json
@@ -22,7 +23,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, webcache, webdelta, webeureka, webread, webruns
+from . import config, webcache, webdelta, webeureka, webread, webruns, webwriter
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
@@ -60,11 +61,18 @@ def _stable_body(name, doc, generated):
     return body
 
 
-def runs_body(root):
-    """runs.json, encoded. Requests that came while a build ran share the next one (`webcache.Flight`)."""
+def build_runs(root):
+    """runs.json built now, encoded. Requests that came while a build ran share the next one (`webcache.Flight`)."""
     with _lock:
         flight = _runs.setdefault(str(root), webcache.Flight())
     return flight.get(lambda: _stable_body("runs", webruns.runs_doc(root), time.time))
+
+
+def runs_body(root):
+    """runs.json, encoded: the runs writer's last build while it is warm, else built now (`webwriter`)."""
+    if not webwriter.ENABLED:
+        return build_runs(root)
+    return webwriter.writer(root, lambda: build_runs(root), lambda body: webdelta.prepare(root, body)).body()
 
 
 def delta_body(root, query):

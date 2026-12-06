@@ -385,7 +385,10 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     "gone", "order" (all run ids; only when runs came, went or moved)}`. Without `since`, for a version the server no
     longer keeps (more than 8 versions ago, or another server process), or when a delta would not be smaller, it answers
     `{"version", "doc": <runs.json>}`. The page fetches everything again when a delta does not fit what it holds.
-    `/api/runs.json` is unchanged.
+    `/api/runs.json` is unchanged. While a tab polls, one background thread of the server rebuilds runs.json every
+    0.4 s (up to 1.2 s while nothing changes) and readies the deltas, so a poll only sends what is ready (a change shows within about one period plus the
+    next poll); after a minute without a poll the thread stops and the next poll builds once and starts it again. If
+    the thread fails, polls build the answer themselves, as before.
   - `GET /api/run/<id>.json`: the run's `graph.json` (beacon writes it in the run's directory) unchanged;
     404 `{"error": "no graph.json yet"}` without one; 413 with a JSON error when it is larger than
     16 MB (`webread.JSON_MAX`; runs.json then shows null counts for that run).

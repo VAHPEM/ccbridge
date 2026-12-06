@@ -46,6 +46,8 @@ DEFAULTS = {
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
+    "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
+    "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
@@ -254,7 +256,8 @@ def validate(cfg):
     if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n < float("inf") or n != int(n):
         raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
     cfg["pane_resume_max_tokens"] = int(n)
-    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle"):
+    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
+                "worker_mcp_trim", "worker_claudeai_connectors"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home"):

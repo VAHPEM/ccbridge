@@ -76,3 +76,51 @@ one. Re-measure with more data and adjust `beacon_defaults` in `~/.ccbridge/conf
 bare `ccbridge beacon` jobs, plans) as `--set KEY=VALUE`, before the run's own `--set` items, and a `--set` of the
 same key replaces the default. `beacon_defaults: {}` adds nothing (beacon's own defaults). Runs that already exist
 keep their config (`ccbridge config TASK` shows it).
+
+## MCP tools in worker sessions
+
+Measured 2026-12-06 on Claude Code 2.1.337 (G-9 T4). Every MCP tool a session loads is listed in every turn's
+prefix; a worker loaded servers its task never used (the user-scope `labhand`, plugin servers, the claude.ai
+connectors of Ve's login).
+
+**What a worker loads now** (`runner.mcp_args` / `mcp_env`; single jobs and `beacon watch --extra` alike), with config
+`worker_mcp_trim` (default true):
+
+| job | MCP servers |
+|---|---|
+| plain (beacon run) | `--strict-mcp-config --mcp-config <JSON>`: the project's `.mcp.json` servers the project enabled locally (`.claude/settings.local.json`, the `~/.claude.json` project entry or `~/.claude/settings.json`: `enabledMcpjsonServers` / `enableAllProjectMcpServers`; a committed `.claude/settings.json` may only disable): `beacon` |
+| `--allow-labhand` | the same plus the user-scope `labhand` entry, read (never written) from `~/.claude.json` |
+| `--mast` | the project's `mast` server (wired by ccbridge), no direct `labhand` (Mast starts its own upstream) |
+| `--allow-mac` / hold `mac-desktop` | not strict (`--strict-mcp-config` connects no plugin server, and these jobs keep the desktop plugin); servers as before |
+| `--chrome` | strict; Claude in Chrome stays (its config joins the dynamic MCP config that strict keeps; measured below) |
+| token audit (`strict_mcp`), handoff fork | unchanged (no MCP server) |
+
+Environment of every trimmed job: `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connector; config
+`worker_claudeai_connectors: true` drops this and the strictness) and `ENABLE_TOOL_SEARCH=true`.
+`worker_mcp_trim: false` gives the old command and environment.
+
+**Probe**: 6 short `-p` sessions (`"reply OK" --max-turns 1 --output-format stream-json --verbose --model haiku`) in
+a temporary folder with a copy of a worktree's `.mcp.json` (beacon enabled), flags and environment built by the
+runner itself. Tools and servers from the `system`/`init` event; tokens from the `result` event (first and only
+turn). The prompt cache was warm for some sessions, so the comparable figure is the turn's whole context
+(input + cache creation + cache read).
+
+| session | tools (MCP) | MCP servers | input + cache creation | whole context |
+|---|---|---|---|---|
+| plain, before | 129 (101) | 16: beacon, labhand, desktop-commander, 7 plugin servers, 6 claude.ai connectors | 18,565 | 30,515 |
+| `--allow-labhand`, before | 129 (101) | the same 16 | 2 (cache warm) | 30,515 |
+| plain, after | 40 (12) | beacon | 10,871 | 26,093 |
+| `--allow-labhand`, after | 73 (45) | beacon, labhand | 11,349 | 26,571 |
+| plain, after, no `ENABLE_TOOL_SEARCH` | 40 (12) | beacon | 2 (cache warm) | 26,093 |
+| `--chrome`, after | 60 (32) | beacon, claude-in-chrome | 15,134 | 28,491 |
+
+All 12 `mcp__beacon__*` tools are listed in every session. Saving: 4,422 tokens (14.5 %) of a plain worker's
+first-turn context, 3,944 (12.9 %) of a lab worker's, carried by every later turn (mostly as cache reads).
+
+**Tool search**: already on by default in 2.1.337, also in `-p`: the old command's 101 MCP tools cost about 4.4k
+tokens, about 44 per tool, so names, not schemas (an inference from the numbers). `ENABLE_TOOL_SEARCH=true`
+changed nothing in the probe (26,093 both ways); it is set to pin the deferral (the binary turns tool search off
+for a conversation that ran without it, and `true` overrides that).
+
+**For a later docs task** (out of this task's scope): README's worker / config sections (`worker_mcp_trim`,
+`worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, CLAUDE.md's `runner.py` row.

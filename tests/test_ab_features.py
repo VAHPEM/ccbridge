@@ -592,8 +592,8 @@ class TestSettingsFile(FeatureBase):
         with mock.patch.object(mast_sandbox, "write_worker_settings", side_effect=PermissionError("ro")):
             got = runner.fresh_settings(meta)
         self.assertIsNone(got["settings_file"])
-        self.assertEqual(runner.beacon_command(dict(got, beacon_python="p", beacon_home="h", beacon_run="r",
-                                                    cwd="c"))[-2], mast_sandbox.worker_settings(False))
+        cmd = runner.beacon_command(dict(got, beacon_python="p", beacon_home="h", beacon_run="r", cwd="c"))
+        self.assertEqual(cmd[cmd.index("--settings") + 1], mast_sandbox.worker_settings(False))
 
 
 # --- P6: the verify flags ---------------------------------------------------------------------------------------------

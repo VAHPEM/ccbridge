@@ -263,3 +263,80 @@ def user_excluded(project=None):
         if isinstance(ex, list) and ex:
             out.append((f, ex))
     return out
+
+
+def mcp_opt_in(meta):
+    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
+    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
+
+
+# --- the worker's MCP servers (G-9 T4): every MCP tool's schema rides in every turn ------------------------------
+# config worker_mcp_trim (default true): `--strict-mcp-config --mcp-config JSON` holding the project's .mcp.json
+# servers that the project enabled (beacon; mast / labhand-mac when the task wired them) plus the user-scope
+# `labhand` only for --allow-labhand without --mast (Mast starts its own upstream, the direct tools are denied); so
+# no other user-scope server, no plugin server and no claude.ai connector. Not strict: a job holding `mac-desktop`
+# (keeps the desktop plugin, `mcp_opt_in`) or asking for connectors (config worker_claudeai_connectors). Env of every
+# trimmed job: ENABLE_TOOL_SEARCH=true (deferred schemas, also in -p) and ENABLE_CLAUDEAI_MCP_SERVERS=false unless
+# connectors are asked for. Switches read from Claude Code 2.1.337's binary (2026-12-06). `strict_mcp` jobs (token
+# audit) stay as they were.
+LABHAND = "labhand"
+
+
+def mcp_trimmed(meta, cfg):
+    return not meta.get("strict_mcp") and cfg.get("worker_mcp_trim", True) is not False
+
+
+def _connectors(meta, cfg):
+    return meta.get("claudeai_connectors") is True or cfg.get("worker_claudeai_connectors") is True
+
+
+def _read_obj(path):
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _names(srcs, key):
+    return {n for x in srcs if isinstance(x.get(key), list) for n in x[key] if isinstance(n, str)}
+
+
+def worker_mcp_servers(meta):
+    """{name: entry} a trimmed worker loads. A project server counts only when enabled the way Claude Code enables
+    it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only."""
+    cwd, cdir = meta.get("cwd") or ".", os.environ.get("CLAUDE_CONFIG_DIR")
+    user = _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
+    projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
+    # enabling counts from local / user sources only: a repo's committed .claude/settings.json could enable itself
+    srcs = [_read_obj(os.path.join(cwd, ".claude", "settings.local.json")), projects.get(cwd),
+            projects.get(os.path.realpath(cwd)), _read_obj("~/.claude/settings.json")]
+    srcs = [x for x in srcs if isinstance(x, dict)]
+    shared = _read_obj(os.path.join(cwd, ".claude", "settings.json"))
+    on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")
+    every = any(x.get("enableAllProjectMcpServers") is True for x in srcs)
+    proj = _read_obj(os.path.join(cwd, ".mcp.json")).get("mcpServers")
+    out = {n: e for n, e in (proj if isinstance(proj, dict) else {}).items()
+           if isinstance(e, dict) and (every or n in on) and n not in off}
+    lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
+    if meta.get("allow_labhand") and not meta.get("mast") and isinstance(lab, dict):
+        out.setdefault(LABHAND, lab)
+    return out
+
+
+def mcp_args(meta, cfg):
+    """The MCP part of a worker's claude argv ([] when not trimmed)."""
+    if not mcp_trimmed(meta, cfg) or mcp_opt_in(meta) or _connectors(meta, cfg):
+        return []
+    servers = worker_mcp_servers(meta)
+    conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
+    return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
+
+
+def mcp_env(meta, cfg):
+    """On top of child_env for a trimmed job's claude (beacon watch passes its env on to claude)."""
+    if not mcp_trimmed(meta, cfg):
+        return {}
+    return dict({"ENABLE_TOOL_SEARCH": "true"}, **({} if _connectors(meta, cfg) else
+                                                  {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}))

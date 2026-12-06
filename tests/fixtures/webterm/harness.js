@@ -46,7 +46,7 @@ function makeTermServer(opts) {
       ts.cookie = true;
       return answer(200, { ok: true });
     }
-    if (!ts.cookie) return answer(401, { error: "locked" });
+    if (!ts.cookie) return answer(401, { error: "locked", open: opts.openCmd });
     if (u.pathname === "/api/term/token") return answer(200, { token: ts.token });
     if (headers["X-CCB-Token"] !== ts.token || ts.refuseOnce > 0) {
       if (ts.refuseOnce > 0) ts.refuseOnce--;
@@ -80,7 +80,7 @@ function makeTermServer(opts) {
       const r = ts.repos.find((x) => x.key === (body && body.repo));
       if (!r) return answer(404, { error: "unknown repo" });
       const dl = ts.del || {};
-      if (body.confirm === undefined) return answer(200, { preview: true, name: r.name, path: r.path, dirty: dl.dirty === undefined ? false : dl.dirty, refusal: dl.refusal || null });
+      if (body.confirm === undefined) return answer(200, { preview: true, name: r.name, path: r.path, dirty: dl.dirty === undefined ? false : dl.dirty, refusal: dl.refusal || null, history: dl.history });
       if (dl.fail) return answer(409, { error: dl.fail });
       if (body.confirm !== r.name) return answer(409, { error: "delete refused: type the folder's name" });
       ts.repos = ts.repos.filter((x) => x !== r);
@@ -194,7 +194,7 @@ async function boot(opts) {
       terminal_quiet: ts ? Array.from(term.normalizeQuiet(ts.quiet).keys()).filter((k) => !term.normalizeWaiting(ts.waiting).has(k)).length : 0 }); },   // webruns
     set body(b) { runs = b; } },
     "/api/run/t1127-085000-plan-run-board.json": { status: 200, body: W.fixture("plan_graph.json") } }, opts.routes || {}));
-  ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, newRepo: opts.newRepo, del: opts.del });
+  ts = makeTermServer({ shell: opts.shell, repos: opts.repos || REPOS, panes: opts.panes, locked: opts.locked, openCmd: opts.openCmd, newRepo: opts.newRepo, del: opts.del });
   const fetch = (p, o) => (p.startsWith("/api/term/") ? ts.handle(p, o) : srv.fetch(p, o));
   const timers = W.makeTimers();
   const WS = makeWS();

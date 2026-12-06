@@ -108,6 +108,10 @@
     function onKey(e) {
       const t = e.target;
       const f = $("filter");
+      if (S.rdlg) {                                  // the Repositories tab's repo dialog: the same keys as the Terminal tab's
+        S.rdlg.key(e);
+        return;
+      }
       if (S.dlg) {                                   // modal: Esc closes, Tab stays inside, nothing else reaches the page
         if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); closeDlg(true); }
         else if (e.key === "Tab") trapTab(e);

@@ -22,7 +22,9 @@ POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: 
 POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 (`webterm_eureka`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
-                                         {name, path, dirty, refusal}; confirm (the folder's name) -> to the Trash
+                                         {name, path, dirty, refusal, history}; confirm (the folder's name) -> to the Trash
+POST /api/term/repos/forget {"path", "confirm"?}  same rules: `termforget.web_forget`: the task history of a gone
+                                         folder to the Trash (preview {name, path, unlisted, history, refusal})
 GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
                                          is logged); replay, live output, exit frame
 
@@ -38,7 +40,6 @@ never gets). Repo keys only from the repo list (else 404), pane only 0..7 (else 
 Timeouts (R1 F9): `graphserver.Handler.timeout` ends a stalled request; an upgraded socket gets `ws_io_timeout()` (>=
 2 pings) and the `termws` keepalive (ping every PING_EVERY s, close 1001 after IDLE_TIMEOUT s without a frame).
 Errors: JSON {"error"} with 400 / 401 / 403 / 404 / 405 / 413."""
-import hashlib
 import hmac
 import json
 import os
@@ -53,7 +54,7 @@ REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-check
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
              "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST",
-             "/api/term/eureka": "POST"}
+             "/api/term/repos/forget": "POST", "/api/term/eureka": "POST"}
 PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
 PANE_POSTS = ("/api/term/start", "/api/term/stop", "/api/term/close", "/api/term/prefs")
 
@@ -72,11 +73,12 @@ def termrepos_mod():
 
 
 def repo_key(path):
-    return hashlib.sha256(os.path.realpath(path).encode("utf-8", "surrogateescape")).hexdigest()[:12]
+    return termguard.repo_key(path)
 
 
 def send_json(h, status, doc, head=False, store=False, cookie=None):
     body = json.dumps(doc).encode("utf-8")
+    cookie = cookie or h.__dict__.pop("term_renew", None)    # a due sliding renewal rides on this answer (route)
     h.send_response(status)
     if cookie:
         h.send_header("Set-Cookie", cookie)
@@ -128,7 +130,7 @@ def repos(root):
     for x in extra:
         rows.setdefault(repo_key(x["path"]), []).append(x)
     for path in [p for _, paths in webruns.repo_paths(root) for p in paths] + [x["path"] for x in extra]:
-        if not path or not os.path.isdir(path) or termguard.never_listed(path):
+        if not termguard.listable(path):
             continue
         key = repo_key(path)
         if key not in out:
@@ -175,6 +177,7 @@ def route(h, method, head=False):
     path = url.path
     if not path.startswith("/api/term/"):
         return False
+    h.term_renew = None                                # per request (keep-alive reuses the handler)
     if method == "POST":
         h.close_connection = True
     if path not in ENDPOINTS:
@@ -201,8 +204,9 @@ def route(h, method, head=False):
         return True
     sess = termauth.session(h.headers.get("Cookie"), h.port)
     if sess is None:
-        send_json(h, 401, {"error": "locked"}, store=True)
+        send_json(h, 401, {"error": "locked", "open": termauth.open_cmd()}, store=True)
         return True
+    h.term_renew = termauth.renew(sess, h.port) if path != "/api/term/ws" else None   # sliding renewal (termauth)
     if path == "/api/term/token":
         if not getattr(h, "term_token", ""):
             send_json(h, 403, {"error": "terminal disabled"}, store=True)
@@ -227,6 +231,8 @@ def route(h, method, head=False):
         return new_repo(h)
     if path == "/api/term/repos/delete":            # the handler lives in termdelete (this file's 450-line cap)
         return __import__("ccbridge.termdelete", fromlist=["x"]).web_delete(h, doc, repo_path(h, doc.get("repo")))
+    if path == "/api/term/repos/forget":            # history of a gone folder (termforget)
+        return __import__("ccbridge.termforget", fromlist=["x"]).web_forget(h, doc)
     if path == "/api/term/eureka":                  # ccbridge opens / closes / restarts pane 7 (webterm_eureka)
         return __import__("ccbridge.webterm_eureka", fromlist=["x"]).post(h, doc)
     return pane_post(h, path, doc)

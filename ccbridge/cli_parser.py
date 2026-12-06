@@ -368,7 +368,7 @@ def build_parser():
     t.add_argument("pane", type=int, choices=(0, 1, 2, 3))
     t.add_argument("--fresh", action="store_true", help="a new conversation instead of resuming the pane's")
     t = tsub.add_parser("open", help="open (in a plain shell also print) the Terminal tab's login URL (the secret "
-                        "in the fragment; a 7-day cookie per login). Never prints it in a pane or Claude Code session")
+                        "in the fragment; a 30-day cookie per login, renewed while the tab is used). Never prints it in a pane or Claude Code session")
     t.add_argument("--port", type=int, default=None, help="board port (default: config graph_port)")
     t.add_argument("--print", action="store_true", help="only print the URL, do not open the browser")
     t.add_argument("--rotate", action="store_true", help="make a new secret: every login and open terminal ends")
@@ -431,6 +431,10 @@ def build_parser():
     r = rsub.add_parser("delete", help="move a known repo to the macOS Trash (stops its panes; refusals: README)")
     r.add_argument("repo", help=one)
     r.add_argument("--confirm", required=True, metavar="NAME", help="the folder's name, typed again")
+    r = rsub.add_parser("forget", help="move the task history of a repo whose folder is gone to the macOS Trash "
+                        "(no --confirm: only shows what would move)")
+    r.add_argument("path", help="the repo path as runs.json gives it")
+    r.add_argument("--confirm", metavar="NAME", help="the folder's name, typed again")
     p.set_defaults(fn=cmd_repo)
 
     p = sub.add_parser("watch", help="for Monitor: one line per event that needs the orchestrator, silent otherwise, "

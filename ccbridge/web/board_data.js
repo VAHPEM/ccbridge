@@ -79,7 +79,10 @@
       .map((p) => ({ id: p.id, title: str(p.title) || p.id, done: count(p.done), total: count(p.total) }));
     const lr = isObj(x.last_run) && validRunId(x.last_run.id)
       ? { id: x.last_run.id, title: str(x.last_run.title) || x.last_run.id, status: str(x.last_run.status) } : null;
-    return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0, running: count(x.running) || 0,
+    const unlisted = x.listable === false && (x.unlisted === "missing" || x.unlisted === "home") ? x.unlisted : null;
+    return { project: x.project, repo: str(x.repo), runs: count(x.runs) || 0,
+      listable: typeof x.listable === "boolean" ? x.listable : null, unlisted,     // null: an older server, no control
+      term_key: x.listable === true && isStr(x.term_key) && /^[0-9a-f]{12}$/.test(x.term_key) ? x.term_key : null, running: count(x.running) || 0,
       needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act,
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
       tokens_1h: normTokens(x.tokens_1h),

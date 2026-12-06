@@ -4,6 +4,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
+  const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
     shortPath, renameSeenKey, renameLine, waitText, quietText, runningText } = L;
 
@@ -72,54 +73,14 @@
       if (S.delBusy || S.locked) return;
       S.delBusy = true;
       dropAsk();
-      let pre = null, err = "";
-      try { pre = await api("POST", "/api/term/repos/delete", { repo: r.key }); } catch (e) {
-        if (e && e.status === 401) { S.delBusy = false; return; }
-        err = String(e && e.message || e).slice(0, 300);
-      }
-      S.delBusy = false;
-      const name = pre && isStr(pre.name) ? pre.name : r.name;
-      const box = el("div", "tconfirm tdeldlg");
-      box.setAttribute("role", "alertdialog");
-      box.setAttribute("aria-label", "Move " + name + " to the Trash");
-      const done = () => { if (S.dlg !== d) return; S.dlg = null; if (box.parentNode) box.parentNode.removeChild(box); };
-      const cancel = () => {
-        done();
-        try { if (opener && opener.isConnected !== false && opener.focus) opener.focus(); } catch (e) { /* no focus */ }
-      };
-      const d = { box, done, cancel };
-      const msg = el("p", "tderr hidden", "");
-      const row = el("div", "trow");
-      const no = button("tb", pre && !pre.refusal && !err ? "Cancel" : "Close", null, cancel);
-      box.append(el("p", "tdt", "Delete \u201c" + name + "\u201d?"));
-      if (err || !pre || pre.refusal) {
-        box.append(el("p", "tderr", "It cannot be deleted: " + (err || str(pre && pre.refusal).slice(0, 600))));
-        row.append(no);
-      } else {
-        box.append(el("p", null, "The folder " + str(pre.path || r.path) + " goes to the Trash (you can put it back from " +
-          "there); its panes stop."));
-        if (pre.dirty === true) box.append(el("p", "twarn", "It has uncommitted changes: they go to the Trash with it."));
-        const ok = button("tb tok", "Move to Trash", null, async () => {
-          setDisabled(ok, true);
-          try {
-            await api("POST", "/api/term/repos/delete", { repo: r.key, confirm: name });
-          } catch (e) {
-            msg.textContent = "Delete failed: " + String(e && e.message || e).slice(0, 600);
-            msg.className = "tderr";
-            setDisabled(ok, false);
-            if (S.dlg === d && no.focus) no.focus();           // the disabled button lost the focus
-            return;
-          }
-          done();
-          afterDelete(r.key);
-        });
-        row.append(ok, no);
-      }
-      box.append(msg, row);
-      dropAsk();                                               // one dialog: a confirm opened during the preview closes
-      S.dlg = d;
-      main.append(box);
-      try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }
+      try {
+        await RD.open({ doc, host: main, mode: "delete", repo: r, api, opener,
+          onLocked: () => {},                                  // a 401: api() already put the tab in its locked state
+          beforeShow: dropAsk,
+          onShow: (d) => { S.dlg = d; },
+          onClose: (d) => { if (S.dlg === d) S.dlg = null; },
+          onDone: () => { afterDelete(r.key); } });
+      } finally { S.delBusy = false; }
     }
     async function afterDelete(key) {
       const shown = filterRepos(S.repos || [], S.q);

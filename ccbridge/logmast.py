@@ -5,14 +5,20 @@ Sources (format: `~/mast/docs/ENVELOPE.md`, "Audit log": JSONL, one file per ses
 (`task.json` `mast` + `beacon_run`) -> `<run>/mast/audit/<session>.jsonl` (`mast.audit_dir`), grouped by the task's
 repo key (`logs.repo_key`); a standalone `~/.mast/audit/*.jsonl` -> key "standalone". A file id is
 `<task id>/<file name>` (or `standalone/<file name>`); only regular files with a plain name, never through a symlink,
-and at most `LIST_MAX` directory entries are looked at per request. Read-only: nothing here writes."""
+and at most `LIST_MAX` directory entries are looked at per request. Read-only: nothing here writes.
+
+`kept`: what the Log tab derives from every task.json (one read per task: most of an index request's time) is kept while
+the tasks folder and the Terminal's repos / sessions / renames files keep their (mtime, size, inode), at most `TTL`
+seconds (a task.json rewritten in place changes no folder). The audit folders themselves are listed on every request."""
 import json
 import os
 import re
 import stat
+import threading
+import time
 from pathlib import Path
 
-from . import logs, mast, tasks, termalias, webruns
+from . import config, logs, mast, tasks, termalias, webruns
 
 STANDALONE = "standalone"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.jsonl")
@@ -26,6 +32,46 @@ KNOWN = ("v", "ts", "session", "event", "call", "upstream", "tool", "args_sha256
 SECONDARY = ("call", "channel", "mode", "status", "elapsed_ms", "args_sha256", "handle", "of_call", "redacted", "note",
              "tripwire", "pin", "semantic")
 ERRORS = ("error", "timeout", "unavailable", "oversize")
+TTL = 10.0                # seconds a value derived from the task.json files is kept at most
+_kept, _kept_lock = {}, threading.Lock()                  # name -> (inputs' signature, made at (monotonic), value)
+
+
+def _sig(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def kept(name, build):
+    """`build()` (its value is never changed by a caller), made again when a task came or went (the tasks folder's
+    mtime), when the Terminal's repos.json, sessions.json or renames.json changed, or after TTL seconds."""
+    term = config.home() / "term"
+    sig = (str(config.home()), _sig(config.tasks_dir()),
+           *(_sig(term / n) for n in ("repos.json", "sessions.json", "renames.json")))
+    now = time.monotonic()
+    hit = _kept.get(name)
+    if hit is not None and hit[0] == sig and 0 <= now - hit[1] < TTL:
+        return hit[2]
+    value = build()                                       # signature taken first: a change during the build shows next time
+    with _kept_lock:
+        _kept[name] = (sig, now, value)
+    return value
+
+
+def mast_tasks():
+    """-> ((task id, audit folder, real repo path now), ...) of every `--mast` task (`kept`)."""
+    def build():
+        out, renames = [], termalias.renames()
+        for t in tasks.all_tasks():
+            d = t.data
+            run, repo = d.get("beacon_run"), d.get("repo")
+            if not d.get("mast") or not isinstance(run, str) or not isinstance(repo, str) or not TASK_RE.fullmatch(t.id):
+                continue
+            out.append((t.id, mast.audit_dir(run), os.path.realpath(webruns.repo_now(d, renames)["repo"])))
+        return tuple(out)
+    return kept("mast_tasks", build)
 
 
 def standalone_dir():
@@ -61,15 +107,10 @@ def _files(d, prefix, seen):
 
 def sources():
     """-> {repo key: {"name", "repo", "files": [(file id, path, mtime)] newest first}} of every Mast audit source."""
-    seen, out, renames = [0], {}, termalias.renames()
-    for t in tasks.all_tasks():
-        d = t.data
-        run, repo = d.get("beacon_run"), d.get("repo")
-        if not d.get("mast") or not isinstance(run, str) or not isinstance(repo, str) or not TASK_RE.fullmatch(t.id):
-            continue
-        real = os.path.realpath(webruns.repo_now(d, renames)["repo"])       # where a renamed repo is now
+    seen, out = [0], {}
+    for tid, audit, real in mast_tasks():                                   # real: where a renamed repo is now
         src = out.setdefault(logs.repo_key(real), {"name": os.path.basename(real), "repo": real, "files": []})
-        src["files"] += _files(mast.audit_dir(run), t.id + "/", seen)
+        src["files"] += _files(audit, tid + "/", seen)
     alone = _files(standalone_dir(), STANDALONE + "/", seen)
     if alone:
         out[STANDALONE] = {"name": "(standalone)", "repo": "", "files": alone}

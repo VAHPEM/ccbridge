@@ -160,11 +160,15 @@ function makeWin(hash) {
 
 /** routes: path -> {status, body (object or string), etag}; mutate freely between ticks. */
 function makeServer(routes) {
-  const srv = { routes, log: [], down: false };
+  const srv = { routes, log: [], down: false, handlers: {} };
   srv.fetch = async (p, opts) => {
     const inm = opts && opts.headers ? opts.headers["If-None-Match"] : undefined;
     srv.log.push({ path: p, inm: inm || null, opts });
     if (srv.down) throw new TypeError("Failed to fetch");
+    if (srv.handlers[p.split("?")[0]]) {                            // a route computed from the request (Terminal API)
+      const h = await srv.handlers[p.split("?")[0]](opts || {});
+      return { status: h.status, headers: { get: () => null }, text: async () => JSON.stringify(h.body) };
+    }
     const r = routes[p] || (p.split("?")[0] === DELTA ? delta(p, routes["/api/runs.json"]) : null) ||
       { status: 404, body: { error: "no graph.json yet" } };
     const body = typeof r.body === "string" ? r.body : JSON.stringify(r.body);
@@ -240,6 +244,7 @@ async function boot(opts) {
   const srv = makeServer(routes);
   const timers = makeTimers();
   const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
+  if (opts.setup) opts.setup(srv, runs);
   const app = board.createApp({ document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => NOW, logs: opts.logs });
   app.start();

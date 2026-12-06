@@ -38,7 +38,7 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these after logs.js
-BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo.js",
+BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "board_repo.js",
             "board_plan.js", "board_dialog.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
 TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_conn.js", "term_card.js",

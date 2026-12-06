@@ -17,6 +17,7 @@ MAST = {"command": "/bin/mast", "args": ["serve", "--config", "/r/mast/policy.to
 MACS = {"command": "cua-driver", "args": ["mcp"]}
 LAB = {"type": "stdio", "command": "python3", "args": ["-m", "labhand.mcp_server"], "env": {}}
 OTHER = {"command": "other-server"}
+SETUP_DENY = ["Edit(**/ledger.db*)", "Edit(**/.claude/settings.local.json)", "Edit(**/.mcp.json)"]
 
 
 class Base(unittest.TestCase):
@@ -32,8 +33,8 @@ class Base(unittest.TestCase):
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
         # Ve's user scope: labhand plus another server; a project-scope server Ve enabled elsewhere is not ours
         self.write(self.home / ".claude.json", {"mcpServers": {"labhand": LAB, "other": OTHER}, "projects": {}})
-        # what beacon's setup-project writes: the project's servers and their enabling
-        self.project({"beacon": BEACON}, ["beacon"])
+        # what beacon's setup-project leaves: `beacon` in the project's servers, allowed but never enabled
+        self.project({"beacon": BEACON})
 
     def tearDown(self):
         self.envp.stop()
@@ -43,9 +44,15 @@ class Base(unittest.TestCase):
     def write(p, obj):
         Path(p).write_text(json.dumps(obj), encoding="utf-8")
 
-    def project(self, servers, enabled):
+    def project(self, servers, enabled=()):
+        """The real setup shape (beacon's project.py): settings.local.json allows mcp__beacon, enables no beacon;
+        `enabled` = what mast.py / project.py enable for their own servers (mast, labhand-mac)."""
         self.write(self.proj / ".mcp.json", {"mcpServers": servers})
-        self.write(self.proj / ".claude" / "settings.local.json", {"enabledMcpjsonServers": enabled})
+        local = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "py -m beacon.hooks stop"}]}]},
+                 "permissions": {"allow": ["mcp__beacon"], "deny": SETUP_DENY}}
+        if enabled:
+            local["enabledMcpjsonServers"] = list(enabled)
+        self.write(self.proj / ".claude" / "settings.local.json", local)
 
     def meta(self, **kv):
         m = {"claude": "claude", "session_id": "00000000-0000-0000-0000-000000000000", "permission_mode": "auto",
@@ -90,7 +97,7 @@ class Plain(Base):
         self.assertGreater(watch.index("--strict-mcp-config"), watch.index("--extra"))
 
     def test_mcptrim_plain_project_server_not_enabled_is_left_out(self):
-        self.project({"beacon": BEACON, "stray": OTHER}, ["beacon"])
+        self.project({"beacon": BEACON, "stray": OTHER})
         self.assertEqual(self.servers(self.argvs(self.meta())[1]), ["beacon"])
         self.write(self.proj / ".claude" / "settings.local.json",
                    {"enableAllProjectMcpServers": True, "disabledMcpjsonServers": ["stray"]})
@@ -99,7 +106,7 @@ class Plain(Base):
         self.assertEqual(self.servers(self.argvs(self.meta())[1]), ["beacon", "stray"])
 
     def test_mcptrim_plain_committed_project_settings_cannot_enable(self):
-        self.project({"beacon": BEACON, "evil": OTHER}, ["beacon"])
+        self.project({"beacon": BEACON, "evil": OTHER})
         self.write(self.proj / ".claude" / "settings.json",
                    {"enabledMcpjsonServers": ["evil"], "enableAllProjectMcpServers": True})
         self.assertEqual(self.servers(self.argvs(self.meta())[0]), ["beacon"])
@@ -107,17 +114,18 @@ class Plain(Base):
         self.assertEqual(self.servers(self.argvs(self.meta())[0]), [])
 
     def test_mcptrim_plain_enabled_in_claude_json_project_counts(self):
-        self.write(self.proj / ".claude" / "settings.local.json", {})
-        self.assertEqual(self.servers(self.argvs(self.meta())[0]), [])
-        self.write(self.home / ".claude.json", {"mcpServers": {"labhand": LAB},
-                                                "projects": {str(self.proj): {"enabledMcpjsonServers": ["beacon"]}}})
+        self.project({"beacon": BEACON, "x": OTHER})
         self.assertEqual(self.servers(self.argvs(self.meta())[0]), ["beacon"])
+        self.write(self.home / ".claude.json", {"mcpServers": {"labhand": LAB},
+                                                "projects": {str(self.proj): {"enabledMcpjsonServers": ["x"]}}})
+        self.assertEqual(self.servers(self.argvs(self.meta())[0]), ["beacon", "x"])
 
     def test_mcptrim_plain_job_without_project_servers_is_strict_with_none(self):
         os.unlink(self.proj / ".mcp.json")
-        for argv in self.argvs(self.meta()):
-            self.assertIn("--strict-mcp-config", argv)
-            self.assertNotIn("--mcp-config", argv)
+        single, watch = self.argvs(self.meta())
+        self.assertIn("--strict-mcp-config", single)
+        self.assertNotIn("--mcp-config", single)
+        self.assertNotIn("--strict-mcp-config", watch)     # T4-fix guard: a watch job without beacon is untrimmed
 
     def test_mcptrim_plain_never_writes_claude_json(self):
         before = (self.home / ".claude.json").read_bytes()
@@ -172,13 +180,13 @@ class Kinds(Base):
             self.assertEqual(self.servers(self.argvs(self.meta(allow_labhand=True))[1]), ["beacon"])
 
     def test_mcptrim_mast_keeps_mast_server_not_direct_labhand(self):
-        self.project({"beacon": BEACON, "mast": MAST}, ["beacon", "mast"])
+        self.project({"beacon": BEACON, "mast": MAST}, ["mast"])
         meta = self.meta(allow_labhand=True, mast={"policy": "/r/mast/policy.toml"})
         for argv in self.argvs(meta):
             self.assertEqual(self.servers(argv), ["beacon", "mast"])
 
     def test_mcptrim_mac_allow_mac_and_hold_are_not_strict(self):
-        self.project({"beacon": BEACON, "labhand-mac": MACS}, ["beacon", "labhand-mac"])
+        self.project({"beacon": BEACON, "labhand-mac": MACS}, ["labhand-mac"])
         for meta in (self.meta(allow_mac=True), self.meta(holds=["mac-desktop"])):
             for argv in self.argvs(meta):
                 self.assertIsNone(self.servers(argv))     # the desktop plugin needs a non-strict session
@@ -235,7 +243,101 @@ class Defer(Base):
 
     def test_mcptrim_defer_run_paths_pass_mcp_env(self):
         src = Path(runner.__file__).read_text(encoding="utf-8")
-        self.assertEqual(src.count('spawn_child(job, cmd, meta["cwd"], err, state, mcp_env(meta, cfg))'), 2)
+        self.assertEqual(src.count('spawn_child(job, cmd, meta["cwd"], err, state, mcp_env(meta, cfg))'), 1)
+        self.assertEqual(src.count('spawn_child(job, cmd, meta["cwd"], err, state, env)'), 1)   # watch_mcp's env
+
+
+class BeaconSetup(Base):
+    """G-9 T4-fix: the tree exactly as beacon's setup leaves it (`.claude/settings.local.json` allowing mcp__beacon,
+    no enabledMcpjsonServers) keeps `beacon`; other project servers keep the enabling rule."""
+
+    def test_mcptrim_beaconsetup_real_shape_keeps_beacon(self):
+        for meta in (self.meta(), {"cwd": str(self.proj)}):      # a beacon run / only the tree (check.sh's meta)
+            args = runner.mcp_args(meta, {})
+            self.assertEqual(self.servers(args), ["beacon"])
+            self.assertEqual(json.loads(args[args.index("--mcp-config") + 1])["mcpServers"]["beacon"], BEACON)
+
+    def test_mcptrim_beaconsetup_beacon_run_without_allow_rule(self):
+        self.write(self.proj / ".claude" / "settings.local.json", {})
+        self.assertEqual(self.servers(runner.mcp_args(self.meta(), {})), ["beacon"])
+        self.assertEqual(self.servers(runner.mcp_args({"cwd": str(self.proj)}, {})), [])   # no run, no setup sign
+
+    def test_mcptrim_beaconsetup_others_keep_enabling_rule(self):
+        self.project({"beacon": BEACON, "mast": MAST, "stray": OTHER}, ["mast"])
+        for argv in self.argvs(self.meta()):
+            self.assertEqual(self.servers(argv), ["beacon", "mast"])          # no user-scope `other`, no stray
+
+    def test_mcptrim_beaconsetup_committed_allow_does_not_count(self):
+        self.write(self.proj / ".claude" / "settings.local.json", {})
+        self.write(self.proj / ".claude" / "settings.json", {"permissions": {"allow": ["mcp__beacon"]}})
+        self.assertEqual(self.servers(runner.mcp_args({"cwd": str(self.proj)}, {})), [])
+
+
+class BeaconGuard(Base):
+    """G-9 T4-fix: the watch command never starts strict unless its MCP config holds `beacon`."""
+
+    def untrimmed(self, meta):
+        self.write(self.ccb / "config.json", {"worker_mcp_trim": False})
+        try:
+            return runner.beacon_command(meta, "APPENDED", config.load())
+        finally:
+            os.unlink(self.ccb / "config.json")
+
+    def test_mcptrim_beaconguard_watch_without_beacon_falls_back(self):
+        self.project({"mast": MAST}, ["mast"])               # a tree whose project servers lack beacon
+        meta, cfg = self.meta(), config.load()
+        watch = runner.beacon_command(meta, "APPENDED", cfg)
+        self.assertNotIn("--strict-mcp-config", watch)
+        self.assertEqual(watch, self.untrimmed(meta))          # today's pre-T4 argv
+        args, env, note = runner.watch_mcp(meta, cfg)
+        self.assertEqual((args, env), ([], {}))
+        self.assertIn("beacon", note)
+        self.assertEqual(self.servers(runner.claude_command(meta, cfg, "b")), ["mast"])   # single job: trimmed
+
+    def test_mcptrim_beaconguard_disabled_or_missing_file(self):
+        self.write(self.proj / ".claude" / "settings.json", {"disabledMcpjsonServers": ["beacon"]})
+        self.assertNotIn("--strict-mcp-config", runner.beacon_command(self.meta(), None, config.load()))
+        os.unlink(self.proj / ".claude" / "settings.json")
+        os.unlink(self.proj / ".mcp.json")
+        self.assertNotIn("--strict-mcp-config", runner.beacon_command(self.meta(), None, config.load()))
+
+    def test_mcptrim_beaconguard_beacon_present_stays_trimmed(self):
+        args, env, note = runner.watch_mcp(self.meta(), config.load())
+        self.assertEqual(self.servers(args), ["beacon"])
+        self.assertEqual(env.get("ENABLE_TOOL_SEARCH"), "true")
+        self.assertIsNone(note)
+
+    def run_beacon(self):
+        """run_beacon up to its child: -> ({cmd, env} given to spawn_child, runner.log's lines)."""
+        seen, jd = {}, Path(self.tmp.name) / "job"
+        jd.mkdir()
+        job = mock.Mock()
+        job.p.side_effect = lambda n: jd / n
+
+        def spawn(job, cmd, cwd, err, state, env=None):
+            seen.update(cmd=cmd, env=env)
+            raise RuntimeError("stop here")
+
+        with mock.patch.object(runner, "spawn_child", spawn), \
+                mock.patch.object(runner.jobtokens, "session_names", return_value=[]):
+            with self.assertRaises(RuntimeError):
+                runner.run_beacon(job, self.meta(), config.load(), {})
+        log = jd / "runner.log"
+        return seen, (log.read_text(encoding="utf-8").splitlines() if log.exists() else [])
+
+    def test_mcptrim_beaconguard_run_beacon_logs_one_line(self):
+        self.project({"mast": MAST}, ["mast"])
+        seen, lines = self.run_beacon()
+        self.assertNotIn("--strict-mcp-config", seen["cmd"])
+        self.assertEqual(seen["env"], {})
+        self.assertEqual(len(lines), 1)
+        self.assertIn("lacks beacon", lines[0])
+
+    def test_mcptrim_beaconguard_run_beacon_trimmed_logs_nothing(self):
+        seen, lines = self.run_beacon()
+        self.assertEqual(self.servers(seen["cmd"]), ["beacon"])
+        self.assertEqual(seen["env"].get("ENABLE_TOOL_SEARCH"), "true")
+        self.assertEqual(lines, [])
 
 
 if __name__ == "__main__":

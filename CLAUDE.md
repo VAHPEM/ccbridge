@@ -100,6 +100,8 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new / delete): loopback `Host`. All but
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP).
+  A login renews on use (exp = now + 30 d, same cookie, <= 1 per 24 h); never `ttl`, expired, revoked, other-secret /
+  port, or creating a record; only `term logout` / `--rotate` end it.
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals (like any name check: APFS ignores case) compare
   (st_dev, st_ino), not strings; the folder is rechecked right before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under

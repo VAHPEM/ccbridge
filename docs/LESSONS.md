@@ -579,3 +579,39 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## Home-view main-thread p95 is load-sensitive
 - **Trap:** per-run p95 is 4-28 ms at load 1-14.
 - **Rule:** judge a miss against the main arm measured interleaved at the same load before calling it a regression.
+
+## G-9 (2026-12-06): workers, A/B features, verification
+
+### A trimmed worker lost its beacon tools
+- **Trap / showed up:** `worker_mcp_trim` passed `--strict-mcp-config` with a config that lacked the beacon server, so
+  workers could not propose. The flags looked right; the ledger showed no `propose_done`.
+- **Rule:** a live check of a worker change must see a ledger `propose_done`, not only the command line.
+  `mast_sandbox.worker_mcp_servers` and `runner.watch_mcp` fall back to the untrimmed command (no `--strict-mcp-config`)
+  when beacon is missing, with a runner-log line (`mcp: trimmed MCP config lacks beacon: ...`).
+
+### A candidate that is a text summary fails every verify
+- **Showed up:** 41 of 84 rejecting verifies (26 tasks) failed only because the candidate was a text summary, not the
+  tree's path.
+- **Rule:** the contract says the candidate is the tree's absolute path, nothing else (`contract.py`, propose_done's
+  candidate; a summary goes into evidence). Verifies start with
+  `T="${BEACON_CANDIDATE:-$PWD}"; [ -d "$T" ] || T="$PWD"; cd "$T"`.
+
+### An A/B arm's prompt section loses to the repo's CLAUDE.md
+- **Showed up:** the log filter section (`LOGFILTER_TEXT`, `contract.py`) told p1 workers to run tests plainly; they
+  still redirected output to files as the coach repo's CLAUDE.md says, so the hook saw 1 of 6 test calls.
+- **Rule:** do not expect a prompt section to override the repo's CLAUDE.md; check what the arm's workers did (the hook's
+  count), and change the repo's rule too, or measure an arm only where they agree.
+
+### Several experiments at once
+- **Rule:** `ab_experiments` (`config.py`, `ab_experiment.py`): g9-2 (logfilter, handoff) and g9-3 (advice) ran side by
+  side. Each task gets one arm per experiment (independent draws). Turning one on needs Ve's approval.
+
+### Feature `advice`: the coach's pre-task advice
+- **Rule:** `ab_experiment.pretask_advice` runs the coach's `pretask advise` at task start with a 20 s timeout
+  (`ADVICE_TIMEOUT`). An empty result or a failure gives no section and one `advice:` runner-log line; the task still
+  starts. The first real run put 6 lines into the prompt.
+
+### A worker shortened other rows of a shared CLAUDE.md
+- **Showed up:** a worker shortened 9 unrelated rows of CLAUDE.md to fit one new row while other orchestrators' tasks
+  were open on it; the orchestrator had it restored.
+- **Rule:** with others' tasks open on CLAUDE.md, add no row (or exactly one) and leave other rows byte for byte.

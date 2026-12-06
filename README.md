@@ -49,7 +49,8 @@ ccbridge board                    # every task and job, and what needs the orche
   criteria. It is appended to every worker session's system prompt (`beacon watch --extra
   --append-system-prompt`), with a short contract: decide alone where possible, `ask(need_info)`
   only for what cannot be found, never commit or push, and **propose problems the checklist lacks**
-  (below). `decisions.md` records every answer, verification and problem review with its reason;
+  (below). It also says that `propose_done`'s candidate is the absolute path of the worker's working
+  tree, nothing else (a summary goes into evidence), since verifies start `cd "${BEACON_CANDIDATE:-$PWD}"`. `decisions.md` records every answer, verification and problem review with its reason;
   `progress.md` the orchestrator's notes.
 - **Problems the worker proposes.** A checklist needs at least two problems (probe / smoke tasks
   aside), and the worker may add more: the contract tells it that when it finds a done criterion the

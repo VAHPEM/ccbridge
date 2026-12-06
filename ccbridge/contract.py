@@ -83,6 +83,8 @@ log) answers the run's questions and verifies candidates that have no verify com
   and merges your work.
 - Measure before you conclude; say which targets you actually ran. Re-read new code for bugs before
   proposing a problem as done.
+- propose_done's candidate is the absolute path of your working tree (this session's working
+  directory), nothing else: a summary goes into evidence (attach_evidence).
 - You may add problems to the checklist yourself, and you should: when you find a done criterion the
   checklist lacks (a bug you found, a requirement the spec implies, a target nobody tests), propose it
   with beacon's propose_problem (title, rationale: why it is a problem of its own and how you found

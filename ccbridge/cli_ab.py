@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """CLI: `ab status | on | off | define`: the A/B experiment switches (`ab_experiment`, `ab_experiments`,
-docs/ab-experiment.md)."""
+docs/ab-experiment.md); `advise`: the coach's `pretask split` (the coach of the A/B feature `advice`)."""
 import re
+import sys
 
 from . import ab_experiment, config, orchestrator
 
@@ -115,4 +116,24 @@ def add_parser(sub):
     d.add_argument("--repos", help="only tasks of these repositories (folder names, comma-separated; default: every)")
     d.add_argument("--block-size", type=int, help="draws per block, a multiple of the arms (default: twice the arms)")
     p.set_defaults(fn=cmd_ab)
+    return p
+
+
+def cmd_advise(args):
+    """`advise --plan FILE --repo R [--json]`: the coach's `pretask split` (G-9 P2.2) for the orchestrator before it
+    splits work into tasks; it only reads. Exit 0 when the coach ran, else one line and exit 1."""
+    out, why = ab_experiment.advise_split(config.load(), args.plan, args.repo, as_json=args.json)
+    if why:
+        raise orchestrator.OperationFailed(why)
+    sys.stdout.write(out if not out or out.endswith("\n") else out + "\n")
+    return 0
+
+
+def add_advise_parser(sub):
+    p = sub.add_parser("advise", help="the coach's advice on splitting a plan into tasks (`pretask split`), before "
+                       "the orchestrator splits it; exit 1 when the coach did not run")
+    p.add_argument("--plan", required=True, metavar="FILE", help="the plan to split")
+    p.add_argument("--repo", required=True, metavar="R", help="the repo the tasks would work in")
+    p.add_argument("--json", action="store_true", help="the coach's JSON output")
+    p.set_defaults(fn=cmd_advise)
     return p

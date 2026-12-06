@@ -141,6 +141,8 @@ LOGFILTER_TEXT = (
     "counts, and the full log's path as its last line; read that log only when the summary lacks what you need. For\n"
     "these commands this replaces any advice to send their output to a file first.")
 
+ADVICE_HEADING = "# Pre-task advice (A/B arm)"
+
 HANDOFF_LIMIT = 3000
 
 
@@ -161,10 +163,10 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
     return out
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False):
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice=""):
     """The contract + spec appended to a task session; then the log filter section (`logfilter`: A/B feature applied
-    to this job), `handoff` (the coach's `handoff status`, A/B feature handoff) and `note` (from `task continue
-    --note`) go last."""
+    to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
+    status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
@@ -172,6 +174,9 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
                                  tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"
+    advice = (advice or "").strip()
+    if advice:
+        out = out.rstrip("\n") + f"\n\n{ADVICE_HEADING}\n{advice}\n"
     handoff = (handoff or "").strip()
     if handoff:
         out = out.rstrip("\n") + f"\n\n{HANDOFF_HEADING}\n{handoff}\n"

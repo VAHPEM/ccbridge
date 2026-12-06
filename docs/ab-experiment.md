@@ -48,6 +48,11 @@ A SPEC is `NAME[:model=M][:sets=KEY=VALUE]...[:features=F,G]`: `control`, `sonne
 `--block-size` defaults to twice the number of arms. `define` refuses what the config check refuses (exit 2,
 nothing written), e.g. a name already used or an unknown feature.
 
+`ccbridge advise --plan FILE --repo R [--json]` (`cli_ab.py`, `ab_experiment.advise_split`): before the orchestrator
+splits a plan into tasks, it runs the coach's `pretask split --repo R --plan FILE [--json]` (120 s timeout) and prints
+its output. It only reads and works whether or not an experiment is on. Exit 0 when the coach ran; a missing plan or
+repo, no usable coach, a non-zero exit or a timeout: one line and exit 1.
+
 `on` / `off` without `--name` (or with the name of `ab_experiment`) write only `ab_experiment.enabled` into
 `~/.ccbridge/config.json`; with the name of a listed experiment, and `define`, they write only the key
 `ab_experiments`. `on` refuses to enable an experiment whose arms set what an enabled one sets. They and every write
@@ -125,15 +130,16 @@ A task in no experiment has no `ab`, `"ab_all": []` and `"features": []`. A task
 ## Features
 
 What an arm's `features` change for its tasks (task.json `features`); a task without one runs exactly as before (same
-`--settings`, verify commands and prompt). The commands come from agent-usage-coach (its `docs/logfilter.md` and
-`docs/handoff.md`), run as `<coach_python> <coach_root>/agent_usage_coach ...`. Code: `orch_problems.py` (section
-"A/B features"), called from `orch_tasks.start_task`, `problem add` / `set-verify` and `cli_ledger.cmd_verify`.
+`--settings`, verify commands and prompt). The commands come from agent-usage-coach (its `docs/logfilter.md`,
+`docs/handoff.md` and `pretask`), run as `<coach_python> <coach_root>/agent_usage_coach ...`. Code: `orch_problems.py`
+(section "A/B features"), called from `orch_tasks.start_task`, `problem add` / `set-verify` and `cli_ledger.cmd_verify`.
+Feature `advice`: `ab_experiment.pretask_advice`, called from `orch_tasks.start_task`.
 
 | feature | what it does |
 |---|---|
 | `logfilter` | each worker job gets the coach's PreToolUse hook for `Bash`: test, build and lint commands run through `logfilter run`, which keeps the full log on disk and shows the worker a short form; the worker's prompt gets a "Log filter (A/B arm)" section (one plain command, a short summary, the log's path) only when the hook is in its settings |
 | `handoff` | each problem's verify runs through `handoff verify`; `ccbridge verify T P<n> --reject R` stores the text of `handoff reject` as the note; `task continue` gives the worker `handoff status` |
-| `advice` | nothing yet |
+| `advice` | at each job start ccbridge runs the coach's `pretask advise --repo <working tree> --spec <spec.md> --checklist <checklist.md>` (20 s timeout) and puts its output (at most 4000 characters) into the worker's prompt under a "# Pre-task advice (A/B arm)" section; no output, a non-zero exit, a timeout or no usable coach: no section, one `advice: ...` line in the job's runner.log, the task still starts. Tasks without the feature never run the coach |
 
 Config keys:
 
@@ -173,9 +179,9 @@ would block every Bash call). Full logs: `<coach_home>/logs/<task id>/`.
 Fallbacks: when the coach is not usable at that moment (no python 3.12+, `agent_usage_coach/__main__.py` missing,
 `hook-command` failing, `handoff reject` failing) or the task has no base commit, the feature is not applied for that
 step: no hook, the verify unwrapped, the plain reason as the note. Each such case is written to `progress.md` and
-`decisions.md` ("A/B feature X not applied: why"), both in `task show`. **`--mast` tasks never get these features:**
-their Bash sandbox lets commands write only in the working tree, and the logs and records live under `coach_home`
-outside it; `task show` says so.
+`decisions.md` ("A/B feature X not applied: why"), both in `task show`. **`--mast` tasks never get `logfilter` or
+`handoff`:** their Bash sandbox lets commands write only in the working tree, and the logs and records live under
+`coach_home` outside it; `task show` says so.
 
 ## Config `ab_experiment`
 

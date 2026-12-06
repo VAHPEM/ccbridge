@@ -22,7 +22,6 @@ from .cli_tasks import (cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_
                         cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
 
 
-# --- parser -------------------------------------------------------------------------------------
 def build_parser():
     ap = argparse.ArgumentParser(prog="ccbridge", description="Drive Claude Code (claude -p) from an orchestrator.")
     ap.add_argument("--version", action="version", version=f"ccbridge {__version__}")
@@ -446,5 +445,6 @@ def build_parser():
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_watch)
     cli_ab.add_parser(sub)
+    cli_ab.add_advise_parser(sub)     # `advise`: the coach's `pretask split` for the orchestrator
     cli_log.add_parser(sub)     # `log`: the board's Log tab (stream Claude); workers may run it
     return ap

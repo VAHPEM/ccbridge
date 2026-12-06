@@ -11,7 +11,7 @@ import os
 import random
 import time
 
-from . import config, jobs, jobtokens, tasks
+from . import config, jobkill, jobs, jobtokens, tasks
 
 ROTATION_KEY = "max_session_context_tokens"
 # printed by `task new` (when it drew an arm) and `ab status`: the only place orchestrators are told
@@ -149,3 +149,66 @@ def counts(cfg, ab=None):
                 n[1 if jobtokens.session_names(d.get("beacon_run")) else 2] += 1
             break                                       # one arm per experiment and task
     return out
+
+
+# --- A/B feature `advice` and `ccbridge advise` (G-9 P2, ~/.ccbridge/briefs/g9-p2-contract.md "ccbridge"): the coach
+# runs through config.coach / config.coach_run; ccbridge never calls a model itself
+ADVICE_TIMEOUT = 20         # seconds a task start waits for `pretask advise`
+ADVICE_LIMIT = 4000         # characters of advice put into the worker prompt
+SPLIT_TIMEOUT = 120         # seconds `ccbridge advise` waits for `pretask split`
+
+
+def _coach_call(co, args, cwd, timeout, need_output=True):
+    """-> (CompletedProcess, None) when the coach ran and exited 0 (with output if `need_output`), else (None, why in
+    one line)."""
+    what = " ".join(args[:2])
+    t0 = time.monotonic()
+    r = config.coach_run(co, args, cwd=cwd, timeout=timeout)
+    if r is None:
+        late = time.monotonic() - t0 >= timeout - 0.5
+        return None, f"`{what}` timed out after {timeout} s" if late else f"`{what}` could not run"
+    if r.returncode != 0:
+        return None, config.coach_failed(what, r)
+    if need_output and not (r.stdout or "").strip():
+        return None, f"`{what}` printed nothing"
+    return r, None
+
+
+def pretask_advice(cfg, t, job, wd):
+    """The coach's `pretask advise` for task `t`'s job `job` (working tree `wd`) when its A/B arm has feature
+    `advice`, else "" without running the coach. A missing coach, a non-zero exit, a timeout or no output: "" (the
+    prompt gets no section, the task still starts). With the feature, one `advice: ...` line goes to runner.log."""
+    if "advice" not in (t.data.get("features") or []):
+        return ""
+    co = config.coach(cfg)
+    if co["problem"]:
+        jobkill.log(job, [f"advice: none, the coach is not usable: {co['problem']}"])
+        return ""
+    args = ["pretask", "advise", "--repo", wd, "--spec", str(t.p("spec.md")), "--checklist", str(t.p("checklist.md"))]
+    r, why = _coach_call(co, args, wd if os.path.isdir(wd) else None, ADVICE_TIMEOUT)
+    if r is None:
+        jobkill.log(job, [f"advice: none, {why}"])
+        return ""
+    text = r.stdout.strip()
+    if len(text) > ADVICE_LIMIT:
+        text = text[:ADVICE_LIMIT].rsplit("\n", 1)[0] + f"\n… (cut at {ADVICE_LIMIT} characters)"
+    jobkill.log(job, [f"advice: {len(text.splitlines())} lines from the coach's `pretask advise` in the prompt"])
+    return text
+
+
+def advise_split(cfg, plan, repo, as_json=False):
+    """`ccbridge advise`: the coach's `pretask split --repo REPO --plan PLAN [--json]` -> (its stdout, None), or
+    (None, why in one line) when the plan or repo is missing or the coach did not run cleanly."""
+    plan, repo = os.path.abspath(os.path.expanduser(plan)), os.path.abspath(os.path.expanduser(repo))
+    if not os.path.isfile(plan):
+        return None, f"advise: no plan file {plan}"
+    if not os.path.isdir(repo):
+        return None, f"advise: no repo folder {repo}"
+    co = config.coach(cfg)
+    if co["problem"]:
+        return None, f"advise: the coach is not usable: {co['problem']}"
+    args = ["pretask", "split", "--repo", repo, "--plan", plan] + (["--json"] if as_json else [])
+    r, why = _coach_call(co, args, repo, SPLIT_TIMEOUT, need_output=False)
+    if r is None:
+        return None, f"advise: {why}"
+    return r.stdout or "", None

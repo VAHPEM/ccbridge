@@ -211,7 +211,8 @@ def start_task(t, cfg, window=True):
                 t.note(f"relinked {', '.join(relinked)} into the worktree")
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
         hand = orch_problems.handoff_status(cfg, t)
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand)
+        adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv)
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         if first:
@@ -238,7 +239,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True)
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv)
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)

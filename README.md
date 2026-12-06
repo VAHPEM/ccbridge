@@ -308,6 +308,8 @@ ccbridge graph [TASK]              # rewrite any task's / plan's graph, serve th
 ccbridge refresh-graphs [--all]    # graph.json for old runs that have none, from a copy of each ledger
 ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
+ccbridge plan decide PLAN P3 --req REQ-12 --why "..."   # or --no-req "<reason>" / --build: P3's decision marker
+ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verdict, warnings (--md: for the report)
 ```
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
@@ -424,6 +426,27 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
   the step re-pointed to another task) leaves the plan when no other step of that plan links it. Each is
   logged in the plan's
   `decisions.md`; `task show` prints a task's plan and a plan's links.
+- **Decision markers** (`orch_decisions`). A step that settles a decision says how, on an optional line
+  under it, indented like `verify:` / `note:` (at most one per step; two, a bad one, an unknown REQ or a
+  no-req reason under `MIN_REASON` characters: `plan new` refuses, exit 2, nothing created):
+  ```
+  - [ ] P3 choose the cache size
+    decision: REQ-12                 # Eureka's REQ-12 settles it (the REQ must exist)
+    decision: no-req: <reason>       # decided without Eureka, and why
+    decision: build                  # not a decision (silences the warning)
+  ```
+  beacon never sees these lines (it would append them to the step's note): the plan's `checklist.md` is the
+  checklist without them. Markers live in the plan's dossier as `decisions.json` (`{"v": 1, "steps": {"P3":
+  {"kind": "req"|"no_req"|"build", "req", "reason", "by": "orchestrator", "at", "why"}}}`, atomic, under
+  its flock); `plan decide PLAN P<n> (--req REQ-<n> | --no-req "<reason>" | --build) --why "..."` sets or
+  replaces one (a step added with `problem add`, a changed decision; logged in `decisions.md`; refused inside
+  a worker and for Eureka). Warnings, never refusals: `unmarked` (no marker, and the title or note, never
+  the verify command, has a decision word: measure, compare, choose, cache, lock, p95, ms, ...:
+  `orch_decisions.DECISION_WORDS`), `req_canceled` / `req_failed` (its REQ ended so, with the REQ's reason).
+  `plan new` and `problem add` print the new steps' warnings, `req cancel` the open plans' steps marked
+  with that REQ; `tick` and `watch` emit one line per warning once (signal
+  `decision:<plan>:<step>:<warning>`, open plans and steps not done), `board` one NEEDS YOU line per plan
+  (the count and `ccbridge plan decisions PLAN`). They read `decisions.json` and the REQ store only.
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
 - **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,
@@ -889,6 +912,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
+| `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |

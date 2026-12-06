@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-from . import config, jobs, ledgerio, tasks
+from . import config, jobs, ledgerio, orch_decisions, tasks
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_url, write_graph)
@@ -26,6 +26,12 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     existing = bool(run) and os.path.exists(os.path.join(config.expand(run), "ledger.db"))
     if not existing and not (checklist_text or "").strip():
         raise OrchestratorError("a new plan needs a checklist (or --run an existing beacon run)")
+    steps = []
+    if not existing:        # `decision:` lines: checked before anything exists, never handed to beacon
+        checklist_text, steps = orch_decisions.split_checklist(checklist_text)
+        for s in steps:
+            if s["marker"] and s["marker"][0] == "req":
+                orch_decisions.check_req(s["marker"][1], s["id"])
     t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []))
     run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
     t.update(beacon_run=run, status="active")
@@ -39,6 +45,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
             raise
     else:
         t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
+        orch_decisions.checklist_markers(t, steps)
         cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets,
                          defaults=PLAN_SETS + config.beacon_default_sets(cfg))
         p = subprocess.run(cmd, cwd=workdir, env=beacon_env({"beacon_home": bhome}), capture_output=True, text=True,

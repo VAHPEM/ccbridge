@@ -70,7 +70,10 @@ def cmd_req_reject(args):
 def cmd_req_cancel(args):
     orchestrator.refuse_inside_worker()
     actor = orchestrator.eureka_caller()[0]      # ancestry (while an Eureka pane lives), never env vars
-    _print_req(orchestrator.req_cancel(args.req, args.why, actor))
+    d = orchestrator.req_cancel(args.req, args.why, actor)
+    _print_req(d)
+    for line in orchestrator.req_cancel_lines(d["id"]):      # open plans' steps it settled: warnings only
+        print(line)
 
 
 def cmd_req_ack(args):

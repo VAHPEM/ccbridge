@@ -16,7 +16,7 @@ from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume,
                        cmd_tail, cmd_view, cmd_wait, cmd_window)
 from .cli_ledger import (cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems,
                          cmd_questions, cmd_reopen, cmd_review_problem, cmd_verify)
-from .cli_plans import (cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_link, cmd_plan_new,
+from .cli_plans import (add_plan_parsers, cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new,
                         cmd_plan_propose, cmd_plan_start, cmd_refresh_graphs)
 from .cli_tasks import (cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
                         cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
@@ -264,13 +264,7 @@ def build_parser():
     p.add_argument("--evidence", type=int, nargs="+", required=True)
     p.add_argument("--summary")
     p.set_defaults(fn=cmd_plan_propose)
-    p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
-    p.add_argument("plan")
-    p.add_argument("slot", metavar="P<n>")
-    p.add_argument("task", nargs="?")
-    p.add_argument("--clear", action="store_true", help="remove the step's link")
-    p.add_argument("--why", help="logged in the plan's decisions.md")
-    p.set_defaults(fn=cmd_plan_link)
+    add_plan_parsers(psub)      # link, decide, decisions
 
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")

@@ -2,8 +2,8 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_race, orch_reqtasks, resources, stream, tasks,
-               tokaudit_tick)
+from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_race, orch_reqtasks, resources,
+               stream, tasks, tokaudit_tick)
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -228,6 +228,7 @@ def _board_items(cfg, include_done, factory):
     todo, items = [], []
     states = _req_states() if any(t.data.get("req") for t in live) else {}
     eurekas = None                             # computed once, and only if a --req task needs somebody
+    rcache = {}                                # the REQ store, read at most once per board (decision markers)
     for t in live:
         v = task_view(cfg, t, held, queued, sts[t.id])
         rid = t.data.get("race")
@@ -246,6 +247,10 @@ def _board_items(cfg, include_done, factory):
         won = orch_race.winner_note(t) if rid else None
         if won:
             a, sig = won[0] + (f"; {a}" if a else ""), sorted(set(sig) | {won[1]})
+        dw = _decision_warnings(t, v, rcache)
+        if dw:      # a plan's decision warnings: one count line here, one signal (tick / watch line) per warning
+            dl = f"{len(dw)} decision warning(s): `ccbridge plan decisions {t.id}`"
+            a, sig = (f"{a}; {dl}" if a else dl), sorted(set(sig if a else ()) | {s for s, _ in dw})
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
@@ -253,7 +258,7 @@ def _board_items(cfg, include_done, factory):
         if a:
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig})
+                          "signals": sig, "decisions": dict(dw)})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []):
         todo.append(f"  {i['attention']}")
@@ -275,6 +280,17 @@ def _board_items(cfg, include_done, factory):
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
     return "\n".join(lines), items
+
+
+def _decision_warnings(t, v, rcache):
+    """[(signal, line)] of an open plan's not-done steps (`orch_decisions.plan_warnings`: decisions.json and the REQ
+    store only, the ledger rows this board already read); a store it cannot read hides nothing else."""
+    if t.data.get("mode") != "plan" or v["status"] in tasks.FINAL:
+        return []
+    try:
+        return orch_decisions.plan_warnings(t, v["problems"], rcache)
+    except Exception:  # noqa: BLE001 - one plan's store, whatever is wrong with it, never breaks the board
+        return []
 
 
 def usage_warning(views):
@@ -362,6 +378,9 @@ def _tick_items(cfg, window, only=None, factory=True):
         text = text.replace("Nothing needs the orchestrator right now.", "NEEDS YOU (the orchestrator):")
         shown = [_req_line(sig, ln) for i in reqs for sig, ln in i["lines"].items()]
         text = text.rstrip("\n") + "".join(f"\n  {ln}" for ln in shown) + "\n"
+    shown = [ln for i in items for ln in (i.get("decisions") or {}).values()]     # tick: each warning's line
+    if shown:
+        text = text.rstrip("\n") + "".join(f"\n    {ln}" for ln in shown) + "\n"
     return ("\n".join(started) + "\n\n" if started else "") + text, items + extra + reqs
 
 

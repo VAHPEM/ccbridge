@@ -17,7 +17,7 @@ from .orch_base import OrchestratorError
 EUREKA_ONLY = {"req take", "req ask", "req rule", "req result", "req fail", "req reject"}
 # Eureka: reads of anything (reads = list / show / board / graph / status / tail / questions / problems)
 READS = {"board", "graph", "status", "tail", "list", "wait", "digest", "resources", "questions", "problems", "watch",
-         "task list", "task show", "req list", "req show", "goal show", "goal list"}
+         "task list", "task show", "req list", "req show", "goal show", "goal list", "plan decisions"}
 EUREKA_REQ = {"req take", "req ask", "req rule", "req result", "req fail", "req reject", "req cancel",
               "eureka analyze"}                          # on a REQ of its own repo
 EUREKA_REQ_TASK = {"task continue", "task finish", "task abandon", "task note", "task hold", "answer", "verify",

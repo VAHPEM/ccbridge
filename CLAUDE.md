@@ -35,7 +35,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` | finish (checks, commit, merge), abandon, teardown, backups |
-| `orch_plans.py` | plans and a run's beacon config (`ccbridge config TASK`) |
+| `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
 | `orch_race.py` | race mode (`--race N`) |

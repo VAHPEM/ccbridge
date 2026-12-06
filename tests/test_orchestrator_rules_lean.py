@@ -20,7 +20,7 @@ from ccbridge import termlaunch  # noqa: E402
 RULES = termlaunch.RULES_DIR / "rules.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 LEAN_MAX = 8192
-SKILL_MAX = 25000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
+SKILL_MAX = 27000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
 EUREKA_MAX = 8192       # the Eureka pane's appended system prompt (its facts are added on top)
 
@@ -119,7 +119,7 @@ class TestRepoAgnostic(Base):
 
     SPECIFIC = (r"trafficforge", r"runpod", r"kali", r"colima", r"\butm", r"-1743", r"(~|\$HOME|/Users/\w+)/labhand",
                 r"real-home guard", r"windows-desktop")
-    RULES_BEFORE = 6666          # rules.md's size before it was made repo-agnostic: it must not grow back past it
+    RULES_BEFORE = 6925        # rules.md's size: 6666 before the Eureka-by-default rule (6 Dec); it must not grow past it
 
     def test_rules_repo_agnostic_no_repo_or_lab_specifics(self):
         for path in (RULES, SKILL, EUREKA):

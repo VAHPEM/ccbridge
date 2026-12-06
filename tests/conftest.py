@@ -54,6 +54,16 @@ def _no_host_bridges(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_runs_writer(monkeypatch):
+    """The board's runs writer (`webwriter`) serves a snapshot up to `EVERY` s old: tests that change a file and ask
+    at once expect the change, so every request builds unless a test turns it on (`tests/test_runs_writer.py`)."""
+    from ccbridge import webwriter
+    monkeypatch.setattr(webwriter, "ENABLED", False)
+    yield
+    webwriter.stop_all()
+
+
+@pytest.fixture(autouse=True)
 def _term_real_home_guard():
     """L1: no test leaves a pane host running (each host a test started is stopped, and the test fails), and no test
     adds anything to the real `~/.ccbridge/term/` (the test fails loudly)."""

@@ -7,19 +7,29 @@
                    part but "runs", whole}, "gone": [top-level parts that are no longer there], "order": [every run id, in
                    the document's order]}; "order" only when runs came, went or moved
   200, everything  {"version", "doc": runs.json}: no `since`, one this server no longer knows (another process, or more
-                   than `KEPT` versions ago), a delta that would not be smaller, or runs without distinct string ids
+                   than `KEPT` versions ago and given to no page in the last `HOLD` s), a delta that would not be smaller,
+                   or runs without distinct string ids
 
 A version is runs.json's content hash (`webcache.Encoded.tag`). Kept per version: hashes and run ids only, never texts;
-the texts are those of the one version answered last. Work is done only while a request is served. Standard library only."""
+texts and made answers only for the last `LIVE` versions answered (a request may still serve the body the writer had
+before its last build, and must not throw away what that build readied). With the runs writer warm (`webwriter`), its
+thread calls `prepare` after each build: the answers to the versions pages were given in the last `PREP` s are made
+there, not in a request. A version a page was given stays a delta base for `HOLD` s, however many builds came since.
+Standard library only."""
 import hashlib
 import json
 import threading
+import time
 from collections import OrderedDict
 
 from . import webcache
 
 KEPT = 8                              # versions a delta can start from: a page is one or two behind
-MADE = 4                              # answers of the current version kept for other pages that ask the same
+MADE = KEPT + 1                       # answers of the current version kept for other pages that ask the same
+LIVE = 2                              # versions with texts: a request may still hold the body before the writer's last
+HOLD = 120.0                          # s: a version given to a page stays a delta base this long, whatever builds came
+HELD_MAX = 512                        # versions given in the last `HOLD` s kept at most (hashes only)
+PREP = 8.0                            # s: `prepare` makes deltas only from versions given this recently (~3 polls)
 _lock = threading.Lock()
 _known = {}                           # runs root -> Versions
 
@@ -63,22 +73,54 @@ class Versions:
     def __init__(self):
         self._lock = threading.Lock()
         self._kept = OrderedDict()        # version -> (part hashes, run hashes in order), or None
-        self._version, self._texts, self._made = None, None, OrderedDict()
+        self._version, self._texts, self._made = None, None, OrderedDict()   # those of the version answered last
+        self._live = OrderedDict()        # version -> (texts, answers made): the last `LIVE` versions
+        self._held = OrderedDict()        # version given to pages -> when last (monotonic), newest last: what they
+                                          # will send as `since`; never evicted from `_kept` while held
 
-    def answer(self, full, since):
+    def _prune(self, now):
+        while self._held:
+            v, at = next(iter(self._held.items()))
+            if now - at < HOLD and len(self._held) <= HELD_MAX:
+                break
+            self._held.popitem(last=False)
+        if len(self._kept) > KEPT:            # the oldest versions no page holds go first
+            for v in [v for v in self._kept if v not in self._held][:len(self._kept) - KEPT]:
+                del self._kept[v]
+
+    def prepare(self, full):
+        """The answers pages will ask of `full` next (from each version given to a page in the last `PREP` s), made now,
+        gzip form included; the whole document (no or an unknown `since`: a page's first load) without its gzip form,
+        made only when asked. Nothing new when `full` is the version already prepared."""
+        now = time.monotonic()
+        with self._lock:
+            held = [v for v, at in self._held.items() if now - at < PREP and v in self._kept]
+        self.answer(full, None, given=False)
+        for since in held:
+            body = self.answer(full, since, given=False)
+            if body.worth_gzip():
+                body.gz()
+
+    def answer(self, full, since, given=True):
         """`full`: runs.json now (webcache.Encoded) -> the answer, whose ETag is the version (`webapi._send` makes the
-        304)."""
+        304). `given`: a page gets it (it will hold this version)."""
         version = full.tag
         with self._lock:
-            if version != self._version:
+            now = time.monotonic()
+            if given:
+                self._held[version] = now
+                self._held.move_to_end(version)
+            live = self._live.get(version)
+            if live is None:                  # a new version (or one older than the last two: made again)
                 texts = _read(full.raw)
                 hashes = None if texts is None else tuple({k: _hash(t) for k, t in x.items()} for x in texts)
-                self._version, self._texts = version, texts
-                self._made.clear()
+                live = self._live[version] = (texts, OrderedDict())
+                while len(self._live) > LIVE:
+                    self._live.popitem(last=False)
                 self._kept[version] = hashes
                 self._kept.move_to_end(version)
-                while len(self._kept) > KEPT:
-                    self._kept.popitem(last=False)
+            self._prune(now)
+            self._version, (self._texts, self._made) = version, live
             old = self._kept.get(since) if self._texts is not None else None
             key = since if old is not None else None
             body = self._made.get(key)
@@ -92,7 +134,14 @@ class Versions:
             return body
 
 
-def body(root, full, since):
+def versions(root):
     with _lock:
-        versions = _known.setdefault(str(root), Versions())
-    return versions.answer(full, since)
+        return _known.setdefault(str(root), Versions())
+
+
+def body(root, full, since):
+    return versions(root).answer(full, since)
+
+
+def prepare(root, full):
+    versions(root).prepare(full)

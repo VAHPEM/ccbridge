@@ -122,7 +122,11 @@ class TestDeltaApi(WebBase):
         self.assertIn("doc", d)
 
     def test_delta_api_bounded_versions(self):
+        """Versions given to no page in the last HOLD s are bounded by KEPT (here: HOLD 0)."""
         self.assertLessEqual(webdelta.KEPT, 8)
+        p = mock.patch.object(webdelta, "HOLD", 0.0)
+        p.start()
+        self.addCleanup(p.stop)
         _, first = self.check(None)
         held = [first]
         for n in range(webdelta.KEPT + 3):
@@ -139,6 +143,16 @@ class TestDeltaApi(WebBase):
         for h in held:
             self.poll(h)
         self.assertLessEqual(len(self.versions()._made), webdelta.MADE)
+
+    def test_delta_api_given_versions_stay_delta_bases(self):
+        """A version a page was given stays a delta base within HOLD s, however many came since (review F1)."""
+        _, first = self.check(None)
+        held = first
+        for n in range(webdelta.KEPT + 3):
+            self.doc["runs"][0]["title"] = f"t{n} " + "y" * 200
+            held = self.check(held)[1]
+        d = self.poll(first)[0]
+        self.assertEqual(d.get("since"), first["version"])
 
     def test_delta_api_no_ids_or_no_gain_answers_everything(self):
         _, held = self.check(None)

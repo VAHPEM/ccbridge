@@ -8,13 +8,15 @@
    Terminal tab's cadence) while the tab is shown, the page visible and the newest page open; nothing while hidden
    (the timer is cleared), and a Refresh button. Every value from the server is rendered as text (textContent):
    no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from validated ids.
-   A Mast content field shows SHOW_MAX characters, the rest behind "expand". */
+   A Mast content field shows SHOW_MAX characters, the rest behind "expand". A refresh sends the last ETag of each
+   URL (If-None-Match): an unchanged answer is a 304 without a body and shows the kept one. */
 (function () {
   "use strict";
   const STREAMS = ["claude", "mast"];
   const STREAM_NAMES = { claude: "Claude", mast: "Mast" };
   const KEY_RE = /^(?:[0-9a-f]{12}|standalone)$/;
   const POLL_MS = 15000;
+  const ETAGS_MAX = 32;                 // URLs whose last answer and ETag are kept (getJson)
   const SHOW_MAX = 300;
   const LEVELS = ["", "info", "warn", "error"];
   const FILTER_MAX = { by: 120, q: 200 };
@@ -46,7 +48,7 @@
   function createLogs(env) {
     const doc = env.document;
     const S = { stream: null, key: null, shown: false, timer: null, seq: 0, index: null, page: null, error: "",
-      cursor: null, back: [], filters: { level: "", by: "", q: "" }, expanded: new Set(), fetches: 0 };
+      cursor: null, back: [], filters: { level: "", by: "", q: "" }, expanded: new Set(), fetches: 0, etags: new Map() };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -104,12 +106,30 @@
     q.addEventListener("change", setFilters);
 
     // ---- data
+    /** GET url as JSON. The last 200 answer per URL is kept with its ETag and sent back as If-None-Match: a 304
+     *  (nothing changed) gives that same answer again, parsed anew from the kept text. */
     async function getJson(url) {
       S.fetches++;
-      const r = await env.fetch(url, { credentials: "same-origin", cache: "no-store" });
+      const had = S.etags.get(url);
+      const opts = { credentials: "same-origin", cache: "no-store" };
+      if (had) opts.headers = { "If-None-Match": had.etag };
+      const r = await env.fetch(url, opts);
+      let text = null;
+      if (r.status === 304 && had) {
+        S.etags.delete(url); S.etags.set(url, had);         // newest last: the oldest goes first when full
+        text = had.text;
+      } else {
+        text = await r.text();
+        const etag = r.status === 200 && r.headers && typeof r.headers.get === "function" ? r.headers.get("ETag") : null;
+        S.etags.delete(url);
+        if (etag) {
+          S.etags.set(url, { etag, text });
+          while (S.etags.size > ETAGS_MAX) S.etags.delete(S.etags.keys().next().value);
+        }
+      }
       let body = null;
-      try { body = JSON.parse(await r.text()); } catch (e) { body = null; }
-      return { status: r.status, body };
+      try { body = JSON.parse(text); } catch (e) { body = null; }
+      return { status: r.status === 304 && had ? 200 : r.status, body };
     }
     function failText(st, body) {
       if (st === 401) return "Locked: log in on the Terminal tab first (ccbridge term open).";

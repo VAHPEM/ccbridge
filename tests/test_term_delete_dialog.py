@@ -230,7 +230,7 @@ class TestDeleteDialogEndpoint(ServerBase):
         st, doc = self.post("/api/term/repos/delete", {"repo": r["key"]})
         self.assertEqual(st, 200, doc)
         self.assertEqual(doc, {"preview": True, "name": "new-repository", "path": r["path"], "dirty": False,
-                               "refusal": None})
+                               "refusal": None, "history": {"tasks": 0, "open": 0}})
         with open(os.path.join(r["path"], "x.txt"), "w") as f:
             f.write("x")
         st, doc = self.post("/api/term/repos/delete", {"repo": r["key"]})
@@ -242,7 +242,8 @@ class TestDeleteDialogEndpoint(ServerBase):
         st, doc = self.post("/api/term/repos/delete", {"repo": r["key"], "confirm": "new-repository"})
         self.assertEqual(st, 200, doc)
         trashed = str(self.user_home / ".Trash" / "new-repository")
-        self.assertEqual(doc, {"name": "new-repository", "path": r["path"], "trashed_to": trashed})
+        self.assertEqual(doc, {"name": "new-repository", "path": r["path"], "trashed_to": trashed,
+                               "history_trashed_to": None, "history_error": None})
         self.assertTrue(os.path.isfile(os.path.join(trashed, "x.txt")))
         self.assertNotIn(r["key"], [x["key"] for x in json.loads(self.req("/api/term/repos")[2])["repos"]])
         st, doc = self.post("/api/term/repos/delete", {"repo": r["key"], "confirm": "new-repository"})

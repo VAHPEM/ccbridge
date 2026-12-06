@@ -369,7 +369,10 @@ ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PL
     changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
     that died without recording its end, in a closed run, ended when it last wrote to its output, activity
     log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
-    older beacon). `repos`: one per project, newest activity first, with its run / running counts,
+    older beacon). `repos`: one per project, newest activity first, with `listable` (the folder is an existing directory
+    the Terminal tab lists), `unlisted` (`"missing"` or `"home"`, when not listable), `term_key` (the Terminal tab's repo
+    key, when listable; `POST /api/term/repos/delete {repo: term_key}`; a missing folder's history goes with
+    `POST /api/term/repos/forget {path, confirm?}`, same auth, a preview without `confirm`), its run / running counts,
     `needs` (items for you only: `who` "ve"), `waiting_on_orchestrator` (items for the orchestrator),
     open plans, last run and runs created per day over the last 14 days. `needs`: what waits on an open
     run, each with `run`, `project`, `kind`, `node`, a short `text` and `who`: `"orchestrator"` for
@@ -498,7 +501,12 @@ Every pane of the repo (0-6) stops, the folder goes to the Trash, the repo leave
 next repo; its pane state (conversations, notes, override) is set aside under `~/.ccbridge/term/deleted/`, so a new
 repo at the same path starts fresh. In the dialog the focus starts on **Cancel** (a stray Enter deletes nothing),
 Escape cancels, Enter presses the focused button, and Tab stays inside it.
-From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`. Refused (with the reason): `/`, your home
+From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
+(dossiers, run dirs, job dirs, leftover worktrees) into one Trash folder `~/.Trash/ccbridge history <name>
+<date time>` with a `manifest.json` (a restore is a move back); a failed history move never undoes the folder's
+(`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
+<path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
+the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
 folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macOS folders `~/Library`, `~/Documents`,
 `~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,
 `/System`, `/Library`, `/Users`, or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
@@ -707,7 +715,7 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   local program on another port that gets your browser to visit it receives the cookie and could replay it here
   until it expires or you log out; the port in the name does not stop that.
 - **Every Terminal request needs the cookie**: the token (`/api/term/token`), the pane list, start / stop / close,
-  model / effort choices, New repository, Delete (`/api/term/repos/delete`) and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
+  model / effort choices, New repository, Delete (`/api/term/repos/delete`), Forget (`/api/term/repos/forget`) and the WebSocket answer 401 `{"error": "locked"}` without it. Only the repo list (`/api/term/repos`, read-only like the
   rest of the board) is public.
 - **On top of the cookie, the browser rules**: the board server answers only a loopback `Host` (`127.0.0.1`,
   `localhost`, `[::1]` with its port: against DNS rebinding); every start / stop / pane request carries a random
@@ -785,6 +793,9 @@ request). Endpoints (read-only GET, the Terminal login cookie and an own or no `
 Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
 `GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
 the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
+Polls are cheap: both answers carry a strong `ETag` (304 without a body when the tab sends it back and nothing changed,
+checked only after the cookie and `Origin`), are gzipped from 1 KB, and the index keeps what it derives from the
+task files for at most 10 s (sooner when a task comes or goes); line counts are read on every request.
 
 ## Eureka (research and experiments)
 

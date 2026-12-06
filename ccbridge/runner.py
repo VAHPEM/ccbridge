@@ -119,7 +119,7 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or mast_sandbox.worker_settings(mcp_opt_in(meta)),
             chrome_flag(meta)]
-    cmd += mcp_args(meta, cfg)
+    cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
     return cmd
@@ -136,6 +136,16 @@ def mcp_args(meta, cfg=None):
 def mcp_env(meta, cfg=None):
     """On top of child_env for a trimmed job (`mast_sandbox.mcp_env`)."""
     return mast_sandbox.mcp_env(meta, config.load() if cfg is None else cfg)
+
+
+def watch_mcp(meta, cfg=None):
+    """-> (argv part, env part, runner-log line or None) for `beacon watch`: never strict unless the MCP config
+    holds `beacon` (else the worker has no ledger tools); then the untrimmed command (pre-T4 MCP argv and env)."""
+    cfg = config.load() if cfg is None else cfg
+    args = mcp_args(meta, cfg)
+    if mast_sandbox.strips_beacon(args):
+        return [], {}, "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
+    return args, mcp_env(meta, cfg), None
 
 
 def append_prompt_of(job):
@@ -298,11 +308,14 @@ def fresh_settings(meta):
 def run_beacon(job, meta, cfg, state):
     meta = fresh_settings(meta)
     cmd = beacon_command(meta, append_prompt_of(job), cfg)
+    env, note = watch_mcp(meta, cfg)[1:]
+    if note:
+        jobkill.log(job, [note])
     # the run's sessions so far: the ones added from now on are this job's (`jobtokens`: its token usage)
     job.update(**{jobtokens.BEFORE_KEY: jobtokens.session_names(meta.get("beacon_run"))})
     with open(job.p("watch.out"), "a", encoding="utf-8") as out, \
             open(job.p("stderr.log"), "a", encoding="utf-8") as err:
-        child = spawn_child(job, cmd, meta["cwd"], err, state, mcp_env(meta, cfg))
+        child = spawn_child(job, cmd, meta["cwd"], err, state, env)
         for line in child.stdout:
             out.write(line)
             out.flush()

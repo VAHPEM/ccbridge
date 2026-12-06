@@ -317,6 +317,13 @@ def worker_mcp_servers(meta):
     on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")
     every = any(x.get("enableAllProjectMcpServers") is True for x in srcs)
     proj = _read_obj(os.path.join(cwd, ".mcp.json")).get("mcpServers")
+    # beacon's setup rewrites the project's `beacon` entry at every job start but never enables it (workers are
+    # denied editing that file): a beacon run, or a tree whose local settings allow mcp__beacon (that setup's
+    # shape), keeps it; every other project server keeps the rule above (G-9 T4-fix)
+    allow = {a for x in srcs if isinstance(x.get("permissions"), dict)
+             and isinstance(x["permissions"].get("allow"), list) for a in x["permissions"]["allow"]}
+    if meta.get("beacon_run") or "mcp__beacon" in allow or "mcp__beacon__*" in allow:
+        on.add("beacon")
     out = {n: e for n, e in (proj if isinstance(proj, dict) else {}).items()
            if isinstance(e, dict) and (every or n in on) and n not in off}
     lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
@@ -332,6 +339,18 @@ def mcp_args(meta, cfg):
     servers = worker_mcp_servers(meta)
     conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
     return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
+
+
+def strips_beacon(args):
+    """True when MCP args are strict but their --mcp-config lacks `beacon`: a `beacon watch` worker would have no
+    ledger tools (G-9 T4-fix), so the runner falls back to the untrimmed command."""
+    if "--strict-mcp-config" not in args:
+        return False
+    try:
+        conf = json.loads(args[args.index("--mcp-config") + 1])
+    except (IndexError, ValueError):
+        return True
+    return not isinstance(conf, dict) or "beacon" not in (conf.get("mcpServers") or {})
 
 
 def mcp_env(meta, cfg):

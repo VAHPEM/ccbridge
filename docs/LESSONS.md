@@ -103,6 +103,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** sessions rotate at 150k context (`beacon_defaults.max_session_context_tokens`; measurements in
   `docs/token-costs.md`). Use `--model sonnet` for mechanical tasks (docs, integration, small fixes); the default
   model for design, security and review.
+- A review of a diff that touches no invariant, security check or design question is mechanical: run it on Sonnet. Opus only for security / design reviews.
 
 ## Checklist verifies
 - **Trap:** a verify that already passes proves nothing; a suite-running verify that is cut off.

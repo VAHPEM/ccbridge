@@ -85,6 +85,7 @@
       if (T) T.hide();
       if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
       if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
+      A.reuseBegin();
       const next = el("div");
       if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
@@ -97,6 +98,7 @@
       } else renderHome(next);
       setClass(page, next.className);
       morphKids(page, next);
+      A.settle();
       renderDlg();
       if (S.scrollKey) {                             // a deep-linked node, once it is in the document
         const st = Array.from(page.querySelectorAll(".st")).find((x) => x.getAttribute("data-k") === S.scrollKey);

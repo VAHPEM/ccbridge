@@ -548,3 +548,19 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - `webparts.project_of` groups runs.json rows by the repo folder's basename: two repos with the same basename (two
   `app` folders) share one row whose `repo` is one of them. Remove from list acts on that path; the row then shows the
   other repo.
+
+## A board timing p95 from one run is noise
+- **Trap / showed up:** a p95 from ~40 polls rests on 2-3 polls and swings 3-4x with load. The 5 Dec re-measure showed a 31.8 ms "regression" that 3-run grids found was noise (page code byte-identical).
+- **Rule:** decide on >= 3 runs per cell, gate on >= 5 runs, pooled p95; compare against the same grid, never one earlier number.
+
+## Measure the board with the runs writer ON
+- **Trap:** `tests/conftest.py` turns `ccbridge/webwriter.py` (the background runs writer) OFF so a change shows at once; only `tests/test_runs_writer.py` turns it on. A harness copied from the suite times request builds, not what Ve's board does.
+- **Rule:** a harness measuring the board runs the server with the runs writer ON (the default).
+
+## A new module: CLAUDE.md map and byte limit
+- **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
+- **Rule:** add the module to the map in the same change, tighten other lines to stay under the limit, and re-check after merging main.
+
+## Parallel-runner load flakes
+- **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
+- **Rule:** re-run a `run_parallel` failure alone on the same tree before calling it a regression or a flake; do not "fix" these by loosening them.

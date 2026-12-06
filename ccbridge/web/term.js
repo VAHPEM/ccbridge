@@ -129,8 +129,9 @@
     function lockedView() {
       closeRepo();
       const box = el("div", "tempty tbig tlocked");
-      const cmd = el("code", "tcmd", OPEN_CMD);
-      const copy = button("tcopy", "Copy", "copy the command", () => copyText(OPEN_CMD, copy));
+      const open = S.openCmd || OPEN_CMD;
+      const cmd = el("code", "tcmd", open);
+      const copy = button("tcopy", "Copy", "copy the command", () => copyText(open, copy));
       const row = el("div", "tcmdrow");
       row.append(cmd, copy);
       box.append(el("p", null, LOCKED), row);

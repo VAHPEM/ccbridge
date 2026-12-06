@@ -43,7 +43,14 @@
     const m = /T(\d\d:\d\d:\d\d)/.exec(str(at));
     return m ? m[1] : str(at).slice(0, 19);
   }
-  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, POLL_MS, SHOW_MAX, STREAMS };
+  const OPEN_CMD = "ccbridge term open";       // fallback; a 401's "open" names the serving checkout's bin/ccbridge
+  const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;    // as term_base.js: no control characters
+  /** The Log tab's lock line for a 401 body: names the command that logs in (its "open", else OPEN_CMD). */
+  function lockText(body) {
+    const cmd = body && typeof body.open === "string" && OPEN_RE.test(body.open) ? body.open : OPEN_CMD;
+    return "Locked: log in on the Terminal tab first (" + cmd + ").";
+  }
+  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, lockText, POLL_MS, SHOW_MAX, STREAMS };
 
   function createLogs(env) {
     const doc = env.document;
@@ -132,7 +139,7 @@
       return { status: r.status === 304 && had ? 200 : r.status, body };
     }
     function failText(st, body) {
-      if (st === 401) return "Locked: log in on the Terminal tab first (ccbridge term open).";
+      if (st === 401) return lockText(body);
       const why = body && typeof body.error === "string" ? body.error : "HTTP " + st;
       return "Could not read the log: " + why.slice(0, 200);
     }

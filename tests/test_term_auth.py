@@ -129,7 +129,7 @@ class TestTermAuthServer(ServerBase):
 
     def assert_locked(self, st, body):
         self.assertEqual(st, 401, body)
-        self.assertEqual(json.loads(body), {"error": "locked"})
+        self.assertEqual(json.loads(body), {"error": "locked", "open": termauth.open_cmd()})
         self.assertNotIn(self.token.encode(), body)
 
     def test_term_auth_no_cookie_401_token_panes_start_stop(self):
@@ -172,7 +172,7 @@ class TestTermAuthServer(ServerBase):
         self.assertNotEqual(parts[0], self.cookie)                             # a new value on every login
         self.assertNotEqual(parts[0], self.login(self.secret)[1]["set-cookie"].split(";")[0])
         self.assertEqual(sorted(parts[1:]), sorted(["HttpOnly", "SameSite=Strict", "Path=/api/term",
-                                                    f"Max-Age={7 * 24 * 3600}"]))
+                                                    f"Max-Age={30 * 24 * 3600}"]))
         self.assertNotIn(self.secret, h["set-cookie"])
         self.assertEqual(h["cache-control"], "no-store")
         st, _, body = self.req("/api/term/token", headers={"Origin": self.origin, "Cookie": parts[0]})

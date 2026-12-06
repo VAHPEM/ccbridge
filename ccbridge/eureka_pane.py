@@ -5,8 +5,8 @@ the board server (docs/design/EUREKA.md "Pane plan").
 CLI side (Ve's process): `ensure_open(cfg, repo)` -> "running" | "already running": (1) `termrepos.register(real)`
 (the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (under launchd when the
 LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC"), (3) a one-shot login minted
-here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login), `GET /api/term/token` with its
-cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
+here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login and, marked `fixed`, is never
+renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
 op "close" (nothing to do when the pane is not listed). `reap(cfg, now=None)` closes, through that endpoint, every
 Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ `updated` of that repo, or the

@@ -118,6 +118,9 @@ def cmd_problem_add(args):
     print(f"logged in {t.p('decisions.md')}"
           + (f"; `ccbridge task continue {t.id} --note ...` hands it to the worker"
              if t.data.get("mode") != "plan" and t.status() != "running" else ""))
+    if t.data.get("mode") == "plan" and isinstance(_r, dict) and _r.get("id"):     # warnings, never a refusal
+        for line in orchestrator.new_step_lines(t, [{"id": _r["id"], "title": args.title, "note": args.rationale}]):
+            print(line)
     return 0
 
 

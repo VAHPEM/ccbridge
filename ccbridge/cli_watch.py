@@ -43,6 +43,9 @@ def event_line(item, sig):
     if kind in ("req", "goal"):
         line = (item.get("lines") or {}).get(sig)
         return _cut(line) if line else None
+    if kind == "decision":               # `orch_decisions.plan_warnings`: decision:<plan>:<step>:<warning>, once each
+        line = (item.get("decisions") or {}).get(sig)
+        return _cut(line) if line else None
     if kind == "q":
         what = f"open question {rest}: `ccbridge questions {tid}`"
     elif kind == "v":
@@ -81,7 +84,7 @@ def event_line(item, sig):
 
 def _state_part(att):
     """An attention text without its question / candidate / proposed-problem parts (those are events of their own)."""
-    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)", "token alert")
+    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)", "token alert", "decision warning(s)")
     return "; ".join(p.strip() for p in att.split(";") if p.strip() and not any(o in p for o in own))
 
 

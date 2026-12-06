@@ -57,3 +57,7 @@ from .orch_reqtasks import (  # noqa: F401,E402
     eureka_items, req_sets, reap_panes, req_task_filter, nopane_reqs, pane_alive, caller as eureka_caller
 )
 from .tokaudit_tick import tick_step as token_audit_step, items as token_audit_items  # noqa: F401,E402
+from .orch_decisions import (  # noqa: F401,E402
+    DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
+    table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
+)

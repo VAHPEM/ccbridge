@@ -12,6 +12,9 @@ def cmd_plan_new(args):
     t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [])
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
+    if text and t.p("checklist.md").exists():       # a new run: the warnings of its steps (never a refusal)
+        for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
+            print(line)
     return 0
 
 
@@ -93,3 +96,38 @@ def cmd_refresh_graphs(args):
 def cmd_plan_link(args):
     print(orchestrator.link_plan(args.plan, args.slot, args.task, clear=args.clear, why=args.why or ""))
     return 0
+
+
+def cmd_plan_decide(args):
+    print(orchestrator.plan_decide(config.load(), args.plan, args.step, req=args.req, no_req=args.no_req,
+                                   build=args.build, why=args.why))
+    return 0
+
+
+def cmd_plan_decisions(args):
+    print(orchestrator.decisions_table(config.load(), args.plan, md=args.md))
+    return 0
+
+
+def add_plan_parsers(psub):
+    """`plan link`, `plan decide`, `plan decisions` (`cli_parser.build_parser` calls it, in help order)."""
+    p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
+    p.add_argument("plan")
+    p.add_argument("slot", metavar="P<n>")
+    p.add_argument("task", nargs="?")
+    p.add_argument("--clear", action="store_true", help="remove the step's link")
+    p.add_argument("--why", help="logged in the plan's decisions.md")
+    p.set_defaults(fn=cmd_plan_link)
+    p = psub.add_parser("decide", help="set or replace a plan step's decision marker (Eureka REQ, no-req, build)")
+    p.add_argument("plan")
+    p.add_argument("step", metavar="P<n>")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--req", metavar="REQ-<n>", help="Eureka's REQ settles this step's decision")
+    g.add_argument("--no-req", metavar="REASON", help="a decision taken without Eureka, and why")
+    g.add_argument("--build", action="store_true", help="not a decision (silences the warning)")
+    p.add_argument("--why", required=True, help="logged in the plan's decisions.md")
+    p.set_defaults(fn=cmd_plan_decide)
+    p = psub.add_parser("decisions", help="each plan step's decision marker, its REQ's state, warnings (read-only)")
+    p.add_argument("plan")
+    p.add_argument("--md", action="store_true", help="a Markdown table (for the final report)")
+    p.set_defaults(fn=cmd_plan_decisions)

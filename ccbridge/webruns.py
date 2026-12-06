@@ -23,6 +23,7 @@ from .webread import _list, _str, graph_counts, problems, read_graph, read_json 
 SETTLED = ("done", "abandoned", "inconclusive")      # inconclusive: settled, not done (beacon)
 RUNS_MAX = 5000
 ACTIVITY_DAYS = 14
+STARTING_GRACE = 20               # s: as `jobs.Job.status`
 TEXT_MAX = 200
 
 
@@ -42,7 +43,7 @@ def _alive(pid):
 
 def job_state(jid, jobs=None):
     """-> (meta or None, cheap status): the recorded status; a live one whose runner pid is gone reads `lost`
-    (a starting job without a runner yet stays `starting`). `jobs`: the jobs folder, when the caller has it."""
+    (a starting job without a runner yet stays `starting` while younger than `STARTING_GRACE` s or its starter lives). `jobs`: the jobs folder, when the caller has it."""
     if not isinstance(jid, str) or not RUN_ID.fullmatch(jid):
         return None, None
     d = f"{jobs or config.jobs_dir()}/{jid}"
@@ -56,6 +57,9 @@ def job_state(jid, jobs=None):
         pid = webread.read_pid(d + "/runner.pid") or m.get("runner_pid")
         if pid and not _alive(pid):
             st = "lost"
+        elif not pid and st == "starting" and _num(m.get("created_ts")) < time.time() - STARTING_GRACE \
+                and not _alive(m.get("starter_pid")):
+            st = "lost"           # jobs' rule (`Job.status`): no runner after 20 s and its starter gone (no `ps` here)
     return m, st
 
 

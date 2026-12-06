@@ -4,8 +4,8 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { MORPH_ATTRS, isStr, validRunId, runApi, safeHref, nextDelay, normalizeEureka, normalizeRuns, normalizeGraph, applyDelta,
-    parseRoute, takeSecret, routeHash } = B;
+  const { MORPH_ATTRS, POLL_MS, LIVE_QUIET, isStr, validRunId, runApi, safeHref, nextDelay, isRunning, normalizeEureka, normalizeRuns, normalizeGraph,
+    applyDelta, parseRoute, takeSecret, routeHash } = B;
 
   B.parts.push(function (A) {
     const { env } = A;
@@ -18,6 +18,8 @@
       usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       held: null,                                     // runs.json as the page holds it: {version, doc}
+      quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,
+                                                      // and the poll intervals since (timers that do not follow the clock)
       memory: null, shown: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
       errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
     };
@@ -194,7 +196,7 @@
     async function pollRuns() {
       let held = S.held;
       let text = await askRuns(held);
-      if (text === null) return;
+      if (text === null) { S.quiet += 1; return; }
       let got;
       try {
         got = readRuns(held, text);
@@ -204,6 +206,7 @@
         got = readRuns(null, await askRuns(null));
       }
       const n = got.n;
+      S.quiet = held && got.next.version === held.version ? S.quiet + 1 : 0;
       S.held = got.next;
       S.memory = n.memory;
       S.loaded = true;              // what changed, and whether this view shows it: `A.shownNow` after the polls
@@ -265,9 +268,13 @@
       try {
         await pollRuns();
         if (!doc.hidden) {                                // hidden meanwhile: nothing more is fetched
-          // an Eureka error is no outage of the board: the panel keeps what it had until the next poll
-          const eureka = pollEureka().catch(() => {});
-          const res = await Promise.allSettled(graphIds().map(pollGraph));
+          // eureka.json and a run's graph keep the 2.5 s pace while runs polls go faster (review F3); a graph the page
+          // has not loaded yet (a new view) is asked at once. An Eureka error is no outage of the board: the panel
+          // keeps what it had until the next poll
+          const slow = Math.max(began - S.slowAt, S.slowGap) >= POLL_MS - 50;
+          if (slow) { S.slowAt = began; S.slowGap = 0; }
+          const eureka = slow ? pollEureka().catch(() => {}) : null;
+          const res = await Promise.allSettled(graphIds().filter((id) => slow || !S.graphs.has(id)).map(pollGraph));
           if (res.some((x) => x.status === "rejected")) ok = false;
           await eureka;
         }
@@ -283,9 +290,10 @@
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);
       }
       A.render();
-      // after a success the next poll comes 2.5 s after this one began, not after it ended (changes show within one
-      // interval); after a failure the full backoff holds, however long the failing poll took
-      const delay = nextDelay(S.errors);
+      // after a success the next poll comes one interval (2.5 s, 1 s while a run runs) after this one began, not after
+      // it ended (changes show within one interval); after a failure the full backoff holds, however long it took
+      const delay = pace();
+      S.slowGap += delay;
       const spent = ok ? Math.min(Math.max(0, now() - began), delay) : 0;
       if (S.again) { S.again = false; schedule(0); } else schedule(delay - spent);
     }
@@ -293,7 +301,14 @@
       if (S.timer !== null) env.clearTimeout(S.timer);
       S.timer = null;
       if (S.stopped || doc.hidden) return;
-      S.timer = env.setTimeout(tick, delay === undefined ? nextDelay(S.errors) : delay);
+      S.timer = env.setTimeout(tick, delay === undefined ? pace() : delay);
+    }
+    /** A board view polls sooner while a run runs (its job writes every few s; the Terminal and Log pages show no job
+        rows: 2.5 s) until `LIVE_QUIET` runs polls in a row found nothing new (a "running" no job writes to: back to
+        2.5 s until runs.json changes again); a failure's backoff is never shortened. */
+    function pace() {
+      const v = S.route.view;
+      return nextDelay(S.errors, v !== "terminal" && v !== "logs" && S.quiet < LIVE_QUIET && S.runs.some(isRunning));
     }
     function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
     function banner() {

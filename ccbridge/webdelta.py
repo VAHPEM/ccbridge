@@ -7,14 +7,16 @@
                    part but "runs", whole}, "gone": [top-level parts that are no longer there], "order": [every run id, in
                    the document's order]}; "order" only when runs came, went or moved
   200, everything  {"version", "doc": runs.json}: no `since`, one this server no longer knows (another process, or more
-                   than `KEPT` versions ago and given to no page in the last `HOLD` s), a delta that would not be smaller,
+                   than `KEPT` versions ago and held by no page: see below), a delta that would not be smaller,
                    or runs without distinct string ids
 
 A version is runs.json's content hash (`webcache.Encoded.tag`). Kept per version: hashes and run ids only, never texts;
 texts and made answers only for the last `LIVE` versions answered (a request may still serve the body the writer had
 before its last build, and must not throw away what that build readied). With the runs writer warm (`webwriter`), its
-thread calls `prepare` after each build: the answers to the versions pages were given in the last `PREP` s are made
-there, not in a request. A version a page was given stays a delta base for `HOLD` s, however many builds came since.
+thread calls `prepare` after each build: the answers to the versions pages hold (asked from or given in the last `PREP`
+s) are made there, not in a request. A version a page holds stays a delta base for `HOLD` s, however many builds came
+since; a page asking from `since` and given another version no longer holds `since` (a tab only asks from the last
+version it got), so held versions count pages, not polls: about one per tab (G-6 A2 review F1 / F2).
 Standard library only."""
 import hashlib
 import json
@@ -27,9 +29,10 @@ from . import webcache
 KEPT = 8                              # versions a delta can start from: a page is one or two behind
 MADE = KEPT + 1                       # answers of the current version kept for other pages that ask the same
 LIVE = 2                              # versions with texts: a request may still hold the body before the writer's last
-HOLD = 120.0                          # s: a version given to a page stays a delta base this long, whatever builds came
-HELD_MAX = 512                        # versions given in the last `HOLD` s kept at most (hashes only)
-PREP = 8.0                            # s: `prepare` makes deltas only from versions given this recently (~3 polls)
+HOLD = 120.0                          # s: a version a page holds stays a delta base this long, whatever builds came
+HELD_MAX = 64                         # versions pages hold kept at most (hashes only: ~0.1 MB each on 551 runs)
+PREP = 8.0                            # s: `prepare` makes deltas only from held versions asked this recently (a hidden
+                                      # or failing tab's: not)
 _lock = threading.Lock()
 _known = {}                           # runs root -> Versions
 
@@ -75,26 +78,37 @@ class Versions:
         self._kept = OrderedDict()        # version -> (part hashes, run hashes in order), or None
         self._version, self._texts, self._made = None, None, OrderedDict()   # those of the version answered last
         self._live = OrderedDict()        # version -> (texts, answers made): the last `LIVE` versions
-        self._held = OrderedDict()        # version given to pages -> when last (monotonic), newest last: what they
-                                          # will send as `since`; never evicted from `_kept` while held
+        self._held = OrderedDict()        # version a page holds -> [when last given or asked from (monotonic), pages
+                                          # holding it], newest last: what they will send as `since`; never evicted
+                                          # from `_kept` while held
 
-    def _prune(self, now):
+    def _prune(self, now, current):
         while self._held:
-            v, at = next(iter(self._held.items()))
+            v, (at, n) = next(iter(self._held.items()))
             if now - at < HOLD and len(self._held) <= HELD_MAX:
                 break
             self._held.popitem(last=False)
-        if len(self._kept) > KEPT:            # the oldest versions no page holds go first
-            for v in [v for v in self._kept if v not in self._held][:len(self._kept) - KEPT]:
+        if len(self._kept) > KEPT:            # the oldest versions no page holds go first; never the one answered now
+            for v in [v for v in self._kept if v not in self._held and v != current][:len(self._kept) - KEPT]:
                 del self._kept[v]
 
+    def _give(self, now, version, since):
+        """A page asking from `since` gets `version`: it holds `version` now, and no longer `since` (a tab only ever
+        asks from the last version it was given), so `since` is held only by the other pages given it (G-6 A2 F1/F2)."""
+        n = self._held.pop(version, (now, 0))[1]
+        self._held[version] = [now, max(1, n + (since != version))]     # asked from it again: a tab holds it
+        if since != version and since in self._held:
+            self._held[since][1] -= 1
+            if self._held[since][1] <= 0:
+                del self._held[since]
+
     def prepare(self, full):
-        """The answers pages will ask of `full` next (from each version given to a page in the last `PREP` s), made now,
+        """The answers pages will ask of `full` next (from each version a page holds, asked in the last `PREP` s), made now,
         gzip form included; the whole document (no or an unknown `since`: a page's first load) without its gzip form,
         made only when asked. Nothing new when `full` is the version already prepared."""
         now = time.monotonic()
         with self._lock:
-            held = [v for v, at in self._held.items() if now - at < PREP and v in self._kept]
+            held = [v for v, (at, n) in self._held.items() if now - at < PREP and v in self._kept]
         self.answer(full, None, given=False)
         for since in held:
             body = self.answer(full, since, given=False)
@@ -108,20 +122,21 @@ class Versions:
         with self._lock:
             now = time.monotonic()
             if given:
-                self._held[version] = now
-                self._held.move_to_end(version)
+                self._give(now, version, since)
             live = self._live.get(version)
             if live is None:                  # a new version (or one older than the last two: made again)
                 texts = _read(full.raw)
                 hashes = None if texts is None else tuple({k: _hash(t) for k, t in x.items()} for x in texts)
-                live = self._live[version] = (texts, OrderedDict())
+                live = self._live[version] = (texts, OrderedDict(), hashes)
                 while len(self._live) > LIVE:
                     self._live.popitem(last=False)
-                self._kept[version] = hashes
-                self._kept.move_to_end(version)
-            self._prune(now)
-            self._version, (self._texts, self._made) = version, live
-            old = self._kept.get(since) if self._texts is not None else None
+            # kept again even when live: with the writer, `prepare` answered it first (not given), and a prune since
+            # (held versions filling `KEPT`) may have dropped it; a page given it must find it as `since` (G-6 A2)
+            self._kept[version] = live[2]
+            self._kept.move_to_end(version)
+            old = self._kept.get(since) if live[0] is not None else None   # before the prune: `_give` just let it go
+            self._prune(now, version)
+            self._version, self._texts, self._made = version, live[0], live[1]
             key = since if old is not None else None
             body = self._made.get(key)
             if body is None:

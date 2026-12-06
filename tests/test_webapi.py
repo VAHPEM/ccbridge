@@ -427,6 +427,23 @@ class TestRuns(WebBase):
         self.assertEqual(runs["t-lost"]["status"], "needs_orchestrator")
         self.assertEqual(runs["t-wait"]["queued_reason"], "waiting for vm (held by t-run, job j1)")
 
+    def test_runs_stale_starting_job_reads_lost(self):
+        """A job `starting` with no runner after 20 s and its starter gone reads `lost`, as `jobs.Job.status` says (a
+        stale "running" kept the page's 1 s pace forever: G-6 A2 review F4); young, or its starter alive: `starting`."""
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        self.task("t-stale", status="started", jobs=["j1"])
+        self.job("j1", "starting", created_ts=time.time() - 3600, starter_pid=dead.pid)
+        self.task("t-young", status="started", jobs=["j2"])
+        self.job("j2", "starting", created_ts=time.time() - 5, starter_pid=dead.pid)
+        self.task("t-starter", status="started", jobs=["j3"])
+        self.job("j3", "starting", created_ts=time.time() - 3600, starter_pid=os.getpid())
+        runs = {r["id"]: r for r in self.runs_json()["runs"]}
+        self.assertEqual(runs["t-stale"]["status"], "needs_orchestrator")
+        self.assertEqual(runs["t-young"]["status"], "running")
+        self.assertEqual(runs["t-starter"]["status"], "running")
+        self.assertEqual(webruns.job_state("j1", str(self.home / "jobs"))[1], "lost")
+
     def test_runs_malformed_files_skip_or_null(self):
         self.task("t-ok", status="queued")
         (self.runs / "t-ok" / "graph.json").write_text('{"nodes": [')          # beacon rewriting it

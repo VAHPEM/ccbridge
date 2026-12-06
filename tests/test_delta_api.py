@@ -145,14 +145,29 @@ class TestDeltaApi(WebBase):
         self.assertLessEqual(len(self.versions()._made), webdelta.MADE)
 
     def test_delta_api_given_versions_stay_delta_bases(self):
-        """A version a page was given stays a delta base within HOLD s, however many came since (review F1)."""
+        """A version a page was given stays a delta base within HOLD s, however many came since (review F1): a second,
+        late tab still holds `first` while the polling tab moves on (G-6 A2 F1/F2: what the polling tab left is let go)."""
         _, first = self.check(None)
+        self.check(None)                                        # the late tab is given `first` too
         held = first
         for n in range(webdelta.KEPT + 3):
             self.doc["runs"][0]["title"] = f"t{n} " + "y" * 200
             held = self.check(held)[1]
         d = self.poll(first)[0]
         self.assertEqual(d.get("since"), first["version"])
+
+    def test_delta_api_versions_left_are_let_go(self):
+        """A tab asks only from the last version it was given: the ones every tab left are no longer held, so `_held`
+        and `_kept` stay bounded by the tabs, not by HOLD / pace (G-6 A2 review F2)."""
+        tabs = [self.check(None)[1] for _ in range(4)]
+        for n in range(40):
+            self.doc["runs"][0]["title"] = f"t{n} " + "y" * 200
+            tabs[n % 4] = self.check(tabs[n % 4])[1]
+        v = self.versions()
+        self.assertEqual(set(v._held), {t["version"] for t in tabs})
+        self.assertLessEqual(len(v._kept), webdelta.KEPT + 4)
+        for t in tabs:                                          # each tab still gets a delta from what it holds
+            self.assertEqual(self.poll(t)[0].get("since"), t["version"])
 
     def test_delta_api_no_ids_or_no_gain_answers_everything(self):
         _, held = self.check(None)

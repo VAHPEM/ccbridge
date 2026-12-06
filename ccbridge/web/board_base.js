@@ -12,6 +12,8 @@
   const WAVE_PREFIX_RE = /^\s*wave\s+\d+\s*:\s*/i;
   const HREF_RE = /^#\/[A-Za-z0-9._~%!*'()\/?=&-]*$/;
   const POLL_MS = 2500;
+  const LIVE_POLL_MS = 1000;     // while a run runs: its changes show within ~1 s of the server's data (~0.5 ms a poll)
+  const LIVE_QUIET = 5;          // unchanged runs polls in a row that end the live pace (a stale "running": review F4)
   const REQ_ID_RE = /^REQ-[0-9]{1,9}$/;
   const GOAL_ID_RE = /^G-[0-9]{1,9}$/;
   const IDEA_ID_RE = /^I-[0-9]{1,9}$/;
@@ -84,7 +86,10 @@
   }
   function runApi(id) { return validRunId(id) ? "/api/run/" + encodeURIComponent(id) + ".json" : null; }
   function safeHref(h) { return isStr(h) && HREF_RE.test(h); }
-  function nextDelay(errors) { return errors > 0 ? Math.min(MAX_BACKOFF_MS, POLL_MS * Math.pow(2, errors)) : POLL_MS; }
+  /** The pause before the next poll: the backoff after failures, else LIVE_POLL_MS while a run runs (`live`), else POLL_MS. */
+  function nextDelay(errors, live) {
+    return errors > 0 ? Math.min(MAX_BACKOFF_MS, POLL_MS * Math.pow(2, errors)) : live ? LIVE_POLL_MS : POLL_MS;
+  }
   function timeOf(iso) { const t = Date.parse(str(iso)); return Number.isFinite(t) ? t : 0; }
   function isRunning(r) { return r.status === "running" || !!(r.job && /^(running|starting)$/.test(r.job.state)); }
   function planOf(r) { return r.plan || r.inferred_plan || null; }
@@ -233,7 +238,7 @@
   Object.assign(B, { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, PAGE_ROWS, HOME_ROWS,
     COL_MAX, CLI_HINT_RE, MORPH_ATTRS, KINDS, SIDES, NEED_KINDS, CLOSED_RUN, hasOwn, isStr, isObj, str, count, num,
     byPid, validRunId, validProblemId, validProject, iconClass, runIcon, words, statusWord, nodeWord, parseWave,
-    stripTitle, runApi, safeHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
+    POLL_MS, LIVE_QUIET, stripTitle, runApi, safeHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
     fmtTokens, normTokens, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE, usageRows,
     sparkLevels, progressText, shortHome });
 })();

@@ -401,7 +401,7 @@ class TestTitle(ServerBase):
         """)
         self.assertEqual((out["during"], out["after"], out["again"]),
                          ("[1 waiting] (2) ccbridge", "(2) ccbridge", "[2 waiting] (2) ccbridge"))
-        self.assertEqual(out["delays"], [2500])                          # only the board's existing poll
+        self.assertEqual(out["delays"], [1000])                          # only the board's poll (home, running runs: 1 s)
 
 
 if __name__ == "__main__":

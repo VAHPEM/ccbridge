@@ -994,9 +994,10 @@ class Reconnect(unittest.TestCase):
           const afterExit = [t.WS.all.length, txt(t.cards()[1].byClass("tst")[0])];
           t.WS.all[1].drop();                                     // a drop, then the user leaves before the retry
           await t.go("#/");
-          const left = t.timers.delays().filter((v) => v !== 2500 && v !== 0);
+          const board = (v) => v === 2500 || v === 1000;          // the board's poll (1 s on home with running runs); a retry here is 500
+          const left = t.timers.delays().filter((v) => !board(v) && v !== 0);
           await t.timers.fire(); await t.timers.fire();
-          return {afterExit, left, after: t.WS.all.length, pending: t.timers.delays().filter((v) => v !== 2500)};
+          return {afterExit, left, after: t.WS.all.length, pending: t.timers.delays().filter((v) => !board(v))};
         """)
         self.assertEqual(out["afterExit"], [2, "exited"])
         self.assertEqual(out["left"], [])                       # leaving clears the pane's retry timer

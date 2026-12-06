@@ -142,7 +142,7 @@ class HomeRender(unittest.TestCase):
         self.assertEqual(out["empty"], 0)
 
     def test_home_render_poll_interval_counts_from_the_poll_start(self):
-        # freshness: a poll that took 300 ms leaves 2200 ms to the next one (period 2.5 s, not 2.5 s + the poll)
+        # freshness: a poll that took 300 ms leaves 700 ms to the next one (period 1 s with running runs, not 1 s + the poll)
         out = self.run_js("""
           let clock = Date.UTC(2026, 10, 27, 12, 0, 0);
           const doc = H.makeDoc(), win = H.makeWin("#/"), timers = H.makeTimers();
@@ -156,7 +156,7 @@ class HomeRender(unittest.TestCase):
           const slow = timers.delays();
           return {slow};
         """)
-        self.assertEqual(out["slow"], [1900])     # runs + eureka: 2 requests of 300 ms each
+        self.assertEqual(out["slow"], [700])      # runs only (eureka keeps the 2.5 s pace): 300 ms, 1 s (running runs)
 
     def test_home_render_backoff_after_slow_failure_is_full(self):
         # a poll failing as slowly as the backoff (a server that accepts and hangs) must not retry back to back:
@@ -182,7 +182,7 @@ class HomeRender(unittest.TestCase):
         """)
         self.assertEqual(out["first"], [5000])    # full backoff, not 5000 - 6000 -> 0
         self.assertEqual(out["second"], [10000])
-        self.assertEqual(out["back"], [1900])
+        self.assertEqual(out["back"], [400])
 
     def test_home_render_reused_rows_keep_delete_and_forget(self):
         # a row kept by `reuse` still opens the shared repo dialog (trash can / "Remove from list…") for its own repo

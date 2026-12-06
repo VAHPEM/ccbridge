@@ -100,8 +100,10 @@ class Panel(unittest.TestCase):
 
     def test_old_server_hides_the_panel_without_an_error(self):
         out = boot("""
+          const euAsked = () => t.srv.log.filter((l) => l.path === "/api/eureka.json").length;
+          const slowTick = async () => { const n = euAsked(); for (let i = 0; i < 5 && euAsked() === n; i++) await t.timers.fire(); };  // eureka keeps 2.5 s
           const banner = t.$("banner").className;
-          await t.timers.fire();
+          await slowTick();
           return {panel: cls(page(), "eureka").length, runs: cls(page(), "row").length, banner,
                   after: t.$("banner").className, asked: t.srv.log.filter((l) => l.path === "/api/eureka.json").length};
         """, eureka=None)
@@ -116,15 +118,17 @@ class Panel(unittest.TestCase):
         changed = copy.deepcopy(EUREKA)
         changed["reqs"][1]["state"] = "completed"
         out = boot("""
+          const euAsked = () => t.srv.log.filter((l) => l.path === "/api/eureka.json").length;
+          const slowTick = async () => { const n = euAsked(); for (let i = 0; i < 5 && euAsked() === n; i++) await t.timers.fire(); };  // eureka keeps 2.5 s
           const states = () => cls(page(), "req").map((r) => txt(r.childNodes[2]));
           const seen = [states()];
           t.routes["/api/eureka.json"] = {status: 200, body: %s};
-          await t.timers.fire(); seen.push(states());
+          await slowTick(); seen.push(states());
           t.routes["/api/eureka.json"] = {status: 500, body: {error: "x"}};      // an eureka error: kept, no outage
-          await t.timers.fire(); seen.push(states());
+          await slowTick(); seen.push(states());
           const banner = t.$("banner").className;
           t.routes["/api/eureka.json"] = {status: 404, body: {error: "unknown endpoint"}};   // an older server now
-          await t.timers.fire(); seen.push(states());
+          await slowTick(); seen.push(states());
           return {seen, banner, inm: t.srv.log.filter((l) => l.path === "/api/eureka.json").map((l) => !!l.inm)};
         """ % json.dumps(changed))
         self.assertEqual(out["seen"], [["completed", "working"], ["completed", "completed"],

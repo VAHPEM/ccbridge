@@ -743,7 +743,7 @@ class App(unittest.TestCase):
           await t.timers.fire();
           const before = t.$("page").childNodes[0];
           const n = t.srv.log.length;
-          await t.timers.fire();
+          for (let i = 0; i < 3; i++) await t.timers.fire();   // 1 s pace (a run runs): eureka / graph every 2.5 s
           const second = t.srv.log.slice(n);
           const same304 = before === t.$("page").childNodes[0];
           t.routes["/api/runs.json"].body = Object.assign({}, t.runs, {generated: 99});
@@ -758,7 +758,8 @@ class App(unittest.TestCase):
           return {inm: second.map((l) => [l.path.split("?")[0], !!l.inm]), same304, sameGen, quiet, kept: before === t.$("page").childNodes[0],
                   renamed: txt(t.$("page")).includes("renamed task"), opts: second[0].opts.cache, pending: t.timers.pending.size};
         """ % (json.dumps(PAGE_URL), json.dumps(PAGE)))
-        self.assertEqual(out["inm"], [["/api/runs-delta.json", True], ["/api/eureka.json", True], ["/api/run/" + PAGE + ".json", True]])
+        self.assertEqual(sorted(set(map(tuple, out["inm"]))), [("/api/eureka.json", True), ("/api/run/" + PAGE + ".json", True),
+                                                               ("/api/runs-delta.json", True)])
         self.assertTrue(out["same304"])
         self.assertTrue(out["sameGen"])
         self.assertEqual(out["quiet"], 0)        # a 304 poll touches nothing in the document
@@ -776,7 +777,7 @@ class App(unittest.TestCase):
           cls(t.$("page"), "k-evidence")[0].click();
           const g = JSON.parse(JSON.stringify(t.fixture("task_graph.json"))); g.nodes[4].title = "P2: changed";
           t.routes["/api/run/%s.json"].body = g;
-          await t.timers.fire();
+          for (let i = 0; i < 3; i++) await t.timers.fire();   // the graph keeps the 2.5 s pace (1 s ticks)
           return {p1: step("P1").getAttribute("aria-expanded"), content: cls(t.$("page"), "k-content").length,
                   p2: txt(cls(step("P2"), "stt")[0]), hash: t.win.location.hash};
         """ % (json.dumps(PAGE_URL), PAGE))
@@ -821,7 +822,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["d2"], [10000])
         self.assertEqual(out["dmax"], [30000])
         self.assertEqual(out["kept"], 7)                      # the last good data stays on screen
-        self.assertEqual(out["after"], ["banner hidden", [2500]])
+        self.assertEqual(out["after"], ["banner hidden", [1000]])      # the fixture has running runs: 1 s
 
     def test_v3_wrong_shape_runs_keeps_banner(self):
         out = app("""
@@ -1300,7 +1301,7 @@ class Round3(unittest.TestCase):
           return res;
         """, PAGE_URL=PAGE_URL, PAGE=PAGE))
         self.assertEqual(out["banner"], ["banner hidden", ""])
-        self.assertEqual(out["delays"], [2500])
+        self.assertEqual(out["delays"], [1000])                        # running runs in the fixture
         self.assertEqual(out["runsPolls"], 3)
         self.assertEqual(out["note"], "graph too large to show here.")
         self.assertFalse(out["link"])                             # no classic graph link (R3g)

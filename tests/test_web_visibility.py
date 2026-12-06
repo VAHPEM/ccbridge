@@ -35,7 +35,7 @@ class Runs(unittest.TestCase):
           return {timers, hidden, soon, back: n() - a, asked: t.srv.log.length > all, then: t.timers.delays()};
         """)
         self.assertEqual((out["timers"], out["hidden"]), ([], 0))
-        self.assertEqual((out["soon"], out["back"], out["then"]), ([0], 1, [2500]))
+        self.assertEqual((out["soon"], out["back"], out["then"]), ([0], 1, [1000]))   # running runs: 1 s
 
     def test_visibility_hidden_in_the_middle_of_a_poll_fetches_no_more(self):
         out = app(HELP + """

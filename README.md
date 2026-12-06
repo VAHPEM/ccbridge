@@ -700,7 +700,9 @@ leave running only if nothing but your own browser can reach it. Anything on thi
   `Origin` required, so another site cannot log you in), which answers with the cookie `ccb_term_<port>`: a random
   value new at every login (never the secret, never derived from it), recorded server-side (only its SHA-256, in
   `~/.ccbridge/term/logins.json`) with its port and its expiry, valid only on that port, `HttpOnly` (no script reads
-  it), `SameSite=Strict` (never sent by another site's page), `Path=/api/term`, 7 days. `ccbridge term logout` and
+  it), `SameSite=Strict` (never sent by another site's page), `Path=/api/term`, 30 days, renewed while the tab is used
+  (at most once a day the server moves the login's expiry to 30 days from then and re-sends the same cookie; never a
+  one-shot CLI login). `ccbridge term logout` and
   `--rotate` revoke every login at once, and every open terminal WebSocket is closed (1008) within about a second
   (the server re-checks its login every second and before each keystroke it forwards). Secret, cookie and token are
   compared in constant time. **The limit:** browsers send a `127.0.0.1` cookie to every port of that address, so a
@@ -1304,7 +1306,7 @@ agent's PATH holds the python3 and git found when you installed it; re-run `inst
 installed before 4 Dec 2026 runs the board at background priority (`ps -o pri` of the server: 4), which makes it several
 times slower: re-run `install` once, then restart the board server (a running one, and its panes, keep the old
 priority). The
-Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 7 days); the rest of the
+Terminal tab still needs `ccbridge term open` once per browser (its cookie then lasts 30 days, renewed while the tab is used); the rest of the
 board needs nothing. `ccbridge serve` by hand does the same as the agent: start the board if it is not up.
 
 **The board is started by launchd whenever the agent is loaded.** macOS attributes a process's Automation requests

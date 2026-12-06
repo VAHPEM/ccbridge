@@ -7,7 +7,8 @@ is set with `Path=/api/term` (termauth): a browser sends it nowhere else.
 - `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=`: one page, newest first (`logread.query`).
 
 Like the Terminal endpoints that read: the Terminal login cookie (`termauth.session`) and an own or no `Origin`
-(`webterm.origin_ok`, with its `Sec-Fetch-Site` rule) are required; any other method answers 405 (do_POST and the
+(`webterm.origin_ok`, with its `Sec-Fetch-Site` rule) are required, and a due sliding renewal of that cookie
+(`termauth.renew`) rides on the answer as on the Terminal tab; any other method answers 405 (do_POST and the
 rest never reach this module), so nothing is writable through HTTP: the log files are written only by `ccbridge log`
 (logs.py) and by Mast. Stream and key are matched against fixed patterns and file ids against the listing
 (logread), never joined to a path from the request. Answers are JSON, `no-store`; the page renders them as text.
@@ -35,12 +36,15 @@ def route(h, head=False):
     path = url.path
     if path != PREFIX and not path.startswith(PREFIX + "/"):
         return False
+    h.term_renew = None                                # per request (keep-alive reuses the handler)
     if not webterm.origin_ok(h):
         webterm.send_json(h, 403, {"error": "forbidden origin"}, head, store=True)
         return True
-    if termauth.session(h.headers.get("Cookie"), h.port) is None:
-        webterm.send_json(h, 401, {"error": "locked"}, head, store=True)
+    sess = termauth.session(h.headers.get("Cookie"), h.port)
+    if sess is None:
+        webterm.send_json(h, 401, {"error": "locked", "open": termauth.open_cmd()}, head, store=True)
         return True
+    h.term_renew = termauth.renew(sess, h.port)        # sliding renewal, as on the Terminal tab (termauth.renew)
     try:
         if path == PREFIX:
             doc = logread.index()
@@ -87,6 +91,9 @@ def send(h, doc, head, url):
     h.send_header("Vary", "Accept-Encoding")
     h.send_header("Cache-Control", "no-store")
     h.send_header("X-Content-Type-Options", "nosniff")
+    cookie = h.__dict__.pop("term_renew", None)        # a due renewal rides on 200, gzip and 304 alike (route)
+    if cookie:
+        h.send_header("Set-Cookie", cookie)
     h.end_headers()
     if status == 200 and not head:
         h.wfile.write(body)

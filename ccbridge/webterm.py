@@ -77,6 +77,7 @@ def repo_key(path):
 
 def send_json(h, status, doc, head=False, store=False, cookie=None):
     body = json.dumps(doc).encode("utf-8")
+    cookie = cookie or h.__dict__.pop("term_renew", None)    # a due sliding renewal rides on this answer (route)
     h.send_response(status)
     if cookie:
         h.send_header("Set-Cookie", cookie)
@@ -175,6 +176,7 @@ def route(h, method, head=False):
     path = url.path
     if not path.startswith("/api/term/"):
         return False
+    h.term_renew = None                                # per request (keep-alive reuses the handler)
     if method == "POST":
         h.close_connection = True
     if path not in ENDPOINTS:
@@ -201,8 +203,9 @@ def route(h, method, head=False):
         return True
     sess = termauth.session(h.headers.get("Cookie"), h.port)
     if sess is None:
-        send_json(h, 401, {"error": "locked"}, store=True)
+        send_json(h, 401, {"error": "locked", "open": termauth.open_cmd()}, store=True)
         return True
+    h.term_renew = termauth.renew(sess, h.port) if path != "/api/term/ws" else None   # sliding renewal (termauth)
     if path == "/api/term/token":
         if not getattr(h, "term_token", ""):
             send_json(h, 403, {"error": "terminal disabled"}, store=True)

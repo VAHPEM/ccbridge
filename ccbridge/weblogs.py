@@ -10,11 +10,19 @@ Like the Terminal endpoints that read: the Terminal login cookie (`termauth.sess
 (`webterm.origin_ok`, with its `Sec-Fetch-Site` rule) are required; any other method answers 405 (do_POST and the
 rest never reach this module), so nothing is writable through HTTP: the log files are written only by `ccbridge log`
 (logs.py) and by Mast. Stream and key are matched against fixed patterns and file ids against the listing
-(logread), never joined to a path from the request. Answers are JSON, `no-store`; the page renders them as text."""
+(logread), never joined to a path from the request. Answers are JSON, `no-store`; the page renders them as text.
+
+A 200 answer carries a strong `ETag` (`send`): a hash of the request's path and query and of the body, so one stream /
+key / page never answers another's; `If-None-Match` with it -> 304 without a body (checked only after the cookie and
+`Origin` checks above: a request without them never learns or matches a tag); weak comparison (RFC 9110 13.1.2:
+a `W/` prefix is ignored) and `*` matches. A body of `webcache.GZIP_MIN` bytes or
+more goes out gzipped when `Accept-Encoding` allows it (its own tag, `-gz`; either tag matches)."""
+import hashlib
+import json
 import re
 from urllib.parse import parse_qs, urlsplit
 
-from . import logread, termauth, webterm
+from . import logread, termauth, webcache, webterm
 
 PREFIX = "/api/term/logs"
 PAGE_RE = re.compile(r"/api/term/logs/(claude|mast)/([0-9a-f]{12}|standalone)")
@@ -56,5 +64,29 @@ def route(h, head=False):
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"log read failed: {type(e).__name__}"}, head, store=True)
         return True
-    webterm.send_json(h, 200, doc, head, store=True)
+    send(h, doc, head, url)
     return True
+
+
+def send(h, doc, head, url):
+    """A 200 JSON answer with its strong ETag, 304 on a matching If-None-Match, gzipped when accepted and worth it."""
+    raw = json.dumps(doc).encode("utf-8")
+    where = f"{url.path}?{url.query}".encode("utf-8", "surrogateescape")
+    enc = webcache.Encoded(raw, hashlib.sha256(len(where).to_bytes(4, "big") + where + raw).hexdigest()[:32])
+    gz = enc.worth_gzip() and webcache.accepts_gzip(h.headers.get("Accept-Encoding"))
+    given = {x.strip().removeprefix("W/") for x in (h.headers.get("If-None-Match") or "").split(",")}
+    status = 304 if "*" in given or enc.etag() in given or enc.etag(True) in given else 200
+    h.send_response(status)
+    if status == 200:
+        body = enc.gz() if gz else raw
+        h.send_header("Content-Type", webterm.JSON_TYPE)
+        h.send_header("Content-Length", str(len(body)))
+        if gz:
+            h.send_header("Content-Encoding", "gzip")
+    h.send_header("ETag", enc.etag(gz))
+    h.send_header("Vary", "Accept-Encoding")
+    h.send_header("Cache-Control", "no-store")
+    h.send_header("X-Content-Type-Options", "nosniff")
+    h.end_headers()
+    if status == 200 and not head:
+        h.wfile.write(body)

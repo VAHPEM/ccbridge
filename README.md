@@ -785,6 +785,9 @@ request). Endpoints (read-only GET, the Terminal login cookie and an own or no `
 Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
 `GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
 the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
+Polls are cheap: both answers carry a strong `ETag` (304 without a body when the tab sends it back and nothing changed,
+checked only after the cookie and `Origin`), are gzipped from 1 KB, and the index keeps what it derives from the
+task files for at most 10 s (sooner when a task comes or goes); line counts are read on every request.
 
 ## Eureka (research and experiments)
 

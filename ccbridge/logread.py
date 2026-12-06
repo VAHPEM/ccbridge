@@ -171,9 +171,12 @@ def claude_repo(key):
 
 
 def known_keys():
-    """Keys of the repos ccbridge knows (tasks', the Terminal's): `ccbridge log --repo` cannot add to them."""
-    paths = [t.data.get("repo") for t in tasks.all_tasks()] + termctx.known_repos()
-    return {logs.repo_key(p) for p in paths if isinstance(p, str) and p and "\0" not in p}
+    """Keys of the repos ccbridge knows (tasks', the Terminal's): `ccbridge log --repo` cannot add to them. Kept
+    (`logmast.kept`: one task.json read per task)."""
+    def build():
+        paths = [t.data.get("repo") for t in tasks.all_tasks()] + termctx.known_repos()
+        return frozenset(logs.repo_key(p) for p in paths if isinstance(p, str) and p and "\0" not in p)
+    return logmast.kept("known_keys", build)
 
 
 def claude_repos():

@@ -131,7 +131,7 @@ What an arm's `features` change for its tasks (task.json `features`); a task wit
 
 | feature | what it does |
 |---|---|
-| `logfilter` | each worker job gets the coach's PreToolUse hook for `Bash`: test, build and lint commands run through `logfilter run`, which keeps the full log on disk and shows the worker a short form |
+| `logfilter` | each worker job gets the coach's PreToolUse hook for `Bash`: test, build and lint commands run through `logfilter run`, which keeps the full log on disk and shows the worker a short form; the worker's prompt gets a "Log filter (A/B arm)" section (one plain command, a short summary, the log's path) only when the hook is in its settings |
 | `handoff` | each problem's verify runs through `handoff verify`; `ccbridge verify T P<n> --reject R` stores the text of `handoff reject` as the note; `task continue` gives the worker `handoff status` |
 | `advice` | nothing yet |
 

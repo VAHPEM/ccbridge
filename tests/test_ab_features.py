@@ -507,6 +507,47 @@ class TestResume(FeatureBase):
                       self.calls())
 
 
+class TestLogfilterPrompt(FeatureBase):
+    def prompt(self, t):
+        return t.last_job.p("append_prompt.txt").read_text()
+
+    def test_logfilter_prompt_section_once_when_applied(self):
+        self.setup_cfg(["logfilter"])
+        t, _out = self.made()
+        text = self.prompt(t)
+        self.assertEqual(text.count(contract.LOGFILTER_HEADING), 1)
+        sec = f"{contract.LOGFILTER_HEADING}\n{contract.LOGFILTER_TEXT}\n"
+        self.assertLessEqual(len(sec), 600)
+        self.assertEqual(text, contract.beacon_prompt(t.id, t.read("spec.md"), logfilter=True))
+        self.cont(t, "n")                                  # a resumed session: once, before the note
+        text = self.prompt(t)
+        self.assertEqual(text.count(contract.LOGFILTER_HEADING), 1)
+        self.assertLess(text.index(contract.LOGFILTER_HEADING), text.index(contract.NOTE_HEADING))
+
+    def test_logfilter_prompt_byte_identical_for_every_other_job(self):
+        cases = [("no feature", []), ("handoff only", ["handoff"])]
+        for name, feats in cases:
+            with self.subTest(name):
+                self.setup_cfg(feats)
+                t, _out = self.made()
+                self.assertEqual(self.prompt(t), contract.beacon_prompt(t.id, t.read("spec.md")))
+        with self.subTest("control arm"):
+            self.setup_cfg(["logfilter"], arm="control")
+            t, _out = self.made()
+            self.assertEqual(self.prompt(t), contract.beacon_prompt(t.id, t.read("spec.md")))
+        with self.subTest("logfilter not applied"):
+            self.setup_cfg(["logfilter"], coach_root=str(self.tmp / "nowhere"))
+            t, _out = self.made()
+            self.assertEqual(self.prompt(t), contract.beacon_prompt(t.id, t.read("spec.md")))
+        with self.subTest("old task.json without the key"):
+            self.setup_cfg()
+            t, _out = self.made()
+            d = dict(t.data)
+            d.pop("features", None)
+            self.assertNotIn("features", d)
+            self.assertEqual(contract.beacon_prompt(t.id, "s"), contract.beacon_prompt(t.id, "s", logfilter=False))
+
+
 class TestUnchanged(FeatureBase):
     def test_g9wire_unchanged_without_features(self):
         self.setup_cfg()

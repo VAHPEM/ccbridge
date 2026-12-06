@@ -132,6 +132,13 @@ NOTE_HEADING = "# Note from the orchestrator for this session"
 HANDOFF_HEADING = "# Handoff from the last review"
 
 
+LOGFILTER_HEADING = "# Log filter (A/B arm)"
+LOGFILTER_TEXT = (
+    "Run tests, builds and linters as one plain command (at most `cd DIR &&` before it, `| tail -n N` after it; no\n"
+    "`$VAR`, globs, `;`, other `&&` or redirects). A hook returns a short summary: failures with expected / actual,\n"
+    "counts, and the full log's path as its last line; read that log only when the summary lacks what you need. For\n"
+    "these commands this replaces any advice to send their output to a file first.")
+
 HANDOFF_LIMIT = 3000
 
 
@@ -152,14 +159,17 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
     return out
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff=""):
-    """The contract + spec appended to a task session; `handoff` (the coach's `handoff status`, A/B feature handoff),
-    then `note` (from `task continue --note`) go last."""
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False):
+    """The contract + spec appended to a task session; then the log filter section (`logfilter`: A/B feature applied
+    to this job), `handoff` (the coach's `handoff status`, A/B feature handoff) and `note` (from `task continue
+    --note`) go last."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+    if logfilter:
+        out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"
     handoff = (handoff or "").strip()
     if handoff:
         out = out.rstrip("\n") + f"\n\n{HANDOFF_HEADING}\n{handoff}\n"

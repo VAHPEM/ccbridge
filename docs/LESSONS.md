@@ -564,3 +564,18 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
 - **Rule:** re-run a `run_parallel` failure alone on the same tree before calling it a regression or a flake; do not "fix" these by loosening them.
+
+## A delta / cache optimisation: gate the bytes of CHANGED answers too
+- **Trap / showed up:** fix A's gates (unchanged polls) passed while every changed job poll sent the whole document (71-74 KB vs 5-8 KB in its own data); fix A2 (6 Dec) keeps a version the writer builds as a valid `since` base.
+- **Rule:** gate on the bytes of changed answers, not only unchanged ones.
+
+## Freshness is bounded by the poll interval
+- **Trap:** with 2.5 s polls p95 is ~2.4 s before any server staleness, so a server-side cache alone cannot meet a 2.5 s target.
+- **Rule:** the board polls 1 s while a run runs (cheap now: ~0.5 ms server, ~4 KB delta or a 300 B 304).
+
+## A faster poll multiplies every per-poll cost
+- **Rule:** tie only the needed request to the fast pace (live pace: board views, not Terminal / Log), end the fast pace on its own (a stale "running" must not keep the 1 s pace), and re-check the writer's per-build work and memory at the new pace.
+
+## Home-view main-thread p95 is load-sensitive
+- **Trap:** per-run p95 is 4-28 ms at load 1-14.
+- **Rule:** judge a miss against the main arm measured interleaved at the same load before calling it a regression.

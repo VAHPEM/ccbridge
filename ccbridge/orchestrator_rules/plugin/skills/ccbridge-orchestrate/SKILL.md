@@ -122,33 +122,33 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full` if needed); then `task continue`. A
   failure: stderr, `doctor`, fix, continue. Stalled ("act as the lighthouse"): read evidence and dead
   ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`, then continue.
-- `ccbridge stop <job>` a job gone wrong (SIGINT first). `ccbridge board` = every task: problems done,
-  questions (`q`), candidates (`v`), job, context; act only on your own rows.
+- `ccbridge stop <job>`: a job gone wrong. `ccbridge board` = every task: problems done,
+  questions (`q`), candidates (`v`), job, context; act on your own rows only.
 - **A token-audit follow-up task of your repo is yours** (`held`, item `audit-followup`): read its spec (only
   CLAUDE.md / docs / rules / config text), start it with `task continue`, verify and finish it like any task;
-  Ask-Ve items wait for Ve. Its verify includes the repo's docs tests.
+  Ask-Ve items wait for Ve.
 
 ## 5. Review and finish
-- Check it yourself, do not relay claims: in the task's workdir re-run EVERY verify (later edits break done ones;
-  new modules or board API fields: also `tests/test_claude_md.py`, `tests/test_webapi.py`), tests both ways,
-  `git status`, `git diff --stat`, open the files that matter, note which targets really ran.
-- Clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`) from the worktree before finishing; re-check `git status`.
-- `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge of a worktree branch). A refused merge
-  keeps the branch: hand it back to a worker (`task continue --note`). Read finish's output: a `.beacon-bak` that
-  differs from its file (or `.beacon-bak.old*`) is kept and named; compare before deleting. Read-only tasks: `--no-commit`.
+- Check it yourself: in the task's workdir re-run EVERY verify (later edits break done ones;
+  new modules / board API fields: also `tests/test_claude_md.py`, `tests/test_webapi.py`), tests both ways,
+  `git status`, `git diff --stat`, open the key files, note the targets run.
+- Clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`) before finishing.
+- `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge). A refused merge
+  keeps the branch: `task continue --note`. Read finish's output: a `.beacon-bak` that
+  differs from its file (or `.beacon-bak.old*`) is kept and named; compare first. Read-only tasks: `--no-commit`.
 - Main moved (check before finish; ask only in the last round: a staged merge cannot be redone): the worker (`problem add` or `task continue --note`) runs `git merge --no-commit
   --no-ff main`, resolves, re-runs related tests, leaves it staged; finish completes the merge commit. Moved again: finish
   commits the branch and refuses the merge; the worker merges main again (never reset, abort or `stash -u`). Old base, diff
   no longer applies: the worker stashes, `git merge --ff-only <main>`, pops, resolves, never commits; add a problem
   verifying `git merge-base --is-ancestor <sha> HEAD`. If main changed `CLAUDE.md`, compare the kept `CLAUDE.md.beacon-bak` with `git show <old base>:CLAUDE.md` before deleting it.
 - Merge check, before `task finish`: you run the whole suite once, serially, on current main or the merged result, in
-  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end. Several orchestrators: a 15-19 min
-  serial run loses the race (main moved in 4 of 6): use the repo's fast runner, re-run its failures alone on the
-  same tree before calling them flakes; discard a check if main moved.
+  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end. Several orchestrators: serial runs
+  lose the race: use the fast runner where the repo notes allow it (some forbid it beside jobs), re-run failures alone before calling them flakes; discard a check if main moved.
 - A check can fail only because the running tools were in use: re-run it with them idle (the repo notes say which);
   never relax the check.
-- `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a `git pull` or hand
-  merge still needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
+- A worker without its beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
+- A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) before its results; use that run.
+- `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
   starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
@@ -171,7 +171,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   checklist verify accepts any severity notation. You run the demos; after the
   fix round the same demos must fail: copy the whole `review/` folder (missing helper: exit 1) and require
   the demo's own FIXED line, not only `test $? -eq 1`. Close it with `--no-commit`. Review fix rounds of important
-  changes too. Keep this: 3 reviews found 16 real defects (6, 3, 7), each demo run by you before the fix.
+  changes too.
 - A/B experiment on: reviews, docs, research, design / concurrency / security tasks take `--no-ab`.
 
 ## 7. Token discipline
@@ -265,7 +265,7 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
 - **REQ content**: a narrow question, the decision it informs, `--base COMMIT`, a budget (`--budget-sessions N`,
   `--budget-usd X`), `--default` (what you do if inconclusive), `--blocks TASK ...` (the tasks it blocks).
 - **Ve feels a problem now**: start the REQ's agreed default while Eureka measures; the REQ decides only what goes beyond
-  it (3 Dec: fixes merged hours before the result confirmed them).
+  it.
 - **Keep independent work running**; dependent tasks wait with `ccbridge task new ... --after REQ`.
 - **Eureka asks** (`req_input` in watch): answer with `ccbridge req reply REQ --answer "..."`; what only Ve knows
   goes to Ve first.
@@ -283,6 +283,7 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   follow-up); technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
   "rewrite the result document". A locked rule cannot absorb a changed requirement: Eureka cancels, you open a new
   REQ.
+- Do not build past an open decision REQ; carry an answered REQ's caveats into the gates.
 - **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`. `req cancel`
   only when the question no longer matters.
 - **After deployment**: where result.json predicted numbers, record the real ones:

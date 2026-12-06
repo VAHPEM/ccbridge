@@ -503,7 +503,9 @@ folder or a folder above it, any volume root (`/Volumes/<x>`); the standard macO
 `~/Desktop`, `~/Downloads`, `~/Movies`, `~/Music`, `~/Pictures`, `~/Public`, `~/Applications`, `/Applications`,
 `/System`, `/Library`, `/Users`, or a folder containing one (a repo *inside* `~/Documents` is fine); ccbridge's own
 checkout, its frozen source (`~/labhand`), `~/beacon-frozen`, `~/.ccbridge` (and its tasks / worktrees / jobs),
-`~/.claude`, or a folder that is, contains or lies inside one of them; a repo that contains another known repo; a
+`~/.claude`, or a folder that is, contains or lies inside one of them (one exception: a known git repo strictly inside
+`~/.ccbridge/scratch/`, with its own `.git` at its top, as tasks' throwaway repos, can be trashed; `scratch` itself,
+`scratch/orchestrator`, `scratch/eureka` and the rest of `~/.ccbridge` cannot); a repo that contains another known repo; a
 repo with other git worktrees (as rename); a repo an open ccbridge task or a live job uses, or one inside such a
 task's repo / job's folder; a repo being renamed or deleted (also a second delete from another tab); from inside one
 of that repo's own panes (CLI). These checks compare folders by identity, so another letter case (`~/.CLAUDE`) is

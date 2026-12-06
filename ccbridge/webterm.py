@@ -45,7 +45,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termpoll, termsess, termws, webruns
+from . import termauth, termpoll, termsess, termguard, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -128,7 +128,7 @@ def repos(root):
     for x in extra:
         rows.setdefault(repo_key(x["path"]), []).append(x)
     for path in [p for _, paths in webruns.repo_paths(root) for p in paths] + [x["path"] for x in extra]:
-        if not path or not os.path.isdir(path):
+        if not path or not os.path.isdir(path) or termguard.never_listed(path):
             continue
         key = repo_key(path)
         if key not in out:

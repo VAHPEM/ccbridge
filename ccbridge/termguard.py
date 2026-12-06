@@ -12,6 +12,7 @@ neither be nor contain (the standard macOS user folders, `/Applications`, `/Syst
 start time (`jobs.proc_start`), so a reused pid never keeps a dead owner's mark alive. `owner_fields()`: what a new
 record stores (pid, pstart, a per-call token). Standard library only."""
 import os
+import stat
 import uuid
 
 from . import config
@@ -20,6 +21,8 @@ USER_FOLDERS = ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music
                 "Applications")
 SYSTEM_FOLDERS = ("/Applications", "/System", "/Library", "/Users", "/Volumes")
 _OWN_START = {}
+HOME_LABEL = "ccbridge's home"
+SCRATCH_OWN = ("orchestrator", "eureka")  # ccbridge's own notes in scratch: never a deletable repo
 
 
 # --- identity -----------------------------------------------------------------------------------
@@ -82,7 +85,7 @@ def protected():
     out = [(config.repo_root(), "ccbridge's own checkout"),
            (cfg.get("frozen_source") or "~/labhand", "ccbridge's frozen source"), ("~/labhand", "the frozen source"),
            (cfg.get("beacon_home") or "~/beacon-frozen", "beacon_home"), ("~/beacon-frozen", "beacon_home"),
-           (home, "ccbridge's home"), ("~/.ccbridge", "ccbridge's home"), (config.tasks_dir(), "ccbridge's tasks"),
+           (home, HOME_LABEL), ("~/.ccbridge", HOME_LABEL), (config.tasks_dir(), "ccbridge's tasks"),
            (config.jobs_dir(), "ccbridge's jobs"),
            (cfg.get("worktrees_dir") or home / "worktrees", "ccbridge's worktrees"),
            ("~/.claude", "~/.claude"), (tr.claude_projects().parent, "Claude Code's config")]
@@ -97,7 +100,9 @@ def system_folders():
 
 
 def path_refusal(real):
-    """Why the folder at real path `real` may never be deleted, or None (no known-repo / task / job checks here)."""
+    """Why the folder at real path `real` may never be deleted, or None (no known-repo / task / job checks here).
+    ccbridge's home is refused whole except a git repo strictly inside its own `scratch/`, not in `scratch/orchestrator`
+    or `scratch/eureka` (`scratch_repo`)."""
     home = _real("~")
     if same(real, os.sep) or inside(home, real):
         return f"{real} is / or the home folder or one of its parents"
@@ -106,10 +111,31 @@ def path_refusal(real):
     for p, label in system_folders():
         if inside(p, real):
             return f"{real} is or contains {label} ({p})"
-    for p, label in protected():
-        if related(real, p):
+    for p, label in protected():  # a home entry lets go only of a repo inside ITS OWN scratch (review F1)
+        if related(real, p) and not (label == HOME_LABEL and not inside(p, real) and scratch_repo(real, p)):
             return f"{real} is, contains or lies inside {label} ({p})"
     return None
+
+
+def scratch_repo(real, home):
+    """`real` lies strictly inside `<home>/scratch` (`home`: one "ccbridge's home" entry of `protected()`), is not,
+    holds and lies in none of `SCRATCH_OWN` (`scratch/orchestrator` pane notes, `scratch/eureka` Eureka notes), and
+    has its own `.git` (dir or file) at its top: then only that home entry lets it go; every other check applies."""
+    real = _real(real)
+    try:
+        st = os.lstat(os.path.join(real, ".git"))
+    except OSError:
+        return False
+    if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):
+        return False
+    root = os.path.join(_real(home), "scratch")
+    return inside(real, root) and real != root and not same(real, root) \
+        and not any(related(real, os.path.join(root, n)) for n in SCRATCH_OWN)
+
+
+def never_listed(path):
+    """The Terminal tab never lists `/`, the home folder or a parent of it (identity, like `path_refusal`)."""
+    return isinstance(path, str) and bool(path) and (same(path, os.sep) or inside(_real("~"), path))
 
 
 def same_folder(real, want):

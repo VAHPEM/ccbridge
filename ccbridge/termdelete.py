@@ -4,9 +4,12 @@
 `delete(path, confirm_name=)`: `confirm_name` must equal the folder's name. Refused (ValueError) when the path is not
 an existing directory or not a known repo; by `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots,
 the macOS folders, ccbridge's own checkout / state / frozen source, beacon_home, `~/.claude`; by identity, so another
-letter case is caught: review R3 F2, F6); while a live rename / delete owns it (per-call token: F9); from the CLI
-inside one of the repo's own panes; when an open task or a live job is in or around it (`termrepos.in_use`: F3); when
-it contains another known repo (F3) or has other git worktrees (F4).
+letter case is caught: review R3 F2, F6; a git repo strictly inside `~/.ccbridge/scratch/` with its own `.git` passes
+it, not `scratch` itself, `scratch/orchestrator`, `scratch/eureka` or the rest of ccbridge's home:
+`termguard.scratch_repo`); while a live rename / delete owns it (per-call token: F9); from the CLI inside one of
+the repo's own panes; when an open
+task or a live job is in or around it (`termrepos.in_use`: F3); when it contains another known repo (F3) or has
+other git worktrees (F4).
 
 Order (like `termrename`): under the start lock `resources.lock()` then the registry flock check and mark the repo
 "deleting" (pid, start time, token, the folder's dev/ino; `termsess.start` refuses its panes); stop every pane 0..6

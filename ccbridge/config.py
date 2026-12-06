@@ -17,6 +17,11 @@ DEFAULTS = {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
     # more experiments beside it, each with its own draws (docs/ab-experiment.md): a list replaced as a whole
     "ab_experiments": [],
+    # agent-usage-coach, which an arm's features `logfilter` / `handoff` call (docs/ab-experiment.md "Features")
+    "coach_root": "~/agent-usage-coach",    # its checkout (holds the package folder agent_usage_coach/)
+    "coach_python": "",                 # "" = the first python3 / python3.1x on PATH of version 3.12 or later
+    "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
+    "handoff_verify_margin": 60,        # seconds added to a handoff task's verify_timeout (the coach's snapshot)
     "window": True,                     # open a Terminal window that follows each job
     "notify": True,                     # macOS notification when a job or a task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
@@ -228,10 +233,12 @@ def validate(cfg):
         cfg["max_parallel"] = max(1, int(cfg["max_parallel"]))
         cfg["graph_port"] = int(cfg["graph_port"])
         cfg["mast_timeout"] = max(1.0, float(cfg["mast_timeout"]))
+        cfg["handoff_verify_margin"] = max(0.0, float(cfg["handoff_verify_margin"]))
         for key in USAGE_KEYS:
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout and usage_* must be numbers")
+        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin and usage_* must be "
+                         "numbers")
     try:
         sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
         if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
@@ -250,7 +257,7 @@ def validate(cfg):
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
-    for key in ("frozen_source", "mast_bin", "mast_policy"):
+    for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home"):
         if not isinstance(cfg[key], str):
             raise SystemExit(f"ccbridge: {key} must be a path (a string)")
     for key in ("worker_model", "model"):
@@ -292,6 +299,97 @@ def beacon_default_sets(cfg):
     the run's own `--set` of the same key wins). Non-string values as JSON (beacon parses them the same)."""
     return tuple(f"{k}={v if isinstance(v, str) else json.dumps(v)}"
                  for k, v in (cfg.get("beacon_defaults") or {}).items())
+
+
+COACH_MIN = (3, 12)
+
+
+def _py_version(py):
+    """(major, minor) of interpreter `py`, None when it does not answer."""
+    import subprocess
+    try:
+        r = subprocess.run([py, "-c", "import sys; print('%d %d' % sys.version_info[:2])"], capture_output=True,
+                           text=True, timeout=15, stdin=subprocess.DEVNULL)
+        return tuple(int(x) for x in r.stdout.split()) if r.returncode == 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def coach(cfg):
+    """agent-usage-coach as configured -> {python, root, home, pkg, main, version, problem}: `problem` is why it
+    cannot be used (None: interpreter >= 3.12 and `<root>/agent_usage_coach/__main__.py` present)."""
+    import shutil
+    root, home = expand(cfg.get("coach_root") or DEFAULTS["coach_root"]), expand(cfg.get("coach_home")
+                                                                             or DEFAULTS["coach_home"])
+    pkg = os.path.join(root, "agent_usage_coach")
+    out = {"root": root, "home": home, "pkg": pkg, "main": os.path.join(pkg, "__main__.py"), "python": "",
+           "version": None, "problem": None}
+    given = cfg.get("coach_python") or ""
+    want = [expand(given) if "/" in given else shutil.which(given)] if given else \
+        [shutil.which(n) for n in ("python3",) + tuple(f"python3.{m}" for m in range(20, COACH_MIN[1] - 1, -1))]
+    tried = []
+    for py in dict.fromkeys(p for p in want if p):
+        v = _py_version(py)
+        if v and v >= COACH_MIN:
+            out.update(python=py, version=v)
+            break
+        tried.append(f"{py} " + (".".join(map(str, v)) if v else "(not answering)"))
+    if not out["python"]:
+        out["problem"] = ("no python 3.12 or later: " + ", ".join(tried) if tried else "no python3 on PATH") + \
+            " (config coach_python)"
+    elif not os.path.isfile(out["main"]):
+        out["problem"] = f"{out['main']} is missing (config coach_root)"
+    return out
+
+
+def coach_run(co, args, cwd=None, timeout=120):
+    """`<coach_python> <coach_root>/agent_usage_coach ARGS...` -> CompletedProcess, None when it could not run."""
+    import subprocess
+    from .runner import child_env
+    try:
+        return subprocess.run([co["python"], co["pkg"]] + list(args), capture_output=True, text=True, cwd=cwd,
+                              timeout=timeout, env=child_env(), stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def coach_failed(what, r):
+    """Why coach call `what` (its CompletedProcess `r`, None: could not run) failed, in one line."""
+    if r is None:
+        return f"`{what}` could not run"
+    err = (r.stderr or r.stdout or "").strip().splitlines()
+    return f"`{what}` exited {r.returncode}" + (f": {err[-1][:300]}" if err else "")
+
+
+def coach_lacks(co, sub):
+    """None when coach `co` answers `<sub> --help` (e.g. "handoff": an older coach has no such command), else why."""
+    r = coach_run(co, sub.split() + ["--help"], timeout=30)
+    return None if r is not None and r.returncode == 0 else coach_failed(f"{sub} --help", r) + \
+        f" ({co['pkg']} has no usable `{sub}`)"
+
+
+# Run by the verify wrapper with the coach's python (-I: no module planted in the worktree): with dir and problem only
+# -> the highest round of its records (0: none); with the round before and the coach's exit code -> the exit code a
+# newer record holds (the coach ran the command), nothing without one (the coach failed).
+_REC = ("import json,os,re,sys\na=sys.argv[1:]\ntry:\n r=[int(m.group(1)) for m in (re.fullmatch(re.escape(a[1])+r'-("
+        "\\d+)\\.json',n) for n in os.listdir(a[0])) if m]\nexcept OSError:\n r=[]\nif len(a)<4:\n print(max(r+[0]))\n"
+        " sys.exit()\nn=[x for x in r if x>int(a[2])]\ne=json.load(open(os.path.join(a[0],'%s-%d.json'%(a[1],max(n)))))"
+        ".get('exit_code') if n else None\nif type(e) is int:\n print(e if 0<=e<256 else int(a[3]))\n")
+
+
+def coach_verify(co, d, base, pid, cmd):
+    """Verify command `cmd` of problem `pid` run through the coach's `handoff verify --dir d --base base`. Its exit
+    code counts only when the coach left a new record holding one (it ran the command); otherwise (the coach's
+    folder or interpreter gone, an older coach, a crash, coach_home not writable) the original runs as is: the coach
+    never changes a verify's outcome (the command may run twice when the coach fails after running it)."""
+    import shlex
+    q = shlex.quote
+    rec = f'{q(co["python"])} -I -c "$r" {q(d)} {q(pid)}'
+    coach = " ".join(q(x) for x in [co["python"], co["pkg"], "handoff", "verify", "--dir", d, "--base", base,
+                                    "--problem", pid, "--", "sh", "-c", cmd])
+    return (f"if [ -f {q(co['main'])} ] && [ -x {q(co['python'])} ]; then r={q(_REC)}; b=$({rec} 2>/dev/null); "
+            f'{coach}; c=$?; e=$({rec} "$b" "$c" 2>/dev/null); case "$e" in ""|*[!0-9]*) ;; *) exit "$e";; esac; '
+            f"fi; exec sh -c {q(cmd)}")
 
 
 def load() -> dict:

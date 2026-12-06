@@ -115,7 +115,9 @@ def beacon_command(meta, append_prompt=None):
         cmd += ["--model", meta["model"]]
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
     # the Terminal secrets dir and desktop / file MCP tools (`mast_sandbox.worker_settings`); beacon passes none itself.
-    cmd += ["--extra", "--settings", mast_sandbox.worker_settings(mcp_opt_in(meta)), chrome_flag(meta)]
+    # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
+    cmd += ["--extra", "--settings", meta.get("settings_file") or mast_sandbox.worker_settings(mcp_opt_in(meta)),
+            chrome_flag(meta)]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
     return cmd
@@ -271,7 +273,19 @@ def run_claude(job, meta, cfg, state):
     return status, result
 
 
+def fresh_settings(meta):
+    """A/B logfilter: the job's settings file rewritten at its start (0600, its own path denied to Edit / Write /
+    Bash), so an edit never carries over -> meta; when it cannot be written, meta without it (inline, no hook)."""
+    if meta.get("settings_file"):
+        try:
+            mast_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"))
+        except OSError:
+            return dict(meta, settings_file=None)
+    return meta
+
+
 def run_beacon(job, meta, cfg, state):
+    meta = fresh_settings(meta)
     cmd = beacon_command(meta, append_prompt_of(job))
     # the run's sessions so far: the ones added from now on are this job's (`jobtokens`: its token usage)
     job.update(**{jobtokens.BEFORE_KEY: jobtokens.session_names(meta.get("beacon_run"))})

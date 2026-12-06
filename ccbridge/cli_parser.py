@@ -163,9 +163,9 @@ def build_parser():
     p.add_argument("problem")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--accept", action="store_true")
-    g.add_argument("--reject", metavar="REASON")
-    p.add_argument("--note")
-    p.add_argument("--why", required=True)
+    g.add_argument("--reject", metavar="REASON", help="with --failing-test (repeatable) --expected --actual --repro")
+    for name in ("note", "failing-test", "expected", "actual", "repro", "why"):
+        p.add_argument("--" + name, required=name == "why", action="append" if name == "failing-test" else None)
     p.set_defaults(fn=cmd_verify)
     p = sub.add_parser("problems", help="problems the workers proposed, waiting for accept / reject (all open tasks "
                                         "by default)")

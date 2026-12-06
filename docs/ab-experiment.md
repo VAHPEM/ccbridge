@@ -122,6 +122,61 @@ Every task created by `task new` also has:
 A task in no experiment has no `ab`, `"ab_all": []` and `"features": []`. A task made before `ab_all` existed has only
 `ab`; readers (and `ab status`) take `[ab]` as its `ab_all`.
 
+## Features
+
+What an arm's `features` change for its tasks (task.json `features`); a task without one runs exactly as before (same
+`--settings`, verify commands and prompt). The commands come from agent-usage-coach (its `docs/logfilter.md` and
+`docs/handoff.md`), run as `<coach_python> <coach_root>/agent_usage_coach ...`. Code: `orch_problems.py` (section
+"A/B features"), called from `orch_tasks.start_task`, `problem add` / `set-verify` and `cli_ledger.cmd_verify`.
+
+| feature | what it does |
+|---|---|
+| `logfilter` | each worker job gets the coach's PreToolUse hook for `Bash`: test, build and lint commands run through `logfilter run`, which keeps the full log on disk and shows the worker a short form |
+| `handoff` | each problem's verify runs through `handoff verify`; `ccbridge verify T P<n> --reject R` stores the text of `handoff reject` as the note; `task continue` gives the worker `handoff status` |
+| `advice` | nothing yet |
+
+Config keys:
+
+- `coach_root` (default `~/agent-usage-coach`): the coach's checkout, holding `agent_usage_coach/`;
+- `coach_python` (default `""`: the first `python3`, `python3.20` ... `python3.12` on `PATH` of version 3.12 or later;
+  `/usr/bin/python3` is 3.9, too old): a path or a command name;
+- `coach_home` (default `~/.agent-usage-coach`): where logs and records live.
+
+`ccbridge doctor` has a row `coach`: the interpreter and its version, the package folder, and whether
+`logfilter hook-command` answers.
+
+**`logfilter`.** At each job start ccbridge runs `logfilter hook-command --log-dir <coach_home>/logs/<task id>
+--settings-file <job dir>/worker_settings.json` and puts the line it prints, as is, as a PreToolUse command hook with
+matcher `Bash` into the worker's settings, which then go to `claude --settings` as that file (0600) instead of inline
+JSON, so the hook reads their deny rules. That line wraps the hook in `sh -c '...; exit 0'`: it never exits 2 (which
+would block every Bash call). Full logs: `<coach_home>/logs/<task id>/`.
+
+**`handoff`.** Records and diffs: `<coach_home>/handoff/<task id>/` (the coach's `--dir`), `--base` = task.json
+`base_commit`.
+
+- Verify commands: at the first start (after `beacon init`) each open problem's verify, and later each
+  `problem add --verify` / `problem set-verify`, is set in the ledger as
+  `if [ -f <coach_root>/agent_usage_coach/__main__.py ] && [ -x <coach_python> ]; then exec <coach_python>
+  <coach_root>/agent_usage_coach handoff verify --dir ... --base ... --problem P<n> -- sh -c '<original>'; else exec
+  sh -c '<original>'; fi`: a coach removed later never makes a verify fail, the original runs. The check that a verify
+  fails on the current code runs the **original** (no handoff record for it). The originals stay in `decisions.md`
+  (`task show`), the command output and task.json `handoff_verify` (`{"P<n>": original}`).
+- `ccbridge verify T P<n> --reject R`: runs `handoff reject --dir ... --base ... --problem P<n> --reason R
+  [--failing-test T]... [--expected E] [--actual A] [--repro CMD] --workdir <worktree>` in the worktree; its text is
+  the note the worker sees (`--note`, when given, follows it). `ccbridge verify` takes those four options with
+  `--reject` only; for a task without the feature (or when the coach fails) they go into the note as lines of their
+  own (`failing test: T`, `expected: E`, `actual: A`, `reproduce: CMD`) after the reason. For every task, `--reject`
+  and `--note` given together are both kept, the reason first.
+- `task continue`: `handoff status --dir ... --workdir <worktree>`; its output, when there is any, goes into the
+  worker's appended prompt as `# Handoff from the last review`, before the orchestrator's note.
+
+Fallbacks: when the coach is not usable at that moment (no python 3.12+, `agent_usage_coach/__main__.py` missing,
+`hook-command` failing, `handoff reject` failing) or the task has no base commit, the feature is not applied for that
+step: no hook, the verify unwrapped, the plain reason as the note. Each such case is written to `progress.md` and
+`decisions.md` ("A/B feature X not applied: why"), both in `task show`. **`--mast` tasks never get these features:**
+their Bash sandbox lets commands write only in the working tree, and the logs and records live under `coach_home`
+outside it; `task show` says so.
+
 ## Config `ab_experiment`
 
 ```json

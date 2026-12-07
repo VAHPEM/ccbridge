@@ -62,8 +62,8 @@ explicit rewrite, start only after the write succeeded
 ## Constraints
 Do not commit (the orchestrator commits at finish); never push; targets to test: ...; files not to touch: ...;
 you may propose problems (`propose_problem`): they wait for the orchestrator
-Tests: only those related to your change (`-k`, the touched files); never the whole suite: the orchestrator runs it
-once before merging.
+Tests: only those related to your change (`-k`, the touched files); never the whole suite: it runs once before
+the merge (the orchestrator or the merge queue).
 ## Context (why, relevant files, prior findings, approaches already ruled out)
 ```
 
@@ -133,8 +133,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   `task continue` if the job ended.
 - **Candidates**: check them yourself, then `ccbridge verify <task> P<n> --accept --why ...` or `--reject "<what is
   wrong>" --why ...`. Before finish verify every problem yourself; record each check with `task note`.
-- **New findings** (review, your own check): each becomes a NEW problem: `ccbridge problem add <task> "<title>"
-  --rationale "..." --verify "<cmd>" --why "..."` (it refuses a verify that already passes; `--allow-passing` only when
+- **New findings** (your own check; a review's: `review apply`, section 6): each becomes a NEW problem:
+  `ccbridge problem add <task> "<title>" --rationale "..." --verify "<cmd>" --why "..."` (it refuses a verify that already passes; `--allow-passing` only when
   intended; `problem set-verify` replaces a wrong one). Append `## Round N` to the task's `spec.md` (in its dossier
   directory under `~/.ccbridge/`, not in the repo), then `task continue --note "..."`.
 - **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full` if needed); then `task continue`. A
@@ -151,25 +151,27 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   new modules / board API fields: also `tests/test_claude_md.py`, `tests/test_webapi.py`), tests both ways,
   `git status`, `git diff --stat`, open the key files, note the targets run.
 - Before finishing, clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`).
-- `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge). A refused merge
-  keeps the branch: `task continue --note`. Read finish's output: a `.beacon-bak` that
-  differs from its file (or `.beacon-bak.old*`) is kept and named; compare first. Read-only tasks: `--no-commit`.
-- Main moved (check before finish; ask only in the last round: a staged merge cannot be redone): the worker (`problem add` or `task continue --note`) runs `git merge --no-commit
-  --no-ff main`, resolves, re-runs related tests, leaves it staged; finish completes the merge commit. Moved again: finish
-  commits the branch and refuses the merge; the worker merges main again (never reset, abort or `stash -u`). Old base, diff
-  no longer applies: the worker stashes, `git merge --ff-only <main>`, pops, resolves, never commits; add a problem
-  verifying `git merge-base --is-ancestor <sha> HEAD`. If main changed `CLAUDE.md`, compare the kept `CLAUDE.md.beacon-bak` with `git show <old base>:CLAUDE.md` before deleting it.
-- Merge check, before `task finish`: you run the whole suite once, serially, on current main or the merged result, in
-  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end. Several orchestrators (serial runs
-  lose the race): use the fast runner where the repo notes allow it (some forbid it beside jobs); re-run failures alone before calling them flakes; main moved: discard the check.
-- Wiring blocks `git merge main` in a worktree: test main (or another tree) + its patch in a temp worktree.
-  `git add -N` only its new files, by name (never `git add -N .`: it adds beacon's wiring); keep its `CLAUDE.md` edits
-  (else those tests are missed), not the `<!-- beacon:worker-rules:begin -->`..`end -->` block.
+- **Merge queue on** (config `merge_queue`; `task finish` refuses to commit): `ccbridge merge enqueue <task>
+  [--trailer T] [--message M]` replaces your suite run and finish: it runs the full suite on main + a batch, moves main
+  only to the tested tree, finishes the tasks. `watch` / `tick` say `merge_done`, `merge_conflict` (below) or:
+  - `merge_failed`: main unchanged, the line says why (`ccbridge merge status`; suite output in
+    `~/.ccbridge/mergeq/<repo>/runs/`). Red suite: `problem add` with the failing tests (passing on the branch alone: the worker merges main first; `--allow-passing`), continue,
+    enqueue again. A refusal: fix it, enqueue again.
+  - `task finish --no-queue --why "<reason>"` only when the queue cannot be used (no worktree branch, no suite command,
+    runner broken), after the merge check below.
+- Queue off: `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge). A refused merge keeps the
+  branch: `task continue --note`. Read finish's output: a `.beacon-bak` that differs from its file (or
+  `.beacon-bak.old*`) is kept and named; compare first. Read-only tasks: `--no-commit`.
+- Main moved, or `merge_conflict` (ask only in the last round: a staged merge cannot be redone): the worker (`problem
+  add` or `task continue --note`) runs `git merge --no-commit --no-ff main`, resolves, re-runs related tests, leaves it
+  staged (never reset, abort or `stash -u`); finish (or a new enqueue) completes the merge commit. Old base, or wiring
+  blocks the merge: `reference.md`, section 5.
+- Merge check (queue off or `--no-queue`): you run the whole suite once, serially, on current main or the merged result, in
+  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end; re-run failures
+  alone before calling them flakes; main moved: discard the check.
 - A check can fail just because the running tools were in use: re-run it with them idle (the repo notes say which);
   never relax the check.
-- A worker without beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
-- A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
-- `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
+- `task finish` (and the queue) restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
   starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
@@ -186,13 +188,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   the last wave integrates and runs the integration tests.
 - Exclusive resources one at a time: `--hold R` (the repo notes list the names; `task hold <task> R... | --clear`);
   the scheduler starts a holder only when no live job holds R and no older queued task waits for it.
-- **Independent review**: a reviewer task with a fresh context sees only the spec and `git diff <base>...ccbridge/<id>`,
-  treats the implementer's worktree as read-only (copies it to run anything), backs each finding with a demo that
-  passes while the defect exists. Its spec carries demos and related tests only (never the whole suite). Its
-  checklist verify accepts any severity notation. You run the demos; after the
-  fix round the same demos must fail: copy the whole `review/` folder (missing helper: exit 1) and require
-  the demo's own FIXED line, not only `test $? -eq 1`. Close it with `--no-commit`. Review fix rounds of important
-  changes too.
+- **Independent review**: `ccbridge review new <impl> --focus-file F --tests "tests/a.py ..."` starts a fresh-context
+  reviewer under the findings contract. When it ends: `ccbridge review apply <impl> --review <rev> [--skip F<n> --why
+  "..."]` runs each demo on a copy of the tree; a reproduced finding becomes a problem (verify: the demo prints FIXED,
+  its tests pass), then `## Round N`, the implementer continued, the review finished `--no-commit`. Check what it
+  reports not reproduced; on a `next:` line do it (a re-run keeps applied ones). Review important fix rounds too.
+- Only when `review new` cannot be used: a hand-written review spec (`reference.md`, section 6). Its spec carries
+  demos and related tests only (never the whole suite).
 - A/B experiment on: reviews, docs, research, design / concurrency / security tasks take `--no-ab`.
 
 ## 7. Token discipline
@@ -323,4 +325,4 @@ More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.
 - Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
 - Heuristics: re-score on real samples each round. Check files: not `/tmp`.
-- Run `task finish` from `~`, never from inside the worktree it removes.
+- Run `task finish` from `~`, not from the worktree it removes.

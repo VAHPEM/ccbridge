@@ -20,7 +20,7 @@ Exclusive resources via `--hold`. Every spec stands alone. A repo whose running 
 - 2+ problems per checklist; **every `verify:` must fail on the base code**; a mid-run finding is a NEW
 problem (`problem add`). Fresh-context review per big change.
 - **Decisions go to Eureka by default** (skill). Mark each deciding step `decision: REQ-<n>` | `decision: no-req: <reason>` | `decision: build`; later `plan decide`. REQ if a number is the goal, options compete, a new mechanism cures a symptom, security vs ease, or an answered REQ had conditions (copy to gates). Run its `--default` and independent waves; never cancel to save time. Settle decision warnings (`tick`/`watch`/`board`); report `plan decisions <plan> --md`.
-- **Verify yourself, then merge one task at a time** (`ccbridge task finish`).
+- **Verify yourself, then merge** (queue on: `ccbridge merge enqueue`; else `task finish`, one at a time).
 ## 4. Token discipline
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
 specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);

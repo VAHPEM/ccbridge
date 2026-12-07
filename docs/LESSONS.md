@@ -693,3 +693,69 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   **Rule:** after the merge, let the running job end (or stop it), then `task continue`; first restart a
   `ccbridge watch` older than the merge (it starts queued tasks with the modules it loaded). A fix that removes a list
   entry or changes what `task new` records needs a new task.
+
+## G-11 (2026-12-07): the merge queue and the review commands
+
+### G-11 merge queue: tested one tree, landed another
+- **Trap:** the queue built the tree it tested from a patch with its own drop rules, not finish's commit, and compared
+  the two trees only after main had moved. **Showed up:** review finding F1 (high) of the queue: an untested tree could
+  land on main.
+- **Rule:** one rule for both (`finish_prepare` makes finish's own commit, `mergeq_patch.build` merges as finish does)
+  and a gate before main moves: `mergeq_run._merge` fast-forwards only to the tested commit holding the tested tree
+  (`test_mq_tree_of_main_equals_the_tested_tree`,
+  `test_mq_tree_mismatch_leaves_main_unchanged_and_the_task_finishable`).
+
+### G-11 merge queue: a partial batch left an untested main
+- **Trap:** tasks of a batch merged one by one. **Showed up:** review finding F2 (high): task 2's finish failing after
+  task 1 merged left on main a tree the suite never ran.
+- **Rule:** batches are all-or-nothing: main moves once, after every task passed prepare and the gate; a refused task
+  leaves and the rest are re-tested (`test_mq_tree_failed_finish_commit_of_one_task_main_holds_only_tested_trees`,
+  `test_mq_tree_refused_at_the_gate_no_task_merges_untested`).
+
+### G-11 merge queue: a re-enqueue while its batch ran was dropped
+- **Trap:** "already queued" counted every entry of the running batch, those already told their result too.
+  **Showed up:** the fix-round review's F1: after a conflict / failed / refused line, enqueueing again was refused and
+  the task left the queue for good.
+- **Rule:** an entry with a result since the batch began has left it (`mergeq.in_batch`;
+  `test_mq_reenqueue_after_its_result_while_the_batch_runs`). Review fix rounds too: this one came from the second
+  review.
+
+### G-11 `review new` from a worktree bound the checklist to that worktree
+- **Trap:** the review checklist's verify named `review_check.py` where the running code lived. **Showed up:** two
+  reviews started by `review new` run from the worktree of the task that was building the command called that
+  worktree's file; finishing that task would have broken their verifies.
+- **Rule:** the verify runs a content-hashed copy under `~/.ccbridge/review_check/` (`orch_review.stable_checker`;
+  `test_rl_stable_checker_outlives_the_code`). A path written into a ledger must outlive the checkout that wrote it.
+
+### G-11 a staged merge is invisible to `git diff`
+- **Trap:** a hand merge check built the task's patch with `git diff` (unstaged only). After the worker's
+  `git merge --no-commit` the work is staged, so that patch is empty or holds only later edits, and the suite would
+  test main without the task. **Showed up:** the second merge check of `review new` / `apply`, whose worktree held a
+  staged merge, needed another script.
+- **Rule:** diff the working tree against main (`git diff main`, plus untracked files): skill `reference.md`,
+  section 5. The merge queue commits the branch itself and needs no patch.
+
+### G-11 main moved under a 27-minute serial suite
+- **Trap:** each orchestrator ran the whole suite itself, then merged. **Showed up:** one serial run took 26:48; other
+  orchestrators moved main once during it and once more before the finish, each time forcing targeted re-checks.
+- **Rule:** the shared merge queue (`ccbridge merge enqueue`, on per repo by config `merge_queue`): one runner per
+  repo, and main moved by anything else means a re-test (`mergeq_run._merge`).
+
+### G-11 two tasks that each fit CLAUDE.md overflow it together
+- **Trap:** parallel tasks each kept CLAUDE.md under its 12288 bytes on their own base. **Showed up:** the merge check
+  of one failed `tests/test_claude_md.py` (1 of 2679) because main had grown meanwhile. In the next G-11 task the
+  re-fit by compaction then dropped a pinned phrase (`tests/test_log_docs.py`, 1 failure in the full suite).
+- **Rule:** the second task merges main and re-fits, then runs every test that reads CLAUDE.md (`rg -l CLAUDE.md
+  tests/`), not only the size test.
+
+### G-11 historical reviews cannot be replayed
+- **Trap:** planning an experiment on the code past reviews saw. **Showed up:** REQ-17 was canceled: replaying the
+  workers' Edit / Write calls rebuilt 0 of 61 defect tasks, because workers write files mostly via Bash.
+- **Rule:** snapshot the pre-review diff (`git diff` plus untracked files) when the review is created (REQ-20, the
+  prospective redesign). `review new` does not save one yet: take it by hand while REQ-20 needs it.
+
+### G-11 `watch` says "candidate to verify" while the automatic verify runs
+- **Trap:** beacon records a candidate as `pending_verification` before it runs the verify, and the board counts every
+  pending one. **Showed up:** a "candidate to verify" line about 10 s before the verifier accepted the problems itself.
+- **Rule:** no code prevents it yet. For a problem that has a verify command, act only if it is still pending after
+  about two minutes (longer when `verify_timeout` is).

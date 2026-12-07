@@ -70,6 +70,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
 | `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast` gateway before lab tools / taint marks / task wiring |
 | `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
+| `worker_sandbox.py` | worker settings, Terminal-secrets deny rules and MCP trimming for every worker; imports only config; the `mast_*` modules re-export its names until the last split wave |
 | `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, taint, drift; bare strip; takeover; repo-test; wiring |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer, `log`, reads, Mast audits, API |

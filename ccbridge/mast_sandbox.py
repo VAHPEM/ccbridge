@@ -38,6 +38,10 @@ import os
 import re
 
 from . import mast_protect
+from .worker_sandbox import _home_form, _rule_paths  # noqa: F401 - moved (W1-T1)
+from .worker_sandbox import term_secret_rules, worker_settings, write_worker_settings, logfilter_file  # noqa: F401
+from .worker_sandbox import mcp_opt_in, mcp_trimmed, _connectors, _read_obj, _names  # noqa: F401
+from .worker_sandbox import LABHAND, worker_mcp_servers, mcp_args, strips_beacon, mcp_env  # noqa: F401
 
 HOME = "~"
 SSH_PORT = "*:22"        # deniedDomains' port form (2.1.325 schema: "*:22"): no ssh through the proxy to any host
@@ -115,23 +119,6 @@ def lab_hosts(src):
     return out
 
 
-def _home_form(p):
-    home = os.path.expanduser("~")
-    return "~" + p[len(home):] if p.startswith(home + os.sep) else None
-
-
-def _rule_paths(p, project=None):
-    """Every spelling Claude Code matches for an absolute path in a project settings file."""
-    out = ["/" + p if p.startswith("/") else p]                 # //absolute
-    h = _home_form(p)
-    if h:
-        out.append(h)
-    for root in (_both(project) if project else []):
-        if p.startswith(root + os.sep):
-            out.append(p[len(root):])                           # /project-relative
-    return out
-
-
 def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=None):
     """-> {"sandbox": [(key path, value, kind)], "deny": [rules], "hosts": [...], "nets": [CIDR], "held": [paths
     the project holds that run unsandboxed: `mast.wire` refuses], "project", "notes": [...]}. `policy_path`: the
@@ -177,64 +164,6 @@ def spec(project, run, policy_text, beacon_home="", policy_path=None, mast_bin=N
             "project": project, "notes": notes}
 
 
-def term_secret_rules():
-    """Read / Edit deny rules for the Terminal secrets dir (`mast_protect.term_paths`), every spelling; Claude Code's
-    Edit rules cover every built-in file-editing tool (Write included). Bash: `mast_protect.term_bash_rules`, best
-    effort only; a non-sandboxed worker running as Ve can still read the files (README says so)."""
-    out = []
-    for d in mast_protect.term_paths():
-        for r in _rule_paths(d):
-            out += [f"Read({r})", f"Read({r}/**)", f"Edit({r})", f"Edit({r}/**)"]
-    return list(dict.fromkeys(out))
-
-
-def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None):
-    """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
-    Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`mast_protect.worker_mcp_rules`,
-    R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
-    the line the coach's `logfilter hook-command` printed, which never exits 2); then written to a file
-    (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
-    allowed: the hook and the worker may read it)."""
-    deny = term_secret_rules() + mast_protect.term_bash_rules() + mast_protect.worker_mcp_rules(opt_in=mcp_opt_in)
-    if own_path:
-        home = _home_form(own_path)
-        deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
-            [f"Bash(*{p}*)" for p in [own_path] + ([home, "$HOME" + home[1:]] if home else [])]
-    out = {"permissions": {"deny": deny}}
-    if bash_hook:
-        out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
-    return json.dumps(out, separators=(",", ":"))
-
-
-def write_worker_settings(path, mcp_opt_in, bash_hook):
-    """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
-    name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
-    file never reaches a later session."""
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        os.unlink(tmp)
-    except FileNotFoundError:
-        pass
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path))
-    os.replace(tmp, path)
-    return path
-
-
-def logfilter_file(co, path, logs, mcp_opt_in):
-    """A/B feature logfilter: the coach's `logfilter hook-command` line (`co`: `config.coach`) as the PreToolUse Bash
-    hook of the worker settings file `path` (full logs in `logs`) -> (hook line, None), or (None, why not)."""
-    from . import config
-    r = config.coach_run(co, ["logfilter", "hook-command", "--log-dir", logs, "--settings-file", path], timeout=60)
-    line = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
-    if not line or "\n" in line:
-        return None, (config.coach_failed("logfilter hook-command", r) if not line else
-                      "`logfilter hook-command` printed more than one line")
-    write_worker_settings(path, mcp_opt_in, line)
-    return line, None
-
-
 def write_guard(dirs, files, project=None):
     """Write denies for dirs / files (sandbox denyWrite + Edit rules), never the project or a parent of it."""
     dirs, files = mast_protect.keep_project(dirs, project), mast_protect.keep_project(files, project)
@@ -263,99 +192,3 @@ def user_excluded(project=None):
         if isinstance(ex, list) and ex:
             out.append((f, ex))
     return out
-
-
-def mcp_opt_in(meta):
-    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
-    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
-
-
-# --- the worker's MCP servers (G-9 T4): every MCP tool's schema rides in every turn ------------------------------
-# config worker_mcp_trim (default true): `--strict-mcp-config --mcp-config JSON` holding the project's .mcp.json
-# servers that the project enabled (beacon; mast / labhand-mac when the task wired them) plus the user-scope
-# `labhand` only for --allow-labhand without --mast (Mast starts its own upstream, the direct tools are denied); so
-# no other user-scope server, no plugin server and no claude.ai connector. Not strict: a job holding `mac-desktop`
-# (keeps the desktop plugin, `mcp_opt_in`) or asking for connectors (config worker_claudeai_connectors). Env of every
-# trimmed job: ENABLE_TOOL_SEARCH=true (deferred schemas, also in -p) and ENABLE_CLAUDEAI_MCP_SERVERS=false unless
-# connectors are asked for. Switches read from Claude Code 2.1.337's binary (2026-12-06). `strict_mcp` jobs (token
-# audit) stay as they were.
-LABHAND = "labhand"
-
-
-def mcp_trimmed(meta, cfg):
-    return not meta.get("strict_mcp") and cfg.get("worker_mcp_trim", True) is not False
-
-
-def _connectors(meta, cfg):
-    return meta.get("claudeai_connectors") is True or cfg.get("worker_claudeai_connectors") is True
-
-
-def _read_obj(path):
-    try:
-        with open(os.path.expanduser(path), encoding="utf-8") as fh:
-            d = json.load(fh)
-    except (OSError, ValueError):
-        return {}
-    return d if isinstance(d, dict) else {}
-
-
-def _names(srcs, key):
-    return {n for x in srcs if isinstance(x.get(key), list) for n in x[key] if isinstance(n, str)}
-
-
-def worker_mcp_servers(meta):
-    """{name: entry} a trimmed worker loads. A project server counts only when enabled the way Claude Code enables
-    it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only."""
-    cwd, cdir = meta.get("cwd") or ".", os.environ.get("CLAUDE_CONFIG_DIR")
-    user = _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
-    projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
-    # enabling counts from local / user sources only: a repo's committed .claude/settings.json could enable itself
-    srcs = [_read_obj(os.path.join(cwd, ".claude", "settings.local.json")), projects.get(cwd),
-            projects.get(os.path.realpath(cwd)), _read_obj("~/.claude/settings.json")]
-    srcs = [x for x in srcs if isinstance(x, dict)]
-    shared = _read_obj(os.path.join(cwd, ".claude", "settings.json"))
-    on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")
-    every = any(x.get("enableAllProjectMcpServers") is True for x in srcs)
-    proj = _read_obj(os.path.join(cwd, ".mcp.json")).get("mcpServers")
-    # beacon's setup rewrites the project's `beacon` entry at every job start but never enables it (workers are
-    # denied editing that file): a beacon run, or a tree whose local settings allow mcp__beacon (that setup's
-    # shape), keeps it; every other project server keeps the rule above (G-9 T4-fix)
-    allow = {a for x in srcs if isinstance(x.get("permissions"), dict)
-             and isinstance(x["permissions"].get("allow"), list) for a in x["permissions"]["allow"]}
-    if meta.get("beacon_run") or "mcp__beacon" in allow or "mcp__beacon__*" in allow:
-        on.add("beacon")
-    out = {n: e for n, e in (proj if isinstance(proj, dict) else {}).items()
-           if isinstance(e, dict) and (every or n in on) and n not in off}
-    lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
-    if meta.get("allow_labhand") and not meta.get("mast") and isinstance(lab, dict):
-        out.setdefault(LABHAND, lab)
-    return out
-
-
-def mcp_args(meta, cfg):
-    """The MCP part of a worker's claude argv ([] when not trimmed)."""
-    if not mcp_trimmed(meta, cfg) or mcp_opt_in(meta) or _connectors(meta, cfg):
-        return []
-    servers = worker_mcp_servers(meta)
-    conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
-    return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
-
-
-def strips_beacon(args):
-    """True when MCP args are strict but their --mcp-config lacks `beacon`: a `beacon watch` worker would have no
-    ledger tools (G-9 T4-fix), so the runner falls back to the untrimmed command."""
-    if "--strict-mcp-config" not in args:
-        return False
-    try:
-        conf = json.loads(args[args.index("--mcp-config") + 1])
-    except (IndexError, ValueError):
-        return True
-    return not isinstance(conf, dict) or "beacon" not in (conf.get("mcpServers") or {})
-
-
-def mcp_env(meta, cfg):
-    """On top of child_env for a trimmed job's claude (beacon watch passes its env on to claude)."""
-    if not mcp_trimmed(meta, cfg):
-        return {}
-    return dict({"ENABLE_TOOL_SEARCH": "true"}, **({} if _connectors(meta, cfg) else
-                                                  {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}))

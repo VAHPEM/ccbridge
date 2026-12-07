@@ -15,7 +15,7 @@ from unittest import mock
 from term_helpers import wait_until
 from test_term_restart import RestartBase
 
-from ccbridge import mast_protect, ptyhost, runner, termhandoff, termhook, termlaunch, termrestart, termsess
+from ccbridge import ptyhost, runner, termhandoff, termhook, termlaunch, termrestart, termsess, worker_sandbox
 
 
 class R2Base(RestartBase):
@@ -114,7 +114,7 @@ class TestHandoffTrusted(R2Base):
     def test_pane_handoff_trusted_worker_denied_place(self):
         d = self.start(1)
         p = termhandoff.path(d)
-        denied = [os.path.realpath(x).rstrip("/") + "/" for x in mast_protect.term_paths()]
+        denied = [os.path.realpath(x).rstrip("/") + "/" for x in worker_sandbox.term_paths()]
         self.assertTrue(any(os.path.realpath(p).startswith(x) for x in denied), (p, denied))
         a = termhandoff.argv("/x/claude", "sid-1", p, "N0NCE")
         settings = json.loads(a[a.index("--settings") + 1])

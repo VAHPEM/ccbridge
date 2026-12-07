@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_eureka_tasks import EurekaBase  # noqa: E402
 
-from ccbridge import cli_admin, cli_ledger, config, contract, mast_sandbox, orch_problems, tasks  # noqa: E402
+from ccbridge import cli_admin, cli_ledger, config, contract, orch_problems, tasks, worker_sandbox  # noqa: E402
 
 FAKE_PY = """#!/bin/sh
 if [ "$1" = "-c" ]; then echo "$FAKE_VERSION"; exit 0; fi
@@ -147,7 +147,7 @@ class TestLogfilter(FeatureBase):
         self.assertEqual(self.settings_arg(), path)                # a file in the job dir, not inline JSON
         self.assertEqual(oct(os.stat(path).st_mode & 0o777), "0o600")
         got = json.loads(Path(path).read_text())
-        want = json.loads(mast_sandbox.worker_settings(False, own_path=path))
+        want = json.loads(worker_sandbox.worker_settings(False, own_path=path))
         self.assertEqual(got["permissions"], want["permissions"])  # the same deny rules, and its own path
         logs = str(self.chome / "logs" / t.id)
         line = f"sh -c 'FAKEHOOK logfilter hook-command --log-dir {logs} --settings-file {path} \"$@\"; exit 0' sh"
@@ -160,7 +160,7 @@ class TestLogfilter(FeatureBase):
     def test_g9wire_logfilter_coach_unusable_adds_no_hook_and_says_so(self):
         self.setup_cfg(["logfilter"], coach_root=str(self.tmp / "nowhere"))
         t, out = self.made()
-        self.assertEqual(self.settings_arg(), mast_sandbox.worker_settings(False))    # inline, as before
+        self.assertEqual(self.settings_arg(), worker_sandbox.worker_settings(False))    # inline, as before
         self.assertFalse(t.last_job.p("worker_settings.json").exists())
         self.assertIn("A/B feature logfilter not applied", out)
         self.assertIn("A/B feature logfilter not applied", self.show(t))
@@ -170,7 +170,7 @@ class TestLogfilter(FeatureBase):
         self.setup_cfg(["logfilter"])
         (self.coach / "agent_usage_coach" / "fake.sh").write_text("echo boom >&2; exit 2\n")
         t, out = self.made()
-        self.assertEqual(self.settings_arg(), mast_sandbox.worker_settings(False))
+        self.assertEqual(self.settings_arg(), worker_sandbox.worker_settings(False))
         self.assertIn("`logfilter hook-command` exited 2: boom", self.show(t))
 
     def test_g9wire_logfilter_and_handoff_not_applied_to_mast_tasks(self):
@@ -249,7 +249,7 @@ class TestHandoffVerify(FeatureBase):
         self.assertEqual(t.data["handoff_verify"], {"P1": "false"})
         self.assertIn("1 verify command(s) run through `handoff verify`", out)
         self.assertIn("the originals:\nP1: false", t.read("decisions.md"))
-        self.assertEqual(self.settings_arg(), mast_sandbox.worker_settings(False))     # handoff alone: no hook
+        self.assertEqual(self.settings_arg(), worker_sandbox.worker_settings(False))     # handoff alone: no hook
 
     def test_g9fix_verify_checklist_wrapped_after_a_failed_first_start(self):
         """R3-3: init ran, then the first start failed: `task continue` still wraps, once; marker handoff_wrapped."""
@@ -554,7 +554,7 @@ class TestUnchanged(FeatureBase):
         ops = self.fake_ledger([{"id": "P1", "status": "open", "verify_cmd": "false"}])
         t, out = self.made()
         self.assertEqual(t.data["features"], [])
-        self.assertEqual(self.settings_arg(), mast_sandbox.worker_settings(False))
+        self.assertEqual(self.settings_arg(), worker_sandbox.worker_settings(False))
         self.assertEqual(t.last_job.p("append_prompt.txt").read_text(), contract.beacon_prompt(t.id, t.read("spec.md")))
         self.assertEqual(ops, [])
         self.assertNotIn("A/B feature", out + self.show(t))
@@ -572,10 +572,10 @@ class TestUnchanged(FeatureBase):
         ops = self.fake_ledger([{"id": "P1", "status": "open", "verify_cmd": "false"}])
         t, _out = self.made()
         self.assertEqual((t.data["ab"]["arm"], t.data["features"]), ("control", []))
-        self.assertEqual(self.settings_arg(), mast_sandbox.worker_settings(False))
+        self.assertEqual(self.settings_arg(), worker_sandbox.worker_settings(False))
         self.assertEqual(ops, [])
         self.assertEqual(self.calls(), [])
-        self.assertEqual(mast_sandbox.worker_settings(True, None), mast_sandbox.worker_settings(True))
+        self.assertEqual(worker_sandbox.worker_settings(True, None), worker_sandbox.worker_settings(True))
 
     def test_g9fix_questions_show_the_original_verify(self):
         """R3-8: `ccbridge questions` shows a handoff task's original verify, marked, never the wrapper."""
@@ -630,11 +630,11 @@ class TestSettingsFile(FeatureBase):
         runner.fresh_settings(meta)
         self.assertEqual(victim.read_text(), "keep")
         self.assertFalse(os.path.islink(path))
-        with mock.patch.object(mast_sandbox, "write_worker_settings", side_effect=PermissionError("ro")):
+        with mock.patch.object(worker_sandbox, "write_worker_settings", side_effect=PermissionError("ro")):
             got = runner.fresh_settings(meta)
         self.assertIsNone(got["settings_file"])
         cmd = runner.beacon_command(dict(got, beacon_python="p", beacon_home="h", beacon_run="r", cwd="c"))
-        self.assertEqual(cmd[cmd.index("--settings") + 1], mast_sandbox.worker_settings(False))
+        self.assertEqual(cmd[cmd.index("--settings") + 1], worker_sandbox.worker_settings(False))
 
 
 # --- P6: the verify flags ---------------------------------------------------------------------------------------------

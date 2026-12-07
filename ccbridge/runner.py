@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobkill, jobs, jobtokens, mast_sandbox, proctree, stream
+from . import config, jobkill, jobs, jobtokens, proctree, stream, worker_sandbox
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -88,7 +88,7 @@ def claude_command(meta, cfg, prompt):
         if meta.get(key):
             cmd += [flag, ",".join(meta[key])]
     cmd.append(chrome_flag(meta))
-    cmd += ["--settings", mast_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
+    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -115,9 +115,9 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
-    # the Terminal secrets dir and desktop / file MCP tools (`mast_sandbox.worker_settings`); beacon passes none itself.
+    # the Terminal secrets dir and desktop / file MCP tools (`worker_sandbox.worker_settings`); it passes none.
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
-    cmd += ["--extra", "--settings", meta.get("settings_file") or mast_sandbox.worker_settings(mcp_opt_in(meta)),
+    cmd += ["--extra", "--settings", meta.get("settings_file") or worker_sandbox.worker_settings(mcp_opt_in(meta)),
             chrome_flag(meta)]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
@@ -125,17 +125,17 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     return cmd
 
 
-mcp_opt_in = mast_sandbox.mcp_opt_in   # orch_problems calls it here
+mcp_opt_in = worker_sandbox.mcp_opt_in   # orch_problems calls it here
 
 
 def mcp_args(meta, cfg=None):
-    """The MCP part of a worker's argv (`mast_sandbox.mcp_args`, G-9 T4)."""
-    return mast_sandbox.mcp_args(meta, config.load() if cfg is None else cfg)
+    """The MCP part of a worker's argv (`worker_sandbox.mcp_args`, G-9 T4)."""
+    return worker_sandbox.mcp_args(meta, config.load() if cfg is None else cfg)
 
 
 def mcp_env(meta, cfg=None):
-    """On top of child_env for a trimmed job (`mast_sandbox.mcp_env`)."""
-    return mast_sandbox.mcp_env(meta, config.load() if cfg is None else cfg)
+    """On top of child_env for a trimmed job (`worker_sandbox.mcp_env`)."""
+    return worker_sandbox.mcp_env(meta, config.load() if cfg is None else cfg)
 
 
 def watch_mcp(meta, cfg=None):
@@ -143,7 +143,7 @@ def watch_mcp(meta, cfg=None):
     holds `beacon` (else the worker has no ledger tools); then the untrimmed command (pre-T4 MCP argv and env)."""
     cfg = config.load() if cfg is None else cfg
     args = mcp_args(meta, cfg)
-    if mast_sandbox.strips_beacon(args):
+    if worker_sandbox.strips_beacon(args):
         return [], {}, "mcp: trimmed MCP config lacks beacon: started untrimmed (no --strict-mcp-config)"
     return args, mcp_env(meta, cfg), None
 
@@ -299,7 +299,7 @@ def fresh_settings(meta):
     Bash), so an edit never carries over -> meta; when it cannot be written, meta without it (inline, no hook)."""
     if meta.get("settings_file"):
         try:
-            mast_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"))
+            worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"))
         except OSError:
             return dict(meta, settings_file=None)
     return meta

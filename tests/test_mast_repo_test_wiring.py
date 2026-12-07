@@ -202,7 +202,7 @@ class TestRepoTestRealMast(unittest.TestCase):
             opts = {"hosts": ["kali"], "commits": ["a" * 40], "base": "a" * 40, "worktree": run, "task": "t1",
                     "vm_dir": "ccb-t1", "downloads": os.path.join(run, "dl")}
             copy = mast.write_policy(LAB_POLICY, run, MAST_BIN, opts)
-            plug = mast_policy.write_plugin(run)
+            plug = mast_policy.write_plugin(run, os.path.join(run, "stage"))
             env = dict(os.environ, PYTHONPATH=os.path.dirname(plug))
             p = subprocess.run([MAST_BIN, "config", "check", copy], capture_output=True, text=True, env=env,
                                timeout=120, stdin=subprocess.DEVNULL)

@@ -7,7 +7,8 @@ call. Standard library only; `mast.gateway.gate` is imported inside `check`, so 
 
 Options: `hosts` (the task's lab hosts), `commits` (allowed commits: the task's base and the ones the orchestrator
 named), `base` (the task's base commit), `worktree`, `task`, `vm_dir` (`ccb-<task id>`), `downloads` (the folder a
-`download_file` may write into, default ~/labhand-downloads), `stage` (<run>/mast/stage: staged upload copies),
+`download_file` may write into, default ~/labhand-downloads), `stage` (<CCBRIDGE_HOME>/mast-stage/<task>/stage:
+staged upload copies; outside the run folder, which beacon's hook keeps every MCP call from naming),
 `git_dir` (the repository's common git dir, recorded at task creation: the gate's git never reads the worktree).
 
 1. a tripwire fired or the tool is not pinned -> deny; 2. another upstream -> Mast's default gate;
@@ -39,15 +40,30 @@ MAX_DOWNLOAD = 32 * 1024 ** 3      # labhand's own default cap
 STAGED = re.compile(r"^[0-9a-f]{64}\.tar$")
 
 
+# The snapshot's path filter (stdin, stdout: NUL-separated): a path whose lstat is refused (a folder the sandbox
+# hides) is no visible change: dropped, so it stays as in the base, named on stderr; every other path passes.
+HIDDEN = ('exec("import os,sys\\nZ=bytes(1)\\nfor p in sys.stdin.buffer.read().split(Z):\\n if not p: continue\\n'
+          ' try: os.lstat(p)\\n except PermissionError: print(repr(os.fsdecode(p)), file=sys.stderr); continue\\n'
+          ' except OSError: pass\\n sys.stdout.buffer.write(p+Z)")')
+
+
 def snapshot_cmd(base):
     """The one command (worktree top, any shell) that makes a snapshot commit of the worktree on `base` and its tar:
-    untracked non-ignored files included; no ref, no real index touched; its objects go to tmp/repo-test/objects
-    (the repository's own objects are read through alternates). Prints the commit id; the tar is
-    tmp/repo-test/<commit>.tar."""
-    return ('( set -e; mkdir -p tmp/repo-test/objects; R="$PWD/tmp/repo-test"; '
+    the base tree plus the worker's visible changes (T38): a fresh index seeded from `base` (`git read-tree`), then
+    only the paths changed against `base` (`git diff --name-only`, through the real index's stat data, which it never
+    writes) and the untracked non-ignored ones (`git ls-files --others --exclude-standard`) are added or removed. A
+    tracked file the sandbox hides (no lstat: `HIDDEN` drops it; or unchanged) stays as in the base; a changed file
+    that cannot be read fails the command (`git update-index` exits non-zero). No ref, no real index touched; its
+    objects go to tmp/repo-test/objects (the repository's own objects are read through alternates). Prints the
+    commit id; the tar is tmp/repo-test/<commit>.tar."""
+    return ('( set -e; mkdir -p tmp/repo-test/objects; R="$PWD/tmp/repo-test"; X=":(exclude)tmp/repo-test"; '
             'export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects" '
-            'GIT_INDEX_FILE="$R/index" GIT_OBJECT_DIRECTORY="$R/objects"; rm -f "$R/index"; '
-            "git add -A -- . ':(exclude)tmp/repo-test'; "
+            'GIT_OBJECT_DIRECTORY="$R/objects"; rm -f "$R/index" "$R/paths" "$R/listed"; '
+            f'git diff -z --name-only --no-renames --no-relative {base} -- . "$X" > "$R/listed"; '
+            'git ls-files -z --others --exclude-standard -- . "$X" >> "$R/listed"; '
+            f"python3 -I -c '{HIDDEN}' < \"$R/listed\" > \"$R/paths\"; "
+            f'export GIT_INDEX_FILE="$R/index"; git read-tree {base}; '
+            'git update-index --add --remove -z --stdin < "$R/paths"; '
             f'C=$(git commit-tree "$(git write-tree)" -p {base} -m repo-test); '
             'git archive --format=tar "$C" > "$R/$C.tar"; echo "$C" )')
 
@@ -159,7 +175,7 @@ class RepoTestGate:
 
     # --- upload_file: stage-then-upload of a git archive of an allowed or snapshot commit ------------------------------
     # labhand opens `local_path` after this check (Mast cannot hand it a checked copy), so a tar of the worker's
-    # outbox is never uploaded itself: it is copied into `stage` (<run>/mast/stage: the worker's sandbox denies writes
+    # outbox is never uploaded itself: it is copied into `stage` (~/.ccbridge/mast-stage/<task>/stage: the worker's sandbox denies writes
     # there), checked there, and the call denied with the staged path; only that path, unswappable, uploads.
     def _upload(self, args, host):
         name, local = args.get("name"), args.get("local_path")
@@ -289,8 +305,8 @@ class RepoTestGate:
 
     # --- git, never through the worker's worktree (R6 P5): the worker may write its `.git` file, the repository's
     # config / attributes / replace refs / alternates. Every gate git command runs with GIT_DIR = a private git dir
-    # under <run>/mast (the sandbox denies writes there) whose config is the gate's own (no filter.*, no hook, no
-    # fsmonitor, no promisor), objects from the common git dir recorded at task creation (`git_dir`) plus the
+    # beside the stage, ~/.ccbridge/mast-stage/<task>/repo-test.git (the sandbox denies writes there) whose config is
+    # the gate's own (no filter.*, no hook, no fsmonitor, no promisor), objects from the common git dir recorded at task creation (`git_dir`) plus the
     # snapshot objects of the outbox, no system / global config, no replace objects, no lazy fetch, no transport.
     # `git archive` still reads the archived tree's .gitattributes, but a `filter=` there names no defined driver.
     def _gitdir(self):
@@ -367,8 +383,9 @@ def _lstat_key(path):
 
 
 def _open_file(path):
-    """`path` opened for reading without following a symlink; a non-regular file refused."""
-    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+    """`path` opened for reading without following a symlink; a non-regular file refused (O_NONBLOCK: a FIFO there
+    must not hang the gate in open; it has no effect on reading a regular file)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
     if not stat.S_ISREG(os.fstat(fd).st_mode):
         os.close(fd)
         raise OSError(0, "not a regular file")

@@ -95,14 +95,44 @@ def plugin_dir(run):
     return os.path.join(run, "mast", "plugin")
 
 
-def stage_dir(run):
+STAGE_ROOT = "mast-stage"      # <CCBRIDGE_HOME>/mast-stage/<task id>/: never under the run folder (T38)
+
+
+def stage_home(task):
+    """<CCBRIDGE_HOME>/mast-stage/<task id>: the stage and the gate's private git dir. Outside the run folder: beacon's
+    PreToolUse hook refuses every MCP call naming the run folder, so the step-2 upload_file could never pass. The
+    worker cannot write it: <CCBRIDGE_HOME>'s children (`mast_protect.CCB_NAMES` has `mast-stage`) are in the sandbox
+    denyWrite and the Edit deny rules. Removed at teardown (`remove_stage`)."""
+    from . import config
+    task = str(task or "")
+    if not task or task in (".", "..") or os.sep in task or (os.altsep and os.altsep in task):
+        raise MastError(f"repo-test: bad task id {task!r} for the stage folder")
+    return os.path.join(str(config.home()), STAGE_ROOT, task)
+
+
+def stage_dir(task):
     """Where the gate stages an upload's checked copy (stage-then-upload; the worker's sandbox denies writes)."""
-    return os.path.join(run, "mast", "stage")
+    return os.path.join(stage_home(task), "stage")
 
 
-def with_stage(options, run):
+def with_stage(options):
     """The gate options with `stage` (None stays None: no --repo-test)."""
-    return None if options is None else dict(options, stage=stage_dir(run))
+    return None if options is None else dict(options, stage=stage_dir(options.get("task")))
+
+
+def remove_stage(task):
+    """Remove the task's stage folder (task teardown). -> a line, or None when there was none."""
+    try:
+        home = stage_home(task)
+    except MastError:
+        return None
+    if not os.path.lexists(home):
+        return None
+    if os.path.islink(home) or not os.path.isdir(home):
+        os.unlink(home)
+    else:
+        shutil.rmtree(home)
+    return f"mast: removed the repo-test stage {home}"
 
 
 def plugin_copy(run):
@@ -130,10 +160,10 @@ def derive_gate(text, options):
     return text + ("" if text.endswith("\n") or not text else "\n") + "\n[gate]\n" + body
 
 
-def write_plugin(run):
-    """The plugin copy under <run>/mast/plugin (written fresh at every wiring). -> its path."""
+def write_plugin(run, stage):
+    """The plugin copy under <run>/mast/plugin (written fresh at every wiring), the `stage` folder made. -> its path."""
     os.makedirs(plugin_dir(run), mode=0o700, exist_ok=True)
-    os.makedirs(stage_dir(run), mode=0o700, exist_ok=True)
+    os.makedirs(stage, mode=0o700, exist_ok=True)
     dst = plugin_copy(run)
     tmp = dst + ".tmp"
     shutil.copyfile(PLUGIN_SOURCE, tmp)

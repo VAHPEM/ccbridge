@@ -9,7 +9,8 @@ rules only (not the sandbox). So everything such a process loads is denied to Ed
   `command` of the policy's [upstreams.*] (Mast's labhand upstream); labhand's dirs (the upstream's cwd); the
   source policy file and the Mast tree it lives in (`<root>/mast`, root = the dir above `examples/`); the mast CLI,
   its venv root and the `mast` package its `#!` python imports (`cli_paths`, added by `mast.parts`);
-  <CCBRIDGE_HOME>'s children except the worktrees dir (config.json, tasks/, jobs/, ...); ~/.claude.json.
+  <CCBRIDGE_HOME>'s children except the worktrees dir (config.json, tasks/, jobs/, mast-stage/ (the repo-test
+  stage), ...); ~/.claude.json.
 Every path is listed as given and as its real path (symlinks resolved). A dir that is the project or holds it is
 never denied (the task's own worktree stays writable); `contained_in` names the protected paths a project holds
 (`mast.wire` refuses such a project, `create_task` gives it a worktree).
@@ -31,7 +32,7 @@ ULA = "fc00::/7"
 _CMD = re.compile(r"^\s*command\s*=\s*\"([^\"]*)\"", re.M)
 _EXEC = re.compile(r"^\s*exec\s+(\S+)", re.M)
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
-             "graph-server.log", "briefs", "reviews", "evidence", "term")
+             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
 
 
 def term_paths():

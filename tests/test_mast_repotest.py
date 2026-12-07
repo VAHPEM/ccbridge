@@ -330,12 +330,13 @@ class TestRepoTestStageThenUpload(RepoTestBase):
 
     def test_stage_then_upload_wiring_and_prompt(self):
         from ccbridge import mast_policy, orch_mast
-        run = self.tmp / "run2"
-        self.assertIsNone(mast_policy.with_stage(None, str(run)))
-        self.assertEqual(mast_policy.with_stage({"hosts": ["kali"]}, str(run)),
-                         {"hosts": ["kali"], "stage": str(run / "mast" / "stage")})
-        mast_policy.write_plugin(str(run))
-        self.assertTrue((run / "mast" / "stage").is_dir())
+        run, home = self.tmp / "run2", self.tmp / "ccb"
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(home)}):
+            self.assertIsNone(mast_policy.with_stage(None))
+            got = mast_policy.with_stage({"hosts": ["kali"], "task": "t1"})
+            self.assertEqual(got, {"hosts": ["kali"], "task": "t1", "stage": str(home / "mast-stage" / "t1" / "stage")})
+            mast_policy.write_plugin(str(run), got["stage"])
+        self.assertTrue((home / "mast-stage" / "t1" / "stage").is_dir())
         t = types.SimpleNamespace(id="t1", data={"workdir": str(self.wt), "mast_auto": {"repo_test": {
             "hosts": ["kali"], "commits": [self.base], "base": self.base}}})
         text = orch_mast.repo_test_paragraph(t)
@@ -344,14 +345,15 @@ class TestRepoTestStageThenUpload(RepoTestBase):
 
     def test_stage_then_upload_dir_under_the_workers_write_deny(self):
         from ccbridge import mast_policy, mast_protect, mast_sandbox
-        run = str(self.tmp / "run3")
+        run, home = str(self.tmp / "run3"), str(self.tmp / "ccb")
         with mock.patch.object(mast_protect, "_ifconfig", lambda: ""), \
-                mock.patch.object(mast_sandbox, "lab_hosts", lambda src: []):
+                mock.patch.object(mast_sandbox, "lab_hosts", lambda src: []), \
+                mock.patch.dict(os.environ, {"CCBRIDGE_HOME": home}):
             sp = mast_sandbox.spec(str(self.wt), run, "", "")
-        stage = mast_policy.stage_dir(run)
+            stage = mast_policy.stage_dir("t1")
         dw = [v for k, v, _ in sp["sandbox"] if k[-1] == "denyWrite"]
         self.assertTrue(any(stage.startswith(d + os.sep) for d in dw), dw)
-        self.assertIn(f"Edit(/{os.path.join(run, 'mast')}/**)", sp["deny"])
+        self.assertIn(f"Edit(/{os.path.join(home, 'mast-stage')}/**)", sp["deny"])
 
 
 class TestRepoTestGitIsolation(RepoTestBase):

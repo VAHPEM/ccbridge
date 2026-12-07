@@ -1158,15 +1158,24 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                  
   last download of a session has only its cap logged, its file is there to stat); `upload_file` only of
   `git archive --format=tar <commit>` from `<worktree>/tmp/repo-test/` to `ccb-<task id>/`, where `<commit>` is the
   task's base commit, a `--repo-test-commit`, or a snapshot commit of the worktree whose only parent is the base
-  (the worker prompt gives the one command: fresh index file, objects under `tmp/repo-test/objects`, no ref
-  touched; untracked non-ignored files included; driver scripts travel inside it), checked by content (sha256 of
+  (the worker prompt gives the one command: a fresh index file seeded from the base tree (`git read-tree`), then
+  only the paths changed against the base (`git diff --name-only`) and untracked non-ignored files added or
+  removed, so a tracked file the worker's sandbox hides (the coach's read-denied `vendor/`) stays as in the base
+  and a changed file it cannot read fails the command; objects under `tmp/repo-test/objects`, no ref or real
+  index touched; driver scripts travel inside it), checked by content (sha256 of
   the gate's own `git archive` of that commit; the gate's git never goes through the worktree: a private git dir
-  under `<run>/mast` with its own config, the objects of the common git dir recorded at task creation plus
+  `~/.ccbridge/mast-stage/<task id>/repo-test.git` with its own config, the objects of the common git dir recorded at task creation plus
   `tmp/repo-test/objects` (refused with chained alternates), no system / global config, no replace objects, no lazy
-  fetch, so worker-written config, filters, hooks or a rewritten `.git` file never run outside the sandbox), in two calls (stage-then-upload): the first copies the tar into `<run>/mast/stage/`
-  (the worker's sandbox denies writes there), checks the copy and is denied with `repo-test: staged: ...
-  local_path=<run>/mast/stage/<sha256>.tar`; only that exact path (no symlink, content checked again) uploads, so a
-  file swapped after the check never reaches labhand. Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
+  fetch, so worker-written config, filters, hooks or a rewritten `.git` file never run outside the sandbox), in two calls (stage-then-upload): the first copies the tar into the stage
+  `~/.ccbridge/mast-stage/<task id>/stage/` (outside the run folder: beacon's hook refuses every MCP call that names
+  the run folder; the worker cannot write it: `mast-stage` is one of `<CCBRIDGE_HOME>`'s children in the sandbox
+  `denyWrite` and the Edit deny rules, which cover Write / Edit / NotebookEdit; the file-writing MCP servers
+  `desktop-commander` / `filesystem` are denied unless the job holds `mac-desktop`, which controls the desktop
+  anyway; Mast's labhand writes only `~/labhand-downloads/`), checks the copy and is denied with `repo-test:
+  staged: ... local_path=~/.ccbridge/mast-stage/<task id>/stage/<sha256>.tar`; only that exact path (no symlink, a
+  regular file, content checked again) uploads, so a file swapped after the check never reaches labhand (a FIFO is
+  refused, never opened blocking). `task finish` / `abandon` remove `~/.ccbridge/mast-stage/<task id>`
+  (`orch_finish.strip_mast`). Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
   analysis tools). Tripwires and pinning come first. task.json `mast_auto.repo_test`, decisions.md and `task show`
   say `Mast on (repo-test: hosts kali; commits 17329f4)`; each gate reason starts `repo-test:` (facts: `rule`,
   `host`, an upload's `commit` / `sha256`), shown in the Log tab's Mast stream (a deny is a warn row).

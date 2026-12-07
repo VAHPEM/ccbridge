@@ -386,7 +386,7 @@ def wire(project, run, info, record, save, beacon_home=None, repo_test=None):
     (`orch_mast.gate_options`; its plugin copy checked and written like the policy copy). -> (record, lines)."""
     from . import config, mast_guard, mast_sandbox
     src = mast_guard.check_source(info, record)        # pol-rev5 F3: a changed SOURCE policy is refused
-    copy, repo_test = policy_copy(run), mast_policy.with_stage(repo_test, run)
+    copy, repo_test = policy_copy(run), mast_policy.with_stage(repo_test)
     plug = mast_policy.plugin_copy(run)
     for path, want in ((copy, (record or {}).get("policy_sha256")), (plug, (record or {}).get("plugin_sha256"))):
         if want and os.path.exists(path) and sha256(path) != want:
@@ -402,7 +402,7 @@ def wire(project, run, info, record, save, beacon_home=None, repo_test=None):
                         + ", ".join(guard["held"][:3]) + "): a --mast worker there could rewrite it; run the task "
                         "in a worktree (`task new --worktree yes`), never in this checkout (pol-rev5 F1)")
     copy = write_policy(info["policy"], run, info.get("bin"), repo_test)
-    plug = mast_policy.write_plugin(run) if repo_test is not None else None
+    plug = mast_policy.write_plugin(run, repo_test["stage"]) if repo_test is not None else None
     mast_guard.check_source(dict(info, source_sha256=src), None)      # not rewritten while it was copied
     entry = server_entry(info["bin"], copy, plug and os.path.dirname(plug))
     rec, lines = apply(project, entry, record, save, guard)

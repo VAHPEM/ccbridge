@@ -1,0 +1,206 @@
+# -*- coding: utf-8 -*-
+"""The merge queue's state (docs/ARCHITECTURE.md "Merge queue"): one folder per repo name under
+`<CCBRIDGE_HOME>/mergeq/<name>/` holding `state.json` (queue, running batch, last results; read-modify-write under
+its flock), `runner.lock` (held by the one live runner: the kernel drops it when the runner dies), `runner.log`,
+`runs/` (each suite run's output) and `events.log`. Also the runner's start (`ensure_runner`: detached, no model)
+and the events `tick` / `watch` turn into lines (`items`). No orchestrator import: `orch_finish` uses `queue_on`."""
+import fcntl
+import os
+import re
+import subprocess
+import sys
+import time
+
+from . import config, jobs
+
+RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
+EVENT_HOURS = 24                        # a result is a tick / watch event this long
+EVENTS = {"done": "merge_done", "failed": "merge_failed", "refused": "merge_failed", "mismatch": "merge_failed",
+          "conflict": "merge_conflict"}
+GUARDED = ("BEACON_RUN", "BEACON_WATCHDOG", "CCBRIDGE_KILL_TAG")
+NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def name_of(repo):
+    """The repo's name as config keys it (`termlaunch.repo_name`: basename of the normalised path)."""
+    return os.path.basename(os.path.normpath(str(repo))) or "root"
+
+
+def queue_on(cfg, repo):
+    return bool(repo) and (cfg.get("merge_queue") or {}).get(name_of(repo)) is True
+
+
+def suite_command(cfg, repo):
+    return (cfg.get("merge_suite") or {}).get(name_of(repo)) or ""
+
+
+def qdir(name):
+    if not NAME_RE.match(name) or name in (".", ".."):
+        raise ValueError(f"bad repo name {name!r}")
+    return config.home() / "mergeq" / name
+
+
+def names():
+    root = config.home() / "mergeq"
+    try:
+        return sorted(p.name for p in root.iterdir() if (p / "state.json").exists())
+    except OSError:
+        return []
+
+
+def _empty():
+    return {"repo": None, "queue": [], "running": None, "results": [], "flakes": 0, "seq": 0}
+
+
+def read(name):
+    st = jobs.read_json(qdir(name) / "state.json", None)
+    return dict(_empty(), **st) if isinstance(st, dict) else _empty()
+
+
+def update(name, fn):
+    """fn(state) under the state's flock, then written atomically. -> fn's return value."""
+    d = qdir(name)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with jobs.locked(d / "state.json.lock"):
+        st = read(name)
+        out = fn(st)
+        jobs.write_json(d / "state.json", st)
+    return out
+
+
+def log_event(name, text):
+    """One line in the queue's events.log (flakes, re-tests, recoveries), and in the board's Log tab."""
+    d = qdir(name)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with open(d / "events.log", "a", encoding="utf-8") as fh:
+        fh.write(f"{jobs.now_iso()} {text}\n")
+
+
+def add_result(st, task, state, detail, **extra):
+    """A task's outcome (done / failed / refused / conflict), newest last; an event for its owner."""
+    st["seq"] = int(st.get("seq") or 0) + 1
+    st["results"] = (st.get("results") or [])[-(RESULTS_KEEP - 1):] + [
+        dict(extra, task=task, state=state, detail=detail, seq=st["seq"], ts=time.time(), when=jobs.now_iso())]
+
+
+def told_since(st, since):
+    """Task ids with a result at or after `since`: their owner was told, they left their batch."""
+    return {r["task"] for r in st.get("results") or () if float(r.get("ts") or 0) >= float(since or 0)}
+
+
+def in_batch(st):
+    """The running batch's entries still in it (an entry with a result since the batch began has left it)."""
+    b = st.get("running") or {}
+    told = told_since(st, b.get("since_ts"))
+    return [e for e in b.get("entries") or [] if e["task"] not in told]
+
+
+# --- the runner: one per repo -------------------------------------------------------------------------------------
+def runner_free(name):
+    """True when no runner holds `runner.lock` (a live runner holds it for its whole life)."""
+    d = qdir(name)
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd = os.open(str(d / "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+
+
+def hold_runner_lock(name):
+    """The runner's own lock: -> its fd (kept open for the runner's life), or None when another runner holds it."""
+    fd = os.open(str(qdir(name) / "runner.lock"), os.O_RDWR | os.O_CREAT, 0o600)
+    end = time.time() + 3          # `runner_free` holds it for an instant: a starting runner tries a little longer
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.time() > end:
+                os.close(fd)
+                return None
+            time.sleep(0.1)
+
+
+def runner_alive(st):
+    """The runner recorded in the state still runs: same pid and same start time (`jobs.proc_start`)."""
+    r = (st.get("runner") or {})
+    pid, start = r.get("pid"), r.get("start")
+    if not pid or not jobs.pid_alive(pid):
+        return False
+    now = jobs.proc_start(pid)
+    return not start or not now or " ".join(start.split()) == " ".join(now.split())
+
+
+def needs_runner(st):
+    return bool(st.get("queue") or st.get("running"))
+
+
+_DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new_session=True); "
+           "open(sys.argv[1], 'w').write(f'{p.pid}\\n'); p.returncode = 0")
+
+
+def spawn(name):
+    """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.mergeq_run <name>`; new session,
+    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker and no kill tag,
+    so no pane's stop reaches it and `task finish`'s worker guard sees the orchestrator's own process."""
+    from . import ledgerio, termlaunch          # here: the board server imports this module without them
+    drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + GUARDED)
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
+    d = qdir(name)
+    pidf = d / "runner.pid"
+    with open(d / "runner.log", "ab") as log:
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _DETACH, str(pidf), sys.executable, "-m",
+                              "ccbridge.mergeq_run", name], cwd=str(d), stdin=subprocess.DEVNULL, stdout=log,
+                             stderr=log, env=env, start_new_session=True)
+        p.wait(timeout=60)
+    return jobs.read_pid(pidf)
+
+
+def ensure_runner(name):
+    """A runner for `name` when its queue holds work and none runs (also a batch whose runner died, Mac restart
+    included: the new runner re-runs it from the start). Two callers at once: the second runner finds the lock
+    held and exits. -> output lines."""
+    st = read(name)
+    if not needs_runner(st) or not runner_free(name):
+        return []
+    pid = spawn(name)
+    lost = st.get("running")
+    if lost:
+        log_event(name, f"batch {lost.get('id')} found without its runner: re-run from the start (runner {pid})")
+    return [f"merge queue {name}: runner {pid} started" + (" (re-runs a batch whose runner was gone)" if lost else "")]
+
+
+def ensure_all():
+    out = []
+    for n in names():
+        try:
+            out += ensure_runner(n)
+        except OSError as e:
+            out.append(f"merge queue {n}: runner not started: {e}")
+    return out
+
+
+# --- events for tick / watch --------------------------------------------------------------------------------------
+def event_line(r):
+    ev = EVENTS.get(r["state"], "merge_failed")
+    return f"{r['task']}: {ev}: {r.get('detail') or r['state']}"
+
+
+def items(now=None):
+    """One board item per recent result (EVENT_HOURS): id = the task (so `watch --task` delivers it to its owner),
+    signal `merge:<state>:<seq>` (once per result), its line in `lines`."""
+    now = now or time.time()
+    out = []
+    for n in names():
+        for r in read(n).get("results") or ():
+            if now - float(r.get("ts") or 0) > EVENT_HOURS * 3600:
+                continue
+            sig, line = f"merge:{r['state']}:{n}:{r['seq']}", event_line(r)
+            out.append({"id": r["task"], "status": "merge", "attention": line, "waits_for_finish": False,
+                        "signals": [sig], "lines": {sig: line}, "kind": "merge"})
+    return out

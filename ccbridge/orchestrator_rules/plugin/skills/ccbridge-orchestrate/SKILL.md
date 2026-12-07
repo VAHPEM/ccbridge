@@ -78,13 +78,13 @@ independently verifiable done criterion (the behaviour, the test that fails with
 ```
 
 - No `verify:` = the candidate waits for YOUR verification. `--set verify_visibility=command` for engineering runs.
-- **A verify must fail on the base code**: run each in the base checkout first. One that passes cannot tell done
-  from not done: require test names the worker must add (`pytest -k <keyword>`, exit 5 when none exist) or a phrase
-  not there yet. Verifies run targeted tests, never the whole suite: no `rg` on the verifier PATH, use grep.
+- **A verify must fail on the base code**: run each on base first. A passing one proves nothing:
+  require tests the worker must add (`pytest -k <keyword>`; no existing test id, parametrized ones too,
+  contains it; exit 5 when none) or new text. Verifies run targeted tests, never the whole suite; no `rg` on its PATH: grep.
 - `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
   `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
   expected exit code.
-- A pipe into `tail` (`pytest ... | tail -n 3 && ...`) hides pytest's exit code: run `pytest -q -rN` with no pipe.
+- A pipe into `tail` hides pytest's exit code: run `pytest -q -rN` unpiped.
 - `verify_timeout` is 100 s for tasks (600 s for plans): raise it with `ccbridge config <task> verify_timeout=<s>
   --why ...`. A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
   yourself and `ccbridge verify`, or raise the limit and propose again.
@@ -102,6 +102,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   2.4k tokens a turn), never for one that reads untrusted content: with Ve's sign-ins it could reach the board's
   Terminal tab. Lab work (`--allow-labhand`, `--mast`, a lab VM hold) never gets it; `task show` says why.
 - Mast turns on by itself for lab tools, lab holds and `--untrusted "<what>"`; opt out only with `--no-mast --why`.
+  Lab work only running the repo's tests: prefer `--repo-test HOSTS` to `--no-mast --why`.
 - Prior art (rules section 3): the spec says what was searched and what to reuse, or asks the worker to look first.
 - Tasks run under the frozen copy `~/beacon-frozen`; refresh only when no job runs (`ccbridge refresh-frozen`).
 - A task using another repo's tools or resources (`--allow-labhand`, `--allow-mac`, a hold its notes define): first
@@ -146,10 +147,10 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   Ask-Ve items wait for Ve.
 
 ## 5. Review and finish
-- Check it yourself: in the task's workdir re-run EVERY verify (later edits break done ones;
+- Check it yourself: in the workdir re-run EVERY verify (later edits break done ones;
   new modules / board API fields: also `tests/test_claude_md.py`, `tests/test_webapi.py`), tests both ways,
   `git status`, `git diff --stat`, open the key files, note the targets run.
-- Clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`) before finishing.
+- Before finishing, clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`).
 - `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge). A refused merge
   keeps the branch: `task continue --note`. Read finish's output: a `.beacon-bak` that
   differs from its file (or `.beacon-bak.old*`) is kept and named; compare first. Read-only tasks: `--no-commit`.
@@ -159,12 +160,15 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   no longer applies: the worker stashes, `git merge --ff-only <main>`, pops, resolves, never commits; add a problem
   verifying `git merge-base --is-ancestor <sha> HEAD`. If main changed `CLAUDE.md`, compare the kept `CLAUDE.md.beacon-bak` with `git show <old base>:CLAUDE.md` before deleting it.
 - Merge check, before `task finish`: you run the whole suite once, serially, on current main or the merged result, in
-  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end. Several orchestrators: serial runs
-  lose the race: use the fast runner where the repo notes allow it (some forbid it beside jobs), re-run failures alone before calling them flakes; discard a check if main moved.
-- A check can fail only because the running tools were in use: re-run it with them idle (the repo notes say which);
+  the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end. Several orchestrators (serial runs
+  lose the race): use the fast runner where the repo notes allow it (some forbid it beside jobs); re-run failures alone before calling them flakes; main moved: discard the check.
+- Wiring blocks `git merge main` in a worktree: test main (or another tree) + its patch in a temp worktree.
+  `git add -N` only its new files, by name (never `git add -N .`: it adds beacon's wiring); keep its `CLAUDE.md` edits
+  (else those tests are missed), not the `<!-- beacon:worker-rules:begin -->`..`end -->` block.
+- A check can fail just because the running tools were in use: re-run it with them idle (the repo notes say which);
   never relax the check.
-- A worker without its beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
-- A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) before its results; use that run.
+- A worker without beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
+- A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
 - `ccbridge task finish` restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
   starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
@@ -320,5 +324,3 @@ More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change
 - Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
 - Heuristics: re-score on real samples each round. Check files: not `/tmp`.
 - Run `task finish` from `~`, never from inside the worktree it removes.
-- Wiring blocks `git merge main` in a worktree: run the suite on a temp worktree = main + the task's patch, with the
-  worker's `CLAUDE.md` edits minus the `<!-- beacon:worker-rules:begin -->`..`end -->` block (else `CLAUDE.md` tests are missed).

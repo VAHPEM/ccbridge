@@ -5,14 +5,16 @@ import filecmp
 import glob
 import json
 import os
-import re
 import subprocess
 import time
 
-from . import graphserver, jobs, ledgerio, mast, orch_reqtasks, stream, tasks, worktree
+from . import graphserver, jobs, ledgerio, mast, mast_policy, mergeq, orch_reqtasks, stream, tasks, worktree
 from .runner import beacon_env, notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
+)
+from .orch_trailers import (  # noqa: F401 - re-exported (orchestrator, tests)
+    TRAILER_RE, _default_message, _ends_in_trailer_block, _trailer_key, dedupe_trailers, with_trailers
 )
 
 
@@ -65,62 +67,6 @@ def redundant_backup(path, bak):
     return None
 
 
-TRAILER_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*:(.*)$")
-
-
-def _trailer_key(line):
-    """A line's identity as a trailer: key case-insensitive, `Key:value` = `key :  value`; other lines by
-    their words."""
-    m = TRAILER_RE.match(line.strip())
-    if m:
-        return m.group(1).casefold() + ": " + " ".join(m.group(2).split()).casefold()
-    return " ".join(line.split()).casefold()
-
-
-def dedupe_trailers(trailers, message=""):
-    """The trailers not already in `message` (as a whole line, ignoring case and spacing), each once."""
-    seen = {_trailer_key(ln) for ln in (message or "").splitlines() if ln.strip()}
-    out = []
-    for tr in trailers:
-        k = _trailer_key(tr)
-        if k and k not in seen:
-            seen.add(k)
-            out.append(tr.strip())
-    return out
-
-
-def _ends_in_trailer_block(message):
-    """True when the message's last paragraph (not its subject) is a trailer block: every line `Key: value`
-    or an indented continuation, the first one a `Key: value`."""
-    paras = [p for p in re.split(r"\n[ \t]*\n", message.strip("\n")) if p.strip()]
-    if len(paras) < 2:
-        return False
-    lines = paras[-1].splitlines()
-    return bool(TRAILER_RE.match(lines[0])) and all(TRAILER_RE.match(ln) or ln[:1] in (" ", "\t") for ln in lines)
-
-
-def with_trailers(message, trailers):
-    """`message` plus the trailers it does not already hold; appended to its trailer block when it ends in one
-    (a blank line before them would orphan that block), else as a new paragraph."""
-    extra = dedupe_trailers(trailers, message)
-    if not extra:
-        return message
-    body = message.rstrip()
-    sep = "\n" if _ends_in_trailer_block(body) else "\n\n"
-    return body + sep + "\n".join(extra) + "\n"
-
-
-def _default_message(t, s, trailers):
-    lines = [t.data["title"][:72], ""]
-    for p in (s or {}).get("problems", []):
-        cand = stream.one_line(p.get("candidate") or "", 160)
-        lines.append(f"- {p['id']} {stream.one_line(p['title'], 90)}: {p['status']}" + (f" ({cand})" if cand else ""))
-    lines += ["", f"ccbridge task {t.id}; beacon run {t.data.get('beacon_run')}."]
-    if trailers:
-        lines += [""] + list(trailers)
-    return "\n".join(lines) + "\n"
-
-
 def teardown(cfg, t):
     """Remove beacon's wiring that this task added (never wiring that was there before), and the
     backups beacon made of the project's files. -> list of what changed."""
@@ -166,10 +112,16 @@ def teardown(cfg, t):
 
 
 def strip_mast(t):
-    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record."""
+    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record; the repo-test stage
+    (~/.ccbridge/mast-stage/<task id>) and the worktree's snapshot scratch (`mast_policy.remove_scratch`) go too."""
+    try:
+        staged = [x for x in [mast_policy.remove_stage(t.id)] if x]
+    except OSError as e:
+        raise OperationFailed(f"removing the repo-test stage failed: {e}")
+    staged += mast_policy.remove_scratch(t.data)
     rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
     if not rec or not wd or not os.path.isdir(wd):
-        return []
+        return staged
     from . import mast_guard
     gone = mast_guard.drift(wd, rec)      # pol-rev3 F4: a part gone before teardown is named, not passed over
     try:
@@ -180,21 +132,26 @@ def strip_mast(t):
         lines.insert(0, f"mast: WARNING: {len(gone)} part(s) of the Mast wiring were changed or removed while the "
                         "task ran: " + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else ""))
     t.update(mast_wiring=None)
-    return lines
+    return lines + staged
 
 
-def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
-    """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task."""
-    refuse_inside_worker()
+def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=None):
+    """Every check that can refuse a finish, with no side effect (`merge enqueue` and the merge queue's runner run
+    them too), before anything is touched: a refusal leaves the task as it was (wiring, links, uncommitted work).
+    -> (refusal or None, `finish_error` to record with it or None, ledger state or None)."""
     st = t.status()
     if st == "running":
-        raise OrchestratorError(f"task {t.id} is running; stop it or wait")
+        return f"task {t.id} is running; stop it or wait", None, None
     if st in tasks.FINAL:
-        raise OrchestratorError(f"task {t.id} is already {st}")
+        return f"task {t.id} is already {st}", None, None
     why = orch_reqtasks.finish_refusal(t, commit)
     if why:
-        raise OrchestratorError(why)
+        return why, None, None
     d = t.data
+    if commit and not queued and not (no_queue_why or "").strip() and d.get("mode") != "plan" \
+            and mergeq.queue_on(cfg, d.get("repo")):
+        return (f"the merge queue is on for {mergeq.name_of(d['repo'])}: `ccbridge merge enqueue {t.id}` (it merges "
+                "after the full suite) or `task finish --no-queue --why \"<reason>\"`. Nothing was changed"), None, None
     try:
         s = ledger_state(cfg, t)
     except ledgerio.LedgerOpError as e:
@@ -203,33 +160,71 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         # H1: a run whose ledger exists but cannot be read (helper timeout, broken beacon_python, corrupt
         # ledger) must not be merged as if every problem were done; only --force (Ve's choice) overrides.
         if not force and run and os.path.exists(os.path.join(run, "ledger.db")):
-            raise OrchestratorError(f"ledger not readable ({stream.one_line(str(e), 300)}): cannot check the "
-                                    "problems; fix it or pass --force. Nothing was changed")
+            return (f"ledger not readable ({stream.one_line(str(e), 300)}): cannot check the problems; fix it or "
+                    "pass --force. Nothing was changed"), None, None
     if s is not None and not force:
         left = [f"{p['id']} {p['status']}" for p in s["problems"] if p["status"] not in ("done", "abandoned") + orch_reqtasks.SETTLED_EXTRA]
         if left:
-            raise OrchestratorError("problems not done: " + ", ".join(left) + " (verify them, or --force)")
-    trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
-    msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
-    # Check what can refuse the merge before touching anything: a refusal then leaves the task as it was
-    # (wiring, links, uncommitted work), ready for `task continue` or another `task finish`.
+            return "problems not done: " + ", ".join(left) + " (verify them, or --force)", None, s
     if commit and d.get("worktree") and d.get("base_branch"):
         ok, why = worktree.can_merge(d["repo"], d["base_branch"])
         if not ok:
-            t.update(finish_error=why)
-            raise OrchestratorError(f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again")
+            return f"merge not possible: {why}. Nothing was changed; fix it, then `task finish` again", why, s
     if commit and not d.get("worktree") and d.get("mode") != "plan" and not d.get("dirty_at_start") \
             and worktree.is_repo(d["repo"]):
         why = checkout_refusal(t, cfg)
         if why:
-            t.update(finish_error=why)
-            raise OrchestratorError(f"refused: {why}. Nothing was changed; fix it, then `task finish` again "
-                                    "(or `task finish --no-commit`)")
-    from .orch_race import after_finish, before_finish     # orch_race imports this module
-    race_out = before_finish(cfg, t)    # refused when another sibling won; else this one is (or becomes) the winner
+            return (f"refused: {why}. Nothing was changed; fix it, then `task finish` again (or `task finish "
+                    "--no-commit`)"), why, s
+    return None, None, s
+
+
+def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None):
+    """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task. The merge queue runs
+    the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`)."""
+    out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why)
+    d = t.data
+    if commit and d.get("worktree") and d.get("base_branch"):
+        ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),
+                                         identity(cfg))
+        out.append(detail)
+        if not ok:
+            t.update(finish_error=detail)
+            t.note(f"finish: merge not done: {detail}. Branch {d['branch']} and worktree {d['workdir']} kept.")
+            raise OperationFailed(f"merge not done: {detail}. The work is committed on {d['branch']} "
+                                  f"(worktree {d['workdir']} kept); resolve, then run `task finish` again")
+        res["merged"] = True
+    return finish_close(t, cfg, out, res)
+
+
+def merge_message(t, trailers):
+    return f"Merge ccbridge task {t.id}: {t.data['title'][:60]}\n\n" + "\n".join(trailers)
+
+
+def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False,
+                   declare=True):
+    """A finish up to its merge: every refusal check first (a refusal changes nothing), then teardown and the
+    finish commit (on a worktree's branch, or in the checkout). Run again on a prepared task, it commits nothing
+    new. `declare=False` (the queue): a race is only checked, its winner declared once main holds the task.
+    -> (output lines, {"commit", "merged": False, "trailers"})."""
+    refuse_inside_worker()
+    why, record, s = finish_checks(t, cfg, commit, force, queued, no_queue_why)
+    if why:
+        if record:
+            t.update(finish_error=record)
+        raise OrchestratorError(why)
+    d = t.data
+    if commit and (no_queue_why or "").strip() and mergeq.queue_on(cfg, d.get("repo")):
+        t.note(f"finished outside the merge queue (--no-queue): {no_queue_why.strip()}")
+    trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
+    msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
+    from .orch_race import before_finish, race_refusal     # orch_race imports this module
+    if not declare and race_refusal(t):
+        raise OrchestratorError(race_refusal(t))
+    race_out = before_finish(cfg, t) if declare else []    # refused when another sibling won; else it is the winner
     out = race_out + teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
-    result = {"commit": None, "merged": False}
+    res = {"commit": None, "merged": False, "trailers": trailers}
     if d.get("worktree") and not commit:
         # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
         # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
@@ -237,34 +232,10 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
         out += _kept_worktree(t.data)     # after teardown: its kept_backups
     elif d.get("worktree"):
         worktree.unlink_links(wd, d.get("linked"))
-        result["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked", cfg)
-        out.append(f"committed {result['commit'][:10]} on {d['branch']}" if result["commit"] else "nothing to commit")
+        res["commit"] = _commit(t, wd, msg, ident, out, "beacon wiring removed, linked files unlinked", cfg)
+        out.append(f"committed {res['commit'][:10]} on {d['branch']}" if res["commit"] else "nothing to commit")
         if not d.get("base_branch"):
             out.append(f"the checkout was on a detached HEAD: branch {d['branch']} is left for Ve to merge")
-        else:
-            ok, detail = worktree.merge_into(repo, d["branch"], d["base_branch"],
-                                             f"Merge ccbridge task {t.id}: {d['title'][:60]}\n\n" + "\n".join(trailers),
-                                             ident)
-            out.append(detail)
-            if not ok:
-                t.update(finish_error=detail)
-                t.note(f"finish: merge not done: {detail}. Branch {d['branch']} and worktree {wd} kept.")
-                raise OperationFailed(f"merge not done: {detail}. The work is committed on {d['branch']} "
-                                      f"(worktree {wd} kept); resolve, then run `task finish` again")
-            result["merged"] = True
-            left = worktree_backups(t.data)
-            if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
-                out.append(f"worktree {wd} and branch {d['branch']} kept: the worktree still holds "
-                           f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
-                           f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
-            else:
-                try:
-                    out += worktree.remove(repo, wd, d["branch"])
-                except (worktree.GitError, subprocess.TimeoutExpired, OSError) as e:
-                    # H2: the merge is done; a failed removal must not leave the task unfinished
-                    out.append(f"WARNING: merged, but worktree {wd} / branch {d['branch']} not removed: "
-                               f"{stream.one_line(str(e), 300)}. Remove them by hand: "
-                               f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
     elif d.get("mode") == "plan":
         out.append("plan: nothing to commit (the orchestrator commits its own work in each repo as it goes)")
     elif commit and worktree.is_repo(repo):
@@ -272,11 +243,35 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):
             out.append(f"the checkout had {len(d['dirty_at_start'])} uncommitted change(s) before the task started: "
                        "the task's changes are left uncommitted so Ve's are not swept into its commit")
         else:
-            result["commit"] = _commit(t, repo, msg, ident, out, "beacon wiring removed", cfg)
-            out.append(f"committed {result['commit'][:10]}" if result["commit"] else "nothing to commit")
-    t.update(status="done", finished=jobs.now_iso(), finish_error=None, **result)
+            res["commit"] = _commit(t, repo, msg, ident, out, "beacon wiring removed", cfg)
+            out.append(f"committed {res['commit'][:10]}" if res["commit"] else "nothing to commit")
+    return out, res
+
+
+def finish_close(t, cfg, out, res, queued=False):
+    """A finish after its merge (`res["merged"]`: the branch is in its base branch): the worktree and branch
+    removed (kept when it holds a backup), the task done, a race's losers abandoned (`queued`: the queue restarts
+    the board once per batch). -> output lines."""
+    d = t.data
+    wd, repo = d["workdir"], d["repo"]
+    if res["merged"]:
+        left = worktree_backups(t.data)
+        if left:   # `git worktree remove --force` would delete a backup that may hold the only copy
+            out.append(f"worktree {wd} and branch {d['branch']} kept: the worktree still holds "
+                       f"{', '.join(left)} (not committed; it may hold the only copy). Save what you need, then "
+                       f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
+        else:
+            try:
+                out += worktree.remove(repo, wd, d["branch"])
+            except (worktree.GitError, subprocess.TimeoutExpired, OSError) as e:
+                # H2: the merge is done; a failed removal must not leave the task unfinished
+                out.append(f"WARNING: merged, but worktree {wd} / branch {d['branch']} not removed: "
+                           f"{stream.one_line(str(e), 300)}. Remove them by hand: "
+                           f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
+    t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"])
+    from .orch_race import after_finish
     out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
-    if result["merged"] or (result["commit"] and not d.get("worktree")):     # `repo` has new commits
+    if not queued and (res["merged"] or (res["commit"] and not d.get("worktree"))):     # new commits
         out += restart_board(cfg, repo)
     t.note("finished:\n" + "\n".join(out))
     notify(cfg, "ccbridge: task done", d["title"])
@@ -303,9 +298,10 @@ def restart_board(cfg, repo):
 def commit_exclude(path, d, droppings=()):
     """What a finish commit in `path` leaves unstaged: every beacon backup (the wired files' ones, any untracked
     or ignored `*.beacon-bak*` anywhere, and the ones teardown kept): they may hold the only copy of Ve's content
-    and are never committed; and `droppings` (`finish_exclude`: other tools' untracked files). -> relative paths."""
+    and are never committed; `droppings` (`finish_exclude`: other tools' untracked files); and a --repo-test task's
+    snapshot scratch (`mast_policy.scratch_exclude`). -> relative paths."""
     return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or [])
-                  | set(droppings or ()))
+                  | set(droppings or ()) | set(mast_policy.scratch_exclude(d)))
 
 
 def work_end(t):

@@ -10,7 +10,8 @@ task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned p
 task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01). A round that raises
 prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in a row end it with
 exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
-`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line).
+`<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
+too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line.
 
 Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided once per watch
 (`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked: its line
@@ -40,7 +41,7 @@ def event_line(item, sig):
     """One compact line for one new signal of a board item (None: not an event for the orchestrator)."""
     tid, att = item["id"], item.get("attention") or ""
     kind, _, rest = sig.partition(":")
-    if kind in ("req", "goal"):
+    if kind in ("req", "goal", "merge"):
         line = (item.get("lines") or {}).get(sig)
         return _cut(line) if line else None
     if kind == "decision":               # `orch_decisions.plan_warnings`: decision:<plan>:<step>:<warning>, once each
@@ -143,6 +144,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when every watched task is finished."""
     seen, finished = state["seen"], state["finished"]
     role, repo = state.get("role") or ("factory", None)
+    merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
     if role == "eureka":
         only = orchestrator.req_task_filter(repo)
         _, items = orchestrator.tick_items(cfg, window=window, only=only)
@@ -174,7 +176,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
                 and t.data.get("mode") != "plan"]
         for t in mine:
             st = t.status()
-            if st in tasks.FINAL and t.id not in finished:
+            if st in tasks.FINAL and t.id not in finished and t.id not in merging:
                 finished.add(t.id)
                 out(_cut(f"{t.id}: task {st}"))
         if mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids):

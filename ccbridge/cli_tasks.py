@@ -45,7 +45,8 @@ def cmd_task_new(args):
     cfg = config.load()
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
         mast_policy, mast_rec, mast_lines = orch_mast.auto_decide(
-            cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome)
+            cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome,
+            getattr(args, "repo_test", None), getattr(args, "repo_test_commit", None) or ())
     except orch_mast.MastRefused as e:
         raise UsageError(str(e))
     spec = read_text_arg(args.spec, "spec")
@@ -184,8 +185,10 @@ def cmd_task_finish(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
     msg = read_text_arg(args.message_file, "message") if args.message_file else args.message
+    if getattr(args, "no_queue", False) != bool((getattr(args, "why", None) or "").strip()):
+        raise UsageError("--no-queue needs --why \"<reason>\" (and --why goes only with --no-queue)")
     for line in orchestrator.finish_task(t, cfg, commit=not args.no_commit, message=msg, trailers=args.trailer,
-                                         force=args.force):
+                                         force=args.force, no_queue_why=getattr(args, "why", None)):
         print(line)
     print(f"task {t.id} done")
     return 0

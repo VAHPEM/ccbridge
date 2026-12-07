@@ -74,14 +74,19 @@ def check_stores(ctx, mdir):
 
 
 def check_policy(ctx, mdir):
-    want = ((ctx.get("data") or {}).get("mast_wiring") or {}).get("policy_sha256")
-    if not want or not mdir:
+    """The policy copy and (--repo-test) the gate plugin copy against their recorded sha256 -> a warning or None."""
+    rec = (ctx.get("data") or {}).get("mast_wiring") or {}
+    if not mdir:
         return None
-    copy = os.path.join(mdir, "policy.toml")
-    if not os.path.exists(copy):
-        return f"[mast] WARNING: the policy copy {copy} is gone since ccbridge wrote it"
-    if mast.sha256(copy) != want:
-        return f"[mast] WARNING: the policy copy {copy} changed since ccbridge wrote it (sha256 {want[:12]}…)"
+    for what, copy, want in (("policy copy", os.path.join(mdir, "policy.toml"), rec.get("policy_sha256")),
+                             ("gate plugin copy", os.path.join(mdir, "plugin", "ccb_repotest.py"),
+                              rec.get("plugin_sha256"))):
+        if not want:
+            continue
+        if not os.path.exists(copy):
+            return f"[mast] WARNING: the {what} {copy} is gone since ccbridge wrote it"
+        if mast.sha256(copy) != want:
+            return f"[mast] WARNING: the {what} {copy} changed since ccbridge wrote it (sha256 {want[:12]}…)"
     return None
 
 

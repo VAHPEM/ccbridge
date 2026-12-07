@@ -4,7 +4,7 @@ answer / verify through the ledger, finish (teardown, commit, merge), and the bo
 orchestrator what needs it.
 
 The code lives in the group modules (orch_base, orch_tasks, orch_finish, orch_plans, orch_board,
-orch_problems, orch_race, orch_graphs; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
+orch_problems, orch_race, orch_graphs, orch_review; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
 calls the orchestrator through this module (`orchestrator.X`), which is what tests patch."""
 from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree  # noqa: F401
 from .contract import beacon_prompt  # noqa: F401
@@ -20,7 +20,7 @@ from .orch_finish import (  # noqa: F401
     is_wired, backups_in, backup_files, worktree_backups, redundant_backup, TRAILER_RE, _trailer_key,
     dedupe_trailers, _ends_in_trailer_block, with_trailers, _default_message, teardown, finish_task,
     _kept_worktree, abandon_task, commit_exclude, droppings_in,
-    work_end, checkout_refusal
+    work_end, checkout_refusal, finish_checks, restart_board, finish_prepare, finish_close, merge_message
 )
 from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
@@ -35,9 +35,10 @@ from .orch_problems import (  # noqa: F401
 )
 from .orch_race import (  # noqa: F401
     RACE_MIN, RACE_MAX, check_args as race_check_args, create_race, settle as race_settle, declare as race_declare,
-    winner_note, before_finish, after_finish, abandon_loser, after_abandon
+    winner_note, before_finish, race_refusal, after_finish, abandon_loser, after_abandon
 )
 from .orch_graphs import refresh_graphs  # noqa: F401,E402
+from .orch_merge import enqueue as merge_enqueue, merge_items, merge_pending, merge_refusal, merge_status, merge_tick  # noqa: F401,E402,E501
 from .orch_goals import (  # noqa: F401,E402
     BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,
     goal_list
@@ -62,3 +63,4 @@ from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
 )
+from .orch_review import review_new, review_apply, review_spec, review_checklist  # noqa: F401,E402

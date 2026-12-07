@@ -260,7 +260,8 @@ def _board_items(cfg, include_done, factory):
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig, "decisions": dict(dw)})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
-    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []):
+    from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
+    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []) + merge_items():
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:
@@ -341,6 +342,8 @@ def _tick_items(cfg, window, only=None, factory=True):
     if factory:
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
+        from .orch_merge import merge_tick
+        started += merge_tick()             # a runner for each merge queue with work (a lost batch re-runs)
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None

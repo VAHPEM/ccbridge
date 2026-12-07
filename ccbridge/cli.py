@@ -4,7 +4,7 @@ inspect the state), 2 usage or refused (UsageError, OrchestratorError, an unknow
 nothing was changed), 3 still running / nothing needs you yet (EXIT_RUNNING).
 
 Each command's handler lives in its group module (cli_jobs, cli_tasks, cli_ledger, cli_plans, cli_board,
-cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart, cli_repo, cli_watch, cli_goals, cli_reqs, cli_ab; shared helpers in
+cli_admin, cli_frozen, cli_stray, cli_term, cli_autostart, cli_repo, cli_watch, cli_goals, cli_reqs, cli_ab, cli_review; shared helpers in
 cli_base), its parser in cli_parser (Eureka's in cli_parser_eureka). This module
 re-exports every name (`ccbridge.cli.X`) and holds `main`."""
 import subprocess
@@ -70,6 +70,8 @@ from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop
 )
 from .cli_ab import cmd_ab, cmd_advise  # noqa: F401
+from .cli_merge import cmd_merge_enqueue, cmd_merge_status  # noqa: F401
+from .cli_review import cmd_review_new, cmd_review_apply  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )

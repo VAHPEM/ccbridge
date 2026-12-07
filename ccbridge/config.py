@@ -88,6 +88,11 @@ DEFAULTS = {
     "log_max_per_min": 60,
     "log_max_day_bytes": 5_000_000,
     "log_keep_days": 14,
+    # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo name: off unless true here
+    "merge_queue": {},
+    "merge_batch": 3,                   # tasks tested together in one suite run
+    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests"},   # repo name -> suite command
+    "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -279,6 +284,11 @@ def validate(cfg):
     bd = cfg["beacon_defaults"]
     if not isinstance(bd, dict) or not all(isinstance(k, str) and k and "=" not in k for k in bd):
         raise SystemExit("ccbridge: beacon_defaults must be an object of beacon config keys")
+    for key in ("merge_queue", "merge_suite"):
+        if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
+            raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
+    if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
+        raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

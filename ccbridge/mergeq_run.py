@@ -1,0 +1,322 @@
+# -*- coding: utf-8 -*-
+"""The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a
+plain detached process, one per repo (`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and
+runs each through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit on its branch:
+finish's own code), merges those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's
+full suite there once (serially), and only then moves main, once, by fast-forwarding it to that tested commit;
+`finish_close` ends each task. Main is never moved for part of a batch: any refusal or error leaves main as it was,
+that task leaves the batch with its reason and the rest are re-tested. A red batch: the failing tests alone first
+(pass = flake, counted, the batch re-run once), then one task fails, several are bisected; innocent tasks merge
+after a passing run of exactly what is merged. Main moved by anything else, or a task changed since its test:
+re-test first. A prepared task that is not merged stays in review, finishable (its worktree and branch kept)."""
+import os
+import sys
+import time
+import traceback
+
+from . import config, jobs, mergeq, orchestrator, tasks, worktree
+from . import mergeq_patch as mp
+from .orch_base import identity
+
+RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
+
+
+class Run:
+    """One batch: its repo, base branch, temp worktree and run counter (each suite output: runs/<batch>-<n>.out)."""
+
+    def __init__(self, cfg, name, bid, repo, branch):
+        self.cfg, self.name, self.id, self.repo, self.branch = cfg, name, bid, repo, branch
+        self.dir = mergeq.qdir(name)
+        self.wt, self.n = self.dir / "wt", 0
+        (self.dir / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
+
+    def note(self, text):
+        mergeq.log_event(self.name, f"{self.id}: {text}")
+
+    def test(self, base, entries, check_flake=False):
+        """Suite on base + entries' prepared commits, merged in order. -> (passed, {"head": the tested commit,
+        "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
+        merged, conflicts, head = mp.build(self.repo, self.wt, base,
+                                           [(e["task"], e["head"], e["msg"]) for e in entries], identity(self.cfg))
+        if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
+            return False, None, [], conflicts
+        self.n += 1
+        out = self.dir / "runs" / f"{self.id}-{self.n}.out"
+        mergeq.update(self.name, lambda st: st["running"] and st["running"].update(
+            out=str(out), base=base, tasks=list(merged)))
+        if conflicts:
+            return None, None, [], conflicts
+        tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
+        cmd, limit = mergeq.suite_command(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
+        ok, ids = mp.run_suite(cmd, self.wt, out, limit)
+        if not ok and check_flake and ids:
+            alone = self.dir / "runs" / f"{self.id}-{self.n}-alone.out"
+            if mp.run_suite(cmd, self.wt, alone, limit, ids)[0]:
+                self.note(f"flake: {len(ids)} failing test(s) passed alone ({', '.join(ids[:5])}); batch re-run once")
+                mergeq.update(self.name, lambda st: st.update(flakes=int(st.get("flakes") or 0) + 1))
+                return self.test(base, entries)
+        return ok, (tested if ok else None), ids, {}
+
+
+def _result(name, e, state, detail, **extra):
+    mergeq.update(name, lambda st: mergeq.add_result(st, e["task"], state, detail, **extra))
+
+
+def take(name, n):
+    """The running batch whose runner is gone goes back to the queue's front; then up to `n` entries (FIFO, one
+    base branch) become the running batch. -> its entries ([] = nothing to do)."""
+    def fn(st):
+        if st.get("running"):
+            back = mergeq.in_batch(st)                               # a result since it began: its owner was told
+            ids = {e["task"] for e in back}
+            st["queue"] = back + [e for e in st["queue"] if e["task"] not in ids]
+            st["running"] = None
+        live = []
+        for e in st["queue"]:
+            try:
+                t = tasks.resolve(e["task"])
+            except Exception:  # noqa: BLE001 - a deleted dossier leaves the queue
+                continue
+            if t.status() not in tasks.FINAL:
+                live.append(dict(e, base_branch=t.data.get("base_branch"), repo=t.data.get("repo")))
+        batch = []
+        for e in live:
+            if len(batch) < max(1, n) and (not batch or (e["base_branch"], e["repo"]) == (batch[0]["base_branch"],
+                                                                                         batch[0]["repo"])):
+                batch.append(e)
+        st["queue"] = [e for e in live if e not in batch]
+        if batch:
+            st["seq"] = int(st.get("seq") or 0) + 1
+            st["running"] = {"id": f"b{st['seq']}", "entries": batch, "since": jobs.now_iso(), "since_ts": time.time(),
+                             "tasks": [e["task"] for e in batch], "base": None, "out": None}
+        return batch, (st["running"] or {}).get("id")
+    return mergeq.update(name, fn)
+
+
+def requeue_front(name, entries):
+    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
+
+    def fn(st):
+        ids = {e["task"] for e in keep}
+        st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
+    mergeq.update(name, fn)
+
+
+def run_batch(run, entries):
+    for _ in range(RETESTS):
+        entries = _prepare(run, entries)
+        if not entries:
+            return
+        base = mp.rev(run.repo, run.branch)
+        ok, tested, ids, conflicts = run.test(base, entries, check_flake=True)
+        while conflicts:
+            for e in [e for e in entries if e["task"] in conflicts]:
+                _result(run.name, e, "conflict", f"does not merge on {run.branch} {base[:10]}: merge {run.branch} in "
+                        f"its worktree, then `ccbridge merge enqueue {e['task']}` again ({conflicts[e['task']]})")
+            entries = [e for e in entries if e["task"] not in conflicts]
+            if not entries:
+                return
+            ok, tested, ids, conflicts = run.test(base, entries, check_flake=True)
+        if not ok:
+            entries, tested = _red(run, base, entries, ids)
+            if not entries:
+                return
+        entries = _merge(run, base, entries, tested)
+        if not entries:
+            return
+    run.note(f"{RETESTS} re-tests in a row: {', '.join(e['task'] for e in entries)} left the queue")
+    for e in entries:
+        _result(run.name, e, "failed", f"re-tested {RETESTS} times ({run.branch} kept moving or the task kept "
+                f"changing): `ccbridge merge enqueue {e['task']}` again once it is still")
+
+
+def _changed(t):
+    return worktree.git(["status", "--porcelain", "-uall"], t.data["workdir"]).stdout
+
+
+def _prepare(run, entries):
+    """Each entry's finish up to its merge (`finish_prepare`: every refusal check, teardown, the finish commit on
+    its branch; again on a prepared task: nothing new). A refusal or an error: that task leaves the batch with its
+    reason, its work as finish left it (finishable later), main untouched. -> entries with the commit to merge."""
+    out, races, later = [], {}, []
+    for e in entries:
+        try:
+            t = tasks.resolve(e["task"])
+            rid = t.data.get("race")
+            if rid and rid in races:        # one sibling per batch: the first one merged wins the race
+                later.append(e)
+                continue
+            if rid:
+                races[rid] = t.id
+            lines, res = orchestrator.finish_prepare(t, run.cfg, commit=True, message=e.get("message"),
+                                                     trailers=e.get("trailers"), queued=True, declare=False)
+            head = mp.rev(run.repo, t.data["branch"])
+            if res["commit"]:
+                t.update(queue_commit=res["commit"])
+                t.note(f"merge queue: prepared (batch {run.id}): " + " | ".join(lines))
+            out.append(dict(e, head=head, msg=orchestrator.merge_message(t, res["trailers"]), status=_changed(t),
+                            commit=res["commit"] or t.data.get("queue_commit")))
+        except Exception as ex:  # noqa: BLE001 - one task's refusal or failure: that task only, nothing merged
+            _result(run.name, e, "refused", f"finish refused or failed before any merge ({run.branch} unchanged; "
+                    f"the task stays finishable): {ex}")
+    if later:
+        run.note("another task of the same race is in this batch, back to the queue: "
+                 + ", ".join(e["task"] for e in later))
+        requeue_front(run.name, later)
+    return out
+
+
+def _red(run, base, entries, ids):
+    """A red batch. -> (the entries whose exact set passed, its test), the culprits failed, the untested rest queued."""
+    if len(entries) == 1:
+        _result(run.name, entries[0], "failed", f"suite failed: {', '.join(ids[:8]) or 'see the output'}",
+                failing=ids, out=str(run.dir / "runs" / f"{run.id}-{run.n}.out"))
+        return [], None
+    ok, tested, culprits, rest = _isolate(run, base, [], None, entries, ids)
+    for e, fids in culprits:
+        _result(run.name, e, "failed", f"suite failed with it (bisected): {', '.join(fids[:8]) or 'see the output'}",
+                failing=fids)
+    if rest:
+        run.note(f"untested after bisection, back to the queue: {', '.join(e['task'] for e in rest)}")
+        requeue_front(run.name, rest)
+    return ok, tested
+
+
+def _isolate(run, base, ok, ok_tested, cands, fail_ids):
+    """base + ok passes (ok_tested; ok empty: nothing to merge), base + ok + cands fails with `fail_ids`.
+    -> (ok entries, their test, [(culprit, ids)], untested entries)."""
+    if len(cands) == 1:
+        return ok, ok_tested, [(cands[0], fail_ids)], []
+    half = len(cands) // 2
+    left, right = cands[:half], cands[half:]
+    passed, tested, ids, _ = run.test(base, ok + left)
+    if passed:
+        return _isolate(run, base, ok + left, tested, right, fail_ids)
+    ok2, tested2, culprits, rest = _isolate(run, base, ok, ok_tested, left, ids)
+    return ok2, tested2, culprits, rest + right
+
+
+def _merge(run, base, entries, tested):
+    """The gate, then main moves once. Only while main is still `base`, every task still passes finish's checks
+    and its branch and worktree are as prepared, and the tested commit holds the tree the suite ran on, main is
+    fast-forwarded to that commit (a fast-forward: nothing else can land with it) and each task closed. Otherwise
+    main stays as it was: a refused task leaves with its reason, the rest are re-tested.
+    -> entries still to (re-)test, [] when done."""
+    if mp.rev(run.repo, run.branch) != base:
+        run.note(f"{run.branch} moved since the test: re-test ({run.branch} not moved by the queue)")
+        return entries
+    refused, changed, races = [], [], set()
+    for e in entries:
+        t = tasks.resolve(e["task"])
+        rid = t.data.get("race")
+        why = orchestrator.merge_refusal(t, run.cfg) or orchestrator.race_refusal(t) or (
+            rid in races and f"another task of the race {rid} is in this batch")
+        if rid:
+            races.add(rid)
+        if why:
+            _result(run.name, e, "refused", f"finish refused ({run.branch} unchanged; the task stays finishable): "
+                    f"{why}")
+            refused.append(e)
+        elif mp.rev(run.repo, t.data["branch"]) != e["head"] or _changed(t) != e["status"]:
+            changed.append(e["task"])
+    if refused or changed:
+        run.note(f"not merged ({run.branch} unchanged), re-test: " + "; ".join(
+            [f"{e['task']} refused" for e in refused] + [f"{x} changed after the test" for x in changed]))
+        return [e for e in entries if e not in refused]
+    got = mp.rev(run.repo, f"{tested['head']}^{{tree}}")
+    if got != tested["tree"]:
+        run.note(f"the merge result's tree {got[:10]} is not the tested tree {tested['tree'][:10]}: {run.branch} "
+                 "unchanged, re-test")
+        return entries
+    cur = worktree.current_branch(run.repo)         # right before: a fast-forward moves the checked-out branch
+    p = worktree.git(["merge", "--ff-only", "-q", tested["head"]], run.repo, check=False) if cur == run.branch else None
+    if p is None or p.returncode != 0:
+        if mp.rev(run.repo, run.branch) != base:
+            run.note(f"{run.branch} moved before the fast-forward: re-test")
+            return entries
+        why = (f"the checkout is on {cur or 'a detached HEAD'}" if p is None else
+               " ".join((p.stderr or p.stdout or "git merge --ff-only failed").split())[-300:])
+        for e in entries:   # the checkout's state, not the tasks': no suite re-run until the owner re-enqueues
+            _result(run.name, e, "refused", f"{run.branch} not fast-forwarded to the tested {tested['head'][:10]} "
+                    f"({why}); {run.branch} unchanged, the task stays finishable: fix the checkout, then "
+                    f"`ccbridge merge enqueue {e['task']}` again")
+        return []
+    if mp.rev(run.repo, run.branch) != tested["head"]:
+        run.note(f"{run.branch} is not the tested {tested['head'][:10]} after the fast-forward: check {run.branch}")
+    out = run.dir / "runs" / f"{run.id}-{run.n}.out"
+    for e in entries:
+        line = (f"merged into {run.branch} (batch {run.id}, {len(entries)} task(s), {run.branch} fast-forwarded to "
+                f"the tested {tested['head'][:10]}, suite {out})")
+        try:
+            t = tasks.resolve(e["task"])
+            race = orchestrator.before_finish(run.cfg, t)      # a race's winner: declared now that main holds it
+            lines = orchestrator.finish_close(t, run.cfg, race + ["merge queue: " + line],
+                                              {"commit": e["commit"], "merged": True}, queued=True)
+            run.note(f"{e['task']} finished: " + " | ".join(lines)[:600])
+        except Exception as ex:  # noqa: BLE001 - the tested tree is on main: report, never undo
+            line += f"; WARNING: closing the task failed: {ex}"
+            run.note(f"{e['task']}: {line}")
+        _result(run.name, e, "done", line)
+    for ln in orchestrator.restart_board(run.cfg, run.repo):      # once per batch
+        run.note(ln)
+    return []
+
+
+def main(name):
+    """Run batches while the queue holds work. After the lock is released, a task queued in that last instant (its
+    enqueue found the lock still held, so started no runner) is picked up by taking the lock again."""
+    while True:
+        fd = mergeq.hold_runner_lock(name)
+        if fd is None:
+            return 0                        # another runner holds the repo's lock: it does the work
+        try:
+            _work(name)
+        finally:
+            mergeq.update(name, lambda st: st.update(runner=None))
+            os.close(fd)
+        if not mergeq.needs_runner(mergeq.read(name)):
+            return 0
+
+
+def _work(name):
+    me = {"pid": os.getpid(), "start": jobs.proc_start(os.getpid()), "since": jobs.now_iso()}
+    mergeq.update(name, lambda st: st.update(runner=me))
+    while True:
+        cfg = config.load()
+        entries, bid = take(name, int(cfg.get("merge_batch") or 3))
+        if not entries:
+            return
+        since, run = time.time(), None
+        try:
+            run = Run(cfg, name, bid, entries[0]["repo"], entries[0]["base_branch"])
+            run.note(f"started: {', '.join(e['task'] for e in entries)}")
+            run_batch(run, entries)
+        except Exception as ex:  # noqa: BLE001 - a broken batch must not loop the runner forever
+            traceback.print_exc()
+            mergeq.log_event(name, f"{bid}: runner error: {ex}")
+            _fail_pending(name, entries, since, f"merge queue error: {ex}")
+        finally:
+            if run is not None:
+                mp.drop_worktree(run.repo, run.wt)
+            mergeq.update(name, lambda st: st.update(running=None))
+
+
+def _fail_pending(name, entries, since, why):
+    """After a runner error: `failed` for each batch task with no result since `since`, not queued again, not
+    finished (a deleted dossier counts as finished)."""
+    st = mergeq.read(name)
+    told = mergeq.told_since(st, since)
+    queued = {e["task"] for e in st["queue"]}
+    for e in entries:
+        if e["task"] in told or e["task"] in queued:
+            continue
+        try:
+            if tasks.resolve(e["task"]).status() in tasks.FINAL:
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        _result(name, e, "failed", why)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1]))

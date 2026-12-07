@@ -268,6 +268,16 @@ def before_finish(cfg, t):
     return declare(cfg, rid, t.id, "finished by the orchestrator before the race was decided")
 
 
+def race_refusal(t):
+    """`before_finish`'s refusal without its side effect (the merge queue declares a winner only once main holds
+    it). -> why, or None."""
+    rid = t.data.get("race")
+    rec = read(rid) if rid else None
+    if rec and rec.get("winner") and rec["winner"] != t.id:
+        return f"task {t.id} lost the race {rid} to {rec['winner']}"
+    return None
+
+
 def after_finish(cfg, t):
     """The winner is finished: abandon every loser (teardown, worktree removed unless it holds a backup that may
     be the only copy: then it is kept and named). -> lines."""

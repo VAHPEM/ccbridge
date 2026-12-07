@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 
 
@@ -56,7 +57,6 @@ def _checked(text, derived, paths, binary=None, gate=None):
     """The copy parses, sets our paths (and `gate`, the --repo-test [gate] table), and differs from the source in
     nothing else: checked with tomllib, in
     this Python (3.11+) or else in the mast CLI's Python; refused when neither has tomllib (never skipped)."""
-    import subprocess
     import tempfile
     with tempfile.TemporaryDirectory(prefix="ccbridge-policy-") as tmp:
         files = []
@@ -133,6 +133,51 @@ def remove_stage(task):
     else:
         shutil.rmtree(home)
     return f"mast: removed the repo-test stage {home}"
+
+
+SCRATCH = "tmp/repo-test"    # in the worktree: the snapshot's index, objects and tars (`mast_repotest.snapshot_cmd`)
+
+
+def _repo_test(d):
+    return bool((d.get("mast_auto") or {}).get("repo_test"))
+
+
+def scratch_exclude(d):
+    """What a finish commit of the task (`d`: task.json) never stages: its snapshot scratch, when --repo-test is on.
+    Both forms: the prefix of the files in the folder, and the name itself (a link or file of that name)."""
+    return [SCRATCH, SCRATCH + "/"] if _repo_test(d) else []
+
+
+def remove_scratch(d):
+    """Remove a --repo-test task's snapshot scratch, and tmp/ when then empty (task teardown). -> output lines.
+    The worker could have changed what is there: a linked tmp/ is not followed (the delete would land elsewhere) and
+    files that HEAD tracks stay. Never raises: a leftover is ignored by its own .gitignore and never committed."""
+    wd = d.get("workdir")
+    if not _repo_test(d) or not wd:
+        return []
+    tmp = os.path.join(wd, "tmp")
+    path = os.path.join(tmp, "repo-test")
+    if not os.path.lexists(path):
+        return []
+    left = f"mast: repo-test scratch {path} left: "
+    if os.path.islink(tmp):
+        return [left + "tmp is a symlink"]
+    from . import worktree
+    try:
+        p = worktree.git(["ls-tree", "-r", "--name-only", "HEAD", "--", SCRATCH], wd, check=False)
+        if p.returncode != 0 or p.stdout.strip():
+            return [left + ("the commit tracks files in it" if p.returncode == 0 else "git could not list it")]
+        if os.path.islink(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return [left + str(e)]
+    try:
+        os.rmdir(tmp)
+    except OSError:
+        pass    # not empty: other files of the repo or the worker
+    return [f"mast: removed the repo-test scratch {path}"]
 
 
 def plugin_copy(run):

@@ -1179,7 +1179,10 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                  
   out of a message); only that exact path (no symlink, a
   regular file, content checked again) uploads, so a file swapped after the check never reaches labhand (a FIFO is
   refused, never opened blocking). `task finish` / `abandon` remove `~/.ccbridge/mast-stage/<task id>`
-  (`orch_finish.strip_mast`). Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
+  (`orch_finish.strip_mast`). The snapshot's scratch (index, objects, tars) lives in `<worktree>/tmp/repo-test/` and
+  is never committed: the command first writes a `.gitignore` holding `*` there, the finish commit leaves the folder
+  unstaged, and `task finish` / `abandon` remove it (and `tmp/` if then empty; not through a symlinked `tmp`, not
+  when the commit tracks files in it). Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
   analysis tools). Tripwires and pinning come first. task.json `mast_auto.repo_test`, decisions.md and `task show`
   say `Mast on (repo-test: hosts kali; commits 17329f4)`; each gate reason starts `repo-test:` (facts: `rule`,
   `host`, an upload's `commit` / `sha256`), shown in the Log tab's Mast stream (a deny is a warn row).

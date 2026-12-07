@@ -7,6 +7,7 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_mast_wiring import MastTaskBase  # noqa: E402
@@ -34,19 +35,40 @@ class AutoBase(MastTaskBase):
                           extra_env=env, check=check)
 
     def state(self):
-        """What a refused start must leave unchanged: tasks, jobs, races, worktrees, beacon runs."""
-        out = {"tasks": sorted(t.id for t in tasks.all_tasks()), "jobs": sorted(j.id for j in jobs.all_jobs())}
-        cfg = config.load()
-        for key in ("worktrees_dir", "beacon_runs"):
-            p = config.expand(cfg[key])
-            out[key] = sorted(os.listdir(p)) if os.path.isdir(p) else []
-        races = config.tasks_dir().parent / "races"
-        out["races"] = sorted(os.listdir(races)) if races.is_dir() else []
+        """What a refused start must leave unchanged: tasks, jobs, races, worktrees, beacon runs. Read under the CLI's
+        env (`self.env`): this process's own lacks its worktrees / runs overrides and would list the real folders."""
+        with mock.patch.dict(os.environ, self.env, clear=True):
+            out = {"tasks": sorted(t.id for t in tasks.all_tasks()), "jobs": sorted(j.id for j in jobs.all_jobs())}
+            cfg = config.load()
+            for key in ("worktrees_dir", "beacon_runs"):
+                p = config.expand(cfg[key])
+                out[key] = sorted(os.listdir(p)) if os.path.isdir(p) else []
+            races = config.tasks_dir().parent / "races"
+            out["races"] = sorted(os.listdir(races)) if races.is_dir() else []
         return out
 
     def decisions(self, t):
         p = t.p("decisions.md")
         return p.read_text() if p.exists() else ""
+
+
+class TestAutoBaseState(AutoBase):
+    def test_state_is_hermetic(self):
+        """state() reads where the CLI writes (`self.env`), never the `~` defaults of the machine running the tests."""
+        home = self.tmp / "realhome"                                     # stands in for the real HOME
+        keys = ("worktrees_dir", "beacon_runs")
+        for key in keys:
+            (home / config.DEFAULTS[key][2:] / "planted").mkdir(parents=True)
+        (self.repo / "dirty.txt").write_text("x\n")                      # a dirty checkout: the task gets a worktree
+        t, _ = self.new_task()
+        self.wait_job(t)
+        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+            got = self.state()
+        self.assertIn(t.id, got["tasks"])
+        self.assertIn(t.id, got["worktrees_dir"])
+        for key in keys:
+            self.assertTrue(got[key], key)
+            self.assertNotIn("planted", got[key], key)
 
 
 class TestMastAutoPolicy(AutoBase):

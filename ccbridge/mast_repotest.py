@@ -51,9 +51,11 @@ def snapshot_cmd(base):
     that cannot be read fails the command (`git update-index` exits non-zero). The harness's own files are left out
     and CLAUDE.md goes in without beacon's worker-rules block (`harness.py`, T39). No ref, no real index touched; its
     objects go to tmp/repo-test/objects (the repository's own objects are read through alternates). Prints the
-    commit id; the tar is tmp/repo-test/<commit>.tar."""
+    commit id; the tar is tmp/repo-test/<commit>.tar. First of all the folder ignores itself (its `.gitignore` holds
+    `*`), so no `git add -A` / `git status` of the worktree ever sees the scratch (T42)."""
     filt = "python3 -I " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py"))
-    return ('( set -e; mkdir -p tmp/repo-test/objects; R="$PWD/tmp/repo-test"; X=":(exclude)tmp/repo-test"; '
+    return ('( set -e; mkdir -p tmp/repo-test; echo "*" > tmp/repo-test/.gitignore; mkdir -p tmp/repo-test/objects; '
+            'R="$PWD/tmp/repo-test"; X=":(exclude)tmp/repo-test"; '
             'export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects" '
             'GIT_OBJECT_DIRECTORY="$R/objects"; rm -f "$R/index" "$R/paths" "$R/listed"; '
             f'git diff -z --name-only --no-renames --no-relative {base} -- . "$X" > "$R/listed"; '

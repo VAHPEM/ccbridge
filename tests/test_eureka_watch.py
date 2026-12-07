@@ -265,14 +265,21 @@ class ReqTaskTick(WatchBase):
 
     def test_req_task_hidden_in_tick_not_after_req_cancel(self):
         rid, t = self.reviewed_req_task()
-        self.ok("req", "cancel", rid, "--why", "the Factory no longer needs this experiment")
+        orchestrator.req_fail(rid, "Eureka could not answer this experiment")
         for alive in (False, True):             # a terminal REQ is nobody's to handle, pane or not
             with mock.patch.object(orch_reqtasks, "pane_alive", return_value=alive):
                 board, needs, ids = self.tick()
             self.assertIn(f"{t.id}: all problems settled", needs)
             self.assertIn(t.id, ids)
-            self.assertIn(f" · {rid} canceled", board)
+            self.assertIn(f" · {rid} failed", board)
             self.assertNotIn(f"Eureka {rid}", board)
+        # canceled: `req cancel` abandons the REQ's own open tasks, so nothing is left waiting for anyone
+        rid, t = self.reviewed_req_task()
+        self.ok("req", "cancel", rid, "--why", "the Factory no longer needs this experiment")
+        self.assertEqual(tasks.resolve(t.id).status(), "abandoned")
+        board, needs, ids = self.tick()
+        self.assertNotIn(t.id, needs)
+        self.assertNotIn(t.id, ids)
 
     def test_req_task_hidden_in_tick_not_after_req_cancel_start_after_a_resource_wait(self):
         rid = self.experiment()

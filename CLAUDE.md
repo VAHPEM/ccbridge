@@ -57,19 +57,19 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
 | `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
-| `ccbridge/orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks |
-| `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
-| `ccbridge/eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
+| `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks / cancel abandons their tasks |
+| `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
+| `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `ccbridge/termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (a repo's task history to the Trash) |
+| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (a repo's task history to the Trash) |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `ccbridge/tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
-| `ccbridge/mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
-| `ccbridge/mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
-| `ccbridge/mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
+| `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
+| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
+| `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
+| `mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
 | `jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, shared `board_repo_dialog.js` (repo delete / Remove from list), Log `logs.js`, `vendor/xterm/`) |

@@ -74,6 +74,9 @@ def cmd_req_cancel(args):
     _print_req(d)
     for line in orchestrator.req_cancel_lines(d["id"]):      # open plans' steps it settled: warnings only
         print(line)
+    # the REQ is canceled first; then its own open tasks (a failure is a line, the cancel stands, exit 0)
+    for line in orchestrator.abandon_req_tasks(config.load(), d["id"], args.why):
+        print(line)
 
 
 def cmd_req_ack(args):

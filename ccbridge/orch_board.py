@@ -2,8 +2,8 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_race, orch_reqtasks, resources,
-               stream, tasks, tokaudit_tick)
+from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_race, orch_reqclose, orch_reqtasks,
+               resources, stream, tasks, tokaudit_tick)
 from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_tasks import start_task
 
@@ -340,6 +340,7 @@ def _tick_items(cfg, window, only=None, factory=True):
     started, extra = _settle(cfg), []
     if factory:
         started += orch_reqtasks.release_waiting(cfg)
+        started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None

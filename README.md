@@ -861,6 +861,9 @@ adopt|adopt_conditional|reject|inconclusive`). The Factory acknowledges each fin
 (`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer a
 `--follow-up REQ` is possible; a second one, a follow-up of a follow-up, or a budget above the default needs Ve's
 approval (`--approved-by ve --words W`).
+`req cancel REQ --why W` withdraws an open REQ and abandons its own open `--req` tasks (reason `REQ-<n> canceled: W`;
+a running job is stopped first, each worktree and branch kept; a task that cannot be abandoned is named and the cancel
+stands); `tick` and `watch` abandon those of a REQ canceled earlier. `--after` tasks wait for `req ack` as before.
 
 **Experiments.** A rule names the primary metric, guardrails, arms and either `method: stats` (the default) or
 `judgment` (someone looks and chooses; the result carries `--evidence`). For stats, results are judged only at the run

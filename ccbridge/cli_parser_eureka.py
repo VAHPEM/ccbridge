@@ -98,8 +98,9 @@ def _req(rsub):
     p.set_defaults(fn=cmd_req_result)
     for name, fn, hlp in (("fail", cmd_req_fail, "Eureka could not answer (-> failed)"),
                           ("reject", cmd_req_reject, "the question cannot be answered (submitted -> rejected)"),
-                          ("cancel", cmd_req_cancel, "withdraw an open REQ (-> canceled)")):
-        p = rsub.add_parser(name, help=hlp)
+                          ("cancel", cmd_req_cancel, "withdraw an open REQ (-> canceled) and abandon its own open "
+                           "--req tasks (a running job stopped first; their worktrees and work kept)")):
+        p = rsub.add_parser(name, help=hlp, description=hlp)
         p.add_argument("req")
         p.add_argument("--why", required=True)
         p.set_defaults(fn=fn)

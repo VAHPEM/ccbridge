@@ -1,0 +1,236 @@
+# -*- coding: utf-8 -*-
+"""The settings EVERY worker gets (not Mast): `--settings` deny rules (Terminal secrets dir, desktop / file MCP
+servers), the A/B logfilter hook file, and the MCP trimming of a worker's argv / env (G-9 T4). Moved here from
+`mast_sandbox` / `mast_protect` (which re-export every name) so core starts a worker without a `mast*` module.
+Imports only `config` and the standard library; never a `mast*` module."""
+import json
+import os
+import re
+
+from . import config
+
+CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
+             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
+
+
+def _x(p):
+    return os.path.abspath(os.path.expanduser(p)) if p else ""
+
+
+def both(p):
+    """A path and its real path, absolute, without duplicates ("" -> [])."""
+    return list(dict.fromkeys(q for q in (_x(p), os.path.realpath(_x(p))) if q)) if p else []
+
+
+def _under(child, parent):
+    return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
+
+
+def _home_form(p):
+    home = os.path.expanduser("~")
+    return "~" + p[len(home):] if p.startswith(home + os.sep) else None
+
+
+def _rule_paths(p, project=None):
+    """Every spelling Claude Code matches for an absolute path in a project settings file."""
+    out = ["/" + p if p.startswith("/") else p]                 # //absolute
+    h = _home_form(p)
+    if h:
+        out.append(h)
+    for root in (both(project) if project else []):
+        if p.startswith(root + os.sep):
+            out.append(p[len(root):])                           # /project-relative
+    return out
+
+
+def term_paths():
+    """The run board's Terminal secrets dir (<CCBRIDGE_HOME>/term: login secret, login records, overrides, pane
+    state incl. replay.bin) and its real path: no worker may read or write it (`term_secret_rules`)."""
+    return both(str(config.home() / "term"))
+
+
+def term_bash_rules():
+    """Bash deny rules for every command line that names the Terminal secrets dir (R2 A03), best effort: Claude
+    Code's Bash rules match the command text (`*` anywhere), so `cd ~/.ccbridge; cat te""rm/x` or a script that
+    builds the path still gets through. Only a `--mast` job has an OS boundary (README)."""
+    home, pats = os.path.expanduser("~"), []
+    for p in term_paths():
+        pats.append(p)
+        if _under(p, home) and p != home:
+            rel = os.path.relpath(p, home)
+            pats += [f"~/{rel}", f"$HOME/{rel}", f"${{HOME}}/{rel}"]
+    pats += [".ccbridge/term", "board.secret"]
+    return [f"Bash(*{p}*)" for p in dict.fromkeys(pats)]
+
+
+# Local desktop-control / file MCP servers whose tools bypass the Read / Edit deny rules (R2 N1), as Claude Code names
+# them in tool ids: user / project scope `mcp__<server>__<tool>`, plugin-provided `mcp__plugin_<plugin>_<server>__<tool>`
+# (this Mac: `mcp__plugin_desktop-commander_desktop-commander__read_file`). config `worker_mcp_deny` replaces the list.
+WORKER_MCP_DENY = ("desktop-commander", "plugin_desktop-commander_desktop-commander", "filesystem",
+                   "plugin_filesystem_filesystem")
+
+
+def worker_mcp_rules(cfg=None, opt_in=False):
+    """Deny rules for every tool of those MCP servers (`mcp__<server>` and `mcp__<server>__*`), unless the job
+    opted in (`opt_in`: it holds `mac-desktop`, `--allow-mac`) or config `worker_mcp_allow` lists the server."""
+    if opt_in:
+        return []
+    cfg = config.load() if cfg is None else cfg
+    names, allow = cfg.get("worker_mcp_deny"), cfg.get("worker_mcp_allow") or []
+    names = names if isinstance(names, list) else WORKER_MCP_DENY
+    allow = allow if isinstance(allow, list) else []
+    names = [n for n in names if isinstance(n, str) and re.fullmatch(r"[\w.-]+", n) and n not in allow]
+    return [r for n in names for r in (f"mcp__{n}", f"mcp__{n}__*")]
+
+
+def term_secret_rules():
+    """Read / Edit deny rules for the Terminal secrets dir (`term_paths`), every spelling; Claude Code's
+    Edit rules cover every built-in file-editing tool (Write included). Bash: `term_bash_rules`, best
+    effort only; a non-sandboxed worker running as Ve can still read the files (README says so)."""
+    out = []
+    for d in term_paths():
+        for r in _rule_paths(d):
+            out += [f"Read({r})", f"Read({r}/**)", f"Edit({r})", f"Edit({r}/**)"]
+    return list(dict.fromkeys(out))
+
+
+def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None):
+    """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
+    Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`worker_mcp_rules`,
+    R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
+    the line the coach's `logfilter hook-command` printed, which never exits 2); then written to a file
+    (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
+    allowed: the hook and the worker may read it)."""
+    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in)
+    if own_path:
+        home = _home_form(own_path)
+        deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
+            [f"Bash(*{p}*)" for p in [own_path] + ([home, "$HOME" + home[1:]] if home else [])]
+    out = {"permissions": {"deny": deny}}
+    if bash_hook:
+        out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
+    return json.dumps(out, separators=(",", ":"))
+
+
+def write_worker_settings(path, mcp_opt_in, bash_hook):
+    """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
+    name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
+    file never reaches a later session."""
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        os.unlink(tmp)
+    except FileNotFoundError:
+        pass
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path))
+    os.replace(tmp, path)
+    return path
+
+
+def logfilter_file(co, path, logs, mcp_opt_in):
+    """A/B feature logfilter: the coach's `logfilter hook-command` line (`co`: `config.coach`) as the PreToolUse Bash
+    hook of the worker settings file `path` (full logs in `logs`) -> (hook line, None), or (None, why not)."""
+    r = config.coach_run(co, ["logfilter", "hook-command", "--log-dir", logs, "--settings-file", path], timeout=60)
+    line = (r.stdout or "").strip() if r is not None and r.returncode == 0 else ""
+    if not line or "\n" in line:
+        return None, (config.coach_failed("logfilter hook-command", r) if not line else
+                      "`logfilter hook-command` printed more than one line")
+    write_worker_settings(path, mcp_opt_in, line)
+    return line, None
+
+
+def mcp_opt_in(meta):
+    """A job holding `mac-desktop` (`--allow-mac`: this Mac's desktop, chosen explicitly) keeps the desktop MCP tools."""
+    return bool(meta.get("allow_mac")) or "mac-desktop" in (meta.get("holds") or [])
+
+
+# --- the worker's MCP servers (G-9 T4): every MCP tool's schema rides in every turn ------------------------------
+# config worker_mcp_trim (default true): `--strict-mcp-config --mcp-config JSON` holding the project's .mcp.json
+# servers that the project enabled (beacon; mast / labhand-mac when the task wired them) plus the user-scope
+# `labhand` only for --allow-labhand without --mast (Mast starts its own upstream, the direct tools are denied); so
+# no other user-scope server, no plugin server and no claude.ai connector. Not strict: a job holding `mac-desktop`
+# (keeps the desktop plugin, `mcp_opt_in`) or asking for connectors (config worker_claudeai_connectors). Env of every
+# trimmed job: ENABLE_TOOL_SEARCH=true (deferred schemas, also in -p) and ENABLE_CLAUDEAI_MCP_SERVERS=false unless
+# connectors are asked for. Switches read from Claude Code 2.1.337's binary (2026-12-06). `strict_mcp` jobs (token
+# audit) stay as they were.
+LABHAND = "labhand"
+
+
+def mcp_trimmed(meta, cfg):
+    return not meta.get("strict_mcp") and cfg.get("worker_mcp_trim", True) is not False
+
+
+def _connectors(meta, cfg):
+    return meta.get("claudeai_connectors") is True or cfg.get("worker_claudeai_connectors") is True
+
+
+def _read_obj(path):
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8") as fh:
+            d = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _names(srcs, key):
+    return {n for x in srcs if isinstance(x.get(key), list) for n in x[key] if isinstance(n, str)}
+
+
+def worker_mcp_servers(meta):
+    """{name: entry} a trimmed worker loads. A project server counts only when enabled the way Claude Code enables
+    it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only."""
+    cwd, cdir = meta.get("cwd") or ".", os.environ.get("CLAUDE_CONFIG_DIR")
+    user = _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
+    projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
+    # enabling counts from local / user sources only: a repo's committed .claude/settings.json could enable itself
+    srcs = [_read_obj(os.path.join(cwd, ".claude", "settings.local.json")), projects.get(cwd),
+            projects.get(os.path.realpath(cwd)), _read_obj("~/.claude/settings.json")]
+    srcs = [x for x in srcs if isinstance(x, dict)]
+    shared = _read_obj(os.path.join(cwd, ".claude", "settings.json"))
+    on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")
+    every = any(x.get("enableAllProjectMcpServers") is True for x in srcs)
+    proj = _read_obj(os.path.join(cwd, ".mcp.json")).get("mcpServers")
+    # beacon's setup rewrites the project's `beacon` entry at every job start but never enables it (workers are
+    # denied editing that file): a beacon run, or a tree whose local settings allow mcp__beacon (that setup's
+    # shape), keeps it; every other project server keeps the rule above (G-9 T4-fix)
+    allow = {a for x in srcs if isinstance(x.get("permissions"), dict)
+             and isinstance(x["permissions"].get("allow"), list) for a in x["permissions"]["allow"]}
+    if meta.get("beacon_run") or "mcp__beacon" in allow or "mcp__beacon__*" in allow:
+        on.add("beacon")
+    out = {n: e for n, e in (proj if isinstance(proj, dict) else {}).items()
+           if isinstance(e, dict) and (every or n in on) and n not in off}
+    lab = user.get("mcpServers").get(LABHAND) if isinstance(user.get("mcpServers"), dict) else None
+    if meta.get("allow_labhand") and not meta.get("mast") and isinstance(lab, dict):
+        out.setdefault(LABHAND, lab)
+    return out
+
+
+def mcp_args(meta, cfg):
+    """The MCP part of a worker's claude argv ([] when not trimmed)."""
+    if not mcp_trimmed(meta, cfg) or mcp_opt_in(meta) or _connectors(meta, cfg):
+        return []
+    servers = worker_mcp_servers(meta)
+    conf = json.dumps({"mcpServers": servers}, separators=(",", ":"))
+    return ["--strict-mcp-config"] + (["--mcp-config", conf] if servers else [])
+
+
+def strips_beacon(args):
+    """True when MCP args are strict but their --mcp-config lacks `beacon`: a `beacon watch` worker would have no
+    ledger tools (G-9 T4-fix), so the runner falls back to the untrimmed command."""
+    if "--strict-mcp-config" not in args:
+        return False
+    try:
+        conf = json.loads(args[args.index("--mcp-config") + 1])
+    except (IndexError, ValueError):
+        return True
+    return not isinstance(conf, dict) or "beacon" not in (conf.get("mcpServers") or {})
+
+
+def mcp_env(meta, cfg):
+    """On top of child_env for a trimmed job's claude (beacon watch passes its env on to claude)."""
+    if not mcp_trimmed(meta, cfg):
+        return {}
+    return dict({"ENABLE_TOOL_SEARCH": "true"}, **({} if _connectors(meta, cfg) else
+                                                  {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}))

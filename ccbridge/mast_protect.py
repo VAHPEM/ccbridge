@@ -27,65 +27,12 @@ import shutil
 import subprocess
 
 from . import config
+from .worker_sandbox import CCB_NAMES, term_paths, term_bash_rules  # noqa: F401 - moved (W1-T1)
+from .worker_sandbox import WORKER_MCP_DENY, worker_mcp_rules, _x, both, _under  # noqa: F401
 
 ULA = "fc00::/7"
 _CMD = re.compile(r"^\s*command\s*=\s*\"([^\"]*)\"", re.M)
 _EXEC = re.compile(r"^\s*exec\s+(\S+)", re.M)
-CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
-             "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
-
-
-def term_paths():
-    """The run board's Terminal secrets dir (<CCBRIDGE_HOME>/term: login secret, login records, overrides, pane
-    state incl. replay.bin) and its real path: no worker may read or write it (`mast_sandbox.term_secret_rules`)."""
-    return both(str(config.home() / "term"))
-
-
-def term_bash_rules():
-    """Bash deny rules for every command line that names the Terminal secrets dir (R2 A03), best effort: Claude
-    Code's Bash rules match the command text (`*` anywhere), so `cd ~/.ccbridge; cat te""rm/x` or a script that
-    builds the path still gets through. Only a `--mast` job has an OS boundary (README)."""
-    home, pats = os.path.expanduser("~"), []
-    for p in term_paths():
-        pats.append(p)
-        if _under(p, home) and p != home:
-            rel = os.path.relpath(p, home)
-            pats += [f"~/{rel}", f"$HOME/{rel}", f"${{HOME}}/{rel}"]
-    pats += [".ccbridge/term", "board.secret"]
-    return [f"Bash(*{p}*)" for p in dict.fromkeys(pats)]
-
-
-# Local desktop-control / file MCP servers whose tools bypass the Read / Edit deny rules (R2 N1), as Claude Code names
-# them in tool ids: user / project scope `mcp__<server>__<tool>`, plugin-provided `mcp__plugin_<plugin>_<server>__<tool>`
-# (this Mac: `mcp__plugin_desktop-commander_desktop-commander__read_file`). config `worker_mcp_deny` replaces the list.
-WORKER_MCP_DENY = ("desktop-commander", "plugin_desktop-commander_desktop-commander", "filesystem",
-                   "plugin_filesystem_filesystem")
-
-
-def worker_mcp_rules(cfg=None, opt_in=False):
-    """Deny rules for every tool of those MCP servers (`mcp__<server>` and `mcp__<server>__*`), unless the job
-    opted in (`opt_in`: it holds `mac-desktop`, `--allow-mac`) or config `worker_mcp_allow` lists the server."""
-    if opt_in:
-        return []
-    cfg = config.load() if cfg is None else cfg
-    names, allow = cfg.get("worker_mcp_deny"), cfg.get("worker_mcp_allow") or []
-    names = names if isinstance(names, list) else WORKER_MCP_DENY
-    allow = allow if isinstance(allow, list) else []
-    names = [n for n in names if isinstance(n, str) and re.fullmatch(r"[\w.-]+", n) and n not in allow]
-    return [r for n in names for r in (f"mcp__{n}", f"mcp__{n}__*")]
-
-
-def _x(p):
-    return os.path.abspath(os.path.expanduser(p)) if p else ""
-
-
-def both(p):
-    """A path and its real path, absolute, without duplicates ("" -> [])."""
-    return list(dict.fromkeys(q for q in (_x(p), os.path.realpath(_x(p))) if q)) if p else []
-
-
-def _under(child, parent):
-    return child == parent or child.startswith(parent.rstrip(os.sep) + os.sep)
 
 
 @functools.lru_cache(maxsize=64)

@@ -17,7 +17,7 @@ is a pane's (`termlaunch.pane_env`: no API key, no parent-session markers) with 
 (own session, no pipes: output to `handoff.log`). After `TIMEOUT` its whole tree is killed (`proctree.kill_tree`,
 identity-checked), as is one the board server lost track of (it restarted: found by its tag).
 
-The file lives in the pane's own dir under `~/.ccbridge/term` (`mast_protect.term_paths`: no worker may read or
+The file lives in the pane's own dir under `~/.ccbridge/term` (`worker_sandbox.term_paths`: no worker may read or
 write it) and is accepted only when this request wrote it (review F03): a regular file of ours (not a link), modified
 after the request, whose first line is `MARK <nonce>` with this request's random nonce.
 

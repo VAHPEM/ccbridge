@@ -238,6 +238,8 @@ def cmd_doctor(args):
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "board started by launchd", f"could not tell: {e}")
     _mac_row(row)
+    from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO
+    doctor_rows(row)
     _coach_row(cfg, row)
     from .cli_stray import stray_rows
     stray_rows(row)     # pol-rev5 F4: started while a job ran, outside its dir, alive after it ended

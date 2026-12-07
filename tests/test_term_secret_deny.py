@@ -14,7 +14,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import Base  # noqa: E402
 from test_mast_rev5 import Rev5Unit  # noqa: E402
 
-from ccbridge import mast_protect, mast_sandbox, runner  # noqa: E402
+from ccbridge import mast_protect, mast_sandbox, runner, worker_sandbox  # noqa: E402
+
+try:
+    import tomllib  # noqa: F401
+    TOMLLIB = True
+except ImportError:     # macOS /usr/bin/python3 (3.9): as in test_mast_auto, the fake mast CLI has no Python either
+    TOMLLIB = False
+WIRES = unittest.skipUnless(TOMLLIB, "the --mast wiring checks its policy copy with tomllib (Python 3.11+)")
 
 
 def _settings_of(cmd):
@@ -37,6 +44,7 @@ class TermSecretDenyMast(Rev5Unit):
             for rule in (f"Read({r})", f"Read({r}/**)", f"Edit({r})", f"Edit({r}/**)"):
                 self.assertIn(rule, deny)
 
+    @WIRES
     def test_term_secret_deny_mast_sandbox_read_and_write(self):
         term = self.ccb / "term"
         (term / "overrides").mkdir(parents=True)
@@ -44,6 +52,7 @@ class TermSecretDenyMast(Rev5Unit):
         self.wire()
         self._check(str(term))
 
+    @WIRES
     def test_term_secret_deny_mast_before_the_dir_exists(self):
         # a job wired before the board's first login still denies the dir that login creates
         self.assertFalse((self.ccb / "term").exists())
@@ -56,9 +65,9 @@ class TermSecretDenyMast(Rev5Unit):
         link = self.root / "ccb-link"
         os.symlink(real, link)
         os.environ["CCBRIDGE_HOME"] = str(link)     # Rev5Unit's patch.dict restores it
-        paths = mast_sandbox.mast_protect.term_paths()
+        paths = worker_sandbox.term_paths()
         self.assertEqual(paths, [str(link / "term"), os.path.realpath(str(real / "term"))])
-        rules = mast_sandbox.term_secret_rules()
+        rules = worker_sandbox.term_secret_rules()
         for p in paths:
             self.assertIn(f"Read(/{p}/**)", rules)
             self.assertIn(f"Edit(/{p}/**)", rules)
@@ -80,7 +89,7 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
             os.environ["CCBRIDGE_HOME"] = self.old
 
     def test_term_secret_deny_rules_cover_read_and_edit_in_home_form(self):
-        rules = mast_sandbox.term_secret_rules()
+        rules = worker_sandbox.term_secret_rules()
         for rule in ("Read(~/.ccb-test-not-created/term/**)", "Edit(~/.ccb-test-not-created/term/**)",
                      "Read(~/.ccb-test-not-created/term)", "Edit(~/.ccb-test-not-created/term)"):
             self.assertIn(rule, rules)
@@ -91,13 +100,13 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
         st = _settings_of(cmd)
         _assert_deny_only(self, st)
         deny = st["permissions"]["deny"]
-        self.assertEqual(deny[:len(mast_sandbox.term_secret_rules())], mast_sandbox.term_secret_rules())
-        for rule in mast_protect.term_bash_rules() + mast_protect.worker_mcp_rules():
+        self.assertEqual(deny[:len(worker_sandbox.term_secret_rules())], worker_sandbox.term_secret_rules())
+        for rule in worker_sandbox.term_bash_rules() + worker_sandbox.worker_mcp_rules():
             self.assertIn(rule, deny)
 
     def test_term_secret_deny_bash_rules_name_the_dir(self):
         """R2 A03: every worker's settings deny Bash command lines naming the Terminal dir (best effort)."""
-        rules = mast_protect.term_bash_rules()
+        rules = worker_sandbox.term_bash_rules()
         for rule in ("Bash(*~/.ccb-test-not-created/term*)", "Bash(*$HOME/.ccb-test-not-created/term*)",
                      "Bash(*${HOME}/.ccb-test-not-created/term*)",
                      f"Bash(*{os.path.expanduser('~/.ccb-test-not-created/term')}*)",
@@ -125,14 +134,14 @@ class TermSecretDenyRunnerArgs(unittest.TestCase):
             self.assertIn("Bash(*board.secret*)", deny)                      # the term denies stay
 
     def test_worker_mcp_deny_config_list_and_allow(self):
-        rules = mast_protect.worker_mcp_rules({"worker_mcp_deny": ["x-files", "bad name;"],
+        rules = worker_sandbox.worker_mcp_rules({"worker_mcp_deny": ["x-files", "bad name;"],
                                                "worker_mcp_allow": []})
         self.assertEqual(rules, ["mcp__x-files", "mcp__x-files__*"])
-        rules = mast_protect.worker_mcp_rules({"worker_mcp_allow": ["desktop-commander"]})
+        rules = worker_sandbox.worker_mcp_rules({"worker_mcp_allow": ["desktop-commander"]})
         self.assertNotIn("mcp__desktop-commander", rules)
         self.assertIn("mcp__plugin_desktop-commander_desktop-commander__*", rules)
-        self.assertEqual(mast_protect.worker_mcp_rules({"worker_mcp_deny": "oops"}),
-                         mast_protect.worker_mcp_rules({}))                   # a malformed value: the default
+        self.assertEqual(worker_sandbox.worker_mcp_rules({"worker_mcp_deny": "oops"}),
+                         worker_sandbox.worker_mcp_rules({}))                   # a malformed value: the default
 
     def test_term_secret_deny_beacon_job_settings_after_extra(self):
         cmd = runner.beacon_command(self.META, "APPENDED")
@@ -160,6 +169,21 @@ class TermSecretDenyEndToEnd(Base):
         watch = [json.loads(x) for x in self.beacon_log.read_text().splitlines()][-1]
         extra = watch[watch.index("--extra") + 1:]
         self.assertIn(f"Edit(/{self.home}/term/**)", _settings_of(extra)["permissions"]["deny"])
+
+
+class WorkerSandboxShims(unittest.TestCase):
+    def test_moved_names_stay_importable_from_mast_modules(self):
+        # W1-T1: the old homes re-export the very same objects until the last wave
+        for mod, names in ((mast_sandbox, ("term_secret_rules", "worker_settings", "write_worker_settings",
+                                           "logfilter_file", "mcp_opt_in", "mcp_trimmed", "_connectors", "_read_obj",
+                                           "_names", "worker_mcp_servers", "mcp_args", "strips_beacon", "mcp_env")),
+                           (mast_protect, ("term_paths", "term_bash_rules", "worker_mcp_rules", "_x", "both",
+                                           "CCB_NAMES"))):
+            for n in names:
+                self.assertIs(getattr(mod, n), getattr(worker_sandbox, n), n)
+        with open(worker_sandbox.__file__, encoding="utf-8") as fh:
+            src = fh.read()
+        self.assertNotRegex(src, r"(?m)^\s*(from|import)\s.*\bmast")
 
 
 if __name__ == "__main__":

@@ -752,13 +752,52 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** planning an experiment on the code past reviews saw. **Showed up:** REQ-17 was canceled: replaying the
   workers' Edit / Write calls rebuilt 0 of 61 defect tasks, because workers write files mostly via Bash.
 - **Rule:** snapshot the pre-review diff (`git diff` plus untracked files) when the review is created (REQ-20, the
-  prospective redesign). `review new` does not save one yet: take it by hand while REQ-20 needs it.
+  prospective redesign): `review new` saves it before the review job starts (`review_snap.take`;
+  `test_g11c_snapshot_taken_before_the_review_job_starts`).
 
 ### G-11 `watch` says "candidate to verify" while the automatic verify runs
 - **Trap:** beacon records a candidate as `pending_verification` before it runs the verify, and the board counts every
   pending one. **Showed up:** a "candidate to verify" line about 10 s before the verifier accepted the problems itself.
-- **Rule:** no code prevents it yet. For a problem that has a verify command, act only if it is still pending after
-  about two minutes (longer when `verify_timeout` is).
+- **Rule:** a candidate whose problem has a verify is not reported until the run's `verify_timeout` plus a margin has
+  passed since it was proposed (`orch_board.verifying`; the board says `verifying P<n>`).
+
+### G-11 a Monitor filter held events back
+- **Trap:** piping `ccbridge watch` into `grep --line-buffered` in a Monitor. In Claude Code's shell `grep` is a
+  function wrapping ugrep, which can hold the last line until the next one (or EOF) despite the flag.
+- **Showed up:** 4 events missed over about 3 h on 7 Dec (job ends, a review's end, a `merge_conflict`), while a fresh
+  `watch` printed them at once and a probe calling the watch round directly got the last on time. Re-measured 8 Dec:
+  of two matching lines 3 s apart, the second came out only at EOF (4 s late); with `command grep`, at once.
+- **Rule:** `command grep --line-buffered` in a Monitor pipeline, or no filter (`watch` prints only what needs the
+  orchestrator): the skill, section 4. Suspect the pipeline before `watch`.
+
+### G-11 an empty glob started the whole suite
+- **Trap:** a test list built from a shell glob. In zsh a pattern with no match aborts the substitution, the list is
+  empty, and pytest given no files runs everything.
+- **Showed up:** the whole suite started on both pythons in a task's worktree beside live jobs; stopped within 10 min.
+- **Rule:** `setopt nullglob` and refuse an empty list before calling pytest: the skill, section 7.
+
+### G-11 the queue's `merge_conflict` on its first G-11 task
+- **Showed up:** the REQ-16 task (`auto_round`, verify lint) got `merge_conflict` because main had moved
+  (`orch_tasks.py`, `docs/ARCHITECTURE.md`); main stayed unchanged.
+- **What prevents a bad merge:** the queue merges or refuses, never resolves. The worker ran
+  `git merge --no-commit --no-ff main`, resolved, left it staged; the task was enqueued again and merged after the
+  suite passed on exactly that tree (`test_g11c_threeway_true_overlap_is_still_a_conflict`).
+
+### G-11 the automatic review apply skipped the checks of the automatic continue
+- **Trap:** two automatic routes to the same `continue`, each with its own idea of "ready".
+- **Showed up:** the `auto_round` review: F1, the review apply continued an implementer waiting for Ve or with a
+  candidate or question open; F2, the round started jobs while a live job waited for the usage limit.
+- **Rule:** both routes share `orch_auto.held_back` and `_quiet`, and the round starts nothing during a usage wait
+  (`test_g11c_auto_review_leaves_an_implementer_continue_ready_refuses`,
+  `test_g11c_auto_continue_none_during_a_usage_limit_wait`). A new automatic route reuses the same check.
+
+### G-11 an approved design's premise was already outdated
+- **Trap:** building an approved item from the analysis' description of the code.
+- **Showed up:** REQ-16 (b) asked for a 3-way apply retry in the queue; the merged queue had no `git apply` step and
+  already merged each prepared commit 3-way (`mergeq_patch.build`). The worker asked before building; the answer was
+  no code, two tests pinning the behaviour (`test_g11c_threeway_*`).
+- **Rule:** re-check a spec's code pointers against current main before building (feasibility first), above all when
+  other tasks merged since the analysis.
 
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
 

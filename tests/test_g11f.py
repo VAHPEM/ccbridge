@@ -162,9 +162,9 @@ class TestNoLoop(CtxBase):
         new = "99999999-2222-3333-4444-555555555555"
         termctxrestart.started(self.key, 1, SID)
         self.tokens = 40000                                     # the new conversation starts small ...
+        d = self.idle_pane()
+        self.fork(GOOD)       # before the `with`: fork's own session_id patcher must not outlive (and restore) ours
         with mock.patch.object(termctx, "session_id", lambda repo, pane: new):
-            d = self.idle_pane()
-            self.fork(GOOD)
             self.assertEqual(self.check(), "fresh")
             self.assertFalse(termctxrestart.marked(self.key, 1, new))
             self.tokens = 120000                                # ... and grows past the threshold by itself

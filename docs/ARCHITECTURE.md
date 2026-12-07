@@ -33,6 +33,10 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
+| `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
+| `ccbridge/orch_auto.py` | REQ-16's automatic round (section "Automatic round"): `auto_round(cfg, window)` -> (tick lines, watch items), called by the Factory `tick`; `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the job id). |
+| `ccbridge/orch_trigger.py` | the logged `continue` (REQ-16 C1): `capture(t)` before the start -> `Logger.log(job, lines)` after it writes `## <time> · continue <id>` + one `key=value; ...` line; `trigger(t, since)` (the last `TRIGGERS` op since the job end), `last_decision`, `pane()` (pane number / dir from the PTY-host ancestry), `auto_mode()` (a thread-local: continues inside are `mode=auto`), `repo_on(cfg, t)` (config `auto_round`). |
+| `ccbridge/orch_vlint.py` | `task new`'s verify lint (REQ-16 C3): `parse` (beacon's checklist numbering, `orch_decisions._ITEM` / `_INNER`), `allowed` (`--allow-passing P<n>[,P<n>]`, an id without a verify refused), `timeout_of` (`--set verify_timeout=`, `beacon_defaults`, beacon's 100 s), `lint` (scratch detached worktree at `--base` / HEAD with `worktree_links` / `--link`, or the checkout for `--worktree no` / no git; each verify through `ledgerio.run_check`; a pass not allowed -> `OrchestratorError`, nothing created). |
 | `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by older queued tasks) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_start_lock.py` (`test_start_lock_*`) |
 | `ccbridge/tasks.py` | the dossier: `task.json`, `spec.md`, `checklist.md`, `decisions.md`, `progress.md`; task status derived from the last job (stored `queued` / `failed_to_start` and the FINAL ones win; an old race-era dossier reads as a plain task); `Task.ask_ve(question, clear)` (task.json `needs_ve` = {question (whitespace collapsed), since} set or removed inside `Task.update`, logged `ask-ve` in `decisions.md`; a no-op clear logs nothing; refused for a FINAL task); `Task.update(_change=None, **fields)` / `add_job` read-modify-write `task.json` under the flock `task.lock` (`jobs.locked`), `_change(data)` computed inside it; `new_task(task_id=)` (exactly this id), `new_id_base`; `task.json` `plan` (the plan a task belongs to) / `links` (a plan's `{"P<n>": task id}`), read by the run board |
 | `ccbridge/ledgerio.py` | the orchestrator's channel into beacon's ledger: a helper run by beacon's python, every write as actor `orchestrator`, `state` (incl. `proposed`, `last_change_ts`: the events.ts of the problems' highest `updated_seq`), `accept_problem` (beacon's `Ledger.accept_problem`), `add_problem` (one call: `propose_problem` + `accept_problem` when it comes back proposed + `set_verify_cmd`; a step that fails after the problem exists is returned as `failed_step` / `error`, never lost), `set_verify` (`set_verify_cmd`), `run_check` (a verify pre-check: `sh -c` in a cwd with a given env, own session, `_kill_group` on timeout, which returns the output so far), `check_context` (the `config` op also returns `Ledger.workdir()`), `helper_env` (the helper's env: ours minus a Terminal pane's `PANE_VARS`, `termlaunch.SESSION_MARKERS` and `API_KEYS`, + PYTHONPATH = beacon_home; `run_check` strips them too), `config` (effective + what the run set itself) / `set_config` (beacon's coercion and validation); every op but `state` / `config` / `set_config` rewrites the run's `graph.json` (beacon's `write_board`, which the run board reads; a failure never blocks the write); the helper runs in its own session with a fresh kill tag in its environment (`_popen_tagged`: `CCBRIDGE_KILL_TAG`, appended to an inherited one) and a timeout or any exception kills it through `_kill_group` → `ccbridge/proctree.py` `kill_tree` (`_ps_table` = `proctree.ps_table`, the tests' seam): members = the helper's descendants by ppid, also in a session / process group of their own (beacon's verify child runs with `start_new_session`), plus this user's processes whose environment carries the tag (`ps -A -E -ww -o pid=,ppid=,pgid=,lstart=,command=`; re-parented ones) and their descendants; frozen by SIGSTOP in rounds of fresh snapshots, then one snapshot after every stop decides: identity = pid + `lstart`, a changed / unknown one is resumed (SIGCONT) and never killed; then SIGKILL to the groups members lead, each member and the helper's group; a helper already reaped (`returncode` set) is never signalled; without ps the helper's group only) and reaps it; `run_check` the same; `op_timeout`: `propose` (runs the verify command) gets the run's `verify_timeout` + `VERIFY_MARGIN`, every other op `SHORT_TIMEOUT`; `timeout_message` (op, limit; for every propose timeout: verify may still have been running, probably `pending_verification`, `ccbridge verify` / `ccbridge config TASK verify_timeout=`); `ensure_server` / `server_url` / `_probe` / `_answers` / ... re-exported from `boardserver` (callers and tests use `ledgerio.X`) |
@@ -442,6 +446,55 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   worker sees them in its ledger); REV not final -> `finish_task(commit=False)`. A failed continue / finish is
   reported with its next step (exit 1) and undoes nothing. Prints one line per finding and the next step.
 
+## Automatic round, logged continue, verify lint (G-11 C, REQ-16)
+REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C4). Four automations:
+- **Automatic round** (`orch_auto`), config `auto_round` = {repo name: true} (default `{}`: off everywhere; `mergeq.name_of`
+  of the task's repo). Every Factory `tick` (so every pane's `watch` round) runs it after the merge queue's step. (i) A
+  review task (`review_of`) in status `review` whose ledger is settled (`orch_auto._settled`, no question / candidate /
+  proposal), whose implementer is open and whose review folder keeps the contract -> `orchestrator.review_apply` (B2:
+  demos, problems, `## Round N`, continue, review finished `--no-commit`). (ii) A task whose last beacon job ended
+  `needs_human` / `ended` (why not a stall `STALL_WHYS` nor `usage_limit`; never `failed` / `stopped` / `lost`), status
+  `needs_orchestrator`, no `needs_ve` / `req` / held / `race_lost_to` / error, the ledger with no question, candidate or
+  proposal and at least one `todo` / `in_progress` problem, a trigger op (`orch_trigger.TRIGGERS`) logged since the job
+  end, and the last decisions.md entry since then at least `auto_round_grace` s old (default 120; the orchestrator may be
+  between an answer and a spec edit) -> `orchestrator.continue_task`. Each is claimed once in task.json under its flock
+  (`auto_review` on the review task; `auto_continue` = the ended job's id on the implementer) before acting, so two
+  panes' ticks and a manual `review apply` (its `review.lock`, idempotent per finding) / `task continue` (refused once
+  the job runs; a manual continue also sets `auto_continue` for the job end it continues) give one result (LESSONS
+  "Automatic actions race with manual ones"). A ledger that says "not yet" is asked again for that job end only after
+  `orch_auto.RECHECK` s (a watch ticks every few seconds); any error of one task is its watch line, never the end of the
+  tick. A failed action is not retried: its
+  line says what to do. It never verifies, accepts or rejects anything. Output: a tick line and a watch line
+  `<task>: auto: applied review ... / continued <id> (trigger ..., N s ago) / could not continue ...` (signal
+  `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
+- **Logged continue** (`orch_trigger`): `continue_task` captures the last job's end and trigger before it starts
+  anything and, once the start or queueing succeeded, logs `## <time> · continue <id>` with ONE body line
+  `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<n>[; pane_id=<dir>]` (`-` for none;
+  `trigger=manual (no logged trigger)`, also when the last job has no end time; triggers: `answer #n`, `verify`, `reject`, `accept`, `reject problem`,
+  `problem add`, `set verify`, `review apply`). The pane is the Terminal pane whose PTY host is our ancestor (the
+  ancestry `refuse_inside_worker` uses), so measures can attribute decisions to panes. Eureka's `flowstats.py` reads
+  these keys: keep them.
+- **Verify lint** (`orch_vlint`, `cli_tasks.cmd_task_new` before `create_task`):
+  every checklist `verify:` runs once on the base (a scratch detached worktree with the task's links, removed after;
+  the checkout for `--worktree no`), in the environment beacon's verify gets (`orch_problems.check_env`), read like
+  beacon's checklist (`[x]` items are done: not linted; an item's last `verify:` wins); a worker is refused before
+  anything runs. One that passes refuses the task (exit 2, the problems named) before anything
+  exists: no dossier, worktree, branch or run; `--allow-passing P<n>` lets it pass. Timeouts and failures pass;
+  problems without a verify are skipped; plans and `create_task` callers (review, token audit) are not linted.
+- **Candidates beacon is still verifying** (`orch_board.verifying`): a pending candidate whose problem has a verify
+  and was proposed (ledger time, `pending_ts`) less than the run's `verify_timeout` + `ledgerio.VERIFY_MARGIN` ago is
+  not "to verify" yet: no attention, signal or watch line, the board line says `verifying P<n>`; reported once still
+  pending after that, or at once without a verify. `orch_auto` still reads it as pending (never continues).
+- **A failed merge names its suite output** (`mergeq.event_line`): `(suite output: <runs/<batch>-<n>.out>)` on the
+  merge_failed line of tick / watch / `merge status`, for a single failure and each bisected culprit (its own run).
+- **Merge queue, 3-way** (REQ-16 (b)): `mergeq_patch.build` already merges each prepared commit with `git merge`
+  (a 3-way merge from the task's base, like `worktree.merge_into`), so a task whose hunks differ from main's merges
+  and a true overlap is `conflict`; no `git apply` step exists to retry (tests `g11c and threeway`).
+- **Pre-review snapshot** (`review_snap`): `review new` picks the review's id first, writes
+  `<impl>/reviews/<id>/pre/` (layout of `g11_snap.sh`), then creates and starts the review task with that id; a
+  refused / failed creation that left no task removes it (never a snapshot another `review new` took). `review apply` copies the review folder next to `pre/`
+  (`_copy`: `findings.json` last, the "copied" marker).
+
 ## Invariants in full
 
 CLAUDE.md states each invariant in short; this is the full text, with names, seams and tests.
@@ -603,7 +656,13 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   gets the worker's environment (`runner.child_env()` + beacon watch's + the MCP config's env block), a plan the helper's
   (`ledgerio.helper_env`), each apart from the check's own `CCBRIDGE_KILL_TAG`); exit 0 is refused before anything is written unless `--allow-passing`. Refusals that need no
   verify run (unknown / done / abandoned problem, a duplicate title by beacon's `_norm_title`) come before it. A review round's findings become
-  NEW problems this way (reopened ones keep a verify that already passes on the old code).
+  NEW problems this way (reopened ones keep a verify that already passes on the old code). `task new` lints its
+  checklist the same way (`orch_vlint`: every `verify:` on the base, before anything exists; `--allow-passing P<n>`).
+- **Automatic actions are claimed once and decide nothing a human check owns** (`orch_auto`, config `auto_round`, off
+  by default): only orchestrator processes run them (`tick` / `watch`, guarded by `refuse_inside_worker`, and the
+  commands they call guard again); each item is claimed under its task.json flock before acting (`auto_review`,
+  `auto_continue` per job end); they never verify, accept or reject a candidate (REQ-16 C4); every `continue`, manual or
+  automatic, is logged in decisions.md with its trigger (`orch_trigger`).
 - **Plans never touch a checkout** (no worktree, wiring or commit) and never count as open tasks on a
   repo.
 - **`ccbridge log` is the one command a worker may run** past `refuse_inside_worker()` (`cli_log.cmd_log` calls no

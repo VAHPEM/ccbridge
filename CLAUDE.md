@@ -17,7 +17,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
 | `__init__.py` / `__main__.py` | `__version__` / `python -m` |
-| `cli.py` | facade: `main` (exit codes 1 failed / 2 usage or refused / 3 running), re-exports every `cli_*` name |
+| `cli.py` | facade: `main` (exit 1 failed / 2 refused / 3 running), re-exports `cli_*` |
 | `cli_parser.py` | `build_parser`: argparse of every command, in help order |
 | `cli_base.py` | shared CLI helpers |
 | `cli_jobs.py` | single jobs and job readers |
@@ -36,32 +36,33 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_finish.py` / `orch_trailers.py` | finish (checks, commit, merge), abandon, teardown / trailers |
 | `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
-| `orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
-| `orch_review.py` / `cli_review.py` / `review_check.py` | `review new` / `apply`; findings contract |
+| `orch_problems.py` | ledger review, `problem add` / `set-verify` |
+| `orch_review.py` / `cli_review.py` / `review_check.py` / `review_snap.py` | `review new` / `apply`; findings; pre-review snapshot |
+| `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round in `tick` / logged `continue` / `task new` verify lint |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
-| `ledgerio.py` | the channel into beacon's ledger (beacon's python); re-exports `boardserver` |
+| `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's process tree |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host, DEC modes, WebSocket |
 | `termsess.py` / `termctx.py` / `termrestart.py` / `termscan.py` / `termhook.py` / `termask.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
-| `webterm.py` | Terminal endpoints (`/api/term/*`): login, request checks, WebSocket bridge |
+| `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |
-| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API + CSP, runs.json, its cache, reads, usage, eureka.json, deltas, writer |
+| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API, CSP, runs.json and its parts |
 | `jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
 | `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parsing |
 | `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
-| `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka: `~/.ccbridge/eureka/` writer / role gate / experiment analysis |
-| `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req`, `eureka` / `idea` / REQs in tasks / cancel abandons their tasks |
+| `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka store / role gate / analysis |
+| `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req` / `idea`, REQ tasks, cancel |
 | `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
-| `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token text |
+| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget |
+| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos and their pane data |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build + suite, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
@@ -72,7 +73,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, taint, drift; bare strip; takeover; repo-test; wiring |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer, `log`, reads, Mast audits, API |
-| `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, `board_repo_dialog.js`, Log `logs.js`, `vendor/xterm/`) |
+| `ccbridge/web/` | board page, Terminal, Log `logs.js` (ARCHITECTURE) |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety checks, PTY / board-start code |
 
@@ -127,8 +128,10 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
   never touches a job.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
-- **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` run it first unless
-  `--allow-passing`).
+- **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s
+  checklist run it first unless `--allow-passing`).
+- **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
+  reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
 - **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
   (stripped; markers live in `decisions.json`); decision warnings never block.
 

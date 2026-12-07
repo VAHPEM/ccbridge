@@ -61,8 +61,8 @@ def event_line(item, sig):
         key = "task total" if rest == "task" else f"job {rest.partition(':')[2]} "
         what = next((jobtokens.watch_text(tid, p.strip(), LINE_MAX) for p in att.split(";")
                      if p.strip().startswith("token alert") and key in p), f"token alert: `ccbridge task show {tid}`")
-    elif kind == "audit":                # token audit: auto_off / Ask-Ve / held follow-up (`tokaudit_tick`)
-        return _cut(att)
+    elif kind in ("audit", "auto"):      # token audit (`tokaudit_tick`) / the automatic round (`orch_auto`)
+        return _cut(att if kind == "audit" else f"{tid}: {att}")
     elif kind == "state":
         st = rest.split(":", 1)[0]
         if st in ("queued", "waiting_req"):

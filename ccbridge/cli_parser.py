@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_ab, cli_audit, cli_log, cli_merge, orch_mast, orchestrator
+from . import __version__, cli_ab, cli_audit, cli_log, cli_merge, orch_mast, orch_vlint, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -95,6 +95,7 @@ def build_parser():
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)
+    orch_vlint.add_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")

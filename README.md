@@ -855,6 +855,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
@@ -1046,6 +1047,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
+| `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`

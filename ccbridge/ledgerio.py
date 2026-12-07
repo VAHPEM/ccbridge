@@ -53,7 +53,9 @@ try:
     elif op == "state":
         probs = rows(L.problems())
         out = {"questions": rows(L.questions("open")), "problems": probs,
-               "pending": [p for p in probs if p["status"] == "pending_verification"],
+               "pending": [dict(p, pending_ts=last_change_ts(L, [p])) for p in probs
+                           if p["status"] == "pending_verification"],      # pending_ts: when it was proposed
+               "verify_timeout": dict(L.config()).get("verify_timeout"),
                "proposed": [p for p in probs if p["status"] == "proposed"],
                "integrity": list(L.verify_integrity()), "last_change_ts": last_change_ts(L, probs)}
     elif op == "answer":

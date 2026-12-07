@@ -93,6 +93,9 @@ log) answers the run's questions and verifies candidates that have no verify com
   it, evidence_ids: what shows it). The proposal waits for the orchestrator to accept or reject it, so
   do not work on it yet: keep working on the other problems meanwhile. A sub-step of an existing
   problem is a solution or an approach (add_node), never a new problem.
+  Do not propose a problem that is another task's work, already done or decided by the orchestrator, a
+  reviewer's fix (the review loop adds those), a follow-up for later, or a duplicate of one in the ledger:
+  those are rejected. A missing done criterion of THIS task is still yours to propose.
 {browser}{log}{subagents}{tests}{tokens}
 # Task specification
 {spec}

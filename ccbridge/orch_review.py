@@ -11,9 +11,9 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, review_check, tasks
+from . import config, jobs, ledgerio, review_check, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
-from .orch_finish import finish_task
+from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
 from .orch_tasks import continue_task, create_task
 
@@ -115,13 +115,35 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True):
     """`ccbridge review new`: create and start the review task of `impl`. -> (task, report lines)."""
     refuse_inside_worker()
     _open_impl(impl)
-    d = impl.data
-    t, lines = create_task(cfg, d.get("repo") or d["workdir"], f"Review {impl.id}", review_spec(impl, focus, tests),
-                           review_checklist(), worktree_mode="yes", model=model or "", window=window,
-                           plan=d.get("plan"), no_ab=True, extra={"review_of": impl.id})
+    d, title, spec = impl.data, f"Review {impl.id}", review_spec(impl, focus, tests)
+    rid = _free_id(impl, title)
+    try:        # REQ-20: the implementer's pre-review state, before the review job starts
+        review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
+    except FileExistsError:             # another `review new` took this id meanwhile: its snapshot stays
+        raise OrchestratorError(f"refused: another review new is taking {rid} right now; nothing was created")
+    except OSError as e:
+        review_snap.drop(impl, rid)
+        raise OrchestratorError(f"refused: the pre-review snapshot failed ({e}); nothing was created")
+    try:
+        t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(), worktree_mode="yes",
+                               model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
+                               extra={"review_of": impl.id})
+    except BaseException:
+        if not (config.tasks_dir() / rid).exists():     # no review task: no snapshot either
+            review_snap.drop(impl, rid)
+        raise
     impl.log_decision("review new", t.id, f"independent review {t.id} started" + (f" (focus: {focus.strip()[:200]})"
                                                                                  if focus else ""), "review loop")
     return t, lines + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
+
+
+def _free_id(impl, title):
+    base = tasks.new_id_base(title)
+    for i in range(100):
+        rid = base if i == 0 else f"{base}-{i}"
+        if not (config.tasks_dir() / rid).exists() and not (impl.p("reviews") / rid).exists():
+            return rid
+    raise OrchestratorError(f"no free task id for {title!r}")
 
 
 # --- apply ---------------------------------------------------------------------------------------------------------
@@ -130,14 +152,21 @@ def _source(rev):
     return os.path.join(wd, "review") if wd else ""
 
 
+def _copied(dest):
+    """The review folder is in the dossier: `findings.json` is copied last (`pre/`, `review new`'s snapshot, is not)."""
+    return os.path.isfile(os.path.join(dest, "findings.json"))
+
+
 def _copy(src, dest):
-    """review/ without the reviewer's copy of the tree (`review/tree/`) into the dossier, once."""
-    if os.path.isdir(dest):
+    """review/ without the reviewer's copy of the tree (`review/tree/`) and a `pre/` into the dossier, once, next to
+    the pre-review snapshot (`review_snap`); `findings.json` last, as the marker."""
+    if _copied(dest):
         return False
-    tmp = dest + ".tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(src, tmp, symlinks=True, ignore=lambda d, names: ["tree"] if os.path.samefile(d, src) else [])
-    os.replace(tmp, dest)
+    shutil.copytree(src, dest, symlinks=True, dirs_exist_ok=True, ignore=lambda d, names: [
+        n for n in names if os.path.samefile(d, src) and n in ("tree", "pre", "findings.json")])
+    tmp = os.path.join(dest, "findings.json.tmp")
+    shutil.copy2(os.path.join(src, "findings.json"), tmp)
+    os.replace(tmp, os.path.join(dest, "findings.json"))
     return True
 
 
@@ -202,7 +231,7 @@ def review_apply(cfg, impl, rev, skips=None, window=True):
     _open_impl(impl)
     _check_pair(impl, rev, skips)
     dest = str(impl.p("reviews") / rev.id)
-    src = dest if os.path.isdir(dest) else _source(rev)
+    src = dest if _copied(dest) else _source(rev)
     if not src or not os.path.isdir(src):
         raise OrchestratorError(f"refused: no review folder of {rev.id} ({src or 'it has no working directory'})")
     found, errs = review_check.check(src)

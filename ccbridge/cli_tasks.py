@@ -41,6 +41,10 @@ def cmd_task_new(args):
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
     title = args.title or title_of(spec, "task")
+    # REQ-16 C3: a verify that already passes on the base refuses the task before anything exists
+    mast_lines = mast_lines + orchestrator.verify_lint(
+        cfg, args.repo, checklist, getattr(args, "allow_passing", None), args.worktree, args.link or [],
+        rq.get("base"), args.set or [])
     t, lines = orchestrator.create_task(
         cfg, args.repo, title, spec, checklist, worktree_mode=args.worktree, links=args.link or [],
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,

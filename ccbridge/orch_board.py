@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
+import time
 
 from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
                resources, stream, tasks, tokaudit_tick)
@@ -13,6 +14,19 @@ STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_bud
 
 
 # --- board / tick --------------------------------------------------------------------------------
+def verifying(s, now=None):
+    """The pending candidates beacon's own verify may still be checking: their problem has a verify command and
+    they were proposed less than the run's verify_timeout + ledgerio's margin ago (no result yet: still pending).
+    Not the orchestrator's move yet; reported once still pending after that, or at once without a verify."""
+    try:
+        window = float(s.get("verify_timeout")) + ledgerio.verify_margin()
+    except (TypeError, ValueError):
+        window = ledgerio.BEACON_VERIFY_TIMEOUT + ledgerio.verify_margin()
+    now = time.time() if now is None else now
+    return [p for p in s.get("pending") or () if p.get("verify_cmd")
+            and isinstance(p.get("pending_ts"), (int, float)) and now - p["pending_ts"] < window]
+
+
 def _ctx(run):
     f = digest._latest_session_file(run) if run else None
     if not f:
@@ -46,7 +60,9 @@ def task_view(cfg, t, held=None, queued=None, st=None):
     if d.get("beacon_run") and os.path.exists(os.path.join(d["beacon_run"], "ledger.db")) and st not in tasks.FINAL:
         try:
             s = ledger_state(cfg, t)
-            v.update(questions=s["questions"], pending=s["pending"], problems=s["problems"],
+            busy = verifying(s)
+            v.update(questions=s["questions"], pending=[p for p in s["pending"] if p not in busy], verifying=busy,
+                     problems=s["problems"],
                      proposed=s.get("proposed") or [p for p in s["problems"] if p["status"] == "proposed"])
         except ledgerio.LedgerOpError as e:
             v["error"] = str(e)
@@ -111,7 +127,7 @@ def attention(v):
 
 def waits_for_finish(v):
     """All problems settled and nothing else open: the task only waits for the orchestrator's `task finish`."""
-    if v["questions"] or v["pending"] or v.get("proposed") or v["error"]:
+    if v["questions"] or v["pending"] or v.get("verifying") or v.get("proposed") or v["error"]:
         return False
     if v["status"] == "review":
         return True
@@ -149,6 +165,7 @@ def _line(v, indent="  "):
             f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
             f"p{len(v['proposed'])}"
             + (_req_mark(v["req"], v.get("req_state")) if v.get("req") else "")
+            + (f" · verifying {','.join(p['id'] for p in v['verifying'])}" if v.get("verifying") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
@@ -308,6 +325,9 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick
         started += merge_tick()             # a runner for each merge queue with work (a lost batch re-runs)
+        from .orch_auto import auto_round
+        more, extra = auto_round(cfg, window)       # REQ-16: config auto_round (off by default); `auto:` items
+        started += more
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None

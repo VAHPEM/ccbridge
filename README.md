@@ -447,6 +447,10 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
   with that REQ; `tick` and `watch` emit one line per warning once (signal
   `decision:<plan>:<step>:<warning>`, open plans and steps not done), `board` one NEEDS YOU line per plan
   (the count and `ccbridge plan decisions PLAN`). They read `decisions.json` and the REQ store only.
+  Decision badges on the run board's plan view: each wave step shows its marker (`REQ-12 · adopt`, `no-req`
+  with the reason on hover, a faint `build`) and, while not done, a ⚠ warning (the full line on hover); the
+  plan's header counts the warnings (`ccbridge_decisions` on `/api/run/<plan>.json`, cached by file stats). A step note beacon's graph.json cut at 1500 chars is read in full from the plan's
+  `checklist.md`; a step added mid-run (`problem add`) has no checklist line, so only its cut text is checked.
 - **Plans never touch a checkout**: no worktree, no wiring, no commit; `task finish PLAN` just closes
   it, and an open plan does not push a task on the same repo into a worktree.
 - **Verify commands of a plan get 600 s.** `plan propose` runs the problem's verify command at once,

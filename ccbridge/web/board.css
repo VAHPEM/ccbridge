@@ -120,6 +120,11 @@ overflow-wrap:anywhere;white-space:normal}
 .job .js{color:var(--mu);font-size:12px;-webkit-line-clamp:1;line-clamp:1}
 .job .d{color:var(--mu);font-size:12px;white-space:nowrap}
 .job.on{border-color:var(--ac)}.job.ghost{border-style:dashed;color:var(--mu);background:transparent}
+/* decision markers (webapi.plan_graph): REQ / no-req badge, build subtle, a warning in the warning colour */
+.job .jm{display:flex;flex-wrap:wrap;gap:4px;font:11px/16px var(--m)}
+.job .dm{border:1px solid var(--bd);border-radius:2em;padding:0 6px;color:var(--mu);white-space:nowrap}
+.job .dm.req{color:var(--ac);border-color:var(--ac)}.job .dm.build{border-color:transparent;padding:0;opacity:.6}
+.job .dw{color:var(--run);overflow-wrap:anywhere}.sum .dsum b{color:var(--run)}
 /* steps and log panels */
 .st{display:grid;grid-template-columns:18px 22px minmax(44px,max-content) minmax(0,1fr) auto;gap:8px;align-items:center;
 padding:8px 16px;border-top:1px solid var(--bdm);cursor:pointer}

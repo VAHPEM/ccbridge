@@ -242,9 +242,29 @@
       verdict: str(e.verdict), why: str(e.why) }));
     const stops = (Array.isArray(g.stops) ? g.stops : []).filter(isObj).map((s) => ({
       ts: num(s.ts), said: str(s.said), verdict: str(s.verdict), reply: str(s.reply) }));
-    return { title: str(g.title), nodes, questions, events, stops, paused: g.paused === true };
+    return { title: str(g.title), nodes, questions, events, stops, paused: g.paused === true,
+      decisions: normDecisions(g.ccbridge_decisions) };
+  }
+  /** The plan's decision markers and warnings (webapi.plan_graph: `ccbridge_decisions` on /api/run/<plan>.json), null
+   *  without: {steps: {P3: {kind, req, state, verdict, reason}}, warnings: {P5: [{code, text}]}, count}. */
+  function normDecisions(d) {
+    if (!isObj(d)) return null;
+    const steps = new Map(), warnings = new Map();
+    for (const [k, e] of Object.entries(isObj(d.steps) ? d.steps : {})) {
+      if (validProblemId(k) && isObj(e) && ["req", "no_req", "build"].includes(e.kind)) {
+        steps.set(k, { kind: e.kind, req: str(e.req), state: str(e.state), verdict: str(e.verdict), reason: str(e.reason) });
+      }
+    }
+    for (const [k, ws] of Object.entries(isObj(d.warnings) ? d.warnings : {})) {
+      const l = validProblemId(k) && Array.isArray(ws) ? ws.filter(isObj).map((w) => ({ code: str(w.code), text: str(w.text) }))
+        .filter((w) => w.code) : [];
+      if (l.length) warnings.set(k, l);
+    }
+    let count = 0;
+    for (const l of warnings.values()) count += l.length;
+    return { steps, warnings, count };
   }
 
   Object.assign(B, { normalizeEureka, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, applyDelta, normalizeRuns,
-    normalizeGraph });
+    normalizeGraph, normDecisions });
 })();

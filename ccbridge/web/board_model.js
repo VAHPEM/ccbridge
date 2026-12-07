@@ -3,7 +3,7 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { PAGE_ROWS, CLI_HINT_RE, KINDS, SIDES, hasOwn, isStr, str, byPid, validRunId, validProblemId, validProject,
-    parseWave, stripTitle, timeOf, isRunning, planOf, fmtWhen } = B;
+    parseWave, stripTitle, timeOf, isRunning, planOf, fmtWhen, words } = B;
 
   // ---- relations
   /** A plan's tasks: linked from a step, or naming it as plan / inferred_plan; newest first. */
@@ -321,7 +321,29 @@
     return items;
   }
 
-  Object.assign(B, { tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
+  // ---- decision markers (webapi.plan_graph)
+  const WARN_WORDS = { unmarked: "no decision marker", req_canceled: "REQ canceled", req_failed: "REQ failed" };
+  /** A step's marker badge: {text, cls, title} (title: the hover text), null without a marker. */
+  function decisionBadge(dec, pid) {
+    const e = dec && dec.steps.get(pid);
+    if (!e) return null;
+    if (e.kind === "req") {
+      const st = e.verdict || e.state;
+      return { text: e.req + (st ? " · " + st : ""), cls: "dm req",
+        title: "decided by Eureka " + e.req + (e.state ? ": " + e.state : "") + (e.verdict ? ", verdict " + e.verdict : "") };
+    }
+    if (e.kind === "no_req") return { text: "no-req", cls: "dm noreq", title: "decided without a REQ: " + (e.reason || "no reason given") };
+    return { text: "build", cls: "dm build", title: "not a decision (build step)" };
+  }
+  /** A step's warnings as {text, title}, null without: the short words shown and the full lines on hover. */
+  function decisionWarn(dec, pid) {
+    const ws = dec && dec.warnings.get(pid);
+    if (!ws) return null;
+    return { text: "⚠ " + ws.map((w) => (hasOwn(WARN_WORDS, w.code) ? WARN_WORDS[w.code] : words(w.code))).join(", "),
+      title: ws.map((w) => w.text || w.code).join("\n") };
+  }
+
+  Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
     handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });

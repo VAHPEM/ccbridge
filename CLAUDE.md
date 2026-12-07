@@ -69,7 +69,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
 | `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before lab tools / taint marks of `digest`, `result` / task wiring |
 | `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
-| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` | `--mast` integrity (hashes, taint, drift), bare-job strip / takeover / repo-test gate |
+| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, taint, drift; bare strip; takeover; repo-test; wiring |
 | `jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, shared `board_repo_dialog.js` (repo delete / Remove from list), Log `logs.js`, `vendor/xterm/`) |

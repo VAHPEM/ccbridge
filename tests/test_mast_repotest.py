@@ -339,9 +339,10 @@ class TestRepoTestStageThenUpload(RepoTestBase):
         self.assertTrue((home / "mast-stage" / "t1" / "stage").is_dir())
         t = types.SimpleNamespace(id="t1", data={"workdir": str(self.wt), "mast_auto": {"repo_test": {
             "hosts": ["kali"], "commits": [self.base], "base": self.base}}})
-        text = orch_mast.repo_test_paragraph(t)
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(home)}):
+            text = orch_mast.repo_test_paragraph(t)
         self.assertIn("two calls (stage-then-upload)", text)
-        self.assertIn("exactly that local_path", text)
+        self.assertIn("local_path=" + os.path.realpath(got["stage"]), text)
 
     def test_stage_then_upload_dir_under_the_workers_write_deny(self):
         from ccbridge import mast_policy, mast_protect, mast_sandbox

@@ -6,11 +6,10 @@ import subprocess
 import time
 
 from . import config, jobs, ledgerio, proctree
+from .harness import WIRED_FILES   # noqa: F401  (the files beacon's setup-project changes)
 from .runner import beacon_env
 
 
-# Files beacon's setup-project changes; its backups sit next to them as <file>.beacon-bak.
-WIRED_FILES = ("CLAUDE.md", ".mcp.json", ".claude/settings.local.json", ".claude/settings.json", ".claude/beacon")
 WORKER_OPEN = ("todo", "in_progress")
 
 

@@ -19,14 +19,16 @@ staged upload copies; outside the run folder, which beacon's hook keeps every MC
    in the next call's `downloaded` facts) · upload_file, two steps (stage-then-upload): a
    `git archive --format=tar <commit>` tar under `<worktree>/tmp/repo-test/`, named `<vm_dir>/<file>`, where <commit>
    is allowed or a snapshot commit (its only parent is `base`), checked by content (sha256 of the gate's own
-   `git archive` of it, its git isolated from the worktree) on a copy in `stage`, then denied with that copy's path
-   (`stage/<sha256>.tar`); only that exact path (no symlink, a
+   `git archive` of it, its git isolated from the worktree) on a copy in `stage`, then denied with the rule for that
+   copy's path (`stage/<sha256 of the tar>.tar`; no hash to copy: Mast quote-marks one seen in untrusted output);
+   only that exact path (no symlink, a
    regular file, content checked again) is allowed · every other tool -> deny.
 Every reason starts `repo-test:`; the facts carry `rule` (exec, read, start, download, staged, upload, denied-tool,
 no-host, bad-upload, ...) and `host`."""
 import hashlib
 import os
 import re
+import shlex
 import subprocess
 import stat
 import tarfile
@@ -40,30 +42,26 @@ MAX_DOWNLOAD = 32 * 1024 ** 3      # labhand's own default cap
 STAGED = re.compile(r"^[0-9a-f]{64}\.tar$")
 
 
-# The snapshot's path filter (stdin, stdout: NUL-separated): a path whose lstat is refused (a folder the sandbox
-# hides) is no visible change: dropped, so it stays as in the base, named on stderr; every other path passes.
-HIDDEN = ('exec("import os,sys\\nZ=bytes(1)\\nfor p in sys.stdin.buffer.read().split(Z):\\n if not p: continue\\n'
-          ' try: os.lstat(p)\\n except PermissionError: print(repr(os.fsdecode(p)), file=sys.stderr); continue\\n'
-          ' except OSError: pass\\n sys.stdout.buffer.write(p+Z)")')
-
-
 def snapshot_cmd(base):
     """The one command (worktree top, any shell) that makes a snapshot commit of the worktree on `base` and its tar:
     the base tree plus the worker's visible changes (T38): a fresh index seeded from `base` (`git read-tree`), then
     only the paths changed against `base` (`git diff --name-only`, through the real index's stat data, which it never
     writes) and the untracked non-ignored ones (`git ls-files --others --exclude-standard`) are added or removed. A
-    tracked file the sandbox hides (no lstat: `HIDDEN` drops it; or unchanged) stays as in the base; a changed file
-    that cannot be read fails the command (`git update-index` exits non-zero). No ref, no real index touched; its
+    tracked file the sandbox hides (no lstat: `harness.py` drops it; or unchanged) stays as in the base; a changed file
+    that cannot be read fails the command (`git update-index` exits non-zero). The harness's own files are left out
+    and CLAUDE.md goes in without beacon's worker-rules block (`harness.py`, T39). No ref, no real index touched; its
     objects go to tmp/repo-test/objects (the repository's own objects are read through alternates). Prints the
     commit id; the tar is tmp/repo-test/<commit>.tar."""
+    filt = "python3 -I " + shlex.quote(os.path.join(os.path.dirname(os.path.abspath(__file__)), "harness.py"))
     return ('( set -e; mkdir -p tmp/repo-test/objects; R="$PWD/tmp/repo-test"; X=":(exclude)tmp/repo-test"; '
             'export GIT_ALTERNATE_OBJECT_DIRECTORIES="$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects" '
             'GIT_OBJECT_DIRECTORY="$R/objects"; rm -f "$R/index" "$R/paths" "$R/listed"; '
             f'git diff -z --name-only --no-renames --no-relative {base} -- . "$X" > "$R/listed"; '
             'git ls-files -z --others --exclude-standard -- . "$X" >> "$R/listed"; '
-            f"python3 -I -c '{HIDDEN}' < \"$R/listed\" > \"$R/paths\"; "
+            f'{filt} paths < "$R/listed" > "$R/paths"; '
             f'export GIT_INDEX_FILE="$R/index"; git read-tree {base}; '
             'git update-index --add --remove -z --stdin < "$R/paths"; '
+            f'{filt} rules {base} < "$R/listed"; '
             f'C=$(git commit-tree "$(git write-tree)" -p {base} -m repo-test); '
             'git archive --format=tar "$C" > "$R/$C.tar"; echo "$C" )')
 
@@ -176,7 +174,7 @@ class RepoTestGate:
     # --- upload_file: stage-then-upload of a git archive of an allowed or snapshot commit ------------------------------
     # labhand opens `local_path` after this check (Mast cannot hand it a checked copy), so a tar of the worker's
     # outbox is never uploaded itself: it is copied into `stage` (~/.ccbridge/mast-stage/<task>/stage: the worker's sandbox denies writes
-    # there), checked there, and the call denied with the staged path; only that path, unswappable, uploads.
+    # there), checked there, and the call denied with the staged path's rule; only that path, unswappable, uploads.
     def _upload(self, args, host):
         name, local = args.get("name"), args.get("local_path")
         if not isinstance(name, str) or not name.startswith(self.vm_dir + "/") or name.endswith("/") \
@@ -197,7 +195,7 @@ class RepoTestGate:
 
     def _stage(self, local, real, name, host):
         """Copy the outbox tar into the stage folder (one read, by fd, no symlink), check the COPY, keep it as
-        <sha256>.tar and deny with its path."""
+        <sha256>.tar and deny with the rule for its path."""
         tmp = None
         try:
             os.makedirs(self.staged, mode=0o700, exist_ok=True)
@@ -224,15 +222,21 @@ class RepoTestGate:
                     os.unlink(tmp)
                 except OSError:
                     pass
-        return self._deny(f"staged: {local} checked (git archive {commit[:12]}) and copied to {dst}; call upload_file "
-                          f"again with local_path={dst} and the same name", "staged", host=host, commit=commit,
-                          sha256=got, staged=dst, name=name)
+        return self._deny(f"staged: {local} checked (git archive {commit[:12]}) and copied; call upload_file again with "
+                          f"the same name and {self._staged_rule()}", "staged", host=host, commit=commit, sha256=got,
+                          staged=dst, name=name)
+
+    def _staged_rule(self):
+        """How the worker builds the staged path itself: Mast puts quote marks around a hash it saw in untrusted
+        output, so a path copied out of a message can be wrong (T39)."""
+        return (f"local_path={self.staged}/<sha256 of the tar>.tar (build it yourself: `shasum -a 256 <your tar>` "
+                "prints that sha256; copy no hash out of a message)")
 
     def _send(self, local, real, name, host):
         """The second step: the staged copy itself, by its exact path (no symlink), its content checked again."""
         if os.path.normpath(local) != real or os.path.dirname(real) != self.staged \
                 or not STAGED.match(os.path.basename(real)):
-            return self._bad(f"{local} is not a staged copy: give the exact path the staging answer named", host)
+            return self._bad(f"{local} is not a staged copy: give {self._staged_rule()}", host)
         try:
             with _open_file(real) as fh:
                 got = _sha256_fh(fh)

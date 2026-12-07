@@ -1161,8 +1161,10 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                  
   (the worker prompt gives the one command: a fresh index file seeded from the base tree (`git read-tree`), then
   only the paths changed against the base (`git diff --name-only`) and untracked non-ignored files added or
   removed, so a tracked file the worker's sandbox hides (the coach's read-denied `vendor/`) stays as in the base
-  and a changed file it cannot read fails the command; objects under `tmp/repo-test/objects`, no ref or real
-  index touched; driver scripts travel inside it), checked by content (sha256 of
+  and a changed file it cannot read fails the command; the files beacon and ccbridge wire into the worktree and
+  their backups are left out, and `CLAUDE.md` goes in without beacon's worker-rules block, as in the base when that
+  block is its only change (`ccbridge/harness.py`, which the command runs); objects under `tmp/repo-test/objects`,
+  no ref or real index touched; driver scripts travel inside it), checked by content (sha256 of
   the gate's own `git archive` of that commit; the gate's git never goes through the worktree: a private git dir
   `~/.ccbridge/mast-stage/<task id>/repo-test.git` with its own config, the objects of the common git dir recorded at task creation plus
   `tmp/repo-test/objects` (refused with chained alternates), no system / global config, no replace objects, no lazy
@@ -1172,7 +1174,9 @@ ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                  
   `denyWrite` and the Edit deny rules, which cover Write / Edit / NotebookEdit; the file-writing MCP servers
   `desktop-commander` / `filesystem` are denied unless the job holds `mac-desktop`, which controls the desktop
   anyway; Mast's labhand writes only `~/labhand-downloads/`), checks the copy and is denied with `repo-test:
-  staged: ... local_path=~/.ccbridge/mast-stage/<task id>/stage/<sha256>.tar`; only that exact path (no symlink, a
+  staged: ...`, which like the worker prompt gives the rule `local_path=<that folder, absolute>/<sha256 of the
+  tar>.tar` (`shasum -a 256` prints it: Mast quote-marks a hash seen in untrusted output, so the worker copies none
+  out of a message); only that exact path (no symlink, a
   regular file, content checked again) uploads, so a file swapped after the check never reaches labhand (a FIFO is
   refused, never opened blocking). `task finish` / `abandon` remove `~/.ccbridge/mast-stage/<task id>`
   (`orch_finish.strip_mast`). Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,

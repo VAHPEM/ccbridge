@@ -4,7 +4,7 @@
 Made for Claude Code's Monitor tool: each printed line wakes the orchestrator once, silence costs nothing. Every
 round (`--interval` seconds) runs `orchestrator.tick_items` (so queued tasks start, exactly like `tick`) and turns
 each task's attention signals (`orch_board.signals`: question, candidate, proposed problem, the task's state,
-usage-limit wait, started after a resource wait, race won) into events. An event is printed once per run (keyed by
+usage-limit wait, started after a resource wait) into events. An event is printed once per run (keyed by
 task id + signal); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
 task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned prints one line; when every watched
 task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01). A round that raises
@@ -57,8 +57,6 @@ def event_line(item, sig):
         what = f"started: {att}"
     elif kind == "usage":
         what = "usage limit: " + att.split(";")[0]
-    elif kind == "race":
-        what = "race: " + att.split(";")[0]
     elif kind == "tokens":               # `jobtokens.alerts`: tokens:job:<id> / tokens:task, once each
         key = "task total" if rest == "task" else f"job {rest.partition(':')[2]} "
         what = next((jobtokens.watch_text(tid, p.strip(), LINE_MAX) for p in att.split(";")

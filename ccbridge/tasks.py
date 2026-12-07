@@ -65,10 +65,10 @@ class Task:
         return js[-1] if js else None
 
     def status(self):
-        """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start | lost (a race
-        sibling that lost the race: stopped, out of the queue) | stopped (a race sibling that never started, after
-        its race reopened) | waiting_req (`task new --after REQ`: no job, no queue place until the REQ ends) | held
-        (created without a start: only `task continue` starts it; its first job ends the state)."""
+        """queued | running | needs_orchestrator | review | plan | done | abandoned | failed_to_start | waiting_req
+        (`task new --after REQ`: no job, no queue place until the REQ ends) | held (created without a start: only
+        `task continue` starts it; its first job ends the state) | lost (a token-audit follow-up that was lost:
+        stored, final for `tokaudit_tick`). A race-era stored `stopped` with no job shows as `needs_orchestrator`."""
         d = self.data
         st = d.get("status") or "new"
         if st in FINAL or st in ("queued", "failed_to_start", "lost", "waiting_req"):
@@ -77,7 +77,7 @@ class Task:
             return "plan"
         j = self.last_job
         if j is None:
-            return st
+            return "needs_orchestrator" if st == "stopped" else st
         js = j.status()
         if js in jobs.ACTIVE:
             return "running"
@@ -131,7 +131,7 @@ def new_id_base(title):
 
 
 def new_task(title, task_id=None, **data):
-    """`task_id`: exactly this id (a race sibling; FileExistsError when it is taken), else a fresh one."""
+    """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one."""
     root = config.tasks_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = task_id or new_id_base(title)

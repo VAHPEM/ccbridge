@@ -106,7 +106,7 @@ def test_log_write_cli_worker_logs_but_stays_refused(home, repo):
     r = run_cli(["log", "decided X because Y"], home, repo, worker)
     assert r.returncode == 0, r.stderr
     assert lines(home, repo)[-1]["by"] == "t9-demo/j-0001"
-    for cmd in (["cleanup"], ["tick"], ["refresh-graphs"]):
+    for cmd in (["cleanup"], ["tick"], ["graph"]):
         r = run_cli(cmd, home, repo, worker)
         assert r.returncode == 2 and "refused" in r.stderr, (cmd, r.stderr)
     r = run_cli(["log", "x"], home, repo, {"CCBRIDGE_KILL_TAG": "cd" * 16, "BEACON_RUN": "r"})   # unknown tag

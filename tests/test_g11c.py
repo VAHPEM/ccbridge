@@ -405,17 +405,17 @@ class TestVerifyLint(G11CBase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("P2 passes (--allow-passing)", p.stdout)
 
-    def test_g11c_vlint_race_lints_once_at_the_base_with_links(self):
+    def test_g11c_vlint_lints_once_at_the_base_with_links(self):
         count = self.tmp / "count"
         (self.repo / ".env").write_text("SECRET=1\n")             # an untracked worktree_links entry
         self.cc("config", 'worktree_links=[".env"]')
         self.checklist(("write work.txt", f"echo run >> {count}; test -f .env && test -f work.txt"))
         p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                    "--race", "2", check=False)
+                    check=False)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(count.read_text().splitlines(), ["run"])
         self.assertIn("verify lint: 1 verify(s) run", p.stdout)
-        self.assertEqual(len(tasks.all_tasks()), 2)
+        self.assertEqual(len(tasks.all_tasks()), 1)
 
     def test_g11c_vlint_reads_the_checklist_like_beacon_and_its_verify_env(self):
         # a [x] item is done for beacon: not linted; an item's LAST verify line is the one beacon runs

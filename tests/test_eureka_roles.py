@@ -137,7 +137,7 @@ def test_gate_eureka_refused_factory_commands(world, monkeypatch):
                  ("eureka", "open", "--repo", world.repo), ("eureka", "close", "--repo", world.repo),
                  ("task", "new", "--repo", world.repo, "--spec", "s", "--checklist", "c"),
                  ("task", "new", "--repo", world.repo, "--spec", "s", "--checklist", "c", "--after", r),
-                 ("plan", "new", "--title", "p"), ("race", world.plain),
+                 ("plan", "new", "--title", "p"),
                  ("repo", "list"), ("refresh-frozen",), ("cleanup",), ("stray", "ack", "1", "2"),
                  ("autostart", "install"), ("term", "logout"), ("doctor",)):
         try:

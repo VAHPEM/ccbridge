@@ -139,18 +139,12 @@ def _prepare(run, entries):
     """Each entry's finish up to its merge (`finish_prepare`: every refusal check, teardown, the finish commit on
     its branch; again on a prepared task: nothing new). A refusal or an error: that task leaves the batch with its
     reason, its work as finish left it (finishable later), main untouched. -> entries with the commit to merge."""
-    out, races, later = [], {}, []
+    out = []
     for e in entries:
         try:
             t = tasks.resolve(e["task"])
-            rid = t.data.get("race")
-            if rid and rid in races:        # one sibling per batch: the first one merged wins the race
-                later.append(e)
-                continue
-            if rid:
-                races[rid] = t.id
             lines, res = orchestrator.finish_prepare(t, run.cfg, commit=True, message=e.get("message"),
-                                                     trailers=e.get("trailers"), queued=True, declare=False)
+                                                     trailers=e.get("trailers"), queued=True)
             head = mp.rev(run.repo, t.data["branch"])
             if res["commit"]:
                 t.update(queue_commit=res["commit"])
@@ -160,10 +154,6 @@ def _prepare(run, entries):
         except Exception as ex:  # noqa: BLE001 - one task's refusal or failure: that task only, nothing merged
             _result(run.name, e, "refused", f"finish refused or failed before any merge ({run.branch} unchanged; "
                     f"the task stays finishable): {ex}")
-    if later:
-        run.note("another task of the same race is in this batch, back to the queue: "
-                 + ", ".join(e["task"] for e in later))
-        requeue_front(run.name, later)
     return out
 
 
@@ -206,14 +196,10 @@ def _merge(run, base, entries, tested):
     if mp.rev(run.repo, run.branch) != base:
         run.note(f"{run.branch} moved since the test: re-test ({run.branch} not moved by the queue)")
         return entries
-    refused, changed, races = [], [], set()
+    refused, changed = [], []
     for e in entries:
         t = tasks.resolve(e["task"])
-        rid = t.data.get("race")
-        why = orchestrator.merge_refusal(t, run.cfg) or orchestrator.race_refusal(t) or (
-            rid in races and f"another task of the race {rid} is in this batch")
-        if rid:
-            races.add(rid)
+        why = orchestrator.merge_refusal(t, run.cfg)
         if why:
             _result(run.name, e, "refused", f"finish refused ({run.branch} unchanged; the task stays finishable): "
                     f"{why}")
@@ -250,8 +236,7 @@ def _merge(run, base, entries, tested):
                 f"the tested {tested['head'][:10]}, suite {out})")
         try:
             t = tasks.resolve(e["task"])
-            race = orchestrator.before_finish(run.cfg, t)      # a race's winner: declared now that main holds it
-            lines = orchestrator.finish_close(t, run.cfg, race + ["merge queue: " + line],
+            lines = orchestrator.finish_close(t, run.cfg, ["merge queue: " + line],
                                               {"commit": e["commit"], "merged": True}, queued=True)
             run.note(f"{e['task']} finished: " + " | ".join(lines)[:600])
         except Exception as ex:  # noqa: BLE001 - the tested tree is on main: report, never undo

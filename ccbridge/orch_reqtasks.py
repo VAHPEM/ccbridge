@@ -3,7 +3,7 @@
 `task new --req / --after / --base` (`on_create`, `link_task`), the start / finish refusals, the waiting tasks'
 release, per-REQ budget usage, the experiment-mode beacon sets, and the watch / board items of REQs and goals.
 
-Locks: nothing here takes an Eureka lock while it holds the start lock, a race flock or task.lock. `start_refusal`
+Locks: nothing here takes an Eureka lock while it holds the start lock or task.lock. `start_refusal`
 (under the start lock) and `release_waiting` only READ req.json (atomic files); `link_task` (req.lock) runs after
 `create_task`'s task.lock writes; `release_waiting` takes task.lock with no Eureka lock held."""
 import datetime
@@ -134,7 +134,7 @@ def apply_caps(cfg, t, d) -> None:
 
 
 # --- task creation / start / finish --------------------------------------------------------------
-def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto", repo=None, race=False) -> dict:
+def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto", repo=None) -> dict:
     """`task new --req / --after / --base`, before the task exists: refusals, task.json fields, beacon sets, worktree
     mode. -> {"fields", "sets", "worktree_mode", "waiting", "req_id"}."""
     out = {"fields": {}, "sets": list(sets or ()), "worktree_mode": worktree_mode, "waiting": False, "req_id": None}
@@ -145,8 +145,6 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     for flag, val in (("--req", req), ("--base", base)):
         if val and worktree_mode == "no":
             raise OrchestratorError(f"{flag} needs a worktree: drop --worktree no")
-        if val and race:
-            raise OrchestratorError(f"{flag} with --race is refused")
     real = os.path.realpath(repo) if repo else None
     if req:
         rid, r = _req(req)

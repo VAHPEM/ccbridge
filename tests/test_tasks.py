@@ -452,6 +452,18 @@ class TestLifecycleFixes(TaskBase):
         self.assertFalse(list(self.repo.glob("*.beacon-bak")))
         self.assertEqual(t.status(), "abandoned")
 
+    def test_abandon_finished_task_refused(self):
+        """A finished task is merged: abandoning it would rewrite a merged task's record."""
+        t, _ = self.new_task(None, None, "--worktree", "no")
+        self.tick()
+        self.cc("task", "finish", t.id)
+        self.assertEqual(t.status(), "done")
+        p = self.cc("task", "abandon", t.id, "--why", "too late to change my mind", check=False)
+        self.assertEqual(p.returncode, 2, p.stderr)
+        self.assertIn("a finished task cannot be abandoned", p.stderr)
+        self.assertEqual(tasks.resolve(t.id).status(), "done")
+        self.assertNotIn("abandoned_why", tasks.resolve(t.id).data)
+
     def test_an_open_plan_does_not_push_a_task_into_a_worktree(self):
         ck = self.tmp / "plan.md"
         ck.write_text("# plan\n- [ ] P1 something\n")

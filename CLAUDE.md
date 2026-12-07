@@ -21,7 +21,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `cli_parser.py` | `build_parser`: argparse of every command, in help order |
 | `cli_base.py` | shared CLI helpers |
 | `cli_jobs.py` | single jobs and job readers |
-| `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold`, `race` |
+| `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
 | `cli_board.py` / `cli_audit.py` | `resources`, `board`, `tick` / `audit ...` |
@@ -39,8 +39,6 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py` / `cli_review.py` / `review_check.py` / `review_snap.py` | `review new` / `apply`; findings; pre-review snapshot |
 | `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round in `tick` / logged `continue` / `task new` verify lint |
-| `orch_race.py` | race mode (`--race N`) |
-| `orch_graphs.py` | `refresh-graphs`: missing graph.json from a ledger copy |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
@@ -62,7 +60,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req` / `idea`, REQ tasks, cancel |
 | `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
-| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
+| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos and their pane data |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
@@ -111,7 +109,7 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
   conflict; nothing is pushed.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
 - **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until
-  its meta is written. Lock order: race flock, start lock, a file's own flock. FIFO per
+  its meta is written. Lock order: start lock, a file's own flock. FIFO per
   resource. No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
@@ -134,7 +132,6 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
   checklist run it first unless `--allow-passing`).
 - **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
   reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
-- **A race's winner is decided once, by ledger state**; losers stopped, abandoned only at the winner's finish.
 - **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
   (stripped; markers live in `decisions.json`); decision warnings never block.
 

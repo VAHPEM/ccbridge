@@ -35,7 +35,7 @@ class AutoBase(MastTaskBase):
                           extra_env=env, check=check)
 
     def state(self):
-        """What a refused start must leave unchanged: tasks, jobs, races, worktrees, beacon runs. Read under the CLI's
+        """What a refused start must leave unchanged: tasks, jobs, worktrees, beacon runs. Read under the CLI's
         env (`self.env`): this process's own lacks its worktrees / runs overrides and would list the real folders."""
         with mock.patch.dict(os.environ, self.env, clear=True):
             out = {"tasks": sorted(t.id for t in tasks.all_tasks()), "jobs": sorted(j.id for j in jobs.all_jobs())}
@@ -43,8 +43,6 @@ class AutoBase(MastTaskBase):
             for key in ("worktrees_dir", "beacon_runs"):
                 p = config.expand(cfg[key])
                 out[key] = sorted(os.listdir(p)) if os.path.isdir(p) else []
-            races = config.tasks_dir().parent / "races"
-            out["races"] = sorted(os.listdir(races)) if races.is_dir() else []
         return out
 
     def decisions(self, t):
@@ -187,17 +185,6 @@ class TestMastOptOut(AutoBase):
             self.assertIn(why, p.stderr, more)
             self.assertEqual(self.state(), before, more)
         self.assertEqual(self.setups(), [])
-
-    def test_mast_opt_out_refused_race_creates_no_race(self):
-        repo = self.tmp / "gitrepo"
-        repo.mkdir()
-        os.system(f"cd '{repo}' && git init -q && git commit -q --allow-empty -m init")
-        before = self.state()
-        p = self.cc("task", "new", "--repo", str(repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                    "--race", "2", "--allow-labhand", "--no-mast", check=False)
-        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
-        self.assertIn("--no-mast needs --why", p.stderr)
-        self.assertEqual(self.state(), before)
 
 
 class TestMastAutoFailClosed(AutoBase):

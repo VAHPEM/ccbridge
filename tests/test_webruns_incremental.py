@@ -46,6 +46,11 @@ def text(doc):
     return json.dumps(doc, indent=1)
 
 
+def local(hour, minute=0):
+    """That local time on a fixed day. Past, so that what the product holds against the real clock stays old."""
+    return time.mktime((2026, 6, 15, hour, minute, 0, 0, 0, -1))
+
+
 class World:
     """A ccbridge home with runs, jobs, graphs, session files and interactive transcripts, and random changes to it."""
 
@@ -55,7 +60,7 @@ class World:
         self.home, self.runs, self.claude, self.work = (self.tmp / n for n in ("home", "runs", "claude", "w"))
         for d in (self.home / "tasks", self.home / "jobs", self.home / "term", self.runs, self.claude, self.work):
             d.mkdir(parents=True)
-        self.now, self.n, self.procs, self.moved = time.time(), 0, [], 0
+        self.now, self.n, self.procs, self.moved = local(12), 0, [], 0    # noon: an hour's step stays in the day
         self.repos = [self.repo(f"repo{i}") for i in range(4)]
         self.tids, self.msgs, self.cfg = [], [], {"usage_min_tokens": 10, "usage_burn_min": 10}
         self.config()
@@ -404,6 +409,12 @@ class TestSameAsFresh(Base):
             self.assertEqual(text(w.check("later")), before, step)            # nothing changed: the same document
         w.edit(w.home / "tasks" / tid / "task.json", status="started")        # open again: as ever, until now
         self.assertGreater(job()["elapsed_s"], 3600)
+
+    def test_incremental_lost_job_when_the_machine_is_close_to_midnight(self):
+        """Activity is counted per local day: +3600 s from 23:30 rightly moves a run a day back (12:00 does not), so
+        the world's clock is a fixed noon, never the machine's, which reads 23:30 here."""
+        with mock.patch("time.time", return_value=local(23, 30)):
+            self.test_incremental_lost_job_of_a_closed_run_ends_at_its_last_activity()
 
     def test_incremental_document_is_the_callers(self):
         """Changing a returned document never changes the next one: nothing kept is handed out."""

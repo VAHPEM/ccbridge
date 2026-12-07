@@ -14,7 +14,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import eureka_launch, termlaunch, termrename, termrepos, termsess  # noqa: E402
+from ccbridge import eureka_launch, termlaunch, termproject, termrename, termrepos, termsess  # noqa: E402
 from term_helpers import key_of, sh, wait_until  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
@@ -69,7 +69,7 @@ class TestRenameConversations(Base):
         os.mkdir(self.b)
         termrepos._write_registry([{"name": "my.app", "path": self.a}, {"name": "my_app", "path": self.b}])
         (self.home / "term" / "sessions.json").write_text(json.dumps({f"{self.a}#1": SID_A, f"{self.b}#1": SID_B}))
-        self.folder = termrepos.claude_projects() / termrepos.project_slug(self.a)
+        self.folder = termrepos.claude_projects() / termproject.key(self.a)
         self.folder.mkdir(parents=True)
 
     def put(self, name, cwd=None):
@@ -84,7 +84,7 @@ class TestRenameConversations(Base):
         self.put("d-theirs", cwd=self.b)
         self.put("e-unknown")
         termrepos.rename(self.a, "renamed", detach=False)
-        dst = termrepos.claude_projects() / termrepos.project_slug(str(self.work / "renamed"))
+        dst = termrepos.claude_projects() / termproject.key(str(self.work / "renamed"))
         self.assertEqual(sorted(x.name for x in dst.iterdir()), sorted([f"{SID_A}.jsonl", SID_A, "c-own.jsonl"]))
         self.assertEqual(sorted(x.name for x in self.folder.iterdir()),
                          sorted([f"{SID_B}.jsonl", "d-theirs.jsonl", "e-unknown.jsonl"]))
@@ -158,7 +158,7 @@ class TestRenameCaseVariantSlug(Base):
             self.skipTest("case-sensitive file system: the two slugs name separate folders")
 
     def folder(self, path):
-        d = termrepos.claude_projects() / termrepos.project_slug(path)
+        d = termrepos.claude_projects() / termproject.key(path)
         (d / "memory").mkdir(parents=True)
         (d / "memory" / "m.md").write_text("m")
         (d / "nocwd.jsonl").write_text("{}\n")
@@ -173,7 +173,7 @@ class TestRenameCaseVariantSlug(Base):
         (shared / "own.jsonl").write_text(json.dumps({"cwd": b}) + "\n")
         termrepos.rename(b, "bar", detach=False)
         self.assertEqual(sorted(x.name for x in shared.iterdir()), ["memory", "nocwd.jsonl"])
-        dst = termrepos.claude_projects() / termrepos.project_slug(str(self.work / "bar"))
+        dst = termrepos.claude_projects() / termproject.key(str(self.work / "bar"))
         self.assertEqual([x.name for x in dst.iterdir()], ["own.jsonl"])
 
     def test_termrename_rename_case_collision_slug_other_spelling_of_itself_moves_all(self):
@@ -184,7 +184,7 @@ class TestRenameCaseVariantSlug(Base):
         old = self.folder(a)
         termrepos.rename(a, "bar", detach=False)
         self.assertFalse(old.exists())
-        dst = termrepos.claude_projects() / termrepos.project_slug(str(self.work / "bar"))
+        dst = termrepos.claude_projects() / termproject.key(str(self.work / "bar"))
         self.assertEqual(sorted(x.name for x in dst.iterdir()), ["memory", "nocwd.jsonl"])
 
 
@@ -201,13 +201,13 @@ class TestRenameAliasSpelling(RenameBase):
 
     def test_termrename_rename_alias_conversation_moves_with_the_repo(self):
         self.sessions.write_text(json.dumps({f"{self.old}#1": SID_A, f"{self.alias}#2": SID_B}))
-        src = termrepos.claude_projects() / termrepos.project_slug(self.alias)
+        src = termrepos.claude_projects() / termproject.key(self.alias)
         src.mkdir(parents=True)
         (src / f"{SID_B}.jsonl").write_text(json.dumps({"cwd": self.alias}) + "\n")
         key = termrepos.pane_keys(self.alias)[0]
         (termsess.pane_dir(key, 2) / "state.json").write_text(json.dumps({"state": "exited", "repo": self.alias}))
         termrepos.rename(self.old, "p", detach=False)
-        dst = termrepos.claude_projects() / termrepos.project_slug(self.new)
+        dst = termrepos.claude_projects() / termproject.key(self.new)
         self.assertTrue((dst / f"{SID_B}.jsonl").exists())
         self.assertEqual(json.loads(self.sessions.read_text()), {f"{self.new}#1": SID_A, f"{self.new}#2": SID_B})
         moved = termrepos.pane_dir_path(termrepos.pane_keys(self.new)[0], 2) / "state.json"

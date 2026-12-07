@@ -4,8 +4,7 @@
 at the timeout = the run's `verify_timeout`: `--set verify_timeout=`, else config `beacon_defaults`, else beacon's
 default). A verify that already PASSES cannot tell done from not done: the task is refused, naming the problems,
 before anything exists (no dossier, worktree or beacon run), unless `--allow-passing P<n>` names it. A timeout or a
-failure passes the lint. Problems without a verify are skipped; plans never come here; a race lints once (`cli_tasks`
-runs it before `create_race`).
+failure passes the lint. Problems without a verify are skipped; plans never come here.
 
 Where it runs: a git repository with commits gets a throw-away detached worktree at the task's base (`--base`, else
 HEAD) with the same `worktree_links` / `--link` symlinks a task worktree gets, removed after; `--worktree no` or a

@@ -19,6 +19,12 @@ from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 from ccbridge import (config, eureka_launch, eureka_pane, termauth, termctx, termlaunch, termrepos, termsess,
                       webterm)
 
+
+def _cookie_ok(header, port):
+    """A login cookie in `header` is live on `port` (`termauth.session`)."""
+    return termauth.session(header, port) is not None
+
+
 REAL_PANE_COMMAND = termsess.pane_command          # the real launcher (termlaunch), captured before any patch
 FAKE = """#!%s
 import json, os, sys
@@ -391,7 +397,7 @@ class Endpoint(FakeMixin, ServerBase):
             self.assertEqual(eureka_pane.close(self.cfg(), str(self.repo)), "not open")
         self.assertEqual(es.call_count, 3)
         self.assertEqual(self.logins(), before)
-        self.assertTrue(termauth.cookie_ok(self.cookie, self.port))  # the browser's login still works
+        self.assertTrue(_cookie_ok(self.cookie, self.port))  # the browser's login still works
         self.assertFalse(termsess.pane_path(self.key, 7).exists())
 
     def test_one_shot_login_revoked_on_error(self):
@@ -410,7 +416,7 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertEqual(len(self.logins()), termauth.MAX_LOGINS)
         for v in browsers:
             self.assertTrue(termauth.still_valid(v, self.port))
-        self.assertTrue(termauth.cookie_ok(self.cookie, self.port))
+        self.assertTrue(_cookie_ok(self.cookie, self.port))
 
     def test_no_board_server_is_pane_error(self):
         dead = self.port + 1 if self.port < 65000 else self.port - 1

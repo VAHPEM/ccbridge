@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TESTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_graphs, orch_plans, runner,  # noqa: E402
+from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_plans, runner,  # noqa: E402
                       stream, termlaunch)
 from ccbridge.runner import last_json_object  # noqa: E402
 
@@ -278,7 +278,7 @@ class TestRun(Base):
             self.assertIn("PATH", env)
 
     def test_child_env_strips_session_markers_from_beacon_steps(self):
-        """The beacon steps outside `run_steps`: teardown, plan init, graph, refresh-graphs, digest's status."""
+        """The beacon steps outside `run_steps`: teardown, plan init, graph, digest's status."""
         class Seen(Exception):
             pass
 
@@ -302,7 +302,6 @@ class TestRun(Base):
             "teardown": lambda: orch_finish.teardown(cfg, task),
             "plan init": lambda: orch_plans.create_plan(cfg, "t", "- [ ] x", str(self.tmp)),
             "graph": lambda: orch_base.write_graph(cfg, task),
-            "refresh-graphs": lambda: orch_graphs.graph_from_copy(bhome, sys.executable, str(run_dir)),
             "digest": lambda: digest.digest_beacon(job),
         }
         pane = dict.fromkeys(termlaunch.SESSION_MARKERS + ledgerio.PANE_VARS + runner.API_KEYS, "pane")
@@ -310,7 +309,7 @@ class TestRun(Base):
             with self.subTest(name), mock.patch.dict(os.environ, dict(pane, CCBRIDGE_HOME=str(self.home))), \
                     mock.patch.object(orch_plans, "refuse_inside_worker"), \
                     mock.patch.object(orch_finish, "strip_mast", lambda t: []), \
-                    mock.patch.object(orch_graphs.shutil, "copyfile"), mock.patch("subprocess.run", run):
+                    mock.patch("subprocess.run", run):
                 envs.clear()
                 self.assertRaises(Seen, call)
                 self.assertEqual(sorted(set(pane) & set(envs[0])), [])

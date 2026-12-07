@@ -101,15 +101,12 @@ class TestWorkerChromeFlag(Base):
     def test_worker_chrome_flag_cli_passes_the_choice_to_the_task(self):
         for name in ("spec", "ck"):
             (self.home / name).write_text("x")
-        for extra, race, want in (([], False, None), (["--chrome"], False, True), (["--no-chrome"], False, False),
-                                  (["--chrome", "--race", "2"], True, True)):
+        for extra, want in (([], None), (["--chrome"], True), (["--no-chrome"], False)):
             ns = cli_parser.build_parser().parse_args(
                 ["task", "new", "--repo", ".", "--spec", str(self.home / "spec"), "--checklist",
                  str(self.home / "ck"), *extra])
-            target = "create_race" if race else "create_task"
-            ret = (None, []) if race else (mock.Mock(id="t", dir="d"), [])
-            with mock.patch(f"ccbridge.orchestrator.{target}", return_value=ret) as made, \
-                    mock.patch("ccbridge.orchestrator.race_check_args"), \
+            ret = (mock.Mock(id="t", dir="d"), [])
+            with mock.patch("ccbridge.orchestrator.create_task", return_value=ret) as made, \
                     mock.patch("ccbridge.orchestrator.board_url", return_value="u"), \
                     contextlib.redirect_stdout(io.StringIO()):
                 cli_tasks.cmd_task_new(ns)

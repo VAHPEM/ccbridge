@@ -18,8 +18,8 @@ from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume,
 from .cli_ledger import (cmd_answer, cmd_lead, cmd_pick, cmd_problem_add, cmd_problem_set_verify, cmd_problems,
                          cmd_questions, cmd_reopen, cmd_review_problem, cmd_verify)
 from .cli_plans import (add_plan_parsers, cmd_graph, cmd_plan_add, cmd_plan_close, cmd_plan_evidence, cmd_plan_new,
-                        cmd_plan_propose, cmd_plan_start, cmd_refresh_graphs)
-from .cli_tasks import (cmd_race, cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
+                        cmd_plan_propose, cmd_plan_start)
+from .cli_tasks import (cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
                         cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
 
 
@@ -89,13 +89,10 @@ def build_parser():
     orch_mast.auto_args(p)
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
-                        "screen); implies --hold mac-desktop. Not with --race")
+                        "screen); implies --hold mac-desktop")
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
-    p.add_argument("--race", type=int, metavar="N",
-                   help="search work: N (2-5) workers race on one task, each in its own worktree (ids <race>-r1..-rN); "
-                        "the first whose problems all pass wins, the others are stopped. Not with --worktree no, --hold or --allow-mac")
     p.add_argument("--plan", metavar="PLAN", help="the plan this task belongs to (the run board lists it under it)")
     add_task_req_args(p)
     orch_vlint.add_args(p)
@@ -274,17 +271,9 @@ def build_parser():
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")
     p.set_defaults(fn=cmd_graph)
-    p = sub.add_parser("refresh-graphs", help="write graph.json for runs that have none, built from a copy of "
-                       "each run's ledger (beacon never opens the real one)")
-    p.add_argument("--all", action="store_true", help="every run dir, also those that already have a graph.json")
-    p.add_argument("--verbose", "-v", action="store_true", help="also list the skipped run dirs")
-    p.set_defaults(fn=cmd_refresh_graphs)
 
     p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
     p.set_defaults(fn=cmd_resources)
-    p = sub.add_parser("race", help="a race's workers (`task new --race N`), their state and problems, the winner")
-    p.add_argument("race", metavar="TASK|RACE_ID")
-    p.set_defaults(fn=cmd_race)
     add_eureka_parsers(sub)
     p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
     p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")

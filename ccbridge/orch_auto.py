@@ -22,7 +22,7 @@ in decisions.md (`orch_trigger`)."""
 import os
 import time
 
-from . import orch_race, orch_trigger, review_check, tasks
+from . import orch_trigger, review_check, tasks
 from .orch_base import WORKER_OPEN, OrchestratorError, ledger_state
 from .orch_board import STALL_WHYS
 
@@ -32,6 +32,11 @@ RECHECK = 60        # s: a job end / review found not ready asks the ledger agai
 _LATER = {}         # (task id, job id, trigger epoch) -> when the ledger said "not yet" (this process)
 STOP_WHYS = ("usage_limit",) + STALL_WHYS     # a stall is the lighthouse's moment, the usage limit waits for its reset
 
+
+def _settled(problems):
+    """Every problem done or abandoned, at least one done (a candidate or a proposal is not settled)."""
+    return bool(problems) and all(p["status"] in ("done", "abandoned") for p in problems) \
+        and any(p["status"] == "done" for p in problems)
 
 def auto_round(cfg, window=True):
     """One automatic round. -> (tick lines, watch items)."""
@@ -102,7 +107,7 @@ def _review(cfg, rev, window):
     if _later((rev.id, j.id if j else None, None)) or held_back(impl):
         return None
     s = ledger_state(cfg, rev)
-    if not (orch_race.settled(s.get("problems") or []) and _quiet(s)) or not _quiet(ledger_state(cfg, impl)):
+    if not (_settled(s.get("problems") or []) and _quiet(s)) or not _quiet(ledger_state(cfg, impl)):
         return _later((rev.id, j.id if j else None, None), mark=True)     # the implementer waits: left to the orchestrator
     if not _claim(rev, REVIEW_CLAIM, {"impl": impl.id}) or rev.status() != "review":
         return None

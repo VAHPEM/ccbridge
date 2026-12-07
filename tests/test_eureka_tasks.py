@@ -260,15 +260,12 @@ class AfterTests(EurekaBase):
         self.ok("task", "abandon", t.id, "--why", "its REQ was deleted, the work is not needed")
         self.assertEqual(tasks.resolve(t.id).status(), "abandoned")
 
-    def test_req_and_after_exclusive_and_race_refused(self):
+    def test_req_and_after_exclusive(self):
         rid = self.experiment()
         with self.assertRaises(SystemExit) as cm:       # argparse: mutually exclusive
             self.run_cli("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck,
                          "--req", rid, "--after", rid)
         self.assertEqual(cm.exception.code, 2)
-        code, _o, err = self.run_cli("task", "new", "--repo", self.repo, "--spec", self.spec, "--checklist", self.ck,
-                                     "--req", rid, "--race", "2")
-        self.assertEqual(code, 2, err)
         self.assertEqual([t for t in tasks.all_tasks() if t.data.get("req")], [])
 
 

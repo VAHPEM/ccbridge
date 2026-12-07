@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
 """Live view of a job (what the Terminal window shows) and the Terminal window itself."""
-import json
 import os
 import shlex
 import shutil
@@ -202,6 +201,3 @@ def open_window(job, autoclose=True):
         return False, str(e)
     return r.returncode == 0, (r.stderr or "").strip()
 
-
-def dump_json(obj):
-    return json.dumps(obj, indent=2, ensure_ascii=False, default=str)

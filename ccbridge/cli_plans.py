@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `plan new/start/add/evidence/close/propose`, `graph` and `refresh-graphs`."""
+"""CLI: `plan new/start/add/evidence/close/propose`, and `graph`."""
 from . import config, orchestrator, tasks
 from .cli_base import read_text_arg, title_of
 
@@ -78,19 +78,6 @@ def cmd_graph(args):
     t.update(graph_url=url)
     print(f"run board: {url}")
     return 0
-
-
-def cmd_refresh_graphs(args):
-    """graph.json for every run dir that has a ledger but no graph.json (`--all`: every run dir), built from a
-    copy of the ledger (`orchestrator.refresh_graphs`); one line per run made / failed, then a summary."""
-    orchestrator.refuse_inside_worker()     # it writes graph.json into run dirs
-    rows = orchestrator.refresh_graphs(config.load(), all_runs=args.all)
-    for run, what, detail in rows:
-        if what != "skipped" or args.verbose:
-            print(f"{what:8} {run}" + (f": {detail}" if what != "made" else ""))
-    n = {k: sum(1 for r in rows if r[1] == k) for k in ("made", "skipped", "failed")}
-    print(f"made {n['made']}, skipped {n['skipped']}, failed {n['failed']}")
-    return 1 if n["failed"] else 0
 
 
 def cmd_plan_link(args):

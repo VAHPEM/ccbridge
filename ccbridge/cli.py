@@ -23,7 +23,7 @@ from .cli_jobs import (  # noqa: F401
 )
 from .cli_tasks import (  # noqa: F401
     _holds_arg, cmd_task_new, cmd_task_list, _tail, cmd_task_show, cmd_task_continue, cmd_task_finish,
-    cmd_task_abandon, cmd_task_hold, cmd_task_ask_ve, cmd_task_note, cmd_race
+    cmd_task_abandon, cmd_task_hold, cmd_task_ask_ve, cmd_task_note
 )
 from .cli_ledger import (  # noqa: F401
     cmd_questions, cmd_answer, cmd_verify, cmd_problems, cmd_review_problem, cmd_problem_add,
@@ -31,7 +31,7 @@ from .cli_ledger import (  # noqa: F401
 )
 from .cli_plans import (  # noqa: F401
     cmd_plan_new, _ledger, cmd_plan_start, cmd_plan_add, cmd_plan_evidence, cmd_plan_close, cmd_plan_propose,
-    stream_one_line, cmd_graph, cmd_plan_link, cmd_refresh_graphs, cmd_plan_decide, cmd_plan_decisions
+    stream_one_line, cmd_graph, cmd_plan_link, cmd_plan_decide, cmd_plan_decisions
 )
 from .cli_audit import cmd_audit_ack, cmd_audit_reset, cmd_audit_run, cmd_audit_status  # noqa: F401
 from .cli_board import (  # noqa: F401
@@ -92,7 +92,7 @@ def main(argv=None):
     except (UsageError, OrchestratorError) as e:
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2
-    except LookupError as e:    # tasks / jobs / races .resolve: an unknown or ambiguous id, nothing attempted
+    except LookupError as e:    # tasks / jobs .resolve: an unknown or ambiguous id, nothing attempted
         print(f"ccbridge: {e}", file=sys.stderr)
         return 2 if type(e) is LookupError else 1      # a stray KeyError / IndexError is a failure, not a refusal
     except BrokenPipeError:     # before OSError, its base class

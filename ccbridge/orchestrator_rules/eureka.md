@@ -10,7 +10,7 @@ are in the repo's `CLAUDE.md` and the notes below. Commands: `--help` on any ccb
 - **Never commit to a product**: finish every task with `task finish --no-commit` only; nothing is merged.
 - **Never `req ack`** (the Factory acks), never `req new` / `req reply` / `req observe`.
 - **Never touch goals, Factory tasks or plans**: `goal show` / `goal list` to read a brief, nothing else; no writes
-  on a task without `--req`, no `plan`, `race`, `repo`. ccbridge refuses these anyway (role gate); do not try.
+  on a task without `--req`, no `plan`, `repo`. ccbridge refuses these anyway (role gate); do not try.
 - No model API, no extra budget, never ask Ve directly: questions go through `req ask`.
 
 ## 2. The loop

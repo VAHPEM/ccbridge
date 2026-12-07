@@ -7,7 +7,7 @@
   const { PAGE_ROWS, COL_MAX, hasOwn, iconClass, runIcon, words, statusWord, nodeWord, stripTitle, isRunning, planOf,
     fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx, progressText, shortHome, tasksOfPlan, problemsOf, childrenOf,
     planLayout, chunk, unlinkedTasks, needsByRun, pageOf, routeHash, runRoute, splitLines, nodeLog, fmtTs,
-    nodeDecisions, timelineItems } = B;
+    nodeDecisions, timelineItems, decisionBadge, decisionWarn } = B;
 
   B.parts.push(function (A) {
     const { now, S, el, add, anchor, icon, keyed, onClick, nodeKey, toggle, handlingByRun, runRow, box, empty,
@@ -137,38 +137,50 @@
 
     // ---- #/r/<project>/plan/<id>
     function taskDur(t) { return isRunning(t) || !t.open ? liveDur(t.duration_s, t.open) : statusWord(t); }
-    /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip). */
-    function stepBox(step, project) {
+    /** A step's decision line (marker badge, warning), null with neither: text only, the details as tooltips. */
+    function decisionLine(dec, pid) {
+      const b = decisionBadge(dec, pid), w = decisionWarn(dec, pid);
+      if (!b && !w) return null;
+      const line = el("span", "jm");
+      if (b) { const s = el("span", b.cls, b.text); s.setAttribute("title", b.title); line.append(s); }
+      if (w) { const s = el("span", "dw", w.text); s.setAttribute("title", w.title); line.append(s); }
+      return line;
+    }
+    /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip), then its
+     *  decision marker and warning (`dec`: the graph's normalised decisions, or null). */
+    function stepBox(step, project, dec) {
       const t = step.task;
+      const dl = decisionLine(dec, step.pid);
       const label = step.pid + " · " + step.title;
       if (!step.taskId) {
         const done = step.status === "done";
         const d = keyed(el("div", "job" + (done ? "" : " ghost")), "s:" + step.pid);
         const settled = step.status === "inconclusive";
         add(d, icon(done ? "i-ok" : iconClass(settled || step.status === "in_progress" ? step.status : "todo")),
-          add(el("span", "jt"), el("span", "jn", label)), el("span", "d", done ? "done" : (settled ? "inconclusive" : "waits")));
+          add(el("span", "jt"), el("span", "jn", label), dl), el("span", "d", done ? "done" : (settled ? "inconclusive" : "waits")));
         d.setAttribute("title", label);
         return d;
       }
       const a = anchor(t ? runRoute(t) : routeHash({ view: "run", project: project || S.route.project, id: step.taskId }),
         "job" + (t && isRunning(t) ? " on" : ""));
       add(a, icon(t ? runIcon(t) : "i-todo"),
-        add(el("span", "jt"), el("span", "jn", t ? stripTitle(t.title) : step.taskId), el("span", "js", label)),
+        add(el("span", "jt"), el("span", "jn", t ? stripTitle(t.title) : step.taskId), el("span", "js", label), dl),
         el("span", "d", t ? taskDur(t) : "unknown task"));
       a.setAttribute("title", label);
       return a;
     }
     function waveGraph(plan, g) {
       const lay = planLayout(plan, g, S.runs);
+      const dec = g ? g.decisions : null;
       if (lay.grid) {                     // no wave labels: a wrapping grid in plan order, no columns
         const grid = el("div", "graph sgrid");
-        for (const s of lay.grid) grid.append(stepBox(s, plan.project));
+        for (const s of lay.grid) grid.append(stepBox(s, plan.project, dec));
         return [grid];
       }
       const graph = el("div", "graph");
       lay.cols.forEach((c, i) => {
         if (i) graph.append(el("div", "link"));
-        const boxes = c.steps.map((s) => stepBox(s, plan.project)).concat(c.tasks.map(taskBox));
+        const boxes = c.steps.map((s) => stepBox(s, plan.project, dec)).concat(c.tasks.map(taskBox));
         const col = add(keyed(el("div", "col"), "col:" + c.label), el("h5", null, c.label));
         const subs = keyed(el("div", "wcols"), "wcols");
         chunk(boxes, COL_MAX).forEach((part, k) => {
@@ -182,7 +194,7 @@
       if (!lay.loose.length) return [graph];
       const row = add(keyed(el("div", "nowave"), "nowave"), el("h5", null, "Steps without a wave"));
       const grid = el("div", "sgrid");
-      for (const s of lay.loose) grid.append(stepBox(s, plan.project));
+      for (const s of lay.loose) grid.append(stepBox(s, plan.project, dec));
       return [graph, add(row, grid)];
     }
     /** A task of the plan as a graph box (the "Tasks" column of a plan without graph.json). */
@@ -221,6 +233,12 @@
       kv("Steps", plan.total !== null ? (plan.done || 0) + " of " + plan.total + " done" : "—");
       kv("Tasks", tasks.length + " · " + tasks.filter(isRunning).length + " running");
       kv("Needs you", nNeeds ? String(nNeeds) : "nothing");
+      const nWarn = g && g.decisions ? g.decisions.count : 0;
+      if (nWarn) {
+        const w = add(el("div", "dsum"), el("span", null, "Decision warnings"), el("b", null, "⚠ " + nWarn));
+        w.setAttribute("title", "steps not yet done that look like a decision without a marker, or whose REQ was canceled / failed");
+        sum.append(w);
+      }
       add(b, sum, ...waveGraph(plan, g));
       const out = [b];
       const loose = g ? unlinkedTasks(plan, S.runs) : [];

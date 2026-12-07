@@ -4,7 +4,8 @@
 GET /api/runs.json       Contract B v2 (`webruns.runs_doc`): slots, repos, every run with a task dossier, needs
 GET /api/runs-delta.json what changed in runs.json since the version the page holds (`webdelta`)
 GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes it; 404 when it has none yet,
-                         413 with a JSON error above `webread.JSON_MAX`)
+                         413 with a JSON error above `webread.JSON_MAX`); a plan with decision markers: plus
+                         `ccbridge_decisions` (`plan_graph`)
 GET /api/eureka.json     goals, REQs, ideas (`webeureka.eureka_doc`, docs/design/EUREKA.md Board plan)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
@@ -23,7 +24,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, webcache, webdelta, webeureka, webread, webruns, webwriter
+from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webparts, webread, webruns, webwriter
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
@@ -104,6 +105,9 @@ def run_graph(root, rid):
     p = contained(config.expand(root), rid, "graph.json")
     if p is None or os.path.dirname(p) != run_dir or not os.path.isfile(p):
         return 404, b'{"error": "no graph.json yet"}'
+    plan = plan_graph(rid, config.expand(root), p)     # a plan with markers: graph.json + its badges
+    if plan is not None:
+        return 200, plan
     try:
         with open(p, "rb") as fh:
             body = fh.read(webread.JSON_MAX + 1)     # never more than the cap in memory per request
@@ -112,6 +116,142 @@ def run_graph(root, rid):
     if len(body) > webread.JSON_MAX:
         return 413, json.dumps({"error": f"graph.json is larger than {webread.JSON_MAX} bytes"}).encode()
     return 200, body
+
+
+# --- decision badges (README "Decision markers"): /api/run/<plan>.json is the plan's graph.json with one more top-level
+# key, `ccbridge_decisions`, made from `orch_decisions` (never a second reading of its store):
+#   {"steps": {"P3": {"kind": "req"|"no_req"|"build", "req", "state", "verdict", "reason"}},   # done steps too
+#    "warnings": {"P5": [{"code": "unmarked"|"req_canceled"|"req_failed", "text"}]},           # open steps only
+#    "count": <warnings>}
+# No new request per poll (the page already polls this URL). What `tick` shows: a missing or broken decisions.json is
+# no markers, and an open plan's not-done steps still get `unmarked` warnings; a run that is no plan, or a plan with
+# neither markers nor warnings, gets graph.json unchanged. Cached per run by the (mtime_ns, size, inode) of graph.json,
+# decisions.json and the req.json of each REQ the markers name, and the plan being open: an unchanged poll only stats
+# them, and the body keeps its ETag (304). Any failure falls back to graph.json unchanged: the plan still renders.
+DECISIONS = "ccbridge_decisions"
+DEC_CACHE_MAX = 4                       # plans kept (the page shows one, the plans dialog another)
+_dec_cache, _dec_lock = {}, threading.Lock()   # run id -> {"dec": stat, "reqs": (REQ ids), "key": full key, "body": Encoded}
+
+
+def _stat_key(p):
+    try:
+        st = os.stat(p)
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size, st.st_ino
+
+
+def plan_task(rid, root):
+    """The plan dossier whose beacon run is <root>/<rid> (a plan's run dir is named after its task), else None."""
+    d = webread.read_json(str(config.tasks_dir() / rid / "task.json"))
+    if not d or d.get("mode") != "plan" or webparts.run_name(d, root) != rid:
+        return None
+    return tasks.Task(config.tasks_dir() / rid), webparts.task_status(d, None) not in tasks.FINAL
+
+
+GRAPH_CUT = 1500                        # beacon writes graph.json with each node's rationale cut to this many chars
+
+
+def full_notes(t):
+    """{step: note} from plan `t`'s checklist.md (the notes beacon's graph.json cuts), {} when unreadable."""
+    try:
+        return {s["id"]: s["note"] for s in
+                orch_decisions.split_checklist(t.p("checklist.md").read_text(encoding="utf-8"))[1]}
+    except Exception:  # noqa: BLE001 - a missing or odd checklist: the cut text stays
+        return {}
+
+
+def _rationale(q, notes):
+    """A node's rationale for the warnings: the cut graph text plus, when cut, the step's full checklist note (a step
+    added mid-run has none: the cut text stays)."""
+    r = q.get("rationale")
+    if isinstance(r, str) and len(r) == GRAPH_CUT:
+        if notes.get("_") is None:
+            notes["_"] = full_notes(notes["t"])
+        full = notes["_"].get(q["id"])
+        return r + "\n" + full if full else r
+    return r
+
+
+def decisions_field(t, problems, is_open=True):
+    """The `ccbridge_decisions` value of plan `t` (`problems`: graph.json's problem nodes; warnings only while the
+    plan `is_open`, as `tick`), None with neither markers nor warnings. A rationale graph.json cut at GRAPH_CUT gets
+    the step's full note from the plan's checklist.md, read at most once."""
+    marks = orch_decisions.read(t)
+    cache = {}
+    reqs = orch_decisions.load_reqs(cache) if any(e["kind"] == "req" for e in marks.values()) else {}
+    steps = {}
+    for sid, e in marks.items():
+        r = reqs.get(e.get("req")) if e["kind"] == "req" else None
+        steps[sid] = {"kind": e["kind"], "req": e.get("req") if e["kind"] == "req" else None,
+                      "state": (r.get("state") or "") if r else ("not found" if e["kind"] == "req" else ""),
+                      "verdict": (r.get("verdict") or "") if r else "", "reason": e.get("reason") or ""}
+    warns = {}
+    notes = {"t": t}
+    rows = [{"id": q["id"], "title": q.get("title"), "rationale": _rationale(q, notes), "status": q.get("status")}
+            for q in problems if isinstance(q.get("id"), str)]
+    for sig, line in orch_decisions.plan_warnings(t, rows, cache) if is_open else ():
+        _d, _plan, sid, code = sig.rsplit(":", 3)
+        warns.setdefault(sid, []).append({"code": code, "text": line})
+    if not steps and not warns:
+        return None
+    return {"steps": steps, "warnings": warns, "count": sum(len(v) for v in warns.values())}
+
+
+def splice_decisions(raw, value):
+    """graph.json bytes (a JSON object) with `DECISIONS: value` first in it."""
+    s = raw.lstrip()
+    head = json.dumps({DECISIONS: value}, separators=(",", ":")).encode("ascii")[:-1]
+    rest = s[1:]
+    return head + (rest if rest.lstrip().startswith(b"}") else b"," + rest)
+
+
+def _req_ids(t):
+    return tuple(sorted({e["req"] for e in orch_decisions.read(t).values() if e["kind"] == "req" and e.get("req")}))
+
+
+def plan_graph(rid, root, path):
+    """-> a `webcache.Encoded` for /api/run/<rid>.json when `rid` is a plan with markers, else None (the caller
+    serves graph.json as it is, its size cap and errors included)."""
+    try:
+        return _plan_graph(rid, root, path)
+    except Exception:  # noqa: BLE001 - a badge never breaks the plan view
+        return None
+
+
+def _plan_graph(rid, root, path):
+    pt = plan_task(rid, root)
+    if pt is None:
+        return None
+    t, is_open = pt
+    dec = _stat_key(t.p("decisions.json"))          # None: no markers (tick's rule), warnings still made
+    gst = _stat_key(path)
+    if gst is None or gst[1] > webread.JSON_MAX:
+        return None
+    with _dec_lock:
+        hit = _dec_cache.get(rid)
+    ids = hit["reqs"] if hit and hit["dec"] == dec else (_req_ids(t) if dec else ())
+    key = (gst, dec, _stat_key(t.p("checklist.md")), is_open,
+           tuple(_stat_key(eureka_store.req_dir(i) / "req.json") for i in ids))
+    if hit and hit["key"] == key:
+        return hit["body"]
+    with open(path, "rb") as fh:
+        st = os.fstat(fh.fileno())               # the key of the bytes read, even when the file was replaced since
+        raw = fh.read(webread.JSON_MAX + 1)
+    if len(raw) > webread.JSON_MAX:
+        return None
+    g = json.loads(raw.decode("utf-8"))
+    if not isinstance(g, dict):
+        return None
+    value = decisions_field(t, webread.problems(g), is_open)
+    body = webcache.Encoded(splice_decisions(raw, value) if value else raw)
+    key = ((st.st_mtime_ns, st.st_size, st.st_ino),) + key[1:]
+    with _dec_lock:
+        _dec_cache.pop(rid, None)
+        _dec_cache[rid] = {"dec": dec, "reqs": ids, "key": key, "body": body}
+        while len(_dec_cache) > DEC_CACHE_MAX:
+            _dec_cache.pop(next(iter(_dec_cache)))
+    return body
 
 
 def web_file(web_dir, name):

@@ -62,14 +62,14 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (a repo's task history to the Trash) |
+| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (task history to the Trash) |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
-| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
+| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before lab tools / taint marks of `digest`, `result` / task wiring |
 | `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
-| `mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
+| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` | `--mast` integrity (hashes, taint, drift), bare-job strip / takeover / repo-test gate |
 | `jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, shared `board_repo_dialog.js` (repo delete / Remove from list), Log `logs.js`, `vendor/xterm/`) |

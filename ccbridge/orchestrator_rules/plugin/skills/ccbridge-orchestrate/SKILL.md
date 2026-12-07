@@ -102,6 +102,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   2.4k tokens a turn), never for one that reads untrusted content: with Ve's sign-ins it could reach the board's
   Terminal tab. Lab work (`--allow-labhand`, `--mast`, a lab VM hold) never gets it; `task show` says why.
 - Mast turns on by itself for lab tools, lab holds and `--untrusted "<what>"`; opt out only with `--no-mast --why`.
+  Lab work only running the repo's tests: prefer `--repo-test HOSTS` to `--no-mast --why`.
 - Prior art (rules section 3): the spec says what was searched and what to reuse, or asks the worker to look first.
 - Tasks run under the frozen copy `~/beacon-frozen`; refresh only when no job runs (`ccbridge refresh-frozen`).
 - A task using another repo's tools or resources (`--allow-labhand`, `--allow-mac`, a hold its notes define): first

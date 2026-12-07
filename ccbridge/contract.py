@@ -165,15 +165,17 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
     return out
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice=""):
-    """The contract + spec appended to a task session; then the log filter section (`logfilter`: A/B feature applied
-    to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast=""):
+    """The contract + spec appended to a task session; then `mast` (the --repo-test rules,
+    `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
     spec = (spec or "").strip() or "(no specification file; follow the checklist)"
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+    if (mast or "").strip():
+        out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"
     advice = (advice or "").strip()

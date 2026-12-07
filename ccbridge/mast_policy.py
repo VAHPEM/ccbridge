@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 """The check of a --mast policy copy (pol-rev3 F8): the copy ccbridge derives (`mast.derive_policy`) must parse,
-set the [audit] / [taint] paths, and differ from the policy in nothing else. Checked with tomllib in this Python
+set the [audit] / [taint] paths (and the --repo-test [gate] table), and differ from the policy in nothing else. Checked with tomllib in this Python
 (3.11+), else in the mast CLI's own Python (its `#!` line); refused when neither has tomllib, never skipped."""
 import json
 import os
+import re
+import shutil
 import sys
 
 
@@ -17,7 +19,7 @@ try:
     import tomllib
 except ImportError:
     print(json.dumps({"error": "no tomllib"})); sys.exit(0)
-text, derived, paths = (json.loads(open(f, encoding="utf-8").read()) for f in sys.argv[1:4])
+text, derived, paths, gate = (json.loads(open(f, encoding="utf-8").read()) for f in sys.argv[1:5])
 try:
     src, new = tomllib.loads(text), tomllib.loads(derived)
 except tomllib.TOMLDecodeError as e:
@@ -27,6 +29,9 @@ for name, value in paths.items():
         print(json.dumps({"error": f"policy copy: [{name}] path did not take effect"})); sys.exit(0)
     new[name] = {k: v for k, v in new[name].items() if k != "path"}
     src[name] = {k: v for k, v in (src.get(name) or {}).items() if k != "path"}
+if gate is not None:
+    if new.pop("gate", None) != gate or "gate" in src:
+        print(json.dumps({"error": "policy copy: [gate] is not exactly the repo-test gate"})); sys.exit(0)
 if {k: v for k, v in src.items() if v != {}} != {k: v for k, v in new.items() if v != {}}:
     print(json.dumps({"error": "policy copy differs from the policy in more than [audit] / [taint] path"}))
 else:
@@ -47,14 +52,15 @@ def _interpreters(binary):
     return out
 
 
-def _checked(text, derived, paths, binary=None):
-    """The copy parses, sets our paths, and differs from the source in nothing else: checked with tomllib, in
+def _checked(text, derived, paths, binary=None, gate=None):
+    """The copy parses, sets our paths (and `gate`, the --repo-test [gate] table), and differs from the source in
+    nothing else: checked with tomllib, in
     this Python (3.11+) or else in the mast CLI's Python; refused when neither has tomllib (never skipped)."""
     import subprocess
     import tempfile
     with tempfile.TemporaryDirectory(prefix="ccbridge-policy-") as tmp:
         files = []
-        for i, v in enumerate((text, derived, paths)):
+        for i, v in enumerate((text, derived, paths, gate)):
             files.append(os.path.join(tmp, f"{i}.json"))
             with open(files[-1], "w", encoding="utf-8") as fh:
                 json.dump(v, fh)
@@ -73,3 +79,63 @@ def _checked(text, derived, paths, binary=None):
                 raise MastError(doc["error"])
             last = f"{py} has no tomllib"
     raise MastError(f"cannot check the policy copy ({last}): needs Python 3.11+ here or in the mast CLI")
+
+
+# --- `--repo-test`: the [gate] table of the policy copy and the gate plugin copy (`mast_repotest`) -----------------
+# `mast.write_policy` appends `[gate] plugin = "ccb_repotest:RepoTestGate"` + its options (`orch_mast.gate_options`);
+# `mast.wire` copies `mast_repotest.py` to <run>/mast/plugin/ccb_repotest.py (under the run dir's sandbox write deny)
+# and `mast.server_entry` puts that folder on the gateway's PYTHONPATH. A source policy that sets a gate is refused.
+GATE_PLUGIN = "ccb_repotest:RepoTestGate"
+PLUGIN_FILE = "ccb_repotest.py"
+PLUGIN_SOURCE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mast_repotest.py")
+_TOP_GATE = re.compile(r"^\s*[\"']?gate[\"']?\s*[.=]")
+
+
+def plugin_dir(run):
+    return os.path.join(run, "mast", "plugin")
+
+
+def stage_dir(run):
+    """Where the gate stages an upload's checked copy (stage-then-upload; the worker's sandbox denies writes)."""
+    return os.path.join(run, "mast", "stage")
+
+
+def with_stage(options, run):
+    """The gate options with `stage` (None stays None: no --repo-test)."""
+    return None if options is None else dict(options, stage=stage_dir(run))
+
+
+def plugin_copy(run):
+    return os.path.join(plugin_dir(run), PLUGIN_FILE)
+
+
+def gate_table(options):
+    """The `[gate]` table Mast reads (`plugin` + the options), as the parsed dict `mast_policy._checked` compares."""
+    return dict({"plugin": GATE_PLUGIN}, **options)
+
+
+def derive_gate(text, options):
+    """`text` (already given its [audit] / [taint] paths) with the [gate] table appended; a gate already set refused."""
+    from .mast import _table
+    top = True
+    for line in text.splitlines():
+        name = _table(line)
+        if name is not None:
+            top = False
+            if name == "gate" or name.startswith("gate."):
+                raise MastError("the policy already sets [gate]: --repo-test brings its own gate plugin")
+        elif top and _TOP_GATE.match(line):
+            raise MastError("the policy already sets gate at the top level: --repo-test brings its own gate plugin")
+    body = "".join(f"{k} = {json.dumps(v, ensure_ascii=False)}\n" for k, v in gate_table(options).items())
+    return text + ("" if text.endswith("\n") or not text else "\n") + "\n[gate]\n" + body
+
+
+def write_plugin(run):
+    """The plugin copy under <run>/mast/plugin (written fresh at every wiring). -> its path."""
+    os.makedirs(plugin_dir(run), mode=0o700, exist_ok=True)
+    os.makedirs(stage_dir(run), mode=0o700, exist_ok=True)
+    dst = plugin_copy(run)
+    tmp = dst + ".tmp"
+    shutil.copyfile(PLUGIN_SOURCE, tmp)
+    os.replace(tmp, dst)
+    return dst

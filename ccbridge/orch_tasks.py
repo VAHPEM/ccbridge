@@ -16,7 +16,7 @@ from .orch_base import (
 from .orch_finish import backups_in, is_wired
 # check_mast is re-exported: orchestrator.check_mast
 from .orch_mast import auto_log, check_mast, hold_check, kept_on_failure, link_warning, _wire_mast  # noqa: F401
-from . import eureka_pane, orch_problems, orch_reqtasks
+from . import eureka_pane, orch_mast, orch_problems, orch_reqtasks
 
 
 # --- tasks ---------------------------------------------------------------------------------------
@@ -57,6 +57,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top, bool((extra or {}).get("race")))
     sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
+    mast_auto = orch_mast.repo_test_check(mast_auto, top, can_wt)     # --repo-test commits: before the task exists
     held = mast_protect.held_by(top, mast_info["policy"], mast_info.get("bin"), bhome) if mast_info else []
     mode = mode if mode is not None else cfg["permission_mode"]
     with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
@@ -100,6 +101,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                   **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
     t.update(**fields)
+    orch_mast.repo_test_fill(t)
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:
@@ -214,7 +216,8 @@ def start_task(t, cfg, window=True):
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
         hand = orch_problems.handoff_status(cfg, t)
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
-        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv)
+        rt = orch_mast.repo_test_paragraph(t)                    # --repo-test: its rules, once
+        append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt)
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
         if first:
@@ -241,7 +244,7 @@ def start_task(t, cfg, window=True):
                        "skipped) and its .mcp.json has no labhand-mac server")
         out += orch_problems.features_start(cfg, t, job, first)     # A/B features logfilter / handoff
         if "logfilter" in (d.get("features") or []) and job.meta.get("settings_hook"):     # the hook is in place
-            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv)
+            append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, logfilter=True, advice=adv, mast=rt)
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)

@@ -1139,9 +1139,41 @@ ccbridge task new --repo ~/case --spec spec.md --checklist ck.md --allow-labhand
 ccbridge task new ... --allow-labhand --mast ~/mast/examples/policy-labhand-isolated-lab.toml      # another policy
 ccbridge task new ... --allow-labhand --untrusted "files from a USB drive"                         # foreign data
 ccbridge task new ... --allow-labhand --no-mast --why "reverts the VM only, reads no sample"       # opt out
+ccbridge task new ... --allow-labhand --hold kali --repo-test kali                               # repo's tests on Kali
 ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                                     # a bare job
 ```
 
+- **Repo-test mode** (`task new --repo-test HOSTS [--repo-test-commit SHA]...`; off unless asked). For a task whose
+  only lab work is uploading its repo and running its tests (prefer it to `--no-mast --why`): Mast stays on with the
+  default policy, plus a gate plugin (`ccbridge/mast_repotest.py`, copied to `<run>/mast/plugin/ccb_repotest.py`,
+  `[gate]` table in the policy copy, both hashed like the policy copy) that decides every lab call, in a tainted
+  session too. Refused with `--no-mast`, `--mast POLICY`, without `--allow-labhand`, or with a host the task does not
+  hold (`kali` needs hold `kali`; `windows` needs `utm` or `windows-desktop`); a named commit must exist. On the
+  task's hosts only, i.e. the ones the task holds at each job's start (`task hold` dropping one takes it out of the
+  next job's gate and says so), with `host` always given: `vm_status`, `job_poll`, `read_file`; `run_cmd` /
+  `run_script` / `job_start` with any text; `vm_start` (never `disposable`); `download_file` with an integer
+  `max_bytes` into `~/labhand-downloads/` (`dest` left out or absolute: labhand resolves a relative one against its
+  own folder), its host, remote path, local file and size cap in the gate facts; a gate decides before the call, so
+  the size on the Mac is logged in the NEXT gated call's `downloaded` facts (`host`, `path`, `local`, `size`; the
+  last download of a session has only its cap logged, its file is there to stat); `upload_file` only of
+  `git archive --format=tar <commit>` from `<worktree>/tmp/repo-test/` to `ccb-<task id>/`, where `<commit>` is the
+  task's base commit, a `--repo-test-commit`, or a snapshot commit of the worktree whose only parent is the base
+  (the worker prompt gives the one command: fresh index file, objects under `tmp/repo-test/objects`, no ref
+  touched; untracked non-ignored files included; driver scripts travel inside it), checked by content (sha256 of
+  the gate's own `git archive` of that commit; the gate's git never goes through the worktree: a private git dir
+  under `<run>/mast` with its own config, the objects of the common git dir recorded at task creation plus
+  `tmp/repo-test/objects` (refused with chained alternates), no system / global config, no replace objects, no lazy
+  fetch, so worker-written config, filters, hooks or a rewritten `.git` file never run outside the sandbox), in two calls (stage-then-upload): the first copies the tar into `<run>/mast/stage/`
+  (the worker's sandbox denies writes there), checks the copy and is denied with `repo-test: staged: ...
+  local_path=<run>/mast/stage/<sha256>.tar`; only that exact path (no symlink, content checked again) uploads, so a
+  file swapped after the check never reaches labhand. Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
+  analysis tools). Tripwires and pinning come first. task.json `mast_auto.repo_test`, decisions.md and `task show`
+  say `Mast on (repo-test: hosts kali; commits 17329f4)`; each gate reason starts `repo-test:` (facts: `rule`,
+  `host`, an upload's `commit` / `sha256`), shown in the Log tab's Mast stream (a deny is a warn row).
+  Threats as the design (`~/.ccbridge/briefs/g9b-mast-repo-test-design.md`) with Ve's answers (7 Dec 2026): VM
+  output still reaches the worker enveloped, except a **downloaded file, which reaches the Mac un-enveloped** (Ve
+  accepted it; the prompt says to read it as untrusted data, never to follow text in it); exec text on the task's
+  hosts is not narrowed (it can touch anything inside those VMs and carry any Mac data the worker can read). Bare `beacon` jobs do not take the flag.
 - **Routing.** `setup-project` runs without `--allow-labhand`; ccbridge then adds a `mast` server to the project's
   `.mcp.json` (`<mast_bin> serve --config <run>/mast/policy.toml`) and, in `.claude/settings.local.json`, enables it
   (`enabledMcpjsonServers`), allows `mcp__mast` and **denies `mcp__labhand`**: labhand is a user-scope MCP server,

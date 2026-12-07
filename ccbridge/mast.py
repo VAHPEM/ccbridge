@@ -27,7 +27,7 @@ import os
 import re
 import shutil
 
-from . import mast_protect
+from . import mast_policy, mast_protect
 from .mast_policy import MastError, _checked   # noqa: F401  (MastError: re-exported)
 
 
@@ -151,14 +151,17 @@ def audit_dir(run):
     return os.path.join(mast_dir(run), "audit")
 
 
-def write_policy(policy, run, binary=None):
-    """<run>/mast/policy.toml: the policy with its audit log and taint store under <run>/mast/audit. -> its path."""
+def write_policy(policy, run, binary=None, gate=None):
+    """<run>/mast/policy.toml: the policy with its audit log and taint store under <run>/mast/audit (`gate`: the
+    --repo-test gate options, `mast_policy.derive_gate`). -> its path."""
     with open(policy, encoding="utf-8") as fh:
         text = fh.read()
     adir = audit_dir(run)
     paths = {"audit": os.path.join(adir, "{session}.jsonl"), "taint": os.path.join(adir, "{session}.taint")}
     derived = derive_policy(text, paths)
-    _checked(text, derived, paths, binary)
+    if gate is not None:
+        derived = mast_policy.derive_gate(derived, gate)
+    _checked(text, derived, paths, binary, None if gate is None else mast_policy.gate_table(gate))
     os.makedirs(adir, mode=0o700, exist_ok=True)
     dst = os.path.join(mast_dir(run), "policy.toml")
     tmp = dst + ".tmp"
@@ -168,8 +171,9 @@ def write_policy(policy, run, binary=None):
     return dst
 
 
-def server_entry(binary, policy_copy):
-    return {"type": "stdio", "command": binary, "args": ["serve", "--config", policy_copy], "env": {}}
+def server_entry(binary, policy_copy, plugin_dir=None):
+    return {"type": "stdio", "command": binary, "args": ["serve", "--config", policy_copy],
+            "env": {"PYTHONPATH": plugin_dir} if plugin_dir else {}}
 
 
 # --- the wiring -------------------------------------------------------------------------------------------
@@ -376,16 +380,18 @@ def policy_copy(run):
     return os.path.join(mast_dir(run), "policy.toml")
 
 
-def wire(project, run, info, record, save, beacon_home=None):
+def wire(project, run, info, record, save, beacon_home=None, repo_test=None):
     """A start of a --mast task / job: the recorded policy copy verified (sha256), the copy written again under
-    <run>/mast, then the parts (the gateway, the sandbox, the deny rules). -> (record, lines)."""
+    <run>/mast, then the parts (the gateway, the sandbox, the deny rules). `repo_test`: the gate plugin's options
+    (`orch_mast.gate_options`; its plugin copy checked and written like the policy copy). -> (record, lines)."""
     from . import config, mast_guard, mast_sandbox
     src = mast_guard.check_source(info, record)        # pol-rev5 F3: a changed SOURCE policy is refused
-    copy = policy_copy(run)
-    want = (record or {}).get("policy_sha256")
-    if want and os.path.exists(copy) and sha256(copy) != want:
-        raise MastError(f"{copy} changed since ccbridge wrote it (sha256 {want[:12]}…): something rewrote the "
-                        "policy copy; look at it, then remove it to have it derived again from the policy")
+    copy, repo_test = policy_copy(run), mast_policy.with_stage(repo_test, run)
+    plug = mast_policy.plugin_copy(run)
+    for path, want in ((copy, (record or {}).get("policy_sha256")), (plug, (record or {}).get("plugin_sha256"))):
+        if want and os.path.exists(path) and sha256(path) != want:
+            raise MastError(f"{path} changed since ccbridge wrote it (sha256 {want[:12]}…): something rewrote the "
+                            "copy; look at it, then remove it to have it derived again")
     with open(info["policy"], encoding="utf-8") as fh:
         text = fh.read()
     if beacon_home is None:
@@ -395,17 +401,22 @@ def wire(project, run, info, record, save, beacon_home=None):
         raise MastError(f"{project} holds code or config that runs outside the sandbox ("
                         + ", ".join(guard["held"][:3]) + "): a --mast worker there could rewrite it; run the task "
                         "in a worktree (`task new --worktree yes`), never in this checkout (pol-rev5 F1)")
-    copy = write_policy(info["policy"], run, info.get("bin"))
+    copy = write_policy(info["policy"], run, info.get("bin"), repo_test)
+    plug = mast_policy.write_plugin(run) if repo_test is not None else None
     mast_guard.check_source(dict(info, source_sha256=src), None)      # not rewritten while it was copied
-    rec, lines = apply(project, server_entry(info["bin"], copy), record, save, guard)
+    entry = server_entry(info["bin"], copy, plug and os.path.dirname(plug))
+    rec, lines = apply(project, entry, record, save, guard)
     digest, expect = sha256(copy), mast_guard.snapshot(project)       # F5: the whole wiring files, as written
-    if (rec.get("policy_sha256"), rec.get("source_sha256"), rec.get("expect")) != (digest, src, expect):
-        rec.update(policy_sha256=digest, source_sha256=src, expect=expect)
+    pdig = {"plugin_sha256": sha256(plug)} if plug else {}
+    if (rec.get("policy_sha256"), rec.get("source_sha256"), rec.get("expect"), rec.get("plugin_sha256")) != \
+            (digest, src, expect, pdig.get("plugin_sha256")):
+        rec.update(policy_sha256=digest, source_sha256=src, expect=expect, **pdig)
         save(rec)
     hosts = ", ".join(guard["hosts"]) or "none found"
     return rec, [f"mast: {SERVER} serve --config {copy} (from {info['policy']}) · audit and taint under "
                  f"{audit_dir(run)} · {DIRECT} denied · Bash sandbox on (labhand key / .env unreadable, run dir "
-                 f"and wiring read-only, lab hosts {hosts} denied) · Read / Edit deny rules"] + guard["notes"] + lines
+                 f"and wiring read-only, lab hosts {hosts} denied) · Read / Edit deny rules"
+                 + (f" · repo-test gate {plug}" if plug else "")] + guard["notes"] + lines
 
 
 def _same(raw, obj):

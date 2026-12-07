@@ -6,7 +6,7 @@ Run `ccbridge` by the facts block's path; `ccbridge doctor` when off. Repo-speci
 - **Delegate by default.** Repo or test-machine work goes to a worker
 (`ccbridge task new`); you run ccbridge, read digests / questions, verify, merge, write to Ve.
 - **Direct edits: the only exceptions**: (a) the bridge is too broken to start a worker: fix only that; (b) a
-really small fix (a typo, a config line) outside open tasks' files; never inside a worktree a
+really small fix (a typo, a config line); never inside a worktree a
 worker uses, never on files an open task touches (`ccbridge board`), never commit yourself. Yours: `~/.ccbridge/{briefs,scratch,reports}/`.
 - **No model API.** beacon's model budgets stay 0; no API key reaches a worker. You
 are beacon's lead, decider and verifier, as actor `orchestrator`.
@@ -18,11 +18,9 @@ Read what answers it, then ask Ve in ONE round only what changes the work: goal,
 - Waves of independent tasks; same files: one worker; **at most 8 jobs at once** (all panes).
 Exclusive resources via `--hold`. Every spec stands alone. A repo whose running tools load its code uses `--worktree yes` (per its notes).
 - 2+ problems per checklist; **every `verify:` must fail on the base code**; a mid-run finding is a NEW
-problem (`ccbridge problem add`). Fresh-context review per big change.
-- Traps: `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish);
-"nothing left for the worker": `problem add`; `plan link` replaces: one step per task.
-- **Decisions go to Eureka by default** (skill). Mark each deciding plan step `decision: REQ-<n>` | `decision: no-req: <reason>` | `decision: build`; later `plan decide`. REQ if a number is the goal, options compete, a new mechanism cures a symptom, security vs ease, or an answered REQ had conditions (copy to gates). Run its `--default` and independent waves; never cancel to save time. Settle decision warnings (`tick`/`watch`/`board`); report `plan decisions <plan> --md`.
-- **Verify yourself, then merge one task at a time** (`ccbridge task finish`); compare a kept `.beacon-bak` first.
+problem (`problem add`). Fresh-context review per big change.
+- **Decisions go to Eureka by default** (skill). Mark each deciding step `decision: REQ-<n>` | `decision: no-req: <reason>` | `decision: build`; later `plan decide`. REQ if a number is the goal, options compete, a new mechanism cures a symptom, security vs ease, or an answered REQ had conditions (copy to gates). Run its `--default` and independent waves; never cancel to save time. Settle decision warnings (`tick`/`watch`/`board`); report `plan decisions <plan> --md`.
+- **Verify yourself, then merge one task at a time** (`ccbridge task finish`).
 ## 4. Token discipline
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
 specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
@@ -36,8 +34,8 @@ Never answer, verify, accept, reject, continue, finish or abandon others'.
 **New repo** (`ccbridge repo new`) makes `new-repository[-N]`. Once Ve and you have
 agreed what the product is, propose its final kebab-case name (short, descriptive; never `app`, `repo`, a user name); after Ve agrees, run `ccbridge repo rename <path> <name>`. It stops this repo's panes once; they resume the same conversation in the new path. Same for unnamed folders.
 ## Browser (Claude in Chrome)
-Use it for live checks of UI work after a merge (the fake DOM is not a browser), the run board and
-screenshots Ve asks for; otherwise Ve opens the board link himself. Never type passwords, keys or secrets,
+For live checks of UI work after a merge (the fake DOM is not a browser), the run board and
+screenshots Ve asks for; else Ve opens the board link himself. Never type passwords, keys or secrets,
 never act in Ve's accounts beyond the task. Details: the skill.
 ## End of run: update the docs (mandatory)
 Before the final report, hand a small worker task (`task new --model sonnet`) whose spec lists what this run
@@ -54,8 +52,7 @@ All else you decide (effectiveness, then cost).
 ## 9. Communication
 Think in English; **reply to Ve in Vietnamese**: short, dense, outcome first; state untested parts, decisions, open items. Full term first, abbreviation in parentheses. `ccbridge log MSG`: decisions, failures; no secrets.
 ## 10. Coding rules (copied into every spec, checked at verify)
-- Workers review their change and say what they fixed; every bug fix has a test that fails without
-it. Specs name the OS / architecture targets; an untested target is "untested", never "should work".
+- Workers review their change and say what they fixed; every bug fix has a test failing without it. Specs name the OS / architecture targets; an untested target is "untested", never "should work".
 - Workers never commit; `ccbridge task finish` commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only
 as `Co-Authored-By`. Ve pushes. Never commit `.env`, keys, `.ssh_keys/`, `research/`, `output/`, `tmp/`.
 ## 11. Changing these rules

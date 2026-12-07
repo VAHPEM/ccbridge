@@ -302,7 +302,8 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   REQ.
 - Do not build past an open decision REQ; carry an answered REQ's caveats into the gates. Which decisions get a REQ, the
   `decision:` markers and the warnings: section 1.
-- **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`. `req cancel`
+- **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`.
+  `req cancel` (abandons the REQ's own open `--req` tasks, work kept in their worktrees: never abandon them by hand)
   only when the question no longer matters.
 - **After deployment**: where result.json predicted numbers, record the real ones:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
@@ -313,6 +314,8 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
 More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change demos):
 `reference.md`, section 15.
 - Never `pkill -f` a suite: find its pid with `lsof`.
+- Traps: `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish);
+  "nothing left for the worker": `problem add`; `plan link` replaces: one step per task.
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.
 - Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
 - Heuristics: re-score on real samples each round. Check files: not `/tmp`.

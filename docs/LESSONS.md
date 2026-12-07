@@ -136,6 +136,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   failed on the finished code. **Rule:** when a round renames a file, update each demo that reads it and the problem's
   verify (`ccbridge problem set-verify`) in the same round.
 
+- **Trap:** a list of test files in one zsh variable. **Showed up:** in a zsh pane, `L="a.py b.py"; pytest $L` is NOT
+  split into words: pytest got one long path and ran 0 tests (exit 4). **Rule:** use an array,
+  `L=(a.py b.py); pytest "${L[@]}"`.
 ## Headless vs interactive transcripts
 - **Trap:** counting every transcript in a repo's Claude Code project folder as interactive use (or as a worker's).
 - **Showed up:** Claude Code writes `entrypoint` `sdk-cli` for `claude -p` (workers) and `cli` for interactive
@@ -632,3 +635,24 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   term first; the pane's own dirs; the ccbridge path + doctor).
 - **Rule:** when condensing, compare a phrase list of every rule before and after; raise a cap only with the
   orchestrator's agreement.
+
+## A parent's end must close its children
+- **Showed up:** a REQ was canceled on 5 Dec, but its `--req` task stayed open in `review`. Eureka does not work on a
+  canceled REQ and the Factory's rules forbid finishing `--req` tasks, so nobody would ever close it: the repo showed
+  "waiting for you (1 open task)" for days (`termidle`: kind `waiting` = an open task from `tasks.open_tasks_on`, an
+  open REQ (`eureka_store.OPEN`) or a pane's open question).
+- **Diagnose a stale "waiting for you"** in this order: `tasks.open_tasks_on(repo)`, then open REQs
+  (`eureka_store.OPEN`), then the panes' asks.
+- **Rule:** when a parent ends, its own open children end with it, by code. `req cancel` abandons the
+  REQ's own open tasks (`orch_reqclose.abandon_req_tasks`; work kept in their worktrees); the Factory's `tick` / `watch`
+  catch up on REQs already canceled (`abandon_canceled`). Only tasks whose `task.json` `req` is that REQ, never
+  `--after` tasks.
+
+## Automatic actions race with manual ones
+- **Trap:** a tick-driven action and a manual command on the same item. Every orchestrator's `watch` round ticks, so
+  `abandon_canceled` runs while someone's `req cancel` is in its slow part (`jobs.stop` up to ~40 s, then teardown).
+  **Showed up:** the review found a double abandon: two stops and two teardowns of one worktree.
+- **Rule:** claim the item once under its flock (a conditional `t.update`) before the slow steps. Never hold that flock
+  across a call that takes it again (`abandon_task` updates `task.json`: deadlock). Release the claim on failure so the
+  next round retries; expire a stale claim (dead pid, or older than `CLAIM_MAX_AGE`). See `orch_reqclose._claim` and
+  `test_concurrent_cancel_and_tick_abandon_once`.

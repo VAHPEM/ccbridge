@@ -34,8 +34,8 @@ Write `rule.json` (schema: `method` `stats` | `judgment`, `primary {metric, dire
 `guardrails [{metric, direction, max_regression}]`, `min_runs_per_arm`, `max_runs_per_arm`, `looks` (the run
 counts at which you may analyse), `arms` (>= 2), `baseline_arm`, `confidence`, `seed`, `task_set`, `hypotheses
 [{id, text, kept, why}]`), then `ccbridge req rule REQ --file rule.json` (discovery and experiment alike).
-The rule is **locked, never edited after**; if it proves wrong, `req cancel REQ --why ...` and say what a new
-REQ should ask.
+The rule is **locked, never edited after**; if it proves wrong, `req cancel REQ --why ...` (abandons its open `--req`
+tasks, work kept) and say what a new REQ should ask.
 
 ## 5. Experiment tasks
 - `ccbridge task new --req REQ --base <the REQ's base> ...`, one spec per task, standing alone.

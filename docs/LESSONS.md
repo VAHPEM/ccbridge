@@ -759,3 +759,34 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   pending one. **Showed up:** a "candidate to verify" line about 10 s before the verifier accepted the problems itself.
 - **Rule:** no code prevents it yet. For a problem that has a verify command, act only if it is still pending after
   about two minutes (longer when `verify_timeout` is).
+
+## Cutting `race` and `refresh-graphs` (2026-12-07)
+
+### A stored status had users outside the removed feature
+- **Trap:** removing a status with the feature that seemed to own it. **Showed up:** `lost` is also a token-audit
+  follow-up status (`tokaudit_tick.FINAL_TASK` / `FAILED_TASK`); the whole suite found it, the targeted tests did not.
+- **Rule:** before removing a status or a feature, grep every reader and writer (`tests/test_legacy_race.py`).
+
+### A feature's test file held other coverage
+- **Trap:** deleting a feature's tests with the feature. **Showed up:** a reviewer found non-race coverage gone with
+  them. **Rule:** for each deleted test, check what else it covered and move that (`test_abandon_finished_task_refused`).
+
+### The queue needs a branch that contains main
+- **Trap:** with the queue on (`task finish` refuses; use `ccbridge merge enqueue`), preparing "main + my change" by
+  copying files. **Showed up:** `merge_conflict`: the branch's history lacked main. Main moved about every 20 minutes.
+- **Rule:** bring main in with git right before enqueueing (skill `reference.md`, section 5).
+
+### `Terminal guard (L1)` errors in a queue batch
+- **Showed up:** hundreds of teardown errors (`new entries in the real ~/.ccbridge/term`) after a Terminal-tab pane was
+  created during the ~16 minute suite. Not a code failure: enqueue again ("A live Terminal check during a whole suite").
+
+### A check script that fails at once
+- **Trap:** waiting out a long check unread. **Showed up:** a patch that did not apply cost a 17 minute wait.
+- **Rule:** read the head of the output about 60 s after the start.
+
+### A test took its clock from the machine
+- **Trap:** building a test's clock from `time.time()`, then stepping it an hour or more, where the code counts per local
+  day. **Showed up:** the queue's suite failed at 23:25 local, on a clean main too: +3600 s crossed midnight (1097d70).
+- **Rule:** a test stepping time that far (or across a day, week or month boundary) uses a fixed instant at noon local,
+  not the wall clock; a separate test forces the awkward time
+  (`test_incremental_lost_job_when_the_machine_is_close_to_midnight`).

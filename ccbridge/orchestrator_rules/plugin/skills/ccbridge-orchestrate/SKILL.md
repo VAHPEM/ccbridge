@@ -108,9 +108,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - A task using another repo's tools or resources (`--allow-labhand`, `--allow-mac`, a hold its notes define): first
   read that repo's `~/.ccbridge/term/overrides/<repo>.md` (your pane lacks it) and its `CLAUDE.md`; copy into the
   spec what the worker needs (workers cannot read the overrides folder).
-- Lab: `--allow-labhand` grants `mcp__labhand__*`. Mac desktop: `--allow-mac` (holds `mac-desktop`, not with
-  `--race`). Lab and Mac specs say: read the skills those notes name for this kind of work first; load only
-  the tools the step needs.
+- Lab: `--allow-labhand` grants `mcp__labhand__*`. Mac desktop: `--allow-mac` (holds `mac-desktop`). Lab and Mac
+  specs say: read the skills those notes name for this kind of work first; load only the tools the step needs.
 
 ## 4. Supervise until done
 - Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`

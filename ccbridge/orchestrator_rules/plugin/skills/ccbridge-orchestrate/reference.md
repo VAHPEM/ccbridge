@@ -20,6 +20,13 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
   the `<!-- beacon:worker-rules:begin -->`..`end -->` block.
 - Merge check while several orchestrators share the repo (serial runs lose the race to a moving main): the fast runner
   where the repo notes allow it (some forbid it beside jobs); better, the merge queue.
+- Before `merge enqueue` the task branch must contain main (a real `git merge`; files copied over from main are not
+  one and end in `merge_conflict`): catch up right before enqueueing. If the worker cannot merge, you do and it only
+  resolves the markers. Uncommitted tree, main and the task share no changed file: `git reset --soft <main>`, then take
+  every file main changed from `<main>` (`git checkout <main> -- <files>`; remove those it deleted).
+- A batch failed by `Terminal guard (L1)` teardown errors (a pane was created during the suite) is not a code failure:
+  keep new panes closed and enqueue again.
+- A long check script: read the head of its output after about 60 s (a patch that does not apply fails at once).
 - A worker without beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
 - A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
 

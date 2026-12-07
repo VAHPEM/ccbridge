@@ -29,6 +29,9 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_decisions.py` | decision markers on plan steps. `split_checklist` (beacon's own checklist rules, copied: numbering, notes; drops each indented `decision:` line from the copy beacon gets, since beacon would append it to the step's note; `parse_marker`: `REQ-<n>` / `no-req: <reason>` (>= `orch_problems.MIN_REASON`) / `build`, two per step refused), `check_req`; the store `decisions.json` in the plan's dossier (`{"v": 1, "steps": {"P<n>": {kind, req, reason, by, at, why}}}`: `write_markers` holds `decisions.lock` around read-modify-write, `write_json` atomic), `checklist_markers` (`plan new`), `decide` (`plan decide`: `refuse_inside_worker`, the step must be a ledger problem, logged in `decisions.md`); warnings: `decision_words` (`DECISION_WORDS`, whole words, title + note), `step_warnings` (`unmarked`, `req_canceled` / `req_failed` with the REQ history's reason), `plan_warnings` (`orch_board._board_items` for each open plan with the ledger rows the board already read: decisions.json + the REQ store, once per board, only when a step names a REQ; item key `decisions` {signal: line}, signal `decision:<plan>:<step>:<warning>`, read by `cli_watch.event_line`), `new_step_lines` (`plan new`, `problem add`), `req_cancel_lines` (`req cancel`), `rows` / `table` (`plan decisions [--md]`). Tests `tests/test_plan_decisions.py` |
 | `ccbridge/orch_board.py` | `board` / `board_items` / `task_view` (`mac`: the line's `· mac` marker of an `--allow-mac` task) / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` / `tick_items` (starts queued tasks oldest first; none while `usage_waits` finds a live job waiting for the usage limit); `board` / `board_items` / `tick_items` run under one `jobs.ps_snapshot()` (one `ps` per board / tick round) and compute each task's status once per board (`task_view(st=)`, `resources.queued_oldest_first(ts, statuses)`); `tick_items` stops starting when `start_task` queued a task for want of a slot (no `waiting_for`); `board` / `tick_items` decide races first (`_settle`, skipped inside a worker), `board_items` stays read-only (tick's baseline) and groups a race's siblings under one line, the winner's item carries `race:<id>:won:<task>`; `attention` of `lost` / `stopped` `tick_items(cfg, window, only=None)`: an Eureka caller starts only its repo's `--req` tasks; the Factory also releases `waiting_req` tasks and reaps idle Eureka panes. |
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
+| `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
+| `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
+| `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
 | `ccbridge/orch_race.py` | race mode (`task new --race N`): the race record `<home>/races/<id>.json` (siblings, winner, history) and its flock `<id>.lock`; `create_race` (`check_args`: 2-5, no `--worktree no`, no `--hold`; siblings `<id>-r1..rN` through `create_task(task_id=, extra=)` with `worktree_mode="yes"`, `contract.race_paragraph` added to each spec), `settle` (the first sibling whose problems are all done/abandoned with one done; ties: `_settled_at` = the ledger's `last_change_ts`, else the time first seen settled, recorded once in `seen_settled`) -> `declare` (once, under the lock: losers `status=lost`, `race_lost_to`, out of the queue; then their live jobs `jobs.stop`), `winner_note`, `before_finish` (refuses a loser; an undecided race: the finished sibling wins) / `after_finish` -> `abandon_loser` (teardown, worktree removed unless `worktree_backups`), `after_abandon` (the winner abandoned: race reopened, losers `active` / `stopped`; a race with a `finished` event never reopens), `resolve` / `siblings` / `state_of` (`ccbridge race`) |
 | `ccbridge/orch_graphs.py` | `refresh_graphs(cfg, all_runs)` (`ccbridge refresh-graphs [--all] [-v]`, `cli_plans.cmd_refresh_graphs`): `refuse_inside_worker`, `beacon_paths`; `run_dirs` = the directories under `beacon_runs` (sorted, symlinks skipped); a dir without `ledger.db` is skipped ("no ledger"), one with `graph.json` too unless `all_runs`; `graph_from_copy` copies `ledger.db` (+ `-wal` / `-shm` when present; `shutil.copyfile`: the source is only read, its mtime unchanged) into a `tempfile.TemporaryDirectory`, runs `beacon graph --run <tmp> --no-open` under beacon's python with `PYTHONPATH=beacon_home` (`GRAPH_TIMEOUT` 120 s, as `write_graph`), reads `<tmp>/graph.json` (must be an object) and sets `dir` to the real run dir; `write_atomic` writes `<run>/graph.json` via a temp file + `os.replace` (the temp file never stays). A run's failure (beacon exit, timeout, no / bad graph.json, OSError) is its row `failed` and the loop goes on; -> `[(run, made / skipped / failed, detail)]`; the CLI prints made / failed rows (skipped with `-v`) and `made N, skipped N, failed N`, exit 1 when one failed. Takes no lock (no task state). Tests `tests/test_refresh_graphs.py` (`test_refresh_graphs_*`) |
 | `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by older queued tasks) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_start_lock.py` (`test_start_lock_*`) |
@@ -367,6 +370,42 @@ pane 0 = the real login shell, a typed command read back, resize + `stty size`, 
 again and a second client's replay, no query string in the server log, `--rotate` locks the old cookie out; never `claude`: panes 1-6 are checked in a real browser), `test_term_v2.py` (layout v2 server side: pane
 range, dynamic list, close, prefs, new repo with the termrepos guard, context meter).
 
+## Review loop (`review new` / `review apply`)
+The orchestrator's independent review of a task in two commands. Owner orchestrator only: both call
+`refuse_inside_worker()`, and Eureka's role table has no `review` row (its pane is refused).
+- `ccbridge review new IMPL [--focus TEXT | --focus-file F] [--tests "tests/a.py tests/b.py"] [--model M]`: refused
+  for a finished / abandoned implementer or a plan. Creates and starts a task through `create_task` (one path: its
+  checks, queue, start): title `Review IMPL`, `worktree_mode="yes"` (its own worktree), `no_ab=True`, `plan` = IMPL's
+  plan, the default worker model unless `--model`, task.json `review_of` = IMPL; logged in IMPL's decisions.md. The
+  generated spec: fresh context; IMPL's diff commands (`git -C <workdir> diff` + untracked files, the diff since
+  `base_commit`, `base_branch...branch`); its worktree read-only, copied with `rsync -a --exclude .claude --exclude
+  <MCP config> --exclude .git` (`orch_review.RSYNC`) to `review/tree/`; the focus; the related tests; the findings
+  contract. The checklist: P1 `review/SUMMARY.md`, P2 every `F<n>.md` has an executable `F<n>_demo.sh`, P3
+  `python3 ~/.ccbridge/review_check/review_check-<sha256[:16]>.py review` (`stable_checker`: a content-named copy
+  written once, so the verify keeps working after the checkout that ran `review new`, e.g. a task worktree, goes).
+- Findings contract: `review/SUMMARY.md`; `review/findings.json` = `[{"id": "F1", "severity": "high|medium|low",
+  "title", "where": "file:line", "demo": "F1_demo.sh", "tests": [...]}]` (`[]` when none); `review/F<n>.md`;
+  `review/F<n>_demo.sh` (hermetic, the tree as `$1`, `DEFECT` + exit 0 while the defect exists, `FIXED` + exit 1 once
+  fixed). `review_check.check` is the one rule set (ids F<n> unique, every field, the demo named `<id>_demo.sh`,
+  present and executable, `F<n>.md` present, every `F<n>.md` listed, tests plain ids).
+- `ccbridge review apply IMPL --review REV [--skip F<n> --why "..."]...`: refused, nothing changed, for a finished /
+  abandoned IMPL, a REV that is not a review (no `review_of`) or reviews another task or is still running, a `--skip` without its `--why` or naming no finding,
+  a folder that breaks the contract (every error listed). Under IMPL's `review.lock`: `review/` (without `tree/`) is
+  copied once to `~/.ccbridge/tasks/IMPL/reviews/REV/` (the copy every verify uses; a later apply reads that copy);
+  each finding not yet in task.json `reviews.REV.findings` runs its demo copy with a throw-away rsync copy of IMPL's workdir as `$1` (`on_copy`: the
+  spec's excludes; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check`,
+  `DEMO_TIMEOUT` 600 s, its process group killed): `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
+  <title>`, rationale from `F<n>.md`, verify `<demo copy> <rsync copy of "${BEACON_CANDIDATE:-$PWD}"> | grep -q '^FIXED'` then
+  `python3 -m pytest` of its named tests in the candidate; `add_problem`'s pre-run must see it fail now; logged in
+  decisions.md); otherwise listed as not reproduced, no problem; a skipped one is recorded with its why. Each handled
+  finding is recorded at once (a crash leaves the applied ones applied; an `add_problem` failure is reported and
+  retried by the next apply; a problem already in the ledger under the finding's title, e.g. partly added when the
+  helper died, is adopted, its missing verify set by `set_verify`, and only then recorded), so a second apply adds nothing. New findings -> `## Round N` (N = the highest round in
+  IMPL's `spec.md` + 1, at least 2) appended there and a `review apply` entry in decisions.md; zero findings or all
+  already applied: no round. Problems added -> `continue_task` with a note naming the round (IMPL running: its
+  worker sees them in its ledger); REV not final -> `finish_task(commit=False)`. A failed continue / finish is
+  reported with its next step (exit 1) and undoes nothing. Prints one line per finding and the next step.
+
 ## Invariants in full
 
 CLAUDE.md states each invariant in short; this is the full text, with names, seams and tests.
@@ -428,10 +467,14 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   the per-start token (`X-CCB-Token`; constant-time compare), an `Origin` that is absent or exactly this server's
   (required on the WebSocket and the login) and `Sec-Fetch-Site` absent / `same-origin` / `none` (`webterm`; tests
   `test_term_security.py`, `test_term_auth.py`). The page's CSP keeps scripts `'self'` only.
+  A login renews on use (exp = now + 30 d, same cookie, at most once per 24 h); never a `ttl` login, an expired,
+  revoked, other-secret or other-port record, and a renewal never creates a record; only `term logout` / `--rotate`
+  end it (`termauth.renew`).
 - **Repo delete only moves to the macOS Trash** (`termdelete`, `repo delete` and `POST /api/term/repos/delete`; its
   task history too, and `repo forget` / `POST /api/term/repos/forget`: `termforget`, `os.rename` only, one Trash folder):
   never `rm` of a repo. Refusals (`termguard.path_refusal`, `termrepos.in_use`, known repos inside it) compare
-  identities ((st_dev, st_ino) of the path and its ancestors), not only strings, and `same_folder` checks the folder
+  identities ((st_dev, st_ino) of the path and its ancestors), not only strings (like any name check: APFS ignores
+  case), and `same_folder` checks the folder
   again right before the move (tests `tests/test_repo_delete.py`, `tests/test_repo_delete_r3.py`).
 - **One job per working tree** (`active_job_in`); a second task on a repo gets a worktree. Checked under the start lock
   by every start, task or single job, together with `max_parallel` (tasks), before the job's meta is written.

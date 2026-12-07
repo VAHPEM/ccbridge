@@ -1,0 +1,352 @@
+# -*- coding: utf-8 -*-
+"""`ccbridge review new` / `review apply`: the independent review loop in two commands (G-11 B2). Against the fake
+beacon (tests/fake_beacon); demos and verifies run for real through /bin/sh. Every test name contains `rl`."""
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_problem_cmds import ProblemBase, WORKER_VAR  # noqa: E402
+
+from ccbridge import config, review_check, tasks  # noqa: E402
+from ccbridge.orch_review import CHECKER, verify_cmd  # noqa: E402
+
+DEMO = """#!/bin/sh
+# hermetic: looks at one file of the tree given as $1
+tree="${{1:-review/tree}}"
+if [ -e "$tree/{marker}" ]; then echo "checked $tree"; echo FIXED; exit 1; fi
+echo "checked $tree"; echo DEFECT; exit 0
+"""
+NOT_REPRO = "#!/bin/sh\necho FIXED\nexit 1\n"
+
+
+def finding(fid, sev="medium", title="the parser drops the last line", tests=()):
+    return {"id": fid, "severity": sev, "title": title, "where": "ccbridge/x.py:12", "demo": f"{fid}_demo.sh",
+            "tests": list(tests)}
+
+
+def write_review(folder, findings, demos=None, mode=0o755, summary="F1 medium: the parser; checked x"):
+    """A review/ folder keeping the contract. demos: {id: script text} (default: DEFECT until `fixed_<id>.txt`)."""
+    folder = Path(folder)
+    (folder / "tree").mkdir(parents=True, exist_ok=True)
+    (folder / "tree" / "big.txt").write_text("the reviewer's copy of the tree\n")
+    (folder / "SUMMARY.md").write_text(summary + "\n")
+    (folder / "findings.json").write_text(json.dumps(findings))
+    for f in findings:
+        (folder / f"{f['id']}.md").write_text(f"# {f['id']}\nWhat: {f['title']}.\nWhere: {f['where']}\n"
+                                              f"Severity: {f['severity']}\nFix: keep it.\n")
+        d = folder / f"{f['id']}_demo.sh"
+        d.write_text((demos or {}).get(f["id"]) or DEMO.format(marker=f"fixed_{f['id']}.txt"))
+        d.chmod(mode)
+    return folder
+
+
+class ReviewBase(ProblemBase):
+    def review_new(self, impl, *more, check=True, extra_env=None):
+        before = {t.id for t in tasks.all_tasks()}
+        p = self.cc("review", "new", impl.id, *more, check=check, extra_env=extra_env)
+        made = [t for t in tasks.all_tasks() if t.id not in before]
+        return (made[0] if made else None), p
+
+    def reviewed(self, findings, demos=None):
+        """An implementer whose first job ended and a review of it that ended with `findings` in review/."""
+        impl = self.settled_task()
+        rev, _ = self.review_new(impl)
+        rev = self.settle(rev)
+        write_review(Path(rev.data["workdir"]) / "review", findings, demos)
+        return impl, rev
+
+    def apply(self, impl, rev, *more, check=False, extra_env=None):
+        return self.cc("review", "apply", impl.id, "--review", rev.id, *more, check=check, extra_env=extra_env)
+
+    def snapshot(self, impl, rev):
+        return (len(self.events(impl)), impl.read("spec.md"), impl.read("decisions.md"),
+                (impl.p("reviews")).exists(), tasks.resolve(rev.id).status(), impl.data.get("reviews"))
+
+
+class TestReviewNew(ReviewBase):
+    def test_rl_review_new_spec_and_checklist(self):
+        impl = self.settled_task()
+        rev, p = self.review_new(impl, "--focus", "hunt the double teardown", "--tests", "tests/a.py tests/b.py")
+        self.assertIn(f"review apply {impl.id} --review {rev.id}", p.stdout)
+        d, wd = rev.data, impl.data["workdir"]
+        self.assertEqual(d["review_of"], impl.id)
+        self.assertTrue(d["worktree"])                       # its own worktree
+        self.assertNotEqual(d["workdir"], wd)
+        self.assertFalse(d.get("ab_experiment"))
+        spec = rev.read("spec.md")
+        for want in ("fresh context", f"git -C {wd} diff", f"git -C {wd} status --porcelain",
+                     f"rsync -a --exclude .claude --exclude .mcp.json --exclude .git {wd}/ review/tree/",
+                     "READ-ONLY", "hunt the double teardown", "tests/a.py tests/b.py", "review/findings.json",
+                     "review/SUMMARY.md", "review/F<n>.md", "review/F<n>_demo.sh", "prints `DEFECT` and exits 0",
+                     "prints `FIXED` and exits 1", str(impl.p("spec.md"))):
+            self.assertIn(want, spec)
+        ck = rev.read("checklist.md")
+        self.assertIn("P1: review/SUMMARY.md", ck)
+        self.assertIn("P2: every finding has review/F<n>.md", ck)
+        self.assertIn("review_check/review_check-", ck)
+        self.assertIn(f"review new {rev.id}", impl.read("decisions.md"))
+        self.assertEqual(rev.data.get("model") or "", "")    # the default model
+
+    def test_rl_review_new_plan_model_focus_file(self):
+        ck = self.tmp / "plan.md"
+        ck.write_text("# Plan\n- [ ] P1 the work\n")
+        self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo))
+        plan = tasks.resolve()
+        before = {t.id for t in tasks.all_tasks()}
+        self.new_task(None, None, "--plan", plan.id)
+        impl = self.settle(next(t for t in tasks.all_tasks() if t.id not in before))
+        focus = self.tmp / "focus.md"
+        focus.write_text("look at the queue order\n")
+        rev, _ = self.review_new(impl, "--focus-file", str(focus), "--model", "sonnet")
+        self.assertEqual((rev.data["plan"], rev.data["model"]), (plan.id, "sonnet"))
+        self.assertIn("look at the queue order", rev.read("spec.md"))
+        _, p = self.review_new(impl, "--focus", "a", "--focus-file", str(focus), check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("not both", p.stderr)
+
+    def test_rl_review_new_checklist_checker_runs(self):
+        """The generated P3 verify (review_check as a script) passes a kept contract and names what is wrong."""
+        good = write_review(self.tmp / "good" / "review", [finding("F1")])
+        r = subprocess.run([sys.executable, CHECKER, "review"], cwd=str(good.parent), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout)
+        empty = write_review(self.tmp / "none" / "review", [], summary="no findings; checked x")
+        self.assertEqual(review_check.check(str(empty))[1], [])
+        bad = write_review(self.tmp / "bad" / "review", [finding("F1")], mode=0o644)
+        r = subprocess.run([sys.executable, CHECKER, "review"], cwd=str(bad.parent), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("F1_demo.sh is not executable", r.stdout)
+
+    def test_rl_stable_checker_outlives_the_code(self):
+        """P5: the checklist's P3 verify runs a copy of review_check.py under ccbridge's home, never the file of the
+        checkout that ran `review new` (a task worktree that its finish removes)."""
+        rev, _ = self.review_new(self.settled_task())
+        line = next(x for x in rev.read("checklist.md").splitlines() if "review_check" in x)
+        path = line.split("python3 ", 1)[1].rsplit(" review", 1)[0].strip("'")
+        self.assertNotIn(CHECKER, line)
+        self.assertTrue(path.startswith(str(config.home() / "review_check") + os.sep), path)
+        self.assertEqual(Path(path).read_bytes(), Path(CHECKER).read_bytes())
+        self.assertFalse(path.startswith(str(config.repo_root())))
+        good = write_review(self.tmp / "good" / "review", [finding("F1")])
+        r = subprocess.run(["/bin/sh", "-c", line.split("verify: ", 1)[1]], cwd=str(good.parent),
+                           env=dict(os.environ, BEACON_CANDIDATE=""), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        rev2, _ = self.review_new(self.settled_task())               # same code: the same copy, written once
+        self.assertIn(path, rev2.read("checklist.md"))
+
+
+class TestReviewApply(ReviewBase):
+    def test_rl_apply_defect_becomes_problem_round_continue_finish(self):
+        impl, rev = self.reviewed([finding("F1", tests=["tests/test_t.py::test_a"]),
+                                   finding("F2", "low", "a second thing")], demos={"F2": NOT_REPRO})
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        dest = impl.p("reviews") / rev.id
+        self.assertTrue((dest / "F1_demo.sh").exists() and os.access(dest / "F1_demo.sh", os.X_OK))
+        self.assertFalse((dest / "tree").exists())                   # the reviewer's tree copy is not copied
+        self.assertIn("F1: DEFECT -> P2 F1 (medium): the parser drops the last line", p.stdout)
+        self.assertIn("F2: not reproduced", p.stdout)
+        pr = self.prob(impl, "P2")
+        self.assertEqual(pr["title"], "F1 (medium): the parser drops the last line")
+        self.assertEqual(pr["verify_cmd"], verify_cmd(str(dest / "F1_demo.sh"), ["tests/test_t.py::test_a"]))
+        self.assertEqual(len(self.ledger(impl)["problems"]), 2)        # F2: no problem
+        spec = impl.read("spec.md")
+        self.assertIn(f"## Round 2 (independent review {rev.id})", spec)
+        self.assertIn("- F1 (medium) the parser drops the last line at ccbridge/x.py:12: problem P2", spec)
+        self.assertIn("- F2 (low) a second thing at ccbridge/x.py:12: not reproduced", spec)
+        dec = impl.read("decisions.md")
+        self.assertIn("problem add P2", dec)
+        self.assertIn("fails on the current code, as it should", dec)
+        self.assertIn(f"{impl.id} continued", p.stdout)
+        self.assertGreaterEqual(len(tasks.resolve(impl.id).data["jobs"]), 2)
+        self.assertEqual(tasks.resolve(rev.id).status(), "done")
+        self.assertTrue(Path(rev.data["workdir"]).is_dir())           # --no-commit: the review's work stays
+        self.assertIn("next:", p.stdout)
+
+    def test_rl_apply_verify_fails_now_passes_once_fixed(self):
+        impl, rev = self.reviewed([finding("F1")])
+        self.assertEqual(self.apply(impl, rev).returncode, 0)
+        wd = impl.data["workdir"]
+        cmd = self.prob(impl, "P2")["verify_cmd"]
+        self.settle(impl)
+        sh = lambda: subprocess.run(["/bin/sh", "-c", cmd], cwd=wd, env=dict(os.environ, BEACON_CANDIDATE=""),
+                                    capture_output=True).returncode  # noqa: E731
+        self.assertNotEqual(sh(), 0)
+        Path(wd, "fixed_F1.txt").write_text("fixed\n")
+        self.assertEqual(sh(), 0)
+
+    def test_rl_apply_named_tests_must_pass(self):
+        demo = self.tmp / "d" / "F1_demo.sh"
+        demo.parent.mkdir()
+        demo.write_text(NOT_REPRO)
+        demo.chmod(0o755)
+        tree = self.tmp / "tree"
+        (tree / "tests").mkdir(parents=True)
+        (tree / "tests" / "test_t.py").write_text("def test_a():\n    assert OK\n")
+        cmd = verify_cmd(str(demo), ["tests/test_t.py::test_a"])
+        run = lambda: subprocess.run(["/bin/sh", "-c", cmd], cwd=str(tree), capture_output=True,  # noqa: E731
+                                     env=dict(os.environ, BEACON_CANDIDATE="")).returncode
+        self.assertNotEqual(run(), 0)                         # the demo prints FIXED, the named test fails
+        (tree / "tests" / "test_t.py").write_text("def test_a():\n    assert True\n")
+        self.assertEqual(run(), 0)
+
+    def test_rl_apply_not_reproduced_only_lists(self):
+        impl, rev = self.reviewed([finding("F1")], demos={"F1": NOT_REPRO})
+        jobs_before = len(impl.data["jobs"])
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("F1: not reproduced", p.stdout)
+        self.assertEqual(len(self.ledger(impl)["problems"]), 1)
+        self.assertEqual(len(tasks.resolve(impl.id).data["jobs"]), jobs_before)     # not continued
+        self.assertEqual(tasks.resolve(rev.id).status(), "done")
+
+
+class TestReviewRound2(ReviewBase):
+    def test_rl_partial_add_then_retry_records_it(self):
+        """F1 of the review: the helper dies after creating the problem; the retry adopts it, sets its verify and
+        records it (no duplicate-title refusal forever)."""
+        impl, rev = self.reviewed([finding("F1")])
+        p1 = self.apply(impl, rev, extra_env={"FAKE_SET_VERIFY_EXIT": "1"})
+        self.assertNotEqual(p1.returncode, 0, p1.stdout)
+        self.assertIn("retry F1", p1.stdout + p1.stderr)
+        self.assertNotIn("every finding was already applied", p1.stdout + p1.stderr)
+        p2 = self.apply(impl, rev)
+        self.assertEqual(p2.returncode, 0, p2.stdout + p2.stderr)
+        f1 = [p for p in self.ledger(impl)["problems"] if p["title"].startswith("F1 ")]
+        self.assertEqual(len(f1), 1)
+        self.assertEqual(tasks.resolve(impl.id).data["reviews"][rev.id]["findings"], {"F1": f1[0]["id"]})
+        self.assertIn("adopted the existing", p2.stdout)
+        self.assertTrue(self.prob(impl, f1[0]["id"]).get("verify_cmd"))
+        self.assertIn(f"problem {f1[0]['id']}", impl.read("spec.md"))
+
+    def test_rl_adopted_proposed_problem_is_not_recorded(self):
+        """An adopted problem still `proposed` (its accept failed) is reported NOT finished with the accept command,
+        so `_apply` leaves it unrecorded and a retry picks it up."""
+        from unittest import mock
+        from ccbridge import orch_review
+        impl = self.settled_task()
+        p = {"id": "P2", "status": "proposed", "verify_cmd": "x", "title": "F1 (medium): t"}
+        with mock.patch.object(orch_review, "_find", return_value=p), \
+                mock.patch.object(orch_review, "add_problem") as add:
+            pid, note, live = orch_review._add({}, impl, "F1 (medium): t", "r", "v", "w")
+        add.assert_not_called()
+        self.assertEqual((pid, live), ("P2", True))
+        self.assertTrue(note.startswith("NOT finished"), note)
+        self.assertIn(f"ccbridge accept {impl.id} P2", note)
+
+    def test_rl_apply_refuses_a_task_that_is_not_a_review(self):
+        """F2: --review given an ordinary task (no review_of) is refused before anything is read or finished."""
+        impl, other = self.settled_task(), self.settled_task()
+        write_review(Path(other.data["workdir"]) / "review", [])
+        before = self.snapshot(impl, other)
+        p = self.apply(impl, other)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("is not a review task", p.stderr)
+        self.assertEqual(self.snapshot(impl, other), before)
+
+    def test_rl_apply_demo_cannot_write_into_the_tree(self):
+        """F3: the demo (and the verify's pre-run) get a throw-away copy of the implementer's tree as $1."""
+        writer = ("#!/bin/sh\ntree=\"${1:-review/tree}\"\necho scratch > \"$tree/review_scratch.txt\"\n"
+                  "test -e \"$tree/marker.txt\" || { echo nocopy; exit 1; }\necho DEFECT\nexit 0\n")
+        impl, rev = self.reviewed([finding("F1")], demos={"F1": writer})
+        Path(impl.data["workdir"], "marker.txt").write_text("in the tree\n")
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn("F1: DEFECT -> P2", p.stdout)                   # the copy holds the tree's files
+        self.assertFalse(Path(impl.data["workdir"], "review_scratch.txt").exists())
+
+
+class TestReviewEdges(ReviewBase):
+    def test_rl_malformed_findings_refused_change_nothing(self):
+        impl, rev = self.reviewed([finding("F1")])
+        folder = Path(rev.data["workdir"]) / "review"
+        cases = [("findings.json", "{not json", "not valid JSON"),
+                 ("findings.json", json.dumps([{"id": "F1"}]), "lacks severity"),
+                 ("findings.json", json.dumps([dict(finding("F1"), severity="huge")]), "severity 'huge'")]
+        for name, text, why in cases:
+            keep = (folder / name).read_text()
+            (folder / name).write_text(text)
+            before = self.snapshot(impl, rev)
+            p = self.apply(impl, rev)
+            self.assertEqual(p.returncode, 2, p.stdout)
+            self.assertIn(why, p.stderr)
+            self.assertIn("nothing was changed", p.stderr)
+            self.assertEqual(self.snapshot(impl, rev), before)
+            (folder / name).write_text(keep)
+
+    def test_rl_malformed_demo_missing_or_not_executable(self):
+        impl, rev = self.reviewed([finding("F1")])
+        demo = Path(rev.data["workdir"]) / "review" / "F1_demo.sh"
+        demo.chmod(0o644)
+        before = self.snapshot(impl, rev)
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("F1_demo.sh is not executable", p.stderr)
+        demo.unlink()
+        p = self.apply(impl, rev)
+        self.assertIn("F1_demo.sh is missing", p.stderr)
+        self.assertEqual(self.snapshot(impl, rev), before)
+
+    def test_rl_idempotent_second_apply_adds_nothing(self):
+        impl, rev = self.reviewed([finding("F1")])
+        self.assertEqual(self.apply(impl, rev).returncode, 0)
+        self.settle(impl)
+        n, spec = len(self.ledger(impl)["problems"]), impl.read("spec.md")
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("F1: already applied (P2); nothing added", p.stdout)
+        self.assertIn("no new round", p.stdout)
+        self.assertEqual((len(self.ledger(impl)["problems"]), impl.read("spec.md")), (n, spec))
+
+    def test_rl_skip_recorded_in_round(self):
+        impl, rev = self.reviewed([finding("F1"), finding("F2", "low", "a style nit")])
+        p = self.apply(impl, rev, "--skip", "F2")
+        self.assertEqual(p.returncode, 2)                     # --skip without its --why
+        p = self.apply(impl, rev, "--skip", "F9", "--why", "not a real finding")
+        self.assertIn("F9: no such finding", p.stderr)
+        p = self.apply(impl, rev, "--skip", "F2", "--why", "out of scope per the spec")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("F2: skipped (out of scope per the spec)", p.stdout)
+        self.assertIn("- F2 (low) a style nit at ccbridge/x.py:12: skipped: out of scope per the spec; no problem",
+                      impl.read("spec.md"))
+        self.assertEqual([x["title"][:2] for x in self.ledger(impl)["problems"][1:]], ["F1"])
+
+    def test_rl_no_findings_no_round(self):
+        impl, rev = self.reviewed([])
+        spec = impl.read("spec.md")
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn("no findings: no round", p.stdout)
+        self.assertEqual(impl.read("spec.md"), spec)
+        self.assertEqual(tasks.resolve(rev.id).status(), "done")
+
+    def test_rl_worker_refused_both_commands(self):
+        impl, rev = self.reviewed([finding("F1")])
+        before = self.snapshot(impl, rev)
+        n = len(tasks.all_tasks())
+        for var in (WORKER_VAR, "CLAUDECODE"):
+            _, p = self.review_new(impl, check=False, extra_env={var: "1"})
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("refused", p.stderr)
+            p = self.apply(impl, rev, extra_env={var: "1"})
+            self.assertEqual(p.returncode, 2)
+            self.assertIn("refused", p.stderr)
+        self.assertEqual((len(tasks.all_tasks()), self.snapshot(impl, rev)), (n, before))
+
+    def test_rl_finished_or_abandoned_impl_refused(self):
+        impl, rev = self.reviewed([finding("F1")])
+        self.cc("task", "finish", impl.id, "--no-commit")
+        before = self.snapshot(impl, rev)
+        _, p = self.review_new(impl, check=False)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("already done", p.stderr)
+        p = self.apply(impl, rev)
+        self.assertEqual(p.returncode, 2)
+        self.assertIn("already done", p.stderr)
+        self.assertEqual(self.snapshot(impl, rev), before)
+        other = self.settled_task()
+        self.cc("task", "abandon", other.id, "--why", "not needed any more")
+        _, p = self.review_new(other, check=False)
+        self.assertIn("already abandoned", p.stderr)

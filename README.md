@@ -40,6 +40,8 @@ ccbridge reject TASK P5 --why "out of scope: the spec covers the CLI only"
 ccbridge problem add TASK "blank lines survive the parser" --rationale "review R1 #2" \
     --verify "python3 -m pytest tests -q -k blank_lines" --why "review round 1"   # a new round's finding
 ccbridge problem set-verify TASK P3 "sh check.sh --strict" --why "the old verify passes on round-1 code"
+ccbridge review new TASK --focus "races, lost work" --tests "tests/test_x.py"   # an independent review task
+ccbridge review apply TASK --review REVIEW [--skip F2 --why "..."]   # its DEFECT demos -> problems, Round N, continue
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -69,7 +71,8 @@ ccbridge board                    # every task and job, and what needs the orche
   on the round-1 code, so beacon would accept the unchanged code again. Each finding becomes a NEW
   problem with a verify that fails today: findings -> `ccbridge problem add TASK TITLE --rationale TEXT
   --verify CMD --why WHY` (one per finding) -> `ccbridge task continue TASK --note "round 2: P4-P6 are
-  the review's findings"`. `problem add` (a task or a plan) first runs CMD once on the current code, the
+  the review's findings"`. `ccbridge review new TASK` / `ccbridge review apply TASK --review REVIEW` do
+  this loop in two commands (the findings contract and every step: docs/ARCHITECTURE.md "Review loop"). `problem add` (a task or a plan) first runs CMD once on the current code, the
   way beacon will run it: through `/bin/sh -c`, from the run's own working directory (asked from the
   run: beacon's `Ledger.workdir()`, set at beacon init; for a task that is its worktree or the checkout,
   for an adopted plan wherever the run was initialised, not the directory `plan new` ran in),
@@ -925,6 +928,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
+| `review new TASK [--focus T \| --focus-file F] [--tests "A B"] [--model M]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
 | `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |

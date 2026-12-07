@@ -4,7 +4,7 @@ answer / verify through the ledger, finish (teardown, commit, merge), and the bo
 orchestrator what needs it.
 
 The code lives in the group modules (orch_base, orch_tasks, orch_finish, orch_plans, orch_board,
-orch_problems, orch_race, orch_graphs; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
+orch_problems, orch_race, orch_graphs, orch_review; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
 calls the orchestrator through this module (`orchestrator.X`), which is what tests patch."""
 from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree  # noqa: F401
 from .contract import beacon_prompt  # noqa: F401
@@ -62,3 +62,4 @@ from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
 )
+from .orch_review import review_new, review_apply, review_spec, review_checklist  # noqa: F401,E402

@@ -37,6 +37,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
+| `orch_review.py` / `cli_review.py` / `review_check.py` | `review new` / `apply`; findings contract |
 | `orch_race.py` | race mode (`--race N`) |
 | `orch_graphs.py` | `refresh-graphs`: missing graph.json from a ledger copy |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
@@ -99,10 +100,9 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new / delete): loopback `Host`. All but
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP).
-  A login renews on use (exp = now + 30 d, same cookie, <= 1/24 h); never `ttl`, expired, revoked, other-secret /
-  port, or creating a record; only `term logout` / `--rotate` end it.
-- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals (like any
-  name check: APFS ignores case) compare (st_dev, st_ino), not strings; the folder is rechecked right before the move.
+  A login renews on use (rules: ARCHITECTURE invariants); only `term logout` / `--rotate` end it.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals compare
+  (st_dev, st_ino), not strings (APFS ignores case); the folder is rechecked right before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
   the start lock by every start, before the meta is written.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a

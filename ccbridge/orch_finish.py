@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 
-from . import graphserver, jobs, ledgerio, mast, orch_reqtasks, stream, tasks, worktree
+from . import graphserver, jobs, ledgerio, mast, mast_policy, orch_reqtasks, stream, tasks, worktree
 from .runner import beacon_env, notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
@@ -167,12 +167,12 @@ def teardown(cfg, t):
 
 def strip_mast(t):
     """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record; the repo-test stage
-    (~/.ccbridge/mast-stage/<task id>) goes too."""
-    from . import mast_policy
+    (~/.ccbridge/mast-stage/<task id>) and the worktree's snapshot scratch (`mast_policy.remove_scratch`) go too."""
     try:
         staged = [x for x in [mast_policy.remove_stage(t.id)] if x]
     except OSError as e:
         raise OperationFailed(f"removing the repo-test stage failed: {e}")
+    staged += mast_policy.remove_scratch(t.data)
     rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
     if not rec or not wd or not os.path.isdir(wd):
         return staged
@@ -309,9 +309,10 @@ def restart_board(cfg, repo):
 def commit_exclude(path, d, droppings=()):
     """What a finish commit in `path` leaves unstaged: every beacon backup (the wired files' ones, any untracked
     or ignored `*.beacon-bak*` anywhere, and the ones teardown kept): they may hold the only copy of Ve's content
-    and are never committed; and `droppings` (`finish_exclude`: other tools' untracked files). -> relative paths."""
+    and are never committed; `droppings` (`finish_exclude`: other tools' untracked files); and a --repo-test task's
+    snapshot scratch (`mast_policy.scratch_exclude`). -> relative paths."""
     return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or [])
-                  | set(droppings or ()))
+                  | set(droppings or ()) | set(mast_policy.scratch_exclude(d)))
 
 
 def work_end(t):

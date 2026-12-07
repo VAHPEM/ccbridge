@@ -6,12 +6,11 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 ## Token discipline (read this first)
 - This map, then line ranges (`rg -n NAME` first); never a large file (README.md, `docs/ARCHITECTURE.md`,
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
-- Hot big files (`orchestrator_rules/rules.md`,
-  `tests/test_web_board.py`, `tests/test_web_terminal.py`, `tests/test_term_restart.py`): `rg -n`, windows of <= 120
-  lines. Never read `web/vendor/xterm/`.
+- Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
+  `tests/test_term_restart.py`): `rg -n`, windows of <= 120 lines. Never read `web/vendor/xterm/`.
 - Big output (> 5k chars) to a file; summary + path. Only `-k`; suite: orchestrator.
-- Never park on long jobs (5 min idle drops the prompt cache): checkpoint, resume fresh.
-- Sonnet for mechanical work, Opus only design / security. Subagents: wide read-only fan-out.
+- Never park on long jobs (5 min idle drops the cache): checkpoint, resume fresh.
+- Sonnet mechanical, Opus only design / security. Subagents: wide read-only fan-out.
 - Past 1/3 context: finish the step, record evidence, end.
 
 ## Map
@@ -84,15 +83,15 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **Standard library only**, plain macOS `python3`; beacon runs via its own python, never imported.
 - **The orchestrator is `orchestrator`, never `human`**: ledger writes via `ledgerio`, logged in `decisions.md`.
 - **Worker-proposed problems wait** (`problem_approval=human` unless the user sets it); only `accept|reject` decides,
-  a rejection's reason checked by `MIN_REASON` first.
+  a rejection's reason is checked by `MIN_REASON`.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards all that write or start.
   A Claude Code process, and any process with a kill tag (job, ledger helper, verify; `CLAUDECODE` or not), passes
-  only when an ancestor is a known pane's PTY host (pid + process start time) and it carries no tag but that host's;
-  no secret in the env counts (beacon's markers always refuse). One exception: `ccbridge log` (writes only
-  `~/.ccbridge/logs/`; its lines are never read as instructions).
+  only when an ancestor is a known pane's PTY host (pid + start time) and it carries no tag but that host's; no env
+  secret counts (beacon's markers always refuse). One exception: `ccbridge log` (writes only `~/.ccbridge/logs/`;
+  its lines are never read as instructions).
 - **Eureka's role goes by process ancestry** while its pane lives, never env.
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`. A pane's own `ccbridge watch` never
-  blocks its restart; every restart re-arms it by first message (validated values only).
+  blocks its restart; a restart re-arms it by first message (validated values only).
 - **The board LaunchAgent runs `ProcessType` Interactive.**
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` refused; wired: it waits,
   `req_wiring`); only Ve answers Claude Code's prompts.
@@ -100,41 +99,42 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new / delete): loopback `Host`. All but
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP).
-  A login renews on use (exp = now + 30 d, same cookie, <= 1 per 24 h); never `ttl`, expired, revoked, other-secret /
+  A login renews on use (exp = now + 30 d, same cookie, <= 1/24 h); never `ttl`, expired, revoked, other-secret /
   port, or creating a record; only `term logout` / `--rotate` end it.
-- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals (like any name check: APFS ignores case) compare
-  (st_dev, st_ino), not strings; the folder is rechecked right before the move.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals (like any
+  name check: APFS ignores case) compare (st_dev, st_ino), not strings; the folder is rechecked right before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
-  the start lock by every start, before the job's meta is written.
+  the start lock by every start, before the meta is written.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a
-  changed branch or paths changed after the last job; `finish_exclude` droppings never staged; merges
-  abort on conflict; nothing is pushed.
-- **Teardown removes only wiring this task added**; other backups are kept; no path removes a worktree holding one.
-- **Resource locks derive from live jobs, never stored**; EVERY job start runs its checks under the start lock
-  `resources.lock()` until its meta is written. Lock order: race flock, start lock, a file's own flock. FIFO per
+  changed branch or paths changed after the last job; `finish_exclude` droppings never staged; merges abort on
+  conflict; nothing is pushed.
+- **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
+- **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until
+  its meta is written. Lock order: race flock, start lock, a file's own flock. FIFO per
   resource. No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
-- **Single writer per file**; atomic writes (`write_json`); each read-modify-write of `task.json` / `meta.json`
-  holds its flock. Detached for real: `start_new_session`, no inherited pipes.
+- **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
+  its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH for claude).
-- **Never `--bare`**; default permission mode `auto`.
+- **Never `--bare`**; permission mode `auto`.
 - **No model API from ccbridge**: beacon's model budgets 0 unless the user sets them; no API key in worker env.
-- **`task finish --no-commit` creates no commit or merge and discards nothing** (a clean worktree is removed).
+- **`task finish --no-commit` creates no commit or merge, discards nothing** (a clean worktree is removed).
 - **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
 - **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
-- **A refused finish changes nothing**: all refusing checks precede teardown / unlink / commit.
-- **Only ccbridge's own Terminal windows are closed**, only once their job stopped, never by title; closing needs no
-  permission, never touches a job.
-- **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout
-  names op and limit, kills the helper's tree, identity-checked.
+- **A refused finish changes nothing**: refusing checks precede teardown / unlink / commit.
+- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; needs no permission,
+  never touches a job.
+- **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
+  op and limit, kills the helper's tree, identity-checked.
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` run it first unless
   `--allow-passing`).
-- **A race's winner is decided once, by ledger state**; losers are stopped, abandoned only at the winner's finish.
-- **Plans never touch a checkout** or count as open tasks.
+- **A race's winner is decided once, by ledger state**; losers stopped, abandoned only at the winner's finish.
+- **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
+  (stripped; markers live in `decisions.json`); decision warnings never block.
 
 ## Test
-- Standard check: `python3 -m pytest tests -q` (~5 min). Fast: `python3 tests/run_parallel.py`.
+- Check: `python3 -m pytest tests -q` (~5 min). Fast: `python3 tests/run_parallel.py`.
 - Hermetic (`tests/conftest.py`), needs git; timing tests await events (`tests/timing_gate/`). Run touched tests on
   `/usr/bin/python3` (3.9) too. After stream parsing, ledger helper or wiring changes, also run a real task on a
   scratch repo. Name the targets run.

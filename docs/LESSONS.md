@@ -615,3 +615,20 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** a worker shortened 9 unrelated rows of CLAUDE.md to fit one new row while other orchestrators' tasks
   were open on it; the orchestrator had it restored.
 - **Rule:** with others' tasks open on CLAUDE.md, add no row (or exactly one) and leave other rows byte for byte.
+
+### Orchestrator-written JSON of the wrong shape
+- **Showed up:** a `decisions.json` holding a list where a dict was expected (valid JSON, wrong-shape) raised
+  AttributeError / TypeError through the board: `board` and `tick` ended in a traceback for every plan and `watch`
+  stopped after 10 rounds.
+- **Rule:** readers of orchestrator-written JSON (board / tick / watch) keep only well-formed entries; a board guard
+  never lets one plan's file break the board.
+
+### Word heuristics: glued units and command names
+- **Rule:** units glued to numbers ("50ms", "64KB") never match a whole-word pattern: allow a digit before unit words
+  only. Command names in a step title (`plan decide`) also match decision words: silence with `decision: build`.
+
+### Trimming a size-capped rules file dropped three rules
+- **Showed up:** a worker trimmed a size-capped rules file to fit a new rule and dropped three unrelated rules (full
+  term first; the pane's own dirs; the ccbridge path + doctor).
+- **Rule:** when condensing, compare a phrase list of every rule before and after; raise a cap only with the
+  orchestrator's agreement.

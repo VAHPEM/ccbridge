@@ -78,6 +78,8 @@ log) answers the run's questions and verifies candidates that have no verify com
   ask(kind="approach_choice"). Use ask(kind="need_info") only for something you cannot find or
   derive yourself. The orchestrator answers it, usually within minutes: carry on with other open
   nodes meanwhile instead of stopping.
+  When you state a default in a question, act on that stated default (or wait) until the answer comes, never on a
+  third option.
 - The task specification below is authoritative for scope and for what "done" means. Stay inside it.
 - Follow the project's CLAUDE.md. Do not commit and do not push: the orchestrator reviews, commits
   and merges your work.

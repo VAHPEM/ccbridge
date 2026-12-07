@@ -25,3 +25,5 @@ A detached helper stops the repo's panes, moves the folder and migrates pane sta
 - Desktop Commander waits: under 120 s each (140 s drops the bridge); poll output files.
 - One contract split across parallel tasks: an integration check with nothing faked before live acceptance.
 - A reviewer's demo of a contract you then change cannot be the verify: write a test-based one.
+- A spec that touches a capped file (size-capped rules, CLAUDE.md) states the caps and whether they may move; check
+  the worker kept every other rule (a phrase list before and after).

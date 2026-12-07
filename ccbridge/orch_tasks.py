@@ -16,7 +16,7 @@ from .orch_base import (
 from .orch_finish import backups_in, is_wired
 # check_mast is re-exported: orchestrator.check_mast
 from .orch_mast import auto_log, check_mast, hold_check, kept_on_failure, link_warning, _wire_mast  # noqa: F401
-from . import eureka_pane, orch_mast, orch_problems, orch_reqtasks
+from . import eureka_pane, orch_mast, orch_problems, orch_reqtasks, orch_trigger
 
 
 # --- tasks ---------------------------------------------------------------------------------------
@@ -356,6 +356,7 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
             pend = [p["id"] for p in s["pending"]]
             raise OrchestratorError("nothing left for the worker" + (f"; verify {', '.join(pend)} first" if pend
                                                                     else "; check the work and `ccbridge task finish`"))
+    trig = orch_trigger.capture(t)      # before anything starts: the last job's end, the trigger since (decisions.md)
     if accept_policy:
         _accept_policy(t)
     if note:
@@ -375,8 +376,8 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
         _refuse_lost(t)
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             _queue(t)
-            return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
-    return start_task(t, cfg, window=window)
+            return trig.log(None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"])
+    return trig.log(*start_task(t, cfg, window=window))
 
 
 def _accept_policy(t):

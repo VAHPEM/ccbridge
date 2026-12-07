@@ -33,6 +33,10 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
+| `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
+| `ccbridge/orch_auto.py` | REQ-16's automatic round (section "Automatic round"): `auto_round(cfg, window)` -> (tick lines, watch items), called by the Factory `tick`; `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the job id). |
+| `ccbridge/orch_trigger.py` | the logged `continue` (REQ-16 C1): `capture(t)` before the start -> `Logger.log(job, lines)` after it writes `## <time> · continue <id>` + one `key=value; ...` line; `trigger(t, since)` (the last `TRIGGERS` op since the job end), `last_decision`, `pane()` (pane number / dir from the PTY-host ancestry), `auto_mode()` (a thread-local: continues inside are `mode=auto`), `repo_on(cfg, t)` (config `auto_round`). |
+| `ccbridge/orch_vlint.py` | `task new`'s verify lint (REQ-16 C3): `parse` (beacon's checklist numbering, `orch_decisions._ITEM` / `_INNER`), `allowed` (`--allow-passing P<n>[,P<n>]`, an id without a verify refused), `timeout_of` (`--set verify_timeout=`, `beacon_defaults`, beacon's 100 s), `lint` (scratch detached worktree at `--base` / HEAD with `worktree_links` / `--link`, or the checkout for `--worktree no` / no git; each verify through `ledgerio.run_check`; a pass not allowed -> `OrchestratorError`, nothing created). |
 | `ccbridge/orch_race.py` | race mode (`task new --race N`): the race record `<home>/races/<id>.json` (siblings, winner, history) and its flock `<id>.lock`; `create_race` (`check_args`: 2-5, no `--worktree no`, no `--hold`; siblings `<id>-r1..rN` through `create_task(task_id=, extra=)` with `worktree_mode="yes"`, `contract.race_paragraph` added to each spec), `settle` (the first sibling whose problems are all done/abandoned with one done; ties: `_settled_at` = the ledger's `last_change_ts`, else the time first seen settled, recorded once in `seen_settled`) -> `declare` (once, under the lock: losers `status=lost`, `race_lost_to`, out of the queue; then their live jobs `jobs.stop`), `winner_note`, `before_finish` (refuses a loser; an undecided race: the finished sibling wins) / `after_finish` -> `abandon_loser` (teardown, worktree removed unless `worktree_backups`), `after_abandon` (the winner abandoned: race reopened, losers `active` / `stopped`; a race with a `finished` event never reopens), `resolve` / `siblings` / `state_of` (`ccbridge race`) |
 | `ccbridge/orch_graphs.py` | `refresh_graphs(cfg, all_runs)` (`ccbridge refresh-graphs [--all] [-v]`, `cli_plans.cmd_refresh_graphs`): `refuse_inside_worker`, `beacon_paths`; `run_dirs` = the directories under `beacon_runs` (sorted, symlinks skipped); a dir without `ledger.db` is skipped ("no ledger"), one with `graph.json` too unless `all_runs`; `graph_from_copy` copies `ledger.db` (+ `-wal` / `-shm` when present; `shutil.copyfile`: the source is only read, its mtime unchanged) into a `tempfile.TemporaryDirectory`, runs `beacon graph --run <tmp> --no-open` under beacon's python with `PYTHONPATH=beacon_home` (`GRAPH_TIMEOUT` 120 s, as `write_graph`), reads `<tmp>/graph.json` (must be an object) and sets `dir` to the real run dir; `write_atomic` writes `<run>/graph.json` via a temp file + `os.replace` (the temp file never stays). A run's failure (beacon exit, timeout, no / bad graph.json, OSError) is its row `failed` and the loop goes on; -> `[(run, made / skipped / failed, detail)]`; the CLI prints made / failed rows (skipped with `-v`) and `made N, skipped N, failed N`, exit 1 when one failed. Takes no lock (no task state). Tests `tests/test_refresh_graphs.py` (`test_refresh_graphs_*`) |
 | `ccbridge/resources.py` | exclusive lab resources (`--hold`, scheduling only): `parse` (`NAME_RE`, `WELL_KNOWN` incl. `mac-desktop`; `MAC` = `mac-desktop`, implied by `--allow-mac`), `lock()` (exclusive `fcntl.flock` on `<home>/resources.lock`: THE start lock, taken by every job start, task (`orch_tasks.start_task`) or single (`cli_jobs._new_job`), from its checks until the job's meta is written; `_race_hook` = the race tests' FIFO seam, "checked" called by every start), `holders` (from live jobs: `jobs.holds_now`), `blockers` (live holders + reservations by older queued tasks) / `reason` ("waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier"), `report` (`ccbridge resources`, under one `jobs.ps_snapshot()`), `queued_oldest_first(ts=, statuses=)`; `orchestrator.set_holds` = `task hold`; tests `tests/test_resources.py` (`test_resource_lock_*`, `test_resource_cli_*`, `test_resource_race_*`, `test_resource_fifo_*`), `tests/test_start_lock.py` (`test_start_lock_*`) |
@@ -444,6 +448,55 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   worker sees them in its ledger); REV not final -> `finish_task(commit=False)`. A failed continue / finish is
   reported with its next step (exit 1) and undoes nothing. Prints one line per finding and the next step.
 
+## Automatic round, logged continue, verify lint (G-11 C, REQ-16)
+REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C4). Four automations:
+- **Automatic round** (`orch_auto`), config `auto_round` = {repo name: true} (default `{}`: off everywhere; `mergeq.name_of`
+  of the task's repo). Every Factory `tick` (so every pane's `watch` round) runs it after the merge queue's step. (i) A
+  review task (`review_of`) in status `review` whose ledger is settled (`orch_race.settled`, no question / candidate /
+  proposal), whose implementer is open and whose review folder keeps the contract -> `orchestrator.review_apply` (B2:
+  demos, problems, `## Round N`, continue, review finished `--no-commit`). (ii) A task whose last beacon job ended
+  `needs_human` / `ended` (why not a stall `STALL_WHYS` nor `usage_limit`; never `failed` / `stopped` / `lost`), status
+  `needs_orchestrator`, no `needs_ve` / `req` / held / `race_lost_to` / error, the ledger with no question, candidate or
+  proposal and at least one `todo` / `in_progress` problem, a trigger op (`orch_trigger.TRIGGERS`) logged since the job
+  end, and the last decisions.md entry since then at least `auto_round_grace` s old (default 120; the orchestrator may be
+  between an answer and a spec edit) -> `orchestrator.continue_task`. Each is claimed once in task.json under its flock
+  (`auto_review` on the review task; `auto_continue` = the ended job's id on the implementer) before acting, so two
+  panes' ticks and a manual `review apply` (its `review.lock`, idempotent per finding) / `task continue` (refused once
+  the job runs; a manual continue also sets `auto_continue` for the job end it continues) give one result (LESSONS
+  "Automatic actions race with manual ones"). A ledger that says "not yet" is asked again for that job end only after
+  `orch_auto.RECHECK` s (a watch ticks every few seconds); any error of one task is its watch line, never the end of the
+  tick. A failed action is not retried: its
+  line says what to do. It never verifies, accepts or rejects anything. Output: a tick line and a watch line
+  `<task>: auto: applied review ... / continued <id> (trigger ..., N s ago) / could not continue ...` (signal
+  `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
+- **Logged continue** (`orch_trigger`): `continue_task` captures the last job's end and trigger before it starts
+  anything and, once the start or queueing succeeded, logs `## <time> · continue <id>` with ONE body line
+  `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<n>[; pane_id=<dir>]` (`-` for none;
+  `trigger=manual (no logged trigger)`, also when the last job has no end time; triggers: `answer #n`, `verify`, `reject`, `accept`, `reject problem`,
+  `problem add`, `set verify`, `review apply`). The pane is the Terminal pane whose PTY host is our ancestor (the
+  ancestry `refuse_inside_worker` uses), so measures can attribute decisions to panes. Eureka's `flowstats.py` reads
+  these keys: keep them.
+- **Verify lint** (`orch_vlint`, `cli_tasks.cmd_task_new` before `create_task` / `create_race`, so a race lints once):
+  every checklist `verify:` runs once on the base (a scratch detached worktree with the task's links, removed after;
+  the checkout for `--worktree no`), in the environment beacon's verify gets (`orch_problems.check_env`), read like
+  beacon's checklist (`[x]` items are done: not linted; an item's last `verify:` wins); a worker is refused before
+  anything runs. One that passes refuses the task (exit 2, the problems named) before anything
+  exists: no dossier, worktree, branch or run; `--allow-passing P<n>` lets it pass. Timeouts and failures pass;
+  problems without a verify are skipped; plans and `create_task` callers (review, token audit) are not linted.
+- **Candidates beacon is still verifying** (`orch_board.verifying`): a pending candidate whose problem has a verify
+  and was proposed (ledger time, `pending_ts`) less than the run's `verify_timeout` + `ledgerio.VERIFY_MARGIN` ago is
+  not "to verify" yet: no attention, signal or watch line, the board line says `verifying P<n>`; reported once still
+  pending after that, or at once without a verify. `orch_auto` still reads it as pending (never continues).
+- **A failed merge names its suite output** (`mergeq.event_line`): `(suite output: <runs/<batch>-<n>.out>)` on the
+  merge_failed line of tick / watch / `merge status`, for a single failure and each bisected culprit (its own run).
+- **Merge queue, 3-way** (REQ-16 (b)): `mergeq_patch.build` already merges each prepared commit with `git merge`
+  (a 3-way merge from the task's base, like `worktree.merge_into`), so a task whose hunks differ from main's merges
+  and a true overlap is `conflict`; no `git apply` step exists to retry (tests `g11c and threeway`).
+- **Pre-review snapshot** (`review_snap`): `review new` picks the review's id first, writes
+  `<impl>/reviews/<id>/pre/` (layout of `g11_snap.sh`), then creates and starts the review task with that id; a
+  refused / failed creation that left no task removes it (never a snapshot another `review new` took). `review apply` copies the review folder next to `pre/`
+  (`_copy`: `findings.json` last, the "copied" marker).
+
 ## Invariants in full
 
 CLAUDE.md states each invariant in short; this is the full text, with names, seams and tests.
@@ -608,7 +661,13 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   gets the worker's environment (`runner.child_env()` + beacon watch's + the MCP config's env block), a plan the helper's
   (`ledgerio.helper_env`), each apart from the check's own `CCBRIDGE_KILL_TAG`); exit 0 is refused before anything is written unless `--allow-passing`. Refusals that need no
   verify run (unknown / done / abandoned problem, a duplicate title by beacon's `_norm_title`) come before it. A review round's findings become
-  NEW problems this way (reopened ones keep a verify that already passes on the old code).
+  NEW problems this way (reopened ones keep a verify that already passes on the old code). `task new` lints its
+  checklist the same way (`orch_vlint`: every `verify:` on the base, before anything exists; `--allow-passing P<n>`).
+- **Automatic actions are claimed once and decide nothing a human check owns** (`orch_auto`, config `auto_round`, off
+  by default): only orchestrator processes run them (`tick` / `watch`, guarded by `refuse_inside_worker`, and the
+  commands they call guard again); each item is claimed under its task.json flock before acting (`auto_review`,
+  `auto_continue` per job end); they never verify, accept or reject a candidate (REQ-16 C4); every `continue`, manual or
+  automatic, is logged in decisions.md with its trigger (`orch_trigger`).
 - **A race's winner is decided once, by ledger state, and losers are only abandoned when the winner is finished**
   (`task new --race N`, `orch_race`): `declare` sets the winner under the race's flock only when the record has
   none, from the siblings' ledgers (every problem done or abandoned, one done), never from a job's exit (ties: the one whose problems settled first); the

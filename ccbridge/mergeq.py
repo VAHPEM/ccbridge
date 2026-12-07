@@ -188,7 +188,8 @@ def ensure_all():
 # --- events for tick / watch --------------------------------------------------------------------------------------
 def event_line(r):
     ev = EVENTS.get(r["state"], "merge_failed")
-    return f"{r['task']}: {ev}: {r.get('detail') or r['state']}"
+    out = f" (suite output: {r['out']})" if r.get("out") else ""
+    return f"{r['task']}: {ev}: {r.get('detail') or r['state']}{out}"
 
 
 def items(now=None):

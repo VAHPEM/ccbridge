@@ -27,7 +27,7 @@ class Run:
     def __init__(self, cfg, name, bid, repo, branch):
         self.cfg, self.name, self.id, self.repo, self.branch = cfg, name, bid, repo, branch
         self.dir = mergeq.qdir(name)
-        self.wt, self.n = self.dir / "wt", 0
+        self.wt, self.n, self.out = self.dir / "wt", 0, None
         (self.dir / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def note(self, text):
@@ -36,12 +36,13 @@ class Run:
     def test(self, base, entries, check_flake=False):
         """Suite on base + entries' prepared commits, merged in order. -> (passed, {"head": the tested commit,
         "tree": the tree the suite ran on} or None, failing ids, {task: why it did not merge})."""
+        self.out = None                          # this run's suite output (none: it did not run)
         merged, conflicts, head = mp.build(self.repo, self.wt, base,
                                            [(e["task"], e["head"], e["msg"]) for e in entries], identity(self.cfg))
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1
-        out = self.dir / "runs" / f"{self.id}-{self.n}.out"
+        out = self.out = self.dir / "runs" / f"{self.id}-{self.n}.out"
         mergeq.update(self.name, lambda st: st["running"] and st["running"].update(
             out=str(out), base=base, tasks=list(merged)))
         if conflicts:
@@ -170,29 +171,29 @@ def _red(run, base, entries, ids):
     """A red batch. -> (the entries whose exact set passed, its test), the culprits failed, the untested rest queued."""
     if len(entries) == 1:
         _result(run.name, entries[0], "failed", f"suite failed: {', '.join(ids[:8]) or 'see the output'}",
-                failing=ids, out=str(run.dir / "runs" / f"{run.id}-{run.n}.out"))
+                failing=ids, **({"out": str(run.out)} if run.out else {}))
         return [], None
-    ok, tested, culprits, rest = _isolate(run, base, [], None, entries, ids)
-    for e, fids in culprits:
+    ok, tested, culprits, rest = _isolate(run, base, [], None, entries, (ids, run.out))
+    for e, (fids, out) in culprits:
         _result(run.name, e, "failed", f"suite failed with it (bisected): {', '.join(fids[:8]) or 'see the output'}",
-                failing=fids)
+                failing=fids, **({"out": str(out)} if out else {}))
     if rest:
         run.note(f"untested after bisection, back to the queue: {', '.join(e['task'] for e in rest)}")
         requeue_front(run.name, rest)
     return ok, tested
 
 
-def _isolate(run, base, ok, ok_tested, cands, fail_ids):
-    """base + ok passes (ok_tested; ok empty: nothing to merge), base + ok + cands fails with `fail_ids`.
-    -> (ok entries, their test, [(culprit, ids)], untested entries)."""
+def _isolate(run, base, ok, ok_tested, cands, fail):
+    """base + ok passes (ok_tested; ok empty: nothing to merge), base + ok + cands fails: `fail` = (failing ids,
+    that run's suite output). -> (ok entries, their test, [(culprit, (ids, output))], untested entries)."""
     if len(cands) == 1:
-        return ok, ok_tested, [(cands[0], fail_ids)], []
+        return ok, ok_tested, [(cands[0], fail)], []
     half = len(cands) // 2
     left, right = cands[:half], cands[half:]
     passed, tested, ids, _ = run.test(base, ok + left)
     if passed:
-        return _isolate(run, base, ok + left, tested, right, fail_ids)
-    ok2, tested2, culprits, rest = _isolate(run, base, ok, ok_tested, left, ids)
+        return _isolate(run, base, ok + left, tested, right, fail)
+    ok2, tested2, culprits, rest = _isolate(run, base, ok, ok_tested, left, (ids, run.out))
     return ok2, tested2, culprits, rest + right
 
 

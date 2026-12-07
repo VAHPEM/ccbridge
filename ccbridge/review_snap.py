@@ -1,0 +1,62 @@
+# -*- coding: utf-8 -*-
+"""`review new` saves the implementer's pre-review state BEFORE the review job starts (Eureka REQ-20), in
+`<impl dossier>/reviews/<review id>/pre/`, the layout of the hand helper `g11_snap.sh`:
+
+    diff.patch       `git diff <task base> -- .` of the implementer's working tree
+    untracked/       copies of `git ls-files -o --exclude-standard` minus beacon / other tools' wiring and droppings
+    spec.md          the implementer's spec
+    review-spec.md   the review task's spec
+    TAKEN            `taken <ISO UTC>, review job not started; base <sha>; worktree <path>`
+
+`review apply` copies the review's own folder next to it (`orch_review._copy`: `findings.json` last, as its marker)."""
+import os
+import re
+import shutil
+import subprocess
+import time
+
+WIRING = re.compile(r"^(\.claude/|\.mcp\.json$|CLAUDE\.md\.beacon-bak|AGENTS\.md$|\.codex/|\.agents/)")
+
+
+def _git(args, cwd):
+    try:
+        p = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise OSError(f"git {' '.join(args[:2])}: no answer in 300 s")
+    if p.returncode != 0:
+        raise OSError(f"git {' '.join(args[:2])}: {(p.stderr or p.stdout).decode(errors='replace').strip()[-300:]}")
+    return p.stdout
+
+
+def take(impl, rid, review_spec, droppings=()):
+    """Write `<impl>/reviews/<rid>/pre/`. -> its path. OSError when git or a copy fails (the caller removes the
+    partial folder and refuses the review)."""
+    d = impl.data
+    wd, base = d.get("workdir") or "", d.get("base_commit") or ""
+    pre = impl.p("reviews") / rid / "pre"
+    pre.mkdir(parents=True, mode=0o700)          # FileExistsError: never over another snapshot
+    if not os.path.isdir(wd):
+        raise OSError(f"the implementer's working directory {wd!r} does not exist")
+    (pre / "diff.patch").write_bytes(_git(["diff", *([base] if base else []), "--", "."], wd))
+    skip = set(droppings or ())
+    names = [n for n in _git(["ls-files", "-o", "--exclude-standard", "-z"], wd).decode(errors="surrogateescape")
+             .split("\0") if n and not WIRING.match(n) and n not in skip
+             and not any(n.startswith(x.rstrip("/") + "/") for x in skip)]
+    (pre / "untracked").mkdir(mode=0o700)
+    for n in names:
+        dest = pre / "untracked" / n.rstrip("/")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if n.endswith("/"):         # git lists an untracked nested repo as `sub/`: its files, not its .git
+            shutil.copytree(os.path.join(wd, n), str(dest), symlinks=True, ignore=shutil.ignore_patterns(".git"))
+        else:
+            shutil.copy2(os.path.join(wd, n), str(dest), follow_symlinks=False)
+    (pre / "spec.md").write_text(impl.read("spec.md"), encoding="utf-8")
+    (pre / "review-spec.md").write_text(review_spec, encoding="utf-8")
+    (pre / "TAKEN").write_text(f"taken {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, review job not "
+                               f"started; base {base}; worktree {wd}\n", encoding="utf-8")
+    return pre
+
+
+def drop(impl, rid):
+    """Remove the snapshot of a review that was not created (a refused `review new` changes nothing)."""
+    shutil.rmtree(str(impl.p("reviews") / rid), ignore_errors=True)

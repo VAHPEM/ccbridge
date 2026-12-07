@@ -152,22 +152,22 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 ## 5. Review and finish
 - Check it yourself: in the workdir re-run EVERY verify (later edits break done ones;
   new modules / board API fields: also `tests/test_claude_md.py`, `tests/test_webapi.py`), tests both ways,
-  `git status`, `git diff --stat`, open the key files, note the targets run.
-- Before finishing, clear external-agent droppings (`.codex/`, `AGENTS.md`, `.agents/`).
+  `git status`, `git diff --stat`, open key files, note targets run.
+- Before finishing, clear agent droppings (`.codex/`, `AGENTS.md`, `.agents/`).
 - **Merge queue on** (config `merge_queue`; `task finish` refuses to commit): `ccbridge merge enqueue <task>
-  [--trailer T] [--message M]` replaces your suite run and finish: it runs the full suite on main + a batch, moves main
-  only to the tested tree, finishes the tasks. `watch` / `tick` say `merge_done`, `merge_conflict` (below) or:
-  - `merge_failed`: main unchanged; the line says why and names the suite output (`merge status` too). Red suite:
-    `problem add` with the failing tests (passing on the branch alone: the worker merges main first; `--allow-passing`), continue,
-    enqueue again. A refusal: fix it, enqueue again.
-  - `task finish --no-queue --why "<reason>"` only when the queue cannot be used (no worktree branch, no suite command,
-    runner broken), after the merge check below.
+  [--trailer T] [--message M]` replaces your suite run and finish: runs the full suite on main + batch, moves main
+  only to the tested tree, finishes tasks. `watch` / `tick`: `merge_done`, `merge_conflict` (below) or:
+  - `merge_failed`: main unchanged; line / `merge status`: why, suite output. Red suite: `problem add` the failing
+    tests (pass on branch alone: worker merges main first; `--allow-passing`), continue, enqueue. Refusal: fix, enqueue.
+    Same failures after a "flake" note: suspect order dependence (task's + failing test files, one session).
+  - `task finish --no-queue --why "<reason>"` only if the queue is unusable (no worktree branch, no suite command,
+    broken runner), after the merge check below.
 - Queue off: `ccbridge task finish <task> --trailer "..."` (teardown, commit as Ve, merge). A refused merge keeps the
   branch: `task continue --note`. Read finish's output: a `.beacon-bak` that differs from its file (or
   `.beacon-bak.old*`) is kept and named; compare first. Read-only tasks: `--no-commit`.
 - Main moved, or `merge_conflict` (ask only in the last round: a staged merge cannot be redone): the worker (`problem
-  add` or `task continue --note`) runs `git merge --no-commit --no-ff main`, resolves, re-runs related tests, leaves it
-  staged (never reset, abort or `stash -u`); finish (or a new enqueue) completes the merge commit. Old base, or wiring
+  add` / `task continue --note`) runs `git merge --no-commit --no-ff main`, resolves, re-runs related tests, leaves it
+  staged (never reset, abort or `stash -u`); finish (or re-enqueue) completes the merge commit. Old base / wiring
   blocks the merge: `reference.md`, section 5.
 - Merge check (queue off or `--no-queue`): you run the whole suite once, serially, on current main or the merged result, in
   the background, output under `~/.ccbridge/scratch/`; note `git rev-parse HEAD` at its start and end; re-run failures
@@ -177,7 +177,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `task finish` (and the queue) restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`.
   After a merge changing how the board starts (`boardserver`): `reference.md`, section 5.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
-  merged (one writer for the docs). Spec: the traps seen (how each showed up, the rule or test that
+  merged (one docs writer). Spec: the traps seen (how each showed up, the rule or test that
   now prevents it) from your notes, review findings and `task note`s; edits limited to `CLAUDE.md`, `docs/LESSONS.md`
   (and `docs/ARCHITECTURE.md` to receive moved detail; for ccbridge also `ccbridge/orchestrator_rules/`); every
   statement checked against the code; no one-off bugs. Review the diff, finish. Nothing new: say so in the report.

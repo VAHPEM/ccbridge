@@ -799,6 +799,35 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** re-check a spec's code pointers against current main before building (feasibility first), above all when
   other tasks merged since the analysis.
 
+### G-11 order-dependent test failures look like flakes to the merge queue
+- **Trap:** the queue re-runs a red suite's failing tests alone; if they pass there it notes a flake and re-runs the
+  batch once. A test that leaves state behind for later tests passes that check and fails the re-run the same way.
+- **Showed up:** task F (t1208-005244) in batch b21: 4 failures (`tests/test_term_v2.py` `TestContextMeter` x3,
+  `tests/test_usage_windows.py` `TestPanes` x1) passed alone, b21-2 (about 17 min more) failed on the same 4:
+  `merge_failed`. Cause: in `tests/test_g11f.py` a patcher started inside a `with mock.patch` of the same attribute
+  (`self.fork` patches `termctx.session_id` until cleanup) restored the `with`'s fake after the test; fixed in the
+  task (`git show 68df1ac -- tests/test_g11f.py`).
+- **Rule:** on a `merge_failed` after a "flake" note, suspect order dependence first
+  (`~/.ccbridge/mergeq/ccbridge/events.log`, `runs/b21-1.out`, `runs/b21-2.out`). Reproduce: the task's test files and
+  the failing files in ONE pytest session. The skill says it at `merge_failed`.
+
+### G-11 the queue caught a CLAUDE.md overflow before main moved
+- **Showed up:** batch b27: `tests/test_claude_md.py` failed, CLAUDE.md 12307 > 12288 bytes on main d301fbd (two other
+  tasks' map rows) plus task F. Main stayed unchanged; the task merged main, moved detail to `docs/ARCHITECTURE.md`
+  and merged in b29 (21470e1). Before the queue the same trap left main red: the 28 Nov merge f919445 holds 12612
+  bytes, its parents 12142 and 12078.
+- **What prevents it:** the queue runs the whole suite on main plus the batch and moves main only to a green tree. The
+  re-fit stays the task's work (the rule in "two tasks that each fit CLAUDE.md overflow it together", above).
+
+### G-11 pane attribution read the wrong file
+- **Trap:** G-11 C took the pane number from the pane dir's `state.json` (`termsess.read_state`), which holds none;
+  `termsess` writes it to a Claude pane's `started.json`.
+- **Showed up:** a real pane was logged as `pane=-; pane_id=<dir>` (8 Dec 01:34, `decisions.md` of t1208-005244).
+- **Fix:** G-11 F (`orch_trigger._caller`) finds the number by which of the repo's pane paths the dir is, else from
+  `started.json` / `state.json`, and logs `pane=<repo>:<n>` (live check 8 Dec: `pane=ccbridge:1`).
+- **Rule:** test attribution against a pane dir laid out like a real one
+  (`test_g11f_pane_attr_task_ops_from_a_pane`: its `state.json` has no pane number).
+
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
 
 ### A stored status had users outside the removed feature

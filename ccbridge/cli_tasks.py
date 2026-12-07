@@ -45,7 +45,8 @@ def cmd_task_new(args):
     cfg = config.load()
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
         mast_policy, mast_rec, mast_lines = orch_mast.auto_decide(
-            cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome)
+            cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome,
+            getattr(args, "repo_test", None), getattr(args, "repo_test_commit", None) or ())
     except orch_mast.MastRefused as e:
         raise UsageError(str(e))
     spec = read_text_arg(args.spec, "spec")

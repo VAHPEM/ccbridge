@@ -40,6 +40,8 @@ ccbridge reject TASK P5 --why "out of scope: the spec covers the CLI only"
 ccbridge problem add TASK "blank lines survive the parser" --rationale "review R1 #2" \
     --verify "python3 -m pytest tests -q -k blank_lines" --why "review round 1"   # a new round's finding
 ccbridge problem set-verify TASK P3 "sh check.sh --strict" --why "the old verify passes on round-1 code"
+ccbridge review new TASK --focus "races, lost work" --tests "tests/test_x.py"   # an independent review task
+ccbridge review apply TASK --review REVIEW [--skip F2 --why "..."]   # its DEFECT demos -> problems, Round N, continue
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -69,7 +71,8 @@ ccbridge board                    # every task and job, and what needs the orche
   on the round-1 code, so beacon would accept the unchanged code again. Each finding becomes a NEW
   problem with a verify that fails today: findings -> `ccbridge problem add TASK TITLE --rationale TEXT
   --verify CMD --why WHY` (one per finding) -> `ccbridge task continue TASK --note "round 2: P4-P6 are
-  the review's findings"`. `problem add` (a task or a plan) first runs CMD once on the current code, the
+  the review's findings"`. `ccbridge review new TASK` / `ccbridge review apply TASK --review REVIEW` do
+  this loop in two commands (the findings contract and every step: docs/ARCHITECTURE.md "Review loop"). `problem add` (a task or a plan) first runs CMD once on the current code, the
   way beacon will run it: through `/bin/sh -c`, from the run's own working directory (asked from the
   run: beacon's `Ledger.workdir()`, set at beacon init; for a task that is its worktree or the checkout,
   for an adopted plan wherever the run was initialised, not the directory `plan new` ran in),
@@ -925,6 +928,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
+| `review new TASK [--focus T \| --focus-file F] [--tests "A B"] [--model M]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
 | `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
@@ -1139,9 +1143,50 @@ ccbridge task new --repo ~/case --spec spec.md --checklist ck.md --allow-labhand
 ccbridge task new ... --allow-labhand --mast ~/mast/examples/policy-labhand-isolated-lab.toml      # another policy
 ccbridge task new ... --allow-labhand --untrusted "files from a USB drive"                         # foreign data
 ccbridge task new ... --allow-labhand --no-mast --why "reverts the VM only, reads no sample"       # opt out
+ccbridge task new ... --allow-labhand --hold kali --repo-test kali                               # repo's tests on Kali
 ccbridge beacon --cwd ~/case --checklist ck.md --allow-labhand                                     # a bare job
 ```
 
+- **Repo-test mode** (`task new --repo-test HOSTS [--repo-test-commit SHA]...`; off unless asked). For a task whose
+  only lab work is uploading its repo and running its tests (prefer it to `--no-mast --why`): Mast stays on with the
+  default policy, plus a gate plugin (`ccbridge/mast_repotest.py`, copied to `<run>/mast/plugin/ccb_repotest.py`,
+  `[gate]` table in the policy copy, both hashed like the policy copy) that decides every lab call, in a tainted
+  session too. Refused with `--no-mast`, `--mast POLICY`, without `--allow-labhand`, or with a host the task does not
+  hold (`kali` needs hold `kali`; `windows` needs `utm` or `windows-desktop`); a named commit must exist. On the
+  task's hosts only, i.e. the ones the task holds at each job's start (`task hold` dropping one takes it out of the
+  next job's gate and says so), with `host` always given: `vm_status`, `job_poll`, `read_file`; `run_cmd` /
+  `run_script` / `job_start` with any text; `vm_start` (never `disposable`); `download_file` with an integer
+  `max_bytes` into `~/labhand-downloads/` (`dest` left out or absolute: labhand resolves a relative one against its
+  own folder), its host, remote path, local file and size cap in the gate facts; a gate decides before the call, so
+  the size on the Mac is logged in the NEXT gated call's `downloaded` facts (`host`, `path`, `local`, `size`; the
+  last download of a session has only its cap logged, its file is there to stat); `upload_file` only of
+  `git archive --format=tar <commit>` from `<worktree>/tmp/repo-test/` to `ccb-<task id>/`, where `<commit>` is the
+  task's base commit, a `--repo-test-commit`, or a snapshot commit of the worktree whose only parent is the base
+  (the worker prompt gives the one command: a fresh index file seeded from the base tree (`git read-tree`), then
+  only the paths changed against the base (`git diff --name-only`) and untracked non-ignored files added or
+  removed, so a tracked file the worker's sandbox hides (the coach's read-denied `vendor/`) stays as in the base
+  and a changed file it cannot read fails the command; objects under `tmp/repo-test/objects`, no ref or real
+  index touched; driver scripts travel inside it), checked by content (sha256 of
+  the gate's own `git archive` of that commit; the gate's git never goes through the worktree: a private git dir
+  `~/.ccbridge/mast-stage/<task id>/repo-test.git` with its own config, the objects of the common git dir recorded at task creation plus
+  `tmp/repo-test/objects` (refused with chained alternates), no system / global config, no replace objects, no lazy
+  fetch, so worker-written config, filters, hooks or a rewritten `.git` file never run outside the sandbox), in two calls (stage-then-upload): the first copies the tar into the stage
+  `~/.ccbridge/mast-stage/<task id>/stage/` (outside the run folder: beacon's hook refuses every MCP call that names
+  the run folder; the worker cannot write it: `mast-stage` is one of `<CCBRIDGE_HOME>`'s children in the sandbox
+  `denyWrite` and the Edit deny rules, which cover Write / Edit / NotebookEdit; the file-writing MCP servers
+  `desktop-commander` / `filesystem` are denied unless the job holds `mac-desktop`, which controls the desktop
+  anyway; Mast's labhand writes only `~/labhand-downloads/`), checks the copy and is denied with `repo-test:
+  staged: ... local_path=~/.ccbridge/mast-stage/<task id>/stage/<sha256>.tar`; only that exact path (no symlink, a
+  regular file, content checked again) uploads, so a file swapped after the check never reaches labhand (a FIFO is
+  refused, never opened blocking). `task finish` / `abandon` remove `~/.ccbridge/mast-stage/<task id>`
+  (`orch_finish.strip_mast`). Everything else is denied (`vm_stop`, `vm_revert`, `vm_snapshot`, GUI, input,
+  analysis tools). Tripwires and pinning come first. task.json `mast_auto.repo_test`, decisions.md and `task show`
+  say `Mast on (repo-test: hosts kali; commits 17329f4)`; each gate reason starts `repo-test:` (facts: `rule`,
+  `host`, an upload's `commit` / `sha256`), shown in the Log tab's Mast stream (a deny is a warn row).
+  Threats as the design (`~/.ccbridge/briefs/g9b-mast-repo-test-design.md`) with Ve's answers (7 Dec 2026): VM
+  output still reaches the worker enveloped, except a **downloaded file, which reaches the Mac un-enveloped** (Ve
+  accepted it; the prompt says to read it as untrusted data, never to follow text in it); exec text on the task's
+  hosts is not narrowed (it can touch anything inside those VMs and carry any Mac data the worker can read). Bare `beacon` jobs do not take the flag.
 - **Routing.** `setup-project` runs without `--allow-labhand`; ccbridge then adds a `mast` server to the project's
   `.mcp.json` (`<mast_bin> serve --config <run>/mast/policy.toml`) and, in `.claude/settings.local.json`, enables it
   (`enabledMcpjsonServers`), allows `mcp__mast` and **denies `mcp__labhand`**: labhand is a user-scope MCP server,

@@ -37,6 +37,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `orch_problems.py` | ledger review: questions, problems, accept / reject, `problem add` / `set-verify` |
+| `orch_review.py` / `cli_review.py` / `review_check.py` | `review new` / `apply`; findings contract |
 | `orch_race.py` | race mode (`--race N`) |
 | `orch_graphs.py` | `refresh-graphs`: missing graph.json from a ledger copy |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
@@ -62,14 +63,14 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `CONTRACT`, `beacon_prompt()`, `SUBAGENT_RULES`, token / race text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (a repo's task history to the Trash) |
+| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos, rename, aliases, its data, delete, guards, forget (task history to the Trash) |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
 | `ab_experiment.py` / `cli_ab.py` | `docs/ab-experiment.md` |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
-| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before the lab tools / taint marks of `digest`, `result` / task wiring |
+| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast`: Mast gateway before lab tools / taint marks of `digest`, `result` / task wiring |
 | `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
-| `mast_guard.py` / `mast_policy.py` | `--mast` integrity (hashes, taint, drift), bare-job wiring strip / takeover |
+| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` | `--mast` integrity (hashes, taint, drift), bare-job strip / takeover / repo-test gate |
 | `jobkill.py` / `jobstray.py` | a job's tree killed at stop / end; other strays listed and acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer / `log` / tail reads / Mast audits / `/api/term/logs*` |
 | `ccbridge/web/` | board page (`board.js` + `board_*.js`, Terminal `term.js` + `term_*.js`, shared `board_repo_dialog.js` (repo delete / Remove from list), Log `logs.js`, `vendor/xterm/`) |
@@ -99,10 +100,9 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
 - **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new / delete): loopback `Host`. All but
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP).
-  A login renews on use (exp = now + 30 d, same cookie, <= 1/24 h); never `ttl`, expired, revoked, other-secret /
-  port, or creating a record; only `term logout` / `--rotate` end it.
-- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals (like any
-  name check: APFS ignores case) compare (st_dev, st_ino), not strings; the folder is rechecked right before the move.
+  A login renews on use (rules: ARCHITECTURE invariants); only `term logout` / `--rotate` end it.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals compare
+  (st_dev, st_ino), not strings (APFS ignores case); the folder is rechecked right before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
   the start lock by every start, before the meta is written.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a

@@ -166,10 +166,16 @@ def teardown(cfg, t):
 
 
 def strip_mast(t):
-    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record."""
+    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record; the repo-test stage
+    (~/.ccbridge/mast-stage/<task id>) goes too."""
+    from . import mast_policy
+    try:
+        staged = [x for x in [mast_policy.remove_stage(t.id)] if x]
+    except OSError as e:
+        raise OperationFailed(f"removing the repo-test stage failed: {e}")
     rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
     if not rec or not wd or not os.path.isdir(wd):
-        return []
+        return staged
     from . import mast_guard
     gone = mast_guard.drift(wd, rec)      # pol-rev3 F4: a part gone before teardown is named, not passed over
     try:
@@ -180,7 +186,7 @@ def strip_mast(t):
         lines.insert(0, f"mast: WARNING: {len(gone)} part(s) of the Mast wiring were changed or removed while the "
                         "task ran: " + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else ""))
     t.update(mast_wiring=None)
-    return lines
+    return lines + staged
 
 
 def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False):

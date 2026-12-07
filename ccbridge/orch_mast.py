@@ -48,7 +48,6 @@ def kept_on_failure(lines):
 
 def _wire_mast(t, job, wd, run):
     """Put Mast in front of the lab tools (after setup-project); a failure refuses the start like a mac leak."""
-    from .orch_tasks import _race_lock      # orch_tasks imports this module
     try:
         lines = mast_guard.take_over(wd, exclude=job.id)     # an ended bare --mast job's entry here (pol-rev3 F9)
         _, more = mast.wire(wd, run, t.data["mast"], t.data.get("mast_wiring"), lambda r: t.update(mast_wiring=r),
@@ -57,9 +56,7 @@ def _wire_mast(t, job, wd, run):
     except (mast.MastError, OSError) as e:
         why = f"--mast wiring failed: {e}"
         fail_job(job, why)
-        with _race_lock(t):
-            if t.data.get("status") != "lost":
-                t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
+        t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
         raise OrchestratorError(why)
     t.update(mast_dir=mast.mast_dir(run))
     return lines

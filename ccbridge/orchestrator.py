@@ -4,7 +4,7 @@ answer / verify through the ledger, finish (teardown, commit, merge), and the bo
 orchestrator what needs it.
 
 The code lives in the group modules (orch_base, orch_tasks, orch_finish, orch_plans, orch_board,
-orch_problems, orch_race, orch_graphs, orch_review; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
+orch_problems, orch_review; Eureka: orch_goals, orch_reqs, eureka_role, eureka_store); this module re-exports every name, so `ccbridge.orchestrator.X` keeps working. The CLI
 calls the orchestrator through this module (`orchestrator.X`), which is what tests patch."""
 from . import config, digest, jobs, ledgerio, resources, stream, tasks, view, worktree  # noqa: F401
 from .contract import beacon_prompt  # noqa: F401
@@ -33,11 +33,6 @@ from .orch_problems import (  # noqa: F401
     questions_text, problems_text, review_problem, MIN_REASON, MIN_TITLE, BEACON_API_URL, check_env, _check_where,
     check_verify_fails, _norm, _finish_hint, _state, add_problem, set_verify
 )
-from .orch_race import (  # noqa: F401
-    RACE_MIN, RACE_MAX, check_args as race_check_args, create_race, settle as race_settle, declare as race_declare,
-    winner_note, before_finish, race_refusal, after_finish, abandon_loser, after_abandon
-)
-from .orch_graphs import refresh_graphs  # noqa: F401,E402
 from .orch_merge import enqueue as merge_enqueue, merge_items, merge_pending, merge_refusal, merge_status, merge_tick  # noqa: F401,E402,E501
 from .orch_goals import (  # noqa: F401,E402
     BRIEF_SECTIONS, COVERAGE, COVERAGE_LEVELS, brief_problems, goal_new, goal_note, goal_brief, goal_lock, goal_show,
@@ -52,7 +47,6 @@ from .eureka_role import caller_role, gate as role_gate, active as role_gate_act
 from .eureka_store import (  # noqa: F401,E402
     resolve_goal, resolve_req, resolve_idea, OPEN as REQ_OPEN, TERMINAL as REQ_TERMINAL, TRANSITIONS as REQ_TRANSITIONS
 )
-from . import orch_race  # noqa: F401,E402
 from .orch_reqtasks import (  # noqa: F401,E402
     SETTLED_EXTRA, on_create, link_task, start_refusal, finish_refusal, release_waiting, usage, remaining, exhausted,
     eureka_items, req_sets, reap_panes, req_task_filter, nopane_reqs, pane_alive, caller as eureka_caller

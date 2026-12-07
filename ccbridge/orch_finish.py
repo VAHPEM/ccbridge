@@ -201,12 +201,10 @@ def merge_message(t, trailers):
     return f"Merge ccbridge task {t.id}: {t.data['title'][:60]}\n\n" + "\n".join(trailers)
 
 
-def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False,
-                   declare=True):
+def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False):
     """A finish up to its merge: every refusal check first (a refusal changes nothing), then teardown and the
     finish commit (on a worktree's branch, or in the checkout). Run again on a prepared task, it commits nothing
-    new. `declare=False` (the queue): a race is only checked, its winner declared once main holds the task.
-    -> (output lines, {"commit", "merged": False, "trailers"})."""
+    new. -> (output lines, {"commit", "merged": False, "trailers"})."""
     refuse_inside_worker()
     why, record, s = finish_checks(t, cfg, commit, force, queued, no_queue_why)
     if why:
@@ -218,11 +216,7 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
         t.note(f"finished outside the merge queue (--no-queue): {no_queue_why.strip()}")
     trailers = dedupe_trailers(list(cfg.get("commit_trailers") or []) + list(trailers or []))
     msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
-    from .orch_race import before_finish, race_refusal     # orch_race imports this module
-    if not declare and race_refusal(t):
-        raise OrchestratorError(race_refusal(t))
-    race_out = before_finish(cfg, t) if declare else []    # refused when another sibling won; else it is the winner
-    out = race_out + teardown(cfg, t)
+    out = teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
     res = {"commit": None, "merged": False, "trailers": trailers}
     if d.get("worktree") and not commit:
@@ -250,8 +244,8 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
 
 def finish_close(t, cfg, out, res, queued=False):
     """A finish after its merge (`res["merged"]`: the branch is in its base branch): the worktree and branch
-    removed (kept when it holds a backup), the task done, a race's losers abandoned (`queued`: the queue restarts
-    the board once per batch). -> output lines."""
+    removed (kept when it holds a backup), the task done (`queued`: the queue restarts the board once per batch).
+    -> output lines."""
     d = t.data
     wd, repo = d["workdir"], d["repo"]
     if res["merged"]:
@@ -269,8 +263,6 @@ def finish_close(t, cfg, out, res, queued=False):
                            f"{stream.one_line(str(e), 300)}. Remove them by hand: "
                            f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
     t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"])
-    from .orch_race import after_finish
-    out += after_finish(cfg, t)         # a race's winner: its losers are abandoned now, not before
     if not queued and (res["merged"] or (res["commit"] and not d.get("worktree"))):     # new commits
         out += restart_board(cfg, repo)
     t.note("finished:\n" + "\n".join(out))
@@ -414,7 +406,7 @@ def _kept_worktree(d):
 def abandon_task(t, cfg, why):
     refuse_inside_worker()
     st = t.status()
-    if st in tasks.FINAL:     # a finished task is merged (or already abandoned): nothing to abandon, no race reopens
+    if st in tasks.FINAL:     # a finished task is merged (or already abandoned): nothing to abandon
         raise OrchestratorError(f"task {t.id} is {st}: a finished task cannot be abandoned")
     if st == "running":
         jobs.stop(t.last_job)
@@ -427,5 +419,4 @@ def abandon_task(t, cfg, why):
     t.note(f"abandoned: {why}")
     d = t.data
     keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
-    from .orch_race import after_abandon    # a race's winner rejected: the race reopens
-    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"] + after_abandon(cfg, t, why)
+    return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]

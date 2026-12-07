@@ -74,16 +74,6 @@ class TestTaskNewPlan(PlanLinkBase):
         self.assertIn("not a plan", p.stderr)
         self.assertEqual(len(tasks.all_tasks()), 1)
 
-    def test_plan_link_race_siblings_get_plan(self):
-        p, _ = self.plan()
-        out = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                      "--race", "2", "--plan", p.id).stdout
-        sibs = [t for t in tasks.all_tasks() if t.data.get("race")]
-        self.assertEqual(len(sibs), 2)
-        for t in sibs:
-            self.assertEqual(t.data["plan"], p.id)
-            self.assertIn(f"run board: {self.link('run', t.id)}", out)
-
 
 class TestPlanLink(PlanLinkBase):
     def test_plan_link_sets_links_task_plan_and_decision(self):

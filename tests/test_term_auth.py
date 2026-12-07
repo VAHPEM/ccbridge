@@ -20,6 +20,11 @@ from term_helpers import ServerBase, TermBase
 from ccbridge import cli, cli_term, graphserver, orch_base, termauth, termsess, webterm
 
 
+def _cookie_ok(header, port):
+    """A login cookie in `header` is live on `port` (`termauth.session`)."""
+    return termauth.session(header, port) is not None
+
+
 def mode(p):
     return stat.S_IMODE(os.stat(p).st_mode)
 
@@ -67,13 +72,13 @@ class TestTermAuthSecret(TermBase):
         self.assertNotEqual(a, b)
         self.assertNotIn(s, (a, b))
         self.assertEqual(termauth.cookie_name(9000), "ccb_term_9000")
-        self.assertTrue(termauth.cookie_ok(f"a=1; ccb_term_9000={a}; b=2", 9000))
-        self.assertTrue(termauth.cookie_ok(f"ccb_term_9000=junk; ccb_term_9000={b}", 9000))  # a stale twin
-        self.assertFalse(termauth.cookie_ok(f"ccb_term_9001={a}", 9001))                    # another port
-        self.assertFalse(termauth.cookie_ok(f"ccb_term={a}", 9000))
+        self.assertTrue(_cookie_ok(f"a=1; ccb_term_9000={a}; b=2", 9000))
+        self.assertTrue(_cookie_ok(f"ccb_term_9000=junk; ccb_term_9000={b}", 9000))  # a stale twin
+        self.assertFalse(_cookie_ok(f"ccb_term_9001={a}", 9001))                    # another port
+        self.assertFalse(_cookie_ok(f"ccb_term={a}", 9000))
         for bad in (None, "", f"ccb_term_9000={s}", f"ccb_term_9000={a[:-1]}", f"ccb_term_9000={a.upper()}",
                     f"xccb_term_9000={a}", "ccb_term_9000=" + "é" * 64, "ccb_term_9000=" + "0" * 64):
-            self.assertFalse(termauth.cookie_ok(bad, 9000), bad)
+            self.assertFalse(_cookie_ok(bad, 9000), bad)
         logins = self.home / "term" / "logins.json"
         self.assertEqual(mode(logins), 0o600)
         self.assertNotIn(a, logins.read_text())
@@ -84,14 +89,14 @@ class TestTermAuthSecret(TermBase):
         v = termauth.new_login(9000, s)
         later = time.time() + termauth.MAX_AGE + 1
         with mock.patch.object(termauth.time, "time", return_value=later):
-            self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={v}", 9000))
+            self.assertFalse(_cookie_ok(f"ccb_term_9000={v}", 9000))
 
     def test_term_auth_logout_and_rotate_revoke_every_login(self):
         s = termauth.ensure_secret()
         a, b = termauth.new_login(9000, s), termauth.new_login(9001, s)
         termauth.revoke_all()
-        self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={a}", 9000))
-        self.assertFalse(termauth.cookie_ok(f"ccb_term_9001={b}", 9001))
+        self.assertFalse(_cookie_ok(f"ccb_term_9000={a}", 9000))
+        self.assertFalse(_cookie_ok(f"ccb_term_9001={b}", 9001))
         c = termauth.new_login(9000, s)
         termauth.rotate()
         self.assertFalse(termauth.still_valid(c, 9000))
@@ -107,7 +112,7 @@ class TestTermAuthSecret(TermBase):
                     {k: "x" for k in doc}, [1], {"é": {}}):
             with self.subTest(bad=bad):
                 path.write_text(json.dumps(bad))
-                self.assertFalse(termauth.cookie_ok(f"ccb_term_9000={v}", 9000))
+                self.assertFalse(_cookie_ok(f"ccb_term_9000={v}", 9000))
         self.assertTrue(termauth.still_valid(termauth.new_login(9000, s), 9000))   # a login heals the file
 
     def test_term_auth_logins_capped(self):
@@ -118,7 +123,7 @@ class TestTermAuthSecret(TermBase):
 
     def test_term_auth_no_secret_file_nothing_accepted(self):
         self.assertIsNone(termauth.read_secret())
-        self.assertFalse(termauth.cookie_ok("ccb_term_9000=" + "0" * 64, 9000))
+        self.assertFalse(_cookie_ok("ccb_term_9000=" + "0" * 64, 9000))
         self.assertIsNone(termauth.login_cookie("0" * 64, 9000))
         self.assertFalse((self.home / "term" / "board.secret").exists())    # the server side never creates it
 

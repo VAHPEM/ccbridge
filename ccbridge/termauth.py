@@ -266,10 +266,6 @@ def session(header, port):
     return found
 
 
-def cookie_ok(header, port):
-    return session(header, port) is not None
-
-
 def still_valid(value, port):
     """The login of cookie `value` on `port` is still live (an open WebSocket re-checks it)."""
     return session(f"{cookie_name(port)}={value}", port) is not None

@@ -83,7 +83,7 @@ def main(argv):
         while time.time() < end and not stop["v"]:
             time.sleep(0.1)
         hold = os.environ.get("FAKE_BEACON_WAIT_FILE")      # runs until the test creates this file (or a stop)
-        hold = hold and hold.replace("{run}", name)           # {run}: the run's name (a race sibling's task id)
+        hold = hold and hold.replace("{run}", name)           # {run}: the run's name (a task id)
         if hold and not os.path.exists(hold):
             with open(hold + ".waiting", "a") as fh:            # the event a test can wait on: held from now on
                 fh.write(f"{os.getpid()}\n")

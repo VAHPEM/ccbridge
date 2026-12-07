@@ -474,32 +474,6 @@ class TestMQRound2(MQBase):
         self.assertEqual(self.main_files(), ["README.md", "a.txt", "b.txt"])
         self.assertEqual(self.runs()[-1]["tree"], self.main_tree())
 
-    def test_mq_tree_race_winner_declared_only_after_main_holds_it(self):
-        a, b = self.task("a", {"a.txt": "a\n"}), self.task("b", {"fail_b.txt": "x\n"})
-        seen = []
-        with mock.patch.object(orchestrator, "before_finish",
-                               side_effect=lambda cfg, t: seen.append((t.id, self.main_files())) or []):
-            self.enqueue(a)
-            self.run_queue()
-            self.enqueue(b)
-            self.run_queue()
-        self.assertEqual(seen, [(a.id, ["README.md", "a.txt"])])      # b failed its suite: never declared
-
-    def test_mq_tree_two_race_siblings_in_one_batch_merge_only_the_first(self):
-        from ccbridge import orch_race
-        a, b = self.task("a", {"a.txt": "a\n"}), self.task("b", {"b.txt": "b\n"})
-        for t in (a, b):
-            t.update(race="r-mq")
-        orch_race._write({"id": "r-mq", "n": 2, "title": "r", "siblings": [a.id, b.id], "winner": None,
-                          "won": None, "history": []})
-        self.enqueue(a, b)
-        self.run_queue()
-        self.assertEqual(self.main_files(), ["README.md", "a.txt"])      # b, the loser, never reaches main
-        self.assertEqual(orch_race.read("r-mq")["winner"], a.id)
-        self.assertEqual(self.results()[a.id]["state"], "done")
-        self.assertNotIn(b.id, self.results())                           # the loser left with the race, not merged
-        self.assertEqual(tasks.resolve(b.id).status(), "abandoned")
-
     def test_mq_tree_checkout_that_cannot_fast_forward_is_refused_not_re_tested(self):
         a = self.task("a", {"a.txt": "a\n"})
         (self.repo / "a.txt").write_text("Ve's untracked file\n")       # git refuses to overwrite it

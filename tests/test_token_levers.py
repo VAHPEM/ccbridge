@@ -80,15 +80,6 @@ class TestWorkerModel(TaskBase):
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertEqual(tasks.all_tasks(), [])
 
-    def test_worker_model_bad_name_with_race_refused_before_the_race(self):
-        p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                    "--race", "2", "--model", "two words", check=False)
-        self.assertEqual(p.returncode, 2, p.stderr)
-        self.assertIn("--model", p.stderr)
-        self.assertNotIn("race ", p.stdout + p.stderr)        # refused before a race was written or announced
-        self.assertEqual(list((self.home / "races").glob("*.json")), [])
-        self.assertEqual(tasks.all_tasks(), [])
-
     def test_worker_model_task_new_stored_passed_shown_and_kept_by_continue(self):
         env = {"FAKE_BEACON_SCENARIO": "ask"}
         t, _ = self.new_task(None, env, "--model", "claude-sonnet-5-5")

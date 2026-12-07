@@ -137,18 +137,6 @@ def test_write_file_is_atomic(home, monkeypatch):
     assert [x.name for x in p.parent.iterdir() if ".tmp" in x.name] == []    # no temp left behind
 
 
-def test_append_line_appends_under_the_lock(home):
-    _req("REQ-1")
-    p = store.req_dir("REQ-1") / "observations.jsonl"
-    ts = [threading.Thread(target=store.append_line, args=(p, f'{{"n": {i}}}')) for i in range(20)]
-    for t in ts:
-        t.start()
-    for t in ts:
-        t.join()
-    lines = p.read_text().splitlines()
-    assert sorted(json.loads(x)["n"] for x in lines) == list(range(20))
-
-
 def test_update_req_refusal_writes_nothing(home):
     _req("REQ-1")
     before = (store.req_dir("REQ-1") / "req.json").read_text()

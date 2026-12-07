@@ -207,16 +207,6 @@ class TestAb(EurekaBase):
             self.assertEqual(t.data["model"], "", flag)
         self.assertEqual(self.state(), before)
 
-    def test_ab_ineligible_race_workers(self):
-        self.only("sonnet")
-        before, old = self.state(), {t.id for t in tasks.all_tasks()}
-        self.new("--race", "2")
-        made = [t for t in tasks.all_tasks() if t.id not in old]
-        for t in made:
-            self.wait_ended(t)
-        self.assertEqual([("ab" in t.data, t.data["model"]) for t in made], [(False, "")] * 2)
-        self.assertEqual(self.state(), before)
-
     def test_ab_ineligible_unit_rules(self):
         ab = dict(config.DEFAULTS["ab_experiment"], enabled=True)
         cfg = {"ab_experiment": ab}

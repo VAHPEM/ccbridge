@@ -11,7 +11,7 @@ checkout, or while the checkout is wired with no such task (`orch_finish.is_wire
 `ccbridge beacon --cwd` job, a pre-wired checkout): marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" =
 leftover wiring), since}, the Factory's `req:wiring` items, and tick (`reap` -> `retry_waiting`) opens it once
 neither holds. A marker whose repo has no open REQ any more is dropped. Wiring is never edited or removed here, no
-Claude Code prompt is answered. Lock order: race flock, this lock, a task's own flock; never the start lock under it."""
+Claude Code prompt is answered. Lock order: this lock, a task's own flock; never the start lock under it."""
 import contextlib
 import fcntl
 import hashlib

@@ -2,9 +2,9 @@
 """What needs the orchestrator: the board, attention, signals, and tick (starting queued tasks)."""
 import os
 
-from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_race, orch_reqclose, orch_reqtasks,
+from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
                resources, stream, tasks, tokaudit_tick)
-from .orch_base import OrchestratorError, ledger_state, refuse_inside_worker
+from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
 
@@ -35,7 +35,7 @@ def task_view(cfg, t, held=None, queued=None, st=None):
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
          "usage": None, "usage_ended": None,
          "tokens": jobtokens.of_view(t), "token_alerts": []}
-    if d.get("mode") != "plan" and st not in tasks.FINAL + ("lost", "stopped"):
+    if d.get("mode") != "plan" and st not in tasks.FINAL:
         v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
     run = d.get("beacon_run")
     if run and j and j.meta.get("kind") == "beacon":
@@ -60,10 +60,6 @@ def attention(v):
     st = v["status"]
     if st == tasks.HELD:        # a token-audit follow-up: `tokaudit_tick.followup_items` is its one item
         return None
-    if st == "lost":            # a race sibling that lost: its winner's item says what to do
-        return None
-    if st == "stopped":         # a race sibling that never started, its race reopened
-        return f"stopped (its race reopened before it started): `ccbridge task continue {v['id']}` starts it"
     if st == "queued":
         if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
             return None
@@ -140,20 +136,10 @@ def signals(v):
 
 
 def board(cfg, include_done=3):
-    """`ccbridge board`: decides the races that have a winner now (not inside a worker), then the board."""
+    """`ccbridge board`: the board text and whether anything needs the orchestrator."""
     with jobs.ps_snapshot():        # one `ps` for every liveness check of this board
-        events = _settle(cfg)
         text, items = board_items(cfg, include_done, factory=False)
-    return ("\n".join(events) + "\n\n" if events else "") + text, bool(items)
-
-
-def _settle(cfg):
-    """The races decided now (`orch_race.settle`); nothing inside a worker: stopping losers is the orchestrator's."""
-    try:
-        refuse_inside_worker()
-    except OrchestratorError:
-        return []
-    return orch_race.settle(cfg)
+    return text, bool(items)
 
 
 def _line(v, indent="  "):
@@ -163,7 +149,6 @@ def _line(v, indent="  "):
             f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
             f"p{len(v['proposed'])}"
             + (_req_mark(v["req"], v.get("req_state")) if v.get("req") else "")
-            + (f" · lost to {v['lost_to']}" if v.get("lost_to") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
@@ -174,13 +159,6 @@ def _line(v, indent="  "):
             + (f" · {v['waiting']}" if v["waiting"] else "")
             + (f" · {digest.usage_text(v['usage'])}" if v.get("usage") else "")
             + (" · ended at the usage limit" if v.get("usage_ended") else ""))
-
-
-def _race_header(rid):
-    rec = orch_race.read(rid) or {}
-    w = rec.get("winner")
-    return (f"  race {rid} · {rec.get('n', '?')} workers · " + (f"winner {w}" if w else "no winner yet")
-            + f" (`ccbridge race {rid}`)")
 
 
 def _req_mark(rid, state):
@@ -203,8 +181,7 @@ def _eurekas(states):
 
 def board_items(cfg, include_done=3, factory=None):
     """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator]).
-    Read-only (the baseline of `tick` uses it): `board` / `tick_items` decide the races before it. A race's open
-    siblings are listed together under their race's line; its winner's item carries `race:<id>:won:<task>`.
+    Read-only (the baseline of `tick` uses it).
     One `ps` snapshot and one status per task for the whole board.
     `factory` (the Factory's view): a `--req` task keeps its line but has no attention item while its REQ is
     Eureka's (`_eurekas`); with req:nopane or a terminal REQ the Factory is who sees it. None: the caller's view
@@ -224,29 +201,18 @@ def _board_items(cfg, include_done, factory):
     act = jobs.active_jobs()
     held, queued = resources.holders(), resources.queued_oldest_first(ts, sts)
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
-    rows, groups, limited = [], {}, []         # rows: a task line, or ("race", rid) where the race's group goes
+    rows, limited = [], []
     todo, items = [], []
     states = _req_states() if any(t.data.get("req") for t in live) else {}
     eurekas = None                             # computed once, and only if a --req task needs somebody
     rcache = {}                                # the REQ store, read at most once per board (decision markers)
     for t in live:
         v = task_view(cfg, t, held, queued, sts[t.id])
-        rid = t.data.get("race")
-        v["lost_to"] = t.data.get("race_lost_to") if v["status"] == "lost" else None
         v["req_state"] = states.get(v["req"])
         if v.get("usage"):
             limited.append(v)
-        if rid:
-            if rid not in groups:
-                groups[rid] = []
-                rows.append(("race", rid))
-            groups[rid].append(_line(v, "    "))
-        else:
-            rows.append(_line(v))
+        rows.append(_line(v))
         a, sig = attention(v), signals(v)
-        won = orch_race.winner_note(t) if rid else None
-        if won:
-            a, sig = won[0] + (f"; {a}" if a else ""), sorted(set(sig) | {won[1]})
         dw = _decision_warnings(t, v, rcache)
         if dw:      # a plan's decision warnings: one count line here, one signal (tick / watch line) per warning
             dl = f"{len(dw)} decision warning(s): `ccbridge plan decisions {t.id}`"
@@ -270,8 +236,7 @@ def _board_items(cfg, include_done, factory):
     left = summary()    # pol-rev5 F4: started while a job ran, outside its dir, alive after it: count + where to look
     if left:
         lines.append(left)
-    for r in rows:
-        lines += ([_race_header(r[1])] + groups[r[1]]) if isinstance(r, tuple) else [r]
+    lines += rows
     for t in done:
         lines.append(f"  {t.id:<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
                      f"finished {t.data.get('finished', '')}")
@@ -337,8 +302,7 @@ def tick_items(cfg, window=True, only=None):
 
 
 def _tick_items(cfg, window, only=None, factory=True):
-    # races first: a race decided now takes its queued losers out of the queue before anything is started
-    started, extra = _settle(cfg), []
+    started, extra = [], []
     if factory:
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks

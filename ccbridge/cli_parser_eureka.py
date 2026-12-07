@@ -154,7 +154,7 @@ def _idea(isub):
 
 
 def add_eureka_parsers(sub):
-    """`goal`, `req`, `eureka` (help order: after `race`)."""
+    """`goal`, `req`, `eureka` (help order: after `resources`)."""
     gp = sub.add_parser("goal", help="goal briefs: the brainstorm with Ve, locked before discovery REQs")
     _goal(gp.add_subparsers(dest="goal_cmd", required=True))
     rp = sub.add_parser("req", help="requests to Eureka (the research / experiment orchestrator)")

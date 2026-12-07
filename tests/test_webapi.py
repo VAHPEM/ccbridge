@@ -133,7 +133,7 @@ class TestRuns(WebBase):
         self.assertEqual((a["kind"], a["links"], a["done"], a["q"], a["job"], a["ctx"], a["labels"]),
                          ("task", {}, None, None, None, None, ["checkout"]))
         self.assertEqual((a["project"], a["repo"], a["plan"], a["inferred_plan"]), ("repo", "/x/repo", "t-plan", None))
-        self.assertEqual(runs["t-b"]["labels"], ["worktree", "labhand", "mast", "mac", "race"])
+        self.assertEqual(runs["t-b"]["labels"], ["worktree", "labhand", "mast", "mac"])   # an old race field: no label
         self.assertEqual(runs["t-c"]["plan"], "t-plan")
 
     def test_v2_finished_runs_listed_no_history(self):

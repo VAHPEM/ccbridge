@@ -5,7 +5,7 @@ This module is the only writer of that tree (docs/design/EUREKA.md "Data layout"
 `ids.lock` and are never reused; every read-modify-write of `goal.json` / `req.json` holds that file's own flock
 (`goal.lock` / `req.lock`); JSON goes through `jobs.write_json`, text through `write_file` (temp + `os.replace`);
 appends use O_APPEND under the file's own flock. Lock order: `reqs.lock` -> `ids.lock` -> `req.lock` (creation);
-`goal.lock` and `req.lock` alone otherwise. None of them is ever held with the start lock, a race flock or task.lock.
+`goal.lock` and `req.lock` alone otherwise. None of them is ever held with the start lock or task.lock.
 
 REQ states follow `TRANSITIONS`; every change appends `history` {at, from, to, actor, why}."""
 import contextlib
@@ -37,7 +37,6 @@ IDEA_STATES = ("parked", "promoted", "dropped")
 RULE_KEYS = {"primary", "guardrails", "min_runs_per_arm", "arms", "baseline_arm", "confidence", "seed", "task_set",
              "method", "max_runs_per_arm", "looks", "hypotheses"}
 METHODS = ("stats", "judgment")     # judgment: e.g. two prototypes shown to Ve; the verdict is the judge's choice
-_STATS_ONLY = ("primary", "min_runs_per_arm", "seed", "task_set")    # required for stats, optional for judgment
 _PCT = re.compile(r"[0-9]+(\.[0-9]+)?%")
 
 
@@ -269,17 +268,6 @@ def _append(path, text):
         os.write(fd, text.encode("utf-8"))
     finally:
         os.close(fd)
-
-
-def _lock_of(path):
-    d = Path(path).parent
-    return d / ("req.lock" if d.name.startswith("REQ-") else "goal.lock")
-
-
-def append_line(path, line):
-    """Append one line (newline added) under the REQ's / goal's own flock."""
-    with jobs.locked(_lock_of(path)):
-        _append(path, line.rstrip("\n") + "\n")
 
 
 def read_only(path):

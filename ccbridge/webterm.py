@@ -56,7 +56,6 @@ ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/rep
              "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST",
              "/api/term/repos/forget": "POST", "/api/term/eureka": "POST"}
 PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
-PANE_POSTS = ("/api/term/start", "/api/term/stop", "/api/term/close", "/api/term/prefs")
 
 
 def ws_io_timeout():

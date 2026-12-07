@@ -20,7 +20,7 @@ rejected.
 OrchestratorError / unknown id (LookupError), 3 EXIT_RUNNING)
 
 All parsers live in `cli_parser_eureka.py`: `add_eureka_parsers(sub)` adds the `goal`, `req`, `eureka`, `idea`
-subparsers (help order: after `race`, before `plan`), `add_task_req_args(p)` adds the three `task new` flags. Every
+subparsers (help order: after `resources`, before `board`), `add_task_req_args(p)` adds the three `task new` flags. Every
 writing handler first calls `orchestrator.refuse_inside_worker()`; then `cli.main` runs the role gate (below).
 
 `goal` (handlers in `cli_goals.py`, `cmd_goal_*`):
@@ -84,7 +84,7 @@ REQ without a rule completes with its result.md alone; one with a stats rule nee
 
 `task new` additions (`add_task_req_args`): `--req REQ` (an Eureka task), `--after REQ` (waits for REQ), `--base COMMIT`
 (forces a worktree at that commit). `--req` and `--after` are mutually exclusive; `--req` / `--base` refuse
-`--worktree no`; `--race` is refused with any of the three; `--req` refuses a REQ of another repo, not open, out of
+`--worktree no`; `--req` refuses a REQ of another repo, not open, out of
 budget, or an experiment without a locked rule. `task finish` of a `--req` task without `--no-commit` is refused (exit
 2, nothing changed). `watch` gains nothing on the command line: the caller's role picks the events (below).
 
@@ -121,7 +121,7 @@ Factory-side refusals apply too. With no Eureka pane alive the gate costs one gl
 `idea_show(idea_id)`, `idea_list(repo=None, open_only=False)`
 
 `orch_reqtasks.py` (task integration, budgets, events):
-- `on_create(cfg, req, after, base, sets, worktree_mode, repo=None, race=False) -> {"fields", "sets", "worktree_mode", "waiting", "req_id"}`; raises on any refusal before the task exists
+- `on_create(cfg, req, after, base, sets, worktree_mode, repo=None) -> {"fields", "sets", "worktree_mode", "waiting", "req_id"}`; raises on any refusal before the task exists
 - `link_task(req_id, task_id, waits=False)` (req.json `tasks`, or `blocks` when it waits; the first `--req` task takes a submitted REQ)
 - `start_refusal(d) -> str | None` (under the start lock; reads req.json without a lock): `after_req` REQ not yet acked; `req` REQ not open, budget exhausted, or an experiment without a locked rule
 - `finish_refusal(t, commit) -> str | None`: a `req` task with `commit=True`
@@ -143,7 +143,7 @@ Factory-side refusals apply too. With no Eureka pane alive the gate costs one gl
 - `update_goal(gid, change) / update_req(rid, change) -> dict` (RMW under the file's own flock, `jobs.write_json`)
 - `transition(rid, to, actor, why="", **fields) -> dict` (checks `TRANSITIONS`, appends history)
 - `find_by_key(key) -> dict | None`, `create_req(doc) -> dict` (both under `reqs.lock`)
-- `write_file(path, text, mode=0o600)` (atomic: temp + `os.replace`), `append_line(path, line)` (O_APPEND under the REQ's flock)
+- `write_file(path, text, mode=0o600)` (atomic: temp + `os.replace`)
 - `resolve_req(ref) / resolve_goal(ref) -> str` (`REQ-3`, `3`, `req-3` accepted; LookupError otherwise)
 
 `eureka_analyze.py` (pure, stdlib only): `canonical_sha256`, `analyze(rule: dict, runs: list[dict]) -> dict`, `parse_runs(text) -> list[dict]`
@@ -233,9 +233,9 @@ spec.
   (task.lock) as today.
 - Atomic writes: JSON via `jobs.write_json` (temp + `os.replace`), text via `eureka_store.write_file`; appends
   (`observations.jsonl`, `clarifications.md`) with `O_APPEND` under the file's own flock (`req.lock` / `goal.lock`).
-- Flocks and order. Existing order (CLAUDE.md): race flock -> start lock `resources.lock()` -> a file's own flock
+- Flocks and order. Existing order (CLAUDE.md): start lock `resources.lock()` -> a file's own flock
   (task.lock / meta.lock). The Eureka locks are file-own flocks and leaves: `reqs.lock` -> `ids.lock` -> `req.lock`
-  (creation), `goal.lock` alone, `req.lock` alone. None is ever held while taking the start lock, a race flock or
+  (creation), `goal.lock` alone, `req.lock` alone. None is ever held while taking the start lock or
   task.lock, and none is taken while holding those (`idea.lock` is alone too; `ids.lock` is released before `req.lock`): `start_refusal` / `apply_caps` (under the start lock) and `release_waiting`
   only READ req.json (atomic files need no lock), and `link_task` (req.lock) runs after `create_task`'s task.lock
   writes are done. `release_waiting` takes task.lock (its own
@@ -281,7 +281,7 @@ Who may do what (`eureka_role.gate`):
 | caller | allowed | refused |
 |---|---|---|
 | Factory | goal *, req new / reply / cancel / ack / observe / list / show, eureka open / close / analyze, idea *, every task / ledger command (a `--req` task's finish only `--no-commit`) | req take / ask / rule / result / fail / reject (under `CLAUDECODE` or a kill tag; `finish_refusal` holds for every caller) |
-| Eureka (its repo only) | reads (board, graph, status, tail, list, wait, digest, resources, questions, problems, watch, task list / show, req list / show, goal show / list); req take / ask / rule / result / fail / reject / cancel and eureka analyze on its REQs; task new --req (own repo, open REQ); task continue / finish --no-commit / abandon / note / hold, answer, verify, accept, reject, pick, reopen, lead, problem add / set-verify on its `--req` tasks | everything else: req new / reply / ack / observe, goal writes, idea *, eureka open / close, tick, plan, race, repo, term, config, run, other repos |
+| Eureka (its repo only) | reads (board, graph, status, tail, list, wait, digest, resources, questions, problems, watch, task list / show, req list / show, goal show / list); req take / ask / rule / result / fail / reject / cancel and eureka analyze on its REQs; task new --req (own repo, open REQ); task continue / finish --no-commit / abandon / note / hold, answer, verify, accept, reject, pick, reopen, lead, problem add / set-verify on its `--req` tasks | everything else: req new / reply / ack / observe, goal writes, idea *, eureka open / close, tick, plan, repo, term, config, run, other repos |
 | worker | nothing that writes (`refuse_inside_worker`) | |
 
 The gate is fail-closed for Eureka: a command not in its allow list is refused. It is discipline for Ve's own
@@ -379,7 +379,7 @@ and this integration task (docs, final contract, cross-task check, lessons).
 - One job per working tree: kept. `--req` and `--base` tasks force a worktree; `start_refusal` runs inside the same start-lock section, before the job's meta is written; `active_job_in` unchanged.
 - Ve's changes never swept into a task commit: kept. `--req` tasks cannot commit at all (`finish_refusal`); `--after` tasks start later from a fresh worktree / checkout check like any task.
 - Teardown removes only wiring this task added: kept, `teardown` unchanged.
-- Resource locks derived from live jobs; every start under the start lock; lock order race flock -> start lock -> file flock; FIFO; mac hold: kept. Eureka locks are leaf file flocks never nested with the start lock (Data layout); waiting tasks join the FIFO only when released (queued_ts = release).
+- Resource locks derived from live jobs; every start under the start lock; lock order start lock -> file flock; FIFO; mac hold: kept. Eureka locks are leaf file flocks never nested with the start lock (Data layout); waiting tasks join the FIFO only when released (queued_ts = release).
 - Single writer per file; atomic writes; flock on read-modify-write; detached for real: kept. `eureka_store` is the only writer of goals/reqs, pane state stays termsess's; RMW under req.lock / goal.lock; pane hosts are started by the board server through `termsess.start` (start_new_session, no inherited pipes).
 - beacon_home never reaches the worker's environment: kept; budget sets travel as `--set` to beacon init, nothing in the worker env; the Eureka pane env comes from `termlaunch.pane_env` (beacon_home stripped from PYTHONPATH).
 - Never `--bare`; `auto` default permission mode: kept; the Eureka pane runs `--permission-mode auto`, workers unchanged.
@@ -389,7 +389,6 @@ and this integration task (docs, final contract, cross-task check, lessons).
 - Only ccbridge's own Terminal windows are closed: kept; the Eureka pane is a board pane, not a Terminal.app window; `windows.py` untouched.
 - A ledger op that runs a verify is never cut off: kept, ledger ops unchanged.
 - A verify the orchestrator sets must fail on the current code: kept; Eureka's `problem add --verify` goes through the same `check_verify_fails`.
-- A race's winner is decided once by ledger state: kept; `--req` refuses `--race` in v1 (arms are separate `--req` tasks).
 - Plans never touch a checkout nor count as open tasks: kept; goals and REQs are not tasks and never touch a checkout (`req new` reads HEAD only).
 - 450-line rule and facades: kept by placement (new modules; `cli_parser.py` and `orch_tasks.py` make room as stated); every new command / function goes through `cli.py` / `orchestrator.py`.
 

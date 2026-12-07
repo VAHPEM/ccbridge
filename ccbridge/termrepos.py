@@ -318,11 +318,6 @@ def claude_projects():
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")) / "projects"
 
 
-def project_slug(path):
-    """Claude Code's folder name for a working directory: every non-alphanumeric character becomes '-'."""
-    return re.sub(r"[^a-zA-Z0-9]", "-", path)
-
-
 def _log(line):
     _log_to("rename.log", line)
 

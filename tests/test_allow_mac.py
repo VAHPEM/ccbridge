@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """`--allow-mac`: a task (or a bare beacon job) gets beacon's `setup-project --allow-mac` (the labhand-mac MCP server:
 this Mac's own mouse, keyboard and screen), independently of `--allow-labhand`, and holds the exclusive resource
-`mac-desktop`; refused with `--race`; `task hold --clear` keeps `mac-desktop`; doctor / board / task show."""
+`mac-desktop`; `task hold --clear` keeps `mac-desktop`; doctor / board / task show."""
 import json
 import os
 import sys
@@ -148,21 +148,6 @@ class TestAllowMacHold(MacBase):
         t2, _ = self.task("--allow-mac", "--hold", MAC)                 # no duplicate
         self.assertEqual(t2.data["holds"], [MAC])
         self.release("t")
-
-    def test_allow_mac_race_refused(self):
-        p = self.cc("task", "new", "--repo", str(self.repo), "--spec", str(self.spec), "--checklist", str(self.ck),
-                    "--race", "2", "--allow-mac", check=False)
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("--race with --allow-mac is refused", p.stderr)
-        self.assertIn("mac-desktop", p.stderr)
-        self.assertEqual(tasks.all_tasks(), [])
-        self.assertEqual(self.setups(), [])
-        # the orchestrator call refuses it too (a race sibling is a task with a `race` field)
-        from ccbridge import config, orch_tasks
-        with self.assertRaises(orch_tasks.OrchestratorError):
-            orch_tasks.create_task(config.load(), str(self.repo), "x", "s", "- [ ] P1 x\n", allow_mac=True,
-                                   extra={"race": "r"})
-        self.assertEqual(tasks.all_tasks(), [])
 
     def test_allow_mac_hold_clear_keeps_mac_desktop(self):
         t, _ = self.task("--allow-mac", "--hold", "kali")

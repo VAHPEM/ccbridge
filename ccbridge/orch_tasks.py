@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """Task lifecycle: create a task (worktree decision), start it (beacon init + setup + watch), continue
 it (with a note for the next job), change the resources it holds."""
-import contextlib
 import json
 import os
 import time
@@ -26,7 +25,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                 mast_auto=None, start=True, no_ab=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
-    `task_id` / `extra`: a race sibling's id and its race fields in task.json (`orch_race.create_race`).
+    `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up).
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
     `mast_auto`: the automatic Mast decision (`orch_mast.auto_decide`), kept in task.json and logged in decisions.md.
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
@@ -37,8 +36,6 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     mast_info = check_mast(cfg, mast_policy, allow_labhand)
-    if allow_mac and (extra or {}).get("race"):
-        raise OrchestratorError("--race with --allow-mac is refused: mac-desktop is exclusive, which is no race")
     try:
         holds = resources.parse(list(holds or ()) + ([resources.MAC] if allow_mac else []))
     except resources.ResourceError as e:
@@ -54,7 +51,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if inside(bhome, top):
         raise OrchestratorError(f"the repo contains the beacon copy that would supervise it ({bhome}); point "
                                 "beacon_home / beacon_python at a frozen copy outside it")
-    rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top, bool((extra or {}).get("race")))
+    rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top)
     sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
     mast_auto = orch_mast.repo_test_check(mast_auto, top, can_wt)     # --repo-test commits: before the task exists
@@ -108,10 +105,9 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         return t, lines + [f"waiting for {rq['req_id']} (status waiting_req): it starts after {rq['req_id']} ends and `req ack`"]
     if not start:
         return t, lines + [f"held: not started; `ccbridge task continue {t.id}` starts it"]
-    with _race_lock(t):
-        full = len(jobs.active_jobs()) >= cfg["max_parallel"]
-        if full:
-            _queue(t)
+    full = len(jobs.active_jobs()) >= cfg["max_parallel"]
+    if full:
+        _queue(t)
     if full:
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
     with kept_on_failure(link_warning(mast_info, links, fields.get("linked", []))):
@@ -164,49 +160,26 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
                         starter_pid=me, starter_start=jobs.proc_start(me), **more), None
 
 
-def _race_lock(t):
-    """A race sibling's start is serialised with its race's decision (`orch_race.declare`, same flock)."""
-    rid = t.data.get("race")
-    if not rid:
-        return contextlib.nullcontext()
-    from .orch_race import lock      # orch_race imports this module
-    return lock(rid)
-
-
-def _refuse_lost(t):
-    d = t.data
-    if d.get("status") == "lost":    # only `task abandon WINNER` (the race reopens) clears it
-        w = d.get("race_lost_to")
-        raise OrchestratorError(f"task {t.id} lost the race to {w}: it is not started (`ccbridge task finish {w}` "
-                                f"abandons it, `ccbridge task abandon {w} --why ...` reopens the race)")
-
-
 def start_task(t, cfg, window=True):
     """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch.
-    -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource.
-    A race sibling: refused once it lost; the check and the job's registration, then the runner's spawn and the
-    status `active`, each happen under the race's lock, so a race decided meanwhile is never overwritten (the
-    decision first: refused, its job failed before it gets a runner; the decision after: its stop reaches the job)."""
+    -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource."""
     bhome, bpy = beacon_paths(cfg)
-    # lock order: the race's flock, then the start lock, then a file's own lock (task.lock / meta.lock); never
-    # the other way round, and the start lock never waits for a race flock (`orch_race.declare` takes no start lock)
-    with _race_lock(t):
-        _refuse_lost(t)
-        d = t.data
-        wd, run = d["workdir"], d["beacon_run"]
-        with resources.lock():       # the start lock: from the checks until the new job's meta is written
-            d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
-            busy = jobs.active_job_in(wd)
-            if busy:
-                raise OrchestratorError(f"job {busy.id} already runs in {wd}")
-            job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
-            if job is None:
-                return None, [why]
-            try:
-                t.add_job(job)
-            except BaseException as e:
-                fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
-                raise
+    # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
+    d = t.data
+    wd, run = d["workdir"], d["beacon_run"]
+    with resources.lock():       # the start lock: from the checks until the new job's meta is written
+        d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
+        busy = jobs.active_job_in(wd)
+        if busy:
+            raise OrchestratorError(f"job {busy.id} already runs in {wd}")
+        job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
+        if job is None:
+            return None, [why]
+        try:
+            t.add_job(job)
+        except BaseException as e:
+            fail_job(job, f"start interrupted: {type(e).__name__}: {e}")
+            raise
     try:
         if d.get("worktree") and os.path.isdir(wd):
             # links are removed before a commit (task finish); a task continued after a refused merge needs them back
@@ -232,9 +205,7 @@ def start_task(t, cfg, window=True):
         try:
             out = run_steps(job, steps, beacon_env(job.meta), wd)
         except OrchestratorError:
-            with _race_lock(t):
-                if t.data.get("status") != "lost":
-                    t.update(status="active", queued_reason=None, waiting_for=None)
+            t.update(status="active", queued_reason=None, waiting_for=None)
             raise
         if wires:
             t.update(wired=True)
@@ -254,11 +225,9 @@ def start_task(t, cfg, window=True):
         if url:
             t.update(graph_url=url)
         job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
-        with _race_lock(t):      # its race decided while it was starting: lost, the job gets no runner
-            _refuse_lost(t)
-            pid = jobs.spawn_runner(job)
-            # error: a refused start's reason (`failed_to_start`), stale once a job runs
-            t.update(_delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
+        pid = jobs.spawn_runner(job)
+        # error: a refused start's reason (`failed_to_start`), stale once a job runs
+        t.update(_delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
         # a job that never got its runner must not stay "starting": it would hold its resources for as long
         # as this process lives (a `tick --wait` can live for minutes)
@@ -290,9 +259,7 @@ def _refuse_mac_leak(t, job, wd):
     why = mac_leak(wd, t.data.get("allow_mac"))
     if why:
         fail_job(job, why)
-        with _race_lock(t):
-            if t.data.get("status") != "lost":
-                t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
+        t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
         raise OrchestratorError(why)
 
 
@@ -334,10 +301,6 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
     why = orch_reqtasks.start_refusal(t.data)     # also checked under the start lock; here before any queueing
     if why:
         raise OrchestratorError(why)
-    if st == "lost":
-        w = t.data.get("race_lost_to")
-        raise OrchestratorError(f"task {t.id} lost the race to {w}: `ccbridge task finish {w}` (abandons it) or "
-                                f"`ccbridge task abandon {w} --why ...` (reopens the race) first")
     try:
         s = ledger_state(cfg, t)
     except ledgerio.LedgerOpError:
@@ -371,11 +334,9 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
         t.update(change)
         if added:
             t.note(note)
-    with _race_lock(t):    # a race decided since the check above: lost, never queued again
-        _refuse_lost(t)
-        if len(jobs.active_jobs()) >= cfg["max_parallel"]:
-            _queue(t)
-            return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
+    if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+        _queue(t)
+        return None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"]
     return start_task(t, cfg, window=window)
 
 
@@ -415,9 +376,6 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     st = t.status()
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is {st}")
-    if d.get("race") and new:
-        raise OrchestratorError(f"task {t.id} races in {d['race']}: a race sibling holds no resource (an exclusive "
-                                "resource would run the workers one after the other, which is no race)")
     kept = d.get("allow_mac") and resources.MAC not in new
     if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
         new = sorted(new + [resources.MAC])

@@ -201,8 +201,7 @@ ccbridge board                    # every task and job, and what needs the orche
   collide, so an `--allow-mac` task holds `mac-desktop` automatically, merged with any `--hold` (it queues
   like any other holder). `task hold TASK --clear` (or a list without `mac-desktop`) on an `--allow-mac`
   task **keeps** `mac-desktop` and says so ("mac-desktop kept: the task was created with --allow-mac");
-  the worker keeps the tools, so the lock stays. `--allow-mac` with `--race` is refused with exit 2 (an
-  exclusive resource is no race). A bare `ccbridge beacon ... --allow-mac` job holds `mac-desktop` too and
+  the worker keeps the tools, so the lock stays. A bare `ccbridge beacon ... --allow-mac` job holds `mac-desktop` too and
   is refused (exit 2) while another live job holds it or a queued task waits for it. **A bare job's wiring
   stays:** bare jobs are never torn down, so after `ccbridge beacon --cwd D ... --allow-mac` the directory D
   keeps `labhand-mac` in its `.mcp.json` (Mac control) until `beacon teardown-project D`. A later start in a
@@ -243,60 +242,6 @@ ccbridge board                    # every task and job, and what needs the orche
   the task then needs the orchestrator, and `board` says "ended at the usage limit (resets HH:MM):
   `ccbridge task continue TASK` after the reset resumes it" (the same beacon run goes on).
 
-## Race mode (search work)
-
-```bash
-ccbridge task new --repo ~/rust-deobf --spec spec.md --checklist ck.md --race 3   # 3 workers, one task
-ccbridge race RACE_ID|TASK         # the workers, their state and problems, the winner
-ccbridge task finish WINNER        # merge the winner; the losers are abandoned now
-ccbridge task abandon WINNER --why "..."    # reject the winner: the race reopens
-```
-
-Classify the work before splitting it. **Volume work** (many files, each change known: a rename, a
-port, a sweep) is split by file, contracts first, one task per part; racing it only multiplies the same
-work. **Search work** (the answer is unknown: a crash to find, a deobfuscation, a flaky test, a value
-to recover) is where several independent tries pay: let 2-3 workers race and keep the first that passes.
-Do not race a task that needs an **exclusive resource** (`--hold`): the lock would run the workers one
-after the other.
-
-- **Creation.** `--race N` (2 to 5) creates N sibling tasks `<race id>-r1` ... `-rN` with the same
-  checklist and spec, each in its own worktree on its own branch (`--worktree yes` is implied;
-  `--worktree no`, `--hold` and `--allow-mac` are refused with exit 2; plans have no race). Each sibling's `spec.md`
-  gets one paragraph (`# Race`): it is worker k of N racing on the same task in separate worktrees, the
-  first whose problems all pass wins, and it must not coordinate with or look for the others. The
-  siblings start like any task: within `max_parallel`, the rest queued for `tick`. The race itself is
-  `~/.ccbridge/races/<race id>.json` (siblings, winner, history).
-- **The winner** is the first sibling whose problems are all settled: every problem done or abandoned,
-  at least one done (a candidate waiting for the orchestrator counts once `verify --accept` made it
-  done; a proposed problem not yet reviewed is not settled). `tick` and `board` decide it, once, under the
-  race's lock (`~/.ccbridge/races/<race id>.lock`): the other siblings are marked "lost the race to TASK"
-  and the winner shows under NEEDS YOU (a new `tick` signal, so `tick --wait` returns). When several have
-  settled by the time a tick looks, the sibling whose problems **settled first** wins: the time its last
-  problem became done or abandoned, by its ledger's own clock (not when its ledger file was last written,
-  not its number); a ledger that cannot tell gets the time ccbridge first saw it settled, recorded once in
-  the race record. A sibling that fails, is lost or is abandoned before anyone wins does not end the race.
-- **The losers.** A queued loser leaves the queue. A running loser is stopped like `ccbridge stop`; a
-  loser whose start was under way when the race was decided never gets its runner: a start checks the
-  mark and registers its job, then spawns the runner and sets the task active, each under the race's
-  lock, so the decision comes wholly before (the start is refused, its job fails) or wholly after (the
-  stop reaches the running job). `task finish WINNER` stops any loser job still alive before abandoning
-  it. Once marked lost, a sibling stays lost until `task abandon WINNER` reopens the race: `task
-  continue` and `task finish` refuse it with the reason, `tick` never starts it. `task hold` on a sibling is refused like
-  `--race` with `--hold`. `board` inside a worker decides nothing.
-- **Finish.** `task finish WINNER` is the normal finish (teardown, commit as Ve, merge); then every loser
-  is abandoned: its wiring is removed and its worktree and branch are deleted, except a worktree that
-  still holds a backup (`*.beacon-bak*`, ignored or not), which is kept and named, as everywhere. A
-  refused finish abandons nobody. Finishing a sibling (with `--force`) before any winner was decided
-  makes it the winner.
-- **Reject the winner.** `task abandon WINNER --why ...` (before it is finished) reopens the race: the
-  losers become ordinary stopped tasks again (one that never started shows as `stopped`); `task continue
-  LOSER` resumes one, nothing restarts on its own, and the next sibling that settles wins. A finished task
-  cannot be abandoned (exit 2), so a finished race stays finished.
-- **Seeing it.** `board` lists a race's open siblings together under one line (`race ID · N workers ·
-  winner TASK | no winner yet`); `ccbridge race RACE_ID|TASK` shows each sibling's state, job, worktree
-  and problems, the winner and the race's history. `race` is read-only and also works inside a worker;
-  every command that writes is refused there.
-
 ## Plans and graphs (every run starts here)
 
 The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
@@ -311,7 +256,6 @@ ccbridge plan evidence PLAN S5 "35 tests pass" --content-file log.txt
 ccbridge plan close PLAN S5 done --evidence 12
 ccbridge plan propose PLAN P5 S5 --evidence 12   # P5's verify command runs now
 ccbridge graph [TASK]              # rewrite any task's / plan's graph, serve the run board, print its link
-ccbridge refresh-graphs [--all]    # graph.json for old runs that have none, from a copy of each ledger
 ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board lists it under the plan)
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ccbridge plan decide PLAN P3 --req REQ-12 --why "..."   # or --no-req "<reason>" / --build: P3's decision marker
@@ -335,15 +279,6 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
   `~/.ccbridge/graph-server.pid` names it and that pid runs `-m ccbridge.graphserver <port>`. `graph`
   is refused inside a worker session, like every command that writes or starts. An older ccbridge's plain `http.server` named in the pid file is replaced too; another program on the port,
   or a ccbridge server the pid file does not name, is left alone and reported.
-- **Old runs without `graph.json`.** beacon writes `graph.json` only on a ledger change since its graph
-  update, so older runs have none and the board knows no steps for them. `ccbridge refresh-graphs` makes it
-  for every run directory under `beacon_runs` that has a `ledger.db` but no `graph.json` (`--all`: every run
-  directory with a ledger, rewriting existing ones): it copies `ledger.db` (and `-wal` / `-shm` when present)
-  into a temp dir, runs `beacon graph --run <tmp> --no-open` there through beacon's own python (beacon never
-  opens the real ledger), and writes the result atomically to `<run>/graph.json` with its `dir` set to the
-  real run directory; nothing else in the run directory is touched. A run that fails is reported and skipped;
-  the last line is `made N, skipped N, failed N` (`-v` also lists the skipped ones; exit 1 when one failed).
-  Refused inside a worker; it takes no task lock.
 - **The run board** at `http://127.0.0.1:8765/` is one tab for every run: a home page of repositories,
   each repository's whole run history, plans with their tasks, tasks with their problems, live (the page
   is `ccbridge/web/`); `task new`, `plan new`, `task show` and `graph` print a run's deep link
@@ -354,7 +289,7 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
   wave label go into a wrapped row "Steps without a wave" below the graph, never a column. Without any wave
   label: the steps flow left to right in plan order (P1, P2, ...) in a wrapping grid of cards about 260 px
   wide, the same cards (status, the linked task's title or "waits", duration). A plan without `graph.json`
-  shows one "Tasks" column of its tasks (wrapped the same way; `ccbridge refresh-graphs` gives it its steps).
+  shows one "Tasks" column of its tasks (wrapped the same way).
   The plan's tasks that no step links are listed under "Not linked to a step", 20 per page with the same
   numbered pager as the run lists.
   Every page keeps the one top row "Repositories / Terminal" (Repositories selected on a repository's pages);
@@ -367,7 +302,7 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
     `runs`: every run with a task dossier (plans, tasks, reviews; open and finished), newest `created`
     first, at most 5000, each with `id`, `kind` (plan / task / review: a title starting "Independent
     review"), `title`, `status` (as `board` shows it), `open`, `project` (the repo's basename, "other"
-    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast, mac, race), `plan`,
+    when unknown), `repo`, `worktree`, `labels` (worktree / checkout, labhand, mast, mac), `plan`,
     `inferred_plan` (without a `plan`: the one plan on the same repo created before the task and not
     finished before it, else null), `links`, `done` / `total` (checklist problems), `q` / `v` / `p`
     (open questions / candidates to verify / proposed problems), `job` (`id`, `state`, `elapsed_s`),
@@ -920,7 +855,6 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
-| `task new ... --race N` / `race RACE_ID\|TASK` | N workers race on one task in separate worktrees; the first whose problems all pass wins / the race's workers and winner |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
@@ -938,7 +872,6 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
-| `refresh-graphs [--all] [-v]` | write `<run>/graph.json` for every run under `beacon_runs` with a ledger and no `graph.json` (`--all`: every run with a ledger), built by `beacon graph --no-open` from a temp copy of the ledger (the real one is never opened by beacon), `dir` set to the real run dir; per-run failures reported and skipped, summary `made / skipped / failed` (exit 1 when one failed); refused inside a worker |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
@@ -950,7 +883,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 
 Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
 when `problem add` / `problem set-verify` / `plan new` report it, a copy, a git / file error: inspect the state
-before retrying), 2 usage or refused (also an unknown or ambiguous job / task / race id; nothing was changed: fix
+before retrying), 2 usage or refused (also an unknown or ambiguous job / task id; nothing was changed: fix
 the call or the state), 3 still running.
 
 ## Token use

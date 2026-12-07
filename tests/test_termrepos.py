@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import (config, jobs, ptyhost, tasks, termdelete, termlaunch, termrename, termrepos,  # noqa: E402
+from ccbridge import (config, jobs, ptyhost, tasks, termdelete, termlaunch, termproject, termrename, termrepos,  # noqa: E402
                       termalias, termsess, webparts, webread, webruns, webterm)
 from term_helpers import key_of, sh, wait_until  # noqa: E402
 
@@ -270,7 +270,7 @@ class TestTermreposRename(Base):
         sid, _ = termlaunch.session_for(self.old, 1)
         other, _ = termlaunch.session_for(str(self.work), 2)      # another repo's entry stays
         proj = self.claude_dir / "projects"
-        conv = proj / termrepos.project_slug(self.old)
+        conv = proj / termproject.key(self.old)
         conv.mkdir(parents=True)
         (conv / f"{sid}.jsonl").write_text("{}\n")
         self.assertTrue(termlaunch.conversation_exists(sid))
@@ -288,7 +288,7 @@ class TestTermreposRename(Base):
         self.assertNotIn(f"{self.old}#1", sessions)
         self.assertEqual(sessions[f"{self.work}#2"], other)
         self.assertEqual(termlaunch.session_for(new, 1), (sid, True))   # the pane resumes the same conversation
-        self.assertTrue((proj / termrepos.project_slug(new) / f"{sid}.jsonl").is_file())
+        self.assertTrue((proj / termproject.key(new) / f"{sid}.jsonl").is_file())
         self.assertFalse(conv.exists())
         for key in termrepos.pane_keys(new):
             d = termrepos.pane_dir_path(key, 0)
@@ -300,9 +300,9 @@ class TestTermreposRename(Base):
 
     def test_termrepos_rename_merges_into_existing_conversation_folder(self):
         proj = self.claude_dir / "projects"
-        (proj / termrepos.project_slug(self.old)).mkdir(parents=True)
-        (proj / termrepos.project_slug(self.old) / "a.jsonl").write_text("a")
-        dst = proj / termrepos.project_slug(str(self.work / "p"))
+        (proj / termproject.key(self.old)).mkdir(parents=True)
+        (proj / termproject.key(self.old) / "a.jsonl").write_text("a")
+        dst = proj / termproject.key(str(self.work / "p"))
         dst.mkdir()
         (dst / "b.jsonl").write_text("b")
         with mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("test: no Finder")):
@@ -315,11 +315,11 @@ class TestTermreposRename(Base):
         alias = str(link / "new-repository")
         (self.home / "term" / "repos.json").write_text(json.dumps({"repos": [{"name": "new-repository",
                                                                               "path": alias}]}))
-        conv = self.claude_dir / "projects" / termrepos.project_slug(alias)   # the pane ran in the symlink path
+        conv = self.claude_dir / "projects" / termproject.key(alias)   # the pane ran in the symlink path
         conv.mkdir(parents=True)
         (conv / "c.jsonl").write_text("c")
         termrepos.rename(alias, "p", detach=False)
-        self.assertTrue((self.claude_dir / "projects" / termrepos.project_slug(str(self.work / "p")) / "c.jsonl")
+        self.assertTrue((self.claude_dir / "projects" / termproject.key(str(self.work / "p")) / "c.jsonl")
                         .is_file())
 
     def test_termrepos_rename_rolls_back_on_failure(self):

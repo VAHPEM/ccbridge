@@ -29,7 +29,7 @@ def task_status(d, jst):
     if d.get("mode") == "plan":
         return "plan"
     if jst is None:
-        return st
+        return "needs_orchestrator" if st == "stopped" else st     # a race-era `stopped` arm, as a plain task
     if jst in ACTIVE:
         return "running"
     return "review" if jst == "done" else "needs_orchestrator"
@@ -100,8 +100,8 @@ def route_of(project, kind, rid):
 
 def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
-    out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"),
-                                   ("race", "race")) if d.get(key)]
+    out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"))
+            if d.get(key)]
     return out
 
 

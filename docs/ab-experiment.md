@@ -27,7 +27,7 @@ task is created exactly as without the experiment) for:
 
 - `task new --model ...`
 - `task new --set max_session_context_tokens=...` (or a `--set` of any other key that an arm sets)
-- `--req` tasks (all of Eureka's), `--after`, `--race` workers and token-audit follow-ups
+- `--req` tasks (all of Eureka's), `--after` and token-audit follow-ups
 - `task new --no-ab`
 
 **Use `--no-ab` for independent reviews, security reviews, research, docs and REQ work**: they are not the work the

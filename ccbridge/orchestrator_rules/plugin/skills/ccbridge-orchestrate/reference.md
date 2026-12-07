@@ -8,7 +8,30 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
 `plan propose <plan> P<n> P<n>.S1 --evidence k` (runs the step's verify; without one,
 `ccbridge verify <plan> P<n> --accept --why ...`).
 
+## 2. Verify commands
+- The pre-runs (`task new`, `problem add --verify`, `set-verify`) have `BEACON_CANDIDATE` empty: a script takes the tree
+  as `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
+  expected exit code.
+- A pipe into `tail` hides pytest's exit code: run `pytest -q -rN` unpiped.
+- A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it yourself and
+  `ccbridge verify`, or raise the limit and propose again.
+
+## 4. The automatic round (config `auto_round` = `{"<repo name>": true}`)
+- Nothing starts while a live job waits for the usage limit, nor on a task that waits for Ve, is held or a `--req`
+  task, has an error, or whose last job ended on a stall or the usage limit.
+- Review apply (at once, no grace): the review ended with every problem settled and nothing waiting, its folder keeps
+  the findings contract, and the implementer is open with no question, candidate or proposal.
+- Continue: the last job ended `needs_human` / `ended` (not failed, stopped, lost), workable problems are left, no
+  question, candidate or proposal, and since that end you logged a mechanical op (answer, verify, reject, accept or
+  reject of a problem, `problem add`, `set-verify`, `review apply`). Without one, `task continue` yourself. The grace
+  runs from the last `decisions.md` entry (a `spec.md` edit is not one).
+- Every continue, manual too, is logged in `decisions.md` with its trigger, `auto|manual` and pane.
+- A candidate beacon is still verifying (within `verify_timeout` plus a margin) is not reported as "to verify".
+
 ## 5. Main moved, merge check on a wired worktree
+- The board restart after a merge runs the pre-merge code: after a merge changing how the board starts
+  (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
+  `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
 - Moved again after a staged merge: finish commits the branch and refuses the merge; the worker merges main again.
 - Old base, diff no longer applies: the worker stashes, `git merge --ff-only <main>`, pops, resolves, never commits; add
   a problem verifying `git merge-base --is-ancestor <sha> HEAD`.
@@ -31,6 +54,7 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
 - A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
 
 ## 6. A review spec by hand (when `review new` cannot be used)
+(`review new` itself saves the implementer's pre-review state in `<implementer dossier>/reviews/<review>/pre/`.)
 The reviewer sees only the spec and `git diff <base>...ccbridge/<id>`, treats the implementer's worktree as read-only
 (copies it to run anything), backs each finding with a demo that passes while the defect exists; related tests only,
 never the whole suite; its checklist verify accepts any severity notation. You run the demos and `problem add` each
@@ -39,6 +63,9 @@ exit 1) and require each demo's own FIXED line, not only `test $? -eq 1`. Close 
 
 ## 7. Read ledger state cheaply
 `sqlite3 ~/beacon-runs/<task>/ledger.db "select id,status from nodes where kind='problem'"`
+
+Load tests: the spec stops load in a `finally`; then `pgrep -f multiprocessing.spawn`, kill only orphans whose cwd is
+that task's worktree.
 
 ## 8. Single jobs (no beacon)
 A brief (Goal / Context / Scope / Targets / Done when / Hints) and
@@ -49,6 +76,10 @@ A brief (Goal / Context / Scope / Targets / Done when / Hints) and
 A detached helper stops the repo's panes, moves the folder and migrates pane state and conversations.
 
 ## 15. Lessons
+- Never `pkill -f` a suite: find its pid with `lsof`.
+- `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish).
+- "nothing left for the worker": `problem add`. `plan link` replaces: one step per task.
+- Heuristics: re-score on real samples each round.
 - Permission rules under `dontAsk`: allow `Edit(//f)`, not `Write(//f)`; `//` is absolute, `/` relative to the
   settings source; `--setting-sources ""` drops user / project / local settings; no prompt right after `--tools`.
 - Desktop Commander waits: under 120 s each (140 s drops the bridge); poll output files.

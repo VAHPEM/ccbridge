@@ -78,21 +78,18 @@ independently verifiable done criterion (the behaviour, the test that fails with
 ```
 
 - No `verify:` = the candidate waits for YOUR verification. `--set verify_visibility=command` for engineering runs.
-- **A verify must fail on the base code**: run each on base first. A passing one proves nothing:
-  require tests the worker must add (`pytest -k <keyword>`; no existing test id, parametrized ones too,
-  contains it; exit 5 when none) or new text. Verifies run targeted tests, never the whole suite; no `rg` on its PATH: grep.
-- `problem add --verify` / `set-verify` pre-run the command with `BEACON_CANDIDATE` empty: a script takes the tree as
-  `${1:-$PWD}` / `${BEACON_CANDIDATE:-$PWD}`, and a crash (Traceback, missing file) counts as failed, never as the
-  expected exit code.
-- A pipe into `tail` hides pytest's exit code: run `pytest -q -rN` unpiped.
+- **A verify must fail on the base code**: `task new` runs every checklist verify there and refuses one that passes
+  (a timeout counts as failing; `--allow-passing P<n>` only when intended). Require tests
+  the worker must add (`pytest -k <keyword>` matching no existing test id, parametrized ones too; exit 5 when none)
+  or new text. Verifies run targeted tests, never the whole suite; no `rg` on its PATH: grep.
+- Those pre-runs have `BEACON_CANDIDATE` empty; script and pipe traps: `reference.md`, section 2.
 - `verify_timeout` is 100 s for tasks (600 s for plans): raise it with `ccbridge config <task> verify_timeout=<s>
-  --why ...`. A propose that timed out leaves the candidate `pending_verification`: wait one tick, then check it
-  yourself and `ccbridge verify`, or raise the limit and propose again.
+  --why ...`.
 - Specs point, not paste: name files, demos.
 
 ## 3. Start
 ```
-ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <plan> [--set verify_visibility=command] [--allow-labhand] [--hold R]
+ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <plan> [--set verify_visibility=command] [--allow-labhand] [--hold R] [--allow-passing P<n>]
 ```
 - `--worktree auto` (default) isolates the task in `~/.ccbridge/worktrees/<id>` (branch `ccbridge/<id>`) when another
   task is open on the repo or the checkout is dirty; a repo whose code the running tools load always takes
@@ -119,7 +116,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   `questions`, `problems`, `digest`), wait again. No `/loop`, reminders or `tick --wait` loops while
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays pending and finished-task done lines: check your notes before acting.
-  Stop it before the final report.
+  Stop it before the final report. A filter on it: `command grep --line-buffered` or none (the shell's `grep` is a
+  ugrep wrapper that can hold the last line).
+- **Automatic round** (config `auto_round` for the repo; off by default): `tick` / `watch` apply a finished `review new`
+  review and continue a task whose only next step is `continue`, after you logged a decision and `auto_round_grace`
+  (120 s) passed (when: `reference.md`, section 4). Lines `<task>: auto: ...`; a failed one: not retried, do
+  what it says. It never accepts or rejects; questions, proposals and candidates stay yours. A manual `task continue`
+  within the grace is fine (claimed once).
 - **Before touching a task, re-read its dossier**: `ccbridge task show <task>`. Never carry facts
   between tasks unless the spec says so.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
@@ -133,9 +136,10 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Candidates**: check them yourself, then `ccbridge verify <task> P<n> --accept --why ...` or `--reject "<what is
   wrong>" --why ...`. Before finish verify every problem yourself; record each check with `task note`.
 - **New findings** (your own check; a review's: `review apply`, section 6): each becomes a NEW problem:
-  `ccbridge problem add <task> "<title>" --rationale "..." --verify "<cmd>" --why "..."` (it refuses a verify that already passes; `--allow-passing` only when
-  intended; `problem set-verify` replaces a wrong one). Append `## Round N` to the task's `spec.md` (in its dossier
-  directory under `~/.ccbridge/`, not in the repo), then `task continue --note "..."`.
+  first append `## Round N` to the task's `spec.md` (in its dossier under `~/.ccbridge/`, not in the repo), then
+  `ccbridge problem add <task> "<title>" --rationale "..." --verify "<cmd>" --why "..."` (it refuses a verify that
+  already passes; `--allow-passing` only when intended; `problem set-verify` replaces a wrong one), then
+  `task continue --note "..."`.
 - **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full` if needed); then `task continue`. A
   failure: stderr, `doctor`, fix, continue. Stalled ("act as the lighthouse"): read evidence and dead
   ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`, then continue.
@@ -153,8 +157,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Merge queue on** (config `merge_queue`; `task finish` refuses to commit): `ccbridge merge enqueue <task>
   [--trailer T] [--message M]` replaces your suite run and finish: it runs the full suite on main + a batch, moves main
   only to the tested tree, finishes the tasks. `watch` / `tick` say `merge_done`, `merge_conflict` (below) or:
-  - `merge_failed`: main unchanged, the line says why (`ccbridge merge status`; suite output in
-    `~/.ccbridge/mergeq/<repo>/runs/`). Red suite: `problem add` with the failing tests (passing on the branch alone: the worker merges main first; `--allow-passing`), continue,
+  - `merge_failed`: main unchanged; the line says why and names the suite output (`merge status` too). Red suite:
+    `problem add` with the failing tests (passing on the branch alone: the worker merges main first; `--allow-passing`), continue,
     enqueue again. A refusal: fix it, enqueue again.
   - `task finish --no-queue --why "<reason>"` only when the queue cannot be used (no worktree branch, no suite command,
     runner broken), after the merge check below.
@@ -170,9 +174,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   alone before calling them flakes; main moved: discard the check.
 - A check can fail just because the running tools were in use: re-run it with them idle (the repo notes say which);
   never relax the check.
-- `task finish` (and the queue) restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`. That restart runs the pre-merge code: after a merge changing how the board
-  starts (`boardserver`), check `ccbridge doctor` ("board started by launchd") and run
-  `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`.
+- `task finish` (and the queue) restarts the board after a merge that changed `ccbridge/*.py`; a hand merge needs `ccbridge serve`.
+  After a merge changing how the board starts (`boardserver`): `reference.md`, section 5.
 - **End of run: update the docs** (before the final report): `task new --model sonnet`, after the other tasks are
   merged (one writer for the docs). Spec: the traps seen (how each showed up, the rule or test that
   now prevents it) from your notes, review findings and `task note`s; edits limited to `CLAUDE.md`, `docs/LESSONS.md`
@@ -189,8 +192,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   the scheduler starts a holder only when no live job holds R and no older queued task waits for it.
 - **Independent review**: `ccbridge review new <impl> --focus-file F --tests "tests/a.py ..."` starts a fresh-context
   reviewer under the findings contract. When it ends: `ccbridge review apply <impl> --review <rev> [--skip F<n> --why
-  "..."]` runs each demo on a copy of the tree; a reproduced finding becomes a problem (verify: the demo prints FIXED,
-  its tests pass), then `## Round N`, the implementer continued, the review finished `--no-commit`. Check what it
+  "..."]` (`auto_round`: by itself, no `--skip`; results in the implementer's `## Round N`) runs each demo on a copy of
+  the tree; a reproduced finding becomes a problem (verify: the demo prints FIXED, its tests pass), then `## Round N`, the implementer continued, the review finished `--no-commit`. Check what it
   reports not reproduced; on a `next:` line do it (a re-run keeps applied ones). Review important fix rounds too.
 - Only when `review new` cannot be used: a hand-written review spec (`reference.md`, section 6). Its spec carries
   demos and related tests only (never the whole suite).
@@ -209,8 +212,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - A resumed session keeps its old model unless `--model` is passed. Keep reasoning in notes, `task note`, the plan ledger, not the conversation.
 - Ledger state cheaply: `reference.md`, section 7. Long checks: scripts in `~/.ccbridge/briefs/checks/`, output in `~/.ccbridge/scratch/`.
 - Workers: watch `ctx` on `board`; far over the limit: `stop` at a checkpoint, `task continue`; split growing tasks.
-- Load tests: the spec stops load in a `finally`; then `pgrep -f multiprocessing.spawn`, kill only
-  orphans whose cwd is that task's worktree.
+- A test list from a glob: zsh `setopt nullglob`, and refuse an empty list (pytest given none runs the WHOLE suite).
+- Load tests: `reference.md`, section 7.
 
 ## 8. Single jobs (no beacon)
 `ccbridge run` / `wait` / `status` / `digest` / `resume`: read `reference.md` (here), section 8, first.
@@ -221,7 +224,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 containers) first. A bridge failure (environment, wiring, MCP
 config) is yours to diagnose; the fix is a worker task unless the bridge cannot start workers.
 A macOS permission error that granting access does not fix: macOS charges the responsible process. Check `doctor`'s
-"board started by launchd" (no: section 5's kickstart, restart the pane); more: the repo notes.
+"board started by launchd" (no: the kickstart in `reference.md`, section 5; restart the pane); more: the repo notes.
 
 ## 10. Detail behind the rules
 - **Report** file: `~/.ccbridge/reports/<repo name>/<yyyy-mm-dd>-<slug>.md`; short, not incomplete.
@@ -316,12 +319,9 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   only Ve answers it.
 
 ## 15. Lessons
-More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change demos):
+More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change demos, `--mast` / `plan link` traps):
 `reference.md`, section 15.
-- Never `pkill -f` a suite: find its pid with `lsof`.
-- Traps: `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish);
-  "nothing left for the worker": `problem add`; `plan link` replaces: one step per task.
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.
 - Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
-- Heuristics: re-score on real samples each round. Check files: not `/tmp`.
+- Check files: not `/tmp`.
 - Run `task finish` from `~`, not from the worktree it removes.

@@ -407,5 +407,7 @@ def transition(rid, to, actor, why="", _check=None, **fields) -> dict:
         d.update(fields)
         d["state"] = to
         d.setdefault("history", []).append({"at": jobs.now_iso(), "from": cur, "to": to, "actor": actor,
-                                            "why": why})
+                                            "why": why, "pane": pane})
+    from .orch_trigger import label                # the caller's pane (G-11 F): looked up outside the lock
+    pane = label()
     return update_req(rid, change)

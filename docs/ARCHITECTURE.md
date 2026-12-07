@@ -49,6 +49,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/termws.py` | RFC 6455 WebSocket, server side, stdlib only: `handshake_error(headers)`, `accept_key`, `WebSocket(rfile, wfile)`: client masking required (else 1002), RSV / unknown opcode / bad control frame / bad continuation: 1002, text and binary reassembled from fragments, ping -> pong, close handshake, a message over `MAX_MESSAGE` (1 MiB) closes with 1009; keepalive helpers `set_timeouts` / `start_keepalive` (F9); tests `tests/test_term_ws.py`, `tests/test_term_ws_idle.py` |
 | `ccbridge/termctx.py` | the Terminal tab's context meter: `usage(repo, pane)` -> `{context_tokens, tokens_today}` from the Claude pane's conversation transcript (session id from `~/.ccbridge/term/sessions.json`; last assistant usage input + cache creation + cache read, skipping `<synthetic>` / all-zero usage lines and never taking ctx from `isSidechain` lines, review R2 D02; today's tokens deduplicated by message id; tail read cached by size / mtime / inode, first read capped to 4 MiB); used by `/api/term/panes`; tests `context_meter` in `tests/test_term_v2.py` `pane_entry(key, rp, p)`: one entry of `GET /api/term/panes` (`termsess.status` + prefs + `usage` for a claude pane; moved out of webterm for its 450-line limit). |
 | `ccbridge/termrestart.py` | a Claude pane (1-6, Eureka 7; never 0) restarts by itself when its rules change: `fingerprint(repo, pane)` (rules.md / eureka.md, plugin files, repo override) recorded in started.json by `termsess.start`; `stale`, `marker` (the pane entry's `rules`; its `busy` = what a restart would cut off: hook records, unsent input, then one `ps` for a background command, not the last round's first reason; the page's Restart button `onRulesRestart`: GET panes, confirm if busy / waiting and GET again after the answer (no longer stale: nothing is stopped; another reason: asked again), POST stop, POST start); `idle` (termhook's activity.json, the PTY host's input.json; `_scan`: no `shell-snapshots` descendant but the pane's own `ccbridge watch` (`only_watch`, strict), no job runner the pane's stop would kill (ppid or inherited kill tag)); `rearm` = the start-up message of a pane that had its watch armed (`restart={"message"}` -> positional prompt; fixed text only, and of started.json's `rules` only a 16-hex fingerprint is used, else "unknown": the pane can write that file); `page_stop` / `page_start` (POST stop / start) do the same for a manual restart: `note_watch` leaves `rearm.json` in the pane dir before a stop, the next start that keeps the conversation carries the message, any start removes the file; `check_all` every `EVERY` s from `graphserver.serve` (`start_loop`), waits while the checkout is wired; below `pane_resume_max_tokens` `--resume`, above it a handoff written by a headless fork of its conversation (`termhandoff`) then a new conversation with it; old replay as `prelude` + separator; `restarts.jsonl`; off with `pane_auto_restart=false`. Tests `tests/test_term_restart.py` (`-k pane_rules_stale`, `pane_restart_waits`, `pane_restart_context`, `auto_restart_watch`, `page_restart`, `restart_record`) |
+| `ccbridge/termctxrestart.py` | REQ-22's context-threshold restart (config `pane_ctx_restart`, off): `threshold(cfg, repo, pane)` (panes 1-6; `<repo>:<pane>` before `<repo>`), `due`, the no-loop mark `mark` / `marked` / `started` (`term/ctx_marks.json`), floor `MIN`; `termrestart.check_pane` runs it (section "Context-threshold restart and pane attribution") |
 | `ccbridge/termscan.py` | what runs under a pane (`termrestart._scan` = `scan`): its Claude Code shells, which of them are only its `ccbridge watch` (`only_watch`), the job runners its stop would kill (in its tree, or its host's kill tag in their environment: `proctree.env_tags`, a sysctl per runner, no `ps`). `one_table()`: one `ps` per rules round and per panes poll of the thread; `renew()` before a stop |
 | `ccbridge/termhook.py` | run by a claude / Eureka pane's Claude Code hooks (`termlaunch.hooks`, `-I`; the pane dir on its command line, `DIR_SLOT` filled by `termsess.start`: no env var): records start (not compact) / prompt / stop (Stop, StopFailure) / idle (idle_prompt: Esc-interrupted turn) / wait / subagent events in the pane dir's activity.json, plus `ask` / `ask_at` (askq / askdone: PreToolUse / PostToolUse AskUserQuestion, perm: permission_prompt, elicit: elicitation dialogs, stop: "asked" when the turn's last assistant text asks Ve something in plain text (`plain_question`, in `termask.py`), read from `last_assistant_message` or a bounded tail of `transcript_path`, only the boolean kept; a `perm` while a question is open stays that question; the first `start` after an automatic restart takes over started.json's `asked_at`); `typed`: the PTY host's input.json {"at", "draft", "sent", "esc", "digit"}, without what the terminal sends by itself (`NOISE`: focus, mouse, xterm's replies to queries in the replay). `blocks`: a Stop whose text asks in plain text prints `{"decision": "block", "reason"}` (its only output) and stays busy, so Claude asks with AskUserQuestion; not when `stop_hook_active`, for StopFailure, after an AskUserQuestion in the same turn (`used_dialog`: `dialog` in activity.json, set at askq until the turn's end, else the transcript's tail), or in the Eureka pane (role.json): there it is "asked". `blocked` in activity.json = this hook refused a Stop of the current turn (until the next prompt / start / askq): the next Stop of that turn (`stop_hook_active`, or StopFailure) is "asked" whatever its text says, unless its last line is `NO_QUESTION` (the reason asks for it when Claude was not asking); a Stop another hook kept going is judged by its text. `_load` drops fields of a wrong type, the next event writes the file whole. Tests `tests/test_termhook_ask.py`, `tests/test_term_restart.py -k pane_restart_waits`, `tests/test_term_restart_r2.py` |
 | `ccbridge/termask.py` | `plain_question(text)`: does a turn's last message ask Ve something in plain text? Regex rules, vi + en, over its last two prose paragraphs and the lists around them; code, quotes, tables, URLs out; precision first (negated, conditional, past, future and only described asks are no; a question with something after it must be a request not answered there; in a list its intro counts). Loaded by `termhook` by its path, only at a turn's end (`-I` keeps ccbridge's folder off sys.path); not loadable: no question. Tests `tests/test_termhook_ask.py` |
@@ -469,7 +470,7 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
 - **Logged continue** (`orch_trigger`): `continue_task` captures the last job's end and trigger before it starts
   anything and, once the start or queueing succeeded, logs `## <time> · continue <id>` with ONE body line
-  `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<n>[; pane_id=<dir>]` (`-` for none;
+  `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<repo>:<n>; pane_id=<dir>` (or `pane=-`, G-11 F) (`-` for none;
   `trigger=manual (no logged trigger)`, also when the last job has no end time; triggers: `answer #n`, `verify`, `reject`, `accept`, `reject problem`,
   `problem add`, `set verify`, `review apply`). The pane is the Terminal pane whose PTY host is our ancestor (the
   ancestry `refuse_inside_worker` uses), so measures can attribute decisions to panes. Eureka's `flowstats.py` reads
@@ -494,6 +495,43 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   `<impl>/reviews/<id>/pre/` (layout of `g11_snap.sh`), then creates and starts the review task with that id; a
   refused / failed creation that left no task removes it (never a snapshot another `review new` took). `review apply` copies the review folder next to `pre/`
   (`_copy`: `findings.json` last, the "copied" marker).
+
+## Context-threshold restart and pane attribution (G-11 F, REQ-22)
+REQ-19 could not decide on existing data whether restarting long panes saves money; REQ-22 measures it live (arms
+`off` / `on150`, pane-day crossover). ccbridge supplies the switch, off, and the logs the A/B counts.
+- **Trigger** (`termctxrestart`), config `pane_ctx_restart` = {`<repo name>:<pane>` or `<repo name>`: tokens | false}
+  (default `{}`: off everywhere; the pane key is looked up first, so `{"ccbridge": 150000, "ccbridge:2": false}` leaves
+  pane 2 alone; validated: false or a whole number >= `config.CTX_MIN` = 50000, above a fresh conversation's own size: system
+  prompt, tools, rules and a handoff of up to 40000 characters; review F1). Panes 1-6 only (never the shell pane 0, never Eureka's pane 7).
+  `termrestart.check_pane` lets a pane whose rules are current past `_blocked` when it has a threshold; every other
+  check is the rules-change restart's (running, `pane_auto_restart`, no worker wiring, `idle`: no turn, prompt,
+  subagent, typing, draft or background command). At or above the threshold (`termctx.usage` of its conversation) it
+  restarts in mode summary through the same path: the headless handoff fork, a new conversation whose first message is
+  the handoff ("its context grew too large"), `watch` re-armed ("its context reached its restart threshold"). Nothing is
+  typed into a pane. A stale pane over the threshold restarts once, in mode summary, for both reasons. Log:
+  `term/restarts.jsonl` entries now carry `trigger` (`rules` | `context`) and, for context, `session` (the old
+  conversation id); reason `context >= <N>` (`rules updated (a -> b); context >= <N>` for both), so the A/B counts
+  restarts per pane and day; a handoff miss is `...; no handoff (<why>)` with mode `resume`.
+- **No loop**: a summary restart that fell back to `--resume` (fork failed / timed out / no valid handoff) keeps the
+  same conversation id (`sessions.json`) and its big context. Its id is marked (`term/ctx_marks.json`
+  {"<key>:<pane>": [last 20 ids]}, written by the board server's round only) and the trigger never fires again for that
+  conversation; a new conversation (a successful summary restart, Ve's New conversation) has a new id and is eligible.
+  A mark, not a cooldown: a cooldown would fire again on the same big conversation once it expired, and could hold off
+  a new one. Rules-change restarts ignore the mark (unchanged). A conversation Ve compacts by hand stays marked.
+  Handoff guard (review F1): a successful context restart records the old id (`started`: `"<key>:<pane>:from"` in
+  the same file); the first other id measured after it settles it: marked when its context is already at or above
+  the threshold (it did not grow there by itself, so restarting it would loop), else left eligible.
+- **Pane attribution** (`orch_trigger.attribution` / `label`): the Terminal pane whose PTY host is an ancestor of the
+  calling process (`orch_base.pane_host_ancestor`, the ancestry `refuse_inside_worker` uses); its number from the pane
+  dir's name (sha256 of `termrepos.pane_keys(repo)` + n; state.json has no pane number, so started.json / state.json
+  only as fallback, `?` when unknown), its repo name from the host's state.json. Every `Task.log_decision` entry's first
+  body line is `pane=<repo name>:<n>; pane_id=<pane dir>` or `pane=-` (board, runner, a shell outside the Terminal
+  tab); a continue's single line ends with the same fields (`attr=False`, no second line). New decision entries:
+  `task new <id>` (`title="<json>"; repo=<name>; worktree=yes|no; mode=<m>`), `task finish <id>` (`commit=yes|no;
+  merged=yes|no; queue=-|off`, `Why:` the `--no-queue` reason; after a successful finish only: a refused one changes
+  nothing), `merge enqueue <id>` (`queue=<name>; position=<n>`), `task abandon <id>` (`was=<status>`, `Why:`). REQ
+  history rows written by `eureka_store.transition` and `req new` carry `"pane": "<repo>:<n>" | "-"`; `req ack`
+  records it in the REQ's `ack`. Tests `tests/test_g11f.py` (`g11f and ctx_restart|no_loop|pane_attr`).
 
 ## Invariants in full
 

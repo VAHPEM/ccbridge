@@ -51,6 +51,7 @@ def enqueue(t, cfg, trailers=None, message=None):
     if pos is False:
         raise OrchestratorError(f"task {t.id} is already in the merge queue of {name}")
     t.note(f"merge queue: enqueued in {name} (position {pos})")
+    t.log_decision("merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name)
 

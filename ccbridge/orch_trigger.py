@@ -6,7 +6,7 @@ decisions.md with what triggered it (REQ-16 C1): the last mechanical op logged s
 `key=value` pairs joined by `; ` (Eureka's flowstats reads them: keep the keys):
 
     ## <ISO time> · continue <task id>
-    trigger=answer #2; mode=auto; job_end_s=130; trigger_s=125; pane=3; pane_id=<pane dir name>
+    trigger=answer #2; mode=auto; job_end_s=130; trigger_s=125; pane=ccbridge:3; pane_id=<pane dir name>
 
 `trigger=manual (no logged trigger)` when no mechanical op was logged since the job ended; `job_end_s=-` /
 `trigger_s=-` / `pane=-` when there is none."""
@@ -86,19 +86,60 @@ def last_decision(t, since):
     return max((ts for ts, _ in entries(t) if ts >= int(since)), default=None)
 
 
-def pane():
-    """-> (pane number, pane dir name) of the Terminal pane whose PTY host runs this process, (None, None) else."""
-    from . import orch_base, termsess
+def _caller():
+    """-> (repo name or "?", pane number, pane dir name) of the Terminal pane whose PTY host runs this process, else
+    None. The number: the pane dir is sha256(key, pane) of a key of the host's repo (`termrepos.pane_keys`); else what
+    the dir's started.json / state.json say (state.json has no pane number of its own: G-11 F)."""
+    from . import orch_base, termlaunch, termrepos, termsess
     try:
         tag = orch_base.pane_host_ancestor()
         if not tag:
-            return None, None
+            return None
         for d, htag, _start in orch_base._known_pane_hosts().values():
-            if htag == tag:
-                return termsess.read_state(d).get("pane"), d.name
-    except Exception:  # noqa: BLE001 - attribution only: never fails a continue
+            if htag != tag:
+                continue
+            st, rec = termsess.read_state(d), _json(d / "started.json")
+            repo = next((r for r in (st.get("repo"), rec.get("repo")) if isinstance(r, str) and r), None)
+            num = next((n for k in (termrepos.pane_keys(repo) if repo else ()) for n in range(8)
+                        if termsess.pane_path(k, n) == d), None)
+            if num is None:
+                num = next((n for n in (st.get("pane"), rec.get("pane")) if type(n) is int), None)
+            return (termlaunch.repo_name(repo) if repo else "?"), num, d.name
+    except Exception:  # noqa: BLE001 - attribution only: never fails a decision
         pass
-    return None, None
+    return None
+
+
+def _json(path):
+    import json
+    try:
+        with open(path) as fh:
+            doc = json.load(fh)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def pane():
+    """-> (pane number, pane dir name) of the Terminal pane whose PTY host runs this process, (None, None) else."""
+    got = _caller()
+    return (got[1], got[2]) if got else (None, None)
+
+
+def label():
+    """`<repo name>:<n>` of the Terminal pane running this process, "-" else (a REQ history row's `pane`)."""
+    return attribution().split(";")[0].partition("=")[2]
+
+
+def attribution():
+    """The decision entry's attribution, one line of `key=value`: `pane=<repo name>:<n>; pane_id=<pane dir name>`
+    when a Terminal pane runs this process (its PTY host an ancestor, as `refuse_inside_worker` finds it), `pane=-`
+    otherwise (the board, a job's runner, a shell outside the Terminal tab)."""
+    got = _caller()
+    if not got:
+        return "pane=-"
+    name, num, pid = got
+    return f"pane={name}:{'?' if num is None else num}; pane_id={pid}"
 
 
 def capture(t, auto=False):
@@ -158,17 +199,15 @@ class Logger:
     def line(self, now=None):
         now = time.time() if now is None else now
         op, ts = self.trig
-        num, pid = pane()
         secs = (lambda x: "-" if x is None else str(max(0, int(round(now - x)))))
         return (f"trigger={op or NO_TRIGGER}; mode={'auto' if self.auto else 'manual'}; job_end_s={secs(self.ended)}; "
-                f"trigger_s={secs(ts)}; pane={'-' if num is None else num}"
-                + (f"; pane_id={pid}" if pid else ""))
+                f"trigger_s={secs(ts)}; {attribution()}")
 
     def log(self, job, lines):
         """Log the continue (once), -> (job, lines) unchanged."""
         try:
             self.t.log_decision("continue", self.t.id, self.line(),
-                                "automatic round (config auto_round)" if self.auto else "")
+                                "automatic round (config auto_round)" if self.auto else "", attr=False)
         except OSError:
             pass
         return job, lines

@@ -99,6 +99,9 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                   **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
     t.update(**fields)
     orch_mast.repo_test_fill(t)
+    d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
+    t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
+                   f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:

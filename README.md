@@ -655,6 +655,17 @@ pane shows its earlier output again, above one separator line. Restarts are logg
 started before this feature shows "rules updated: Restart to apply (keeps the conversation)" and is never restarted by
 itself.
 
+**Restart at a context size (`pane_ctx_restart`, off by default).** For REQ-22's measurement a pane can also restart
+when its conversation gets long, rules unchanged: `ccbridge config 'pane_ctx_restart={"ccbridge": 150000}'` (a repo
+name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere, the default). Panes 1-6 only,
+never the shell pane or Eureka's. Same rules as above: only once the pane is idle, never typed into; it restarts with a
+handoff summary into a new conversation and its watch re-armed, logged in `restarts.jsonl` with reason
+`context >= 150000`. If the handoff fails the pane resumes the same conversation, and that conversation is never
+restarted for its size again (no loop); nor is a handoff's new conversation that already starts at or above the
+threshold (only one that grows past it itself). Every orchestrator decision in a task's `decisions.md` (and the Factory's REQ
+history rows) names the Terminal pane that made it (`pane=ccbridge:3`, or `pane=-`); docs/ARCHITECTURE.md "Context-
+threshold restart and pane attribution".
+
 **The Restart button, and why `/restart` does not help.** Beside either yellow "rules updated" line there is a
 **Restart** button: it stops the pane and starts it again with the same conversation (what Stop, then Start does), and
 the yellow line goes away. It always asks first, at once, with what the page knows: a turn, subagents or a background
@@ -1048,6 +1059,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
+| `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`

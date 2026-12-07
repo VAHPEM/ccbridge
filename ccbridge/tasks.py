@@ -95,8 +95,12 @@ class Task:
         with open(self.p(name), "a", encoding="utf-8") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
-    def log_decision(self, op, target, text, why):
-        self.append("decisions.md", f"\n## {jobs.now_iso()} · {op} {target}\n"
+    def log_decision(self, op, target, text, why, attr=True):
+        """One entry; its first body line the caller's pane (`orch_trigger.attribution`: `pane=<repo>:<n>; pane_id=..`
+        or `pane=-`) unless `attr` is false (the text carries it: a continue's line)."""
+        from .orch_trigger import attribution
+        head = attribution() + "\n" if attr else ""
+        self.append("decisions.md", f"\n## {jobs.now_iso()} · {op} {target}\n{head}"
                                     f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else ""))
 
     def ask_ve(self, question=None, clear=False):

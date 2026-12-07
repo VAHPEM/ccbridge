@@ -194,7 +194,11 @@ def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, n
             raise OperationFailed(f"merge not done: {detail}. The work is committed on {d['branch']} "
                                   f"(worktree {d['workdir']} kept); resolve, then run `task finish` again")
         res["merged"] = True
-    return finish_close(t, cfg, out, res)
+    out = finish_close(t, cfg, out, res)
+    yn = {True: "yes", False: "no"}
+    t.log_decision("task finish", t.id, f"commit={yn[bool(commit)]}; merged={yn[bool(res['merged'])]}; queue="
+                   + ("off" if no_queue_why else "-"), no_queue_why or "")
+    return out
 
 
 def merge_message(t, trailers):
@@ -417,6 +421,7 @@ def abandon_task(t, cfg, why):
         out.append(f"(beacon wiring not removed: {e})")
     t.update(status="abandoned", abandoned_why=why, finished=jobs.now_iso())
     t.note(f"abandoned: {why}")
+    t.log_decision("task abandon", t.id, f"was={st}", why)
     d = t.data
     keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
     return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]

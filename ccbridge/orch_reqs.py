@@ -14,6 +14,7 @@ from . import eureka_role, eureka_store as store, jobs, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
+from .orch_trigger import label as _label    # the caller's pane in history / ack rows (G-11 F)
 
 KINDS = ("discovery", "experiment")
 VERDICTS = ("adopt", "adopt_conditional", "reject", "inconclusive")
@@ -135,7 +136,8 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "decision": decision, "goal": gid, "from_task": tid, "base": sha,
                    "budget": {"sessions": sessions, "usd": usd}, "default": default or None, "blocks": blocked,
                    "state": "submitted", "created": now, "created_ts": time.time(), "updated": now,
-                   "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new"}],
+                   "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",
+                                "pane": _label()}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
                    "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval}
             store.create_req(doc)
@@ -357,7 +359,8 @@ def req_ack(req_id, task_id=None, why="") -> dict:
             raise OrchestratorError(_ack_line(d["ack"]))
         if d.get("state") not in store.TERMINAL:
             raise OrchestratorError(f"refused: {rid} is {d.get('state')}; ack only a finished REQ")
-        d["ack"] = {"task": t.id if t else None, "none": t is None, "at": jobs.now_iso(), "why": why}
+        d["ack"] = {"task": t.id if t else None, "none": t is None, "at": jobs.now_iso(), "why": why, "pane": pane}
+    pane = _label()
     d = store.update_req(rid, change)
     if t is not None:       # after req.lock is released (no task.lock under an Eureka lock)
         t.log_decision("req ack", rid, f"{rid} {d.get('state')} verdict {d.get('verdict')}: acted on by this task",

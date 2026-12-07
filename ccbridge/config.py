@@ -45,6 +45,7 @@ DEFAULTS = {
     "term_notify": True,                # a macOS notification when a Claude pane waits for Ve's answer (termnotify)
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
+    "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
@@ -100,6 +101,7 @@ DEFAULTS = {
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
+CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with a handoff (termctxrestart, F1)
 
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude",
@@ -108,9 +110,7 @@ _ENV = {
     "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home",
     "CCBRIDGE_BEACON_PYTHON": "beacon_python",
-    "CCBRIDGE_BEACON_RUNS": "beacon_runs",
-    "CCBRIDGE_WORKTREES_DIR": "worktrees_dir",
-    "CCBRIDGE_MAST_BIN": "mast_bin",
+    "CCBRIDGE_BEACON_RUNS": "beacon_runs", "CCBRIDGE_WORKTREES_DIR": "worktrees_dir", "CCBRIDGE_MAST_BIN": "mast_bin",
     "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
 }
 
@@ -264,6 +264,9 @@ def validate(cfg):
     if isinstance(n, bool) or not isinstance(n, (int, float)) or not 1 <= n < float("inf") or n != int(n):
         raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
     cfg["pane_resume_max_tokens"] = int(n)
+    pc = cfg["pane_ctx_restart"]                # REQ-22: false or whole tokens >= CTX_MIN (termctxrestart.valid)
+    if not isinstance(pc, dict) or not all(v is False or type(v) is int and v >= CTX_MIN for v in pc.values()):
+        raise SystemExit(f"ccbridge: pane_ctx_restart must be an object: repo or <repo>:<pane> -> tokens >= {CTX_MIN}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
                 "worker_mcp_trim", "worker_claudeai_connectors"):
         if not isinstance(cfg[key], bool):

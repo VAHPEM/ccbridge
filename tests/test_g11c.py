@@ -500,7 +500,7 @@ class TestTrigger(G11CBase):
                 lg.log(None, [])
             self.assertEqual(orch_trigger.pane(), (None, None))       # no pane host above: none
         (line,) = continues(t)
-        self.assertRegex(line, r"^trigger=answer #1; mode=auto; job_end_s=\d+; trigger_s=\d+; pane=3; "
+        self.assertRegex(line, r"^trigger=answer #1; mode=auto; job_end_s=\d+; trigger_s=\d+; pane=\?:3; "
                                r"pane_id=abcd1234abcd1234$")
         self.assertIn("Why: automatic round (config auto_round)", tasks.resolve(t.id).read("decisions.md"))
 

@@ -34,8 +34,10 @@
   (`termrename._stop_panes`, `after_rename`) do the same.
 - **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one
   separator line naming the reason, so the pane's screen shows the earlier output again.
+- **Context trigger** (config `pane_ctx_restart`, off by default): `termctxrestart` (fresh panes too, mode summary).
 - **Log**: one JSON line per restart in `~/.ccbridge/term/restarts.jsonl` {"at", "repo", "pane", "reason", "old",
-  "new", "mode", "context_tokens"}; the board's pane entry (`marker`) shows the last one. Standard library only."""
+  "new", "mode", "context_tokens", "trigger": rules | context, "session" (context)}; the board's pane entry
+  (`marker`) shows the last one. Standard library only."""
 import hashlib
 import json
 import os
@@ -46,7 +48,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, ptyhost, ptymodes, termhandoff, termlaunch, termscan, termsess, termwait
+from . import config, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termscan, termsess, termwait
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
@@ -226,9 +228,9 @@ def last_restart(repo, pane):
     return None
 
 
-def restart(d, rec, mode, reason, tokens, handoff=None, now=None):
-    """Stop the pane, start it again (`mode` resume | summary) with its old output first; logs. -> the log entry, or
-    why not when the pane is no longer idle (a prompt sent since the round's idle check: never cut off)."""
+def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules updated", extra=None):
+    """Stop the pane, start it again (`mode` resume | summary) with its old output first; logs (+ `extra`: trigger,
+    session). -> the log entry, or why not when the pane is no longer idle (a prompt sent since the round's check)."""
     key, repo, pane = rec["key"], rec["repo"], rec["pane"]
     termscan.renew()
     ok, why = idle(d, now)                     # again, right before the stop: the round's check may be stale
@@ -236,7 +238,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None):
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, "rules updated", asked) if note_watch(d, pane) else None
+    note = rearm(pane, cause, asked) if note_watch(d, pane) else None
     termsess.stop(key, pane)
     old = termsess.replay(key, pane)
     sep = _sep(reason, "same conversation" if mode == "resume" else "new conversation with a handoff summary")
@@ -247,7 +249,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None):
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
-                 "new": new, "mode": mode, "context_tokens": tokens}
+                 "new": new, "mode": mode, "context_tokens": tokens, **(extra or {})}
         log(entry)
     return entry
 
@@ -258,14 +260,15 @@ def _asked(d):
     return at if kind == "asked" else None
 
 
-def _blocked(rec, key, pane, repo, cfg):
-    """Why the pane in `rec` is not to be restarted at all now (before idleness), else ""."""
+def _blocked(rec, key, pane, repo, cfg, ctx=False):
+    """Why the pane in `rec` is not to be restarted at all now (before idleness), else "". `ctx`: a context
+    threshold applies (`termctxrestart`): a fresh pane goes on to the idle and context checks."""
     if termsess.status(key, pane)["state"] != "running":
         return "not running"
     is_stale, auto = stale(rec)
-    if not is_stale:
+    if not is_stale and not ctx:
         return "fresh"
-    if not auto:
+    if is_stale and not auto:
         return "started before rule fingerprints: restart it yourself"
     if not cfg.get("pane_auto_restart", True):
         return "auto restart off (pane_auto_restart)"
@@ -327,10 +330,10 @@ def _done(result):
     return "restarted" if isinstance(result, dict) else result
 
 
-def handoff_message(path, text):
+def handoff_message(path, text, why="its rules changed"):
     if len(text) > HANDOFF_MAX:
         text = text[:HANDOFF_MAX] + f"\n[handoff cut at {HANDOFF_MAX} characters; the whole file: {path}]"
-    return (f"[ccbridge] This pane was restarted because its rules changed. The previous conversation was long, so "
+    return (f"[ccbridge] This pane was restarted because {why}. The previous conversation was long, so "
             f"this is a new one; your previous session wrote this handoff ({path}):\n\n{text}\n\n"
             f"Continue from it under the current rules.")
 
@@ -347,7 +350,8 @@ def check_pane(d, cfg, now=None):
     if rec.get("rules") and not (isinstance(rec["rules"], str) and _FP.fullmatch(rec["rules"])):
         rec["rules"] = "unknown"                   # no fingerprint (any process of the pane can write it): stale
     ask = _json(Path(d) / "restart.json")
-    why = _blocked(rec, key, pane, repo, cfg)
+    limit = termctxrestart.threshold(cfg, repo, pane)
+    why = _blocked(rec, key, pane, repo, cfg, limit is not None)
     ok = not why
     if ok:
         ok, why = idle(d, now)
@@ -357,9 +361,24 @@ def check_pane(d, cfg, now=None):
         return why
     from . import termctx
     tokens = termctx.usage(repo, pane).get("context_tokens")
-    reason = f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})"
-    if not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000)):
-        return _done(restart(d, rec, "resume", reason, tokens, now=now))
+    sid = termctx.session_id(repo, pane) if limit else None
+    rules, hit = limit is None or stale(rec)[0], termctxrestart.due(limit, tokens, key, pane, sid)
+    if not rules and not hit:                      # fresh, below the threshold (or this conversation fell back)
+        if ask or str(d) in termhandoff._procs:
+            _drop_ask(d, ask)
+        return "fresh"
+    reason = "; ".join(x for x in (rules and f"rules updated ({rec['rules']} -> {fingerprint(repo, pane)})",
+                                   hit and f"context >= {limit}") if x)
+    kw = {"cause": "rules updated" if rules else "its context reached its restart threshold",
+          "extra": {"trigger": "context" if hit else "rules", **({"session": sid} if hit else {})}}
+
+    def fallback(why):                             # --resume keeps the big context: never again in this conversation
+        got = restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now, **kw)
+        if hit and isinstance(got, dict):
+            termctxrestart.mark(key, pane, sid)
+        return _done(got)
+    if not hit and (not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000))):
+        return _done(restart(d, rec, "resume", reason, tokens, now=now, **kw))
     turn = _json(Path(d) / "activity.json").get("turn")
     if ask.get("rules") != rec["rules"] or ask.get("turn") != turn:   # no fork for this start and turn yet
         termhandoff.cancel(d, ask)
@@ -369,8 +388,7 @@ def check_pane(d, cfg, now=None):
         except OSError as e:
             ask = {"error": f"{type(e).__name__}: {e}"}
         if not ask.get("nonce"):
-            why = ask.get("error") or "no conversation id"
-            return _done(restart(d, rec, "resume", f"{reason}; no handoff ({why})", tokens, now=now))
+            return fallback(ask.get("error") or "no conversation id")
         ptyhost.write_json(str(Path(d) / "restart.json"), ask)
         return "handoff being written"
     state = termhandoff.poll(d, ask, now)
@@ -378,8 +396,12 @@ def check_pane(d, cfg, now=None):
         return "handoff being written"
     text = termhandoff.read(d, ask) if state == "done" else ""
     if not text:
-        return _done(restart(d, rec, "resume", f"{reason}; no handoff ({state})", tokens, now=now))
-    return _done(restart(d, rec, "summary", reason, tokens, handoff_message(termhandoff.path(d), text), now=now))
+        return fallback(state)
+    msg = handoff_message(termhandoff.path(d), text, "its rules changed" if rules else "its context grew too large")
+    got = restart(d, rec, "summary", reason, tokens, msg, now=now, **kw)
+    if hit and isinstance(got, dict):              # its new conversation is checked once (termctxrestart, F1)
+        termctxrestart.started(key, pane, sid)
+    return _done(got)
 
 
 def check_all(cfg=None):

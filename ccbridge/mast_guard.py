@@ -20,7 +20,7 @@ from . import mast
 def context(job):
     """-> {"data", "update", "project"} of the record holder: the job's task, else the bare job itself."""
     m = getattr(job, "meta", None) or {}
-    if not m.get("mast") and m.get("task"):
+    if m.get("task"):         # a task job's meta mast only mirrors task.json (G-9 T29)
         try:
             from . import tasks
             t = tasks.resolve(m["task"])

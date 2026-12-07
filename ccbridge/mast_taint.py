@@ -39,9 +39,9 @@ OPEN, CLOSE, HY = "\u27e6", "\u27e7", "\u2010"
 def mast_info(job):
     """-> (the mast fields of the job's task or of the bare job, the mast dir) or (None, None) without --mast."""
     m = job.meta
-    if m.get("mast"):
-        return m["mast"], m.get("mast_dir")
     tid = m.get("task")
+    if m.get("mast") and not tid:     # a task job's meta mast mirrors task.json (G-9 T29): the task decides
+        return m["mast"], m.get("mast_dir")
     if tid:
         try:
             d = tasks.resolve(tid).data

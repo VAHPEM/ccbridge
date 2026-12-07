@@ -155,6 +155,8 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
         orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(chrome_fields(cfg, d), **({"holds": holds} if holds else {}))
+    # as a bare job's meta: `mast_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
+    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
                         starter_pid=me, starter_start=jobs.proc_start(me), **more), None

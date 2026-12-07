@@ -96,6 +96,7 @@ DEFAULTS = {
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
     "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
+    "plugins": {"mast": "", "tokaudit": ""},   # dirs of ccbridge_<name>/ (ext.py); never from the environment
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -295,6 +296,8 @@ def validate(cfg):
         raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
+    from . import ext                   # late: ext imports config
+    ext.validate_plugins(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

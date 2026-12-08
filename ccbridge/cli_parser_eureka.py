@@ -5,9 +5,9 @@ from . import orchestrator
 from .cli_ideas import cmd_idea_drop, cmd_idea_list, cmd_idea_park, cmd_idea_promote, cmd_idea_show
 from .cli_goals import cmd_goal_brief, cmd_goal_list, cmd_goal_lock, cmd_goal_new, cmd_goal_note, cmd_goal_show
 from .cli_reqs import (
-    cmd_eureka_analyze, cmd_eureka_close, cmd_eureka_open, cmd_req_ack, cmd_req_ask, cmd_req_cancel, cmd_req_fail,
-    cmd_req_list, cmd_req_new, cmd_req_observe, cmd_req_reject, cmd_req_reply, cmd_req_result, cmd_req_rule,
-    cmd_req_show, cmd_req_take
+    cmd_eureka_analyze, cmd_eureka_close, cmd_eureka_open, cmd_eureka_restart, cmd_req_ack, cmd_req_ask,
+    cmd_req_cancel, cmd_req_fail, cmd_req_list, cmd_req_new, cmd_req_observe, cmd_req_reject, cmd_req_reply,
+    cmd_req_result, cmd_req_rule, cmd_req_show, cmd_req_take
 )
 
 
@@ -168,6 +168,9 @@ def add_eureka_parsers(sub):
     p.add_argument("--repo", required=True)
     p.add_argument("--force", action="store_true", help="even while REQs of the repo are open")
     p.set_defaults(fn=cmd_eureka_close)
+    p = esub.add_parser("restart", help="restart the repo's open Eureka pane, same conversation (the page's Restart)")
+    p.add_argument("--repo", required=True)
+    p.set_defaults(fn=cmd_eureka_restart)
     p = esub.add_parser("analyze", help="analyse runs.jsonl against the REQ's locked rule (analysis.json)")
     p.add_argument("req")
     p.add_argument("--runs", required=True, help="runs.jsonl (- = stdin)")

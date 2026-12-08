@@ -145,6 +145,11 @@ def cmd_eureka_close(args):
     print(orchestrator.eureka_close(config.load(), args.repo, force=args.force))
 
 
+def cmd_eureka_restart(args):
+    orchestrator.refuse_inside_worker()
+    print(orchestrator.eureka_restart(config.load(), args.repo))
+
+
 def cmd_eureka_analyze(args):
     orchestrator.refuse_inside_worker()
     a = orchestrator.req_analyze(args.req, read_text_arg(args.runs, "runs"))

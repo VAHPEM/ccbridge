@@ -281,7 +281,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
   drop` with a why.
 
 ## 14. Eureka REQs: the Factory side
-Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on `req new`). You are the Factory.
+Eureka: the repo's research orchestrator (own pane, opened on `req new`). You are the Factory.
 - **Discovery REQ** after a locked goal when the product's shape or approach is uncertain:
   `ccbridge req new --repo R --kind discovery --goal G --question Q --decision D ...`.
 - **Experiment REQ** when a decision (a worker's proposal, a plan choice) is costly to reverse and evidence can settle
@@ -289,8 +289,7 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   Small clear proposals: accept / reject directly. A proposal that changes the goal goes to Ve (brainstorm again).
 - **REQ content**: a narrow question, the decision it informs, `--base COMMIT`, a budget (`--budget-sessions N`,
   `--budget-usd X`), `--default` (what you do if inconclusive), `--blocks TASK ...` (the tasks it blocks).
-- **Ve feels a problem now**: start the REQ's agreed default while Eureka measures; the REQ decides only what goes beyond
-  it.
+- **Ve feels a problem now**: start the REQ's default while Eureka measures; the REQ decides only what goes beyond it.
 - **Keep independent work running**; dependent tasks wait with `ccbridge task new ... --after REQ`.
 - **Eureka asks** (`req_input` in watch): answer with `ccbridge req reply REQ --answer "..."`; what only Ve knows
   goes to Ve first.
@@ -306,17 +305,16 @@ Eureka is the repo's research orchestrator (its own pane, opened by ccbridge on 
   | `inconclusive` | stop, ask Ve, or open **at most one follow-up REQ** (`ccbridge req new ... --follow-up REQ`: a narrower question, default budget); more than that needs Ve's words |
 - **Not feasible returns to where the problem arose**: missing evidence -> Eureka redesigns the test (a new REQ or a
   follow-up); technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
-  "rewrite the result document". A locked rule cannot absorb a changed requirement: Eureka cancels, you open a new
-  REQ.
+  "rewrite the result document". A changed requirement: Eureka cancels the REQ, you open a new one.
 - Do not build past an open decision REQ; carry an answered REQ's caveats into the gates. Which decisions get a REQ, the
   `decision:` markers and the warnings: section 1.
 - **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`.
   `req cancel` (abandons the REQ's own open `--req` tasks, work kept in their worktrees: never abandon them by hand)
-  only when the question no longer matters.
-- **After deployment**: where result.json predicted numbers, record the real ones:
+  only once the question is moot.
+- **After deployment**: record the real numbers result.json predicted:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
 - `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken`: a folder-trust or "New MCP server" prompt waits;
-  only Ve answers it.
+  only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart --repo R`; 1-6: Ve.
 
 ## 15. Lessons
 More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change demos, `--mast` / `plan link` traps):

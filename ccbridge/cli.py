@@ -64,7 +64,7 @@ from .cli_goals import (  # noqa: F401
 from .cli_reqs import (  # noqa: F401
     cmd_req_new, cmd_req_take, cmd_req_ask, cmd_req_reply, cmd_req_rule, cmd_req_result, cmd_req_fail,
     cmd_req_reject, cmd_req_cancel, cmd_req_ack, cmd_req_observe, cmd_req_list, cmd_req_show, cmd_eureka_open,
-    cmd_eureka_close, cmd_eureka_analyze
+    cmd_eureka_close, cmd_eureka_analyze, cmd_eureka_restart
 )
 from .cli_ideas import (  # noqa: F401
     cmd_idea_park, cmd_idea_list, cmd_idea_show, cmd_idea_promote, cmd_idea_drop

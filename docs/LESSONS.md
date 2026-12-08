@@ -828,6 +828,18 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** test attribution against a pane dir laid out like a real one
   (`test_g11f_pane_attr_task_ops_from_a_pane`: its `state.json` has no pane number).
 
+### G-11 a pane sat at "Resend your message" for two hours
+- **Trap:** `termhook` mapped Stop and StopFailure (a turn cut by an API error) to the same `stop`, so activity.json
+  said `{"state": "idle", "event": "stop"}` for both and nothing told a failed turn from a finished one.
+- **Showed up:** 8 Dec, after the Mac slept: the rules restart of the Eureka pane (13:13) failed its first turn
+  ("API Error: Can't reach the API server (ENOTFOUND)", network not back); REQ-20 / REQ-22 stalled ~2 h, no item in
+  `board` / `tick` / `watch`.
+- **Fix:** G-11 I: StopFailure keeps `failed` (+ a short `failed_error`) until the next start / prompt / Stop; a live
+  pane idle `termidle.STUCK_AFTER` s after one is an attention item ("last turn cut by an API error"), once per failed
+  turn; `ccbridge eureka restart --repo R` restarts the Eureka pane (the page's op, logged as from the CLI). Panes 1-6:
+  Ve types or presses Restart (ccbridge never types). Nothing retries by itself.
+- **Rule:** a hook event that ends a turn badly needs its own trace in the state file; "idle" alone hides it.
+
 ## Cutting `race` and `refresh-graphs` (2026-12-07)
 
 ### A stored status had users outside the removed feature

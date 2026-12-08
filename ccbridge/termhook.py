@@ -14,7 +14,8 @@ interrupted with Esc, which runs no Stop; also after Esc on a permission dialog,
 hooks docs say idle_prompt means "Claude finished responding about 60 seconds ago and you haven't typed since", which a
 turn still waiting on a dialog has not) | `wait` (Notification `permission_prompt` / `elicitation_*` /
 `agent_needs_input`: a prompt waits for Ve) | `substart` / `substop` (SubagentStart / SubagentStop: the subagent's
-`agent_id` added / removed: background agents).
+`agent_id` added / removed: background agents). StopFailure (turn cut by an API error) keeps `failed` (when), `failed_error`
+(`error` / `error_details`, cut to ERR_MAX) until the next start / prompt / Stop (`termidle.stuck`).
 Waiting for Ve (`ask`, with `ask_at`: the board's marker and macOS notification, `termwait`): `askq` (PreToolUse
 AskUserQuestion: "question", waiting) / `askdone` (its PostToolUse: answered, busy again) | `perm` (Notification
 `permission_prompt`: "permission") | `elicit` (`elicitation_dialog` / `elicitation_url_dialog`: "elicitation") |
@@ -36,8 +37,7 @@ its last line is NO_QUESTION, which REASON asks for when Claude was not asking: 
 boolean is kept). NO_QUESTION then clears nothing, nor when its own message has one: the pane is marked "asked" unless
 Claude used AskUserQuestion.
 `dialog`: when this turn last opened AskUserQuestion, until its end (the transcript's tail may no longer show it).
-An activity.json of the wrong shape counts as far as it is right (`_load`); the next event writes it whole again.
-Never fails the hook (exit 0 always). Standard library only.
+A wrong-shaped activity.json counts as far as it is right (`_load`); the next event writes it whole. Never fails (exit 0).
 
 `typed` is the PTY host's side (`ptyhost`): what Ve types into the pane goes to `input.json` {"at", "draft", "sent",
 "esc", "digit"} (the last three: when a plain Enter, a bare Esc / Ctrl-C, a lone digit was typed last); "draft"
@@ -93,7 +93,7 @@ TRAILER = re.compile(r"\W*(?:(?:báo cáo|report|chi tiết|details?|kết quả
                      r"|see)[^.?!:\n]{0,24}:[ §]*\S{0,200}|[\w.~§-]*/[\w./~§-]+|(?:thanks|thank you|cảm ơn|cheers)\W*)$")
 WAIT_SCAN = 40000                      # characters of a message's end searched for a wait list (`termask`: 8000)
 _memo = [None, None]                   # ((text, rules), its `_wait_tail`): one message, looked at up to four times
-AGENTS_MAX = 64
+AGENTS_MAX, ERR_MAX = 64, 160
 _termask = None                        # the module termask.py, once loaded
 DIGITS = tuple(b"%d" % i for i in range(1, 10))        # a permission dialog's shortcuts
 # input that is no typing: what the terminal sends by itself. Focus in / out, mouse reports, and xterm's answers to
@@ -265,16 +265,13 @@ def _final(payload):
         return last
     for entry in _tail(payload.get("transcript_path")):
         t = _text(entry)
-        if t is False:
-            return ""
-        if t:
-            return t
+        if t or t is False:                       # False: Ve's prompt, the turn began there
+            return t or ""
     return ""
 
 
 def asked(payload):
-    """Did the turn that just ended ask Ve something in its last assistant text, or end with a list of things waiting
-    for Ve?"""
+    """Did the turn that just ended ask Ve something in its last text, or end with a list of things waiting for Ve?"""
     text = _final(payload)
     return plain_question(text) or wait_list(text, end=True)
 
@@ -288,8 +285,7 @@ def _no_question(payload):
 
 
 def _cleared(doc, payload):
-    """Does NO_QUESTION take back the block (`doc`: activity.json)? Not when the refused message or this one has a
-    wait list."""
+    """Does NO_QUESTION take back the block (`doc`: activity.json)? Not if that message or this one has a list."""
     return not doc.get("wait_list") and _no_question(payload) and not wait_list(_final(payload))
 
 
@@ -313,9 +309,8 @@ def used_dialog(d, payload):
 def blocks(d, payload):
     """Must this Stop be refused, so that Claude asks with AskUserQuestion (see the module docstring)? Never raises."""
     try:
-        if payload.get("hook_event_name") != "Stop" or payload.get("stop_hook_active"):
-            return False
-        return not os.path.exists(os.path.join(d, "role.json")) and asked(payload) and not used_dialog(d, payload)
+        return (payload.get("hook_event_name") == "Stop" and not payload.get("stop_hook_active") and not
+                os.path.exists(os.path.join(d, "role.json")) and asked(payload) and not used_dialog(d, payload))
     except Exception:  # noqa: BLE001 - a bug here must never keep a turn from ending
         return False
 
@@ -343,7 +338,9 @@ def _load(d):
         return {}
     if not isinstance(doc, dict):
         return {}
-    out = {k: doc[k] for k in ("at", "turn", "first", "wait_at", "ask_at", "blocked", "dialog") if _is_time(doc.get(k))}
+    out = {k: doc[k] for k in ("at", "turn", "first", "wait_at", "ask_at", "blocked", "dialog", "failed")
+           if _is_time(doc.get(k))}
+    out.update((k, doc[k][:ERR_MAX]) for k in ("failed_error",) if "failed" in out and isinstance(doc.get(k), str))
     right = {"state": tuple(STATES.values()), "ask": tuple(ASKS.values()) + ("asked",)}
     out.update((k, doc[k]) for k in right if doc.get(k) in right[k])
     if doc.get("wait_list") is True:
@@ -356,6 +353,15 @@ def _load(d):
 def _goes_on(payload):
     """Is this the end of the same turn that a Stop hook kept going (StopFailure: cut by an API error)?"""
     return bool(payload.get("stop_hook_active")) or payload.get("hook_event_name") == "StopFailure"
+
+
+def _failed(event, doc, payload, now):
+    """{"failed", "failed_error"?} after `event`: a StopFailure sets it, start / prompt / Stop clear it."""
+    if event == "stop" and payload.get("hook_event_name") == "StopFailure":
+        err = " ".join(v for v in (payload.get("error"), payload.get("error_details")) if isinstance(v, str))
+        err = re.sub(r"[\x00-\x1f\x7f]+", " ", err).strip()[:ERR_MAX]
+        return {"failed": now, **({"failed_error": err} if err else {})}
+    return {} if event in ("start", "prompt", "stop") else {k: doc[k] for k in ("failed", "failed_error") if k in doc}
 
 
 def _ask(d, event, doc, payload, now):
@@ -412,7 +418,7 @@ def update(d, event, payload, blocked=False):
                       "turn": now if event == "prompt" else doc.get("turn"), "first": first, "wait_at": wait_at,
                       "ask": ask, "ask_at": ask_at, **({"blocked": mine} if mine else {}),
                       **({"wait_list": True} if mine and waits else {}),
-                      **({"dialog": dialog} if dialog else {})})
+                      **({"dialog": dialog} if dialog else {}), **_failed(event, doc, payload, now)})
     finally:
         os.close(fd)
 

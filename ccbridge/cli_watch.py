@@ -11,7 +11,8 @@ task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", 
 prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in a row end it with
 exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 `<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
-too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line.
+too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line. So is
+a live pane idle after a turn an API error cut (`termidle.stuck`, kind "pane": `--task / --plan` by repo, as REQ items).
 
 Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided once per watch
 (`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked: its line
@@ -41,7 +42,7 @@ def event_line(item, sig):
     """One compact line for one new signal of a board item (None: not an event for the orchestrator)."""
     tid, att = item["id"], item.get("attention") or ""
     kind, _, rest = sig.partition(":")
-    if kind in ("req", "goal", "merge"):
+    if kind in ("req", "goal", "merge", "pane"):
         line = (item.get("lines") or {}).get(sig)
         return _cut(line) if line else None
     if kind == "decision":               # `orch_decisions.plan_warnings`: decision:<plan>:<step>:<warning>, once each
@@ -160,7 +161,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         return t.data.get("plan") if t else None
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
     for item in items:
-        if not (concerns(item) if item.get("kind") in ("req", "goal") or item["id"].startswith("audit-followup:") else
+        if not (concerns(item) if item.get("kind") in ("req", "goal", "pane")
+                or item["id"].startswith("audit-followup:") else
                 watched(item["id"], task_ids, plan_ids, plan_of)):
             continue
         for sig in item.get("signals") or ():

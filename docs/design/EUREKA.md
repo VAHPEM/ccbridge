@@ -71,6 +71,7 @@ REQ without a rule completes with its result.md alone; one with a stats rule nee
 |---|---|---|---|
 | `eureka open --repo R` | | Factory | 0 `Eureka pane of <name>: running\|already running`; 1 board server not reachable / host did not start |
 | `eureka close --repo R [--force]` | | Factory | 0 `...: closed\|not open`; 1 the board could not close it; 2 open REQs on R without `--force` |
+| `eureka restart --repo R` | | Factory | 0 `Eureka pane of <name>: restarted (running\|exited)`; 1 board unreachable; 2 not open / wiring / renaming / inside a worker |
 | `eureka analyze REQ --runs runs.jsonl [--json]` (`-` = stdin) | | Eureka or Factory | 0 prints the summary + `suggested_verdict`; 2 REQ not open, no locked rule, a judgment rule, malformed runs |
 
 `idea` (handlers in `cli_ideas.py`; ideas parked for later, Factory only):

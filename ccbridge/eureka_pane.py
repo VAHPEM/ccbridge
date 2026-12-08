@@ -8,7 +8,8 @@ LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS 
 here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login and, marked `fixed`, is never
 renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
-op "close" (nothing to do when the pane is not listed). `reap(cfg, now=None)` closes, through that endpoint, every
+op "close" (nothing to do when the pane is not listed); `restart(cfg, repo)` with op "restart", `"by": "cli"`.
+`reap(cfg, now=None)` closes, through that endpoint, every
 Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ `updated` of that repo, or the
 pane's launch when later) is older than IDLE_CLOSE: idle time comes from req.json files and the pane's own state,
 so no extra state file and no writer in the board server outside `/api/term/*`. Failures: `PaneError`.
@@ -43,6 +44,16 @@ _restarting, _restart_guard = set(), threading.Lock()     # repo keys whose Rest
 
 class PaneError(Exception):
     pass
+
+
+class Refused(PaneError):
+    """The board refused the op (409): the pane is as it was."""
+
+
+# who asked for a restart -> (its first message's reason, its termrestart log reason); a fixed set, never free text
+BY = {"page": ("by Ve, from the page", "restarted from the page"),
+      "cli": ("by an orchestrator, from the CLI: `ccbridge eureka restart`",
+              "restarted from the CLI by an orchestrator (`ccbridge eureka restart`)")}
 
 
 # --- REQ state (read only) -----------------------------------------------------------------------
@@ -113,8 +124,9 @@ def server_close(key, rp=None, if_idle=False):
     return termsess.forget(key, termsess.EUREKA_PANE, keep=keep)
 
 
-def server_restart(key, rp):
-    """The page's Restart (Ve): stop pane 7 and start it again with the same conversation and its old output first ->
+def server_restart(key, rp, by="page"):
+    """The page's Restart (Ve; `by` "cli": `ccbridge eureka restart`, an orchestrator, see BY): stop pane 7 and start
+    it again with the same conversation and its old output first ->
     "running" | "exited". Only a pane ccbridge opened (listed) and whose checkout holds no worker wiring; a refusal
     (PaneError) changes nothing. The new host is the board's child in the same pane dir: state.json (pid, start time)
     and role.json are written again by `termsess.start`, so the role follows it and the old host's tree is dead.
@@ -122,7 +134,7 @@ def server_restart(key, rp):
     the pane's (no close / open in between)."""
     from . import termrepos, termrestart
     pane, real = termsess.EUREKA_PANE, os.path.realpath(str(rp))
-    d = termsess.pane_path(key, pane)
+    d, (note_why, log_why) = termsess.pane_path(key, pane), BY[by]
     with _restart_guard:
         if key in _restarting:
             raise PaneError("the Eureka pane is being restarted already")
@@ -140,10 +152,10 @@ def server_restart(key, rp):
                 raise PaneError(wait_text(real, why))
             rec, asked = termrestart._json(d / "started.json"), termrestart._asked(d)
             termsess.stop(key, pane)
-            note = termrestart.rearm(pane, "by Ve, from the page", asked)          # its watch ended with the old host
+            note = termrestart.rearm(pane, note_why, asked)          # its watch ended with the old host
             state = termsess.start(key, real, pane, restart={"mode": "resume", "message": note}, asked=asked,
                                    prelude=termsess.replay(key, pane) + termrestart._sep("Restart", "same conversation"))
-            termrestart.log({"at": time.time(), "repo": real, "pane": pane, "reason": "restarted from the page",
+            termrestart.log({"at": time.time(), "repo": real, "pane": pane, "reason": log_why,
                              "old": rec.get("rules"), "new": termrestart._json(d / "started.json").get("rules"),
                              "mode": "resume", "context_tokens": None})
             return state
@@ -187,7 +199,7 @@ def _http(port, method, path, headers, body=None):
     return r.status, doc if isinstance(doc, dict) else {}
 
 
-def _post(cfg, real, op, keep=None):
+def _post(cfg, real, op, keep=None, by=None):
     """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
     (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
     from . import boardserver, termauth
@@ -206,7 +218,10 @@ def _post(cfg, real, op, keep=None):
             raise PaneError(f"board server on port {port} gave no terminal token ({st} {doc.get('error', '')}; "
                             f"{what or 'running'})".rstrip())
         st, doc = _http(port, "POST", "/api/term/eureka", dict(auth, **{"X-CCB-Token": doc["token"]}),
-                        dict({"repo": _key(real), "op": op}, **({"if_idle": True} if keep is not None else {})))
+                        dict({"repo": _key(real), "op": op}, **({"if_idle": True} if keep is not None else {}),
+                             **({"by": by} if by else {})))
+        if st == 409:
+            raise Refused(f"board server refused {op} ({st}): {doc.get('error', '')}".rstrip(": "))
         if st != 200:
             raise PaneError(f"board server refused {op} ({st}): {doc.get('error', '')}".rstrip(": "))
         return str(doc.get("state") or "")
@@ -230,6 +245,15 @@ def ensure_open(cfg, repo):
     if state not in ("running", "already running"):
         raise PaneError(f"the Eureka pane's host did not stay up (state {state or 'unknown'}): see its pane")
     return state
+
+
+def restart(cfg, repo):
+    """`ccbridge eureka restart`: the page's Restart of the repo's open Eureka pane (same conversation, resume), through
+    the board server, said to come from the CLI (BY["cli"]). -> "running" | "exited"; Refused: not open, wiring, ..."""
+    real = _real(repo)
+    if not is_open(real):
+        raise Refused("the Eureka pane is not open: ccbridge opens it (`ccbridge eureka open`)")
+    return _post(cfg, real, "restart", by="cli")
 
 
 def is_open(real):

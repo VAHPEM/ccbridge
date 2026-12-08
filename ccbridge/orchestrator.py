@@ -40,7 +40,8 @@ from .orch_goals import (  # noqa: F401,E402
 )
 from .orch_reqs import (  # noqa: F401,E402
     KINDS as REQ_KINDS, VERDICTS, req_key, req_new, req_take, req_ask, req_reply, req_fail, req_reject, req_cancel,
-    req_rule, check_rule, req_analyze, req_result, req_ack, req_observe, req_list, req_show, eureka_open, eureka_close
+    req_rule, check_rule, req_analyze, req_result, req_ack, req_observe, req_list, req_show, eureka_open, eureka_close,
+    eureka_restart
 )
 from .orch_ideas import idea_park, idea_list, idea_show, idea_promote, idea_drop  # noqa: F401,E402
 from .eureka_role import caller_role, gate as role_gate, active as role_gate_active, require as role_require  # noqa: F401,E402,E501

@@ -34,6 +34,7 @@ read once per look (`webread`'s cache: unchanged ones are only `stat`ed), and a 
 asked again (`ps`) until its hook record changes (only a turn starts background work). The text is built ONLY from the
 folder's name, the kind and counts, never from Claude's output. State in memory only. Standard library only."""
 import os
+import shlex
 import sys
 import time
 
@@ -41,6 +42,7 @@ from . import config, eureka_store, jobs, termalias, termnotify, termrestart, te
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
 EVERY = 15.0                    # seconds between two looks
+STUCK_AFTER = 300.0             # s a pane sits idle after a turn an API error cut before it is an attention item
 FORGET = 120.0                  # a repo without a running pane for this long is forgotten (a restart, a rename: not)
 WAIT_KEYS = termwait.ANSWERS["permission"]
 ACTIVE, UNKNOWN, QUIET = "active", "unknown", "quiet"
@@ -100,6 +102,34 @@ def running_panes():
         if (isinstance(key, str) and isinstance(repo, str) and isinstance(pane, int)
                 and 1 <= pane <= termsess.EUREKA_PANE and termwait.alive(termsess.read_state(e.path))):
             out.append((e.path, rec))
+    return out
+
+
+def stuck(now=None):
+    """Attention items of live panes (1-7) whose last turn an API error cut (activity.json `failed`, `termhook`) and
+    that have sat idle, no newer prompt, for STUCK_AFTER s: one per (pane, failed turn), signal `pane:stuck:...`.
+    Nothing restarts or types: the item names the next step. The text holds the folder's name / path (printable),
+    never the error text (the pane can write its own dir). `ps` only for such a pane; no term dir: none (none made)."""
+    now, out = time.time() if now is None else now, []
+    if not (config.home() / "term").is_dir():
+        return out
+    for e in sorted(os.scandir(termsess.term_dir()), key=lambda e: e.name):
+        act = termwait._json(os.path.join(e.path, "activity.json"))
+        at, turn = termwait._time(act.get("failed")), termwait._time(act.get("turn"))
+        if at is None or not 0 < at < 4e9 or act.get("state") != "idle" or now - at < STUCK_AFTER or (turn or 0) > at:
+            continue                                      # 0 < at < 4e9: NaN / inf / absurd (the pane's own file)
+        rec = termwait._json(os.path.join(e.path, "started.json"))
+        key, repo, pane = rec.get("key"), rec.get("repo"), rec.get("pane")
+        if not (isinstance(key, str) and isinstance(repo, str) and repo.isprintable() and type(pane) is int
+                and 1 <= pane <= termsess.EUREKA_PANE and termwait.alive(termsess.read_state(e.path))):
+            continue
+        nxt = (f"`ccbridge eureka restart --repo {shlex.quote(repo)}`" if pane == termsess.EUREKA_PANE else
+               "Ve types into it or presses its Restart (ccbridge never types)")
+        sig = f"pane:stuck:{key}:{pane}:{at:.3f}"
+        line = (f"pane {pane} of {os.path.basename(repo.rstrip('/'))}: last turn cut by an API error at "
+                f"{time.strftime('%H:%M', time.localtime(at))}, idle since; next: {nxt}")
+        out.append({"id": f"pane:{key}:{pane}", "kind": "pane", "status": "stuck", "repo": repo, "attention": line,
+                    "waits_for_finish": False, "signals": [sig], "lines": {sig: line}})
     return out
 
 

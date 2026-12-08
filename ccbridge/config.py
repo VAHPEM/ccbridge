@@ -393,30 +393,6 @@ def coach_lacks(co, sub):
         f" ({co['pkg']} has no usable `{sub}`)"
 
 
-# Run by the verify wrapper with the coach's python (-I: no module planted in the worktree): with dir and problem only
-# -> the highest round of its records (0: none); with the round before and the coach's exit code -> the exit code a
-# newer record holds (the coach ran the command), nothing without one (the coach failed).
-_REC = ("import json,os,re,sys\na=sys.argv[1:]\ntry:\n r=[int(m.group(1)) for m in (re.fullmatch(re.escape(a[1])+r'-("
-        "\\d+)\\.json',n) for n in os.listdir(a[0])) if m]\nexcept OSError:\n r=[]\nif len(a)<4:\n print(max(r+[0]))\n"
-        " sys.exit()\nn=[x for x in r if x>int(a[2])]\ne=json.load(open(os.path.join(a[0],'%s-%d.json'%(a[1],max(n)))))"
-        ".get('exit_code') if n else None\nif type(e) is int:\n print(e if 0<=e<256 else int(a[3]))\n")
-
-
-def coach_verify(co, d, base, pid, cmd):
-    """Verify command `cmd` of problem `pid` run through the coach's `handoff verify --dir d --base base`. Its exit
-    code counts only when the coach left a new record holding one (it ran the command); otherwise (the coach's
-    folder or interpreter gone, an older coach, a crash, coach_home not writable) the original runs as is: the coach
-    never changes a verify's outcome (the command may run twice when the coach fails after running it)."""
-    import shlex
-    q = shlex.quote
-    rec = f'{q(co["python"])} -I -c "$r" {q(d)} {q(pid)}'
-    coach = " ".join(q(x) for x in [co["python"], co["pkg"], "handoff", "verify", "--dir", d, "--base", base,
-                                    "--problem", pid, "--", "sh", "-c", cmd])
-    return (f"if [ -f {q(co['main'])} ] && [ -x {q(co['python'])} ]; then r={q(_REC)}; b=$({rec} 2>/dev/null); "
-            f'{coach}; c=$?; e=$({rec} "$b" "$c" 2>/dev/null); case "$e" in ""|*[!0-9]*) ;; *) exit "$e";; esac; '
-            f"fi; exec sh -c {q(cmd)}")
-
-
 def load() -> dict:
     cfg = _merge(dict(DEFAULTS), _file())
     for var, key in _ENV.items():

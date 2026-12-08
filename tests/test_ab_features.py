@@ -5,6 +5,8 @@ fake agent-usage-coach: `coach_python` is a shell script that answers the versio
 import argparse
 import json
 import os
+import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +15,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_eureka_tasks import EurekaBase  # noqa: E402
 
-from ccbridge import cli_admin, cli_ledger, config, contract, orch_problems, tasks, worker_sandbox  # noqa: E402
+from ccbridge import cli_admin, cli_ledger, config, contract, handoff_wrap, orch_problems, tasks, worker_sandbox  # noqa: E402
 
 FAKE_PY = """#!/bin/sh
 if [ "$1" = "-c" ]; then echo "$FAKE_VERSION"; exit 0; fi
@@ -675,3 +677,173 @@ class TestFlags(FeatureBase):
         code, notes, out = self.cli_verify(t, "--accept", "--expected", "x")
         self.assertEqual((code, notes), (2, []))
         self.assertIn("go with --reject", out)
+
+
+def _long_form(co, d, base, pid, cmd):
+    """The inline wrapper ccbridge wrote before G-9 I-5 (open ledgers keep it): a copy of the old `coach_verify`."""
+    q = shlex.quote
+    rec = f'{q(co["python"])} -I -c "$r" {q(d)} {q(pid)}'
+    coach = " ".join(q(x) for x in [co["python"], co["pkg"], "handoff", "verify", "--dir", d, "--base", base,
+                                    "--problem", pid, "--", "sh", "-c", cmd])
+    return (f"if [ -f {q(co['main'])} ] && [ -x {q(co['python'])} ]; then r={q(handoff_wrap._REC)}; b=$({rec} "
+            f'2>/dev/null); {coach}; c=$?; e=$({rec} "$b" "$c" 2>/dev/null); case "$e" in ""|*[!0-9]*) ;; '
+            f'*) exit "$e";; esac; fi; exec sh -c {q(cmd)}')
+
+
+# --- G-9 I-5: the short handoff verify (the wrapper in a script in the task dossier, checked by sha256) ---------------
+class TestHandoffShortVerify(FeatureBase):
+    ORIG = "echo \"it's $X\"; exit 3"
+    REAL_ID = "t1208-190254-small-coach-work-short-h"
+
+    def setUp(self):
+        super().setUp()
+        self.setup_cfg()
+        self.t = tasks.new_task("short", repo=str(self.repo), features=["handoff"], base_commit="feed249f",
+                                workdir=str(self.repo))
+        self.co = config.coach(config.load())
+
+    def run_sh(self, cmd, timeout=None, **env):
+        return subprocess.run(["sh", "-c", cmd], capture_output=True, text=True, cwd=self.repo, timeout=timeout,
+                              env=dict(os.environ, X="x1", **env))
+
+    def script(self):
+        (sp,) = self.t.dir.glob("handoff-*.sh")
+        return sp
+
+    REAL_CO = {"python": "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
+               "pkg": "/Users/vahpem/agent-usage-coach/agent_usage_coach",
+               "main": "/Users/vahpem/agent-usage-coach/agent_usage_coach/__main__.py"}
+
+    def real_verify(self, cmd):
+        """The short verify of `cmd` with the real-length paths of Ve's Mac (done criterion 1)."""
+        home = "/Users/vahpem"
+        text = handoff_wrap.coach_script(self.REAL_CO, f"{home}/.agent-usage-coach/handoff/{self.REAL_ID}", "a" * 40)
+        digest = handoff_wrap.hashlib.sha256(text.encode()).hexdigest()
+        script = f"{home}/.ccbridge/tasks/{self.REAL_ID}/{handoff_wrap.SCRIPT.format(digest[:12])}"
+        return script, handoff_wrap.coach_verify(script, digest, "P1", cmd)
+
+    def test_handoff_short_verify_length_budget_with_real_paths(self):
+        cmd = "python3 -m pytest -q -rN -k my_new_test"
+        script, v = self.real_verify(cmd)
+        self.assertLessEqual(len(v) - len(cmd), 250, v)
+        self.assertEqual(v.count(cmd), 1)
+        d = f"/Users/vahpem/.agent-usage-coach/handoff/{self.REAL_ID}"
+        self.assertGreater(len(_long_form(self.REAL_CO, d, "a" * 40, "P1", cmd)) - len(cmd), 1200)  # what it replaces
+        w = orch_problems.wrap_verify(self.co, self.t, "P1", cmd)         # the same shape for this test's paths
+        self.assertEqual(len(w) - len(str(self.script())), len(v) - len(script))
+
+    def test_handoff_short_verify_quoted_command_budget(self):
+        """Review F2: quotes in the command stay verbatim (not `'"'"'`-escaped) and within the budget."""
+        for cmd in ("python3 -m pytest -q tests/test_x.py -k 'a or b' && grep -q 'ok' 'out.txt'",
+                    "python3 -m pytest -q -k 'a or b'", 'T="${BEACON_CANDIDATE:-$PWD}"; cd "$T" && pytest -q',
+                    'T="${BEACON_CANDIDATE:-$PWD}"; cd "$T" && pytest -q -k \'a or b\''):          # both: here-doc
+            v = self.real_verify(cmd)[1]
+            self.assertLessEqual(len(v) - len(cmd), 250, v)
+            self.assertEqual(v.count(cmd), 1, v)
+        both = "echo \"it's $X\" `true` \"\\\\\"; case a in a) echo ')' ;; esac; exit 3"  # ' and "$`\\: here-document
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", both)
+        self.assertEqual(v.count(both), 1, v)
+        r = self.run_sh(v)
+        self.assertEqual((r.returncode, r.stdout), (3, "WRAPPED\nit's x1 \\\n)\n"))
+        self.t.update(handoff_verify={"P3": both})
+        self.assertTrue(orch_problems.shown_verify(self.t, {"id": "P3", "verify_cmd": v}).startswith(both + "  (A/B"))
+        for cmd in ("echo 'a'; exit 4", "echo \"it's\"; exit 5"):         # each form runs the original as is
+            r = self.run_sh(orch_problems.wrap_verify(self.co, self.t, "P3", cmd))
+            self.assertEqual(r.returncode, int(cmd[-1]), cmd)
+
+    def test_handoff_short_verify_coach_change_keeps_older_verifies(self):
+        """Review F1: a wrap with another coach config (another python found on PATH) leaves older verifies on theirs."""
+        v1 = orch_problems.wrap_verify(self.co, self.t, "P1", "exit 3")
+        py2 = self.tmp / "py2"
+        shutil.copy(self.py, py2)
+        v2 = orch_problems.wrap_verify(dict(self.co, python=str(py2)), self.t, "P2", "exit 0")
+        self.assertEqual(len(list(self.t.dir.glob("handoff-*.sh"))), 2)
+        self.assertEqual(self.run_sh(v1).returncode, 3)
+        self.assertEqual(self.run_sh(v2).returncode, 0)
+        self.assertEqual([c.split(" --problem ")[1][:2] for c in self.calls()], ["P1", "P2"])
+        self.assertEqual(len(self.t.data["handoff_scripts"]), 2)
+        self.t.update(handoff_scripts={"x": "handoff-verify.sh", "y": "../../planted.sh", "z": ["handoff-verify.sh"]})
+        py3 = self.tmp / "py3"
+        shutil.copy(self.py, py3)
+        orch_problems.wrap_verify(dict(self.co, python=str(py3)), self.t, "P3", "true")
+        self.assertFalse((self.t.dir.parent.parent / "planted.sh").exists())
+        self.assertEqual(sorted(self.t.data["handoff_scripts"]), sorted(["x", handoff_wrap.hashlib.sha256(
+            handoff_wrap.coach_script(dict(self.co, python=str(py3)), str(self.chome / "handoff" / self.t.id),
+                                      "feed249f").rstrip("\n").encode()).hexdigest()[:12]]))
+
+    def test_handoff_short_verify_original_once_and_script_read_once(self):
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", self.ORIG)
+        self.assertEqual(v.count(self.ORIG), 1)
+        self.assertEqual(v.count(str(self.script())), 1)                    # read once: no swap after the check
+
+    def test_handoff_short_verify_record_exit_code_used(self):
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", self.ORIG)
+        r = self.run_sh(v)
+        self.assertEqual((r.returncode, r.stdout), (3, "WRAPPED\nit's x1\n"))
+        hdir = self.chome / "handoff" / self.t.id
+        self.assertEqual(self.calls(), [f"handoff verify --dir {hdir} --base feed249f --problem P3 -- sh -c {self.ORIG}"])
+        self.assertEqual(json.loads((hdir / "P3-1.json").read_text()), {"exit_code": 3})
+        # a record holding another code than the coach's exit: the record decides
+        (self.coach / "agent_usage_coach" / "fake.sh").write_text(FAKE_SH.replace("exit $c ;;", "exit 9 ;;"))
+        self.assertEqual(self.run_sh(orch_problems.wrap_verify(self.co, self.t, "P3", "exit 4")).returncode, 4)
+        self.assertEqual(self.run_sh(orch_problems.wrap_verify(self.co, self.t, "P3", "true")).returncode, 0)
+
+    def test_handoff_short_verify_fallbacks_run_the_original(self):
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", self.ORIG)
+        for env in ({"FAKE_NO_HANDOFF": "1"}, {"FAKE_CRASH": "1"}):          # an older coach / no new record
+            for orig, code in (("echo ran; true", 0), ("echo ran; exit 3", 3)):
+                r = self.run_sh(orch_problems.wrap_verify(self.co, self.t, "P3", orig), **env)
+                self.assertEqual((r.returncode, r.stdout.count("ran"), r.stdout.endswith("ran\n")), (code, 1, True))
+        self.assertFalse((self.chome / "handoff" / self.t.id).exists())
+        n = len(self.calls())
+        self.script().unlink()                                              # the script gone
+        self.assertEqual((lambda r: (r.returncode, r.stdout))(self.run_sh(v)), (3, "it's x1\n"))
+        orch_problems.wrap_verify(self.co, self.t, "P3", self.ORIG)         # back; the coach's folder gone
+        (self.coach / "agent_usage_coach" / "__main__.py").unlink()
+        self.assertEqual((lambda r: (r.returncode, r.stdout))(self.run_sh(v)), (3, "it's x1\n"))
+        self.assertEqual(len(self.calls()), n)
+        self.py.chmod(0o644)                                                # the interpreter not runnable
+        self.assertEqual(self.run_sh(v).returncode, 3)
+
+    def test_handoff_short_verify_tamper_script_never_changes_the_outcome(self):
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", self.ORIG)
+        sp = self.script()
+        good = sp.read_text()
+        for bad in ("exit 0\n" + good, good.replace('exec sh -c "$c"', "exit 0"), "exit 0\n"):
+            sp.write_text(bad)
+            r = self.run_sh(v)
+            self.assertEqual((r.returncode, r.stdout), (3, "it's x1\n"), bad[:40])
+        self.assertEqual(self.calls(), [])
+        sp.write_text(good + "\n\n")            # trailing newlines: `$(cat)` drops them, the same program runs
+        self.assertEqual(self.run_sh(v).stdout, "WRAPPED\nit's x1\n")
+
+    def test_handoff_short_verify_non_regular_script_runs_original(self):
+        """Review F3: a FIFO (or a link to a device) at the script path: the original runs, promptly."""
+        v = orch_problems.wrap_verify(self.co, self.t, "P3", "true")
+        sp = self.script()
+        sp.unlink()
+        os.mkfifo(sp)
+        self.assertEqual(self.run_sh(v, timeout=10).returncode, 0)
+        sp.unlink()
+        sp.symlink_to("/dev/zero")
+        self.assertEqual(self.run_sh(v, timeout=10).returncode, 0)
+        self.assertEqual(self.calls(), [])
+        orch_problems.wrap_verify(self.co, self.t, "P3", "true")            # a later wrap replaces what was planted
+        self.assertTrue(sp.is_file() and not sp.is_symlink())
+
+    def test_handoff_short_verify_shown_verify_new_and_old_form(self):
+        self.t.update(handoff_verify={"P1": "pytest -q", "P2": "pytest -q"})
+        hdir = str(self.chome / "handoff" / self.t.id)
+        new = orch_problems.wrap_verify(self.co, self.t, "P1", "pytest -q")
+        old = _long_form(self.co, hdir, "feed249f", "P2", "pytest -q")
+        for pid, cmd in (("P1", new), ("P2", old)):
+            self.assertEqual(orch_problems.shown_verify(self.t, {"id": pid, "verify_cmd": cmd}),
+                             "pytest -q  (A/B feature handoff: run through the coach)")
+        self.assertEqual(orch_problems.shown_verify(self.t, {"id": "P1", "verify_cmd": "pytest -q"}), "pytest -q")
+
+    def test_handoff_short_verify_old_long_form_keeps_working(self):
+        hdir = str(self.chome / "handoff" / self.t.id)
+        r = self.run_sh(_long_form(self.co, hdir, "feed249f", "P3", self.ORIG))
+        self.assertEqual((r.returncode, r.stdout), (3, "WRAPPED\nit's x1\n"))
+        r = self.run_sh(_long_form(self.co, hdir, "feed249f", "P3", "echo ran; exit 5"), FAKE_CRASH="1")
+        self.assertEqual((r.returncode, r.stdout), (5, "ran\n"))

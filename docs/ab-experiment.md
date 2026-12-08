@@ -161,10 +161,23 @@ would block every Bash call). Full logs: `<coach_home>/logs/<task id>/`.
 `base_commit`.
 
 - Verify commands: at the first start (after `beacon init`) each open problem's verify, and later each
-  `problem add --verify` / `problem set-verify`, is set in the ledger as
-  `if [ -f <coach_root>/agent_usage_coach/__main__.py ] && [ -x <coach_python> ]; then exec <coach_python>
-  <coach_root>/agent_usage_coach handoff verify --dir ... --base ... --problem P<n> -- sh -c '<original>'; else exec
-  sh -c '<original>'; fi`: a coach removed later never makes a verify fail, the original runs. The check that a verify
+  `problem add --verify` / `problem set-verify`, is set in the ledger as the short form
+  `set -- '<original>';t=$(f=<task dossier>/handoff-verify.sh;[ -f "$f" ]&&cat "$f");case $(printf %s "$t"|shasum
+  -a256) in <first 20 hex of its sha256>*)exec sh -c "$t" P<n> "$1";;esac;sh -c "$1"` (at most ~250 characters
+  more than the original, which appears once and verbatim: in double quotes when it holds `'` but none of `"$\``,
+  else, when it holds both, in a here-document on fd 3; `ccbridge/handoff_wrap.py`). The script, written by ccbridge
+  into the task dossier (`~/.ccbridge/tasks/<id>/`), holds the wrapper; one file per script text (task.json
+  `handoff_scripts`): a wrap after the coach config resolved differently (another `python3` on PATH, a `coach_root`
+  edit) writes `handoff-<12 hex>.sh` and leaves older verifies on the script they pinned. A FIFO or device at the
+  path is never read (the original runs). The wrapper: when the coach's `__main__.py` and `<coach_python>`
+  exist it runs `<coach_python> <coach_root>/agent_usage_coach handoff verify --dir ... --base ... --problem P<n> --
+  sh -c '<original>'`, whose exit code counts only when the coach left a new record holding one; otherwise (script,
+  coach folder or interpreter gone, an older coach, a crash, coach_home not writable) the original runs as is: the
+  coach never changes a verify's outcome. The verify reads the script once and runs that text only while its sha256
+  matches, so a worker that edits or swaps the script gets the plain original, never a changed outcome.
+  **Dated change (g9-2, 2026-12-08):** from this change on, p1 tasks of g9-2 see the short form; earlier ones saw the
+  long inline form (the whole wrapper in every verify, ~1,300 more characters per wrapped verify shown); ledgers that
+  hold the long form keep running and being recognised (`shown_verify`). The check that a verify
   fails on the current code runs the **original** (no handoff record for it). The originals stay in `decisions.md`
   (`task show`), the command output and task.json `handoff_verify` (`{"P<n>": original}`).
 - `ccbridge verify T P<n> --reject R`: runs `handoff reject --dir ... --base ... --problem P<n> --reason R

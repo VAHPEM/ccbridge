@@ -49,6 +49,29 @@ class HomeRender(unittest.TestCase):
         self.assertIn("updated just now", out["text"])
         self.assertTrue(out["same"])
 
+    def test_registry_only_repo_row_renders(self):
+        """A registered repo without runs (`webruns.listed_repos`), one named like a project with runs too: rows of
+        their own, the Terminal delete control, 0 runs, no last run, the Repositories count = the rows."""
+        out = self.run_js("""
+          const d = base();
+          d.repos = d.repos.slice(0, 5);                     // one page (8 rows) holds them all
+          const blank = {runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: null, active_plans: [],
+                         last_run: null, activity: new Array(14).fill(0), listable: true};
+          d.repos.push(Object.assign({}, blank, {project: "rustcloak", repo: "/r/rustcloak", term_key: "aaaaaaaaaaaa"}),
+                       Object.assign({}, blank, {project: "mast", repo: "/oss/mast", term_key: "bbbbbbbbbbbb"}));
+          const t = await boot(clone(d), "#/");
+          await t.timers.fire();
+          const all = t.$("page").findAll((e) => (e.getAttribute("data-k") || "").startsWith("repo:"))
+            .map((e) => [e.getAttribute("data-k"), e.byClass("rdel").length, e.textContent.includes("0 runs")]);
+          return {all, nav: t.$("nav").childNodes.map(txt), n: d.repos.length, same: await same(t, d)};
+        """)
+        self.assertIn(["repo:rustcloak@aaaaaaaaaaaa", 1, True], out["all"])
+        self.assertIn(["repo:mast@bbbbbbbbbbbb", 1, True], out["all"])
+        self.assertEqual(len([k for k, _, _ in out["all"] if k.startswith("repo:mast")]), 2)
+        self.assertEqual(len(out["all"]), out["n"])
+        self.assertEqual(out["nav"], ["Repositories%d" % out["n"], "Terminal", "Log"])
+        self.assertTrue(out["same"])
+
     def test_home_render_removed_and_added_run_and_repo(self):
         out = self.run_js("""
           const d = base();

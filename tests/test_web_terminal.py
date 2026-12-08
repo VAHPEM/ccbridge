@@ -133,8 +133,8 @@ class TabRoute(unittest.TestCase):
         """)
         self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""], ["Log", "#/logs", ""]])
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal3", "#/terminal", "on"], ["Log", "#/logs", ""]])  # /api/term/repos count
-        self.assertEqual(out["picked"][1], ["Terminal3", "#/terminal/mast", "on"])   # the tab keeps the last repo
+        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal", "#/terminal", "on"], ["Log", "#/logs", ""]])  # no count
+        self.assertEqual(out["picked"][1], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
         self.assertEqual(out["repo"], ["Repositories", "Terminal", "Log"])              # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):

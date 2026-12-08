@@ -93,6 +93,12 @@ def _write_registry(rows):
     os.replace(tmp, path)
 
 
+def registered():
+    """The registry's rows as they are ([{"name", "path", "created_ts"?, ...}], folders not checked): the board's runs
+    build reads it on every poll (`webruns.registry`), so no delete recovery, no rename status, no stat but the file's."""
+    return _read_registry()
+
+
 def extra_repos():
     """Registered repos whose folder still exists, newest created first: [{"name", "path", "created_ts"?,
     "rename"?}] (`rename`: the repo's rename status, see `rename_status`)."""

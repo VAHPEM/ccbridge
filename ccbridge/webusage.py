@@ -420,13 +420,16 @@ def _annotate(root, runs, repos, now, reals):
         cfg, renames = config.load(), termalias.renames()
     except (SystemExit, Exception):      # noqa: BLE001 - a broken config.json must not break the board
         cfg = renames = None
-    by = []
+    by, counted = [], set()
     for repo in [*repos, *others]:
         p = per.get(repo["project"]) or websums.Repo()
         repo.update(tokens=dict(p.all), tokens_7d=dict(p.d7), tokens_24h=dict(p.h24), tokens_1h=dict(p.h1),
                     panes=dict(p.panes), panes_7d=dict(p.panes_7d),
                     alerts=alerts_of(p.a7, p.burn, p.before, ctx.get(repo["project"], 0.0), th),
                     audit=_audit(repo.get("repo"), now, cfg, renames))
+        if repo["project"] in counted:     # a second row of one name (`webruns.listed_repos`): its usage is the first's
+            continue
+        counted.add(repo["project"])
         for key, t in (("total_7d", p.d7), ("total_24h", p.h24), ("total_1h", p.h1)):
             websums.merge(totals[key], t)
         by.append({"project": repo["project"], "total_7d": p.d7["total"]})

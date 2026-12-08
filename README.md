@@ -313,7 +313,10 @@ ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verd
     changes at most once a minute while nothing on disk changes; finished runs keep exact seconds (a job
     that died without recording its end, in a closed run, ended when it last wrote to its output, activity
     log or session files; one still live there counts in whole minutes). The counts are null for a run without `graph.json` (an
-    older beacon). `repos`: one per project, newest activity first, with `listable` (the folder is an existing directory
+    older beacon). `repos`: the repos the Terminal tab lists too (`webruns.listed_repos`): one per project, a
+    project whose folder moved shown on the registered repo of its name, plus one row (0 runs, no last run) per
+    registered repo or other folder of a project's name without runs of its own; a folder gone with no registered match
+    is the only row on this tab alone (marked missing). Newest activity first, with `listable` (the folder is an existing directory
     the Terminal tab lists), `unlisted` (`"missing"` or `"home"`, when not listable), `term_key` (the Terminal tab's repo
     key, when listable; `POST /api/term/repos/delete {repo: term_key}`; a missing folder's history goes with
     `POST /api/term/repos/forget {path, confirm?}`, same auth, a preview without `confirm`), its run / running counts,

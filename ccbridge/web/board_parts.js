@@ -194,11 +194,10 @@
       const nav = el("div");
       const term = r.view === "terminal";
       const logs = r.view === "logs";
-      // the Terminal tab's own repo list, never the Repositories count: no number until term.js has loaded it
-      const tc = A.termCount();
+      // a count on Repositories only (its rows; the Terminal tab lists the same repos, less the missing-folder ones)
       const repoTab = add(anchor("#/", term || logs ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
-        el("span", null, "Terminal"), tc === null ? null : el("span", "c", String(tc)));
+        el("span", null, "Terminal"));
       const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
         logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
       (term ? termTab : logs ? logTab : repoTab).setAttribute("aria-current", "page");

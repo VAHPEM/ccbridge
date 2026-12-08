@@ -41,7 +41,8 @@ class AliasBase(WebBase):
         doc, by = self.runs_json(), {}
         for r in doc["runs"]:
             by.setdefault(r["project"], set()).add(r["id"])
-        self.assertEqual({r["project"]: r["runs"] for r in doc["repos"]}, {p: len(ids) for p, ids in by.items()})
+        self.assertEqual({r["project"]: r["runs"] for r in doc["repos"] if r["runs"]},    # registered repos: 0 runs
+                         {p: len(ids) for p, ids in by.items()})
         return by
 
     def log(self, *lines):

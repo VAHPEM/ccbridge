@@ -2087,11 +2087,11 @@ class RepoPageNav(unittest.TestCase):
         self.assertEqual(out["rt"], ["#/r/ccbridge/plans", "#/r/ccbridge/needs"])
 
 
-class TopTerminalCount(unittest.TestCase):
-    """FQ: the top row's Terminal badge is the Terminal tab's repo count, or no number while that is unknown; it
-    never borrows the Repositories count."""
+class TerminalTabNoCount(unittest.TestCase):
+    """The top row: a count on the Repositories tab only (= its rows); the Terminal tab never shows a number, before
+    or after term.js has loaded its own repo list (the two tabs list the same repos: `webruns.listed_repos`)."""
 
-    def test_top_terminal_count_unknown_before_terminal_tab(self):
+    def test_terminal_tab_no_count_before_terminal_tab(self):
         out = app("""
           const t = await H.boot({hash: "#/r/ccbridge"});
           await t.timers.fire();
@@ -2105,7 +2105,7 @@ class TopTerminalCount(unittest.TestCase):
         for page, nav in out.items():
             self.assertEqual(nav, ["Repositories7", "Terminal", "Log"], page)
 
-    def test_top_terminal_count_right_once_known(self):
+    def test_terminal_tab_no_count_once_terminal_loaded(self):
         out = run_node("""
           const W = require(%s);
           const t = await W.boot({hash: "#/r/ccbridge"});
@@ -2118,9 +2118,8 @@ class TopTerminalCount(unittest.TestCase):
           await t.go("#/");
           return {before, term, repo, home: nav()};
         """ % json.dumps(os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")))
-        self.assertEqual(out.pop("before"), ["Repositories7", "Terminal", "Log"])
         for page, nav in out.items():
-            self.assertEqual(nav, ["Repositories7", "Terminal3", "Log"], page)   # /api/term/repos has 3, runs.json 7
+            self.assertEqual(nav, ["Repositories7", "Terminal", "Log"], page)   # /api/term/repos has 3: not shown
 
 
 if __name__ == "__main__":

@@ -95,6 +95,98 @@ class TestListingFields(ListingBase):
                 self.assertEqual(set(self.listing()[1]), BASIC | {"created_ts"})
 
 
+class TestTabsMatch(ListingBase):
+    """The Repositories tab (runs.json `repos`) and the Terminal tab (/api/term/repos) list the same existing repos
+    (`webruns.listed_repos`); a history repo whose folder is gone, with no registered repo of its name, is on the
+    Repositories tab alone (marked missing)."""
+
+    def runs_repos(self):
+        st, _, body = self.req("/api/runs.json")
+        self.assertEqual(st, 200, body)
+        return json.loads(body)["repos"]
+
+    def folder(self, *parts):
+        p = self.tmp.joinpath(*parts)
+        p.mkdir(parents=True)
+        return os.path.realpath(p)
+
+    def test_registry_only_repo_is_a_repositories_row(self):
+        path = self.folder("reg", "rustcloak")
+        termrepos.register(path)
+        row = next(r for r in self.runs_repos() if r["project"] == "rustcloak")
+        self.assertEqual({k: row[k] for k in ("repo", "listable", "term_key", "runs", "running", "needs",
+                                              "active_plans", "last_run")},
+                         {"repo": path, "listable": True, "term_key": key_of(path), "runs": 0, "running": 0,
+                          "needs": 0, "active_plans": [], "last_run": None})
+        self.assertEqual(row["activity"], [0] * len(row["activity"]))
+        self.assertIn(key_of(path), [r["key"] for r in self.listing()])
+
+    def test_registry_only_repo_shows_at_next_poll_and_goes_with_its_folder(self):
+        self.assertEqual([r["project"] for r in self.runs_repos()], ["repo"])
+        path = self.folder("reg", "later")
+        termrepos.register(path)
+        self.assertEqual(sorted(r["project"] for r in self.runs_repos()), ["later", "repo"])
+        os.rmdir(path)                                          # gone: off both tabs (no task history to keep)
+        self.assertEqual([r["project"] for r in self.runs_repos()], ["repo"])
+        self.assertEqual([r["key"] for r in self.listing()], [self.key])
+
+    def test_moved_repo_by_name_is_one_row_with_the_registered_path(self):
+        old = self.folder("old", "device-scan")
+        self.task("t-d", old, ts=1_700_000_030)
+        os.rmdir(old)
+        new = self.folder("projects", "device-scan")
+        termrepos.register(new)
+        rows = [r for r in self.runs_repos() if r["project"] == "device-scan"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual({k: rows[0][k] for k in ("repo", "listable", "term_key", "runs")},
+                         {"repo": new, "listable": True, "term_key": key_of(new), "runs": 1})
+        self.assertEqual(rows[0]["last_run"]["id"], "t-d")
+        self.assertNotIn("unlisted", rows[0])
+        self.assertEqual([r["key"] for r in self.listing()].count(key_of(new)), 1)
+
+    def test_moved_repo_by_name_without_registration_stays_missing(self):
+        old = self.folder("old", "gone")
+        self.task("t-g", old, ts=1_700_000_030)
+        os.rmdir(old)
+        self.folder("elsewhere", "gone")                        # same name, not registered: no match
+        [row] = [r for r in self.runs_repos() if r["project"] == "gone"]
+        self.assertEqual((row["repo"], row["listable"], row["unlisted"]), (old, False, "missing"))
+
+    def test_tabs_list_same_repos(self):
+        moved_old = self.folder("old", "moved")
+        self.task("t-m", moved_old, ts=1_700_000_030)
+        os.rmdir(moved_old)
+        moved = self.folder("new", "moved")
+        lost = self.folder("old", "lost")
+        self.task("t-l", lost, ts=1_700_000_040)
+        os.rmdir(lost)
+        only = self.folder("reg", "only")
+        both = self.folder("reg", "both")
+        self.task("t-b", both, ts=1_700_000_050)
+        for p in (moved, only, both):
+            termrepos.register(p)
+        repos, term = self.runs_repos(), self.listing()
+        listed = [r["term_key"] for r in repos if r["listable"]]
+        self.assertEqual(len(listed), len(set(listed)))         # each once
+        self.assertEqual(len(term), len({r["key"] for r in term}))
+        self.assertEqual(set(listed), {r["key"] for r in term})
+        self.assertEqual(set(listed), {key_of(p) for p in (self.repo, moved, only, both)})
+        missing = [(r["project"], r["unlisted"]) for r in repos if not r["listable"]]
+        self.assertEqual(missing, [("lost", "missing")])        # the one allowed difference
+
+    def test_tabs_list_same_repos_two_folders_one_name(self):
+        a, b = self.folder("work", "app"), self.folder("oss", "app")         # R1 F3: both on the Terminal tab
+        self.task("t-app0", a, ts=1_700_000_100)
+        self.task("t-app1", b, ts=1_700_000_101)
+        repos = self.runs_repos()
+        apps = sorted((r["repo"], r["runs"]) for r in repos if r["project"] == "app")
+        self.assertEqual(apps, sorted([(a, 0), (b, 2)]))      # the project's runs on its newest folder's row
+        self.assertEqual({r["term_key"] for r in repos}, {r["key"] for r in self.listing()})
+        st, _, body = self.req("/api/runs.json")
+        by = [u["project"] for u in json.loads(body)["usage"]["by_repo"]]
+        self.assertEqual(by.count("app"), 1)                    # one project's usage counted once, not per row
+
+
 @unittest.skipUnless(NODE, "node not found")
 class TestPageReload(ListingBase):
     def test_new_repo_first_reload_server_answer_to_page(self):

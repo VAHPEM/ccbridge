@@ -146,6 +146,56 @@ def repo_paths(root):
     return [(p, list(by[p][1])) for p in order]
 
 
+def registry():
+    """The Terminal registry's repos (`termrepos.registered`: [{"path", "created_ts"?, ...}]); [] while it is missing,
+    broken or `termrepos` does not import. Re-read only when the file changed (`termrepos._load`), so a repo
+    registered, renamed or deleted shows at the next build like on the Terminal tab."""
+    try:
+        from . import termrepos            # it imports more of ccbridge than a runs build needs: only when asked
+        return [r for r in termrepos.registered() if isinstance(r, dict) and isinstance(r.get("path"), str)]
+    except Exception:  # noqa: BLE001 - a broken registry never hides the board's repos
+        return []
+
+
+def listed_repos(projects, registered):
+    """THE repos both tabs list (Repositories: runs.json `repos`; Terminal: `webterm.repos`), one definition so they
+    match. `projects`: [(project, [its repo paths, newest first])]; `registered`: registry rows ({"path", ...}).
+    -> [(project, path, ok, extra)]; `extra` None for a project's own row (its runs), else the row of a repo with no
+    runs of its own: a registry row, or {} for a project's older listable path (two folders of one name, R1 F3):
+    - each project once: its newest listable path; else a listable registered path of the project's name (the repo
+      moved: one row, the registered path, the project's runs); else its newest path ("" without one), `ok` False;
+      then its other listable paths;
+    - then each listable registered path whose `termguard.repo_key` no row holds, under its basename.
+    The only difference allowed between the tabs: an `ok` False row (folder gone, no registered match) is on the
+    Repositories tab alone, marked missing with its "Remove from list"; the Terminal tab cannot open it. One
+    `termguard.listable` (one stat) per distinct path, no subprocess."""
+    seen, held, out = {}, set(), []
+
+    def ok(p):
+        if p not in seen:
+            seen[p] = termguard.listable(p)
+        return seen[p]
+
+    def add(proj, path, extra):
+        if (key := termguard.repo_key(path)) not in held or extra is None:
+            held.add(key)
+            out.append((proj, path, True, extra))
+
+    for proj, paths in projects:
+        good = [p for p in paths if ok(p)]
+        if not good:
+            good = [r["path"] for r in registered if ok(r["path"])
+                    and os.path.basename(os.path.normpath(r["path"])) == proj][:1]
+        if not good:
+            out.append((proj, paths[0] if paths else "", False, None))
+        for n, path in enumerate(good):
+            add(proj, path, None if n == 0 else {})
+    for r in registered:
+        if ok(r["path"]):
+            add(os.path.basename(os.path.normpath(r["path"])) or r["path"], r["path"], r)
+    return out
+
+
 def _cut(s):
     s = " ".join(_str(s).split())
     return s if len(s) <= TEXT_MAX else s[:TEXT_MAX - 1] + "…"
@@ -195,14 +245,32 @@ def needs_of(run, g, t):
     return out
 
 
-def repos_of(runs, helpers, needs, now):
-    """One REPO per project with runs, newest `updated` first."""
+def repos_of(runs, helpers, needs, now, registered=()):
+    """One REPO per project with runs, one per other folder of a project's name and one per registered repo no
+    project holds (`listed_repos`: the Terminal tab's list too), newest `updated` first (a registered repo without
+    runs: its `created_ts`)."""
     today = _day(now)
     by = {}
     for r in runs:
         by.setdefault(r["project"], []).append(r)
+    projects = [(p, list(dict.fromkeys(r["repo"] for r in rs if r["repo"]))) for p, rs in by.items()]
     out = []
-    for proj, rs in by.items():                       # rs: newest created first (runs is sorted)
+    for proj, repo, ok, reg in listed_repos(projects, list(registered)):
+        row = {"project": proj, "repo": repo, "listable": ok}
+        if ok:
+            row["term_key"] = termguard.repo_key(repo)
+        else:
+            row["unlisted"] = termguard.unlisted_why(repo, ok)
+        if reg is not None:                            # no runs of its own: what the page needs of a row, all empty
+            ts = reg.get("created_ts")
+            upd = float(ts) if isinstance(ts, (int, float)) and not isinstance(ts, bool) else 0.0
+            if not reg:                                # a project's older folder: next to its project's row
+                upd = max((helpers[r["id"]]["updated"] or 0.0 for r in by[proj]), default=0.0)
+            out.append((upd, {**row, "runs": 0, "running": 0, "needs": 0, "waiting_on_orchestrator": 0,
+                              "updated": iso(upd), "active_plans": [], "last_run": None,
+                              "activity": [0] * ACTIVITY_DAYS}))
+            continue
+        rs = by[proj]                                 # newest created first (runs is sorted)
         act = [0] * ACTIVITY_DAYS
         upd = 0.0
         for r in rs:
@@ -212,13 +280,6 @@ def repos_of(runs, helpers, needs, now):
                 age = (today - h["day"]).days
                 if 0 <= age < ACTIVITY_DAYS:
                     act[ACTIVITY_DAYS - 1 - age] += 1
-        repo = next((r["repo"] for r in rs if r["repo"]), "")
-        ok = termguard.listable(repo)                 # one stat per project, no subprocess
-        row = {"project": proj, "repo": repo, "listable": ok}
-        if ok:
-            row["term_key"] = termguard.repo_key(repo)
-        else:
-            row["unlisted"] = termguard.unlisted_why(repo, ok)
         out.append((upd, {**row,
                           "runs": len(rs), "running": sum(1 for r in rs if r["status"] == "running"),
                           "needs": sum(1 for n in needs if n["project"] == proj and n["who"] == "ve"),
@@ -294,7 +355,7 @@ def _runs_doc(root, board, now):
         runs.append(run)
         helpers[run["id"]] = h
         needs += needs_of(run, g, t)
-    repos = repos_of(runs, helpers, needs, now)
+    repos = repos_of(runs, helpers, needs, now, registry())
     usage = webusage.annotate(root, runs, repos, now, reals)
     from . import termidle                # it imports this module
     used, names = slots(jobs, states)

@@ -323,6 +323,14 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** ccbridge warns, never answers (`req_untaken` after 5 min; `req_wiring`); a task on a repo whose Eureka
   pane runs gets a worktree (`eureka_guard`), so the pane never sees worker wiring.
 
+## A warning must know the other work of the one it watches
+- **Trap:** judging a REQ alone: `submitted` for 5 min with a live pane was taken as "the pane waits on a prompt".
+- **Showed up:** `req_untaken` for REQ-21 / REQ-22 for a day while Eureka, which takes REQs one at a time and oldest
+  first, worked REQ-20; every new `watch` replayed it and the orchestrator read the pane's screen twice for nothing.
+- **Rule:** no `req_untaken` while a REQ of the same repo is `working` / `input_required` AND the pane has run a turn
+  since its host started: a REQ left `working` by an earlier pane says nothing about a new one at a startup prompt
+  (`orch_reqtasks.eureka_items`; tests `untaken_busy`, `untaken_fresh_pane`). Waiting only for REQ events is `watch --req REQ-<n>`, not a polling loop over `req show`.
+
 ## `tick` and `watch` must carry the same signals
 - **Trap:** adding a signal or a filter to `watch` only; the Factory polls with `tick`.
 - **Showed up:** `req_untaken` / `req_nopane` were in `watch` only; `tick` told the Factory to finish an Eureka `--req`

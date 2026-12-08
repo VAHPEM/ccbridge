@@ -18,7 +18,7 @@ from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for
 SETTLED_EXTRA = ("inconclusive",)    # beacon's problem status on budget exhaustion: settled (not done) for finish
 WAITING = "waiting_req"
 NOPANE_AFTER = 300                   # s without an Eureka pane while a REQ is open -> req:nopane (Factory)
-UNTAKEN_AFTER = 300                  # s still submitted after `req new` while its Eureka pane runs -> req:untaken
+UNTAKEN_AFTER = 300                  # s submitted, its Eureka pane running (and not busy with a REQ) -> req:untaken
 GOAL_FRESH = 86400                   # s: a locked goal is announced (goal:locked) for a day at most
 BUDGET_KEYS = ("experiment_mode", "budget_sessions", "budget_usd", "budget_tokens")
 
@@ -330,11 +330,14 @@ def _q(text, n=60):
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
-def pane_alive(repo) -> bool:
-    """A live Eureka pane host of `repo` (pane states + host identity; no process snapshot)."""
-    from . import eureka_role, orch_base
+def pane_alive(repo, ran=False) -> bool:
+    """A live Eureka pane host of `repo` (pane states + host identity; no process snapshot). `ran`: one with a turn
+    since its host started (a pane at a startup prompt has none; a missing time: none)."""
+    from . import eureka_role, orch_base, termwait as w
     real = os.path.realpath(repo or "")
-    return any(eureka_role._pane_role(d) == ("eureka", real) for d, _t, _s in orch_base._known_pane_hosts().values())
+    return any(eureka_role._pane_role(d) == ("eureka", real) and (not ran or (w._time(w._json(d / "activity.json").get(
+        "turn")) or 0) >= (w._time(w._json(d / "state.json").get("started")) or float("inf")))
+        for d, _t, _s in orch_base._known_pane_hosts().values())
 
 
 def nopane_reqs() -> set:
@@ -388,7 +391,9 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     items, all_t = [], None
     real = os.path.realpath(repo) if repo else None
     nopane = nopane_reqs() if role == "factory" else set()
-    for r in store.all_reqs():
+    reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its repo is at no prompt: no req:untaken
+    busy = {os.path.realpath(r.get("repo") or "") for r in reqs if r.get("state") in ("working", "input_required")}
+    for r in reqs:
         rid, st = r["id"], r.get("state")
         if role == "eureka" and os.path.realpath(r.get("repo") or "") != real:
             continue
@@ -412,7 +417,8 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             if st in store.TERMINAL and not r.get("ack"):
                 all_t = tasks.all_tasks() if all_t is None else all_t
                 lines[f"req:done:{st}:{r.get('verdict')}"] = _done_line(rid, r, _waiting(rid, all_t))
-            if st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and pane_alive(r.get("repo")):
+            if (st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and pane_alive(r.get("repo")) and not (
+                    os.path.realpath(r.get("repo") or "") in busy and pane_alive(r.get("repo"), ran=True))):
                 lines["req:untaken"] = (f"{rid}: req_untaken: not taken by Eureka for 5 min; the pane may wait on a "
                                         "prompt (folder trust): ask Ve to answer it in the board's Terminal tab")
             if rid in nopane:

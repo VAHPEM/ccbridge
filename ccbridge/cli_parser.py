@@ -425,9 +425,11 @@ def build_parser():
     p.set_defaults(fn=cmd_repo)
 
     p = sub.add_parser("watch", help="for Monitor: one line per event that needs the orchestrator, silent otherwise, "
-                       "never twice; starts queued tasks like tick; exits when every watched task finished")
+                       "never twice; starts queued tasks like tick; exits when everything watched is over")
     p.add_argument("--task", action="append", help="watch only this task (repeatable)")
     p.add_argument("--plan", action="append", help="watch this plan and its tasks (repeatable)")
+    p.add_argument("--req", action="append", metavar="REQ-<n>", help="print no other REQ's lines (repeatable); alone: "
+                   "no task items, ends once each is acked or canceled")
     p.add_argument("--interval", type=float, default=10, metavar="SECONDS")
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     p.add_argument("--no-window", action="store_true")

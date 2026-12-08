@@ -7,9 +7,15 @@ each task's attention signals (`orch_board.signals`: question, candidate, propos
 usage-limit wait, started after a resource wait) into events. An event is printed once per run (keyed by
 task id + signal); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
 task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned prints one line; when every watched
-task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01). A round that raises
-prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in a row end it with
-exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
+task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01).
+
+`--req REQ-<n>` (repeatable): the only REQs whose lines are printed (an unknown id: exit 2 before the first round).
+Alone it prints no task, merge, goal, wiring or audit item, only those REQs' lines and the stuck Eureka pane (7) of a
+watched open REQ's repo (a REQ left `working` there has no line of its own), and exits 0 once every watched REQ is
+acked or canceled. With `--task` / `--plan` their other items print as without it, and it exits when both are over.
+
+A round that raises prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in
+a row end it with exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 `<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
 too (`merge_done` / `merge_failed` / `merge_conflict`); a watched task in a queue ends only after its line. So is
 a live pane idle after a turn an API error cut (`termidle.stuck`, kind "pane": `--task / --plan` by repo, as REQ items).
@@ -17,7 +23,8 @@ a live pane idle after a turn an API error cut (`termidle.stuck`, kind "pane": `
 Eureka (docs/design/EUREKA.md "Watch event lines"): the caller's role is decided once per watch
 (`orch_reqtasks.caller`). The Factory also gets the REQ / goal items (`req_input`, `req_done` until acked: its line
 says waiting tasks start after `req ack`, `req_budget_exhausted`, `req_nopane`, `req_untaken`: still submitted 5 min
-after `req new` while the pane runs, maybe at Claude Code's folder-trust prompt, which ccbridge never answers;
+after `req new` while the pane runs, maybe at Claude Code's folder-trust prompt, which ccbridge never answers; quiet
+only while a REQ of that repo is `working` / `input_required` and the pane has run a turn since its host started;
 `req_wiring`: the Eureka pane waits while a checkout-mode task's wiring is in its checkout (tick opens it after);
 `goal_locked`) and skips the items of
 `--req` tasks while Eureka handles them: the REQ is open and not `req:nopane` (`tick` does the same:
@@ -27,7 +34,7 @@ import os
 import sys
 import time
 
-from . import config, jobtokens, orchestrator, tasks
+from . import config, eureka_store as store, jobtokens, orchestrator, tasks, termsess
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -114,11 +121,26 @@ def _eureka_filter(all_t, task_ids, plan_ids, plan_of):
     return concerns
 
 
-def watch(cfg, task_ids=(), plan_ids=(), *, interval=10.0, rounds=None, window=True, out=None, sleep=time.sleep):
-    """The watch loop. -> exit code (0: every watched task finished or the rounds ran out)."""
+def _watched_reqs(req_ids):
+    """The `--req` REQs now -> (every one is acked or canceled, the real paths of the open ones' repos)."""
+    reqs = [store.read_req(rid) for rid in sorted(req_ids)]
+    return (all(r.get("ack") or r.get("state") == "canceled" for r in reqs),
+            {os.path.realpath(r.get("repo") or "") for r in reqs if r.get("state") in store.OPEN})
+
+
+def _eureka_pane_in(item, repos):
+    """Is `item` the stuck Eureka pane of one of `repos`?"""
+    return (item.get("kind") == "pane" and item["id"].rsplit(":", 1)[-1] == str(termsess.EUREKA_PANE)
+            and os.path.realpath(item.get("repo") or "") in repos)
+
+
+def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,
+          sleep=time.sleep):
+    """The watch loop. -> exit code (0: everything watched is over or the rounds ran out)."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     task_ids, plan_ids = set(task_ids), set(plan_ids)
-    state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller()}
+    state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller(),
+             "reqs": set(req_ids)}
     n = 0
     while True:
         n += 1
@@ -140,8 +162,9 @@ def watch(cfg, task_ids=(), plan_ids=(), *, interval=10.0, rounds=None, window=T
 
 
 def _round(cfg, task_ids, plan_ids, state, window, out):
-    """One watch round. -> True when every watched task is finished."""
-    seen, finished = state["seen"], state["finished"]
+    """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
+    seen, finished, req_ids = state["seen"], state["finished"], state["reqs"]
+    reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
     role, repo = state.get("role") or ("factory", None)
     merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
     if role == "eureka":
@@ -160,10 +183,20 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         t = all_t.get(tid)
         return t.data.get("plan") if t else None
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
+
+    def shown(item):
+        if req_ids:
+            if item["id"].startswith("REQ-"):
+                return item["id"] in req_ids
+            if _eureka_pane_in(item, req_repos):
+                return True
+            if not (task_ids or plan_ids):
+                return False
+        if item.get("kind") in ("req", "goal", "pane") or item["id"].startswith("audit-followup:"):
+            return concerns(item)
+        return watched(item["id"], task_ids, plan_ids, plan_of)
     for item in items:
-        if not (concerns(item) if item.get("kind") in ("req", "goal", "pane")
-                or item["id"].startswith("audit-followup:") else
-                watched(item["id"], task_ids, plan_ids, plan_of)):
+        if not shown(item):
             continue
         for sig in item.get("signals") or ():
             if (item["id"], sig) not in seen:
@@ -171,6 +204,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
                 line = event_line(item, sig)
                 if line:
                     out(line)
+    over = []                                          # what is watched and has ended
     if task_ids or plan_ids:
         mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)
                 and t.data.get("mode") != "plan"]
@@ -179,22 +213,30 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
             if st in tasks.FINAL and t.id not in finished and t.id not in merging:
                 finished.add(t.id)
                 out(_cut(f"{t.id}: task {st}"))
-        if mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids):
-            out("watch: every watched task is finished")
-            return True
-    return False
+        if not (mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids)):
+            return False
+        over.append("every watched task is finished")
+    if req_ids:
+        if not reqs_over:
+            return False
+        over.append("every watched REQ is acked or canceled")
+    if over:
+        out("watch: " + " and ".join(over))
+    return bool(over)
 
 
 def cmd_watch(args):
     orchestrator.refuse_inside_worker()     # it starts queued tasks: the orchestrator's call
-    for ref in list(args.task or []) + list(args.plan or []):
+    reqs = getattr(args, "req", None) or []
+    for ref in list(args.task or []) + list(args.plan or []) + reqs:
         if ref.startswith("-") or not ref.strip():
             from .cli_base import UsageError
             raise UsageError(f"bad id {ref!r}")
     task_ids = {tasks.resolve(r).id for r in args.task or []}
     plan_ids = {tasks.resolve(r).id for r in args.plan or []}
+    req_ids = {orchestrator.resolve_req(r) for r in reqs}      # unknown: LookupError, exit 2
     try:
-        return watch(config.load(), task_ids, plan_ids, interval=max(0.5, float(args.interval)),
+        return watch(config.load(), task_ids, plan_ids, req_ids=req_ids, interval=max(0.5, float(args.interval)),
                      rounds=args.rounds, window=not args.no_window)
     except KeyboardInterrupt:
         return 0

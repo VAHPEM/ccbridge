@@ -200,11 +200,16 @@ Signals on `eureka_items` (keyed by item id + signal, printed once per watch pro
 | `req:input:<k>` | `REQ-3: req_input: Eureka asks: "<question>": \`ccbridge req reply REQ-3 --answer ...\`` | Factory |
 | `req:done:<state>:<verdict>` | `REQ-3: req_done: <state> verdict <v>; default "<default>"; waiting <ids\|none>: \`req show REQ-3\`; next: <by verdict>` (<= 240 chars) | Factory (until acked) |
 | `req:budget` | `REQ-3: req_budget_exhausted: sessions 6/6 usd 4.10/20.00: Eureka returns inconclusive or cancels` | both |
+| `req:untaken` | `REQ-3: req_untaken: not taken by Eureka for 5 min; the pane may wait on a prompt (folder trust): ask Ve ...` (submitted 5 min after `req new`, the repo's pane running; not while a REQ of that repo is `working` / `input_required` and the pane has run a turn since its host started) | Factory |
 | `req:nopane` | `REQ-3: req_nopane: no Eureka pane for <repo name> for 5 min: \`ccbridge eureka open --repo <repo>\`` | Factory (Risk 14) |
 | `goal:locked` | `G-2: goal_locked: "<title>" (<repo name>): discovery REQs may be created` (research, until a REQ names it) or `...: exit build: plan the Factory tasks directly (no discovery REQ)`; only within 1 day of the lock | Factory |
 
 `event_line` maps kinds `req` / `goal`; `state:waiting_req` returns None (no event, like `state:queued`).
 `watch --task` / `--plan` prints REQ and goal items only for the watched tasks' repos and related REQs.
+`watch --req REQ-<n>` (repeatable; `3` and `req-3` too; an unknown id: exit 2 before the first round) prints no other
+REQ's lines. Alone: only those REQs' lines and the stuck Eureka pane (7) of a watched open REQ's repo (no task, merge,
+goal, wiring or audit item); exit 0 with one line once every watched REQ is acked or canceled (a failed or rejected one
+waits for its ack). With `--task` / `--plan`: their other items as without `--req`; it ends when both are over.
 
 ## Placement
 

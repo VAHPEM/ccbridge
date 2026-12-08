@@ -411,6 +411,17 @@ def eureka_open(cfg, repo) -> str:
         raise OperationFailed(f"no Eureka pane for {real}: {e}")
 
 
+def eureka_restart(cfg, repo) -> str:
+    real = _repo(repo)            # the page's Restart, from the CLI (resume); a board refusal: OrchestratorError
+    from . import eureka_pane
+    try:
+        return f"Eureka pane of {os.path.basename(real)}: restarted ({eureka_pane.restart(cfg, real)})"
+    except eureka_pane.Refused as e:
+        raise OrchestratorError(f"refused: {e}")
+    except eureka_pane.PaneError as e:
+        raise OperationFailed(f"could not restart the Eureka pane of {real}: {e}")
+
+
 def eureka_close(cfg, repo, force=False) -> str:
     real = _repo(repo)
     still = [r["id"] for r in req_list(real, open_only=True)]

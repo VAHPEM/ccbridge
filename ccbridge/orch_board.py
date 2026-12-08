@@ -244,7 +244,8 @@ def _board_items(cfg, include_done, factory):
                           "signals": sig, "decisions": dict(dw)})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
-    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []) + merge_items():
+    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []) + merge_items() \
+            + _stuck_panes():
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:
@@ -263,6 +264,15 @@ def _board_items(cfg, include_done, factory):
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
     return "\n".join(lines), items
+
+
+def _stuck_panes():
+    """A live pane idle after a turn an API error cut (`termidle.stuck`): an item of its own; unreadable: none."""
+    from . import termidle
+    try:
+        return termidle.stuck()
+    except Exception:  # noqa: BLE001 - the pane dirs are best effort: the board never fails for them
+        return []
 
 
 def _decision_warnings(t, v, rcache):

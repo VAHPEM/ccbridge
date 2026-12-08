@@ -170,10 +170,9 @@
       closeRepo();
       main.replaceChildren();
     }
-    function repoCount() { return S.repos ? S.repos.length : null; }
     Object.assign(A, { closeRepo, sync, show });
     if (env.loginSecret) login(env.loginSecret);
-    return { host, show, hide, login, repoCount, plansChanged, state: S };
+    return { host, show, hide, login, plansChanged, state: S };
   }
 
   /** The module, once term_base.js and every part ran; throws when one did not (a script that fails while it runs still

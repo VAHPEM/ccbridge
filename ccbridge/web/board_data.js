@@ -210,8 +210,11 @@
     });
     const runs = list("runs", uniq(dated).sort((a, b) => b.at - a.at).map((x) => x.run));
     const seen = new Set();
-    const repoList = (name, raws) => list(name, each(name, raws, (x) => x.project, normalizeRepo)
-      .filter((x) => x && !seen.has(x.project) && seen.add(x.project)));
+    // one row per project; a row without runs (a registered repo, a project's other folder: `webruns.listed_repos`)
+    // may share its project's name and is told apart by its Terminal key (board_repo.js `rowKey`)
+    const rowKey = (x) => (count(x.runs) ? x.project : x.project + "@" + str(x.term_key));
+    const repoList = (name, raws) => list(name, each(name, raws, rowKey, normalizeRepo)
+      .filter((x) => x && !seen.has(rowKey(x)) && seen.add(rowKey(x))));
     const repos = Array.isArray(doc.repos) ? repoList("repos", doc.repos) : remember(old, next, "derived", "", runs, deriveRepos);
     const all = each("need", doc.needs, (n) => [n.run, n.kind, n.node].join("|"), normalizeNeed).filter(Boolean);
     const needs = list("needs", all.filter((n) => n.who === "ve"));

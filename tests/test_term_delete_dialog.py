@@ -91,7 +91,7 @@ class TestDeleteDialogPage(unittest.TestCase):
         self.assertEqual(out["after"], ["ccbridge", "mast"])
         self.assertEqual(out["hash"], "#/terminal/mast")
 
-    def test_delete_updates_count_in_top_row_at_once(self):
+    def test_delete_leaves_top_row_terminal_tab_without_count(self):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           """ + PICK + """
@@ -103,7 +103,7 @@ class TestDeleteDialogPage(unittest.TestCase):
         """)
         self.assertEqual(out["names"], ["mast", "labhand"])
         self.assertEqual(out["hash"], "#/terminal/mast")      # the same route: nothing else redraws the top row
-        self.assertEqual([out["before"], out["after"]], ["Terminal3", "Terminal2"])
+        self.assertEqual([out["before"], out["after"]], ["Terminal", "Terminal"])   # a count on Repositories only
 
     def test_delete_dialog_refusal_and_failure_shown(self):
         out = run_node("""

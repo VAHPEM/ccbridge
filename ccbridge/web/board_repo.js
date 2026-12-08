@@ -27,7 +27,7 @@
      *  (board_repo_dialog.js): the Terminal login cookie + X-CCB-Token, no pane, the Terminal tab never opened. */
     function repoControl(x) {
       if (x.listable === true && x.term_key) {
-        const b = keyed(el("button", "rdel"), "rdel:" + x.project);
+        const b = keyed(el("button", "rdel"), "rdel:" + rowKey(x));
         b.setAttribute("type", "button");
         b.setAttribute("aria-label", "Delete " + x.project + "\u2026");
         b.setAttribute("title", "Delete " + x.project + "\u2026");
@@ -56,8 +56,11 @@
           onDone: () => { pollSoon(); } });                  // the row leaves with the next runs.json (its history moved)
       } finally { S.rbusy = false; }
     }
+    /** A home row's key: its project; a row without runs (a registered repo, a project's other folder: it may share
+     *  its project's name, `webruns.listed_repos`) adds its Terminal key. */
+    function rowKey(x) { return x.runs ? x.project : x.project + "@" + (x.term_key || ""); }
     function repoRow(x, t) {
-      const row = keyed(el("div", "repo"), "repo:" + x.project);
+      const row = keyed(el("div", "repo"), "repo:" + rowKey(x));
       const left = el("div");
       const h3 = add(el("h3"), anchor(routeHash({ view: "repo", project: x.project }), null, x.project), needBadge(x.needs));
       for (const k of Object.keys(ALERT_CHIP)) {         // one chip per kind; its dialog lists every alert in full
@@ -122,7 +125,7 @@
       const t = now();
       for (const x of pg.rows) {
         const last = x.last_run ? S.byId.get(x.last_run.id) : null;
-        main.append(reuse("home:repo:" + x.project, [x, last, eurekaCount(x.project, S.eureka), fmtAgo(x.updated, t), btn],
+        main.append(reuse("home:repo:" + rowKey(x), [x, last, eurekaCount(x.project, S.eureka), fmtAgo(x.updated, t), btn],
           () => repoRow(x, t)));
       }
       const nav = pager(S.route, pg);

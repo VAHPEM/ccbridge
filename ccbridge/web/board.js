@@ -28,7 +28,6 @@
     let Tloading = false;
     let termSecret = null;               // taken from the URL fragment before term.js is loaded (handed over once)
     function giveSecret(s) { if (T && T.login) T.login(s); else termSecret = s; }
-    function termCount() { return T ? T.repoCount() : null; }
     function loadTerm() {
       if (T || Tfail || Tloading) return;
       if (!env.loadTerm) { Tfail = true; return; }
@@ -153,7 +152,7 @@
       tick();
     }
     function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; }
-    Object.assign(A, { giveSecret, termCount, render });
+    Object.assign(A, { giveSecret, render });
     return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, shownNow: A.shownNow, state: S };
   }
 

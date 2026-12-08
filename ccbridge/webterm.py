@@ -115,9 +115,10 @@ def token_ok(h, given):
 
 
 def repos(root):
-    """The board's repositories whose path is an existing directory, one entry per distinct real path (project order,
-    then newest run first): key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes),
-    name = the basename (display only), plus its `termrepos.page_fields`. Every Terminal request looks its repo up here
+    """The board's repositories whose path is an existing directory (`webruns.listed_repos`: a project's newest
+    listable path or its moved repo's registered one, then the registry's other repos), one entry per distinct real
+    path: key = sha256(real path)[:12] (opaque, R1 F3: two repos named alike never share panes), name =
+    the basename (display only), plus its `termrepos.page_fields`. Every Terminal request looks its repo up here
     (`repo_path`), so it must be cheap: `webruns.repo_paths` reads only the task.json files that changed."""
     out, extra, mod = {}, [], termrepos_mod()
     if mod is not None:
@@ -128,8 +129,8 @@ def repos(root):
     rows = {}                                                 # key -> its registry rows, board-listed repos too
     for x in extra:
         rows.setdefault(repo_key(x["path"]), []).append(x)
-    for path in [p for _, paths in webruns.repo_paths(root) for p in paths] + [x["path"] for x in extra]:
-        if not termguard.listable(path):
+    for _, path, ok, _ in webruns.listed_repos(webruns.repo_paths(root), extra):   # the Repositories tab's list too
+        if not ok:                                            # folder gone: on the Repositories tab alone
             continue
         key = repo_key(path)
         if key not in out:

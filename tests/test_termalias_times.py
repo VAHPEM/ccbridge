@@ -131,9 +131,10 @@ class TestRenameBoardTimes(AliasBase):
 
         def usage():
             return {r["project"]: r["tokens_7d"]["total"] for r in self.runs_json()["repos"]}
-        self.assertEqual(usage(), {"y": 1000})
+        # setUp's placeholder `new-repository` (self.x) is registered and its folder exists: listed, 0 tokens
+        self.assertEqual(usage(), {"y": 1000, "new-repository": 0})
         self.run_at("t-2", w + "/n", created_ts=cut + 60)   # a new repo at the old path has its own
-        self.assertEqual(usage(), {"y": 1000, "n": 2000})
+        self.assertEqual(usage(), {"y": 1000, "n": 2000, "new-repository": 0})
 
     # F04
     def test_rename_board_alias_interrupted_record(self):

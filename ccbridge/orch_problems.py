@@ -6,7 +6,7 @@ import os
 import re
 import shlex
 
-from . import config, contract, ledgerio, stream
+from . import config, contract, handoff_wrap, ledgerio, stream
 from .orch_base import OperationFailed, OrchestratorError, beacon_paths, ledger_op, ledger_state, refuse_inside_worker
 
 
@@ -30,7 +30,7 @@ def questions_text(cfg, t):
 def shown_verify(t, p):
     """Ledger problem `p`'s verify as ccbridge shows it: a handoff task's original, not the coach's wrapper."""
     orig, cmd = (t.data.get("handoff_verify") or {}).get(p["id"]), p.get("verify_cmd") or ""
-    return f"{orig}  (A/B feature handoff: run through the coach)" if orig and " handoff verify " in cmd else cmd
+    return f"{orig}  (A/B feature handoff: run through the coach)" if orig and handoff_wrap.is_wrapped(cmd) else cmd
 
 
 def problems_text(cfg, t):
@@ -310,8 +310,8 @@ def _hdir(co, t):
 
 
 def wrap_verify(co, t, pid, cmd):
-    """The verify command beacon runs for a handoff task (`config.coach_verify`: never changes its outcome)."""
-    return config.coach_verify(co, _hdir(co, t), t.data["base_commit"], pid, cmd)
+    """A handoff task's verify (`handoff_wrap.wrap`: never changes its outcome; its script in the task dossier)."""
+    return handoff_wrap.wrap(co, _hdir(co, t), t, pid, cmd)
 
 
 def _wrap_set(cfg, t, co, pid, cmd):

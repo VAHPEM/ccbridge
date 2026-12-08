@@ -878,3 +878,23 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** a test stepping time that far (or across a day, week or month boundary) uses a fixed instant at noon local,
   not the wall clock; a separate test forces the awkward time
   (`test_incremental_lost_job_when_the_machine_is_close_to_midnight`).
+
+## Short handoff verify (I-5, 2026-12-08)
+
+### The worker can write its own task dossier
+- **Trap:** a verify that reads a file from `~/.ccbridge/tasks/<id>/`: without `--mast`, no worker deny covers it.
+  **Showed up:** the independent review t1208-192151 (F3) planted a FIFO at the wrapper script's path, and a passing
+  verify hung until `verify_timeout`.
+- **Rule:** a verify that reads a file from the dossier reads it once, only if it is a regular file (`[ -f ]`), and
+  runs that text only while its sha256 (the first 80 bits) matches; else the original command runs
+  (`handoff_wrap.coach_verify`; `test_handoff_short_verify_tamper_script_never_changes_the_outcome`,
+  `test_handoff_short_verify_non_regular_script_runs_original`). A swap between the test and the read can still time
+  out the worker's own verify.
+
+### A rewrite of a shared file changed older ledger entries
+- **Trap:** one wrapper script per task, named by every verify and rewritten on each wrap. **Showed up:** review F1:
+  once the coach's config resolved differently (another python on PATH, a `coach_root` edit), the new text failed the
+  older verifies' sha256, so they silently ran without the coach while `shown_verify` still said they ran through it.
+- **Rule:** a file that several ledger entries name is content-addressed: one file per text, so older entries keep the
+  text they pinned. A task's first script is `handoff-verify.sh`, a later text `handoff-<12 hex>.sh`, the names kept in
+  task.json `handoff_scripts` (`handoff_wrap.wrap`; `test_handoff_short_verify_coach_change_keeps_older_verifies`).

@@ -33,6 +33,15 @@ if flaky and os.path.exists("flaky.txt"):
         fails.append("tests/test_x.py::test_flaky")
 if ids:
     fails = [f for f in fails if f in ids]
+for f in sorted(os.listdir(".")):      # odep_<name>.txt holds a test file: test_<name> fails after it (or in the suite)
+    if f.startswith("odep_") and f.endswith(".txt"):
+        victim = f"tests/test_x.py::test_{f[5:-4]}"
+        leak = open(f).read().strip()
+        if not ids or (victim in ids and leak in ids and ids.index(leak) < ids.index(victim)):
+            fails.append(victim)
+for f in sorted(os.listdir(".")):      # reduced_<name>.txt holds a test file: <file>::test_<name> fails in any id run
+    if ids and f.startswith("reduced_") and f.endswith(".txt") and open(f).read().strip() in ids:
+        fails.append(open(f).read().strip() + "::test_" + f[8:-4])
 tree = subprocess.run(["git", "write-tree"], capture_output=True, text=True).stdout.strip()
 files = sorted(f for f in os.listdir(".") if not f.startswith("."))
 hook = os.environ.get("FAKE_SUITE_HOOK")
@@ -230,6 +239,162 @@ class TestMQFailures(MQBase):
         self.assertEqual([bool(r["ids"]) for r in self.runs()], [False, True, False])   # batch, alone, batch again
         self.assertEqual(mergeq.read("proj")["flakes"], 1)
         self.assertIn("flake", (mergeq.qdir("proj") / "events.log").read_text())
+
+    def test_mq_order_dependent_fails_together_is_failed_not_a_flake(self):
+        a = self.task("a", {"odep_v.txt": "tests/test_leak.py\n", "tests/test_leak.py": "x\n",
+                            "tests/test_zz.py": "z\n", "tests/helper.py": "h\n"})
+        self.enqueue(a)
+        self.run_queue()
+        r = self.results()[a.id]
+        self.assertEqual(r["state"], "failed")
+        self.assertEqual(r["failing"], ["tests/test_x.py::test_v"])
+        self.assertIn("order-dependent", r["detail"])
+        self.assertIn("tests/test_leak.py", r["detail"])
+        self.assertIn("pass alone", r["detail"])
+        runs = self.runs()
+        self.assertEqual(len(runs), 3, runs)                                  # batch, alone, together: no re-run
+        self.assertEqual(runs[1]["ids"], ["tests/test_x.py::test_v"])
+        self.assertEqual(runs[2]["ids"], ["tests/test_leak.py", "tests/test_x.py::test_v", "tests/test_zz.py"])
+        self.assertEqual(mergeq.read("proj")["flakes"], 0)
+        ev = (mergeq.qdir("proj") / "events.log").read_text()
+        self.assertIn("order-dependent", ev)
+        self.assertIn("tests/test_x.py::test_v", ev)
+        self.assertNotIn("flake:", ev)
+        self.assertEqual(self.main_files(), ["README.md"])
+
+    def test_mq_order_dependent_check_passes_together_is_a_flake_as_before(self):
+        os.environ["FAKE_FLAKY_COUNTER"] = str(self.tmp / "flaky.count")
+        a = self.task("a", {"flaky.txt": "1\n", "tests/test_new.py": "n\n"})
+        self.enqueue(a)
+        self.run_queue()
+        self.assertEqual(self.results()[a.id]["state"], "done")
+        self.assertEqual([r["ids"] for r in self.runs()],
+                         [[], ["tests/test_x.py::test_flaky"], ["tests/test_new.py", "tests/test_x.py::test_flaky"],
+                          []])                                                # batch, alone, together, batch again
+        self.assertEqual(mergeq.read("proj")["flakes"], 1)
+        self.assertNotIn("order-dependent", (mergeq.qdir("proj") / "events.log").read_text())
+
+    def test_mq_order_dependent_only_when_the_failing_ids_fail_together(self):
+        os.environ["FAKE_FLAKY_COUNTER"] = str(self.tmp / "flaky.count")      # review F1: another test failing in
+        a = self.task("a", {"flaky.txt": "1\n", "tests/test_new.py": "n\n",    # the reduced session is no verdict
+                            "reduced_needs_full_suite.txt": "tests/test_new.py\n"})
+        self.enqueue(a)
+        self.run_queue()
+        self.assertEqual(self.results()[a.id]["state"], "done")
+        runs = self.runs()
+        self.assertEqual(runs[2]["fails"], ["tests/test_new.py::test_needs_full_suite"])   # together: not test_flaky
+        self.assertEqual(runs[3]["ids"], [])                                               # flake: the batch re-run
+        self.assertEqual(mergeq.read("proj")["flakes"], 1)
+        self.assertNotIn("order-dependent", (mergeq.qdir("proj") / "events.log").read_text())
+
+    def test_mq_order_dependent_note_survives_the_detail_cap_with_long_ids(self):
+        names = [f"v{i}_" + "p" * 170 for i in range(8)]                       # review F2: 8 ids of ~200 chars
+        files = {f"odep_{n}.txt": "tests/test_leak.py\n" for n in names}
+        a = self.task("a", dict(files, **{"tests/test_leak.py": "x\n"}))
+        self.enqueue(a)
+        self.run_queue()
+        r = self.results()[a.id]
+        self.assertEqual(r["state"], "failed")
+        self.assertLessEqual(len(r["detail"]), mergeq.DETAIL_MAX)
+        self.assertTrue(r["detail"].startswith("order-dependent: 8 failing test(s) pass alone"), r["detail"][:80])
+        self.assertEqual(mergeq.read("proj")["flakes"], 0)
+
+    def test_mq_order_dependent_check_git_error_is_todays_flake(self):
+        os.environ["FAKE_FLAKY_COUNTER"] = str(self.tmp / "flaky.count")
+        a = self.task("a", {"flaky.txt": "1\n", "tests/test_new.py": "n\n"})
+        self.enqueue(a)
+        with mock.patch.object(mergeq_patch, "changed_tests", side_effect=mergeq_run.worktree.GitError("boom")):
+            self.run_queue()
+        self.assertEqual(self.results()[a.id]["state"], "done")
+        self.assertEqual(mergeq.read("proj")["flakes"], 1)
+        self.assertIn("no order-dependence check", (mergeq.qdir("proj") / "events.log").read_text())
+
+    def test_mq_order_dependent_without_changed_test_files_is_todays_flake(self):
+        a = self.task("a", {"odep_v.txt": "tests/test_leak.py\n", "tests/notes.txt": "n\n"})
+        self.enqueue(a)
+        self.run_queue()
+        r = self.results()[a.id]
+        self.assertEqual(r["state"], "failed")                                # failed again on the re-run
+        self.assertNotIn("order-dependent", r["detail"])
+        self.assertEqual([bool(x["ids"]) for x in self.runs()], [False, True, False])   # no together run
+        self.assertEqual(mergeq.read("proj")["flakes"], 1)
+
+    def test_mq_order_dependent_in_a_batch_bisects_to_the_culprit(self):
+        a = self.task("a", {"a.txt": "a\n"})
+        b = self.task("b", {"odep_v.txt": "tests/test_leak.py\n", "tests/test_leak.py": "x\n"})
+        self.enqueue(a, b)
+        self.run_queue()
+        res = self.results()
+        self.assertEqual(res[a.id]["state"], "done")
+        self.assertEqual(res[b.id]["state"], "failed")
+        self.assertIn("order-dependent", res[b.id]["detail"])
+        self.assertEqual(mergeq.read("proj")["flakes"], 0)
+        self.assertEqual(self.main_files(), ["README.md", "a.txt"])
+
+    def test_mq_result_cap_thousands_of_failing_ids_stay_small(self):
+        ids = [f"tests/test_big.py::test_{i:05d}_" + "p" * 60 for i in range(3000)]
+        out = str(mergeq.qdir("proj") / "runs" / "b9-1.out")
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-old", "failed", "x" * 50000, failing=list(ids)))
+        mergeq.update("proj", lambda st: st["results"][-1].update(failing=list(ids), detail="y" * 50000))  # pre-cap
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-big", "failed", "suite failed: " + ", ".join(ids),
+                                                           failing=list(ids), out=out))
+        self.assertLess((mergeq.qdir("proj") / "state.json").stat().st_size, 20000)   # 2 x 3000 ids uncapped: >500 KB
+        res = self.results()
+        for t in ("t-old", "t-big"):
+            self.assertEqual(len(res[t]["failing"]), mergeq.FAILING_KEEP)
+            self.assertEqual(res[t]["failing_total"], 3000)
+            self.assertLessEqual(len(res[t]["detail"]), mergeq.DETAIL_MAX)
+        self.assertEqual(res["t-big"]["failing"], ids[:mergeq.FAILING_KEEP])
+        line = mergeq.event_line(res["t-big"])
+        self.assertIn("3000 test(s) failed", line[:240])                     # watch cuts at 240: count and output first
+        self.assertIn(f"suite output: {out}", line[:240])
+        text = orchestrator.merge_status()
+        self.assertIn("3000 test(s) failed", text)
+        self.assertIn(f"suite output: {out}", text)
+
+    def test_mq_result_cap_small_result_unchanged(self):
+        a = self.task("a", {"fail_alpha.txt": "x\n"})
+        self.enqueue(a)
+        self.run_queue()
+        r = self.results()[a.id]
+        self.assertEqual(r["failing"], ["tests/test_x.py::test_alpha"])
+        self.assertNotIn("failing_total", r)
+        self.assertIn("1 test(s) failed", mergeq.event_line(r))
+
+    def test_mq_runs_prune_keeps_running_named_and_newest(self):
+        runs = mergeq.qdir("proj") / "runs"
+        runs.mkdir(parents=True)
+        for i in range(1, 31):
+            for suffix in ("-1.out", "-1-alone.out", "-2.out"):
+                (runs / f"b{i}{suffix}").write_text("x\n")
+        (runs / "notes.txt").write_text("keep\n")
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t1", "failed", "boom", out=str(runs / "b2-1.out")))
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t2", "done", f"merged (suite {runs / 'b4-2.out'})"))
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t3", "failed", "order-dependent: ... (output "
+                                                           f"{runs / 'b6-1-together.out'})"))
+        mergeq.update("proj", lambda st: st.update(running={"id": "b3", "tasks": []}))
+        gone = mergeq.update("proj", lambda st: mergeq.prune_runs("proj", st))
+        left = {f.split("-")[0] for f in os.listdir(runs) if f.endswith(".out")}
+        want = {"b2", "b3", "b4", "b6"} | {f"b{i}" for i in range(26, 31)}
+        self.assertEqual(left, want)
+        self.assertEqual(len(gone), (30 - len(want)) * 3)
+        self.assertTrue((runs / "notes.txt").exists())
+        self.assertTrue((runs / "b3-1-alone.out").exists())                  # every output of the running batch
+
+    def test_mq_runs_prune_when_a_batch_starts(self):
+        runs = mergeq.qdir("proj") / "runs"
+        runs.mkdir(parents=True)
+        for i in range(1, 11):
+            (runs / f"b{i}-1.out").write_text("x\n")
+        mergeq.update("proj", lambda st: st.update(seq=20))
+        a = self.task("a", {"a.txt": "a\n"})
+        self.enqueue(a)
+        self.run_queue()
+        left = sorted(os.listdir(runs))
+        self.assertNotIn("b1-1.out", left)
+        self.assertIn("b10-1.out", left)
+        self.assertIn("b21-1.out", left)                                     # the batch's own output
+        self.assertIn("runs/ pruned", (mergeq.qdir("proj") / "events.log").read_text())
 
     def test_mq_bisect_finds_the_culprit_and_innocents_merge_after_their_exact_run(self):
         a, b, c = (self.task("a", {"a.txt": "a\n"}), self.task("b", {"fail_b.txt": "b\n"}),
@@ -601,6 +766,40 @@ class TestMQRunnerAndEvents(MQBase):
         self.assertIn(f"merge:conflict:proj:", " ".join(s for i in items for s in i.get("signals") or ()))
         board_text, _ = orchestrator.board(self.cfg)
         self.assertIn(f"{a.id}: merge_done", board_text)
+
+    def test_mq_latest_result_failed_then_done_is_one_item(self):
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "failed", "suite failed: x"))
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-b", "conflict", "does not merge"))
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "done", "merged into main"))
+        got = mergeq.items()
+        self.assertEqual([(i["id"], i["attention"].split(": ")[1]) for i in got],
+                         [("t-b", "merge_conflict"), ("t-a", "merge_done")])
+        self.assertEqual(len([r for r in mergeq.read("proj")["results"] if r["task"] == "t-a"]), 2)  # status keeps both
+        lines = []
+        with mock.patch.object(orchestrator, "eureka_caller", return_value=("factory", None)):
+            cli_watch.watch(self.cfg, rounds=1, window=False, out=lines.append)
+        text = "\n".join(lines)
+        self.assertIn("t-a: merge_done", text)
+        self.assertNotIn("t-a: merge_failed", text)                          # a new watch replays no stale result
+
+    def test_mq_latest_result_old_newest_hides_the_task(self):
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "failed", "suite failed: x"))
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "done", "merged"))
+        later = time.time() + mergeq.EVENT_HOURS * 3600 + 60
+        self.assertEqual(mergeq.items(now=later), [])
+
+    def test_mq_latest_result_watch_prints_each_result_as_it_lands(self):
+        mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "failed", "suite failed: x"))
+        lines, calls = [], []
+
+        def sleep(_):                                                       # between rounds: the re-run merges it
+            calls.append(1)
+            if len(calls) == 1:
+                mergeq.update("proj", lambda st: mergeq.add_result(st, "t-a", "done", "merged into main"))
+        with mock.patch.object(orchestrator, "eureka_caller", return_value=("factory", None)):
+            cli_watch.watch(self.cfg, rounds=3, window=False, out=lines.append, sleep=sleep)
+        merge = [x for x in lines if x.startswith("t-a: merge_")]
+        self.assertEqual([x.split(": ")[1] for x in merge], ["merge_failed", "merge_done"])
 
     def test_mq_watch_holds_a_task_end_until_its_merge_line(self):
         a = self.task("a", {"a.txt": "a\n"})

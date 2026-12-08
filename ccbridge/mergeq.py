@@ -14,6 +14,10 @@ import time
 from . import config, jobs
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
+FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
+DETAIL_MAX = 1500                       # characters of a result's detail
+RUNS_KEEP = 5                           # newest batches whose suite outputs stay in runs/ even when nothing names them
+RUN_RE = re.compile(r"^(b\d+)-[^/]*\.out$")
 EVENT_HOURS = 24                        # a result is a tick / watch event this long
 EVENTS = {"done": "merge_done", "failed": "merge_failed", "refused": "merge_failed", "mismatch": "merge_failed",
           "conflict": "merge_conflict"}
@@ -76,11 +80,50 @@ def log_event(name, text):
         fh.write(f"{jobs.now_iso()} {text}\n")
 
 
+def _capped(r):
+    """A result within its bounds: at most FAILING_KEEP failing ids (`failing_total`: how many failed), DETAIL_MAX
+    characters of detail. The suite output (`out`) holds them all."""
+    r = dict(r)
+    ids = r.get("failing")
+    if isinstance(ids, list) and len(ids) > FAILING_KEEP:
+        r["failing_total"], r["failing"] = max(len(ids), int(r.get("failing_total") or 0)), ids[:FAILING_KEEP]
+    d = r.get("detail")
+    if isinstance(d, str) and len(d) > DETAIL_MAX:
+        r["detail"] = d[:DETAIL_MAX - 30] + f"... ({len(d)} chars, cut)"
+    return r
+
+
 def add_result(st, task, state, detail, **extra):
-    """A task's outcome (done / failed / refused / conflict), newest last; an event for its owner."""
+    """A task's outcome (done / failed / refused / conflict), newest last; an event for its owner. Every kept result
+    is capped (`_capped`: also those stored before the caps)."""
     st["seq"] = int(st.get("seq") or 0) + 1
-    st["results"] = (st.get("results") or [])[-(RESULTS_KEEP - 1):] + [
-        dict(extra, task=task, state=state, detail=detail, seq=st["seq"], ts=time.time(), when=jobs.now_iso())]
+    st["results"] = [_capped(r) for r in (st.get("results") or [])[-(RESULTS_KEEP - 1):]] + [_capped(
+        dict(extra, task=task, state=state, detail=detail, seq=st["seq"], ts=time.time(), when=jobs.now_iso()))]
+
+
+def prune_runs(name, st):
+    """Delete suite outputs (`runs/b<N>-*.out`) of batches neither running nor named by a kept result (its `out` or
+    detail), except the RUNS_KEEP newest. Never another file. -> names removed."""
+    keep = {(st.get("running") or {}).get("id")}
+    for r in st.get("results") or ():
+        for text in (r.get("out") or "", r.get("detail") or ""):
+            keep.update(re.findall(r"\b(b\d+)-\d+[^/\s]*\.out\b", str(text)))
+    d = qdir(name) / "runs"
+    try:
+        files = [(f, RUN_RE.match(f).group(1)) for f in os.listdir(d) if RUN_RE.match(f)]
+    except OSError:
+        return []
+    batches = sorted({b for _, b in files}, key=lambda b: int(b[1:]))
+    keep.update(batches[-RUNS_KEEP:])
+    gone = []
+    for f, b in files:
+        if b not in keep:
+            try:
+                os.unlink(d / f)
+                gone.append(f)
+            except OSError:
+                pass
+    return gone
 
 
 def told_since(st, since):
@@ -187,18 +230,26 @@ def ensure_all():
 
 # --- events for tick / watch --------------------------------------------------------------------------------------
 def event_line(r):
+    """`<task>: <event>: [<n> test(s) failed; suite output: <path>;] <detail>`: count and output first (watch cuts
+    a long line)."""
     ev = EVENTS.get(r["state"], "merge_failed")
-    out = f" (suite output: {r['out']})" if r.get("out") else ""
-    return f"{r['task']}: {ev}: {r.get('detail') or r['state']}{out}"
+    n = int(r.get("failing_total") or len(r.get("failing") or ()))
+    head = ([f"{n} test(s) failed"] if n else []) + ([f"suite output: {r['out']}"] if r.get("out") else [])
+    return f"{r['task']}: {ev}: " + "".join(h + "; " for h in head) + f"{r.get('detail') or r['state']}"
 
 
 def items(now=None):
-    """One board item per recent result (EVENT_HOURS): id = the task (so `watch --task` delivers it to its owner),
-    signal `merge:<state>:<seq>` (once per result), its line in `lines`."""
+    """One board item per task: its newest result (by `seq`) when recent (EVENT_HOURS); an older result of the task
+    is superseded. id = the task (so `watch --task` delivers it to its owner), signal `merge:<state>:<seq>` (once
+    per result: a watch running while results land prints each), its line in `lines`."""
     now = now or time.time()
     out = []
     for n in names():
+        newest = {}
         for r in read(n).get("results") or ():
+            if int(r.get("seq") or 0) >= int(newest.get(r["task"], {}).get("seq") or 0):
+                newest[r["task"]] = r
+        for r in sorted(newest.values(), key=lambda r: int(r.get("seq") or 0)):
             if now - float(r.get("ts") or 0) > EVENT_HOURS * 3600:
                 continue
             sig, line = f"merge:{r['state']}:{n}:{r['seq']}", event_line(r)

@@ -5,10 +5,12 @@ runs each through `orchestrator.finish_prepare` (every refusal check, teardown, 
 finish's own code), merges those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's
 full suite there once (serially), and only then moves main, once, by fast-forwarding it to that tested commit;
 `finish_close` ends each task. Main is never moved for part of a batch: any refusal or error leaves main as it was,
-that task leaves the batch with its reason and the rest are re-tested. A red batch: the failing tests alone first
-(pass = flake, counted, the batch re-run once), then one task fails, several are bisected; innocent tasks merge
-after a passing run of exactly what is merged. Main moved by anything else, or a task changed since its test:
-re-test first. A prepared task that is not merged stays in review, finishable (its worktree and branch kept)."""
+that task leaves the batch with its reason and the rest are re-tested. A red batch: the failing tests alone first,
+then (they pass) together with the batch's changed test files in one session (pass, or no changed test file: a
+flake, counted, the batch re-run once; fail: order-dependent, red). Red: one task fails, several are bisected;
+innocent tasks merge after a passing run of exactly what is merged. Main moved by anything else, or a task changed
+since its test: re-test first. A prepared task that is not merged stays in review, finishable (its worktree and
+branch kept)."""
 import os
 import sys
 import time
@@ -27,7 +29,7 @@ class Run:
     def __init__(self, cfg, name, bid, repo, branch):
         self.cfg, self.name, self.id, self.repo, self.branch = cfg, name, bid, repo, branch
         self.dir = mergeq.qdir(name)
-        self.wt, self.n, self.out = self.dir / "wt", 0, None
+        self.wt, self.n, self.out, self.order_dep = self.dir / "wt", 0, None, None
         (self.dir / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def note(self, text):
@@ -50,13 +52,41 @@ class Run:
         tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
         cmd, limit = mergeq.suite_command(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
         ok, ids = mp.run_suite(cmd, self.wt, out, limit)
+        if check_flake:
+            self.order_dep = None
         if not ok and check_flake and ids:
             alone = self.dir / "runs" / f"{self.id}-{self.n}-alone.out"
-            if mp.run_suite(cmd, self.wt, alone, limit, ids)[0]:
+            if mp.run_suite(cmd, self.wt, alone, limit, ids)[0] and self._together(cmd, limit, ids, base, head):
                 self.note(f"flake: {len(ids)} failing test(s) passed alone ({', '.join(ids[:5])}); batch re-run once")
                 mergeq.update(self.name, lambda st: st.update(flakes=int(st.get("flakes") or 0) + 1))
                 return self.test(base, entries)
         return ok, (tested if ok else None), ids, {}
+
+    def _together(self, cmd, limit, ids, base, head):
+        """Failing tests that passed alone, again in ONE session with the batch's changed test files (path order).
+        -> True: a flake (they pass, only other tests fail, or no test file changed); False: order-dependent
+        (`self.order_dep` names the ids that failed again)."""
+        try:
+            files = mp.changed_tests(self.wt, base, head)
+        except (worktree.GitError, OSError) as ex:      # no list: today's flake handling (red is not hidden)
+            self.note(f"changed test files unknown ({ex}): no order-dependence check")
+            files = []
+        if not files:
+            return True
+        out = self.dir / "runs" / f"{self.id}-{self.n}-together.out"
+        ok, failing = mp.run_suite(cmd, self.wt, out, limit, mp.together_ids(ids, files))
+        failing = set(failing)
+        again = [i for i in ids if i in failing]        # only the ids that failed: another failure says nothing
+        if ok or not again:
+            return True                                 # (the batch re-run still gates the merge)
+        self.order_dep = (f"order-dependent: {len(again)} failing test(s) pass alone ({', '.join(again[:5])}) "
+                          f"but fail in one session with the batch's changed test files ({', '.join(files[:5])}"
+                          f"{', ...' if len(files) > 5 else ''}): not a flake (output {out})")
+        self.note(self.order_dep + "; no batch re-run")
+        return False
+
+    def why(self, text):
+        return f"{self.order_dep}; {text}" if self.order_dep else text     # first: DETAIL_MAX keeps the head
 
 
 def _result(name, e, state, detail, **extra):
@@ -90,6 +120,9 @@ def take(name, n):
             st["seq"] = int(st.get("seq") or 0) + 1
             st["running"] = {"id": f"b{st['seq']}", "entries": batch, "since": jobs.now_iso(), "since_ts": time.time(),
                              "tasks": [e["task"] for e in batch], "base": None, "out": None}
+            gone = mergeq.prune_runs(name, st)          # under the state's flock: no batch starts meanwhile
+            if gone:
+                mergeq.log_event(name, f"runs/ pruned: {len(gone)} old suite output(s)")
         return batch, (st["running"] or {}).get("id")
     return mergeq.update(name, fn)
 
@@ -160,12 +193,13 @@ def _prepare(run, entries):
 def _red(run, base, entries, ids):
     """A red batch. -> (the entries whose exact set passed, its test), the culprits failed, the untested rest queued."""
     if len(entries) == 1:
-        _result(run.name, entries[0], "failed", f"suite failed: {', '.join(ids[:8]) or 'see the output'}",
+        _result(run.name, entries[0], "failed", run.why(f"suite failed: {', '.join(ids[:8]) or 'see the output'}"),
                 failing=ids, **({"out": str(run.out)} if run.out else {}))
         return [], None
     ok, tested, culprits, rest = _isolate(run, base, [], None, entries, (ids, run.out))
     for e, (fids, out) in culprits:
-        _result(run.name, e, "failed", f"suite failed with it (bisected): {', '.join(fids[:8]) or 'see the output'}",
+        _result(run.name, e, "failed", run.why(f"suite failed with it (bisected): "
+                                              f"{', '.join(fids[:8]) or 'see the output'}"),
                 failing=fids, **({"out": str(out)} if out else {}))
     if rest:
         run.note(f"untested after bisection, back to the queue: {', '.join(e['task'] for e in rest)}")

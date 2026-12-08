@@ -59,6 +59,21 @@ def tree_of(wt):
     return _git(["write-tree"], wt).decode().strip()
 
 
+def changed_tests(wt, base, head):
+    """Test files (`tests/.../test_*.py`, `*_test.py`) changed from `base` to `head` and present at `head`, in path
+    order (the order the suite collects them)."""
+    out = _git(["diff", "--name-only", "--no-renames", base, head, "--", "tests"], wt).decode(errors="replace")
+    names = {x.strip() for x in out.splitlines() if x.strip()}
+    return sorted(x for x in names if x.endswith(".py") and (os.path.basename(x).startswith("test_") or
+                  x.endswith("_test.py")) and os.path.isfile(os.path.join(str(wt), x)))
+
+
+def together_ids(ids, files):
+    """`ids` and `files` for one session in path order (a stable sort by file: ids keep their collection order); an
+    id of one of `files` runs with its file."""
+    return sorted([i for i in ids if i.split("::")[0] not in files] + list(files), key=lambda x: x.split("::")[0])
+
+
 def rerun_argv(argv, wt, ids):
     """The suite command for just `ids`: its trailing relative path arguments that exist in the tree (pytest's
     `tests`) are replaced by the ids."""

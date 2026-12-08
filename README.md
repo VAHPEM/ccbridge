@@ -837,7 +837,8 @@ page cannot open, stop or close it, only restart it (its Restart button). With t
 keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule
 for Ve's own orchestrator, not a sandbox.
-Not taken 5 min after `req new` while the pane runs: `req_untaken` in `watch` and `tick` (answer its folder-trust prompt).
+Not taken 5 min after `req new` while the pane runs: `req_untaken` in `watch` and `tick` (answer its folder-trust prompt);
+quiet while the pane, having run a turn since it started, works another REQ of the repo.
 The Eureka pane never sees a worker's wiring (its cwd is the checkout). A task on a repo whose Eureka pane is open
 takes a worktree ("Eureka pane of R runs: worktree"); `--worktree no` there is refused. Opening the pane while a
 checkout-mode task is open on the repo, or the checkout still holds beacon wiring no task explains (a failed

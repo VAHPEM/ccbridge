@@ -19,7 +19,7 @@ from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
 from ccbridge import cli_board, cli_watch, config, eureka_store as store, jobs, orch_reqtasks, orchestrator  # noqa: E402
-from ccbridge import tasks  # noqa: E402
+from ccbridge import orch_base, tasks, termsess, webterm  # noqa: E402
 from test_eureka_store import BRIEF  # noqa: E402
 
 
@@ -127,6 +127,77 @@ class FactoryEvents(WatchBase):
         self.assertTrue(any(ln.startswith(t.id) for ln in lines), lines)       # no pane: the Factory handles it
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
             self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(t.id)], [])
+
+
+class UntakenBusy(WatchBase):
+    """No `req_untaken` while Eureka works another REQ of the same repo and its pane has run a turn since it started
+    (so it is not stuck at a prompt)."""
+    def old_req(self, **kw):
+        rid = self.experiment(rule=False, **kw)
+        doc = store.read_req(rid)
+        doc["created"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3600))   # now_iso format
+        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        return rid
+
+    def pane(self, turn=60):
+        """A live Eureka pane of the repo (only its host's identity faked), whose last turn came `turn` s after its
+        host started (None: no turn yet, as at a startup prompt)."""
+        d = termsess.pane_path(webterm.repo_key(str(self.repo)), termsess.EUREKA_PANE)
+        d.mkdir(parents=True, exist_ok=True)
+        started = time.time() - 600
+        jobs.write_json(d / "state.json", {"repo": os.path.realpath(self.repo), "started": started})
+        jobs.write_json(d / "activity.json", {} if turn is None else {"turn": started + turn})
+        return mock.patch.object(orch_base, "_known_pane_hosts", return_value={4242: (d, "tag", "start")})
+
+    def untaken(self, turn=60):
+        """-> the REQ ids a Factory watch (pane running) prints `req_untaken` for."""
+        with self.pane(turn):
+            return sorted(ln.split(":")[0] for ln in watch_lines() if ": req_untaken: " in ln)
+
+    def test_untaken_busy_working(self):
+        waiting, taken = self.old_req(), self.old_req(question="Is old faster?")
+        self.assertEqual(self.untaken(), sorted([waiting, taken]))
+        store.transition(taken, "working", "eureka")
+        self.assertEqual(self.untaken(), [])
+
+    def test_untaken_busy_input_required_keeps_the_other_lines(self):
+        waiting, taken = self.old_req(), self.old_req(question="Is old faster?")
+        store.transition(taken, "working", "eureka")
+        self.ok("req", "ask", taken, "--question", "Which task set?")
+        self.assertEqual(store.read_req(taken)["state"], "input_required")
+        with self.pane():
+            lines = watch_lines()
+        self.assertEqual([ln.split(": ")[:2] for ln in lines if ln.startswith("REQ-")], [[taken, "req_input"]], lines)
+        with self.pane(), eureka(self.repo):
+            self.assertTrue(any(ln.startswith(f"{waiting}: req_new: ") for ln in watch_lines()))
+
+    def test_untaken_busy_idle_repo_still_warns(self):
+        waiting, ended = self.old_req(), self.old_req(question="Is old faster?")
+        store.transition(ended, "canceled", "factory", "the question is moot now")
+        self.assertEqual(self.untaken(), [waiting])
+
+    def test_untaken_busy_in_another_repo_does_not_silence(self):
+        waiting, elsewhere = self.old_req(), self.old_req(question="Is old faster?")
+        store.transition(elsewhere, "working", "eureka")
+        other = os.path.realpath(self.other_repo())
+        store.update_req(elsewhere, lambda d: d.update(repo=other))
+        self.assertEqual(self.untaken(), [waiting])
+
+    def test_untaken_fresh_pane_without_a_turn_warns_despite_a_working_req(self):
+        waiting, left_over = self.old_req(), self.old_req(question="Is old faster?")
+        store.transition(left_over, "working", "eureka")        # by an earlier pane; the new one sits at a prompt
+        self.assertEqual(self.untaken(turn=None), [waiting])
+        self.assertEqual(self.untaken(), [])                    # it ran a turn: at no prompt
+
+    def test_untaken_fresh_pane_turn_before_its_host_started_does_not_count(self):
+        waiting, left_over = self.old_req(), self.old_req(question="Is old faster?")
+        store.transition(left_over, "working", "eureka")
+        self.assertEqual(self.untaken(turn=-60), [waiting])
+        self.assertEqual(self.untaken(turn=0), [])
+
+    def test_untaken_fresh_pane_that_ran_a_turn_still_warns_when_no_req_is_worked(self):
+        waiting = self.old_req()
+        self.assertEqual(self.untaken(), [waiting])
 
 
 def open_req(repo, rid="REQ-90"):

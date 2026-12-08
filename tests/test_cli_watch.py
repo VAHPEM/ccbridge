@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import cli, cli_watch, jobs, orchestrator, tasks  # noqa: E402
+from ccbridge import cli, cli_watch, eureka_store, jobs, orch_reqtasks, orchestrator, tasks  # noqa: E402
 
 
 def item(tid, signals, attention="", status="running", wff=False):
@@ -177,6 +177,108 @@ class TestWatchEvents(Base):
     def test_watch_events_unknown_task_exit_2(self):
         with mock.patch.object(orchestrator, "tick_items", return_value=("", [])):
             self.assertEqual(cli.main(["watch", "--task", "nope-x", "--rounds", "1"]), 2)
+
+
+def put_req(rid, state="submitted", repo="/nowhere/repo", **more):
+    doc = dict({"id": rid, "repo": repo, "state": state, "created": jobs.now_iso(), "updated": jobs.now_iso(),
+                "ack": None, "input": [], "tasks": [], "blocks": []}, **more)
+    d = eureka_store.req_dir(rid)
+    d.mkdir(parents=True, exist_ok=True)
+    jobs.write_json(d / "req.json", doc)
+
+
+def pane_item(repo, pane):
+    sig = f"pane:stuck:k:{pane}:1.000"
+    return {"id": f"pane:k:{pane}", "kind": "pane", "status": "stuck", "repo": repo, "attention": "", "signals": [sig],
+            "waits_for_finish": False, "lines": {sig: f"pane {pane} of {os.path.basename(repo)}: stuck"}}
+
+
+CLOSED = "watch: every watched REQ is acked or canceled"
+
+
+class TestWatchReq(Base):
+    ASKED = [{"question": "which set?", "answer": None}]
+
+    def test_watch_req_only_those_reqs_and_no_task_or_merge_items(self):
+        old = "2020-01-01T00:00:00+0000"
+        put_req("REQ-1", "completed", verdict="reject")
+        put_req("REQ-2", "input_required", input=self.ASKED)
+        put_req("REQ-3", "completed", verdict="adopt")              # not watched
+        put_req("REQ-4", created=old, updated=old)                  # no pane for years
+        put_req("REQ-5", repo="/other/repo", created=old)           # untaken: its pane runs, nothing worked there
+        merge = {"id": "t9", "kind": "merge", "signals": ["merge:1"], "lines": {"merge:1": "t9: merge_done"}}
+        others = [item("t1", ["q:Q1"]), merge, item("audit-followup:k", ["audit:x"], "audit follow-up")]
+        with mock.patch.object(orch_reqtasks, "pane_alive", side_effect=lambda repo: repo == "/other/repo"):
+            rc, out, calls = self.run_watch([others, []], req_ids={"REQ-1", "REQ-2", "REQ-4", "REQ-5"})
+        self.assertEqual((rc, len(calls)), (0, 2))                  # still open: the rounds ran out
+        self.assertEqual([x.split(": ")[:2] for x in out],
+                         [["REQ-1", "req_done"], ["REQ-2", "req_input"], ["REQ-4", "req_nopane"],
+                          ["REQ-5", "req_untaken"]], out)
+
+    def test_watch_req_budget_line(self):
+        put_req("REQ-1", "working", tasks=["t0"])
+        put_req("REQ-2", "working", tasks=["t0"])
+        with mock.patch.object(orch_reqtasks, "exhausted", return_value=True):
+            _, out, _ = self.run_watch([[]], req_ids={"REQ-2"})
+        self.assertEqual([x.split(": ")[:2] for x in out], [["REQ-2", "req_budget_exhausted"]], out)
+
+    def test_watch_req_ends_once_every_one_is_acked_or_canceled(self):
+        put_req("REQ-1", "completed", verdict="reject")
+        put_req("REQ-2", "working")
+        steps = [lambda: None,
+                 lambda: put_req("REQ-1", "completed", verdict="reject", ack={"none": True}),
+                 lambda: put_req("REQ-2", "failed"),            # failed, not acked: req_done, watch goes on
+                 lambda: put_req("REQ-2", "canceled")]
+        out = []
+
+        def sleep(_s):
+            steps.pop(0)()
+        steps.pop(0)
+        with mock.patch.object(orchestrator, "tick_items", return_value=("", [])) as tick:
+            rc = cli_watch.watch({}, req_ids={"REQ-1", "REQ-2"}, interval=0, rounds=10, out=out.append, sleep=sleep)
+        self.assertEqual((rc, tick.call_count), (0, 4))
+        self.assertEqual(out[-1], CLOSED)
+        self.assertEqual([x.split(":")[0] for x in out[:-1]], ["REQ-1", "REQ-2", "REQ-2"], out)
+        self.assertEqual(out.count(CLOSED), 1)
+
+    def test_watch_req_unknown_id_exit_2_before_the_first_round(self):
+        put_req("REQ-1")
+        with mock.patch.object(orchestrator, "tick_items", return_value=("", [])) as tick:
+            for bad in ("REQ-9", "nope", "-x", " "):
+                self.assertEqual(cli.main(["watch", "--req", "REQ-1", f"--req={bad}", "--rounds", "1"]), 2, bad)
+        tick.assert_not_called()
+
+    def test_watch_req_cli_repeatable_and_short_ids(self):
+        put_req("REQ-1", "canceled", ack={"none": True})
+        put_req("REQ-2", "canceled", ack={"none": True})
+        ns = cli.build_parser().parse_args(["watch", "--req", "REQ-1", "--req", "2"])
+        self.assertEqual(ns.req, ["REQ-1", "2"])
+        with mock.patch.object(cli_watch, "watch", return_value=0) as watch:
+            self.assertEqual(cli.main(["watch", "--req", "req-1", "--req", "2"]), 0)
+        self.assertEqual(watch.call_args.kwargs["req_ids"], {"REQ-1", "REQ-2"})
+
+    def test_watch_req_with_task_ends_only_when_both_are_over(self):
+        t1 = tasks.new_task("one", repo="/the/repo")
+        put_req("REQ-1", "working", repo="/the/repo")
+        put_req("REQ-2", "completed", repo="/the/repo", verdict="adopt")     # the task's repo, not watched
+        jobs.write_json(t1.p("task.json"), dict(t1.data, status="done"))
+        rc, out, calls = self.run_watch([[item(t1.id, ["q:Q1"]), item("t-other", ["q:Q1"])], []],
+                                        task_ids={t1.id}, req_ids={"REQ-1"}, rounds=2)
+        self.assertEqual((rc, len(calls)), (0, 2))                           # the REQ is open: no early exit
+        self.assertEqual(out, [f"{t1.id}: open question Q1: `ccbridge questions {t1.id}`", f"{t1.id}: task done"])
+        put_req("REQ-1", "canceled", repo="/the/repo", ack={"none": True})
+        rc, out, calls = self.run_watch([[]], task_ids={t1.id}, req_ids={"REQ-1"}, rounds=5)
+        self.assertEqual((rc, len(calls)), (0, 1))
+        self.assertEqual(out, [f"{t1.id}: task done",
+                               "watch: every watched task is finished and every watched REQ is acked or canceled"])
+
+    def test_watch_req_stuck_eureka_pane_of_its_open_repo(self):
+        put_req("REQ-1", "working", repo="/the/repo")
+        put_req("REQ-2", "completed", repo="/done/repo", verdict="reject")
+        panes = [pane_item("/the/repo", 7), pane_item("/the/repo", 1), pane_item("/done/repo", 7),
+                 pane_item("/other/repo", 7)]
+        _, out, _ = self.run_watch([panes], req_ids={"REQ-1", "REQ-2"})
+        self.assertEqual([x for x in out if x.startswith("pane")], ["pane 7 of repo: stuck"], out)
 
 
 if __name__ == "__main__":

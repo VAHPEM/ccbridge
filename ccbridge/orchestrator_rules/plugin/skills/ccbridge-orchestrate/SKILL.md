@@ -110,14 +110,14 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 
 ## 4. Supervise until done
 - Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`
-  (only your own ids). It prints ONE line per event that needs you (open question, candidate to verify, proposed
-  problem, job ended / needs orchestrator, stall, task done), nothing otherwise, never the same event twice within
-  one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
-  `questions`, `problems`, `digest`), wait again. No `/loop`, reminders or `tick --wait` loops while
+  (only your own ids; REQ events only: `watch --req REQ-<n>`). It prints ONE line per event that needs you (open
+  question, candidate to verify, proposed problem, job ended / needs orchestrator, stall, task done), never the same
+  event twice within one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
+  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops while
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays pending and finished-task done lines: check your notes before acting.
-  Stop it before the final report. A filter on it: `command grep --line-buffered` or none (the shell's `grep` is a
-  ugrep wrapper that can hold the last line).
+  Stop it before the final report. A filter on it: `command grep --line-buffered` or none (the shell's `grep` can hold
+  the last line).
 - **Automatic round** (config `auto_round` for the repo; off by default): `tick` / `watch` apply a finished `review new`
   review and continue a task whose only next step is `continue`, after you logged a decision and `auto_round_grace`
   (120 s) passed (when: `reference.md`, section 4). Lines `<task>: auto: ...`; a failed one: not retried, do
@@ -195,12 +195,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   "..."]` (`auto_round`: by itself, no `--skip`; results in the implementer's `## Round N`) runs each demo on a copy of
   the tree; a reproduced finding becomes a problem (verify: the demo prints FIXED, its tests pass), then `## Round N`, the implementer continued, the review finished `--no-commit`. Check what it
   reports not reproduced; on a `next:` line do it (a re-run keeps applied ones). Review important fix rounds too.
+  An in-job reviewer subagent is no substitute (REQ-20: recall 0.50 vs 0.75).
 - Only when `review new` cannot be used: a hand-written review spec (`reference.md`, section 6). Its spec carries
   demos and related tests only (never the whole suite).
 - A/B experiment on: reviews, docs, research, design / concurrency / security tasks take `--no-ab`.
 
 ## 7. Token discipline
-- Wait with Monitor + `ccbridge watch`; read digests, `questions`, `problems`, a `board` line per task; never raw logs or
+- Read digests, `questions`, `problems`, a `board` line per task; never raw logs or
   whole files; long reading is a worker task.
 - Past ~150k tokens: `/compact` with a note, or new conversation after a handoff in your notes: plan, task ids + state, next actions.
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
@@ -210,13 +211,12 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `ccbridge task new --model <model>` sets a worker's model. The generated rules stay byte-stable (prompt
   cache): never ask for timestamps or changing lists in them.
 - A resumed session keeps its old model unless `--model` is passed. Keep reasoning in notes, `task note`, the plan ledger, not the conversation.
-- Ledger state cheaply: `reference.md`, section 7. Long checks: scripts in `~/.ccbridge/briefs/checks/`, output in `~/.ccbridge/scratch/`.
+- Cheap ledger state, load tests: `reference.md`, section 7. Long checks: scripts in `~/.ccbridge/briefs/checks/`, output in `~/.ccbridge/scratch/`.
 - Workers: watch `ctx` on `board`; far over the limit: `stop` at a checkpoint, `task continue`; split growing tasks.
 - A test list from a glob: zsh `setopt nullglob`, and refuse an empty list (pytest given none runs the WHOLE suite).
-- Load tests: `reference.md`, section 7.
 
 ## 8. Single jobs (no beacon)
-`ccbridge run` / `wait` / `status` / `digest` / `resume`: read `reference.md` (here), section 8, first.
+`ccbridge run` / `wait` / `status` / `digest` / `resume`: read `reference.md`, section 8, first.
 
 ## 9. Failures
 `failed` -> the digest shows stderr; `lost` -> `task continue <task> --note ...`. After a Mac restart jobs show `lost`
@@ -313,12 +313,12 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   only once the question is moot.
 - **After deployment**: record the real numbers result.json predicted:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
-- `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken`: a folder-trust or "New MCP server" prompt waits;
-  only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart --repo R`; 1-6: Ve.
+- Eureka takes REQs oldest first. `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a
+  turn and works another REQ): a trust or "New MCP server" prompt waits; only Ve answers it. "last turn cut by
+  an API error": pane 7 `ccbridge eureka restart --repo R`; 1-6: Ve.
 
 ## 15. Lessons
-More (`dontAsk` rules, Desktop Commander waits, split contracts, contract-change demos, `--mast` / `plan link` traps):
-`reference.md`, section 15.
+More (`dontAsk`, split contracts, `--mast`, `plan link`): `reference.md`, section 15.
 - Tests pinning counts, key sets, paths or read files go in the changing task's write set.
 - Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
 - Check files: not `/tmp`.

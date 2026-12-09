@@ -151,8 +151,14 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** `tests/conftest.py` fails a test when the real `~/.ccbridge/term/` has gained entries since the suite
   started; the live board and Ve's panes write there, so a suite run during Terminal use showed dozens of errors
   (21 and 31 on 29 Nov).
-- **Rule:** re-run the suite when the Terminal tab is idle before treating such errors as real. The guard stays strict
-  on purpose: a relaxed version was refused as weakening oversight.
+- **Rule (fixed 9 Dec):** `termsess.pane_dir` writes `owner.json` (its maker's ancestry, `proctree.ancestry`) into a
+  pane dir of the real home before the dir appears; the guard skips a new dir only on positive evidence: a chain
+  without this pytest (pid + start) that holds the board server (graph-server.pid, running `-m ccbridge.graphserver`)
+  or a board pane's host (state.json). A chain read by ppid stops at a double fork, so "this run absent" alone would
+  pass a detached test child (review F1). One moved by a repo rename (same inode) is not counted; an unreadable owner,
+  a chain with neither, or any other name still fails (`tests/term_guard.py`, `tests/test_term_guard_live.py`). The
+  fix needs the board restarted onto the merged code (the merge queue does it; a hand merge needs `ccbridge serve`):
+  until then a board pane still trips it, so re-run then, as before.
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
@@ -424,7 +430,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   whole suite runs on the same Mac. `tests/conftest.py`'s L1 guard compares that folder to its snapshot from the
   suite's start, so every later test errors at teardown.
 - **Showed up:** 3 Dec, 475 errors; the suite was re-run.
-- **Rule:** run live checks before or after a suite, never during one.
+- **Rule:** since 9 Dec a pane the board makes is not counted (owner.json, section above); only a board server not yet
+  restarted onto that code still trips it, so run live checks outside a suite until it is.
 
 ## Split a lazily loaded page script behind its own loader
 - **Trap:** splitting a lazily loaded file (`term.js`) and listing the parts in `index.html`: every page loaded them,
@@ -867,6 +874,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ### `Terminal guard (L1)` errors in a queue batch
 - **Showed up:** hundreds of teardown errors (`new entries in the real ~/.ccbridge/term`) after a Terminal-tab pane was
   created during the ~16 minute suite. Not a code failure: enqueue again ("A live Terminal check during a whole suite").
+  Since 9 Dec only a board server on older code causes it; errors with the board on current code mean a test leaked.
 
 ### A check script that fails at once
 - **Trap:** waiting out a long check unread. **Showed up:** a patch that did not apply cost a 17 minute wait.

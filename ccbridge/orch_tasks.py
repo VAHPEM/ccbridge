@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, config, jobs, ledgerio, mast, mast_guard, mast_protect, resources, tasks, view, worktree
+from . import ab_experiment, config, ext, jobs, ledgerio, resources, tasks, untrusted, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, chrome_fields, display_command
 from .orch_base import (
@@ -13,9 +13,24 @@ from .orch_base import (
     refuse_inside_worker, run_steps, setup_step, write_graph
 )
 from .orch_finish import backups_in, is_wired
-# check_mast is re-exported: orchestrator.check_mast
-from .orch_mast import auto_log, check_mast, hold_check, kept_on_failure, link_warning, _wire_mast  # noqa: F401
-from . import eureka_pane, orch_mast, orch_problems, orch_reqtasks, orch_trigger
+from .untrusted import auto_log, kept_on_failure
+from . import eureka_pane, orch_problems, orch_reqtasks, orch_trigger
+
+
+# --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
+def _mast(t):
+    """A --mast task's start / continue: refused (OrchestratorError) when the Mast plugin is absent or broken."""
+    if t.data.get("mast"):
+        _mast_hook(f"task {t.id} runs with Mast", None)
+
+
+def _mast_hook(why, name, *a):
+    """Mast hook `name` (None: only required): a refusal (plugin absent / broken, the hook raised) -> OrchestratorError;
+    an OrchestratorError of the hook's own passes unchanged."""
+    try:
+        return untrusted.hook(why, name, *a, keep=(OrchestratorError,)) if name else ext.require_mast(why)
+    except untrusted.MastRefused as e:
+        raise OrchestratorError(str(e)) from e
 
 
 # --- tasks ---------------------------------------------------------------------------------------
@@ -27,7 +42,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
     `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up).
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
-    `mast_auto`: the automatic Mast decision (`orch_mast.auto_decide`), kept in task.json and logged in decisions.md.
+    `mast_auto`: the automatic Mast decision (`untrusted.auto_decide`), kept in task.json and logged in decisions.md.
     `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
     `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
@@ -35,7 +50,12 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     refuse_inside_worker()
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
-    mast_info = check_mast(cfg, mast_policy, allow_labhand)
+    why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
+    try:
+        mast_info = untrusted.check_mast(cfg, mast_policy, allow_labhand, why_mast)
+        untrusted.require_info(mast_auto, mast_info)
+    except untrusted.MastRefused as e:
+        raise OrchestratorError(str(e)) from e
     try:
         holds = resources.parse(list(holds or ()) + ([resources.MAC] if allow_mac else []))
     except resources.ResourceError as e:
@@ -54,8 +74,11 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top)
     sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
-    mast_auto = orch_mast.repo_test_check(mast_auto, top, can_wt)     # --repo-test commits: before the task exists
-    held = mast_protect.held_by(top, mast_info["policy"], mast_info.get("bin"), bhome) if mast_info else []
+    try:
+        mast_auto = untrusted.repo_test_check(mast_auto, top, can_wt)     # --repo-test commits: before the task exists
+    except untrusted.MastRefused as e:
+        raise OrchestratorError(str(e)) from e
+    held = _mast_hook(why_mast, "held_by", top, mast_info, bhome) if mast_info else []
     mode = mode if mode is not None else cfg["permission_mode"]
     with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
         use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
@@ -88,7 +111,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
         lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})"
                      + (f"; linked {', '.join(linked)}" if linked else ""))
-        lines += link_warning(mast_info, links, linked)
+        lines += _mast_hook(why_mast, "link_warning", mast_info, links, linked) if mast_info else []
     else:
         # what was already changed in the checkout is Ve's, never part of the task's commit
         fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "",
@@ -98,7 +121,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                   **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
     t.update(**fields)
-    orch_mast.repo_test_fill(t)
+    untrusted.repo_test_fill(t)
     d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
     t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
                    f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
@@ -113,7 +136,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         _queue(t)
     if full:
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
-    with kept_on_failure(link_warning(mast_info, links, fields.get("linked", []))):
+    warn = _mast_hook(why_mast, "link_warning", mast_info, links, fields.get("linked", [])) if mast_info else []
+    with kept_on_failure(warn):
         _job, more = orch_reqtasks.first_start(start_task, t, cfg, window, None if after else rq["req_id"], full)
     return t, lines + more
 
@@ -156,7 +180,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
         orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(chrome_fields(cfg, d), **({"holds": holds} if holds else {}))
-    # as a bare job's meta: `mast_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
+    # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
@@ -166,6 +190,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
 def start_task(t, cfg, window=True):
     """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch.
     -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource."""
+    _mast(t)                     # FAIL CLOSED: before any job exists
     bhome, bpy = beacon_paths(cfg)
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
     d = t.data
@@ -192,7 +217,8 @@ def start_task(t, cfg, window=True):
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
         hand = orch_problems.handoff_status(cfg, t)
         adv = ab_experiment.pretask_advice(cfg, t, job, wd)     # A/B feature advice: the coach's `pretask advise`
-        rt = orch_mast.repo_test_paragraph(t)                    # --repo-test: its rules, once
+        rt = _mast_hook(f"task {t.id} runs with --repo-test", "repo_test_paragraph", t) \
+            if untrusted.gate_options(t) else ""                  # --repo-test: its rules, once
         append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt)
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
@@ -201,7 +227,7 @@ def start_task(t, cfg, window=True):
                                     d.get("sets"), defaults=config.beacon_default_sets(cfg)))
         wires = not d.get("pre_wired") and not d.get("wired")
         if wires:
-            # with Mast in front, setup does not pre-approve the direct labhand tools (mast.wire denies them)
+            # with Mast in front, setup does not pre-approve the direct labhand tools (the Mast wiring denies them)
             steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast"), d.get("allow_mac")))
         else:
             _refuse_mac_leak(t, job, wd)      # setup skipped: nothing would re-wire the directory
@@ -222,8 +248,9 @@ def start_task(t, cfg, window=True):
             job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         if d.get("mast"):
             out += _wire_mast(t, job, wd, run)
-        elif d.get("allow_labhand") and mast_guard.direct_denied_warning(wd):
-            out.append(mast_guard.direct_denied_warning(wd))
+        elif d.get("allow_labhand"):
+            warn = _mast_hook("--allow-labhand", "direct_denied_warning", wd) if ext.mast() else None
+            out += [warn] if warn else []
         url = write_graph(cfg, t)
         if url:
             t.update(graph_url=url)
@@ -301,6 +328,7 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
         raise OrchestratorError(f"task {t.id} is running")
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is {st}")
+    _mast(t)                     # FAIL CLOSED: a --mast task never continues without the plugin
     why = orch_reqtasks.start_refusal(t.data)     # also checked under the start lock; here before any queueing
     if why:
         raise OrchestratorError(why)
@@ -345,22 +373,20 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
 
 
 def _accept_policy(t):
-    info = t.data.get("mast")
-    if not info:
+    if not t.data.get("mast"):
         raise OrchestratorError(f"--accept-policy: task {t.id} has no --mast")
-    try:
-        new = mast.sha256(info["policy"])
-    except OSError as e:
-        raise OrchestratorError(f"--accept-policy: cannot read {info['policy']}: {e}")
-    old = ((t.data.get("mast_wiring") or {}).get("source_sha256") or info.get("source_sha256") or "")
+    _mast_hook(f"task {t.id} runs with Mast", "accept_policy", t)
 
-    def change(d):
-        d["mast"] = dict(d.get("mast") or {}, source_sha256=new)
-        if d.get("mast_wiring"):
-            d["mast_wiring"] = dict(d["mast_wiring"], source_sha256=new)
-    t.update(change)
-    t.log_decision("accept-policy", t.id, f"source policy {info['policy']} sha256 {old[:12] or '?'} -> {new[:12]}",
-                   "the orchestrator read the changed source policy and approved it for the next start")
+
+def _wire_mast(t, job, wd, run):
+    """Put Mast in front of the lab tools (the plugin's `wire_task`); any failure refuses the start."""
+    try:        # the plugin's own failure (OrchestratorError) already failed the job and the start
+        return untrusted.hook(f"task {t.id} runs with Mast", "wire_task", t, job, wd, run, keep=(OrchestratorError,))
+    except untrusted.MastRefused as e:
+        why = f"--mast wiring failed: {e}"
+        fail_job(job, why)
+        t.update(status="failed_to_start", error=why, queued_reason=None, waiting_for=None)
+        raise OrchestratorError(why) from e
 
 
 def set_holds(t, holds=(), clear=False, why="", no_mast=False):
@@ -384,7 +410,10 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
     if kept:     # --allow-mac implies mac-desktop for as long as the task has Mac access: never dropped silently
         new = sorted(new + [resources.MAC])
     old = list(d.get("holds") or [])
-    mast_lines = hold_check(t, new, no_mast, why)     # refused before the holds change
+    try:
+        mast_lines = untrusted.hold_check(t, new, no_mast, why)     # refused before the holds change
+    except untrusted.MastRefused as e:
+        raise OrchestratorError(str(e)) from e
     t.update(holds=new)
     t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
     out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + mast_lines

@@ -347,11 +347,8 @@ def _end_sweep(job, state, status):
     seen = watch.stop() if watch else {}
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):
-        from . import mast_guard
-        try:
-            jobkill.log(job, mast_guard.strip_job(job, f"bare --mast job {status}"))
-        except Exception as e:      # noqa: BLE001 - `ccbridge cleanup` strips it later
-            jobkill.log(job, [f"mast: wiring not stripped: {type(e).__name__}: {e}"])
+        from . import untrusted
+        jobkill.log(job, untrusted.strip_job(job, f"bare --mast job {status}"))     # never raises: cleanup retries
 
 
 def main(job_dir):

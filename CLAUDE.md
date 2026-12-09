@@ -37,7 +37,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
-| `orch_review.py` / `cli_review.py` / `review_check.py` / `review_snap.py` / `review_need.py` | `review *`; findings; snapshot; need |
+| `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round in `tick` / logged `continue` / `task new` verify lint |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |

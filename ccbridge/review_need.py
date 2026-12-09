@@ -8,7 +8,8 @@ never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` 
 Never blocking: `tick` / `watch` / `board` show one attention line while a settled task needs a review and has none
 (no task with `review_of` = it) and no `review skip` for its tree; `merge enqueue` / `task finish` print it. After a
 review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) or the skipped tree counts: a fix
-round meeting the threshold gets `review new <task> --since-review <rev>`.
+round meeting the threshold gets `review new <task> --since-review <rev>`. Every count is the task's OWN change: a
+merge of main brought into the task never counts (`review_delta`).
 
 The tree state is a git tree object: a copy of the worktree's index, `git add -A` into the copy (only changed files
 are hashed: the copy keeps the index's stat data), `git write-tree`; never the real index. Cost per `tick` / `watch`
@@ -24,7 +25,7 @@ import subprocess
 import tempfile
 import time
 
-from . import jobs, mergeq, tasks
+from . import jobs, mergeq, review_delta, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -225,13 +226,15 @@ def now_tree(cfg, t, fresh=False):
     return tree
 
 
-def _measured(cfg, t, frm, to):
-    """measure() of `frm` -> `to`, cached beside the tree (trees are immutable: the pair is the whole key)."""
-    f, pair = t.p("review_need.json"), f"{frm}..{to}"
+def _measured(cfg, t, obase, frm, cbase, to):
+    """measure() of the own-change delta (`review_delta.rows`), cached beside the tree (commits and trees are
+    immutable: the four shas are the whole key)."""
+    f, pair = t.p("review_need.json"), f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
     c = jobs.read_json(f, {}) or {}
     m = (c.get("m") or {}).get(pair)
     if m is None:
-        m = measure(cfg, t.data.get("repo") or t.data["workdir"], numstat(t.data["workdir"], frm, to))
+        rows = review_delta.rows(t.data["workdir"], obase, frm, cbase, to)
+        m = measure(cfg, t.data.get("repo") or t.data["workdir"], rows)
         c = jobs.read_json(f, {}) or {}
         if c.get("tree") == to:
             c["m"] = {pair: m}
@@ -251,28 +254,30 @@ def check(cfg, t, reviews=None, fresh=False):
         return None
     now = now_tree(cfg, t, fresh)
     reviews = reviews_of(t.id) if reviews is None else reviews
-    refs = []                                       # (when, rev or "", from-tree)
+    refs = []                                       # (when, rev or "", from-tree, its own base)
     for r in reviews:
         taken = t.p("reviews") / r.id / "pre" / "TAKEN"
         if taken.is_file():
-            refs.append((taken.stat().st_mtime, r.id, None))
+            refs.append((taken.stat().st_mtime, r.id, None, review_delta.ref_base(t, r.id)))
     if reviews and not refs:
         return None                                 # reviewed before snapshots existed: nothing to compare with
     skip = d.get("review_skip") or {}
     if skip.get("tree"):
-        refs.append((float(skip.get("ts") or 0), "", skip["tree"]))
+        refs.append((float(skip.get("ts") or 0), "", skip["tree"], skip.get("base") or d["base_commit"]))
     rev = max((x for x in refs if x[1]), key=lambda x: x[0], default=(0, "", None))[1]    # the latest review
     last = max(refs, key=lambda x: x[0], default=None)        # what the change counts from: base, review or skip
-    frm = d["base_commit"] if last is None else (last[2] or pre_tree(t, last[1]))
+    cbase = review_delta.own_base(d)                # main merged in: its code never counts (review_delta)
+    obase = cbase if last is None else last[3]
+    frm = cbase if last is None else (last[2] or pre_tree(t, last[1]))
     if not frm:
         return None
     try:
-        m = _measured(cfg, t, frm, now)
+        m = _measured(cfg, t, obase, frm, cbase, now)
     except GitError:
         if not (last and last[1]):
             raise
         frm = pre_tree(t, last[1], check=True)      # the snapshot's object was pruned: rebuilt once
-        m = _measured(cfg, t, frm, now) if frm else None
+        m = _measured(cfg, t, obase, frm, cbase, now) if frm else None
     if not meets(cfg, m):
         return None
     since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
@@ -310,7 +315,8 @@ def skip(cfg, t, why):
     if d.get("mode") == "plan" or not d.get("workdir") or not os.path.isdir(d["workdir"]):
         raise ValueError(f"{t.id} has no working tree to skip a review of")
     tree = now_tree(cfg, t, fresh=True)
-    t.update(review_skip={"tree": tree, "ts": time.time(), "at": jobs.now_iso(), "why": why})
+    t.update(review_skip={"tree": tree, "base": review_delta.own_base(d), "ts": time.time(), "at": jobs.now_iso(),
+                          "why": why})
     t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
     return [f"{t.id}: review skipped for its current tree ({tree[:12]}); a later change meeting the threshold "
             "warns again"]
@@ -334,7 +340,7 @@ def check_base(impl, base):
 
 def check_since(cfg, impl, rev):
     """`review new --since-review`: a review of `impl` with a pre-review snapshot -> {"rev", "patch" (bytes),
-    "lines"}: the fix round's diff from that snapshot to the implementer's tree now."""
+    "lines", "how"}: the fix round's own-change delta from that snapshot to the implementer's tree now."""
     if rev.data.get("review_of") != impl.id:
         raise ValueError(f"{rev.id} is not a review of {impl.id}")
     frm = pre_tree(impl, rev.id, check=True)
@@ -343,8 +349,15 @@ def check_since(cfg, impl, rev):
     wd = impl.data["workdir"]
     try:
         now = tree_of(wd, _exclude(cfg))
-        patch = _git(["diff", "--binary", "--no-renames", frm, now], wd)
-        m = measure(cfg, impl.data.get("repo") or wd, numstat(wd, frm, now))
+        obase, cbase = review_delta.ref_base(impl, rev.id), review_delta.own_base(impl.data)
+        patch, rows = review_delta.patch(wd, obase, frm, cbase, now)
+        m = measure(cfg, impl.data.get("repo") or wd, rows)
     except OSError as e:
         raise ValueError(f"the fix round's diff failed ({e})")
-    return {"rev": rev.id, "patch": patch, "lines": m["lines"]}
+    if obase == cbase:
+        how = (f"`git diff` from {rev.id}'s pre-review snapshot to the implementer's tree when this review started, "
+               f"both sides on base {cbase[:12]}")
+    else:
+        how = (f"main was merged in since: an interdiff of the task's own patch, the one {rev.id} saw (its snapshot "
+               f"vs {obase[:12]}) against the one now (the tree vs {cbase[:12]}); main's code is not in it")
+    return {"rev": rev.id, "patch": patch, "lines": m["lines"], "how": how, "own_base": cbase}

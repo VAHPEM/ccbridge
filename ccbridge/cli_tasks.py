@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, config, digest, jobs, jobtokens, orch_mast, orchestrator, resources, tasks
+from . import ab_experiment, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -33,10 +33,10 @@ def cmd_task_new(args):
             raise UsageError(str(e))
     cfg = config.load()
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
-        mast_policy, mast_rec, mast_lines = orch_mast.auto_decide(
+        mast_policy, mast_rec, mast_lines = untrusted.auto_decide(
             cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome,
             getattr(args, "repo_test", None), getattr(args, "repo_test_commit", None) or ())
-    except orch_mast.MastRefused as e:
+    except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
@@ -121,8 +121,8 @@ def cmd_task_show(args):
                        + (f"; audit and taint {d['mast_dir']}/audit" if d.get("mast_dir") else "") + ")"]
     if access:
         print("access " + "; ".join(access))
-    if orch_mast.auto_show(d.get("mast_auto"), d):
-        print(orch_mast.auto_show(d.get("mast_auto"), d))
+    if untrusted.auto_show(d.get("mast_auto"), d):
+        print(untrusted.auto_show(d.get("mast_auto"), d))
     if d.get("mode") != "plan":
         off = chrome_fields(cfg, d)["chrome_off"]      # what the next job gets
         print("browser " + (f"off: {off}" if off else "on (--chrome)"))
@@ -145,7 +145,7 @@ def cmd_task_show(args):
     print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
     if t.status() not in tasks.FINAL:
         try:
-            print("\n" + orchestrator.questions_text(cfg, t))
+            print("\n" + untrusted.withheld(t, orchestrator.questions_text(cfg, t)))     # plugin absent: withheld
         except Exception as e:  # noqa: BLE001 - the run may not exist yet
             print(f"\n(ledger not readable: {e})")
         a = orchestrator.attention(orchestrator.task_view(cfg, t))

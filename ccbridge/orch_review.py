@@ -32,9 +32,10 @@ CONTRACT_TEXT = """## Findings contract (`ccbridge review apply` reads exactly t
 - `review/F<n>_demo.sh` (executable): hermetic (temp dirs, `HOME` / `CCBRIDGE_HOME` pointing at temp dirs, fakes;
   never the real `~/.ccbridge`, `~/beacon-runs` or any real repo), takes the tree to test as `$1` (default
   `review/tree`), finds its own helper files from `$(dirname "$0")` (it is run from a copy of `review/` in another
-  folder), prints `DEFECT` and exits 0 while the defect exists, prints `FIXED` and exits 1 once it is fixed.
-  It must print `DEFECT` on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
-  as `$1` (the rsync excludes above; `git init` it if needed) and only a `DEFECT` becomes a problem."""
+  folder), prints a line starting with `DEFECT` (details may follow) and exits 0 while the defect exists,
+  prints `FIXED` and exits 1 once it is fixed.
+  It must print that line on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
+  as `$1` (the rsync excludes above; `git init` it if needed) and only such a line becomes a problem."""
 
 CHECKLIST = """# Independent review
 - [ ] P1: review/SUMMARY.md lists every finding (or says "no findings") and what was checked
@@ -194,15 +195,31 @@ def verify_cmd(demo, tests):
     return cmd
 
 
+HIT = "ccb-first-defect:"
+
+
+def _clean(text, n=120):
+    s = "".join(c if c.isprintable() else " " for c in text)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
 def run_demo(demo, tree):
-    """-> (reproduced?, one line of what it said)."""
-    r = ledgerio.run_check(on_copy(demo, shlex.quote(tree)), os.path.dirname(demo), DEMO_TIMEOUT)
-    said = [x.strip() for x in r["tail"].splitlines()]
+    """-> (reproduced?, one line of what it said, <= 120 chars). The WHOLE output is scanned for a line starting
+    with DEFECT (grep, like verify_cmd's FIXED check), not just run_check's last lines."""
+    inner = on_copy(demo, shlex.quote(tree))
+    cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {inner} ) > "$o" 2>&1; r=$?; '
+           f'tail -n 10 "$o"; printf \'%s%s\\n\' {HIT} "$(grep -a -m1 -E \'^DEFECT([^A-Za-z0-9_]|$)\' "$o")"; '
+           f'rm -f "$o"; exit $r')
+    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT)
     if r["timed_out"]:
         return False, f"timed out after {DEMO_TIMEOUT} s"
-    if r["exit"] == 0 and "DEFECT" in said:
-        return True, "DEFECT"
-    return False, f"exit {r['exit']}" + (f", last line {said[-1]!r}" if said else ", no output")
+    lines = r["tail"].splitlines()
+    hit = lines[-1][len(HIT):] if lines and lines[-1].startswith(HIT) else ""
+    said = [x.strip() for x in lines[:-1] if x.strip()]
+    if r["exit"] == 0 and hit:
+        return True, _clean(hit)
+    return False, f"exit {r['exit']}" + (f", last line {_clean(said[-1])!r}" if said else ", no output")
 
 
 def _check_pair(impl, rev, skips):
@@ -264,7 +281,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
             if not yes:
                 res, line = f"not reproduced ({said})", f"{fid}: not reproduced on {tree} ({said}); no problem"
             else:
-                why = f"review {rev.id} finding {fid}: its demo printed DEFECT on {tree}"
+                why = f"review {rev.id} finding {fid}: its demo printed {said!r} on {tree}"
                 rat = (f"Independent review {rev.id}, finding {fid} ({f['severity']}) at {f['where']}: "
                        f"{_short(open(os.path.join(dest, fid + '.md'), encoding='utf-8').read())} Full text: "
                        f"{dest}/{fid}.md; demo `{demo} <tree>` prints DEFECT on the current code.")
@@ -273,7 +290,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                     failed.append(fid)
                     out.append(f"{fid}: NOT added: {note}" if not pid else f"{fid}: {pid} {head}: {note}")
                     continue
-                res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "")
+                res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "") + (f" [demo: {said}]" if said != "DEFECT" else "")
                 if live:
                     added.append(pid)
         _record(impl, rev, fid, res)

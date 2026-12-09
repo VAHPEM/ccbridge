@@ -1,23 +1,37 @@
 # -*- coding: utf-8 -*-
 """CLI: the orchestrator's ledger commands (`questions`, `answer`, `verify`, `problems`, `accept`,
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
-from . import config, mast_taint, orch_problems, orchestrator, tasks   # orch_problems: reject_note (not re-exported)
+from . import config, orch_problems, orchestrator, tasks, untrusted   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
 from .orch_base import OrchestratorError
 
 
 # --- the orchestrator's answers -------------------------------------------------------------------
-def cmd_questions(args):
+def _print_marked(args, read):
+    """questions / problems: each task's ledger text, a --mast task's marked by the Mast plugin. A task whose text
+    cannot be marked (plugin absent / broken, the hook raised) is refused, none of its text shown: exit 2."""
     cfg = config.load()
     ts = [tasks.resolve(args.task)] if args.task else [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL]
     if not ts:
         print("no open tasks")
+    refused = []
     for t in ts:
         try:
-            print(mast_taint.mark_task_text(t, orchestrator.questions_text(cfg, t)))   # --mast: marked
+            text = read(cfg, t)
         except Exception as e:  # noqa: BLE001
             print(f"task {t.id}: ledger not readable ({e})")
+            continue
+        try:
+            print(untrusted.task_text(t, text))   # --mast: marked
+        except untrusted.MastRefused as e:
+            refused.append(f"task {t.id}: {e}")
+    if refused:
+        raise UsageError("\n".join(refused))
     return 0
+
+
+def cmd_questions(args):
+    return _print_marked(args, orchestrator.questions_text)
 
 
 def cmd_answer(args):
@@ -87,16 +101,7 @@ def _drop_record(cfg, t, note):
 
 
 def cmd_problems(args):
-    cfg = config.load()
-    ts = [tasks.resolve(args.task)] if args.task else [t for t in tasks.all_tasks() if t.status() not in tasks.FINAL]
-    if not ts:
-        print("no open tasks")
-    for t in ts:
-        try:
-            print(mast_taint.mark_task_text(t, orchestrator.problems_text(cfg, t)))   # --mast: marked
-        except Exception as e:  # noqa: BLE001
-            print(f"task {t.id}: ledger not readable ({e})")
-    return 0
+    return _print_marked(args, orchestrator.problems_text)
 
 
 def cmd_review_problem(args):

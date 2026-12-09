@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, logs, mast_guard, orchestrator, tasks, windows
+from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -17,12 +17,8 @@ def cmd_cleanup(args):
     rep = windows.cleanup(dry_run=args.dry_run)
     for line in windows.report_lines(rep, args.dry_run):
         print(line)
-    for j in mast_guard.ended_bare():      # an ended bare --mast job's wiring left in its directory (pol-rev3 F9)
-        if args.dry_run:
-            print(f"would strip job {j.id}'s Mast wiring from {j.meta.get('cwd')}")
-        else:
-            for line in mast_guard.strip_job(j, "ccbridge cleanup"):
-                print(line)
+    for line in untrusted.cleanup(args.dry_run):     # ended bare --mast jobs' wiring (pol-rev3 F9); never raises
+        print(line)
     try:
         for line in logs.cleanup(dry_run=args.dry_run):     # Log tab day files older than log_keep_days
             print(line)

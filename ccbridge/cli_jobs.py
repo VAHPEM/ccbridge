@@ -7,7 +7,7 @@ import os
 import sys
 import uuid
 
-from . import config, digest, eureka_guard, jobs, mast, mast_guard, mast_taint, orch_mast, orchestrator, resources, view
+from . import config, digest, eureka_guard, jobs, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, chrome_fields, claude_command, display_command
 from .cli_base import (
@@ -153,11 +153,13 @@ def cmd_beacon(args):
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)))
-    try:        # Mast on by itself for untrusted work (orch_mast.auto_decide); every refusal before the job exists
-        policy, rec, mast_lines = orch_mast.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
-                                                   args.allow_labhand)
-        fields["mast"] = orchestrator.check_mast(cfg, policy, args.allow_labhand)
-    except (OrchestratorError, orch_mast.MastRefused) as e:
+    try:        # Mast on by itself for untrusted work (untrusted.auto_decide); every refusal before the job exists
+        policy, rec, mast_lines = untrusted.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
+                                                        args.allow_labhand)
+        fields["mast"] = orchestrator.check_mast(cfg, policy, args.allow_labhand,
+                                                 "; ".join((rec or {}).get("reasons") or []) or "--mast")
+        untrusted.require_info(rec, fields["mast"])
+    except (OrchestratorError, untrusted.MastRefused) as e:     # ext.MastUnavailable too: plugin absent / broken
         raise UsageError(str(e))
     if rec:
         fields["mast_auto"] = rec
@@ -193,19 +195,22 @@ def cmd_beacon(args):
             orchestrator.fail_job(job, why)
             raise UsageError(why)
         if fields["allow_labhand"] and not fields["mast"]:
-            warn = mast_guard.direct_denied_warning(project)
+            try:
+                warn = untrusted.direct_denied_warning(project)
+            except untrusted.MastRefused as e:
+                orchestrator.fail_job(job, str(e))
+                raise UsageError(str(e))
             if warn:
                 print(warn)
         if fields["mast"]:      # a bare job has no teardown: its runner strips the record in its meta at the end
-            try:
-                for line in mast_guard.take_over(project, exclude=job.id):
-                    print(line)
-                _, lines = mast.wire(project, run, fields["mast"], None, lambda r: job.update(mast_wiring=r))
-            except (mast.MastError, OSError) as e:
+            try:            # the plugin's wire_bare: take over an ended bare job's entries, wire, record mast_dir
+                lines = untrusted.hook("bare --mast job", "wire_bare", job, project, run, fields["mast"])
+            except untrusted.MastRefused as e:
+                e = e.error if isinstance(e, untrusted.HookFailed) else e
                 orchestrator.fail_job(job, f"--mast wiring failed: {e}")
                 raise OperationFailed(f"--mast wiring failed: {e}")
-            job.update(mast_dir=mast.mast_dir(run))
-            print("\n".join(lines))
+            for line in lines:
+                print(line)
     job.update(command=beacon_command(job.meta))
     return launch(job, cfg, args)
 
@@ -256,9 +261,25 @@ def cmd_wait(args):
 
 def cmd_digest(args):
     job = jobs.resolve(args.job)
-    # a --mast task: sample-derived spans marked, a header line first (mast_taint)
-    print(mast_taint.mark_job_text(job, digest.digest(job, full=args.full, max_chars=args.max_chars)))
+    # a --mast task: sample-derived spans marked, a header line first (the Mast plugin); refused when it cannot be
+    text = _marked(job, untrusted.job_text, digest.digest(job, full=args.full, max_chars=args.max_chars))
+    print(text)
     return 0
+
+
+def _task_data(job):
+    try:
+        return tasks.resolve(job.meta["task"]).data if job.meta.get("task") else {}
+    except Exception:  # noqa: BLE001 - a task removed since: the job's meta alone decides
+        return {}
+
+
+def _marked(job, mark, value):
+    """digest / result through `untrusted` (FAIL CLOSED): a refusal is a usage refusal, nothing shown."""
+    try:
+        return mark(job, value, _task_data(job))
+    except untrusted.MastRefused as e:
+        raise UsageError(str(e))
 
 
 def cmd_result(args):
@@ -267,7 +288,7 @@ def cmd_result(args):
     if r is None:
         print(f"job {job.id} is {job.status()}: no result yet")
         return EXIT_RUNNING if job.status() in jobs.ACTIVE else 1
-    header, r = mast_taint.mark_result(job, r)     # a --mast task: marked strings, the header ...
+    header, r = _marked(job, untrusted.job_result, r)     # a --mast task: marked strings, the header ...
     if header:     # ... in the JSON (field `mast_marking`) and on stderr: stdout stays one JSON document
         print(header, file=sys.stderr)
         r = dict(r, mast_marking=header) if isinstance(r, dict) else {"mast_marking": header, "result": r}

@@ -314,3 +314,37 @@ def skip(cfg, t, why):
     t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
     return [f"{t.id}: review skipped for its current tree ({tree[:12]}); a later change meeting the threshold "
             "warns again"]
+
+
+def check_base(impl, base):
+    """`review new --base`: a commit that is an ancestor of the implementer's HEAD. -> its full sha."""
+    wd = impl.data["workdir"]
+    try:
+        if base.startswith("-"):
+            raise GitError("an option, not a commit")
+        sha = _git(["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], wd).decode().strip()
+    except OSError:
+        raise ValueError(f"--base {base!r} is not a commit in {wd}")
+    try:
+        _git(["merge-base", "--is-ancestor", sha, "HEAD"], wd)
+    except OSError:
+        raise ValueError(f"--base {base} is not an ancestor of {impl.id}'s HEAD")
+    return sha
+
+
+def check_since(cfg, impl, rev):
+    """`review new --since-review`: a review of `impl` with a pre-review snapshot -> {"rev", "patch" (bytes),
+    "lines"}: the fix round's diff from that snapshot to the implementer's tree now."""
+    if rev.data.get("review_of") != impl.id:
+        raise ValueError(f"{rev.id} is not a review of {impl.id}")
+    frm = pre_tree(impl, rev.id, check=True)
+    if not frm:
+        raise ValueError(f"review {rev.id} has no usable pre-review snapshot ({impl.p('reviews')}/{rev.id}/pre/)")
+    wd = impl.data["workdir"]
+    try:
+        now = tree_of(wd, _exclude(cfg))
+        patch = _git(["diff", "--binary", "--no-renames", frm, now], wd)
+        m = measure(cfg, impl.data.get("repo") or wd, numstat(wd, frm, now))
+    except OSError as e:
+        raise ValueError(f"the fix round's diff failed ({e})")
+    return {"rev": rev.id, "patch": patch, "lines": m["lines"]}

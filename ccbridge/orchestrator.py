@@ -14,8 +14,9 @@ from .orch_base import (  # noqa: F401
     fail_job, NO_MODEL_SETS, APPROVAL_SETS, init_steps, write_graph, setup_step, ledger_state, ledger_op
 )
 from .orch_tasks import (  # noqa: F401
-    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, check_mast, ask_ve
+    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, ask_ve
 )
+from .untrusted import check_mast  # noqa: F401,E402  (raises untrusted.MastRefused; Mast only through the plugin)
 from .orch_finish import (  # noqa: F401
     is_wired, backups_in, backup_files, worktree_backups, redundant_backup, TRAILER_RE, _trailer_key,
     dedupe_trailers, _ends_in_trailer_block, with_trailers, _default_message, teardown, finish_task,

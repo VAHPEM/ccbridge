@@ -32,6 +32,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
 | `ccbridge/review_need.py` | the review threshold (section "Review loop"): `measure` / `meets` (numstat lines, risk globs, docs-only), `exempt`, `tree_of` / `now_tree` (cached in `review_need.json`), `pre_tree`, `check` / `warning` (the attention line), `skip`; tests `tests/test_review_need.py`, `tests/test_review_base.py` |
+| `ccbridge/review_delta.py` | the task's own change when main was merged in (section "Review loop"): `own_base`, `ref_base` (`pre/BASE`), `files` (`git diff -U0` by file), `interdiff` / `rows` / `patch`; tests `tests/test_review_delta_main.py` |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
 | `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
@@ -475,10 +476,18 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   --porcelain -z -uall` + each listed path's size / mtime_ns) and the numstat by tree pair, so a `tick` / `watch`
   round runs one stat-only `git status` for an unchanged settled task and sees an edit made after the job (review
   F2); finish / enqueue / skip measure afresh.
+- Own change only (`review_delta`): every count (need, fix round, risk paths, `--since-review`) is the task's OWN
+  change, never code a merge of main brought in. Its own base: MERGE_HEAD while a merge is staged, else the
+  merge-base of HEAD with `base_branch` when the branch holds a committed merge of it (worktree tasks), else
+  `base_commit`. A review stores its own base in `pre/BASE` (older snapshots: `base_commit`), a skip in
+  `review_skip.base`. Same base on both sides: the tree diff as before; different bases: an interdiff by file of the
+  two own patches (`git diff -U0`, added / removed lines that differ, `difflib`); a binary file counts 0 lines when its
+  post-image differs. Cached by (both bases, both trees); one `git merge-base` per check of a worktree task.
 - `review new IMPL --base COMMIT`: the spec's diff is `git -C <workdir> diff <sha>` + untracked files (task.json
   `review_base`); refused (exit 2, nothing created) unless COMMIT is a commit and an ancestor of IMPL's HEAD (`git
   merge-base --is-ancestor`). `--since-review REV`: refused unless REV's `review_of` is IMPL and its snapshot gives a
-  tree; the delta `git diff --binary <pre tree> <tree now>` is written to the new review's
+  tree; the own-change delta (`review_delta.patch`: `git diff --binary <pre tree> <tree now>`, or the interdiff
+  when main was merged in; the spec names each side's base, and the own change `git diff <own base>`) is written to the new review's
   `pre/since-REV.patch`, the spec reviews only it (REV's findings folder and the full diff as context), task.json
   `review_since`. Exclusive with `--base`. `review skip IMPL --why W` (>= 8 chars, `refuse_inside_worker`): task.json
   `review_skip` {tree, ts, why}, a decisions.md entry.

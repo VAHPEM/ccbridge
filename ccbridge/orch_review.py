@@ -73,11 +73,12 @@ def _scope(impl, base="", since=None):
     `since` ({"rev", "patch", "lines"}) with the full diff for context."""
     d, wd = impl.data, impl.data["workdir"]
     if since:
-        return [f"ONLY the fix round since review {since['rev']}: `{since['patch']}` (`git diff` from {since['rev']}'s "
-                f"pre-review snapshot to the implementer's tree when this review started, untracked files included; "
-                f"{since['lines']} changed lines outside *.md). That review's findings: "
+        return [f"ONLY the fix round since review {since['rev']}: `{since['patch']}` ({since['how']}; untracked files "
+                f"included; {since['lines']} changed lines outside *.md). That review's findings: "
                 f"`{impl.p('reviews') / since['rev']}/` (SUMMARY.md, F<n>.md). Hunt for defects the fix itself added "
-                "and findings it did not fix. The full change, for context only:", *_diff_lines(d)]
+                "and findings it did not fix. The full change, for context only:", *_diff_lines(d),
+                *([f"- the task's own change (main's merged code left out): `git -C {wd} diff {since['own_base']}`"]
+                  if since.get("own_base", d.get("base_commit")) != d.get("base_commit") else [])]
     if base:
         return ["ONLY this change:", f"- the joined change since {base} (tasks merged since then included): "
                 f"`git -C {wd} diff {base}` plus the untracked files of `git -C {wd} status --porcelain`"]

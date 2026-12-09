@@ -35,8 +35,13 @@ _LOCK = threading.RLock()
 _CACHE = {}         # name -> (module or None, "" or why, absent: bool)
 
 
-class MastUnavailable(Exception):
-    """Mast is required but its plugin is absent or broken. A later wave makes this a `untrusted.MastRefused`."""
+class MastRefused(Exception):
+    """A refused start or read (usage, exit 2): nothing was created, nothing unmarked shown. Defined here, the base of
+    `MastUnavailable`, so `untrusted` (which re-exports it) imports ext and ext never imports untrusted."""
+
+
+class MastUnavailable(MastRefused):
+    """Mast is required but its plugin is absent or broken: refused like any other `MastRefused`."""
 
     def __init__(self, reasons, why):
         self.reasons, self.why = reasons, why

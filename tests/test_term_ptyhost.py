@@ -99,6 +99,9 @@ class TestPtyHost(TermBase):
         r.until(lambda x: False)
         self.assertEqual(r.exit, {"code": 7, "state": "exited"})
         self.assertIn(b"bye", r.out)
+        # b"x" is sent before the host closes and exits; while it lives, status says running (a pane ends only
+        # once its host is gone), so wait for that, bounded, then check the recorded end
+        wait_until(lambda: termsess.status("repo", 0)["state"] != "running")
         st = termsess.status("repo", 0)
         self.assertEqual((st["state"], st["exit_code"]), ("exited", 7))
         self.assertIn(b"bye", termsess.replay("repo", 0))

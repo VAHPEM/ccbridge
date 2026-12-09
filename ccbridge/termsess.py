@@ -21,11 +21,13 @@ import fcntl
 import hashlib
 import json
 import os
+import pwd
 import shlex
 import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -41,6 +43,7 @@ STOP_WAIT = 15.0
 TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_WAIT) SIGKILL to its tree
 KILL_WAIT = 5.0
 END_WAIT = 5.0                     # start: for a host that recorded its end (it still drains slow clients) to be gone
+OWN_HOME = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".ccbridge"))   # tests stand in one
 FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"   # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
@@ -72,6 +75,13 @@ def pane_path(key, pane):
 
 def pane_dir(key, pane):
     d = pane_path(key, pane)
+    if not d.exists() and os.path.realpath(d.parent.parent) == OWN_HOME:   # owner.json first: the L1 guard's record
+        tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=str(d.parent)))   # (tests/term_guard.py) of who made it
+        ptyhost.write_json(str(tmp / "owner.json"), proctree.owner(OWN_HOME))
+        try:
+            os.rename(tmp, d)                   # never seen without owner.json; another one made it: theirs stays
+        except OSError:
+            shutil.rmtree(tmp, ignore_errors=True)
     d.mkdir(mode=0o700, exist_ok=True)
     os.chmod(d, 0o700)
     return d

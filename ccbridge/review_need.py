@@ -1,0 +1,350 @@
+# -*- coding: utf-8 -*-
+"""Does a task's change need an independent review (Ve's policy, 2026-12-09)? It does when the change (the task's
+working tree vs its base commit, untracked files included, beacon / other tools' wiring and `finish_exclude` left
+out) has >= `review_min_lines` added + deleted lines (`git diff --numstat`, `*.md` files not counted) OR touches a
+path matching its repo's `review_risk_paths` globs (`mergeq.name_of` names the repo; `**/` = any folders, `*` / `?`
+never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` and token-audit tasks never need one.
+
+Never blocking: `tick` / `watch` / `board` show one attention line while a settled task needs a review and has none
+(no task with `review_of` = it) and no `review skip` for its tree; `merge enqueue` / `task finish` print it. After a
+review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) or the skipped tree counts: a fix
+round meeting the threshold gets `review new <task> --since-review <rev>`.
+
+The tree state is a git tree object: a copy of the worktree's index, `git add -A` into the copy (only changed files
+are hashed: the copy keeps the index's stat data), `git write-tree`; never the real index. Cost per `tick` / `watch`
+round: one `git status` (stat only, `wt_sig`) per settled task. `<dossier>/review_need.json` keys it by (workdir,
+last job id and status, the index's mtime, that status + its paths' size / mtime): one `add -A` + one
+`diff --numstat` per task state (a job, a commit, an edit); `merge enqueue` / `task finish` / `review skip` measure
+afresh."""
+import hashlib
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+
+from . import jobs, mergeq, tasks
+
+WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
+GIT_TIMEOUT = 120
+_RX = {}
+
+
+class GitError(OSError):
+    pass
+
+
+def _git(args, cwd, index=None, data=None):
+    env = dict(os.environ, GIT_INDEX_FILE=index) if index else None
+    try:
+        p = subprocess.run(["git", *args], cwd=str(cwd), env=env, input=data, capture_output=True,
+                           timeout=GIT_TIMEOUT)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        raise GitError(f"git {' '.join(args[:2])}: {e}")
+    if p.returncode != 0:
+        raise GitError(f"git {' '.join(args[:2])}: {(p.stderr or p.stdout).decode(errors='replace').strip()[-300:]}")
+    return p.stdout
+
+
+# --- the threshold -------------------------------------------------------------------------------------------------
+def glob_re(pat):
+    if pat not in _RX:
+        out, i = [], 0
+        while i < len(pat):
+            if pat.startswith("**/", i):
+                out.append("(?:.*/)?")
+                i += 3
+            elif pat.startswith("**", i):
+                out.append(".*")
+                i += 2
+            else:
+                out.append({"*": "[^/]*", "?": "[^/]"}.get(pat[i]) or re.escape(pat[i]))
+                i += 1
+        _RX[pat] = re.compile("".join(out) + r"\Z")
+    return _RX[pat]
+
+
+def risk_globs(cfg, repo):
+    return list((cfg.get("review_risk_paths") or {}).get(mergeq.name_of(repo or ""), ()) or ())
+
+
+def min_lines(cfg):
+    return int(cfg.get("review_min_lines") or 100)
+
+
+def measure(cfg, repo, rows):
+    """rows: [(added, deleted, path)] -> {"lines", "risk": the first changed path matching a risk glob, "files",
+    "docs_only"}. `*.md` files count for neither lines nor risk."""
+    code = [r for r in rows if not r[2].endswith(".md")]
+    rx = [glob_re(g) for g in risk_globs(cfg, repo)]
+    return {"lines": sum(a + b for a, b, _ in code), "files": len(rows), "docs_only": bool(rows) and not code,
+            "risk": next((p for _, _, p in code if any(r.match(p) for r in rx)), "")}
+
+
+def meets(cfg, m):
+    return bool(m and m["files"]) and not m["docs_only"] and (m["lines"] >= min_lines(cfg) or bool(m["risk"]))
+
+
+def exempt(d):
+    """Why a task never needs a review, or ""."""
+    for key, why in (("review_of", "a review"), ("req", "an Eureka task"), ("token_audit", "a token-audit task")):
+        if d.get(key):
+            return why
+    return "a plan" if d.get("mode") == "plan" else ""
+
+
+# --- git trees -----------------------------------------------------------------------------------------------------
+def numstat(wd, a, b):
+    """[(added, deleted, path)] from tree-ish `a` to `b` (binary files: 0, 0)."""
+    out = []
+    for rec in _git(["diff", "--numstat", "-z", "--no-renames", a, b], wd).decode(errors="surrogateescape").split("\0"):
+        parts = rec.split("\t", 2)
+        if len(parts) == 3:
+            out.append((int(parts[0]) if parts[0].isdigit() else 0, int(parts[1]) if parts[1].isdigit() else 0,
+                        parts[2]))
+    return out
+
+
+def index_path(wd):
+    """The worktree's index file (a linked worktree's `.git` is a `gitdir:` file), without running git."""
+    g = os.path.join(wd, ".git")
+    if os.path.isfile(g):
+        with open(g, encoding="utf-8", errors="replace") as fh:
+            line = fh.readline().strip()
+        if line.startswith("gitdir:"):
+            return os.path.join(os.path.join(wd, line[7:].strip()), "index")
+    return os.path.join(g, "index")
+
+
+def tree_of(wd, exclude=()):
+    """The working tree as a git tree object (wiring and `exclude` left out), the real index untouched. -> sha."""
+    tmp = tempfile.mkdtemp(prefix="ccbneed.")
+    try:
+        idx = os.path.join(tmp, "index")
+        if os.path.isfile(index_path(wd)):
+            shutil.copyfile(index_path(wd), idx)
+        _git(["add", "-A", "--", ".", *_skip(exclude)], wd, idx)
+        return _git(["write-tree"], wd, idx).decode().strip()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _exclude(cfg):
+    return [x for x in cfg.get("finish_exclude") or () if isinstance(x, str)]
+
+
+def pre_tree(impl, rid, check=False):
+    """The tree of review `rid`'s pre-review snapshot: `pre/TREE` (written by `review_snap.take`), else (an older
+    snapshot, or its object pruned: `check`) rebuilt from `diff.patch` + `untracked/` on the base and saved. None:
+    no snapshot, or it cannot be rebuilt (a binary patch)."""
+    pre, d = impl.p("reviews") / rid / "pre", impl.data
+    if not (pre / "TAKEN").is_file():
+        return None
+    try:
+        sha = (pre / "TREE").read_text(encoding="utf-8").strip()
+        if sha and (not check or _git(["cat-file", "-t", sha], d["workdir"]).strip() == b"tree"):
+            return sha
+    except (OSError, KeyError):
+        pass
+    try:
+        sha = _rebuild(d["workdir"], d.get("base_commit") or "HEAD", str(pre))
+    except (OSError, KeyError):
+        return None
+    tmp = pre / f"TREE.{os.getpid()}.tmp"
+    tmp.write_text(sha + "\n", encoding="utf-8")
+    os.replace(str(tmp), str(pre / "TREE"))
+    return sha
+
+
+def _rebuild(wd, base, pre):
+    tmp = tempfile.mkdtemp(prefix="ccbpre.")
+    try:
+        idx = os.path.join(tmp, "index")
+        _git(["read-tree", base], wd, idx)
+        patch = os.path.join(pre, "diff.patch")
+        if os.path.getsize(patch):
+            _git(["apply", "--cached", patch], wd, idx)
+        root, info = os.path.join(pre, "untracked"), []
+        for dirpath, _dirs, files in os.walk(root):
+            for f in files:
+                full = os.path.join(dirpath, f)
+                rel = os.path.relpath(full, root)
+                if os.path.islink(full):
+                    sha = _git(["hash-object", "-w", "--stdin"], wd, data=os.readlink(full).encode()).decode().strip()
+                    info.append(f"120000 {sha}\t{rel}")
+                else:
+                    sha = _git(["hash-object", "-w", "--", full], wd).decode().strip()
+                    info.append(f"{'100755' if os.access(full, os.X_OK) else '100644'} {sha}\t{rel}")
+        if info:
+            _git(["update-index", "--add", "--index-info"], wd, idx, data=("\n".join(info) + "\n").encode())
+        return _git(["write-tree"], wd, idx).decode().strip()
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+# --- the check -----------------------------------------------------------------------------------------------------
+def _skip(exclude):
+    return [f":(exclude){x.rstrip('/')}" for x in (*WIRING, *exclude) if x.strip("/")]
+
+
+def wt_sig(wd, exclude=()):
+    """A cheap signature of the working tree's uncommitted state: `git status` (no index write, no file read but
+    racy ones) + each listed path's (size, mtime_ns). Changes with any edit after the last job (review F2)."""
+    out = _git(["--no-optional-locks", "status", "--porcelain", "-z", "-uall", "--no-renames", "--", ".",
+                *_skip(exclude)], wd)
+    h = hashlib.sha256(out)
+    for rec in out.split(b"\0"):
+        if len(rec) > 3:
+            try:
+                st = os.lstat(os.path.join(os.fsencode(wd), rec[3:]))
+                h.update(b"%d %d\0" % (st.st_size, st.st_mtime_ns))
+            except OSError:
+                h.update(b"-\0")
+    return h.hexdigest()
+
+
+def _key(cfg, t):
+    d, j = t.data, t.last_job
+    try:
+        mt = os.stat(index_path(d["workdir"])).st_mtime_ns
+    except OSError:
+        mt = 0
+    return [d["workdir"], d.get("base_commit") or "", j.id if j else "", j.status() if j else "", mt,
+            wt_sig(d["workdir"], _exclude(cfg))]
+
+
+def now_tree(cfg, t, fresh=False):
+    """The task's tree now: cached in `review_need.json` by `_key` unless `fresh`."""
+    key, f = _key(cfg, t), t.p("review_need.json")
+    c = jobs.read_json(f, {}) or {}
+    if not fresh and c.get("key") == key and c.get("tree"):
+        return c["tree"]
+    tree = tree_of(t.data["workdir"], _exclude(cfg))
+    jobs.write_json(f, {"key": key, "tree": tree})      # atomic: two panes' ticks write the same content
+    return tree
+
+
+def _measured(cfg, t, frm, to):
+    """measure() of `frm` -> `to`, cached beside the tree (trees are immutable: the pair is the whole key)."""
+    f, pair = t.p("review_need.json"), f"{frm}..{to}"
+    c = jobs.read_json(f, {}) or {}
+    m = (c.get("m") or {}).get(pair)
+    if m is None:
+        m = measure(cfg, t.data.get("repo") or t.data["workdir"], numstat(t.data["workdir"], frm, to))
+        c = jobs.read_json(f, {}) or {}
+        if c.get("tree") == to:
+            c["m"] = {pair: m}
+            jobs.write_json(f, c)
+    return m
+
+
+def reviews_of(tid, all_t=None):
+    return [r for r in (tasks.all_tasks() if all_t is None else all_t) if r.data.get("review_of") == tid]
+
+
+def check(cfg, t, reviews=None, fresh=False):
+    """None, or {"kind": "need" | "fix", "rev", "lines", "risk", "tree", "line", "part", "sig"}. GitError / OSError
+    propagate (`warning` swallows them)."""
+    d = t.data
+    if exempt(d) or not d.get("workdir") or not d.get("base_commit") or not os.path.isdir(d["workdir"]):
+        return None
+    now = now_tree(cfg, t, fresh)
+    reviews = reviews_of(t.id) if reviews is None else reviews
+    refs = []                                       # (when, rev or "", from-tree)
+    for r in reviews:
+        taken = t.p("reviews") / r.id / "pre" / "TAKEN"
+        if taken.is_file():
+            refs.append((taken.stat().st_mtime, r.id, None))
+    if reviews and not refs:
+        return None                                 # reviewed before snapshots existed: nothing to compare with
+    skip = d.get("review_skip") or {}
+    if skip.get("tree"):
+        refs.append((float(skip.get("ts") or 0), "", skip["tree"]))
+    rev = max((x for x in refs if x[1]), key=lambda x: x[0], default=(0, "", None))[1]    # the latest review
+    last = max(refs, key=lambda x: x[0], default=None)        # what the change counts from: base, review or skip
+    frm = d["base_commit"] if last is None else (last[2] or pre_tree(t, last[1]))
+    if not frm:
+        return None
+    try:
+        m = _measured(cfg, t, frm, now)
+    except GitError:
+        if not (last and last[1]):
+            raise
+        frm = pre_tree(t, last[1], check=True)      # the snapshot's object was pruned: rebuilt once
+        m = _measured(cfg, t, frm, now) if frm else None
+    if not meets(cfg, m):
+        return None
+    since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
+    why = f"{m['lines']} changed lines{since}" + (f"; risk: {m['risk']}" if m["risk"] else "")
+    if rev:
+        part = f"fix round needs review ({why}) -> ccbridge review new {t.id} --since-review {rev}"
+    else:
+        part = f"review needed ({why}) -> ccbridge review new {t.id}"
+    return {"kind": "fix" if rev else "need", "rev": rev, "lines": m["lines"], "risk": m["risk"], "tree": now,
+            "part": part, "line": f"{t.id}: {part}", "sig": f"review:{'fix' if rev else 'need'}:{rev}:{now}"}
+
+
+def settled(v):
+    """A board view whose problems are all settled with nothing open for the worker or the orchestrator's verify."""
+    probs = v.get("problems") or []
+    return (v["status"] in ("review", "needs_orchestrator") and bool(probs)
+            and all(p["status"] in ("done", "abandoned") for p in probs)
+            and not (v["questions"] or v["pending"] or v.get("verifying") or v.get("proposed")))
+
+
+def warning(cfg, t, reviews=None, fresh=False):
+    """check() that never raises (the board and a finish never fail for it)."""
+    try:
+        return check(cfg, t, reviews, fresh)
+    except Exception:  # noqa: BLE001 - a warning only: an unreadable tree shows nothing
+        return None
+
+
+def skip(cfg, t, why):
+    """`review skip`: record the decision for the current tree (task.json `review_skip`, decisions.md). -> lines."""
+    why = (why or "").strip()
+    if len(why) < 8:
+        raise ValueError("--why must say why (at least 8 characters)")
+    d = t.data
+    if d.get("mode") == "plan" or not d.get("workdir") or not os.path.isdir(d["workdir"]):
+        raise ValueError(f"{t.id} has no working tree to skip a review of")
+    tree = now_tree(cfg, t, fresh=True)
+    t.update(review_skip={"tree": tree, "ts": time.time(), "at": jobs.now_iso(), "why": why})
+    t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
+    return [f"{t.id}: review skipped for its current tree ({tree[:12]}); a later change meeting the threshold "
+            "warns again"]
+
+
+def check_base(impl, base):
+    """`review new --base`: a commit that is an ancestor of the implementer's HEAD. -> its full sha."""
+    wd = impl.data["workdir"]
+    try:
+        if base.startswith("-"):
+            raise GitError("an option, not a commit")
+        sha = _git(["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], wd).decode().strip()
+    except OSError:
+        raise ValueError(f"--base {base!r} is not a commit in {wd}")
+    try:
+        _git(["merge-base", "--is-ancestor", sha, "HEAD"], wd)
+    except OSError:
+        raise ValueError(f"--base {base} is not an ancestor of {impl.id}'s HEAD")
+    return sha
+
+
+def check_since(cfg, impl, rev):
+    """`review new --since-review`: a review of `impl` with a pre-review snapshot -> {"rev", "patch" (bytes),
+    "lines"}: the fix round's diff from that snapshot to the implementer's tree now."""
+    if rev.data.get("review_of") != impl.id:
+        raise ValueError(f"{rev.id} is not a review of {impl.id}")
+    frm = pre_tree(impl, rev.id, check=True)
+    if not frm:
+        raise ValueError(f"review {rev.id} has no usable pre-review snapshot ({impl.p('reviews')}/{rev.id}/pre/)")
+    wd = impl.data["workdir"]
+    try:
+        now = tree_of(wd, _exclude(cfg))
+        patch = _git(["diff", "--binary", "--no-renames", frm, now], wd)
+        m = measure(cfg, impl.data.get("repo") or wd, numstat(wd, frm, now))
+    except OSError as e:
+        raise ValueError(f"the fix round's diff failed ({e})")
+    return {"rev": rev.id, "patch": patch, "lines": m["lines"]}

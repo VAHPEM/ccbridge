@@ -32,7 +32,8 @@ atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
 # children (a test of that source removes the variable and sets HOME)
 os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL), "no-mast-audit")
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
-_REAL_TERM = term_guard.real_entries()
+_REAL_TERM = term_guard.snapshot()
+_ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it is this run's
 
 import pytest  # noqa: E402
 
@@ -71,7 +72,7 @@ def _term_real_home_guard():
     with term_guard.Recorder(termsess) as rec:
         yield
     left = rec.leftovers()
-    new = term_guard.real_entries() - _REAL_TERM
+    new = term_guard.new_entries(_REAL_TERM, _ME)   # the live board's own panes do not count (owner.json)
     if left or new:
         pytest.fail(f"Terminal guard (L1): pane hosts left running {left}; new entries in the real "
                     f"~/.ccbridge/term {sorted(new)}", pytrace=False)

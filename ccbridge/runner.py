@@ -347,11 +347,8 @@ def _end_sweep(job, state, status):
     seen = watch.stop() if watch else {}
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):
-        from . import mast_guard
-        try:
-            jobkill.log(job, mast_guard.strip_job(job, f"bare --mast job {status}"))
-        except Exception as e:      # noqa: BLE001 - `ccbridge cleanup` strips it later
-            jobkill.log(job, [f"mast: wiring not stripped: {type(e).__name__}: {e}"])
+        from . import untrusted
+        jobkill.log(job, untrusted.strip_job(job, f"bare --mast job {status}"))     # never raises: cleanup retries
 
 
 def main(job_dir):
@@ -387,11 +384,9 @@ def main(job_dir):
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
     try:                        # the job's token usage, kept with it (`task show`, the board, the token alert)
-        usage = jobtokens.measure(job)
-    except Exception:   # noqa: BLE001 - a usage never costs the job its end
-        usage = None
-    if usage is not None:
-        result["usage"] = usage
+        result.update(jobtokens.stored(job))
+    except Exception as e:   # noqa: BLE001 - a usage never costs the job its end
+        result["usage_note"] = f"usage not measured: {type(e).__name__}: {e}"[:300]
     jobs.write_json(job.p("result.json"), result)
     job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
                exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))

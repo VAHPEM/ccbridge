@@ -42,6 +42,8 @@ class ExtBase(unittest.TestCase):
         self.repo.start()
         ext.reset()
         self.saved = {k: sys.modules.get(k) for k in ("ccbridge_mast", "ccbridge_tokaudit")}
+        for k in self.saved:        # an earlier test may have loaded the in-tree adapter: each test starts without
+            sys.modules.pop(k, None)
 
     def tearDown(self):
         ext.reset()

@@ -37,7 +37,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
 | `orch_board.py` | board, attention, signals, tick (starts queued tasks) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
-| `orch_review.py` / `cli_review.py` / `review_check.py` / `review_snap.py` | `review new` / `apply`; findings; pre-review snapshot |
+| `orch_review.py` / `cli_review.py` / `review_check.py` / `review_snap.py` / `review_need.py` | `review *`; findings; snapshot; need |
 | `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round in `tick` / logged `continue` / `task new` verify lint |
 | `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
@@ -51,7 +51,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API, CSP, runs.json and its parts |
-| `jobs.py` / `jobtokens.py` | job dir, meta, spawn, liveness, `ps_snapshot`, stop / usage |
+| `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | the detached runner: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parsing |
 | `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
@@ -69,9 +69,9 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
 | `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast` gateway before lab tools / taint marks / task wiring |
-| `mast_sandbox.py` / `mast_protect.py` | `--mast` OS boundary; Terminal-secrets deny |
-| `worker_sandbox.py` | every worker's settings, Terminal-secrets deny, MCP trimming (ARCHITECTURE) |
-| `ext.py` | plugin loader: `mast()` `tokaudit()` `status` `call` `require_mast` |
+| `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
+| `mast_sandbox.py` / `mast_protect.py` / `worker_sandbox.py` | `--mast` OS boundary; secrets deny; worker settings |
+| `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`); `plugins/mast/`: Mast adapter |
 | `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, taint, drift; bare strip; takeover; repo-test; wiring |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer, `log`, reads, Mast audits, API |

@@ -14,8 +14,9 @@ from .orch_base import (  # noqa: F401
     fail_job, NO_MODEL_SETS, APPROVAL_SETS, init_steps, write_graph, setup_step, ledger_state, ledger_op
 )
 from .orch_tasks import (  # noqa: F401
-    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, check_mast, ask_ve
+    create_task, _queue, _new_task_job, start_task, NOTE_SEP, continue_task, set_holds, mac_leak, ask_ve
 )
+from .untrusted import check_mast  # noqa: F401,E402  (raises untrusted.MastRefused; Mast only through the plugin)
 from .orch_finish import (  # noqa: F401
     is_wired, backups_in, backup_files, worktree_backups, redundant_backup, TRAILER_RE, _trailer_key,
     dedupe_trailers, _ends_in_trailer_block, with_trailers, _default_message, teardown, finish_task,
@@ -58,7 +59,7 @@ from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
 )
-from .orch_review import review_new, review_apply, review_spec, review_checklist  # noqa: F401,E402
+from .orch_review import review_new, review_apply, review_skip, review_spec, review_checklist  # noqa: F401,E402
 from .orch_vlint import lint as verify_lint  # noqa: F401,E402
 from .orch_auto import auto_round, continue_ready  # noqa: F401,E402
 from .orch_trigger import capture as continue_capture, trigger as continue_trigger  # noqa: F401,E402

@@ -67,6 +67,36 @@ def _ps(cmd, until=None):
     return rows
 
 
+def ancestry(pid=None, table=None):
+    """-> [[pid, start], ...] from `pid` (this process) up to launchd, None when ps fails or a link is missing: who
+    made a pane dir in the user's own home (`termsess.pane_dir` owner.json; tests/term_guard.py, L1)."""
+    t = _ps(PS_NOENV) if table is None else table
+    pid, out = os.getpid() if pid is None else pid, []
+    while t and pid in t and len(out) < 256:
+        out.append([pid, t[pid][2]])
+        if pid <= 1 or t[pid][0] < 1:
+            return out
+        pid = t[pid][0]
+    return None
+
+
+def owner(home):
+    """owner.json of a pane dir made in the user's own `home`: {"chain": `ancestry()`, "board": [pid, start] of the
+    chain's process that `home`/graph-server.pid names while it runs `-m ccbridge.graphserver`, else None}; the
+    board is settled now, from one ps, so a board restart before the L1 guard looks does not unsettle it."""
+    t, board = _ps(PS_NOENV), None
+    chain = ancestry(table=t) if t else None
+    try:
+        with open(os.path.join(home, "graph-server.pid"), encoding="utf-8") as fh:
+            bp = int(fh.read().split()[0])
+    except (OSError, ValueError, IndexError, UnicodeDecodeError):
+        bp = None
+    for pid, start in chain or ():
+        if pid == bp and pid > 1 and " -m ccbridge.graphserver " in f" {t[pid][3]} ":
+            board = [pid, start]
+    return {"chain": chain, "board": board}
+
+
 class Tagless(dict):
     """A `ps_table` whose kill tags could not be read: what only a tag names may be missing from it."""
 

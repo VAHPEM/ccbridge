@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, review_check, review_snap, tasks
+from . import config, jobs, ledgerio, review_check, review_need, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -32,9 +32,10 @@ CONTRACT_TEXT = """## Findings contract (`ccbridge review apply` reads exactly t
 - `review/F<n>_demo.sh` (executable): hermetic (temp dirs, `HOME` / `CCBRIDGE_HOME` pointing at temp dirs, fakes;
   never the real `~/.ccbridge`, `~/beacon-runs` or any real repo), takes the tree to test as `$1` (default
   `review/tree`), finds its own helper files from `$(dirname "$0")` (it is run from a copy of `review/` in another
-  folder), prints `DEFECT` and exits 0 while the defect exists, prints `FIXED` and exits 1 once it is fixed.
-  It must print `DEFECT` on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
-  as `$1` (the rsync excludes above; `git init` it if needed) and only a `DEFECT` becomes a problem."""
+  folder), prints a line starting with `DEFECT` (details may follow) and exits 0 while the defect exists,
+  prints `FIXED` and exits 1 once it is fixed.
+  It must print that line on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
+  as `$1` (the rsync excludes above; `git init` it if needed) and only such a line becomes a problem."""
 
 CHECKLIST = """# Independent review
 - [ ] P1: review/SUMMARY.md lists every finding (or says "no findings") and what was checked
@@ -67,15 +68,31 @@ def _diff_lines(d):
     return out
 
 
-def review_spec(impl, focus="", tests=()):
+def _scope(impl, base="", since=None):
+    """What the reviewer reviews: the task's change (`_diff_lines`), the joined change since `base`, or the fix round
+    `since` ({"rev", "patch", "lines"}) with the full diff for context."""
+    d, wd = impl.data, impl.data["workdir"]
+    if since:
+        return [f"ONLY the fix round since review {since['rev']}: `{since['patch']}` (`git diff` from {since['rev']}'s "
+                f"pre-review snapshot to the implementer's tree when this review started, untracked files included; "
+                f"{since['lines']} changed lines outside *.md). That review's findings: "
+                f"`{impl.p('reviews') / since['rev']}/` (SUMMARY.md, F<n>.md). Hunt for defects the fix itself added "
+                "and findings it did not fix. The full change, for context only:", *_diff_lines(d)]
+    if base:
+        return ["ONLY this change:", f"- the joined change since {base} (tasks merged since then included): "
+                f"`git -C {wd} diff {base}` plus the untracked files of `git -C {wd} status --porcelain`"]
+    return ["ONLY this change:", *_diff_lines(d)]
+
+
+def review_spec(impl, focus="", tests=(), base="", since=None):
     d = impl.data
     wd = d["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
     return "\n".join([
         f"# Independent review of task {impl.id}: {d.get('title') or ''}", "",
         "## Goal and done criteria",
-        "You are an independent reviewer with a fresh context: nothing of the implementer's session is yours. Review "
-        "ONLY this change:", *_diff_lines(d),
+        "You are an independent reviewer with a fresh context: nothing of the implementer's session is yours. Review",
+        *_scope(impl, base, since),
         "Ignore `CLAUDE.md` wiring lines added by beacon (the \"worker rules\" block), `.claude/`, `.mcp.json`, "
         "`AGENTS.md`, `.codex/`, `*.beacon-bak`.",
         f"The implementer's spec: `{impl.p('spec.md')}`.",
@@ -111,14 +128,27 @@ def review_checklist():
     return CHECKLIST.format(checker=shlex.quote(stable_checker()))
 
 
-def review_new(cfg, impl, focus="", tests=(), model="", window=True):
-    """`ccbridge review new`: create and start the review task of `impl`. -> (task, report lines)."""
+def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None):
+    """`ccbridge review new`: create and start the review task of `impl` (`base`: review the joined change since
+    that commit; `since_review`: the review task whose fix round to review). -> (task, report lines)."""
     refuse_inside_worker()
     _open_impl(impl)
-    d, title, spec = impl.data, f"Review {impl.id}", review_spec(impl, focus, tests)
+    if base and since_review:
+        raise OrchestratorError("refused: --base and --since-review exclude each other; nothing was created")
+    try:
+        base = review_need.check_base(impl, base) if base else ""
+        since = review_need.check_since(cfg, impl, since_review) if since_review else None
+    except ValueError as e:
+        raise OrchestratorError(f"refused: {e}; nothing was created")
+    d, title = impl.data, f"Review {impl.id}"
     rid = _free_id(impl, title)
+    if since:
+        since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
+    spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]))
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
+        if since:
+            since["path"].write_bytes(since["patch"])
     except FileExistsError:             # another `review new` took this id meanwhile: its snapshot stays
         raise OrchestratorError(f"refused: another review new is taking {rid} right now; nothing was created")
     except OSError as e:
@@ -127,14 +157,25 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True):
     try:
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
-                               extra={"review_of": impl.id})
+                               extra={"review_of": impl.id, **({"review_base": base} if base else {}),
+                                      **({"review_since": since["rev"]} if since else {})})
     except BaseException:
         if not (config.tasks_dir() / rid).exists():     # no review task: no snapshot either
             review_snap.drop(impl, rid)
         raise
-    impl.log_decision("review new", t.id, f"independent review {t.id} started" + (f" (focus: {focus.strip()[:200]})"
-                                                                                 if focus else ""), "review loop")
+    what = f" of the change since {base[:12]}" if base else f" of the fix round since {since['rev']}" if since else ""
+    impl.log_decision("review new", t.id, f"independent review {t.id}{what} started" + (
+        f" (focus: {focus.strip()[:200]})" if focus else ""), "review loop")
     return t, lines + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
+
+
+def review_skip(cfg, impl, why):
+    """`ccbridge review skip`: no independent review for `impl`'s current tree (`review_need.skip`). -> lines."""
+    refuse_inside_worker()
+    try:
+        return review_need.skip(cfg, impl, why)
+    except (ValueError, OSError) as e:
+        raise OrchestratorError(f"refused: {e}; nothing was changed")
 
 
 def _free_id(impl, title):
@@ -194,15 +235,31 @@ def verify_cmd(demo, tests):
     return cmd
 
 
+HIT = "ccb-first-defect:"
+
+
+def _clean(text, n=120):
+    s = "".join(c if c.isprintable() else " " for c in text)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
 def run_demo(demo, tree):
-    """-> (reproduced?, one line of what it said)."""
-    r = ledgerio.run_check(on_copy(demo, shlex.quote(tree)), os.path.dirname(demo), DEMO_TIMEOUT)
-    said = [x.strip() for x in r["tail"].splitlines()]
+    """-> (reproduced?, one line of what it said, <= 120 chars). The WHOLE output is scanned for a line starting
+    with DEFECT (grep, like verify_cmd's FIXED check), not just run_check's last lines."""
+    inner = on_copy(demo, shlex.quote(tree))
+    cmd = (f'o=$(mktemp "${{TMPDIR:-/tmp}}/ccbdemo.XXXXXX") || exit 2; ( {inner} ) > "$o" 2>&1; r=$?; '
+           f'tail -n 10 "$o"; printf \'%s%s\\n\' {HIT} "$(grep -a -m1 -E \'^DEFECT([^A-Za-z0-9_]|$)\' "$o")"; '
+           f'rm -f "$o"; exit $r')
+    r = ledgerio.run_check(cmd, os.path.dirname(demo), DEMO_TIMEOUT)
     if r["timed_out"]:
         return False, f"timed out after {DEMO_TIMEOUT} s"
-    if r["exit"] == 0 and "DEFECT" in said:
-        return True, "DEFECT"
-    return False, f"exit {r['exit']}" + (f", last line {said[-1]!r}" if said else ", no output")
+    lines = r["tail"].splitlines()
+    hit = lines[-1][len(HIT):] if lines and lines[-1].startswith(HIT) else ""
+    said = [x.strip() for x in lines[:-1] if x.strip()]
+    if r["exit"] == 0 and hit:
+        return True, _clean(hit)
+    return False, f"exit {r['exit']}" + (f", last line {_clean(said[-1])!r}" if said else ", no output")
 
 
 def _check_pair(impl, rev, skips):
@@ -264,7 +321,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
             if not yes:
                 res, line = f"not reproduced ({said})", f"{fid}: not reproduced on {tree} ({said}); no problem"
             else:
-                why = f"review {rev.id} finding {fid}: its demo printed DEFECT on {tree}"
+                why = f"review {rev.id} finding {fid}: its demo printed {said!r} on {tree}"
                 rat = (f"Independent review {rev.id}, finding {fid} ({f['severity']}) at {f['where']}: "
                        f"{_short(open(os.path.join(dest, fid + '.md'), encoding='utf-8').read())} Full text: "
                        f"{dest}/{fid}.md; demo `{demo} <tree>` prints DEFECT on the current code.")
@@ -273,7 +330,7 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                     failed.append(fid)
                     out.append(f"{fid}: NOT added: {note}" if not pid else f"{fid}: {pid} {head}: {note}")
                     continue
-                res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "")
+                res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "") + (f" [demo: {said}]" if said != "DEFECT" else "")
                 if live:
                     added.append(pid)
         _record(impl, rev, fid, res)

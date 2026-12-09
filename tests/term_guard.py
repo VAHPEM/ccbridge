@@ -9,13 +9,22 @@
   `sessions.json` / `sessions.lock` / `orchestrator.token`; conftest fails a test after which a new one appears: pane
   state or a token written by a child that dropped the variable). Other names are ignored: a real board / another
   checkout running meanwhile writes its own files there (e.g. `board.secret`), which no test here can create.
+- `snapshot()` / `me()` / `new_entries(before, me)`: what conftest fails on: a new name that this run may have made.
+  A pane dir the live board (or its panes, Ve's shell) makes meanwhile is not: its owner.json (`termsess.pane_dir`,
+  written before the dir appears) records its maker's ancestry, without this pytest (pid + start) and WITH the board
+  server (graph-server.pid) or a board pane's host (state.json): positive evidence, since a chain read by ppid stops
+  at a double fork, so a detached child of this run has neither (review F1). Why this signal: the maker knows its
+  own ancestry at that moment; the environment is what a leaking child drops, and repo key / path / time do not
+  tell a test from the board.
 - `Recorder`: wraps `termsess.start` for one test; `leftovers()` stops every host that test started and still runs
   (through its socket, then SIGKILL to host and child) and names them: conftest fails the test.
 Standard library only."""
+import json
 import os
 import pwd
 import re
 import signal
+import subprocess
 import time
 from pathlib import Path
 
@@ -37,11 +46,119 @@ OWN = re.compile(r"[0-9a-f]{16}|sessions\.json|sessions\.lock|orchestrator\.toke
 
 
 def real_entries():
+    return set(snapshot())
+
+
+def snapshot():
+    """{name: (st_dev, st_ino)} of `real_entries`' names in the real `~/.ccbridge/term/`."""
+    base, out = os.path.join(real_homes()[0], "term"), {}
     try:
-        names = os.listdir(os.path.join(real_homes()[0], "term"))
+        names = os.listdir(base)
     except OSError:
+        return out
+    for n in names:
+        if OWN.fullmatch(n):
+            try:
+                st = os.lstat(os.path.join(base, n))
+            except OSError:
+                continue                         # gone again: nothing to blame
+            out[n] = (st.st_dev, st.st_ino)
+    return out
+
+
+def me():
+    """(pid, `ps lstart`) of this pytest; lstart None when ps fails (the pid alone is then this process: a chain is
+    recorded while its maker runs, during this suite, while this pid is ours)."""
+    return os.getpid(), lstart(os.getpid())
+
+
+def lstart(pid, command=False):
+    """`ps lstart` of `pid` (words joined by one space, as `proctree.ancestry` records it), None when ps fails;
+    `command`: (lstart, command line) or None."""
+    try:
+        r = subprocess.run(["ps", "-ww", "-o", "lstart=,command=" if command else "lstart=", "-p", str(int(pid))],
+                           capture_output=True, text=True, timeout=10, env=dict(os.environ, LC_ALL="C"),
+                           stdin=subprocess.DEVNULL)
+        f = r.stdout.split(None, 5) if r.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError, ValueError):
+        f = []
+    if len(f) < 5:
+        return None
+    return (" ".join(f[:5]), f[5] if len(f) > 5 else "") if command else " ".join(f[:5])
+
+
+def board_server():
+    """{(pid, start)} of the live board server: the pid the real home's graph-server.pid names (`boardserver`) while
+    it runs `-m ccbridge.graphserver` (`graphserver.own_server`), its start from ps. Empty when the file is missing / bad or ps fails (no board seen: its panes count)."""
+    try:
+        with open(os.path.join(real_homes()[0], "graph-server.pid"), encoding="utf-8") as fh:
+            pid = int(fh.read().split()[0])
+    except (OSError, ValueError, IndexError, UnicodeDecodeError):
         return set()
-    return {n for n in names if OWN.fullmatch(n)}
+    got = lstart(pid, command=True) if pid > 1 else None   # a reused pid runs another program: not the board
+    return {(pid, got[0])} if got and " -m ccbridge.graphserver " in f" {got[1]} " else set()
+
+
+def host_of(d):
+    """(host_pid, host_start) a pane dir's state.json records (`ptyhost`), else None."""
+    try:
+        with open(os.path.join(d, "state.json"), encoding="utf-8") as fh:
+            st = json.load(fh)
+        pid, start = st.get("host_pid"), st.get("host_start")
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return None
+    return (pid, start) if isinstance(pid, int) and pid > 1 and isinstance(start, str) and start else None
+
+
+def new_entries(before, own):
+    """The names in the real term dir since `before` (`snapshot()`) that this test run may have made. Not counted:
+    a name whose (dev, inode) was there (a repo rename moved it), and a pane dir the live board made (`foreign`):
+    its owner.json (written before the dir appears, `termsess.pane_dir`) records a maker chain
+    (`proctree.owner`) without `own` (`me()`) that holds the board server (recorded then, or `board_server`) or the host of a
+    pane dir not counted (one there before, or the board's: a pane's shell descends from its host, which the
+    host's double fork cut off from the board). Counted (could not tell is never "not ours"): no or a bad
+    owner.json, a chain None (its maker's ps failed), a chain with neither (a detached child of this run: F1), any
+    other name (sessions.json, ...)."""
+    known = set(before.values())
+    base = os.path.join(real_homes()[0], "term")
+    new = {n for n, ident in snapshot().items() if n not in before and ident not in known}
+    boards = board_server()
+    for n in before:
+        h = host_of(os.path.join(base, n))
+        if h:
+            boards.add(h)
+    grew = True
+    while grew:                                  # a pane the board's new pane made: its host joins the board
+        grew = False
+        for n in sorted(new):
+            d = os.path.join(base, n)
+            if foreign(d, own, boards):
+                new.discard(n)
+                h = host_of(d)
+                if h:
+                    boards.add(h)
+                grew = True
+    return sorted(new)
+
+
+def foreign(d, own, boards):
+    """True only when `d`'s owner.json names a full chain without `own` (pid, start or None) that holds its
+    recorded "board" (`proctree.owner`: the board server named by graph-server.pid when the dir was made, so a
+    board restart mid-suite changes nothing: review round 3) or one of `boards` ((pid, start): the board server
+    now, a board pane's host)."""
+    try:
+        with open(os.path.join(d, "owner.json"), encoding="utf-8") as fh:
+            rec = json.load(fh)
+        chain, board = rec.get("chain"), rec.get("board")
+    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
+        return False
+    if not isinstance(chain, list) or not chain or not all(isinstance(x, list) and len(x) == 2 for x in chain):
+        return False
+    if any(x[0] == own[0] and (own[1] is None or x[1] == own[1]) for x in chain):
+        return False
+    if isinstance(board, list) and len(board) == 2 and isinstance(board[1], str) and board in chain:
+        return True                              # the board server it ran under when made (survives a restart)
+    return any(isinstance(x[1], str) and (x[0], x[1]) in boards for x in chain)
 
 
 class Recorder:

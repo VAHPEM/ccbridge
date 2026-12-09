@@ -15,7 +15,9 @@ restarts the window it broke instead of firing early. The cheap path: one listdi
 import os
 import time
 
-from . import jobs, jobtokens, tasks, termalias, tokaudit, tokaudit_scan as scan, tokaudit_state as state
+from ccbridge import jobs, jobtokens, tasks, termalias
+
+from . import tokaudit, tokaudit_scan as scan, tokaudit_state as state
 
 DAY = 86400
 _ts = scan.ts_of
@@ -43,7 +45,7 @@ def _name(st):
 
 def default_alerts(cfg):
     """{real repo path: [alert kinds]} from the board's own computation (`webruns.runs_doc`, audit runs excluded)."""
-    from . import webruns
+    from ccbridge import webruns
     doc = webruns.runs_doc(cfg["beacon_runs"])
     return {os.path.realpath(r["repo"]): sorted({a["kind"] for a in r.get("alerts") or []} & {"burn", "cache"})
             for r in doc.get("repos") or [] if r.get("repo")}
@@ -136,7 +138,7 @@ def run_analysis(st, now, cfg):
 def usage_limit_near(cfg, now, hours):
     """Reuses what ccbridge detects: a live job waiting for the usage limit (`orch_board.usage_waits`), or a job that
     ended on it within `hours` (beacon's why `usage_limit`; a claude job's error result with a limit text)."""
-    from . import orch_board
+    from ccbridge import orch_board
     if orch_board.usage_waits(cfg):
         return "a job waits for the usage limit"
     for j in jobs.all_jobs():
@@ -197,7 +199,7 @@ def per_turn(js):
     """(tokens per turn, cache reuse) of jobs' sessions (their stream / beacon session files)."""
     total = turns = seen = read = 0
     for j in js:
-        for f in jobtokens._files(j, j.meta):
+        for f in jobtokens.files(j, j.meta):
             s = scan.scan(f, [])
             if s:
                 t = s["tot"]

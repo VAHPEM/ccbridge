@@ -20,6 +20,7 @@ os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PR
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
+hermetic_env.LOADED = sys.modules[__name__]   # a plugin's conftest reuses this module: the setup runs once per process
 # never the real launchd: a launchctl that refuses everything (a test that wants one sets its own fake), so no
 # board start (`boardserver.agent_target` / kickstart) in a test or its children reaches the real LaunchAgent
 _NO_LAUNCHCTL = os.path.join(tempfile.mkdtemp(prefix="ccbridge-test-launchctl-"), "launchctl")

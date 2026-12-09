@@ -12,7 +12,8 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_token_audit_followup import AUDIT_MD, FollowupBase  # noqa: E402
 
-from ccbridge import tasks, tokaudit_docs, tokaudit_tick, tokaudit_worker  # noqa: E402
+from ccbridge import tasks  # noqa: E402
+from ccbridge_tokaudit import tokaudit_docs, tokaudit_tick, tokaudit_worker  # noqa: E402
 
 SIZE_TEST = '''import os
 import unittest
@@ -130,7 +131,7 @@ class TestSizeLimit(DocsBase):
         limit = tokaudit_docs.find(self.repo, [])["limit"]
         self.assertIn("12288 bytes", limit)
         self.assertNotIn("test_docs.py", limit)              # the test named for CLAUDE.md wins
-        self.assertEqual(tokaudit_docs.find(str(Path(__file__).resolve().parent.parent), [])["limit"].count("12288"), 1)
+        self.assertEqual(tokaudit_docs.find(str(Path(__file__).resolve().parents[3]), [])["limit"].count("12288"), 1)
 
 
 if __name__ == "__main__":

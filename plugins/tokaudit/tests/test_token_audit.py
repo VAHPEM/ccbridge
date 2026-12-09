@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import Base  # noqa: E402
 import tokaudit_fixtures as fx  # noqa: E402
 
-from ccbridge import tasks, tokaudit, tokaudit_state  # noqa: E402
+from ccbridge import tasks  # noqa: E402
+from ccbridge_tokaudit import tokaudit, tokaudit_state  # noqa: E402
 
 
 class AuditBase(Base):

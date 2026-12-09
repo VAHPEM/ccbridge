@@ -5,8 +5,10 @@
 import os
 import time
 
-from . import config, orchestrator, tokaudit, tokaudit_state as state, tokaudit_tick
-from .cli_base import UsageError
+from ccbridge import config, orchestrator
+from ccbridge.cli_base import UsageError
+
+from . import tokaudit, tokaudit_state as state, tokaudit_tick
 
 
 def _repo(arg):

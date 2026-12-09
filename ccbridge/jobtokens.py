@@ -55,7 +55,7 @@ def session_names(run):
         return []
 
 
-def _files(job, m):
+def files(job, m):
     if m.get("kind") == "beacon":
         before = m.get(BEFORE_KEY)
         if not isinstance(before, list):        # started by an older runner: its sessions are not known
@@ -71,7 +71,7 @@ def measure(job, m=None):
     """The job's usage read from its session files now, or None when it has none."""
     m = job.meta if m is None else m
     out, seen_usd, by_sid = empty(), False, {}
-    for path in _files(job, m):
+    for path in files(job, m):
         s = webusage.session(path)        # the board's cache: a live job is read on from where it stopped
         if s is None:
             continue
@@ -123,6 +123,9 @@ def clean(u):
             if isinstance(k, str) and v is not None and v >= 0:
                 out["usd_by_session"][k] = v
     return out
+
+
+_files = files          # its earlier name
 
 
 def of_job(job, st=None):

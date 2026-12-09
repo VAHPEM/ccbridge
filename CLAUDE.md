@@ -24,7 +24,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
-| `cli_board.py` / `cli_audit.py` | `resources`, `board`, `tick` / `audit ...` |
+| `cli_board.py` | `resources`, `board`, `tick` |
 | `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor`'s stray rows |
 | `cli_frozen.py` | `refresh-frozen` |
@@ -67,7 +67,7 @@ supervised tasks, ledger review, finish. `docs/ARCHITECTURE.md` has internals an
 | `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build + suite, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
+| `plugins/tokaudit/ccbridge_tokaudit/` | token audit: in-tree plugin, hooks through `ext.py` (README) |
 | `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast` gateway before lab tools / taint marks / task wiring |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `mast_sandbox.py` / `mast_protect.py` / `worker_sandbox.py` | `--mast` OS boundary; secrets deny; worker settings |
@@ -138,7 +138,7 @@ orchestrator function: in `orch_*`, re-exported by and called as `orchestrator.X
   (stripped; markers live in `decisions.json`); decision warnings never block.
 
 ## Test
-- Check: `python3 -m pytest tests -q` (~5 min). Fast: `python3 tests/run_parallel.py`. Details: ARCHITECTURE
+- Check: `python3 -m pytest tests plugins -q` (~5 min). Fast: `python3 tests/run_parallel.py`. Details: ARCHITECTURE
   "Tests in full" (hermetic, timing gates, real-task check). Touched tests on `/usr/bin/python3` (3.9) too.
   Name the targets run.
 

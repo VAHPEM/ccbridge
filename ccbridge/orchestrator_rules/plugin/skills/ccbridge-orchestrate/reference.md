@@ -100,3 +100,12 @@ A detached helper stops the repo's panes, moves the folder and migrates pane sta
 - A reviewer's demo of a contract you then change cannot be the verify: write a test-based one.
 - A spec that touches a capped file (size-capped rules, CLAUDE.md) states the caps and whether they may move; check
   the worker kept every other rule (a phrase list before and after).
+- Fix-round reviews: `auto_round` applies every reproduced finding, even one you rejected as a worker proposal; to keep
+  a decision, `review apply --skip F<n> --why "..."` (or accept that a review may re-add it). It does not apply a
+  review of a task that ended `needs_orchestrator`: `review apply` by hand.
+- A task that touches CLAUDE.md (byte cap) merges current main and runs `tests/test_claude_md.py` on the merged tree
+  before `merge enqueue`: three tasks that each met the cap alone broke it together.
+- Before blaming a branch for a failing test, measure it on main (several runs): a flaky test on main is not the
+  branch's. The queue's order-dependence detection is trustworthy.
+- Shell: zsh aborts the whole line on an argument starting with `=` (`echo ====`); a scratch folder under
+  `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).

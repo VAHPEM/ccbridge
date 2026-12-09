@@ -49,7 +49,7 @@ def event_line(item, sig):
     """One compact line for one new signal of a board item (None: not an event for the orchestrator)."""
     tid, att = item["id"], item.get("attention") or ""
     kind, _, rest = sig.partition(":")
-    if kind in ("req", "goal", "merge", "pane"):
+    if kind in ("req", "goal", "merge", "pane", "review"):     # review: `review_need` (needed / fix round)
         line = (item.get("lines") or {}).get(sig)
         return _cut(line) if line else None
     if kind == "decision":               # `orch_decisions.plan_warnings`: decision:<plan>:<step>:<warning>, once each
@@ -91,7 +91,8 @@ def event_line(item, sig):
 
 def _state_part(att):
     """An attention text without its question / candidate / proposed-problem parts (those are events of their own)."""
-    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)", "token alert", "decision warning(s)")
+    own = ("open question(s)", "candidate(s) to verify", "proposed problem(s)", "token alert", "decision warning(s)",
+           "review needed (", "fix round needs review (")
     return "; ".join(p.strip() for p in att.split(";") if p.strip() and not any(o in p for o in own))
 
 

@@ -31,6 +31,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_board.py` | `board` / `board_items` / `task_view` (`mac`: the line's `· mac` marker of an `--allow-mac` task) / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` / `tick_items` (starts queued tasks oldest first; none while `usage_waits` finds a live job waiting for the usage limit); `board` / `board_items` / `tick_items` run under one `jobs.ps_snapshot()` (one `ps` per board / tick round) and compute each task's status once per board (`task_view(st=)`, `resources.queued_oldest_first(ts, statuses)`); `tick_items` stops starting when `start_task` queued a task for want of a slot (no `waiting_for`); `board_items` stays read-only (tick's baseline); `tick_items(cfg, window, only=None)`: an Eureka caller starts only its repo's `--req` tasks; the Factory also releases `waiting_req` tasks and reaps idle Eureka panes. |
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
+| `ccbridge/review_need.py` | the review threshold (section "Review loop"): `measure` / `meets` (numstat lines, risk globs, docs-only), `exempt`, `tree_of` / `now_tree` (cached in `review_need.json`), `pre_tree`, `check` / `warning` (the attention line), `skip`; tests `tests/test_review_need.py`, `tests/test_review_base.py` |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
 | `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
@@ -421,7 +422,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   when the lock is free, and a recorded running batch (its runner killed, a Mac restart) goes back to the front and
   re-runs from the start. A second runner finds the lock held and exits.
 
-## Review loop (`review new` / `review apply`)
+## Review loop (`review new` / `review apply` / `review skip`)
 The orchestrator's independent review of a task in two commands. Owner orchestrator only: both call
 `refuse_inside_worker()`, and Eureka's role table has no `review` row (its pane is refused).
 - `ccbridge review new IMPL [--focus TEXT | --focus-file F] [--tests "tests/a.py tests/b.py"] [--model M]`: refused
@@ -456,6 +457,29 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   already applied: no round. Problems added -> `continue_task` with a note naming the round (IMPL running: its
   worker sees them in its ledger); REV not final -> `finish_task(commit=False)`. A failed continue / finish is
   reported with its next step (exit 1) and undoes nothing. Prints one line per finding and the next step.
+- Threshold (`review_need`, Ve's policy 2026-12-09): a task NEEDS a review when its change (`tree_of` of the workdir
+  vs `base_commit`: a temp copy of the index, `git add -A` minus the wiring (`review_need.WIRING`) and
+  `finish_exclude`, `write-tree`; the real index is never touched) has >= `review_min_lines` (100) added + deleted
+  lines of `git diff --numstat --no-renames`, `*.md` not counted, or touches a `review_risk_paths` glob of its repo
+  (`mergeq.name_of`; `**/` any folders, `*` never crosses `/`; a repo set in config.json replaces only its own
+  defaults). Never: docs-only, plans, `review_of`, `--req`, `token_audit` tasks. Warning, never blocking: a settled
+  task (all problems done / abandoned, nothing open) that needs one with no `review_of` task and no skip gets one
+  attention part and signal `review:need::<tree>` in `board_items` (its watch line via the item's `lines`, once per
+  watch); `task finish` (with a commit) and `merge enqueue` print `WARNING (not blocking): ...` and go on. After a
+  review, the change counts from the latest of its pre-review snapshot's `pre/TREE` (written by `review_snap.take`;
+  missing or pruned: rebuilt from `diff.patch` + `untracked/`) and a skip's tree: `fix round needs review -> review
+  new IMPL --since-review REV` (signal `review:fix:REV:<tree>`). Cost: `<dossier>/review_need.json` caches the tree
+  by (workdir, base, last job id and status, the index's mtime, `wt_sig`: a hash of `git --no-optional-locks status
+  --porcelain -z -uall` + each listed path's size / mtime_ns) and the numstat by tree pair, so a `tick` / `watch`
+  round runs one stat-only `git status` for an unchanged settled task and sees an edit made after the job (review
+  F2); finish / enqueue / skip measure afresh.
+- `review new IMPL --base COMMIT`: the spec's diff is `git -C <workdir> diff <sha>` + untracked files (task.json
+  `review_base`); refused (exit 2, nothing created) unless COMMIT is a commit and an ancestor of IMPL's HEAD (`git
+  merge-base --is-ancestor`). `--since-review REV`: refused unless REV's `review_of` is IMPL and its snapshot gives a
+  tree; the delta `git diff --binary <pre tree> <tree now>` is written to the new review's
+  `pre/since-REV.patch`, the spec reviews only it (REV's findings folder and the full diff as context), task.json
+  `review_since`. Exclusive with `--base`. `review skip IMPL --why W` (>= 8 chars, `refuse_inside_worker`): task.json
+  `review_skip` {tree, ts, why}, a decisions.md entry.
 
 ## Automatic round, logged continue, verify lint (G-11 C, REQ-16)
 REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C4). Four automations:

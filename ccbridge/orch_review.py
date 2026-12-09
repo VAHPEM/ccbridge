@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, review_check, review_snap, tasks
+from . import config, jobs, ledgerio, review_check, review_need, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -67,15 +67,31 @@ def _diff_lines(d):
     return out
 
 
-def review_spec(impl, focus="", tests=()):
+def _scope(impl, base="", since=None):
+    """What the reviewer reviews: the task's change (`_diff_lines`), the joined change since `base`, or the fix round
+    `since` ({"rev", "patch", "lines"}) with the full diff for context."""
+    d, wd = impl.data, impl.data["workdir"]
+    if since:
+        return [f"ONLY the fix round since review {since['rev']}: `{since['patch']}` (`git diff` from {since['rev']}'s "
+                f"pre-review snapshot to the implementer's tree when this review started, untracked files included; "
+                f"{since['lines']} changed lines outside *.md). That review's findings: "
+                f"`{impl.p('reviews') / since['rev']}/` (SUMMARY.md, F<n>.md). Hunt for defects the fix itself added "
+                "and findings it did not fix. The full change, for context only:", *_diff_lines(d)]
+    if base:
+        return ["ONLY this change:", f"- the joined change since {base} (tasks merged since then included): "
+                f"`git -C {wd} diff {base}` plus the untracked files of `git -C {wd} status --porcelain`"]
+    return ["ONLY this change:", *_diff_lines(d)]
+
+
+def review_spec(impl, focus="", tests=(), base="", since=None):
     d = impl.data
     wd = d["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
     return "\n".join([
         f"# Independent review of task {impl.id}: {d.get('title') or ''}", "",
         "## Goal and done criteria",
-        "You are an independent reviewer with a fresh context: nothing of the implementer's session is yours. Review "
-        "ONLY this change:", *_diff_lines(d),
+        "You are an independent reviewer with a fresh context: nothing of the implementer's session is yours. Review",
+        *_scope(impl, base, since),
         "Ignore `CLAUDE.md` wiring lines added by beacon (the \"worker rules\" block), `.claude/`, `.mcp.json`, "
         "`AGENTS.md`, `.codex/`, `*.beacon-bak`.",
         f"The implementer's spec: `{impl.p('spec.md')}`.",
@@ -111,14 +127,58 @@ def review_checklist():
     return CHECKLIST.format(checker=shlex.quote(stable_checker()))
 
 
-def review_new(cfg, impl, focus="", tests=(), model="", window=True):
-    """`ccbridge review new`: create and start the review task of `impl`. -> (task, report lines)."""
+def _check_base(impl, base):
+    """`--base`: a commit that is an ancestor of the implementer's HEAD. -> its full sha (refused: nothing made)."""
+    wd = impl.data["workdir"]
+    try:
+        if base.startswith("-"):
+            raise review_need.GitError("an option, not a commit")
+        sha = review_need._git(["rev-parse", "--verify", "--quiet", f"{base}^{{commit}}"], wd).decode().strip()
+    except OSError:
+        raise OrchestratorError(f"refused: --base {base!r} is not a commit in {wd}; nothing was created")
+    try:
+        review_need._git(["merge-base", "--is-ancestor", sha, "HEAD"], wd)
+    except OSError:
+        raise OrchestratorError(f"refused: --base {base} is not an ancestor of {impl.id}'s HEAD; nothing was created")
+    return sha
+
+
+def _check_since(cfg, impl, rev):
+    """`--since-review`: a review of `impl` with a pre-review snapshot -> {"rev", "patch" (bytes), "lines"}."""
+    if rev.data.get("review_of") != impl.id:
+        raise OrchestratorError(f"refused: {rev.id} is not a review of {impl.id}; nothing was created")
+    frm = review_need.pre_tree(impl, rev.id, check=True)
+    if not frm:
+        raise OrchestratorError(f"refused: review {rev.id} has no usable pre-review snapshot ({impl.p('reviews')}/"
+                                f"{rev.id}/pre/); nothing was created")
+    wd = impl.data["workdir"]
+    try:
+        now = review_need.tree_of(wd, review_need._exclude(cfg))
+        patch = review_need._git(["diff", "--binary", "--no-renames", frm, now], wd)
+        m = review_need.measure(cfg, impl.data.get("repo") or wd, review_need.numstat(wd, frm, now))
+    except OSError as e:
+        raise OrchestratorError(f"refused: the fix round's diff failed ({e}); nothing was created")
+    return {"rev": rev.id, "patch": patch, "lines": m["lines"]}
+
+
+def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None):
+    """`ccbridge review new`: create and start the review task of `impl` (`base`: review the joined change since
+    that commit; `since_review`: the review task whose fix round to review). -> (task, report lines)."""
     refuse_inside_worker()
     _open_impl(impl)
-    d, title, spec = impl.data, f"Review {impl.id}", review_spec(impl, focus, tests)
+    if base and since_review:
+        raise OrchestratorError("refused: --base and --since-review exclude each other; nothing was created")
+    base = _check_base(impl, base) if base else ""
+    since = _check_since(cfg, impl, since_review) if since_review else None
+    d, title = impl.data, f"Review {impl.id}"
     rid = _free_id(impl, title)
+    if since:
+        since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
+    spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]))
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
+        if since:
+            since["path"].write_bytes(since["patch"])
     except FileExistsError:             # another `review new` took this id meanwhile: its snapshot stays
         raise OrchestratorError(f"refused: another review new is taking {rid} right now; nothing was created")
     except OSError as e:
@@ -127,14 +187,25 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True):
     try:
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
-                               extra={"review_of": impl.id})
+                               extra={"review_of": impl.id, **({"review_base": base} if base else {}),
+                                      **({"review_since": since["rev"]} if since else {})})
     except BaseException:
         if not (config.tasks_dir() / rid).exists():     # no review task: no snapshot either
             review_snap.drop(impl, rid)
         raise
-    impl.log_decision("review new", t.id, f"independent review {t.id} started" + (f" (focus: {focus.strip()[:200]})"
-                                                                                 if focus else ""), "review loop")
+    what = f" of the change since {base[:12]}" if base else f" of the fix round since {since['rev']}" if since else ""
+    impl.log_decision("review new", t.id, f"independent review {t.id}{what} started" + (
+        f" (focus: {focus.strip()[:200]})" if focus else ""), "review loop")
     return t, lines + [f"review of {impl.id}: when it ends, `ccbridge review apply {impl.id} --review {t.id}`"]
+
+
+def review_skip(cfg, impl, why):
+    """`ccbridge review skip`: no independent review for `impl`'s current tree (`review_need.skip`). -> lines."""
+    refuse_inside_worker()
+    try:
+        return review_need.skip(cfg, impl, why)
+    except (ValueError, OSError) as e:
+        raise OrchestratorError(f"refused: {e}; nothing was changed")
 
 
 def _free_id(impl, title):

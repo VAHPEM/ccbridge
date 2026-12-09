@@ -7,6 +7,8 @@
     spec.md          the implementer's spec
     review-spec.md   the review task's spec
     TAKEN            `taken <ISO UTC>, review job not started; base <sha>; worktree <path>`
+    TREE             the same state as a git tree object (`review_need.tree_of`; absent when that failed: then
+                     `review_need.pre_tree` rebuilds it from diff.patch + untracked/); `--since-review` counts from it
 
 `review apply` copies the review's own folder next to it (`orch_review._copy`: `findings.json` last, as its marker)."""
 import os
@@ -14,6 +16,8 @@ import re
 import shutil
 import subprocess
 import time
+
+from . import review_need
 
 WIRING = re.compile(r"^(\.claude/|\.mcp\.json$|CLAUDE\.md\.beacon-bak|AGENTS\.md$|\.codex/|\.agents/)")
 
@@ -52,6 +56,10 @@ def take(impl, rid, review_spec, droppings=()):
             shutil.copy2(os.path.join(wd, n), str(dest), follow_symlinks=False)
     (pre / "spec.md").write_text(impl.read("spec.md"), encoding="utf-8")
     (pre / "review-spec.md").write_text(review_spec, encoding="utf-8")
+    try:            # best effort: a review never fails for it (review_need.pre_tree rebuilds it)
+        (pre / "TREE").write_text(review_need.tree_of(wd, droppings) + "\n", encoding="utf-8")
+    except OSError:
+        pass
     (pre / "TAKEN").write_text(f"taken {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}, review job not "
                                f"started; base {base}; worktree {wd}\n", encoding="utf-8")
     return pre

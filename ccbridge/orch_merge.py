@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, mergeq
+from . import jobs, mergeq, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -38,6 +38,7 @@ def enqueue(t, cfg, trailers=None, message=None):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+    rn = review_need.warning(cfg, t, fresh=True)       # printed, never a refusal; before the runner may start
     entry = {"task": t.id, "trailers": list(trailers or []), "message": message,
              "enqueued": jobs.now_iso(), "enqueued_ts": time.time()}
 
@@ -53,7 +54,8 @@ def enqueue(t, cfg, trailers=None, message=None):
     t.note(f"merge queue: enqueued in {name} (position {pos})")
     t.log_decision("merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
-            "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name)
+            "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + (
+        [f"WARNING (not blocking): {rn['line']}"] if rn else [])
 
 
 def merge_tick():

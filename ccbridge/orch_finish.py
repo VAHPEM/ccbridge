@@ -8,7 +8,8 @@ import os
 import subprocess
 import time
 
-from . import graphserver, jobs, ledgerio, mast, mast_policy, mergeq, orch_reqtasks, stream, tasks, worktree
+from . import (graphserver, jobs, ledgerio, mast, mast_policy, mergeq, orch_reqtasks, review_need, stream, tasks,
+               worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
     OperationFailed, OrchestratorError, WIRED_FILES, beacon_paths, identity, ledger_state, refuse_inside_worker
@@ -182,7 +183,9 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
 def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None):
     """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task. The merge queue runs
     the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`)."""
+    rn = review_need.warning(cfg, t, fresh=True) if commit else None      # printed, never a refusal
     out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why)
+    out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn else []
     d = t.data
     if commit and d.get("worktree") and d.get("base_branch"):
         ok, detail = worktree.merge_into(d["repo"], d["branch"], d["base_branch"], merge_message(t, res["trailers"]),

@@ -129,7 +129,7 @@ class TestGraphRestart(GraphBase):
         ledgerio.ensure_server(self.cfg)
         old = self.pid()
         self.pids.append(old)
-        with mock.patch.object(graphserver, "fingerprint", return_value="0" * 16):   # the checkout changed
+        with mock.patch.object(graphserver, "current_code", return_value="0" * 16):   # the checkout changed
             _, what = ledgerio.ensure_server(self.cfg)
         self.assertEqual(direct(what), f"replaced the graph server running other code (pid {old}); started")
         self.assertTrue(gone(old))
@@ -183,7 +183,7 @@ class TestGraphRestart(GraphBase):
         ledgerio.ensure_server(self.cfg)
         old = self.pid()
         with mock.patch.object(graphserver, "main_checkout", return_value=False), \
-                mock.patch.object(graphserver, "fingerprint", return_value="0" * 16):
+                mock.patch.object(graphserver, "current_code", return_value="0" * 16):
             _, what = ledgerio.ensure_server(self.cfg)
         self.assertIn("only the main ccbridge checkout replaces it", what)
         self.assertIn("left alone", what)

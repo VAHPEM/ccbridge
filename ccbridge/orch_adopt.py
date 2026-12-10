@@ -1,0 +1,251 @@
+# -*- coding: utf-8 -*-
+"""`plan adopt` (an orphan plan to an orchestrator of the same repo), `plan next` (the plan's next action), `plan
+show`, and the not-owner guard: after an adopt, the old owner's writes on the plan and its tasks are refused.
+Lock order: `~/.ccbridge/orch/adopt.lock`, then one task's flock at a time (`Task.update`)."""
+import os
+import re
+import time
+
+from . import config, jobs, orch_comm, orch_ident, tasks
+from .orch_base import OrchestratorError, refuse_inside_worker
+
+NEXT_MAX = 300
+HIST_MAX = 5
+# C0, DEL, C1; bidi marks / embeddings / overrides / isolates, zero-width and BOM (they reorder or hide text);
+# line / paragraph separators (a space); lone surrogates (would break the UTF-8 write)
+_CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
+_TOP = ("answer", "verify", "accept", "reject", "pick", "reopen", "lead")
+_TASK = ("continue", "finish", "abandon", "hold", "note", "ask-ve")
+_PLAN_FREE = ("new", "show", "decisions", "adopt", "next")    # read-only, or checked by their own code
+
+
+def _own():
+    from . import orch_owner
+    return orch_owner
+
+
+def _strip(text):
+    """One line: control characters stripped (a line break / tab: a space), spaces collapsed."""
+    text = _CTRL.sub(lambda m: " " if m.group() in "\n\r\t\u2028\u2029" else "", text if isinstance(text, str) else "")
+    return " ".join(text.split())
+
+
+def clean_text(text):
+    """As shown (always as data): `_strip`, the cap applied again on read."""
+    return _strip(text)[:NEXT_MAX]
+
+
+def plan_of(ref):
+    try:
+        p = tasks.resolve(ref)
+    except LookupError as e:
+        raise OrchestratorError(f"refused: {e}")
+    if p.data.get("mode") != "plan":
+        raise OrchestratorError(f"refused: {p.id} is a task, not a plan")
+    return p
+
+
+def plan_members(p):
+    """Open tasks / reviews of plan `p` (task.json `plan`, a review: its implementer's plan), not FINAL."""
+    out = []
+    for t in tasks.all_tasks():
+        d = t.data
+        if d.get("mode") != "plan" and _own().plan_id_of(d) == p.id and t.status() not in tasks.FINAL:
+            out.append(t)
+    return out
+
+
+# --- the guard ----------------------------------------------------------------------------------------------------
+def refuse_not_owner(t, me=None):
+    """After an adopt (`adopted` on the governing plan): a write op by anyone but the plan's owner is refused, one
+    line. Ve's shell (`unknown`) is never refused. Before any adopt: no enforcement."""
+    p = _own().plan_task(t) or t
+    pd = p.data
+    a = pd.get("adopted")
+    if not isinstance(a, dict):
+        return
+    me = orch_ident.identity() if me is None else me
+    if me == orch_ident.UNKNOWN or me == pd.get("owner"):
+        return
+    raise OrchestratorError(f"refused: plan {p.id} adopted by {a.get('by')} at {a.get('ts')} "
+                            f"(ccbridge plan show {p.id})")
+
+
+def _target(args):
+    """The task / plan ref a CLI write op acts on (None: not one the guard covers)."""
+    c, g = getattr(args, "command", ""), lambda n: getattr(args, n, None)
+    if c in _TOP or (c == "problem" and g("problem_cmd") in ("add", "set-verify")):
+        return g("task")
+    if c == "task":
+        return g("task") if g("task_cmd") in _TASK else (g("plan") if g("task_cmd") == "new" else None)
+    if (c == "merge" and g("merge_cmd") == "enqueue") or (c == "review" and g("review_cmd") in ("new", "apply", "skip")):
+        return g("task")            # enqueue = finish with the merge queue on; a review's IMPL task
+    if c == "plan" and g("plan_cmd") not in _PLAN_FREE:
+        return g("plan") or g("task")
+    return None
+
+
+def guard(args):
+    """`cli.main`, before the handler: refuse the old owner's write op on an adopted plan or its tasks."""
+    ref = _target(args)
+    if not isinstance(ref, str) or not ref:
+        return
+    try:
+        t = tasks.resolve(ref)
+    except LookupError:
+        return                      # the handler reports the unknown id
+    refuse_not_owner(t)
+
+
+def after(args):
+    """`cli.main`, after a handler succeeded: a plan op (or `task new --plan`) writes an older plan's owner once."""
+    try:
+        c = getattr(args, "command", "")
+        if c == "plan" or (c == "task" and getattr(args, "task_cmd", "") == "new"):
+            ref = _target(args)
+            p = _own().plan_task(tasks.resolve(ref)) if isinstance(ref, str) and ref else None
+            if p is not None:
+                _own().claim(p)
+    except Exception:  # noqa: BLE001 - the owner is bookkeeping: never fails the command that succeeded
+        pass
+
+
+# --- adopt --------------------------------------------------------------------------------------------------------
+def _belongs(me, my_repo, repo):
+    """Does `me` orchestrate `repo` (a realpath)? A pane: its repo. An app: `orch status --repo` declared it, or it
+    owns an open dossier there. -> how, or None."""
+    if my_repo:
+        return "its pane's repo" if os.path.realpath(my_repo) == repo else None
+    rec = orch_comm.statuses().get(me) or {}
+    if isinstance(rec.get("repo"), str) and rec["repo"] and os.path.realpath(rec["repo"]) == repo:
+        return "declared by `orch status --repo`"
+    for t in tasks.all_tasks():
+        d = t.data
+        if d.get("owner") == me and os.path.realpath(d.get("repo") or "") == repo and t.status() not in tasks.FINAL:
+            return f"owns the open dossier {t.id}"
+    return None
+
+
+def adopt(plan_ref, why, now=None):
+    """`plan adopt <plan> --why`: an orphan plan and its open tasks / reviews move to the caller, an orchestrator of
+    the plan's repo. Every check runs (again) under adopt.lock before any write; a refusal writes nothing."""
+    from .orch_problems import MIN_REASON
+    refuse_inside_worker()
+    why = " ".join((why or "").split())
+    if len(why) < MIN_REASON:
+        raise OrchestratorError(f"refused: --why needs at least {MIN_REASON} characters")
+    me, my_repo, src = orch_ident.whoami()
+    if src == "worker" or me == orch_ident.UNKNOWN:
+        raise OrchestratorError(f"refused: an adopt needs an orchestrator identity; {orch_ident.HOW}")
+    p = plan_of(plan_ref)
+    before = p.data.get("adopted")
+    own, cfg = _own(), config.load()
+    d0 = orch_comm._dir()
+    with jobs.locked(d0 / "adopt.lock"):
+        d = p.data
+        a = d.get("adopted")
+        if a != before and isinstance(a, dict):
+            raise OrchestratorError(f"refused: {p.id} was adopted by {a.get('by')} at {a.get('ts')} "
+                                    "(you lost the race)")
+        t_now = time.time() if now is None else now
+        boot = own.boot_ts()
+        yes, how = own.orphaned(p, t_now, boot, cfg)
+        old = own.derived_owner(p)[0]
+        if old == me:
+            raise OrchestratorError(f"refused: {p.id} is already yours ({me})")
+        if not yes:
+            if isinstance(a, dict) and a.get("by") == old:
+                raise OrchestratorError(f"refused: {p.id} was adopted by {old} at {a.get('ts')} ({how})")
+            raise OrchestratorError(f"refused: {p.id} is owned by {old} ({how})")
+        repo = os.path.realpath(d.get("repo") or d.get("workdir") or "")
+        by = _belongs(me, my_repo, repo)
+        if not by:
+            raise OrchestratorError(f"refused: {me} is no orchestrator of {repo}, the repo of plan {p.id} (a pane of "
+                                    f"that repo, `ccbridge orch status --repo {repo}`, or an open task there)")
+        ts = jobs.now_iso()
+        rec = {"by": me, "from": old, "ts": ts, "why": why, "boot": boot}
+        members = plan_members(p)
+        p.update(owner=me, owner_source="adopt", adopted=rec, owner_prev=old)
+        moved = []
+        for t in members:                       # one task lock at a time, after the plan's
+            t.update(owner=me, adopted=rec)
+            moved.append(f"{t.id} ({t.status()})")
+        p.log_decision("adopt", p.id, f"owner {old} -> {me} ({by}; was: {how})\ntasks: "
+                       + (", ".join(moved) or "none"), why)
+        orch_comm._update_status(me, last_seen=time.time())
+    text = f"your plan {p.id} was adopted by {me} at {ts}: {why}"
+    from . import logs
+    for fn in ((lambda: orch_comm.post(old, text)) if orch_ident.valid(old) else None,
+               lambda: orch_comm.post(f"repo:{os.path.basename(repo) or 'root'}", text),
+               lambda: logs.write(f"plan {p.id} adopted by {me} from {old}: {why}"[:400], repo=repo or None,
+                                  source="orchestrator")):
+        try:
+            if fn:
+                fn()
+        except Exception:  # noqa: BLE001 - messages / Log are views: task.json and decisions.md hold the record
+            pass
+    lines = [f"plan {p.id} adopted: owner {old} -> {me} ({by})"]
+    lines += [f"  task {m}: owner -> {me}" for m in moved] or ["  no open tasks"]
+    lines += show_tail(p)
+    return lines
+
+
+# --- next action --------------------------------------------------------------------------------------------------
+def plan_next(plan_ref, text):
+    """`plan next <plan> "<text>"`: the plan's next action, `next {text, by, ts}` + `next_hist` (last 5), atomic
+    under its flock. Longer than NEXT_MAX (after stripping control characters) or empty: refused, nothing written."""
+    refuse_inside_worker()
+    clean = _strip(text)
+    if not clean:
+        raise OrchestratorError("refused: the next action is empty")
+    if len(clean) > NEXT_MAX:
+        raise OrchestratorError(f"refused: the next action has {len(clean)} characters, at most {NEXT_MAX}")
+    p = plan_of(plan_ref)
+    refuse_not_owner(p)
+    me = orch_ident.identity()
+    own = _own()
+    own.claim(p, me)
+    rec = {"text": clean, "by": me, "ts": jobs.now_iso()}
+
+    def change(d):
+        hist = [h for h in d.get("next_hist") or () if isinstance(h, dict)]
+        d["next_hist"] = (hist + [rec])[-HIST_MAX:]
+        d["next"] = rec
+    p.update(change)
+    return [f"plan {p.id} next (by {me}): \"{clean}\""]
+
+
+def next_line(d, now=None):
+    n = d.get("next")
+    if not isinstance(n, dict) or not clean_text(n.get("text")):
+        return "next: none (set it: ccbridge plan next <plan> \"<text>\")"
+    ts = _own().epoch(n.get("ts"))
+    ago = _own().age((time.time() if now is None else now) - ts) + " ago" if ts else "?"
+    return f"next (by {n.get('by')}, {ago}): \"{clean_text(n.get('text'))}\""
+
+
+def show_tail(p):
+    """The next action, the last 3 decisions.md headings, the pointer to `plan show`."""
+    heads = [ln[3:] for ln in (p.read("decisions.md") or "").splitlines() if ln.startswith("## ")][-3:]
+    return ([next_line(p.data)] + ["last decisions:"] + [f"  {h}" for h in heads]
+            + [f"next: run ccbridge plan show {p.id}"])
+
+
+def show_lines(plan_ref):
+    """`plan show <plan>`: title, state, repo, owner (and how known), adopt, orphan state, next action, open tasks."""
+    p = plan_of(plan_ref)
+    d, own = p.data, _own()
+    o, src = own.derived_owner(p)
+    lines = [f"plan {p.id} \"{d.get('title') or ''}\" · {p.status()} · {d.get('repo') or '-'}",
+             f"owner: {o} ({src})" + (f", was {d['owner_prev']}" if d.get("owner_prev") else "")]
+    a = d.get("adopted")
+    if isinstance(a, dict):
+        lines.append(f"adopted by {a.get('by')} from {a.get('from')} at {a.get('ts')}: {a.get('why')}")
+    yes, how = own.orphaned(p, time.time(), own.boot_ts(), config.load())
+    lines.append(("ORPHAN: " if yes else "owner state: ") + how)
+    lines.append(next_line(d))
+    hist = [h for h in d.get("next_hist") or () if isinstance(h, dict)][:-1]
+    lines += [f"  earlier ({h.get('by')}, {h.get('ts')}): \"{clean_text(h.get('text'))}\"" for h in hist[::-1]]
+    members = plan_members(p)
+    lines += [f"  task {t.id} ({t.status()})" for t in members] or ["  no open tasks"]
+    return lines

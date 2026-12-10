@@ -1,16 +1,15 @@
 # -*- coding: utf-8 -*-
-"""The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a
-plain detached process, one per repo (`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and
-runs each through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit on its branch:
-finish's own code), merges those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's
-full suite there once (serially), and only then moves main, once, by fast-forwarding it to that tested commit;
-`finish_close` ends each task. Main is never moved for part of a batch: any refusal or error leaves main as it was,
-that task leaves the batch with its reason and the rest are re-tested. A red batch: the failing tests alone first,
-then (they pass) together with the batch's changed test files in one session (pass, or no changed test file: a
-flake, counted, the batch re-run once; fail: order-dependent, red). Red: one task fails, several are bisected;
-innocent tasks merge after a passing run of exactly what is merged. Main moved by anything else, or a task changed
-since its test: re-test first. A prepared task that is not merged stays in review, finishable (its worktree and
-branch kept)."""
+"""The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a plain
+detached process, one per repo (`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and runs each
+through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit: finish's own code), merges
+those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full suite there once, and only
+then moves main, once, by fast-forwarding it to that tested commit; `finish_close` ends each task. Main is never moved
+for part of a batch: any refusal or error leaves main as it was, that task leaves the batch with its reason and the rest
+are re-tested. A red batch: the failing tests alone first, then (they pass) together with the batch's changed test files
+in one session (pass, or no changed test file: a flake, counted, the batch re-run once; fail: order-dependent, red).
+Red: one task fails, several are bisected; innocent tasks merge after a passing run of exactly what is merged. Main
+moved by anything else, or a task changed since its test: re-test first. A prepared task not merged stays in review,
+finishable (worktree and branch kept)."""
 import os
 import sys
 import time
@@ -360,25 +359,28 @@ def recover_ff(name, cfg):
 
 
 def main(name):
-    """Run batches while the queue holds work. After the lock is released, a task queued in that last instant (its
-    enqueue found the lock still held, so started no runner) is picked up by taking the lock again."""
+    """Run batches while work is queued (queued as the lock is released: lock again); code changed: `exec_runner`."""
+    start = mergeq.code_fingerprint()       # the code this process runs, read once: each fresh process takes its own
     while True:
         fd = mergeq.hold_runner_lock(name)
         if fd is None:
             return 0                        # another runner holds the repo's lock: it does the work
         try:
-            _work(name)
+            stale = _work(name, start)
         finally:
             mergeq.update(name, lambda st: st.update(runner=None))
             os.close(fd)
         if not mergeq.needs_runner(mergeq.read(name)):
             return 0
+        start = mergeq.exec_runner(name, stale, start)  # stale: a fresh process; back: not, or exec failed
 
 
-def _work(name):
-    me = {"pid": os.getpid(), "start": jobs.proc_start(os.getpid()), "since": jobs.now_iso()}
-    mergeq.update(name, lambda st: st.update(runner=me))
+def _work(name, start=None):
+    mergeq.claim_runner(name)
+    run = None
     while True:
+        if mergeq.own_code(getattr(run, "ff", None)) or mergeq.code_changed(start):
+            return True                     # its batch moved its code, or ccbridge / a plugin changed since start
         cfg = config.load()
         try:
             recover_ff(name, cfg)           # a batch lost after its fast-forward: finished, not re-tested

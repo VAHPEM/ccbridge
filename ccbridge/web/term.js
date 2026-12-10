@@ -18,7 +18,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["core", "menu", "repos", "conn", "card", "poll"];     // the view's parts in order, after "base"
+  const PARTS = ["core", "menu", "repos", "conn", "card", "poll", "restore"];     // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
@@ -158,7 +158,7 @@
       if (!first && key === S.key) return;
       S.key = key;
       renderList();
-      if (first) { loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
+      if (first) { loadRepos(); getToken().catch(() => {}); A.restoreTick(true); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */

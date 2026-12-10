@@ -148,7 +148,7 @@
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
       if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
-      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; if (gen === S.gen) poll(); }, POLL_MS);
+      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; if (gen === S.gen) poll(); A.restoreTick(); }, POLL_MS);   // + the restore banner
     }
     /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
     function poll() {
@@ -208,6 +208,7 @@
       }
       if (!S.shown || S.locked) return;
       loadRepos();
+      A.restoreTick(true);
       if (S.open === null) pollMarkers();
       else if (S.ready && S.pollTimer === null) poll();
     }

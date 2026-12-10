@@ -181,13 +181,14 @@ def _recorded(pid):
     return named == pid and read_start().get("pid") == pid
 
 
-def _wait_current(url, seconds):
-    """Wait for the board launchd starts: it answers with this checkout's fingerprint AND the start record names it
-    (`_spawn` writes the record after the answer; without this, `doctor` right after a start read the old one)."""
+def _wait_current(url, seconds, want):
+    """Wait for the board launchd starts: it answers with this checkout's fingerprint `want` AND the start record
+    names it (`_spawn` writes the record after the answer; without this, `doctor` right after a start read the old
+    one)."""
     end = time.monotonic() + seconds
     while True:
         ours, code = _probe(url + "/")
-        if ours and code == graphserver.fingerprint() and _recorded(_serving_pid(url + "/")):
+        if ours and code == want and _recorded(_serving_pid(url + "/")):
             return True
         if time.monotonic() >= end:
             return False
@@ -215,22 +216,24 @@ def launchd_row(cfg):
 def ensure_server(cfg):
     """Serve beacon_runs on 127.0.0.1:graph_port (`ccbridge.graphserver`: 403 to a foreign Host header; started
     detached once). Replaced: ccbridge's own server (graph-server.pid names it and its mark header answers) running
-    code other than this checkout's (`X-Ccbridge-Code` != `graphserver.fingerprint()`, none from a server older than
+    code other than this checkout's (`X-Ccbridge-Code` != `graphserver.current_code()`, none from a server older than
     the header) when this is the main ccbridge checkout (`graphserver.main_checkout`: never a task worktree or a
     copy), and an older ccbridge's plain http.server; another program on the port is left alone. Under
     `graph-server.lock`, so two callers never both start or stop one; the wait for launchd's start is outside it.
     -> (base url, what happened)."""
     config.home().mkdir(parents=True, exist_ok=True, mode=0o700)
     lock = config.home() / "graph-server.lock"
+    want = graphserver.current_code()     # never this process's own `fingerprint()`: its code may predate the checkout
     with jobs.locked(lock):
-        url, what, kicked = _ensure_server(cfg)
+        url, what, kicked = _ensure_server(cfg, want=want)
     if not kicked:
         return url, what
     wait = launchd_wait()
-    if _wait_current(url, wait):
+    if _wait_current(url, wait, want):
         return url, what + "started by launchd"
     with jobs.locked(lock):
-        url, more, _ = _ensure_server(cfg, why=f"launchd's run did not answer with this code within {wait:g}s")
+        url, more, _ = _ensure_server(cfg, why=f"launchd's run did not answer with this code within {wait:g}s",
+                                      want=want)
     return url, what + more
 
 
@@ -247,9 +250,10 @@ def _stop_stale(pid, url):
     return None if _answers(url + "/") is None else f"pid {pid} did not stop"
 
 
-def _ensure_server(cfg, why=None):
+def _ensure_server(cfg, why=None, want=None):
     """-> (url, what, kicked: launchd was asked to start it, the caller waits). `why` set: no kickstart (the
-    retry after launchd's run did not answer), the direct spawn says it."""
+    retry after launchd's run did not answer), the direct spawn says it. `want`: this checkout's fingerprint
+    (`graphserver.current_code()`, computed when None)."""
     root = config.expand(cfg["beacon_runs"])
     os.makedirs(root, exist_ok=True)
     if under_launchd():
@@ -258,7 +262,7 @@ def _ensure_server(cfg, why=None):
     pidfile = config.home() / "graph-server.pid"
     ours, code = _probe(url + "/")
     replaced = ""
-    if ours and code == graphserver.fingerprint():
+    if ours and code == (want or graphserver.current_code()):
         old = _own_server(pidfile, port) if under_launchd() else None
         st = read_start()
         if not old or (st.get("pid") == old and st.get("launchd")) or not graphserver.main_checkout(cfg):

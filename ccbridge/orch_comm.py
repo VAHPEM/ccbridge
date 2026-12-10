@@ -352,14 +352,22 @@ def _update_status(me, **fields):
     return cur
 
 
-def set_status(text=None, clear=False):
-    """`orch status "<text>"` / `--clear`. -> the caller's record."""
+def set_status(text=None, clear=False, repo=None):
+    """`orch status "<text>"` / `--clear` / `--repo <path>` (an app chat declares its repo: `plan adopt`, orphan
+    lines; a pane's repo is its pane's). -> the caller's record."""
     me = orch_ident.require()
-    _ident, repo, _src = orch_ident.whoami()
-    if not clear:
+    _ident, own, _src = orch_ident.whoami()
+    if repo is not None:
+        repo = os.path.realpath(os.path.expanduser(repo))
+        if not os.path.isdir(repo):
+            raise OrchestratorError(f"refused: --repo {repo} is no directory")
+        if own and os.path.realpath(own) != repo:
+            raise OrchestratorError(f"refused: a pane's repo is its pane's ({own})")
+    if not clear and (text or repo is None):
         check_text(text, STATUS_MAX, "status")
-    return _update_status(me, text=None if clear else " ".join(text.split()), ts=now_iso(), last_seen=time.time(),
-                          repo=repo)
+    fields = {"text": None if clear else " ".join(text.split())} if (clear or text) else {}
+    keep = own or repo or (statuses().get(me) or {}).get("repo")     # a declared repo stays until replaced
+    return _update_status(me, **fields, ts=now_iso(), last_seen=time.time(), repo=keep)
 
 
 def touch(me=None):

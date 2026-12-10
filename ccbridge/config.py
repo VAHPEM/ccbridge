@@ -86,9 +86,7 @@ DEFAULTS = {
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
     # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
-    "log_max_per_min": 60,
-    "log_max_day_bytes": 5_000_000,
-    "log_keep_days": 14, "log_lint": True,
+    "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
@@ -114,20 +112,26 @@ USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with a handoff (termctxrestart, F1)
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
+COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
 
 _ENV = {
-    "CCBRIDGE_CLAUDE": "claude",
-    "CCBRIDGE_PERMISSION_MODE": "permission_mode",
-    "CCBRIDGE_MODEL": "model",
-    "CCBRIDGE_WORKER_MODEL": "worker_model",
-    "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python",
+    "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
+    "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs", "CCBRIDGE_WORKTREES_DIR": "worktrees_dir", "CCBRIDGE_MAST_BIN": "mast_bin",
-    "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
 }
+FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"    # the test suite's real homes (os.pathsep list): tests/term_guard.py (L1)
 
 
 def home() -> Path:
     return Path(os.environ.get("CCBRIDGE_HOME") or "~/.ccbridge").expanduser()
+
+
+def refuse_forbidden_home(what, err=RuntimeError, h=None):
+    """`h` (default `home()`), unless FORBID_VAR lists it (realpaths equal): then `err`. Only the suite sets it: it never allows."""
+    h = h or home()
+    if any(os.path.realpath(h) == os.path.realpath(f) for f in os.environ.get(FORBID_VAR, "").split(os.pathsep) if f):
+        raise err(f"refused: no {what} under {h} ({FORBID_VAR}: the test suite never uses the real home)")
+    return h
 
 
 def path() -> Path:
@@ -140,6 +144,10 @@ def jobs_dir() -> Path:
 
 def tasks_dir() -> Path:
     return home() / "tasks"
+
+
+def orch_dir() -> Path:         # orch_comm: messages, status lines, read marks
+    return home() / "orch"
 
 
 def repo_root() -> Path:
@@ -306,8 +314,7 @@ def validate(cfg):
     for key in ("merge_queue", "merge_suite", "auto_round"):
         if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
-    bm = cfg["worker_bash_max_output"]
-    if not isinstance(bm, dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
+    if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
         raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
     if isinstance(cfg["auto_round_grace"], bool) or not isinstance(cfg["auto_round_grace"], (int, float)) \
             or cfg["auto_round_grace"] < 0:
@@ -345,9 +352,6 @@ def beacon_default_sets(cfg):
     the run's own `--set` of the same key wins). Non-string values as JSON (beacon parses them the same)."""
     return tuple(f"{k}={v if isinstance(v, str) else json.dumps(v)}"
                  for k, v in (cfg.get("beacon_defaults") or {}).items())
-
-
-COACH_MIN = (3, 12)
 
 
 def _py_version(py):
@@ -419,24 +423,20 @@ def load() -> dict:
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
-    if os.environ.get("CCBRIDGE_NO_WINDOW"):
-        cfg["window"] = False
-    if os.environ.get("CCBRIDGE_NO_NOTIFY"):
-        cfg["notify"] = False
-    if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
-        cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
-    if os.environ.get("CCBRIDGE_GRAPH_PORT"):
-        cfg["graph_port"] = os.environ["CCBRIDGE_GRAPH_PORT"]
+    for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+        if os.environ.get(var):
+            cfg[key] = os.environ[var] if val is None else val
     return validate(cfg)
 
 
 def save(updates, defaults=True):
     """Write `updates` into config.json, with every default it lacks (`defaults=False`: only what it already has).
-    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys.
-    `updates` may be a function of the current settings (before the environment) returning them: a
-    read-modify-write under that lock (`ab on --name`, `ab define`)."""
+    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys. `updates` may
+    be a function of the current settings (before the environment) returning them: a read-modify-write under that lock
+    (`ab on --name`, `ab define`). A home FORBID_VAR lists (the suite's real ones) is refused before anything is made."""
     from . import jobs                  # jobs imports this module
-    p = path()
+    p = refuse_forbidden_home("config writes", h=path().parent) / "config.json"
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with jobs.locked(p.with_name("config.lock")):
         user = _file()

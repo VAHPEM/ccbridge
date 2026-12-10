@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
+from . import orch_ident
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -75,6 +76,7 @@ from .cli_review import cmd_review_new, cmd_review_apply  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )
+from .cli_orch import cmd_orch_list, cmd_orch_status, cmd_orch_msg, cmd_orch_inbox, cmd_orch_thread  # noqa: F401
 from .cli_parser import (  # noqa: F401
     build_parser
 )
@@ -84,8 +86,13 @@ def main(argv=None):
     ap = build_parser()
     args = ap.parse_args(argv)
     try:
+        name = getattr(args, "as_name", None)
+        orch_ident.set_as(name if isinstance(name, str) else None)   # `--as app:NAME`: an address, no privilege
         eureka_role.gate(args)          # the role table (Ve's shell / Cowork: one glob): before any handler
-        return args.fn(args) or 0
+        code = args.fn(args) or 0
+        if not args.command.startswith("_") and args.command != "serve":   # not the runner / window / server
+            orchestrator.orch_touch()   # the caller's last_seen: at most one small write a minute, never fails
+        return code
     except OperationFailed as e:        # before OrchestratorError, its base class
         print(f"ccbridge: {e}", file=sys.stderr)
         return 1

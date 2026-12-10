@@ -11,6 +11,7 @@ from .runner import beacon_env
 
 
 WORKER_OPEN = ("todo", "in_progress")
+OUTSIDE = frozenset()   # pids `job_linked` never looks past (in-process only: the test suite's own ancestors, conftest)
 
 
 class OrchestratorError(Exception):
@@ -32,6 +33,48 @@ def refuse_inside_worker():
         raise OrchestratorError(f"refused: {found[0]} is set, so this runs inside a Claude Code session or a job's or "
                                 "check's process; the orchestrator's commands (answer, verify, task finish, ...) are "
                                 "not for the worker")
+    # P10: a job's child that scrubbed its environment (`env -i`) still descends from the job. P12: always one `ps`,
+    # never gated on the caller's CCBRIDGE_HOME (a scrubbed child picks that freely: a symlink farm with no jobs/).
+    plain = proctree._ps(proctree.PS_NOENV)
+    if plain is None or job_linked(plain):
+        raise OrchestratorError("refused: this process descends from a ccbridge job's runner (or `ps` failed: "
+                                "retry), so it is a worker's; the orchestrator's commands are not for the worker")
+
+
+def _is_runner(text):
+    """A job runner's command line (`jobs.spawn_runner`: `... -m ccbridge _runner <jobs dir>/<id>`), whatever home its
+    jobs dir is in: the caller's CCBRIDGE_HOME defines nothing here (P12: a scrubbed child chooses it; P11: nor do
+    path spellings matter, no path is compared)."""
+    _head, sep, path = text.rstrip().rpartition(" _runner ")
+    return bool(sep and path.strip())
+
+
+def job_linked(plain, start=None):
+    """True when this process descends from a live job runner (of any home) by a link that needs no environment (P10:
+    macOS `ps -E` / KERN_PROCARGS2 hide the environment of platform binaries such as /bin/sh, so a kill-tagged `sh`
+    shows no tag): a process on the ppid chain from `start` (default: our parent) is a job runner (by its command
+    line), or our session / process group, or a chain process's group, is led by a runner or a runner's child
+    (`runner.py` starts the child with `start_new_session`; a process that left the chain by a double fork keeps that
+    session and group unless it calls setsid). `plain`: {pid: (ppid, pgid, start, command)} of a `ps` without -E.
+    Limit: a fully detached daemon (setsid + reparented to launchd + `env -i`) keeps no link."""
+
+    def runner(p):
+        return p in plain and _is_runner(plain[p][3])
+
+    chain, p = [], os.getppid() if start is None else start
+    while p in plain and p > 1 and p not in chain and p not in OUTSIDE:
+        chain.append(p)
+        p = plain[p][0]
+    if any(runner(c) for c in chain):
+        return True
+    leaders = {plain[c][1] for c in chain}
+    for get in (os.getsid, os.getpgid):
+        try:
+            leaders.add(get(0))
+        except OSError:
+            pass
+    return any(runner(x) or (x in plain and runner(plain[x][0])) for x in leaders
+               if x and x > 1 and x not in OUTSIDE)
 
 
 def _orchestrator_pane():

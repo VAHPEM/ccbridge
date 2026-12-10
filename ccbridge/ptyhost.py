@@ -98,9 +98,9 @@ def winsize(cols, rows):
 def proc_info(pid, until=None):
     """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
     try:
-        r = subprocess.run(["ps", "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL,
+        r = subprocess.run([proctree.PS, "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL,
                            capture_output=True, text=True, errors="replace", timeout=proctree.ps_timeout(until),
-                           env=dict(os.environ, LC_ALL="C"))
+                           env=dict(proctree.PS_ENV))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     f = r.stdout.strip().split(None, 5) if r.returncode == 0 else []

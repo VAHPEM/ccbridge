@@ -17,6 +17,7 @@ from test_review_loop import ReviewBase, finding, write_review  # noqa: E402
 from test_tasks import git  # noqa: E402
 
 from ccbridge import config, contract, mergeq_patch, orch_auto, orch_trigger, review_check, tasks  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 AUTO_ON = 'auto_round={"repo": true}'
 ASK = {"FAKE_BEACON_SCENARIO": "ask"}
@@ -149,7 +150,7 @@ class TestAutoContinue(G11CBase):
         t = self.answered()
         self.auto_on()
         env = dict(self.env, **ASK)
-        ps = [subprocess.Popen([sys.executable, "-m", "ccbridge", "tick", "--no-window"], env=env, cwd=str(self.tmp),
+        ps = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "tick", "--no-window"], env=env, cwd=str(self.tmp),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(3)]
         outs = [p.communicate(timeout=120)[0] for p in ps]
         self.assertEqual(sum(o.count(f"auto: continued {t.id}") for o in outs), 1, outs)
@@ -256,7 +257,7 @@ class TestAutoReview(G11CBase):
         self.auto_on()
         env = dict(self.env)
         cmds = [["tick", "--no-window"]] * 2 + [["review", "apply", impl.id, "--review", rev.id, "--no-window"]]
-        ps = [subprocess.Popen([sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
+        ps = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for c in cmds]
         outs = [p.communicate(timeout=180)[0] for p in ps]
         self.assertEqual([p["id"] for p in self.ledger(impl)["problems"]], ["P1", "P2", "P3"], outs)

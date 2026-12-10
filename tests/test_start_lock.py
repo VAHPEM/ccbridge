@@ -22,6 +22,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_resources import ResBase  # noqa: E402
 
 from ccbridge import jobs, tasks  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
+
+
+def _real(p, piddir):
+    """P12: the pid of the command a DETACH launcher `p` ran (env CCBRIDGE_TEST_DETACH_PIDS=piddir)."""
+    import detach
+    return detach.real_pid(p.pid, str(piddir))
 
 
 class Fifo:
@@ -59,12 +66,12 @@ class TestStartLockRace(ResBase):
         race = self.tmp / "race"
         race.mkdir()
         ready, inside = Fifo(race / "ready"), Fifo(race / "inside")
-        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"))
-        procs = [subprocess.Popen([sys.executable, "-m", "ccbridge", "task", "new", "--repo", str(d), "--spec",
+        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
+        procs = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "task", "new", "--repo", str(d), "--spec",
                                    str(self.spec), "--checklist", str(self.ck), "--no-window"], env=env,
                                   cwd=str(self.tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
                  for d in dirs]
-        pids = sorted(str(p.pid) for p in procs)
+        pids = sorted(str(_real(p, self.tmp)) for p in procs)
         got = [ready.line(20), ready.line(20)]      # both are about to take the start lock (none without it)
         shaken = sorted(x for x in got if x) == pids
         end = time.time() + 60
@@ -109,10 +116,10 @@ class TestStartLockRace(ResBase):
         race = self.tmp / "race"
         race.mkdir()
         ready, inside = Fifo(race / "ready"), Fifo(race / "inside")
-        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"))
+        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
         cmds = [["run", "--cwd", str(d), "--prompt", "long SLEEP30", "--no-window"],
                 ["task", "new", "--repo", str(d), "--spec", str(self.spec), "--checklist", str(self.ck), "--no-window"]]
-        procs = [subprocess.Popen([sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
+        procs = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for c in cmds]
         got = sorted(x for x in (ready.line(20), ready.line(20)) if x)
         end = time.time() + 60
@@ -124,7 +131,7 @@ class TestStartLockRace(ResBase):
         outs = [(p.wait(timeout=60), p.stdout.read()) for p in procs]
         ready.close()
         inside.close()
-        self.assertEqual(got, sorted(str(p.pid) for p in procs), f"a start took no start lock: {outs}")
+        self.assertEqual(got, sorted(str(_real(p, self.tmp)) for p in procs), f"a start took no start lock: {outs}")
         live = [j for j in jobs.active_jobs() if os.path.realpath(j.meta["cwd"]) == os.path.realpath(d)]
         self.assertEqual(len(live), 1, outs)
         self.assertEqual(sorted(code for code, _ in outs), [0, 2], outs)
@@ -136,7 +143,7 @@ class TestStartLockRace(ResBase):
         race = self.tmp / "race"
         race.mkdir()
         ready = Fifo(race / "ready")
-        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"))
+        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
         from ccbridge import resources
         cmds = [["run", "--cwd", str(self.dir()), "--prompt", "quick", "--no-window"],
                 ["task", "new", "--repo", str(self.dir()), "--spec", str(self.spec), "--checklist", str(self.ck),
@@ -145,10 +152,10 @@ class TestStartLockRace(ResBase):
             with resources.lock():
                 procs = []
                 for c in cmds:
-                    procs.append(subprocess.Popen([sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
+                    procs.append(subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", *c], env=env, cwd=str(self.tmp),
                                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True))
                     got = ready.line(20)            # it is at the flock (none without a start lock)
-                    self.assertEqual(got, str(procs[-1].pid), "the start took no start lock")
+                    self.assertEqual(got, str(_real(procs[-1], self.tmp)), "the start took no start lock")
                 time.sleep(0.5)
                 self.assertEqual(jobs.all_jobs(), [], "a job's meta was written while the start lock was held")
                 for p in procs:

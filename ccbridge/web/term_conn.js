@@ -15,6 +15,7 @@
       p.msg.className = text ? "tmsg" : "tmsg hidden";
     }
     function closeWs(p) {
+      closeView(p);
       const ws = p.ws;
       p.ws = null;
       p.opened = false;
@@ -68,8 +69,35 @@
       if (st.state !== "running" && !(await doStart(p, false))) { if (alive(p)) scheduleReconnect(p); return; }
       if (alive(p)) { if (st.state === "running") p.started = st.started; p.state = "running"; A.paint(p); attach(p); }
     }
+    function bytes(d) {
+      return d instanceof ArrayBuffer ? new Uint8Array(d)
+        : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
+    }
+    function closeView(p) {
+      const ws = p.view;
+      p.view = null;
+      if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
+    }
+    /** A stopped pane's last screen: webterm.bridge's not-running branch sends its trimmed replay (input modes off),
+     *  then closes. One socket per call (repo opening, a card added by the poll), never reopened and never `p.ws`:
+     *  no key, paste, mouse or resize is sent on it, and a start's own socket (attach) closes it and resets. */
+    function view(p) {
+      if (!alive(p) || !p.term || p.ws || p.view || p.busy || p.state === "running" || !WS) return;
+      let ws;
+      try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { return; }
+      ws.binaryType = "arraybuffer";
+      p.view = ws;
+      ws.addEventListener("open", () => { if (p.view === ws) p.term.reset(); });
+      ws.addEventListener("message", (ev) => {           // a text frame (its exit) changes nothing: the list says
+        if (p.view !== ws || p.ws || p.state === "running" || !p.term) return;
+        const b = bytes(ev.data);
+        if (b) p.term.write(b);
+      });
+      ws.addEventListener("close", () => { if (p.view === ws) p.view = null; });
+    }
     function attach(p) {
       if (!alive(p) || !p.term || p.ws || p.state !== "running" || !WS) return;
+      closeView(p);
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       const seq = ++p.seq;
       getToken().then(() => {                       // the socket itself carries no token: cookie + Origin
@@ -98,8 +126,7 @@
             if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
             return;
           }
-          const b = d instanceof ArrayBuffer ? new Uint8Array(d)
-            : ArrayBuffer.isView(d) ? new Uint8Array(d.buffer, d.byteOffset, d.byteLength) : null;
+          const b = bytes(d);
           if (!b) return;
           p.term.write(b);
         });
@@ -193,6 +220,6 @@
      *  server after an exit, would block attach). */
     function reattach(p) { closeWs(p); attach(p); }
 
-    Object.assign(A, { scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, closeWs, send, clearTimers });
+    Object.assign(A, { scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
   });
 })();

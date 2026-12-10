@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               resources, review_need, stream, tasks)
+               orch_headsup, resources, review_need, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -401,6 +401,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         if waited:
             extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
+    orch_headsup.step(cfg)      # heads-ups between orchestrators: after the starts, outside the lock, never raises
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
         started += token_audit_step(cfg)             # token audit: at most one step (README "Token audit")

@@ -267,6 +267,12 @@ def build_parser():
     p.add_argument("--summary")
     p.set_defaults(fn=cmd_plan_propose)
     add_plan_parsers(psub)      # link, decide, decisions
+    from .cli_plans import cmd_plan_priority
+    p = psub.add_parser("priority", help="set a plan's priority (the arbiter's order for its tasks; Ve's words)")
+    p.add_argument("plan")
+    p.add_argument("level", choices=("high", "normal", "low"))
+    p.add_argument("--ve-words", help="Ve's own words asking for it (required, at least 8 characters)")
+    p.set_defaults(fn=cmd_plan_priority)
 
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")

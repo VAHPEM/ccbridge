@@ -13,6 +13,7 @@ import contextlib
 import fcntl
 import os
 import re
+import time
 
 from . import config, jobs, tasks
 
@@ -101,14 +102,14 @@ def holders():
 
 def blockers(task_id, holds, held=None, queued=None):
     """[(resource, task, job or None)] for each of `holds` the task may not take now: held by another task's live
-    job (job = that job's id), or reserved by an older queued task that holds it too (job None): the oldest waiter
-    for a resource goes first, so neither a newcomer (`task new`, `task continue`) nor a younger waiter overtakes
-    it, and a task waiting for several resources is not starved by younger one-resource waiters.
-    `held` / `queued`: holders() / queued_oldest_first() computed once by the caller (None: computed here)."""
+    job (job = that job's id), or reserved by a queued task ahead of it in `arbiter_order` that holds it too (job
+    None): neither a newcomer (`task new`, `task continue`) nor a waiter behind overtakes it, and a task waiting for
+    several resources is not starved by later one-resource waiters.
+    `held` / `queued`: holders() / queued_ordered() computed once by the caller (None: computed here)."""
     held = holders() if held is None else held
-    queued = queued_oldest_first() if queued is None else queued
+    queued = queued_ordered() if queued is None else queued
     ids = [t.id for t in queued]
-    older = queued[:ids.index(task_id)] if task_id in ids else queued   # not queued yet: every queued task is older
+    older = queued[:ids.index(task_id)] if task_id in ids else queued   # not queued yet: every queued task is ahead
     out = []
     for r in holds or ():
         live = [(tid, j.id) for j, tid in held.get(r, []) if tid != task_id]
@@ -121,10 +122,14 @@ def blockers(task_id, holds, held=None, queued=None):
     return out
 
 
-def reason(blocked):
-    """"waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier" for each blocker, joined."""
+def reason(blocked, levels=None):
+    """"waiting for R (held by TASK, job JOB)" / "waiting for R: TASK queued earlier" for each blocker, joined.
+    `levels` ({task id: effective level name}, `queued_view`): "waiting for R: behind TASK (high)" instead."""
+    def ahead(r, tid):
+        return f"waiting for {r}: behind {tid} ({levels[tid]})" if levels and tid in levels \
+            else f"waiting for {r}: {tid} queued earlier"
     return "; ".join(f"waiting for {r} (held by {tid or 'no task'}, job {jid})" if jid
-                     else f"waiting for {r}: {tid} queued earlier" for r, tid, jid in blocked)
+                     else ahead(r, tid) for r, tid, jid in blocked)
 
 
 def task_holds(t):
@@ -133,14 +138,15 @@ def task_holds(t):
 
 def report():
     """`ccbridge resources`: each resource held or waited for, its holder (task, job, since when) and the queued
-    tasks that hold it (oldest first)."""
+    tasks that hold it (in `arbiter_order`), each with why it waits and when aging lifts it."""
     with jobs.ps_snapshot():
         return _report()
 
 
 def _report():
-    held = holders()
-    queued = queued_oldest_first()
+    cfg = config.load()
+    held, now = holders(), time.time()
+    queued, info = queued_view(cfg=cfg, now=now)
     waiting = {}
     for t in queued:
         for r in task_holds(t):
@@ -160,7 +166,10 @@ def _report():
             lines.append("  free")
         for t in waiting.get(r, []):
             d = t.data
-            why = reason(blockers(t.id, task_holds(t), held, queued)) or "resources free: `ccbridge tick` starts it"
+            bl = blockers(t.id, task_holds(t), held, queued)
+            why = explain(t.id, bl, info, cfg, now)
+            if not bl:
+                why = "; ".join(x for x in ("resources free: `ccbridge tick` starts it", why) if x)
             lines.append(f"  waiting: {t.id} · queued since {d.get('queued') or d.get('updated') or '?'} · {why}")
     return "\n".join(lines)
 
@@ -171,3 +180,148 @@ def queued_oldest_first(ts=None, statuses=None):
     ts = tasks.all_tasks() if ts is None else ts
     qs = [t for t in ts if (statuses[t.id] if statuses is not None else t.status()) == "queued"]
     return sorted(qs, key=lambda t: (float(t.data.get("queued_ts") or t.data.get("created_ts") or 0), t.id))
+
+
+# --- the arbiter: one order for job slots, holds and merge batches (docs/ARCHITECTURE.md "Arbiter") ----------
+LEVELS = ("low", "normal", "high")
+ARBITERS = ("priority", "fifo")
+
+
+def check_config(cfg):
+    """config.validate: `arbiter` priority | fifo (today's FIFO), `arbiter_aging_min` whole minutes >= 0 (0: none)."""
+    if cfg.get("arbiter") not in ARBITERS:
+        raise SystemExit(f"ccbridge: arbiter must be one of {', '.join(ARBITERS)}")
+    a = cfg.get("arbiter_aging_min")
+    if isinstance(a, bool) or not isinstance(a, int) or a < 0:
+        raise SystemExit("ccbridge: arbiter_aging_min must be a whole number of minutes >= 0 (0: no aging)")
+
+
+def is_fifo(cfg):
+    return (cfg or {}).get("arbiter", "priority") == "fifo"
+
+
+def _aging_s(cfg):
+    a = (cfg or {}).get("arbiter_aging_min", 30)
+    return 0 if isinstance(a, bool) or not isinstance(a, int) or a <= 0 else a * 60
+
+
+def _owner(w):
+    return w.get("owner") or "?"
+
+
+def effective_level(w, now, cfg):
+    """A waiter's level (0 low, 1 normal, 2 high): its `prio` (else normal) + one per `arbiter_aging_min` minutes
+    since `since`, capped at high."""
+    lv = LEVELS.index(w.get("prio")) if w.get("prio") in LEVELS else 1
+    step = _aging_s(cfg)
+    if step:
+        lv += int(max(0.0, now - float(w.get("since") or 0)) // step)
+    return min(lv, len(LEVELS) - 1)
+
+
+def arbiter_order(waiting, now, cfg):
+    """THE order of waiters for a job slot, a hold or a merge batch (pure; the policy lives here alone). `waiting`:
+    dicts {"since": epoch it began waiting, "prio": low | normal | high (else normal), "owner": its orchestrator
+    (none: the shared owner "?"), "owner_last": epoch its owner's latest job started (0: never)} plus the caller's
+    own keys. -> a new list. cfg `arbiter` fifo: by `since` alone (today's order). priority: effective level
+    (`effective_level`) high first; equal levels round-robin across owners (the owner whose job started least
+    recently first, each pick counting as its start); then FIFO. The input order breaks every remaining tie."""
+    fifo = [w for _, _, w in sorted((float(w.get("since") or 0), i, w) for i, w in enumerate(waiting))]
+    if is_fifo(cfg):
+        return fifo
+    last = {}
+    for w in fifo:
+        last.setdefault(_owner(w), float(w.get("owner_last") or 0))
+    top, out = max([now] + list(last.values())), []
+    lvs = [effective_level(w, now, cfg) for w in fifo]
+    for lv in range(len(LEVELS) - 1, -1, -1):
+        group = [w for w, x in zip(fifo, lvs) if x == lv]
+        while group:
+            first = {}
+            for i, w in enumerate(group):
+                first.setdefault(_owner(w), i)
+            o = min(first, key=lambda k: (last[k], first[k]))
+            out.append(group.pop(first[o]))
+            last[o] = top + len(out)            # picked: as if its job started now, after every real start
+    return out
+
+
+def lift(w, now, cfg):
+    """(level now, next level, whole minutes until aging lifts it there) or None (high, no aging, or fifo)."""
+    step, lv = _aging_s(cfg), effective_level(w, now, cfg)
+    if is_fifo(cfg) or not step or lv >= len(LEVELS) - 1:
+        return None
+    left = step - max(0.0, now - float(w.get("since") or 0)) % step
+    return LEVELS[lv], LEVELS[lv + 1], max(1, int(-(-left // 60)))
+
+
+def _data_of(tid, cache):
+    """task.json of task / plan `tid` (a plain id), read once per `cache`; {} when gone."""
+    if not isinstance(tid, str) or not tid or tid.startswith(".") or os.path.basename(tid) != tid:
+        return {}
+    if tid not in cache:
+        cache[tid] = jobs.read_json(config.tasks_dir() / tid / "task.json", {}) or {}
+    return cache[tid]
+
+
+def task_priority(d, cache=None):
+    """A task's level from its task.json `d`: its plan's `priority` (a review task: its implementer's plan's; a
+    plan: its own); no plan or none set: normal. Read at scheduling time, never copied into the task."""
+    cache = {} if cache is None else cache
+    if d.get("mode") == "plan":
+        return d["priority"] if d.get("priority") in LEVELS else "normal"
+    if d.get("review_of"):
+        d = _data_of(d["review_of"], cache)
+    p = _data_of(d.get("plan"), cache).get("priority") if d.get("plan") else None
+    return p if p in LEVELS else "normal"
+
+
+def owner_last_starts(datas):
+    """{owner: epoch its latest job started} over every job of the tasks in `datas` ({task id: task.json})."""
+    own, out = {tid: (d.get("owner") or "?") for tid, d in datas.items()}, {}
+    for j in jobs.all_jobs():
+        m = j.meta
+        o = own.get(m.get("task"))
+        if o is not None:
+            out[o] = max(out.get(o, 0.0), float(m.get("started_ts") or m.get("created_ts") or 0))
+    return out
+
+
+def waiter(d, since, cache, last):
+    """arbiter_order's waiter for the task whose task.json is `d`, waiting since `since`."""
+    o = d.get("owner") or "?"
+    return {"since": float(since or 0), "prio": task_priority(d, cache), "owner": o, "owner_last": last.get(o, 0.0)}
+
+
+def queued_view(ts=None, statuses=None, cfg=None, now=None):
+    """-> (queued tasks in `arbiter_order`, {task id: its waiter, "level" = its effective level's name})."""
+    cfg = config.load() if cfg is None else cfg
+    now = time.time() if now is None else now
+    ts = tasks.all_tasks() if ts is None else ts
+    qs = queued_oldest_first(ts, statuses)
+    if not qs or is_fifo(cfg):
+        return qs, {}
+    cache = {t.id: t.data for t in ts}
+    last = owner_last_starts(cache)
+    ws = [dict(waiter(cache[t.id], cache[t.id].get("queued_ts") or cache[t.id].get("created_ts"), cache, last),
+               task=t) for t in qs]
+    order = arbiter_order(ws, now, cfg)
+    for w in order:
+        w["level"] = LEVELS[effective_level(w, now, cfg)]
+    return [w["task"] for w in order], {w["task"].id: w for w in order}
+
+
+def queued_ordered(ts=None, statuses=None, cfg=None, now=None):
+    """Queued tasks in the order they get a job slot or a hold (`arbiter_order`; arbiter fifo: queued first first)."""
+    return queued_view(ts, statuses, cfg, now)[0]
+
+
+def explain(tid, blocked, info, cfg, now):
+    """Why queued task `tid` waits: its blockers (`reason`, with who is ahead and its level) and, arbiter priority,
+    when aging lifts it ("normal -> high in 12 min"). `info`: queued_view's; {} (fifo): `reason` alone."""
+    levels = {k: w["level"] for k, w in info.items()}
+    parts = [reason(blocked, levels)] if blocked else []
+    lf = lift(info[tid], now, cfg) if tid in info else None
+    if lf:
+        parts.append(f"{lf[0]} -> {lf[1]} in {lf[2]} min")
+    return "; ".join(parts)

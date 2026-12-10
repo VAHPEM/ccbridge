@@ -96,6 +96,11 @@ def cmd_plan_decisions(args):
     return 0
 
 
+def cmd_plan_priority(args):
+    print(orchestrator.plan_priority(args.plan, args.level, args.ve_words))
+    return 0
+
+
 def add_plan_parsers(psub):
     """`plan link`, `plan decide`, `plan decisions` (`cli_parser.build_parser` calls it, in help order)."""
     p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")

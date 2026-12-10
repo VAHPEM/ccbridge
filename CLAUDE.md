@@ -38,7 +38,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
-| `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
+| `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
@@ -109,8 +109,8 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
 - **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until its
-  meta is written. Lock order: start lock, a file's own flock. FIFO per resource. No job gets Mac control without the
-  hold `mac-desktop` (`mac_leak`).
+  meta is written. Lock order: start lock, a file's own flock. Priority order, FIFO if equal (`arbiter=fifo`:
+  FIFO). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).

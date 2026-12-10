@@ -16,7 +16,7 @@ import sys
 import time
 import traceback
 
-from . import config, jobs, mergeq, orchestrator, tasks, worktree
+from . import config, jobs, mergeq, orchestrator, resources, tasks, worktree
 from . import mergeq_patch as mp
 from .orch_base import identity
 
@@ -94,14 +94,18 @@ def _result(name, e, state, detail, **extra):
 
 
 def take(name, n):
-    """The running batch whose runner is gone goes back to the queue's front; then up to `n` entries (FIFO, one
-    base branch) become the running batch. -> its entries ([] = nothing to do)."""
+    """The running batch whose runner is gone goes back to the queue's front; then up to `n` entries (in
+    `resources.arbiter_order`, `_arbiter`; arbiter fifo: FIFO; one base branch) become the running batch.
+    -> its entries ([] = nothing to do)."""
+    cfg = config.load()
+
     def fn(st):
+        front, datas = set(), {}
         if st.get("running"):
             back = mergeq.in_batch(st)                               # a result since it began: its owner was told
             ids = {e["task"] for e in back}
             st["queue"] = back + [e for e in st["queue"] if e["task"] not in ids]
-            st["running"] = None
+            st["running"], front = None, ids
         live = []
         for e in st["queue"]:
             try:
@@ -109,7 +113,9 @@ def take(name, n):
             except Exception:  # noqa: BLE001 - a deleted dossier leaves the queue
                 continue
             if t.status() not in tasks.FINAL:
-                live.append(dict(e, base_branch=t.data.get("base_branch"), repo=t.data.get("repo")))
+                datas[t.id] = d = t.data
+                live.append(dict(e, base_branch=d.get("base_branch"), repo=d.get("repo")))
+        live = _arbiter(live, datas, front, cfg)
         batch = []
         for e in live:
             if len(batch) < max(1, n) and (not batch or (e["base_branch"], e["repo"]) == (batch[0]["base_branch"],
@@ -125,6 +131,18 @@ def take(name, n):
                 mergeq.log_event(name, f"runs/ pruned: {len(gone)} old suite output(s)")
         return batch, (st["running"] or {}).get("id")
     return mergeq.update(name, fn)
+
+
+def _arbiter(live, datas, front, cfg):
+    """`live` queue entries in `resources.arbiter_order` (the task's plan priority, aging from its enqueue time);
+    a lost batch's entries (`front`) stay first: no batch is preempted. Arbiter fifo: unchanged (enqueue order)."""
+    rest = [e for e in live if e["task"] not in front]
+    if resources.is_fifo(cfg) or len(rest) < 2:
+        return live
+    alld = dict({t.id: t.data for t in tasks.all_tasks()}, **datas)
+    last = resources.owner_last_starts(alld)
+    ws = [dict(resources.waiter(datas[e["task"]], e.get("enqueued_ts"), alld, last), entry=e) for e in rest]
+    return [e for e in live if e["task"] in front] + [w["entry"] for w in resources.arbiter_order(ws, time.time(), cfg)]
 
 
 def requeue_front(name, entries):

@@ -1,18 +1,31 @@
-/* ccbridge run board, Log tab (#/logs[/<stream>[/<repo key>]]): three streams on the left, "Claude" (the lines
-   `ccbridge log` writes, orchestrator panes and workers), "Mast" (the Mast audit logs of --mast tasks, and a
-   standalone ~/.mast/audit) and "Orchestrators" (every message between orchestrators, read-only: no input or send
-   control here; keys "all", "app" and one per repo), each with its repos and today's line count; on the right the chosen repo's lines,
-   newest first, PAGE lines per page ("Older" / "Newest"), filters level, source / by and text search (the server
-   filters: GET /api/term/logs/<stream>/<key>?level=&by=&q=&cursor=, weblogs.py).
+/* ccbridge run board, Log tab (#/logs[/<stream>[/<repo key>]]). On top one large button per stream, "Claude ▾" (the
+   lines `ccbridge log` writes, orchestrator panes and workers), "Mast ▾" (the Mast audit logs of --mast tasks, and a
+   standalone ~/.mast/audit) and "Orchestrators ▾" (every message between orchestrators, read-only: no input or send
+   control here; keys "all", "app" and one per repo): hovering or clicking it (or Enter / Space / ArrowDown on it)
+   drops down its repos, each with today's line count; a repo is a #/logs/<stream>/<key> link (Enter follows it,
+   ArrowUp / ArrowDown move, Escape, an outside click or a choice closes the menu); a stream without repos says "no
+   logs yet". The chosen stream's button and the title name the repo.
+
+   Under it the chosen repo's lines, newest first, grouped under a day heading ("Wed 10 Dec", the local date of the
+   line's time stamp; Mast's UTC stamps too), PAGE (50) lines per page with a pager ("‹ Previous 1 2 … N Next ›"); the
+   server counts a window of at most 20 pages (bounded reads) and gives "pages" and "start" (the window's own cursor:
+   pages 2..N read the same files to the same ends, so a line logged meanwhile shifts none of them), and "older" opens the next window
+   ("Older ›", "Newest").
+   A Claude row: HH:MM, who wrote it ("pane 2", pane 7 as "Eureka", a task/job id as its slug, the full id in the
+   title), a "warn" / "error" tag on those rows only (plus their colour), the message on ONE line; a click on the row
+   (or Enter on it) shows it whole, again collapses. A Mast row likewise: one summary line, a click shows all fields
+   (its content field still behind "expand"). Claude lines over 200 characters (older than the writer's limit) are
+   hidden unless asked: "N older long lines hidden" with a toggle (the server filters: long=1). Filters level, who and
+   text search go to the server too: GET /api/term/logs/<stream>/<key>?cursor=&level=&by=&q=&page=&long= (weblogs.py).
 
    Refresh: once when the tab is shown and when the page becomes visible again, then every POLL_MS (15 s, the
-   Terminal tab's cadence) while the tab is shown, the page visible and the newest page open; nothing while hidden
-   (the timer is cleared), and a Refresh button. Every value from the server is rendered as text (textContent):
-   no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from validated ids.
-   A Mast content field and a message's text show SHOW_MAX characters, the rest behind "expand". A message row:
-   time, urgent mark, from -> to, a thread mark ("re <parent's sender>: <its first words>"), the text; system
-   messages (from ccbridge) styled apart. A refresh sends the last ETag of each
-   URL (If-None-Match): an unchanged answer is a 304 without a body and shows the kept one. */
+   Terminal tab's cadence) while the tab is shown, the page visible and the newest page (page 1 of the newest window)
+   open; nothing while hidden (the timer is cleared), and a Refresh button. Every value from the server is rendered as
+   text (textContent): no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from
+   validated ids. A message's text and a Mast content field show SHOW_MAX characters, the rest behind "expand". A
+   message row: time, urgent mark, from -> to, a thread mark ("re <parent's sender>: <its first words>"), the text;
+   system messages (from ccbridge) styled apart. A refresh sends the last ETag of each URL (If-None-Match): an
+   unchanged answer is a 304 without a body and shows the kept one. */
 (function () {
   "use strict";
   const STREAMS = ["claude", "mast", "orch"];
@@ -21,10 +34,13 @@
   const POLL_MS = 15000;
   const ETAGS_MAX = 32;                 // URLs whose last answer and ETag are kept (getJson)
   const SHOW_MAX = 300;
+  const PAGES_MAX = 20;                 // pages one window numbers (logread.WINDOW / PAGE)
   const LEVELS = ["", "info", "warn", "error"];
   const ORCH_LEVELS = ["", "urgent"];
   function levelsOf(stream) { return stream === "orch" ? ORCH_LEVELS : LEVELS; }
   const FILTER_MAX = { by: 120, q: 200 };
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   function validStream(s) { return typeof s === "string" && STREAMS.includes(s); }
   function validKey(k) { return typeof k === "string" && KEY_RE.test(k); }
@@ -33,7 +49,7 @@
     if (!validStream(stream)) return "#/logs";
     return "#/logs/" + stream + (validKey(key) ? "/" + key : "");
   }
-  /** The page URL: fixed path from validated ids, every query value encoded. */
+  /** The page URL: fixed path from validated ids, every query value encoded; f.page (2..PAGES_MAX) and f.long. */
   function pageUrl(stream, key, cursor, f) {
     if (!validStream(stream) || !validKey(key)) return null;
     const q = [];
@@ -42,11 +58,62 @@
     add("level", levelsOf(stream).includes(f && f.level) ? f.level : "");
     add("by", str(f && f.by).slice(0, FILTER_MAX.by));
     add("q", str(f && f.q).slice(0, FILTER_MAX.q));
+    const n = f && Number.isInteger(f.page) && f.page > 1 && f.page <= PAGES_MAX ? String(f.page) : "";
+    add("page", n);
+    add("long", f && f.long === true ? "1" : "");
     return "/api/term/logs/" + stream + "/" + key + (q.length ? "?" + q.join("&") : "");
   }
   function shortTime(at) {
+    const t = localDate(at);
+    if (t) return pad2(t.getHours()) + ":" + pad2(t.getMinutes()) + ":" + pad2(t.getSeconds());
     const m = /T(\d\d:\d\d:\d\d)/.exec(str(at));
     return m ? m[1] : str(at).slice(0, 19);
+  }
+  /** A stamp with an offset or Z, as a local Date (null: no offset, or it does not parse). */
+  function localDate(at) {
+    const s = str(at);
+    if (!/T\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)$/.test(s)) return null;
+    const d = new Date(s);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  /** HH:MM of a time stamp in local time (Mast stamps are UTC); as written when it has no offset. */
+  function hhmm(at) {
+    const t = localDate(at);
+    if (t) return pad2(t.getHours()) + ":" + pad2(t.getMinutes());
+    const m = /T(\d\d:\d\d)/.exec(str(at));
+    return m ? m[1] : str(at).slice(0, 16);
+  }
+  /** "Wed 10 Dec" for a time stamp's local date ("" when it has none). */
+  function dayOf(at) {
+    const t = localDate(at);
+    if (t) return DAYS[t.getDay()] + " " + t.getDate() + " " + MONTHS[t.getMonth()];
+    const m = /^(\d{4})-(\d\d)-(\d\d)/.exec(str(at));
+    if (!m) return "";
+    const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return "";
+    return DAYS[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()] + " " + d + " " + MONTHS[mo - 1];
+  }
+  /** Who wrote a line, readable: pane 7 is Eureka, a task id (t1210-091749-<slug>[/<job>]) its slug; else as is. */
+  function whoName(by) {
+    const s = str(by).trim();
+    if (/^pane 7$/.test(s)) return "Eureka";
+    const t = /^t\d{4}-\d{6}-([a-z0-9][a-z0-9-]*)(?:\/.*)?$/.exec(s);
+    return t ? t[1] : s;
+  }
+  /** `‹ Previous 1 2 3 … 9 Next ›` numbers (as board_model.pagerItems). */
+  function pagerItems(cur, pages) {
+    if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
+    let a = Math.max(2, cur - 1);
+    let b = Math.min(pages - 1, cur + 1);
+    if (cur <= 4) { a = 2; b = 5; }
+    if (cur >= pages - 3) { a = pages - 4; b = pages - 1; }
+    const out = [1];
+    if (a > 2) out.push("…");
+    for (let i = a; i <= b; i++) out.push(i);
+    if (b < pages - 1) out.push("…");
+    out.push(pages);
+    return out;
   }
   const OPEN_CMD = "ccbridge term open";       // fallback; a 401's "open" names the serving checkout's bin/ccbridge
   const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;    // as term_base.js: no control characters
@@ -55,12 +122,14 @@
     const cmd = body && typeof body.open === "string" && OPEN_RE.test(body.open) ? body.open : OPEN_CMD;
     return "Locked: log in on the Terminal tab first (" + cmd + ").";
   }
-  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, lockText, POLL_MS, SHOW_MAX, STREAMS, levelsOf };
+  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, pagerItems, lockText,
+    POLL_MS, SHOW_MAX, STREAMS, levelsOf };
 
   function createLogs(env) {
     const doc = env.document;
     const S = { stream: null, key: null, shown: false, timer: null, seq: 0, index: null, page: null, error: "",
-      cursor: null, back: [], filters: { level: "", by: "", q: "" }, expanded: new Set(), fetches: 0, etags: new Map() };
+      cursor: null, anchor: null, back: [], pageNo: 1, long: false, filters: { level: "", by: "", q: "" }, expanded: new Set(),
+      fetches: 0, etags: new Map(), menu: null, pinned: false };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -69,17 +138,24 @@
       return e;
     }
     function add(parent, ...kids) { for (const k of kids) if (k) parent.append(k); return parent; }
-    function button(text, title, fn) {
-      const b = el("button", "btn lgbtn", text);
+    function button(text, title, fn, cls) {
+      const b = el("button", cls || "btn lgbtn", text);
       b.setAttribute("type", "button");
       if (title) b.setAttribute("title", title);
-      b.addEventListener("click", (e) => { if (e && e.preventDefault) e.preventDefault(); fn(); });
+      b.addEventListener("click", (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (e && e.stopPropagation) e.stopPropagation();       // a button inside a row never toggles the row
+        fn();
+      });
       return b;
     }
+    function inside(node, box) { for (let n = node; n; n = n.parentNode) if (n === box) return true; return false; }
 
-    // ---- the frame: built once; refreshes replace the side list and the line list only
+    // ---- the frame: built once; refreshes replace the menus' items and the line list only
     const host = el("div", "lg");
-    const side = el("div", "side lgside");
+    const nav = el("div", "lgnav");
+    nav.setAttribute("role", "navigation");
+    nav.setAttribute("aria-label", "log streams");
     const main = el("div", "lgmain");
     const head = el("div", "bh lghead");
     const title = el("b", "bt", "Log");
@@ -90,13 +166,13 @@
         o.setAttribute("value", l);
         return o;
       }));
-      by.placeholder = stream === "orch" ? "from" : "source / by";
+      by.placeholder = stream === "orch" ? "from" : "who";
     }
     level.setAttribute("aria-label", "level");
     const by = el("input", "filter lgf");
     by.setAttribute("type", "search");
-    by.setAttribute("aria-label", "source or by");
-    by.placeholder = "source / by";
+    by.setAttribute("aria-label", "who");
+    by.placeholder = "who";
     const q = el("input", "filter lgf");
     q.setAttribute("type", "search");
     q.setAttribute("aria-label", "search");
@@ -105,21 +181,120 @@
     const refreshBtn = button("Refresh", "refresh now", () => refresh());
     const status = el("span", "small lgstatus");
     add(head, title, level, by, q, el("span", "sp"), status, refreshBtn);
+    const notice = el("div", "lgnotice");
     const list = el("div", "lglist");
     const foot = el("div", "lgfoot");
-    add(main, head, list, foot);
-    add(host, side, main);
+    add(main, head, notice, list, foot);
+    add(host, nav, main);
     function setFilters() {
       const f = { level: levelsOf(S.stream).includes(level.value) ? level.value : "", by: str(by.value).slice(0, FILTER_MAX.by),
         q: str(q.value).slice(0, FILTER_MAX.q) };
       if (f.level === S.filters.level && f.by === S.filters.by && f.q === S.filters.q) return;
       S.filters = f;
-      S.cursor = null; S.back = [];
+      S.cursor = null; S.anchor = null; S.back = []; S.pageNo = 1;
       refresh();
     }
     level.addEventListener("change", setFilters);
     by.addEventListener("change", setFilters);
     q.addEventListener("change", setFilters);
+
+    // ---- the stream menus on top: one dropdown per stream
+    const menus = {};
+    for (const id of STREAMS) {
+      const dd = el("div", "lgdd");
+      const btn = el("button", "lgdbtn", STREAM_NAMES[id] + " ▾");
+      btn.setAttribute("type", "button");
+      btn.setAttribute("aria-haspopup", "true");
+      btn.setAttribute("aria-expanded", "false");
+      const box = el("div", "lgmenu");
+      box.setAttribute("role", "menu");
+      box.setAttribute("aria-label", STREAM_NAMES[id] + " repositories");
+      add(dd, btn, box);
+      nav.append(dd);
+      menus[id] = { dd, btn, box, sig: null };
+      btn.addEventListener("click", (e) => {
+        if (e && e.preventDefault) e.preventDefault();
+        if (S.menu === id && S.pinned) closeMenu();
+        else openMenu(id, true);
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " " || e.key === "ArrowDown") {
+          if (e.preventDefault) e.preventDefault();
+          openMenu(id, true);
+          const first = items(id)[0];
+          if (first) first.focus();
+        } else if (e.key === "Escape") closeMenu();
+      });
+      box.addEventListener("keydown", (e) => {
+        const its = items(id);
+        const at = its.indexOf(doc.activeElement);
+        if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); closeMenu(); btn.focus(); }
+        else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          if (e.preventDefault) e.preventDefault();
+          const down = e.key === "ArrowDown";
+          if (its.length) its[at < 0 ? (down ? 0 : its.length - 1) : (at + (down ? 1 : its.length - 1)) % its.length].focus();
+        }
+      });
+      dd.addEventListener("mouseenter", () => openMenu(id, false));
+      dd.addEventListener("mouseleave", () => { if (S.menu === id && !S.pinned) closeMenu(); });
+    }
+    function items(id) { return Array.from(menus[id].box.childNodes).filter((e) => e.tagName === "A"); }
+    function openMenu(id, pinned) {
+      if (S.menu !== id) S.pinned = false;
+      S.menu = id;
+      S.pinned = S.pinned || pinned;
+      paintMenus();
+    }
+    function closeMenu() { S.menu = null; S.pinned = false; paintMenus(); }
+    function paintMenus() {
+      for (const id of STREAMS) {
+        const m = menus[id], open = S.menu === id;
+        m.dd.className = "lgdd" + (open ? " open" : "") + (id === S.stream ? " on" : "");
+        m.btn.setAttribute("aria-expanded", open ? "true" : "false");
+        const name = id === S.stream && S.key ? repoName(id, S.key) : "";
+        m.btn.textContent = STREAM_NAMES[id] + (name ? " · " + name : "") + " ▾";
+      }
+    }
+    doc.addEventListener("click", (e) => {             // an outside click closes the open menu
+      if (S.menu && !inside(e && e.target, menus[S.menu].dd)) closeMenu();
+    });
+    doc.addEventListener("keydown", (e) => { if (S.menu && e && e.key === "Escape") closeMenu(); });
+
+    function reposOf(id) {
+      const streams = S.index && Array.isArray(S.index.streams) ? S.index.streams : [];
+      const s = streams.find((x) => x && x.id === id) || { repos: [] };
+      return Array.isArray(s.repos) ? s.repos.filter((r) => r && validKey(r.key)) : [];
+    }
+    function repoName(id, key) {
+      const r = reposOf(id).find((x) => x.key === key);
+      if (r && str(r.name)) return str(r.name);
+      return id === S.stream && S.page && typeof S.page.name === "string" ? S.page.name : "";
+    }
+    /** The menus' items, rebuilt only when they changed (an open menu keeps its focus across polls). */
+    function drawMenus() {
+      for (const id of STREAMS) {
+        const repos = reposOf(id);
+        const sig = JSON.stringify([repos.map((r) => [r.key, str(r.name), r.today, !!r.more]), id === S.stream ? S.key : null]);
+        if (sig === menus[id].sig) continue;
+        menus[id].sig = sig;
+        const out = [];
+        if (!repos.length) out.push(el("div", "small lgnone", "no logs yet"));
+        for (const r of repos) {
+          const a = el("a", id === S.stream && r.key === S.key ? "on" : null);
+          a.setAttribute("href", logsHash(id, r.key));
+          a.setAttribute("title", str(r.name));
+          a.setAttribute("role", "menuitem");
+          const n = Number.isFinite(r.today) ? String(r.today) + (r.more ? "+" : "") : "";
+          const cnt = el("span", "n", n);
+          if (n) cnt.setAttribute("title", "lines today");
+          add(a, el("span", "t", str(r.name) || r.key), cnt);
+          a.addEventListener("click", () => closeMenu());       // the browser follows the link: #/logs/<stream>/<key>
+          out.push(a);
+        }
+        menus[id].box.replaceChildren(...out);
+      }
+      paintMenus();
+    }
 
     // ---- data
     /** GET url as JSON. The last 200 answer per URL is kept with its ETag and sent back as If-None-Match: a 304
@@ -152,11 +327,14 @@
       const why = body && typeof body.error === "string" ? body.error : "HTTP " + st;
       return "Could not read the log: " + why.slice(0, 200);
     }
+    function filtersNow() { return Object.assign({}, S.filters, { page: S.pageNo, long: S.long }); }
     async function refresh() {
       clearTimer();
       if (!S.shown || doc.hidden) return;                  // hidden: read once the page is visible (visibilitychange)
       const seq = ++S.seq;
-      const url = pageUrl(S.stream, S.key, S.cursor, S.filters);
+      // pages 2..N go by the window's own start (page 1's "start"): lines logged meanwhile do not shift them
+      const first = S.pageNo === 1;
+      const url = pageUrl(S.stream, S.key, !first && S.anchor ? S.anchor : S.cursor, filtersNow());
       status.textContent = "loading…";
       try {
         const [ix, pg] = await Promise.all([getJson("/api/term/logs"), url ? getJson(url) : Promise.resolve(null)]);
@@ -165,8 +343,10 @@
         if (ix.status === 200 && ix.body && Array.isArray(ix.body.streams)) S.index = ix.body;
         else S.error = failText(ix.status, ix.body);
         if (pg) {
-          if (pg.status === 200 && pg.body && Array.isArray(pg.body.lines)) S.page = pg.body;
-          else { S.page = null; S.error = failText(pg.status, pg.body); }
+          if (pg.status === 200 && pg.body && Array.isArray(pg.body.lines)) {
+            S.page = pg.body;
+            if (first) S.anchor = typeof pg.body.start === "string" && pg.body.start ? pg.body.start : null;
+          } else { S.page = null; S.error = failText(pg.status, pg.body); }
         } else S.page = null;
       } catch (e) {
         if (seq !== S.seq) return;
@@ -179,43 +359,46 @@
     /** The only timer: one pending refresh, while shown, visible and on the newest page. */
     function schedule() {
       clearTimer();
-      if (S.shown && !doc.hidden && S.cursor === null) S.timer = env.setTimeout(() => { S.timer = null; refresh(); }, POLL_MS);
+      if (S.shown && !doc.hidden && S.cursor === null && S.pageNo === 1) {
+        S.timer = env.setTimeout(() => { S.timer = null; refresh(); }, POLL_MS);
+      }
+    }
+    function goPage(n, cursor) {
+      S.pageNo = n;
+      if (cursor !== undefined) { S.cursor = cursor; S.anchor = null; }
+      refresh();
     }
 
     // ---- drawing (text only)
-    function drawSide() {
-      const out = [];
-      const streams = S.index && Array.isArray(S.index.streams) ? S.index.streams : [];
-      for (const id of STREAMS) {
-        const s = streams.find((x) => x && x.id === id) || { repos: [] };
-        out.push(el("h4", null, STREAM_NAMES[id]));
-        const repos = Array.isArray(s.repos) ? s.repos.filter((r) => r && validKey(r.key)) : [];
-        if (!repos.length) out.push(el("div", "small lgnone", "no logs yet"));
-        for (const r of repos) {
-          const a = el("a", id === S.stream && r.key === S.key ? "on" : null);
-          a.setAttribute("href", logsHash(id, r.key));
-          a.setAttribute("title", str(r.name));
-          const n = Number.isFinite(r.today) ? String(r.today) + (r.more ? "+" : "") : "";
-          const cnt = el("span", "n", n);
-          if (n) cnt.setAttribute("title", "lines today");
-          add(a, el("span", "t", str(r.name) || r.key), cnt);
-          out.push(a);
-        }
-      }
-      side.replaceChildren(...out);
-    }
     function kv(k, v) { return el("span", "lgkv", k + "=" + v); }
-    function claudeRow(r) {
-      const row = el("div", "lgrow lgc lv-" + (LEVELS.includes(r.level) ? r.level || "info" : "info"));
-      const t = el("span", "lgt", shortTime(r.at));
-      t.setAttribute("title", str(r.at));
-      add(row, t, el("span", "lglv", str(r.level)), el("span", "lgsrc", str(r.source)), el("span", "lgby", str(r.by)),
-        el("span", "lgmsg", str(r.msg)));
+    /** A row that shows one line and the whole of it on a click (or Enter / Space while focused). */
+    function foldable(row, id) {
+      const open = S.expanded.has(id);
+      row.className += open ? " open" : " one";
+      row.setAttribute("tabindex", "0");
+      row.setAttribute("aria-expanded", open ? "true" : "false");
+      const flip = () => { if (S.expanded.has(id)) S.expanded.delete(id); else S.expanded.add(id); drawList(); };
+      row.addEventListener("click", (e) => { if (!(e && e.target && e.target.tagName === "BUTTON")) flip(); });
+      row.addEventListener("keydown", (e) => {
+        if (e && e.target === row && (e.key === "Enter" || e.key === " ")) { if (e.preventDefault) e.preventDefault(); flip(); }
+      });
       return row;
     }
+    function lv(r) { return LEVELS.includes(r.level) ? r.level || "info" : "info"; }
+    function claudeRow(r) {
+      const l = lv(r);
+      const row = el("div", "lgrow lgc lv-" + l);
+      const t = el("span", "lgt", hhmm(r.at));
+      t.setAttribute("title", str(r.at));
+      const who = el("span", "lgby", whoName(r.by));
+      who.setAttribute("title", str(r.by));
+      add(row, t, who, el("span", "lgmsg", str(r.msg)));
+      if (l === "warn" || l === "error") row.insertBefore(el("span", "lgtag", l), row.childNodes[2]);
+      return foldable(row, "c|" + str(r.at) + "|" + str(r.by) + "|" + str(r.msg).slice(0, 200));   // not the index: a poll shifts rows
+    }
     function mastRow(r, i) {
-      const row = el("div", "lgrow lv-" + (LEVELS.includes(r.level) ? r.level || "info" : "info"));
-      const t = el("span", "lgt", shortTime(r.at));
+      const row = el("div", "lgrow lgm lv-" + lv(r));
+      const t = el("span", "lgt", hhmm(r.at));
       t.setAttribute("title", str(r.at));
       const body = el("span", "lgmsg");
       for (const [k, label] of [["where", "where"], ["decision", "decision"], ["sizes", "sizes"],
@@ -225,20 +408,21 @@
       for (const pair of [].concat(Array.isArray(r.fields) ? r.fields : [], Array.isArray(r.extra) ? r.extra : [])) {
         if (Array.isArray(pair) && pair.length === 2) body.append(kv(str(pair[0]), str(pair[1])));
       }
+      const id = [str(r.session), str(r.at), str(r.event), i].join("|");
       if (typeof r.content === "string") {
-        const id = [str(r.session), str(r.at), str(r.event), i].join("|");
-        const open = S.expanded.has(id);
+        const open = S.expanded.has("content|" + id);
         const c = el("span", "lgcontent", open || r.content.length <= SHOW_MAX ? r.content : r.content.slice(0, SHOW_MAX) + "…");
         body.append(kv("content", ""), c);
         if (r.content.length > SHOW_MAX) {
           body.append(button(open ? "collapse" : "expand", "the whole content field", () => {
-            if (S.expanded.has(id)) S.expanded.delete(id); else S.expanded.add(id);
+            if (S.expanded.has("content|" + id)) S.expanded.delete("content|" + id); else S.expanded.add("content|" + id);
+            S.expanded.add("m|" + id);                     // the row stays open while its content is shown
             drawList();
           }));
         }
       }
       add(row, t, el("span", "lglv", str(r.event)), body);
-      return row;
+      return foldable(row, "m|" + id);
     }
     /** One message between orchestrators: every field as text; the text clamped to SHOW_MAX behind "expand". */
     function orchRow(r, i) {
@@ -271,37 +455,77 @@
       add(row, t, body);
       return row;
     }
+    function drawNotice() {
+      const n = S.page && Number.isFinite(S.page.hidden) ? S.page.hidden : 0;
+      const kids = [];
+      if (S.stream === "claude" && S.key && (n > 0 || S.long)) {
+        kids.push(el("span", "small", S.long ? "older long lines shown" : n + " older long line" + (n === 1 ? "" : "s") + " hidden"));
+        kids.push(button(S.long ? "hide them" : "show them", "lines over 200 characters (older than the writer's limit)",
+          () => { S.long = !S.long; S.pageNo = 1; S.cursor = null; S.anchor = null; S.back = []; refresh(); }));
+      }
+      notice.replaceChildren(...kids);
+    }
     function drawList() {
       const rows = [];
       if (S.error) rows.push(el("div", "lgerr", S.error));
-      if (!S.stream || !S.key) rows.push(el("div", "small lgempty", "Choose a repository on the left."));
-      else if (S.page) {
-        const lines = S.page.lines;
-        lines.forEach((r, i) => {
+      if (!S.stream || !S.key) {
+        rows.push(el("div", "small lgempty", "Choose a repository from " + (S.stream ? "the " + STREAM_NAMES[S.stream] + " menu" : "a menu") + " above."));
+      } else if (S.page) {
+        let day = null;
+        S.page.lines.forEach((r, i) => {
           if (!r || typeof r !== "object") return;
+          const d = r.too_long || r.bad ? day : dayOf(r.at);
+          if (d && d !== day) { rows.push(el("div", "lgday", d)); day = d; }
           if (r.too_long) rows.push(el("div", "lgrow lgbad", "a line longer than 64 KB (not shown)"));
           else if (r.bad) rows.push(el("div", "lgrow lgbad", "unreadable line: " + str(r.text)));
           else rows.push(S.stream === "mast" ? mastRow(r, i) : S.stream === "orch" ? orchRow(r, i) : claudeRow(r));
         });
-        if (!lines.length) rows.push(el("div", "small lgempty", "No lines" + (S.cursor ? " here." : " yet.")));
+        if (!S.page.lines.length) rows.push(el("div", "small lgempty", "No lines" + (S.cursor || S.pageNo > 1 ? " here." : " yet.")));
       }
       list.replaceChildren(...rows);
-      const nav = [];
-      if (S.cursor !== null) nav.push(button("Newest", "back to the newest lines", () => { S.cursor = null; S.back = []; refresh(); }));
-      if (S.page && typeof S.page.older === "string" && S.page.older) {
-        const older = S.page.older;
-        nav.push(button("Older", "the next " + (S.page.lines.length || "") + " older lines", () => {
-          S.back.push(S.cursor); S.cursor = older; refresh();
+      drawFoot();
+    }
+    function drawFoot() {
+      const out = [];
+      const pages = S.page && Number.isInteger(S.page.pages) ? Math.min(Math.max(S.page.pages, 1), PAGES_MAX) : 1;
+      const older = S.page && typeof S.page.older === "string" && S.page.older ? S.page.older : null;
+      if (S.cursor !== null) out.push(button("Newest", "back to the newest lines", () => { S.back = []; goPage(1, null); }));
+      if (pages > 1 || S.pageNo > 1) {
+        const pgr = el("nav", "pager lgpager");
+        pgr.setAttribute("aria-label", "pages");
+        const pb = (text, n, cls) => {
+          const b = button(text, null, () => goPage(n), cls);
+          if (n === null) { b.setAttribute("disabled", ""); return b; }
+          return b;
+        };
+        pgr.append(pb("‹ Previous", S.pageNo > 1 ? S.pageNo - 1 : null, "pg pn"));
+        for (const it of pagerItems(Math.min(S.pageNo, pages), pages)) {
+          if (it === "…") { pgr.append(el("span", "gap", "…")); continue; }
+          const b = pb(String(it), it, it === S.pageNo ? "pg on" : "pg");
+          if (it === S.pageNo) b.setAttribute("aria-current", "page");
+          pgr.append(b);
+        }
+        pgr.append(pb("Next ›", S.pageNo < pages ? S.pageNo + 1 : null, "pg pn"));
+        out.push(pgr);
+      }
+      if (older) {
+        out.push(button("Older ›", "the next " + pages * ((S.page && S.page.per_page) || 50) + " older lines", () => {
+          S.back.push(S.cursor); goPage(1, older);
         }));
       }
-      foot.replaceChildren(...nav);
+      foot.replaceChildren(...out);
     }
     function draw() {
-      drawSide();
-      const name = S.page && typeof S.page.name === "string" ? S.page.name : "";
+      drawMenus();
+      const name = S.stream && S.key ? repoName(S.stream, S.key) : "";
       title.textContent = S.stream ? STREAM_NAMES[S.stream] + (name ? " · " + name : "") : "Log";
-      const skipped = S.page && Number.isFinite(S.page.skipped) && S.page.skipped > 0 ? ", " + S.page.skipped + " unreadable skipped" : "";
-      status.textContent = S.page ? S.page.lines.length + " lines" + skipped + (S.cursor ? " (older page)" : "") : "";
+      const p = S.page;
+      const skipped = p && Number.isFinite(p.skipped) && p.skipped > 0 ? ", " + p.skipped + " unreadable skipped" : "";
+      const total = p ? (Number.isFinite(p.total) ? p.total : p.lines.length) : 0;
+      const pages = p && Number.isInteger(p.pages) ? p.pages : 1;
+      status.textContent = p ? total + (p.older ? "+" : "") + " lines" + skipped + (pages > 1 ? ", page " + S.pageNo + " of " + pages : "")
+        + (S.cursor ? " (older lines)" : "") : "";
+      drawNotice();
       drawList();
     }
 
@@ -315,10 +539,13 @@
       if (changed && s !== S.stream) {               // another stream: its own level choices, filters reset
         levelOptions(s); level.value = ""; S.filters = Object.assign({}, S.filters, { level: "" });
       }
-      if (changed) { S.stream = s; S.key = k; S.cursor = null; S.back = []; S.page = null; S.expanded.clear(); draw(); }
+      if (changed) {
+        S.stream = s; S.key = k; S.cursor = null; S.anchor = null; S.back = []; S.pageNo = 1; S.page = null; S.expanded.clear();
+        S.menu = null; S.pinned = false; draw();
+      }
       if (changed || !wasShown) refresh();
     }
-    function hide() { S.shown = false; S.seq++; clearTimer(); }
+    function hide() { S.shown = false; S.seq++; clearTimer(); S.menu = null; S.pinned = false; paintMenus(); }
     doc.addEventListener("visibilitychange", () => {
       if (doc.hidden) clearTimer();
       else if (S.shown) refresh();

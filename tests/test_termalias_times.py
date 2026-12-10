@@ -183,7 +183,8 @@ class TestRenameBoardTimes(AliasBase):
         log("three", self.x)
         self.assertEqual(index(), {"y": (logs.repo_key(y), 2), "new-repository": (logs.repo_key(self.x), 1)})
         self.assertEqual((page(logs.repo_key(y)), page(logs.repo_key(self.x))), (["two", "one"], ["three"]))
-        with mock.patch.object(logread, "PAGE", 1):         # the cursor passes from one folder to the other
+        # the cursor passes from one folder to the other (one line a window)
+        with mock.patch.multiple(logread, PAGE=1, WINDOW=1):
             first = logread.query("claude", logs.repo_key(y))
             rest = logread.query("claude", logs.repo_key(y), cursor=first["older"])
         self.assertEqual([r["msg"] for r in first["lines"] + rest["lines"]], ["two", "one"])
@@ -231,7 +232,7 @@ class TestRenameBoardRound3(AliasBase):
                  "source": "s", "msg": msg, "by": "b"}) + "\n")
 
     def page(self, path):
-        return [r.get("msg", "too long") for r in logread.query("claude", logs.repo_key(path))["lines"]]
+        return [r.get("msg", "too long") for r in logread.query("claude", logs.repo_key(path), long=True)["lines"]]
 
     def noon(self):
         t = list(time.localtime(time.time() - 86400))
@@ -379,7 +380,7 @@ class TestRenameBoardRound3(AliasBase):
         self.assertEqual([m for m in got if m != "too long"], want)
         self.assertEqual(got.count("too long"), 1)          # the long line shows once
         self.assertEqual(self.page(y), ["0 an older y"])    # before the rename to it: another repo's
-        with mock.patch.object(logread, "PAGE", 1):         # each part has a cursor of its own
+        with mock.patch.multiple(logread, PAGE=1, WINDOW=1):   # each part has a cursor of its own, one line a window
             seen, cursor = [], None
             for _ in range(9):
                 r = logread.query("claude", logs.repo_key(x), cursor=cursor)

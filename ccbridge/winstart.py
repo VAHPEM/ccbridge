@@ -131,7 +131,8 @@ def job_of_command(cmd, prefix):
 def doctor_row(which=None):
     """`ccbridge doctor`'s "Terminal windows" row: (level, detail). The launch needs only `open`."""
     detail = ("open -g -a Terminal <home>/ccbridge.terminal (one shared profile; its launcher runs the "
-              "window's script from a request; nothing typed, no focus)")
+              "window's script from a request; nothing typed, no focus; the 'Terminal profile' row checks "
+              "Terminal's profiles named ccbridge, read-only)")
     return ("OK", detail) if (which or shutil.which)("open") else ("WARN", "`open` not found: " + detail)
 
 

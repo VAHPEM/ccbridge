@@ -953,6 +953,14 @@ Plan t1209-224737; merge queue batches b47-b62 (`~/.ccbridge/mergeq/ccbridge/eve
   through it agree with a direct run (`test_g9fix_verify_failing_coach_never_changes_the_exit_code`). Nothing to change: the wrapper is
   transparent, so no new rule is needed.
 
+## Orchestrators talk: the job-runner gate (P10-P12, 2026-12-10)
+- **Trap:** `refuse_inside_worker` refuses any process under a job runner of ANY home (a scrubbed child picks its own
+  `CCBRIDGE_HOME`), and a worker job runs tests (its verifies too): a test's `python -m ccbridge <guarded command>`
+  child descends from that job and is refused; a test that expects a refusal then passes for the wrong reason.
+- **Rule:** start such children as `[*DETACH, sys.executable, "-m", "ccbridge", ...]` (`tests/detach.py`: double
+  fork + setsid, Popen semantics kept); in-process the suite's own ancestors are `orch_base.OUTSIDE` (conftest).
+  Check a gate test detached too (`oc1210-detached-pytest.py`).
+
 ## Terminal windows (2026-12-10)
 
 Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens), `ccbridge/windows.py` (closes), tests

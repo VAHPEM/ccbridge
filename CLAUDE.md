@@ -47,10 +47,10 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` / `ptymodes.py` / `termws.py` / `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
-| `termsess.py` / `termctx.py` / `termrestart.py` / `termctxrestart.py` / `ctxsched.py` / `termscan.py` / `termhook.py` / `termask.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
+| `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
 | `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |
-| `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API, CSP, runs.json parts |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | detached runner: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parsing |
@@ -64,7 +64,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos and their pane data |
-| `cli_watch.py` | `watch`: a line per orchestrator event |
+| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` | `watch`; orchestrators talk (`orch`) |
 | `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |

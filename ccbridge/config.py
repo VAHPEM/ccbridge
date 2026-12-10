@@ -144,6 +144,10 @@ def tasks_dir() -> Path:
     return home() / "tasks"
 
 
+def orch_dir() -> Path:         # orch_comm: messages, status lines, read marks
+    return home() / "orch"
+
+
 def repo_root() -> Path:
     """The checkout this package runs from (the directory that contains `ccbridge/`)."""
     return Path(__file__).resolve().parent.parent
@@ -419,14 +423,10 @@ def load() -> dict:
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
-    if os.environ.get("CCBRIDGE_NO_WINDOW"):
-        cfg["window"] = False
-    if os.environ.get("CCBRIDGE_NO_NOTIFY"):
-        cfg["notify"] = False
-    if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
-        cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
-    if os.environ.get("CCBRIDGE_GRAPH_PORT"):
-        cfg["graph_port"] = os.environ["CCBRIDGE_GRAPH_PORT"]
+    for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+        if os.environ.get(var):
+            cfg[key] = os.environ[var] if val is None else val
     return validate(cfg)
 
 

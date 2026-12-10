@@ -94,7 +94,7 @@ class TestPsFails(TermBase):
         real = subprocess.run
 
         def run(argv, *a, **k):
-            if argv[0] == "ps":
+            if os.path.basename(argv[0]) == "ps":
                 raise error
             return real(argv, *a, **k)
         return mock.patch.object(subprocess, "run", run)
@@ -188,7 +188,7 @@ class TestDeadlineRetry(_Stuck, TermBase):
         real, limits = subprocess.run, []
 
         def run(argv, *a, **k):
-            if argv[0] != "ps":
+            if os.path.basename(argv[0]) != "ps":
                 return real(argv, *a, **k)
             limits.append(k["timeout"])
             time.sleep(k["timeout"])
@@ -305,7 +305,7 @@ def ps_failing(with_e):
     real = subprocess.run
 
     def run(cmd, *a, **k):
-        if cmd[0] == "ps" and "-A" in cmd and ("-E" in cmd) is with_e:
+        if os.path.basename(cmd[0]) == "ps" and "-A" in cmd and ("-E" in cmd) is with_e:
             raise subprocess.TimeoutExpired(cmd, 1)
         return real(cmd, *a, **k)
     return mock.patch.object(subprocess, "run", run)

@@ -19,6 +19,7 @@ from test_tasks import TaskBase  # noqa: E402
 from ccbridge import ledgerio, tasks  # noqa: E402
 from ccbridge.orchestrator import PLAN_SETS, init_steps  # noqa: E402
 from timing_gate.sitecustomize import gate, gate_env  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 FAKE_HOME = str(TESTS / "fake_beacon")
 # the stand-in for the old fixed 90 s: every op but propose gets 1 s; propose gets verify_timeout (1 s) + 2 s
@@ -382,7 +383,7 @@ class TestConfigCmd(PlanBase):
         while not inside.exists() and time.time() < deadline:
             time.sleep(0.02)
         self.assertTrue(inside.exists(), "the job never reached its ledger write")
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "config", t.id, "verify_timeout=300"], env=self.env,
+        p = subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "config", t.id, "verify_timeout=300"], env=self.env,
                              cwd=str(self.tmp), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         try:
             p.wait(timeout=1)                       # a config that does not wait for the writer is done by now
@@ -495,6 +496,23 @@ class TestLedgerTimeoutPending(PlanBase):
         self.assertEqual(len(pids), 2, pids)            # beacon's verify shell and its `sleep 30`
         for pid in pids:
             self.assertTrue(_gone(pid), f"real beacon's verify child {pid} survived the helper timeout")
+
+
+class TestGatePassesPs(unittest.TestCase):
+    def test_gate_never_holds_a_big_ps(self):
+        """refuse_inside_worker's `ps -A -ww` (~100 KB on a busy Mac) under an armed gate whose event never comes:
+        the gate's poll did not read the pipe, so ps blocked on write and every CLI propose cost the gate's 120 s."""
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            ps = os.path.join(d, "ps")
+            with open(ps, "w") as f:
+                f.write(f"#!{sys.executable}\nimport sys\nsys.stdout.write('x' * 200000)\n")
+            os.chmod(ps, 0o755)
+            t0 = time.monotonic()
+            with gate(os.path.join(d, "never"), 1):
+                p = subprocess.run([ps], capture_output=True, text=True, timeout=60)
+            self.assertEqual(len(p.stdout), 200000)
+            self.assertLess(time.monotonic() - t0, 30)
 
 
 if __name__ == "__main__":

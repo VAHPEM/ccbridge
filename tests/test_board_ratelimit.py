@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_tasks import TaskBase  # noqa: E402
+from test_tasks import DETACH, TaskBase  # noqa: E402
 
 from ccbridge import tasks  # noqa: E402
 from test_ccbridge import ROOT  # noqa: E402
@@ -99,7 +99,7 @@ class TestBoardRateLimit(RateLimitBase):
         mark = self.tmp / f"baseline-{time.monotonic_ns()}"
         env = dict(self.env, **(extra_env or {}))
         env.update(mark_env([("ccbridge.cli_board", "_tick_baseline", mark)], str(ROOT)))
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", "0.3",
+        p = subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", "0.3",
                               "--no-window"], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 60

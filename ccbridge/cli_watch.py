@@ -141,10 +141,17 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     task_ids, plan_ids = set(task_ids), set(plan_ids)
     state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller(),
-             "reqs": set(req_ids)}
+             "reqs": set(req_ids), "me": orchestrator.orch_identity(), "msg_mark": None, "msg_seen": set()}
     n = 0
     while True:
         n += 1
+        try:
+            _messages(state, out)
+        except Exception as e:  # noqa: BLE001 - the message store must not stop the task events; once per error
+            line = _cut(f"watch: error: {type(e).__name__}: {e}")
+            if state.get("msg_error") != line:
+                state["msg_error"] = line
+                out(line)
         try:
             done = _round(cfg, task_ids, plan_ids, state, window, out)
             state["errors"] = 0
@@ -160,6 +167,21 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
         if rounds is not None and n >= rounds:
             return 0
         sleep(interval)
+
+
+def _messages(state, out):
+    """One line per message to the watching orchestrator (`orch_comm`): the unread ones in the first round, then each
+    new one, never twice in this process. Reads from a byte offset; marks nothing read (`orch inbox` does)."""
+    me = state.get("me")
+    if not me or me == "unknown":
+        return
+    if state.get("msg_reader") is None:
+        state["msg_reader"] = orchestrator.orch_reader(me)
+    msgs, state["msg_mark"] = orchestrator.orch_follow(me, state["msg_mark"], state["msg_reader"])
+    for m in msgs:
+        if m["id"] not in state["msg_seen"]:
+            state["msg_seen"].add(m["id"])
+            out(_cut(orchestrator.orch_msg_line(m)))
 
 
 def _round(cfg, task_ids, plan_ids, state, window, out):

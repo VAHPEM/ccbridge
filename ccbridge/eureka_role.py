@@ -124,6 +124,9 @@ def _req_task(ref, repo, what):
     return t
 
 
+ORCH_TALK = frozenset({"orch list", "orch status", "orch msg", "orch inbox", "orch thread"})  # pane 7 may talk
+
+
 def _refuse(what, who="Eureka"):
     raise OrchestratorError(f"refused: `ccbridge {what}` is not for the {who} "
                             + ("pane (docs/design/EUREKA.md role table)" if who == "Eureka"
@@ -147,7 +150,7 @@ def gate(args) -> None:
                 raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data.get('req')}): it finishes "
                                         "only with --no-commit")
         return
-    if what in READS or what == "log":     # `log` writes only the Log tab's own files (logs.py)
+    if what in READS or what == "log" or what in ORCH_TALK:  # log: the Log tab's files; orch: talk only
         return
     if what in EUREKA_REQ:
         _own_req(getattr(args, "req", None), repo, what)

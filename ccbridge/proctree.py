@@ -27,8 +27,9 @@ import time
 TAG_VAR = "CCBRIDGE_KILL_TAG"
 PS_LIMIT, PS_FLOOR = 10.0, 2.0   # one `ps`; and the least it still gets when its caller's deadline is (nearly) past
 _TAG_RE = re.compile(r"(?:^|\s)" + TAG_VAR + r"=([0-9a-f,]+)(?=\s|$)")
-PS_CMD = ["ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]
-PS_NOENV = ["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]   # a ps without -E: no tags
+PS, PS_ENV = "/bin/ps", {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}   # never the caller's PATH: a fake ps hides runners
+PS_CMD = [PS, "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]
+PS_NOENV = [PS, "-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]   # a ps without -E: no tags
 
 
 def new_tag():
@@ -54,7 +55,7 @@ def _ps(cmd, until=None):
     """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails."""
     try:
         r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                           timeout=ps_timeout(until), env=dict(os.environ, LC_ALL="C"))
+                           timeout=ps_timeout(until), env=dict(PS_ENV))
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:

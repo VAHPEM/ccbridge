@@ -106,8 +106,8 @@ def ps_snapshot():
 def _ps_rows(args):
     """{pid: (stat, lstart, command)} from `ps <args> -ww -o pid=,stat=,lstart=,command=`, or None when ps fails."""
     try:
-        out = subprocess.run(["ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="], capture_output=True,
-                             text=True, timeout=5, env=dict(os.environ, LC_ALL="C")).stdout
+        out = subprocess.run(["/bin/ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="], capture_output=True,
+                             text=True, timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     rows = {}
@@ -180,8 +180,8 @@ def pid_alive(pid, expect=None, fresh=False):
 def descendants(pid):
     """All descendant pids of `pid` (children first), from one `ps` snapshot."""
     try:
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
-                             timeout=5).stdout
+        out = subprocess.run(["/bin/ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True,
+                             timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     kids = {}

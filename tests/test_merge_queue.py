@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, orch_finish, orch_merge,  # noqa: E402
                       orchestrator, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 FAKE_SUITE = r'''
 import json, os, subprocess, sys
@@ -470,7 +471,7 @@ class TestMQAccuracy(MQBase):
     def test_mq_finish_refusal_cli_no_queue_needs_why(self):
         a = self.task("a", {"a.txt": "a\n"})
         env = dict(os.environ, PYTHONPATH=str(ROOT))
-        p = subprocess.run([sys.executable, "-m", "ccbridge", "task", "finish", a.id, "--no-queue"], env=env,
+        p = subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", "task", "finish", a.id, "--no-queue"], env=env,
                            capture_output=True, text=True, cwd=str(self.tmp))
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("--why", p.stderr)
@@ -478,7 +479,7 @@ class TestMQAccuracy(MQBase):
     def test_mq_worker_cannot_enqueue(self):
         a = self.task("a", {"a.txt": "a\n"})
         env = dict(os.environ, PYTHONPATH=str(ROOT), CLAUDECODE="1")
-        p = subprocess.run([sys.executable, "-m", "ccbridge", "merge", "enqueue", a.id], env=env,
+        p = subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", "merge", "enqueue", a.id], env=env,
                            capture_output=True, text=True, cwd=str(self.tmp))
         self.assertEqual(p.returncode, 2, p.stderr)
         self.assertIn("refused", p.stderr)

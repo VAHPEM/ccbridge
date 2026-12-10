@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """The argparse parsers of `goal`, `req`, `eureka` and the `task new` flags `--req` / `--after` / `--base`
 (docs/design/EUREKA.md "CLI commands"); `cli_parser.build_parser` calls these."""
+import argparse
+
 from . import orchestrator
+from .eureka_owner import normalise
 from .cli_ideas import cmd_idea_drop, cmd_idea_list, cmd_idea_park, cmd_idea_promote, cmd_idea_show
 from .cli_goals import cmd_goal_brief, cmd_goal_list, cmd_goal_lock, cmd_goal_new, cmd_goal_note, cmd_goal_show
 from .cli_reqs import (
@@ -71,6 +74,9 @@ def _req(rsub):
                    "--approved-by ve --words W")
     p.add_argument("--approved-by", choices=("ve",), help="Ve approved this follow-up")
     p.add_argument("--words", help="Ve's approval, in his words")
+    p.add_argument("--owner", "--as", dest="as_name", type=normalise, metavar="NAME", default=argparse.SUPPRESS,
+                   help="an app chat's own Eureka: app:NAME or NAME (= the global --as; refused under a pane, whose "
+                   "owner is the pane); none: the shared Eureka")
     p.set_defaults(fn=cmd_req_new)
     p = rsub.add_parser("take", help="Eureka takes a submitted REQ (-> working)")
     p.add_argument("req")
@@ -125,6 +131,7 @@ def _req(rsub):
     p = rsub.add_parser("list")
     p.add_argument("--repo")
     p.add_argument("--open", action="store_true", help="only submitted / working / input_required")
+    p.add_argument("--mine", action="store_true", help="only REQs owned by the caller's identity (pane or --as)")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_req_list)
     p = rsub.add_parser("show")
@@ -158,6 +165,14 @@ def _idea(isub):
     p.set_defaults(fn=cmd_idea_drop)
 
 
+def _owner(p):
+    """`eureka open|close|restart --owner X | --shared` (default: shared). Passed on; pane 7 until W2-T5."""
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--owner", type=normalise, metavar="NAME", help="the Eureka of this owner (app:NAME, NAME, "
+                   "<repo>/p<N>)")
+    g.add_argument("--shared", action="store_true", help="the shared Eureka (REQs with no owner; the default)")
+
+
 def add_eureka_parsers(sub):
     """`goal`, `req`, `eureka` (help order: after `resources`)."""
     gp = sub.add_parser("goal", help="goal briefs: the brainstorm with Ve, locked before discovery REQs")
@@ -168,13 +183,16 @@ def add_eureka_parsers(sub):
     esub = ep.add_subparsers(dest="eureka_cmd", required=True)
     p = esub.add_parser("open", help="open the repo's Eureka pane in its Terminal tab (idempotent)")
     p.add_argument("--repo", required=True)
+    _owner(p)
     p.set_defaults(fn=cmd_eureka_open)
     p = esub.add_parser("close", help="close the repo's Eureka pane")
     p.add_argument("--repo", required=True)
     p.add_argument("--force", action="store_true", help="even while REQs of the repo are open")
+    _owner(p)
     p.set_defaults(fn=cmd_eureka_close)
     p = esub.add_parser("restart", help="restart the repo's open Eureka pane, same conversation (the page's Restart)")
     p.add_argument("--repo", required=True)
+    _owner(p)
     p.set_defaults(fn=cmd_eureka_restart)
     p = esub.add_parser("analyze", help="analyse runs.jsonl against the REQ's locked rule (analysis.json)")
     p.add_argument("req")

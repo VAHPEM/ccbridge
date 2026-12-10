@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_role, eureka_store as store, jobs, orch_reqchain, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_store as store, jobs, orch_reqchain, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -55,9 +55,11 @@ def _number(value, what, kind):
 
 
 def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None,
-            budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None):
+            budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None, claimed=None):
     """-> (req.json, created, lines). An existing REQ with the same key (not canceled) is returned instead.
-    `follow_up`: the inconclusive REQ this one follows (`orch_reqchain`: the chain limit; `follow_up_of`)."""
+    `follow_up`: the inconclusive REQ this one follows (`orch_reqchain`: the chain limit; `follow_up_of`).
+    `claimed`: `--owner` / `--as` (refused under a pane); the owner is the caller's identity, not in the key."""
+    owner = eureka_owner.owner_for_new(claimed)
     real = _repo(repo)
     if kind not in KINDS:
         raise OrchestratorError(f"--kind must be one of {', '.join(KINDS)}")
@@ -99,15 +101,18 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",
                                 "pane": _label()}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
-                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval}
+                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner}
             store.create_req(doc)
-    pane = _open_pane(cfg, real)
+    held = eureka_owner.owner_of(found) if found is not None else owner    # the first owner keeps a found REQ
+    pane = _open_pane(cfg, real, *(() if held is None else (held,)))      # 2 args when shared: the tests' seam
     if found is not None:
-        return found, False, [f"existing {found['id']} ({found['state']})", pane]
+        by = f", owner {held}" if held else ""
+        return found, False, [f"existing {found['id']} ({found['state']}{by})", pane]
     return doc, True, [f"{doc['id']} created (submitted)", pane]
 
 
-def _open_pane(cfg, repo) -> str:
+def _open_pane(cfg, repo, owner=None) -> str:
+    """`owner` is ignored until W2-T5 (the scheduler opens per-owner Eurekas): the shared pane 7 opens."""
     from . import eureka_pane
     try:
         return f"Eureka pane of {os.path.basename(repo)}: {eureka_pane.ensure_open(cfg, repo)}"
@@ -363,10 +368,11 @@ def req_observe(req_id, metric, value, task_id=None) -> dict:
     return line
 
 
-def req_list(repo=None, open_only=False) -> list:
+def req_list(repo=None, open_only=False, mine=False) -> list:
     want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    return [r for r in store.all_reqs() if (want is None or r.get("repo") == want)
-            and (not open_only or r.get("state") in store.OPEN)]
+    rs = [r for r in store.all_reqs() if (want is None or r.get("repo") == want)
+          and (not open_only or r.get("state") in store.OPEN)]
+    return eureka_owner.mine(rs) if mine else rs
 
 
 def req_show(req_id) -> dict:
@@ -379,7 +385,8 @@ def req_show(req_id) -> dict:
 
 
 # --- the pane -----------------------------------------------------------------------------------
-def eureka_open(cfg, repo) -> str:
+def eureka_open(cfg, repo, owner=None) -> str:
+    # open / close / restart: `owner` (--owner X, None = --shared) is parsed and passed, ignored until W2-T5 / W1-T2
     real = _repo(repo)
     from . import eureka_pane
     try:
@@ -388,7 +395,7 @@ def eureka_open(cfg, repo) -> str:
         raise OperationFailed(f"no Eureka pane for {real}: {e}")
 
 
-def eureka_restart(cfg, repo) -> str:
+def eureka_restart(cfg, repo, owner=None) -> str:
     real = _repo(repo)            # the page's Restart, from the CLI (resume); a board refusal: OrchestratorError
     from . import eureka_pane
     try:
@@ -399,7 +406,7 @@ def eureka_restart(cfg, repo) -> str:
         raise OperationFailed(f"could not restart the Eureka pane of {real}: {e}")
 
 
-def eureka_close(cfg, repo, force=False) -> str:
+def eureka_close(cfg, repo, force=False, owner=None) -> str:
     real = _repo(repo)
     still = [r["id"] for r in req_list(real, open_only=True)]
     if still and not force:

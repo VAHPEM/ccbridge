@@ -397,6 +397,8 @@ def transition(rid, to, actor, why="", _check=None, **fields) -> dict:
     first inside the lock (it may raise to refuse, or write the REQ's files). OrchestratorError when illegal."""
     if actor not in ACTORS:
         raise ValueError(f"actor {actor!r}")
+    if "owner" in fields:     # written once by `req new` (G-13 "Owner"); no transition re-owns a REQ
+        raise OrchestratorError(f"refused: {rid}'s owner is set once by `req new` and never changed")
 
     def change(d):
         cur = d.get("state")

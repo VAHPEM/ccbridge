@@ -40,7 +40,7 @@ class EurekaBase(TaskBase):
         self.addCleanup(patcher.stop)
         self.panes = []
         p2 = mock.patch.object(orch_reqs, "_open_pane",
-                               lambda cfg, r: self.panes.append(r) or "Eureka pane of repo: running")
+                               lambda cfg, r, owner=None: self.panes.append(r) or "Eureka pane of repo: running")
         p2.start()
         self.addCleanup(p2.stop)
         self.files = self.tmp / "files"

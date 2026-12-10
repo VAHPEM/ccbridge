@@ -15,8 +15,7 @@ DEFAULTS = {
     # object is merged over this one key by key (`_merge`)
     "ab_experiment": {"enabled": False, "name": "g4-1", "block_size": 6, "arms": {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
-    # more experiments beside it, each with its own draws (docs/ab-experiment.md): a list replaced as a whole
-    "ab_experiments": [],
+    "ab_experiments": [],               # more experiments, each with its own draws (docs/ab-experiment.md); replaced whole
     # agent-usage-coach, which an arm's features `logfilter` / `handoff` call (docs/ab-experiment.md "Features")
     "coach_root": "~/agent-usage-coach",    # its checkout (holds the package folder agent_usage_coach/)
     "coach_python": "",                 # "" = the first python3 / python3.1x on PATH of version 3.12 or later
@@ -29,7 +28,7 @@ DEFAULTS = {
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
     "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
-    "arbiter": "priority", "arbiter_aging_min": 30,     # queued work's order (resources.arbiter_order); "fifo" = off
+    "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
@@ -48,6 +47,7 @@ DEFAULTS = {
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
+    "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
@@ -62,8 +62,7 @@ DEFAULTS = {
     "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
     "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
-    # the Factory's token alert (`jobtokens.alerts`: one `tick` / `watch` line per job, per task): one worker session
-    # at 658k context cost ~37 USD-equivalent alone (2026-11-23), healthy jobs rotate at max_session_context_tokens
+    # Factory token alert (`jobtokens.alerts`): a 658k-context worker session cost ~37 USD-equivalent (2026-11-23)
     "usage_job_usd_max": 20.0,          # a job's cost equivalent above this (about half that runaway session)
     "usage_job_ctx_max": 300_000,       # a job's session context above this (2x beacon's 150k rotation limit)
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
@@ -87,8 +86,7 @@ DEFAULTS = {
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
     # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
-    "log_max_per_min": 60, "log_max_day_bytes": 5_000_000,
-    "log_keep_days": 14, "log_lint": True,
+    "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
@@ -115,20 +113,26 @@ USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with a handoff (termctxrestart, F1)
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
+COACH_MIN = (3, 12)     # agent-usage-coach's interpreter floor (`coach`)
 
 _ENV = {
-    "CCBRIDGE_CLAUDE": "claude",
-    "CCBRIDGE_PERMISSION_MODE": "permission_mode",
-    "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
-    "CCBRIDGE_BEACON_HOME": "beacon_home",
-    "CCBRIDGE_BEACON_PYTHON": "beacon_python",
+    "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode", "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
+    "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python", "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs", "CCBRIDGE_WORKTREES_DIR": "worktrees_dir", "CCBRIDGE_MAST_BIN": "mast_bin",
-    "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
 }
+FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"    # the test suite's real homes (os.pathsep list): tests/term_guard.py (L1)
 
 
 def home() -> Path:
     return Path(os.environ.get("CCBRIDGE_HOME") or "~/.ccbridge").expanduser()
+
+
+def refuse_forbidden_home(what, err=RuntimeError, h=None):
+    """`h` (default `home()`), unless FORBID_VAR lists it (realpaths equal): then `err`. Only the suite sets it: it never allows."""
+    h = h or home()
+    if any(os.path.realpath(h) == os.path.realpath(f) for f in os.environ.get(FORBID_VAR, "").split(os.pathsep) if f):
+        raise err(f"refused: no {what} under {h} ({FORBID_VAR}: the test suite never uses the real home)")
+    return h
 
 
 def path() -> Path:
@@ -264,8 +268,7 @@ def validate(cfg):
         for key in USAGE_KEYS:
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin and usage_* must be "
-                         "numbers")
+        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin, usage_* must be numbers")
     try:
         sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
         if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
@@ -312,16 +315,16 @@ def validate(cfg):
     for key in ("merge_queue", "merge_suite", "auto_round"):
         if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
-    if isinstance(cfg["auto_round_grace"], bool) or not isinstance(cfg["auto_round_grace"], (int, float)) \
-            or cfg["auto_round_grace"] < 0:
+    if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
+        raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
+    if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0:
         raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
-        raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo "
-                         "name -> a list of path globs")
+        raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
     from . import ext, orch_headsup, resources        # late: they import config
     ext.validate_plugins(cfg)
     resources.check_config(cfg)
@@ -349,9 +352,6 @@ def beacon_default_sets(cfg):
     the run's own `--set` of the same key wins). Non-string values as JSON (beacon parses them the same)."""
     return tuple(f"{k}={v if isinstance(v, str) else json.dumps(v)}"
                  for k, v in (cfg.get("beacon_defaults") or {}).items())
-
-
-COACH_MIN = (3, 12)
 
 
 def _py_version(py):
@@ -432,11 +432,11 @@ def load() -> dict:
 
 def save(updates, defaults=True):
     """Write `updates` into config.json, with every default it lacks (`defaults=False`: only what it already has).
-    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys.
-    `updates` may be a function of the current settings (before the environment) returning them: a
-    read-modify-write under that lock (`ab on --name`, `ab define`)."""
+    Under the flock `config.lock` from the read to the replace: two writers never drop each other's keys. `updates` may
+    be a function of the current settings (before the environment) returning them: a read-modify-write under that lock
+    (`ab on --name`, `ab define`). A home FORBID_VAR lists (the suite's real ones) is refused before anything is made."""
     from . import jobs                  # jobs imports this module
-    p = path()
+    p = refuse_forbidden_home("config writes", h=path().parent) / "config.json"
     p.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with jobs.locked(p.with_name("config.lock")):
         user = _file()

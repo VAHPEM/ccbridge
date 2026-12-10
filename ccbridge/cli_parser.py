@@ -297,8 +297,7 @@ def build_parser():
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
                           ("result", cmd_result, "result.json of a finished job"),
                           ("view", cmd_view, "print the job as the Terminal window shows it"),
-                          ("window", cmd_window, "open a Terminal window following the job"),
-                          ("stop", cmd_stop, "stop a running job")):
+                          ("window", cmd_window, "open a Terminal window following the job"), ("stop", cmd_stop, "stop a running job")):
         p = sub.add_parser(name, help=hlp)
         p.add_argument("job", nargs="?")
         if name == "status":
@@ -345,12 +344,10 @@ def build_parser():
     ssub = p.add_subparsers(dest="op", required=True)
     s = ssub.add_parser("list", help="one line per process: pid, start, jobs it overlapped, kill-tag attribution")
     s.add_argument("--all", action="store_true", help="also the acknowledged ones")
-    s = ssub.add_parser("ack", help="mark listed processes as yours (pid + start time): no longer warned about "
-                        "while they live")
+    s = ssub.add_parser("ack", help="mark listed processes as yours (pid + start time): not warned about while they live")
     s.add_argument("pids", nargs="*", type=int, metavar="PID")
     s.add_argument("--all", action="store_true", help="every listed process")
-    s.add_argument("--force", action="store_true", help="also one that carries a job's kill tag or whose "
-                   "attribution cannot be read (refused without it)")
+    s.add_argument("--force", action="store_true", help="also one with a job's kill tag or unreadable attribution (refused without)")
     p.set_defaults(fn=cmd_stray)
 
     p = sub.add_parser("term", help="the run board Terminal tab: login URL (open), orchestrator prompt, pane argv")
@@ -369,6 +366,9 @@ def build_parser():
     t.add_argument("--print", action="store_true", help="only print the URL, do not open the browser")
     t.add_argument("--rotate", action="store_true", help="make a new secret: every login and open terminal ends")
     tsub.add_parser("logout", help="revoke every Terminal tab login and close every open terminal connection")
+    g = tsub.add_parser("restore", help="the panes that come back after a Mac restart").add_mutually_exclusive_group(required=True)
+    for f in ("--dry-run", "--status", "--hold", "--go"):      # writes nothing / this boot's state / keep stopped / now
+        g.add_argument(f, dest="how", action="store_const", const=f[2:])
     p.set_defaults(fn=cmd_term)
 
     p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "

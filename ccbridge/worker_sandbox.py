@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import config
+from . import config, mergeq
 
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
              "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
@@ -94,25 +94,37 @@ def term_secret_rules():
     return list(dict.fromkeys(out))
 
 
-def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None):
+def bash_max_chars(repo, cfg=None):
+    """Config `worker_bash_max_output` (repo name -> chars) for `repo` -> the `bashOutputMaxChars` cap; 0 = off
+    (repo not listed, or a value not an int in 4000..128000)."""
+    n = ((config.load() if cfg is None else cfg).get("worker_bash_max_output") or {}).get(mergeq.name_of(repo)) \
+        if repo else 0
+    return n if type(n) is int and 4000 <= n <= 128000 else 0
+
+
+def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None):
     """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
     Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`worker_mcp_rules`,
     R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
     the line the coach's `logfilter hook-command` printed, which never exits 2); then written to a file
     (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
-    allowed: the hook and the worker may read it)."""
+    allowed: the hook and the worker may read it). `repo`: the job's repo (`meta["repo"]`): its config cap
+    (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON."""
     deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in)
     if own_path:
         home = _home_form(own_path)
         deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
             [f"Bash(*{p}*)" for p in [own_path] + ([home, "$HOME" + home[1:]] if home else [])]
     out = {"permissions": {"deny": deny}}
+    cap = bash_max_chars(repo)
+    if cap:
+        out["bashOutputMaxChars"] = cap
     if bash_hook:
         out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
     return json.dumps(out, separators=(",", ":"))
 
 
-def write_worker_settings(path, mcp_opt_in, bash_hook):
+def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None):
     """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
     name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
     file never reaches a later session."""
@@ -123,7 +135,7 @@ def write_worker_settings(path, mcp_opt_in, bash_hook):
         pass
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path))
+        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path, repo=repo))
     os.replace(tmp, path)
     return path
 
@@ -154,6 +166,11 @@ def mcp_opt_in(meta):
 # trimmed job: ENABLE_TOOL_SEARCH=true (deferred schemas, also in -p) and ENABLE_CLAUDEAI_MCP_SERVERS=false unless
 # connectors are asked for. Switches read from Claude Code 2.1.337's binary (2026-12-06). `strict_mcp` jobs (token
 # audit) stay as they were.
+# worker_bash_max_output ({repo name: characters}, default {}; a value outside 4000..128000 is refused at load): the
+# `--settings` JSON of a job of a listed repo, trimmed or not, gets "bashOutputMaxChars": <n>. Claude Code 2.1.341's binary (`strings`,
+# 2026-12-11) describes that key as the inline cap ("default 30000; values clamp to 4000-128000. Output past this is
+# saved to a file and Claude receives a short preview plus the path. When set, this also replaces
+# BASH_MAX_OUTPUT_LENGTH, which on its own only sizes the read-back window"), so that env var is not used.
 LABHAND = "labhand"
 
 

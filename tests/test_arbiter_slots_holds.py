@@ -157,11 +157,18 @@ class TestArbiterQueueOrder(ArbiterBase):
         # priority mode, all normal, no owner: the same order (FIFO among equals)
         self.assertEqual([t.id for t in resources.queued_ordered(cfg=config.load())], old)
 
-    def test_arbiter_round_robin_across_owners(self):
+    def test_arbiter_b30_default_fifo_across_owners(self):
         now = time.time()
         a1, a2 = self.queued(2, now - 60, owner="orch-a")
         b1, = self.queued(1, now - 30, owner="orch-b")
         order = [t.id for t in resources.queued_ordered(cfg=config.load(), now=now)]
+        self.assertEqual(order, sorted([a1.id, a2.id]) + [b1.id])        # equal queued_ts: ties by id
+
+    def test_arbiter_priority_rr_round_robin_across_owners(self):
+        now = time.time()
+        a1, a2 = self.queued(2, now - 60, owner="orch-a")
+        b1, = self.queued(1, now - 30, owner="orch-b")
+        order = [t.id for t in resources.queued_ordered(cfg=dict(config.load(), arbiter="priority_rr"), now=now)]
         self.assertEqual(order, [a1.id, b1.id, a2.id])
 
     def test_arbiter_aging_lifts_a_low_task(self):

@@ -48,7 +48,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termscan, termsess, termwait
+from . import (config, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termrecord, termscan, termsess,
+               termwait)
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
@@ -143,7 +144,7 @@ def page_stop(key, pane):
     """The page's Stop of pane 0-6, also the first half of its Restart."""
     if termsess.kind(pane) == "claude" and termsess.status(key, pane)["state"] == "running":
         note_watch(termsess.pane_path(key, pane), pane)
-    return termsess.stop(key, pane)
+    return termrecord.note("drop", key, None, pane, termsess.stop(key, pane))   # Ve's Stop: not restored
 
 
 def page_start(key, repo, pane, fresh=False):

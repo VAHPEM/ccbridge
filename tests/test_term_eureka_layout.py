@@ -137,10 +137,12 @@ class EurekaCard(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [p("running"), p("running"), null, null, null, null, null, p("exited", 0)]}});
           await t.openAll();
           const e = t.split().find((x) => x.k === "pane7");
-          return {word: txt(e.c.byClass("tst")[0]), ws: t.WS.all.map((w) => w.url.slice(-6)), posts: %s};
+          return {word: txt(e.c.byClass("tst")[0]), ws: t.WS.all.map((w) => w.url.slice(-6)), posts: %s,
+                  sent7: t.WS.all.filter((w) => w.url.endsWith("pane=7")).map((w) => w.sent.length)};
         """ % POSTS)
         self.assertEqual(out["word"], "exited (0)")
-        self.assertNotIn("pane=7", out["ws"])
+        self.assertEqual(out["ws"].count("pane=7"), 1)          # only its last screen read (stopped_view)
+        self.assertEqual(out["sent7"], [0])                     # nothing sent on it
         self.assertEqual(out["posts"], [])
 
 

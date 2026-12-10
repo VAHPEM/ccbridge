@@ -4,7 +4,7 @@
 import json
 import os
 
-from . import config, orchestrator
+from . import config, orch_ident, orchestrator
 from .cli_base import UsageError, read_text_arg
 
 
@@ -17,7 +17,8 @@ def cmd_req_new(args):
     _req, _created, lines = orchestrator.req_new(
         config.load(), args.repo, args.kind, args.question, args.decision, goal=args.goal, from_task=args.from_task,
         base=args.base, budget_sessions=args.budget_sessions, budget_usd=args.budget_usd, default=args.default,
-        blocks=args.blocks or (), follow_up=args.follow_up, approved_by=args.approved_by, words=args.words)
+        blocks=args.blocks or (), follow_up=args.follow_up, approved_by=args.approved_by, words=args.words,
+        claimed=getattr(args, "as_name", None))   # `--owner` / `--as`: refused under a pane
     print("\n".join(x for x in lines if x))
 
 
@@ -95,7 +96,7 @@ def cmd_req_observe(args):
 
 
 def cmd_req_list(args):
-    rs = orchestrator.req_list(args.repo, open_only=args.open)
+    rs = orchestrator.req_list(args.repo, open_only=args.open, mine=args.mine)
     if args.json:
         print(json.dumps(rs, indent=2, ensure_ascii=False))
         return
@@ -103,6 +104,7 @@ def cmd_req_list(args):
         q = " ".join(str(r.get("question") or "").split())
         print(f"{r['id']} {r.get('state')} {r.get('kind')} {os.path.basename(r.get('repo') or '')} "
               f"\"{q[:80]}\"" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
+              + (f" owner {r['owner']}" if r.get("owner") else "")
               + (" (ack pending)" if r.get("state") in orchestrator.REQ_TERMINAL and not r.get("ack") else ""))
     if not rs:
         print("no REQs")
@@ -117,7 +119,7 @@ def cmd_req_show(args):
     print(f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}")
     print(f"question: {d['question']}")
     print(f"decision: {d['decision']}")
-    for k in ("goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):
+    for k in ("owner", "goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):
         if d.get(k):
             print(f"{k.replace('_', ' ')}: {d[k]}")
     print(f"base {d['base']} · budget {b.get('sessions')} sessions, {b.get('usd')} USD")
@@ -142,19 +144,27 @@ def cmd_req_show(args):
     print(f"dir: {d['dir']} · files: {', '.join(d['files'])}")
 
 
+def _owner(args):
+    """`--owner X` -> X (an orchestrator identity, else exit 2); `--shared` or neither -> None (the shared Eureka)."""
+    owner = None if getattr(args, "shared", False) else getattr(args, "owner", None)
+    if owner is not None and not orch_ident.valid(owner):
+        raise UsageError(f"--owner {owner!r} is no orchestrator identity (app:NAME, NAME or <repo>/p<N>)")
+    return owner
+
+
 def cmd_eureka_open(args):
     orchestrator.refuse_inside_worker()
-    print(orchestrator.eureka_open(config.load(), args.repo))
+    print(orchestrator.eureka_open(config.load(), args.repo, owner=_owner(args)))
 
 
 def cmd_eureka_close(args):
     orchestrator.refuse_inside_worker()
-    print(orchestrator.eureka_close(config.load(), args.repo, force=args.force))
+    print(orchestrator.eureka_close(config.load(), args.repo, force=args.force, owner=_owner(args)))
 
 
 def cmd_eureka_restart(args):
     orchestrator.refuse_inside_worker()
-    print(orchestrator.eureka_restart(config.load(), args.repo))
+    print(orchestrator.eureka_restart(config.load(), args.repo, owner=_owner(args)))
 
 
 def cmd_eureka_analyze(args):

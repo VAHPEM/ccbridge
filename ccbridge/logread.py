@@ -5,7 +5,8 @@
 
 Only tails are read: a page reads files backwards from a cursor, newest line first, at most `READ_MAX` bytes and
 `FILES_MAX` files per request, and stops at `WINDOW` matching lines, numbered into pages of `PAGE` (filters first;
-"claude" messages over `LONG_MAX` characters only counted, "hidden", unless asked); a line longer than `LINE_MAX` is never parsed (one
+"claude" messages over `LONG_MAX` characters only counted, "hidden", unless asked; "claude" progress lines likewise,
+"hidden_progress", `logwho`); a line longer than `LINE_MAX` is never parsed (one
 "line too long" row stands for it). A cursor is `<file id>|<end offset>|<skip>`, a window's "start" adds `@<token>`
 (the window's files and their ends at its first read, SNAP_KEEP kept in memory); the file id must be one of the
 listing's own ids (never a path from the request), so no request reaches a file outside the stream's folders.
@@ -18,7 +19,7 @@ import stat
 import threading
 import time
 
-from . import config, logs, tasks, termalias, termctx
+from . import config, logs, logwho, tasks, termalias, termctx
 from .logfile import LINE_MAX, _open, _size, count_lines, read_back  # noqa: F401  (logorch, tests)
 from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin and logorch)
 
@@ -49,13 +50,13 @@ def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number
     """Page `number` (PAGE lines) of a window of a stream: `files` = [(file id, path, keep)] newest first (`keep(row)` ->
     whether the line belongs to the stream's repo, row None: one too long to parse; None: all do), `cursor` = None or
     "<id>|<end>|<skip>" where the window starts, `parse(raw)` -> row dict, `match(row, raw)` -> bool, `hide(row)` ->
-    whether a matching line is hidden (counted in "hidden", never paged; a too-long marker is hidden when `hide` is
-    given). The window holds at most WINDOW matching lines, `budget` bytes and FILES_MAX files; filters apply before
+    None or why a matching line (a too-long marker too) is hidden, never paged: "progress" (counted in
+    "hidden_progress") or else (counted in "hidden"). The window holds at most WINDOW matching lines, `budget` bytes and FILES_MAX files; filters apply before
     paging. -> {"lines", "older" (the next window's cursor + `@<token>`: the rest of this window's file order and ends,
     then the files listed after them; None at the stream's start), "start" (this window's own
     cursor + `@<token>`: pages 2..N sent with it read the same files to the same ends, whatever is logged meanwhile;
     an unknown token anchors only the first file), "read", "page", "pages",
-    "total" (lines in the window), "hidden", "per_page"}."""
+    "total" (lines in the window), "hidden", "hidden_progress", "per_page"}."""
     ids, byid, tok, seq, anchor = [f[0] for f in files], {f[0]: f for f in files}, None, [], None
     head, at, tail = (cursor or "").rpartition("@")
     if at and "|" not in tail:                 # a token follows the skip flag; a file id may hold "@" (claude_views)
@@ -84,6 +85,7 @@ def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number
         end, skip = seq[0][1], seq[0][2]
         anchor = f"{seq[0][0][0]}|{-1 if end is None else end}|{int(skip)}@{tok}"
     out, start, touched, older, total, hidden, j, lo = [], budget, 1, None, 0, 0, 0, (max(1, number) - 1) * PAGE
+    progress = 0
     while j < len(seq):
         fid, path, keep = seq[j][0]
         if total >= WINDOW or budget < 2 * LINE_MAX:
@@ -100,8 +102,10 @@ def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number
                 row = parse(raw)
                 row = row if (keep is None or keep(row)) and match(row, raw) else None
             if row is not None:
-                if hide is not None and (row.get("too_long") or hide(row)):
-                    hidden += 1
+                why = None if hide is None else hide(row)
+                if why:
+                    hidden += why != "progress"
+                    progress += why == "progress"
                 else:
                     if lo <= total < lo + PAGE:
                         out.append(row)
@@ -125,7 +129,8 @@ def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX, number
         rest += tuple((f[0], _size(f[1]) or 0, False) for f in files[after:] if f[0] not in have)[:FILES_MAX + 1 - len(rest)]
         older = f"{rest[0][0]}|{-1 if end is None else end}|{int(skip)}@{_keep(rest)}"
     return {"lines": out, "older": older, "start": anchor, "read": start - budget, "page": max(1, number),
-            "pages": max(1, -(-total // PAGE)), "total": total, "hidden": hidden, "per_page": PAGE}
+            "pages": max(1, -(-total // PAGE)), "total": total, "hidden": hidden, "hidden_progress": progress,
+            "per_page": PAGE}
 
 
 def _keep(snap):
@@ -228,11 +233,19 @@ def claude_files(d):
     return [(n, os.path.join(d, n)) for n in sorted(names, reverse=True)[:FILES_MAX]]
 
 
-def claude_row(raw):
-    return parsed(raw, lambda rec: {
-        "at": text(rec.get("at", ""), 64), "level": text(rec.get("level", ""), 16),
-        "source": text(rec.get("source", ""), 80), "by": text(rec.get("by", ""), 120),
-        "msg": text(rec.get("msg", ""), MSG_MAX)})
+def claude_row(raw, cache=None):
+    """A Claude line's row; `kind` only when the line has one (older lines: none); with a `cache` (a page's, per
+    request) `who` from `logwho.who` (the index and the stretch split read rows without: no dossier reads there)."""
+    def build(rec):
+        row = {"at": text(rec.get("at", ""), 64), "level": text(rec.get("level", ""), 16),
+               "source": text(rec.get("source", ""), 80), "by": text(rec.get("by", ""), 120),
+               "msg": text(rec.get("msg", ""), MSG_MAX)}
+        if "kind" in rec:
+            row["kind"] = text(rec.get("kind"), 16)
+        if cache is not None:
+            row["who"] = text(logwho.who(row["by"], cache), 120)
+        return row
+    return parsed(raw, build)
 
 
 def _time(row):
@@ -345,16 +358,18 @@ def matcher(stream, level="", by="", q=""):
         if level and r.get("level", "").lower() != level:
             return False
         if by:
-            hay = (mast_hook("log_match", r)[0] or "") if stream == "mast" else f"{r.get('by', '')} {r.get('source', '')}".lower()
+            hay = (mast_hook("log_match", r)[0] or "") if stream == "mast" else \
+                f"{r.get('by', '')} {r.get('source', '')} {r.get('who', '')}".lower()
             if by not in hay:
                 return False
         return not q or q in raw.decode("utf-8", "replace").lower()
     return match
 
 
-def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False):
+def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False, all_rows=False):
     """Page `number` of the window at `cursor` of `stream` / `key` (newest first). `long`: include the "claude" lines
-    whose message is over LONG_MAX characters (else counted in "hidden"; the files are only read). BadRequest for an
+    whose message is over LONG_MAX characters (else counted in "hidden"; the files are only read). `all_rows`:
+    include the "claude" progress lines (`logwho.progress`; else counted in "hidden_progress"). BadRequest for an
     unknown stream or key, a bad cursor or a page number out of 1..WINDOW / PAGE."""
     if not isinstance(number, int) or not 1 <= number <= WINDOW // PAGE:
         raise BadRequest("bad page")
@@ -363,7 +378,8 @@ def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False)
         if src is None:
             raise BadRequest("unknown repo")
         files = [(f, p, None) for f, p in claude_files(src["dir"])] if src["dir"] else src["files"]
-        parse = claude_row
+        cache = {}
+        parse = lambda raw: claude_row(raw, cache)  # noqa: E731  (one dossier read per task per request)
     elif stream == "mast":
         srcs, why = mast_hook("log_sources")
         if srcs is None:                  # one row says so; nothing of the audit logs is read or shown
@@ -379,7 +395,11 @@ def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False)
         return logorch.query(key, cursor, level, by, q, number=number)
     else:
         raise BadRequest("unknown stream")
-    hide = None if long or stream != "claude" else (lambda r: len(r.get("msg") or "") > LONG_MAX)
+    hide = None
+    if stream == "claude" and not (long and all_rows):
+        def hide(r):
+            return ("long" if not long and (r.get("too_long") or len(r.get("msg") or "") > LONG_MAX) else
+                    "progress" if not all_rows and logwho.progress(r) else None)
     out = page(files, cursor, parse, matcher(stream, level, by, q), show_markers=not (level or by or q),
                number=number, hide=hide)
     out.update(stream=stream, key=key, name=src["name"])

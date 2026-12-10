@@ -70,7 +70,7 @@ def test_log_write_cli_line_modes_and_shell_by(home, repo):
     r = run_cli(["log", "--level", "warn", "--source", "bench", "measured", "3.2 s"], home, sub)
     assert r.returncode == 0, r.stderr
     [ln] = lines(home, repo)
-    assert set(ln) == {"at", "repo", "level", "source", "msg", "by"}
+    assert set(ln) == {"at", "repo", "level", "source", "msg", "by", "kind"} and ln["kind"] == "progress"
     assert (ln["repo"], ln["level"], ln["source"], ln["msg"], ln["by"]) == (str(repo), "warn", "bench",
                                                                          "measured 3.2 s", "shell")
     datetime.datetime.fromisoformat(ln["at"])

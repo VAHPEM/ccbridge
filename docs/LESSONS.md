@@ -1072,3 +1072,20 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   100 s `verify_timeout`. **Rule:** create such a task with `config <task> verify_timeout=600 --why ...`.
 - **Showed up:** an over-broad `grep` in a verify made a worker contort its imports to satisfy it. **Rule:** verify
   behaviour, or an anchored pattern on the exact line.
+
+## Pane restore (10-11 Dec 2026)
+- **A read path created state.** `termrecord`'s read and seed made `~/.ccbridge/term`, which broke
+  `tests/test_eureka_tasks.py::EurekaPaneForcesWorktree` in the merge queue's whole suite (only the queue caught it).
+  **Rule:** create the dir / lock only when writing; `test_pane_restore_record_reads_and_noop_edits_create_nothing`
+  in `tests/test_pane_restore.py`.
+- **Server-side fix, page never asked.** `termframe.last_frame` trimmed a stopped pane's replay, but the page opened
+  no socket to a stopped pane, so the screen stayed empty; only a live look in Chrome caught it. **Rule:** `view()` in
+  `ccbridge/web/term_conn.js` asks for the frame; `tests/test_term_stopped_view.py` (`test_stopped_view_frame_shown_without_start`).
+  A UI fix gets a live look before its plan step closes.
+- **Claude Code draws on the alternate screen.** A clean exit (SIGTERM at shutdown) leaves it, so a faithful replay
+  ends on an empty main screen. `termframe.last_frame` therefore ends the replay on the last alternate-screen frame
+  when only control follows the leave. **Limit:** a ring that lost the enter (262144 bytes, 256 KiB) is still
+  trimmed at a trailing leave; a replay whose last leave is followed by printed text (a shell prompt, the restart
+  separator) is left as is.
+- **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
+  it makes a short home (`tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp")`).

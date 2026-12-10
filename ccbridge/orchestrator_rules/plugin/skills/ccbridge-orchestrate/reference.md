@@ -52,6 +52,7 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
   a board server not yet restarted onto that code still trips it (enqueue again). Otherwise a test leaked: fix it.
 - A long check script: read the head of its output after about 60 s (a patch that does not apply fails at once).
 - A worker without beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
+- A staged merge cannot be redone with `git merge main` (MERGE_HEAD exists): `git apply --index` the new main's diff (`--3way` for shared files), move MERGE_HEAD; predict the queue's merge with `git merge-tree --write-tree main <probe commit of the index>` before enqueueing.
 - A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
 
 ## 6. The review threshold; a review spec by hand
@@ -118,6 +119,7 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
   `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).
 - Plugin repos (`~/ccbridge-mast`, `~/ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
 - A task whose verifies run several test files or a plugin suite: `ccbridge config <task> verify_timeout=600 --why ...` at creation.
+- A verify that runs the CLAUDE.md test set (12 files, ~5 min serially): `verify_timeout=900`.
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
 - zsh: keep a test list in an array, `F=(a b); pytest "${F[@]}"`; a plain variable is not word-split (pytest ran nothing).
 - `auto_round` (`orch_auto`) in another pane's tick may apply a review task of yours: expected, not a foreign orchestrator.

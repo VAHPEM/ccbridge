@@ -111,7 +111,7 @@ class Base(unittest.TestCase):
 class TestContractParse(Base):
     def test_eureka_md_contract_parse_sane(self):
         # the checker below is only as good as this parse of the design doc
-        self.assertEqual(self.contract["req ack"], {"--task", "--none", "--why"})
+        self.assertEqual(self.contract["req ack"], {"--task", "--none", "--why", "--no-follow-up"})
         self.assertIn("--supersedes", self.contract["goal new"])
         self.assertEqual(self.contract["eureka analyze"], {"--runs", "--json"})
         self.assertEqual(self.task_adds, {"--req", "--after", "--base"})
@@ -284,9 +284,9 @@ class TestAmend1Factory(Base):
                                 "implementation task", "| `adopt` / `adopt_conditional` | create or update **one** "
                                 "implementation task, the conditions in its acceptance criteria",
                                 "| `reject` | `req ack REQ --none`", "continue on the old approach if it is still "
-                                "feasible", "| `inconclusive` | stop, ask Ve, or open **at most one follow-up REQ**",
-                                "`ccbridge req new ... --follow-up REQ`", "narrower question, default budget",
-                                "more than that needs Ve's words"))
+                                "feasible", "| `inconclusive` | **default: open ONE follow-up REQ**",
+                                "`ccbridge req new ... --follow-up REQ`", "Ask Ve only if"))
+        self.assertNotIn("stop, ask Ve, or open", s)    # the old menu of three equal options (REQ-31)
 
     def test_amend1_factory_return_paths(self):
         s = section(self.skill, "## 14. Eureka REQs")

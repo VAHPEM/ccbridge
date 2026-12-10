@@ -69,6 +69,7 @@ DEFAULTS = {
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
+    "eureka_followups_max": 3,          # follow-up REQs per chain without Ve's words (`req new --follow-up`)
     # token audit (`tokaudit*`, README "Token audit"): a repo whose `burn` / `cache` alert holds gets a $0 analysis,
     # a small read-only worker only for causes the last audit did not have, then one safe-changes task; anti-loop caps
     "token_audit": True,                # off: no check, analysis, worker or follow-up at all
@@ -270,8 +271,7 @@ def validate(cfg):
             raise ValueError
         cfg["eureka_budget_sessions"], cfg["eureka_budget_usd"] = int(sessions), usd
     except (TypeError, ValueError, OverflowError):
-        raise SystemExit("ccbridge: eureka_budget_sessions must be a whole number >= 1 and eureka_budget_usd a "
-                         "number above 0")
+        raise SystemExit("ccbridge: eureka_budget_sessions must be a whole number >= 1 and eureka_budget_usd above 0")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
     n = cfg["pane_resume_max_tokens"]

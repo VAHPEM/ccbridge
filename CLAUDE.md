@@ -10,7 +10,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
 - Big output (>5k chars) to a file. Only `-k`; suite: orchestrator.
 - Never park on long jobs (5 min idle drops cache): checkpoint.
-- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: finish the step, record evidence, end.
+- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: record evidence, end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -56,7 +56,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
 | `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka store / role gate / analysis |
-| `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req` / `idea`, REQ tasks, cancel |
+| `orch_goals.py` / `orch_reqs.py` / `orch_reqchain.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |

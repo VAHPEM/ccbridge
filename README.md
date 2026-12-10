@@ -816,9 +816,11 @@ prints `existing REQ-<n>`). A discovery REQ needs a goal locked with exit `resea
 (`req rule`, once; discovery REQs may lock one too), runs the cheapest test that decides, analyses it
 (`eureka analyze REQ --runs runs.jsonl`) and answers (`req result --verdict
 adopt|adopt_conditional|reject|inconclusive`). The Factory acknowledges each finished REQ exactly once
-(`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer a
-`--follow-up REQ` is possible; a second one, a follow-up of a follow-up, or a budget above the default needs Ve's
-approval (`--approved-by ve --words W`).
+(`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer the
+Factory opens a `--follow-up REQ` by default: a chain (a root REQ and its follow-ups, canceled ones not counted) opens
+up to `eureka_followups_max` (3) without Ve's words; the next one, or a budget above the default, needs Ve's approval
+(`--approved-by ve --words W`). Eureka names the arms that could still decide it as result.json `next_arms`; until a
+follow-up opens or `req ack --none --no-follow-up WHY` says why none, `tick` / `watch` / `board` warn (never block).
 `req cancel REQ --why W` withdraws an open REQ and abandons its own open `--req` tasks (reason `REQ-<n> canceled: W`;
 a running job is stopped first, each worktree and branch kept; a task that cannot be abandoned is named and the cancel
 stands); `tick` and `watch` abandon those of a REQ canceled earlier. `--after` tasks wait for `req ack` as before.

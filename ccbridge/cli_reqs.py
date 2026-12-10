@@ -81,9 +81,11 @@ def cmd_req_cancel(args):
 
 def cmd_req_ack(args):
     orchestrator.refuse_inside_worker()
-    d = orchestrator.req_ack(args.req, task_id=None if args.none else args.task, why=args.why)
+    d = orchestrator.req_ack(args.req, task_id=None if args.none else args.task, why=args.why,
+                             no_follow_up=args.no_follow_up)
     a = d["ack"]
-    print(f"{d['id']} acked: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a['why']}")
+    print(f"{d['id']} acked: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a['why']}"
+          + (f"; no follow-up: {a['no_follow_up']}" if a.get("no_follow_up") else ""))
 
 
 def cmd_req_observe(args):
@@ -123,13 +125,18 @@ def cmd_req_show(args):
         print("blocks: " + ", ".join(d["blocks"]))
     if d.get("tasks"):
         print("tasks: " + ", ".join(d["tasks"]))
+    if d.get("follow_up_of"):
+        print(f"follow-up of: {d['follow_up_of']}")
+    for line in orchestrator.req_arm_lines(d.get("next_arms")):
+        print(line)
     if d.get("override"):
         print(f"override of {d['override'].get('suggested')}: {d['override'].get('why')}")
     for i, q in enumerate(d.get("input") or [], 1):
         print(f"question {i} ({q.get('at')}): {q.get('question')}\n  answer: {q.get('answer') or '(waiting)'}")
     if d.get("ack"):
         a = d["ack"]
-        print(f"ack {a.get('at')}: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a.get('why')}")
+        print(f"ack {a.get('at')}: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a.get('why')}"
+              + (f"; no follow-up: {a['no_follow_up']}" if a.get("no_follow_up") else ""))
     for h in d.get("history") or []:
         print(f"  {h.get('at')} {h.get('from')} -> {h.get('to')} ({h.get('actor')}) {h.get('why') or ''}".rstrip())
     print(f"dir: {d['dir']} · files: {', '.join(d['files'])}")

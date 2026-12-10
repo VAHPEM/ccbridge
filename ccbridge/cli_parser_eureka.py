@@ -65,8 +65,10 @@ def _req(rsub):
     p.add_argument("--budget-usd", type=float, metavar="X", help="default: config eureka_budget_usd (20.0)")
     p.add_argument("--default", metavar="D", help="what the Factory does when the answer is inconclusive")
     p.add_argument("--blocks", nargs="+", metavar="TASK", help="tasks that wait for the answer")
-    p.add_argument("--follow-up", metavar="REQ", help="follow a finished REQ whose verdict is inconclusive (a second "
-                   "follow-up or a budget above the default needs --approved-by ve --words W)")
+    p.add_argument("--follow-up", metavar="REQ", help="follow a finished REQ whose verdict is inconclusive: a chain "
+                   "(a root REQ and its follow-ups, canceled ones not counted) opens up to config "
+                   "eureka_followups_max (3) follow-ups; the next one, or a budget above the default, needs "
+                   "--approved-by ve --words W")
     p.add_argument("--approved-by", choices=("ve",), help="Ve approved this follow-up")
     p.add_argument("--words", help="Ve's approval, in his words")
     p.set_defaults(fn=cmd_req_new)
@@ -110,6 +112,9 @@ def _req(rsub):
     g.add_argument("--task", metavar="T")
     g.add_argument("--none", action="store_true")
     p.add_argument("--why", required=True)
+    p.add_argument("--no-follow-up", metavar="WHY", help=f"with --none, inconclusive REQ: why no follow-up REQ "
+                   f"opens (at least {orchestrator.MIN_REASON} characters; clears the req_follow_up warning; may be "
+                   "added to a --none ack that lacks it)")
     p.set_defaults(fn=cmd_req_ack)
     p = rsub.add_parser("observe", help="record a measured value after a completed REQ (observations.jsonl)")
     p.add_argument("req")

@@ -77,8 +77,8 @@ def test_log_orch_ui_rows_thread_urgent_system_text_only(data):
     out = node("""
       const m = mk();
       m.lg.show("orch", "all"); await H.settle();
-      const side = m.lg.host.byClass("lgside")[0];
-      const heads = side.findAll((e) => e.tagName === "H4").map((e) => e.textContent);
+      const side = m.lg.host.byClass("lgnav")[0];                 // the stream dropdowns on top (was the left column)
+      const heads = m.lg.host.byClass("lgdbtn").map((e) => e.textContent);
       const links = side.findAll((e) => e.tagName === "A").map((a) => [a.textContent, a.getAttribute("href")]);
       const rows = m.rows().map((r) => [r.className, r.textContent]);
       const text = (cls) => m.lg.host.byClass(cls).map((e) => e.textContent);
@@ -87,7 +87,7 @@ def test_log_orch_ui_rows_thread_urgent_system_text_only(data):
       const tags = m.doc.body.findAll((e) => ["IMG", "SCRIPT", "A", "IFRAME", "TEXTAREA", "FORM"].includes(e.tagName)
         && !side.findAll((x) => x === e).length).map((e) => e.tagName);
       const inputs = m.lg.host.findAll((e) => e.tagName === "INPUT").map((e) => [e.getAttribute("type"), e.placeholder]);
-      const buttons = m.lg.host.findAll((e) => e.tagName === "BUTTON").map((e) => e.textContent);
+      const buttons = m.lg.host.findAll((e) => e.tagName === "BUTTON" && !e.hasClass("lgdbtn")).map((e) => e.textContent);
       const editable = m.lg.host.findAll((e) => e.getAttribute("contenteditable") !== null && e.getAttribute("contenteditable") !== undefined).length;
       const cut = text("lgtext").map((s) => s.length);
       m.btn("expand").click();
@@ -104,7 +104,7 @@ def test_log_orch_ui_rows_thread_urgent_system_text_only(data):
       return Object.assign(first, {heads, links, rows, tags, inputs, buttons, editable, cut, full, levels, urgent,
                                    byApp, claudeLevels});
     """, data)
-    assert out["heads"] == ["Claude", "Mast", "Orchestrators"]
+    assert out["heads"] == ["Claude ▾", "Mast ▾", "Orchestrators · all messages ▾"]
     links = dict(out["links"])
     assert links["all messages4"] == "#/logs/orch/all" and links["apps1"] == "#/logs/orch/app"
     assert {n for n in links if n.startswith(("alpha", "beta", "gamma"))} == {"alpha3", "beta2", "gamma1"}

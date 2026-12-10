@@ -5,7 +5,10 @@ is set with `Path=/api/term` (termauth): a browser sends it nowhere else.
 
 - `GET /api/term/logs`: the three streams ("claude", "mast", "orch": messages between orchestrators, logorch.py),
   each with its repos and today's line counts;
-- `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=`: one page, newest first (`logread.query`).
+- `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=&page=&long=`: page `page` (1..20, 50 lines) of the
+  window at `cursor`, newest first, with "page", "pages", "total", "hidden" (Claude lines over 200 characters, left
+  out unless `long=1`), "older" (the next window's cursor + `@<token>`) and "start" (this window's own cursor +
+  `@<token>`, for pages 2..N) (`logread.query`).
 
 Like the Terminal endpoints that read: the Terminal login cookie (`termauth.session`) and an own or no `Origin`
 (`webterm.origin_ok`, with its `Sec-Fetch-Site` rule) are required, and a due sliding renewal of that cookie
@@ -28,7 +31,8 @@ from . import logread, termauth, webcache, webterm
 
 PREFIX = "/api/term/logs"
 PAGE_RE = re.compile(r"/api/term/logs/(claude|mast|orch)/([0-9a-f]{12}|standalone|all|app)")
-PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200}
+PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200, "page": 2, "long": 1}
+PAGE_NO = re.compile(r"[1-9][0-9]?")
 
 
 def route(h, head=False):
@@ -62,9 +66,13 @@ def route(h, head=False):
             if args is None or set(q) - set(PARAMS) or any(len(v) > PARAMS[k] for k, v in args.items()):
                 webterm.send_json(h, 400, {"error": "bad query"}, head, store=True)
                 return True
-            doc = logread.query(m.group(1), m.group(2), args["cursor"] or None, args["level"], args["by"], args["q"])
+            if not PAGE_NO.fullmatch(args["page"] or "1") or args["long"] not in ("", "0", "1"):
+                webterm.send_json(h, 400, {"error": "bad query"}, head, store=True)
+                return True
+            doc = logread.query(m.group(1), m.group(2), args["cursor"] or None, args["level"], args["by"], args["q"],
+                                number=int(args["page"] or 1), long=args["long"] == "1")
     except logread.BadRequest as e:
-        webterm.send_json(h, 400 if str(e) in ("bad cursor", "bad level") else 404, {"error": str(e)}, head, store=True)
+        webterm.send_json(h, 400 if str(e) in ("bad cursor", "bad level", "bad page") else 404, {"error": str(e)}, head, store=True)
         return True
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"log read failed: {type(e).__name__}"}, head, store=True)

@@ -43,10 +43,12 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's process tree |
+| `bootinfo.py` / `health.py` | boot facts, loop / memory guards / hold health checks |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host, DEC modes, WebSocket |
 | `termsess.py` / `termctx.py` / `termrestart.py` / `termctxrestart.py` / `ctxsched.py` / `termscan.py` / `termhook.py` / `termask.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
+| `termrecord.py` / `termrestore.py` | panes meant to run; restored once per boot after a Mac restart (`term restore`) |
 | `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` / `webruns.py` / `webcache.py` / `webparts.py` / `websums.py` / `webread.py` / `webusage.py` / `webeureka.py` / `webdelta.py` / `webwriter.py` | board read API, CSP, runs.json parts |
@@ -73,7 +75,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`); `plugins/mast/` |
 | `harness.py` | wired files; repo-test snapshot filter (a script) |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` / `cli_log.py` / `logread.py` / `logrow.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, reads (Mast: `ext`), rows, orch msgs, API |
+| `logs.py` / `cli_log.py` / `logread.py` / `logfile.py` / `logrow.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |

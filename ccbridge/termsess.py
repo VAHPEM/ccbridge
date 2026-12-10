@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, proctree, ptyhost
+from . import config, proctree, ptyhost, termrecord
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
@@ -265,7 +265,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 s = connect(d)
                 if s is not None:
                     s.close()
-                    return "running"
+                    return termrecord.note("add", key, repo_path, pane, "running")   # the restore's record
                 if read_state(d).get("ended"):
                     return "exited"                   # the child ended at once (exit code in state.json)
                 time.sleep(0.02)
@@ -401,7 +401,7 @@ def forget(key, pane, keep=None):
                     if name != "lock":
                         _remove(d / name)
             _remove(d)
-    return "forgotten"
+    return termrecord.note("drop", key, None, pane, "forgotten")     # closed on purpose: not restored
 
 
 def _remove(p):

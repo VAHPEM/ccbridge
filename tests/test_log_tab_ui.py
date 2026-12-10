@@ -5,17 +5,17 @@ server code answers (logs.write, logread.index / query, logmast.row in a hermeti
 their repos and today's counts, lines newest first rendered as text only, filters and paging, the Mast fields and
 "expand", and the refresh rule (once on open and on visible, then one 15 s timer while shown and visible, nothing
 while hidden or away, a Refresh button)."""
+import functools
 import json
 import os
 import re
-import sys
 import unittest
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
-from test_log_mast_stream import ev, mast_task  # noqa: E402
+from log_mast_fixture import ev, mast_task  # noqa: E402
 from test_web_board import BOARD_JS, NODE, ROOT, code_only, read, run_node  # noqa: E402
 from test_web_terminal import run_node as run_term_node  # noqa: E402
 
@@ -30,6 +30,7 @@ XSS = '<img src=x onerror="alert(1)"><script>alert(2)</script>'
 def data(tmp_path, monkeypatch):
     """Real server answers for one Claude repo (250 lines, one XSS, one warn) and one Mast repo (unknown key, long
     content): {"index", "key", "mkey", "routes": {url: body}}."""
+    monkeypatch.setattr(logs, "resolve_repo", functools.lru_cache(maxsize=None)(logs.resolve_repo))  # git once a repo
     h = tmp_path / "ccb"
     h.mkdir()
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
@@ -37,7 +38,7 @@ def data(tmp_path, monkeypatch):
     repo = tmp_path / "myrepo"
     repo.mkdir()
     for i in range(250):
-        msg = XSS if i == 120 else f"m{i}"
+        msg = XSS if i == 240 else f"m{i}"
         logs.write(msg, repo=str(repo), level="warn" if i == 7 else "info", source="worker" if i == 9 else "claude",
                    cfg=CFG, by="shell")
     key = logs.repo_key(str(repo))
@@ -50,11 +51,11 @@ def data(tmp_path, monkeypatch):
     routes = {"/api/term/logs": logread.index()}
     first = logread.query("claude", key)
     routes[f"/api/term/logs/claude/{key}"] = first
-    cur = first["older"]
-    routes[f"/api/term/logs/claude/{key}?cursor=" + _enc(cur)] = logread.query("claude", key, cur)
+    a2 = "?cursor=" + quote(first["start"], safe="-_.!~*'()") + "&page=2"                     # anchored (review F2)
+    routes[f"/api/term/logs/claude/{key}" + a2] = logread.query("claude", key, first["start"], number=2)   # 50 a page
     routes[f"/api/term/logs/claude/{key}?level=warn"] = logread.query("claude", key, None, level="warn")
     routes[f"/api/term/logs/mast/{mkey}"] = logread.query("mast", mkey)
-    return {"index": routes["/api/term/logs"], "key": key, "mkey": mkey, "routes": routes, "older": cur}
+    return {"index": routes["/api/term/logs"], "key": key, "mkey": mkey, "routes": routes, "a2": a2}
 
 
 def _enc(s):
@@ -93,7 +94,8 @@ def test_log_tab_ui_static_csp_and_sinks():
                 r"new\s+Function", r"setInterval", r"\.href\s*=", r"javascript:", r"<script"):
         assert re.search(pat, js) is None, pat
     names = set(re.findall(r'setAttribute\(\s*"([a-z-]+)"', js))
-    assert names == {"type", "title", "value", "aria-label", "href"}
+    assert names == {"type", "title", "value", "aria-label", "href", "role", "aria-haspopup", "aria-expanded",
+                     "tabindex", "disabled", "aria-current"}           # the dropdowns, foldable rows and pager
     assert len(re.findall(r"setAttribute\(", js)) == len(re.findall(r'setAttribute\(\s*"', js))   # names fixed
     assert re.findall(r'setAttribute\("href",\s*(.+?)\);', js) == ["logsHash(id, r.key)"]
     assert re.findall(r"env\.fetch\(([^,)]*)", js) == ["url"]                # only getJson fetches
@@ -135,8 +137,8 @@ def test_log_tab_ui_board_tab_streams_and_text_only(data):
       const home = tabs();
       await t.go("#/logs/claude/" + D.key);
       const page = t.$("page");
-      const side = page.byClass("lgside")[0].findAll((e) => e.tagName === "A").map((a) => [a.textContent, a.getAttribute("href")]);
-      const heads = page.byClass("lgside")[0].findAll((e) => e.tagName === "H4").map((e) => e.textContent);
+      const side = page.byClass("lgnav")[0].findAll((e) => e.tagName === "A").map((a) => [a.textContent, a.getAttribute("href")]);
+      const heads = page.byClass("lgdbtn").map((e) => e.textContent);
       const rows = page.byClass("lgrow").map((r) => r.textContent);
       const xss = page.byClass("lgmsg").map((e) => e.textContent).filter((s) => s.includes("<img"));
       const bad = t.doc.body.findAll((e) => ["IMG", "SCRIPT", "IFRAME"].includes(e.tagName)).length;
@@ -157,10 +159,10 @@ def test_log_tab_ui_board_tab_streams_and_text_only(data):
     assert out["home"][2] == ["Log", "#/logs", "", None]
     assert out["onLogs"][2] == ["Log", f"#/logs/claude/{k}", "on", "page"]
     assert out["onLogs"][0][2] == "" and out["onLogs"][0][3] is None
-    assert out["heads"] == ["Claude", "Mast", "Orchestrators"]
+    assert out["heads"] == ["Claude · myrepo ▾", "Mast ▾", "Orchestrators ▾"]     # dropdowns on top (no left column)
     assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"],
                            ["all messages0", "#/logs/orch/all"]]
-    assert out["count"] == 200 and out["first"].endswith("m249") and out["last"].endswith("m50")
+    assert out["count"] == 50 and out["first"].endswith("m249") and out["last"].endswith("m200")
     assert out["xss"] == [XSS] and out["bad"] == 0
     assert out["away"] == 0
     assert out["back"][1] == f"#/logs/claude/{k}" and out["again"] == 2
@@ -186,11 +188,11 @@ def test_log_tab_ui_refresh_cadence_no_timer_while_hidden(data):
       const visible = [m.srv.log.length - n0, m.timers.delays()];
       m.btn("Refresh").click(); await H.settle();
       const manual = [m.srv.log.length - n0, m.timers.delays()];
-      m.btn("Older").click(); await H.settle();
+      m.btn("2").click(); await H.settle();               // page 2 (was "Older" with a cursor)
       const older = [m.paths().slice(-1)[0], m.timers.delays(), m.rows()[0]];
       await m.timers.fire();
       const olderStill = m.srv.log.length - n0;
-      m.btn("Newest").click(); await H.settle();
+      m.btn("1").click(); await H.settle();
       const newest = [m.paths().slice(-1)[0], m.timers.delays(), m.rows()[0]];
       m.lg.hide();
       const hid = m.timers.delays();
@@ -207,8 +209,8 @@ def test_log_tab_ui_refresh_cadence_no_timer_while_hidden(data):
     assert out["hidden"] == [] and out["whileHidden"] == 4
     assert out["visible"] == [6, [15000]]
     assert out["manual"] == [8, [15000]]
-    assert out["older"][0] == f"/api/term/logs/claude/{k}?cursor=" + _enc(data["older"])
-    assert out["older"][1] == [] and out["older"][2].endswith("m49")          # no poll on an older page
+    assert out["older"][0] == f"/api/term/logs/claude/{k}" + data["a2"]
+    assert out["older"][1] == [] and out["older"][2].endswith("m199")         # no poll on an older page
     assert out["olderStill"] == 10
     assert out["newest"] == [f"/api/term/logs/claude/{k}", [15000], out["newest"][2]] and out["newest"][2].endswith("m249")
     assert out["hid"] == [] and out["afterHide"] == 0
@@ -256,7 +258,7 @@ def test_log_tab_ui_filters_mast_fields_and_errors(data):
     assert out["cut"] == [301] and out["full"] == [[1000], True] and out["back"] == [301]
     assert out["locked"] == ["Locked: log in on the Terminal tab first (ccbridge term open)."]
     assert out["down"] == ["Could not reach the board server."]
-    assert out["pick"] == ["Choose a repository on the left."]
+    assert out["pick"] == ["Choose a repository from a menu above."]
 
 
 def test_log_tab_ui_data_shapes_match_the_page(data):

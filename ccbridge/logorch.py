@@ -175,7 +175,7 @@ def index_entry():
     return out
 
 
-def query(key, cursor=None, level="", by="", q=""):
+def query(key, cursor=None, level="", by="", q="", number=1):
     """One page of messages of `key`, newest first: logread.page's {"lines", "older", "read"} plus "skipped" (lines
     skipped: malformed or another `v`), "stream", "key", "name". BadRequest for an unknown key, level or cursor."""
     level, by, q = (level or "").lower(), (by or "").lower(), (q or "").lower()
@@ -207,7 +207,8 @@ def query(key, cursor=None, level="", by="", q=""):
         if by and by not in r["from"].lower():
             return False
         return not q or q in f"{r['from']} {' '.join(r['to'])} {r['text']}".lower()
-    out = logread.page([(f, p, keep) for f, p in fl], cursor, parse, match, show_markers=not (level or by or q))
+    out = logread.page([(f, p, keep) for f, p in fl], cursor, parse, match, show_markers=not (level or by or q),
+                       number=number)
     if key not in (ALL, APP) and name_box[0] is None:
         name_box[0] = _find_name(key)
         if name_box[0] is None:

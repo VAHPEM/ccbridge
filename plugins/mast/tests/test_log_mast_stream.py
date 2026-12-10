@@ -4,13 +4,14 @@ by repo, a standalone `~/.mast/audit`, events shown as fields (unknown keys as k
 reader: only bounded tails (READ_MAX bytes, FILES_MAX files per request), a huge line shown once as "too long",
 paging newest first with a cursor that names only listed files."""
 import datetime
+import functools
 import json
 import os
-from pathlib import Path
 
 import pytest
 
-from ccbridge import jobs, logmast, logread, logs, mast
+from ccbridge import logmast, logread, logs
+from log_mast_fixture import ev, mast_task  # noqa: F401 (shared with the core Log tests)
 
 
 @pytest.fixture
@@ -21,25 +22,6 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))      # ~/.mast/audit: never Ve's
     monkeypatch.delenv("CCBRIDGE_MAST_AUDIT", raising=False)
     return h
-
-
-def ev(i, **kw):
-    rec = {"v": 1, "ts": f"2026-12-02T10:00:{i % 60:02d}.000+00:00", "session": "S1", "event": "call",
-           "call": f"c{i}", "upstream": "labhand", "tool": "run_cmd", "channel": "untrusted"}
-    rec.update(kw)
-    return json.dumps(rec)
-
-
-def mast_task(home, tid, repo, run, lines_by_session, mast_on=True):
-    d = home / "tasks" / tid
-    d.mkdir(parents=True)
-    jobs.write_json(d / "task.json", {"id": tid, "repo": str(repo), "beacon_run": str(run),
-                                      **({"mast": {"policy": "p"}} if mast_on else {})})
-    a = Path(mast.audit_dir(str(run)))
-    a.mkdir(parents=True, exist_ok=True)
-    for sess, lines in lines_by_session.items():
-        (a / f"{sess}.jsonl").write_text("".join(x + "\n" for x in lines))
-    return a
 
 
 def test_log_mast_stream_sources_per_repo_and_standalone(home, tmp_path):
@@ -97,15 +79,17 @@ def test_log_mast_stream_huge_line_and_paging(home, tmp_path):
     os.utime(newer, (2e9, 2e9))                                                   # newest file first
     key = logs.repo_key(str(repo))
     got, cursor, pages = [], None, 0
-    while True:
+    while True:                                                    # every window, every numbered page of it
         p = logread.query("mast", key, cursor)
-        assert p["read"] <= logread.READ_MAX and len(p["lines"]) <= logread.PAGE
-        got += p["lines"]
-        pages += 1
+        for n in range(1, p["pages"] + 1):
+            pn = logread.query("mast", key, cursor, number=n)
+            assert pn["read"] <= logread.READ_MAX and len(pn["lines"]) <= logread.PAGE and pn["pages"] == p["pages"]
+            got += pn["lines"]
+            pages += 1
         cursor = p["older"]
         if not cursor:
             break
-        assert pages < 20
+        assert pages < 40
     ns = [json.loads(dict(r["extra"])["n"]) for r in got if not r.get("too_long")]
     assert ns == list(range(499, -1, -1))                                       # every line once, newest first
     assert sum(1 for r in got if r.get("too_long")) == 1
@@ -144,7 +128,8 @@ def test_log_mast_stream_cursor_and_key_refusals(home, tmp_path):
     assert len(logread.query("mast", key, "t1-a/S1.jsonl|-1|0")["lines"]) == 5
 
 
-def test_log_mast_stream_claude_stream_pages_too(home, tmp_path):
+def test_log_mast_stream_claude_stream_pages_too(home, tmp_path, monkeypatch):
+    monkeypatch.setattr(logs, "resolve_repo", functools.lru_cache(maxsize=None)(logs.resolve_repo))  # git once a repo
     repo = tmp_path / "r"
     repo.mkdir()
     cfg = {"log_max_per_min": 10000, "log_max_day_bytes": 5_000_000, "log_keep_days": 14}
@@ -155,10 +140,67 @@ def test_log_mast_stream_claude_stream_pages_too(home, tmp_path):
     old.write_text(json.dumps({"at": "y", "level": "error", "source": "s", "msg": "yesterday", "by": "x"}) + "\n")
     key = logs.repo_key(str(repo))
     p1 = logread.query("claude", key)
-    assert [r["msg"] for r in p1["lines"][:2]] == ["m449", "m448"] and len(p1["lines"]) == 200
-    p3 = logread.query("claude", key, logread.query("claude", key, p1["older"])["older"])
-    assert p3["lines"][-1]["msg"] == "yesterday" and p3["older"] is None
+    assert [r["msg"] for r in p1["lines"][:2]] == ["m449", "m448"] and len(p1["lines"]) == logread.PAGE
+    assert (p1["pages"], p1["total"], p1["older"]) == (10, 451, None)         # 50 a page, numbered by the server
+    p10 = logread.query("claude", key, number=10)
+    assert p10["lines"][-1]["msg"] == "yesterday" and len(p10["lines"]) == 1
     assert all(r["level"] == "warn" for r in logread.query("claude", key, level="warn")["lines"])
     assert [r["msg"] for r in logread.query("claude", key, q="M44")["lines"]][:2] == ["m449", "m448"]
     [r] = logread.index()["streams"][0]["repos"]
     assert (r["key"], r["name"], r["today"], r["more"]) == (key, "r", 450, False)
+
+
+def test_log_mast_stream_older_keeps_reordered_files(home, tmp_path):
+    """Review P10: "older" freezes the rest of the window's file order and ends too: a line logged to an audit file the
+    window had not reached moves it ahead by mtime, yet the "Older" window still holds that file's lines."""
+    alone = tmp_path / "userhome/.mast/audit"
+    alone.mkdir(parents=True)
+    now = datetime.datetime.now().timestamp()
+
+    def write(name, tag, n, mt):
+        with open(alone / name, "a") as h:
+            h.write("".join(ev(i, tool=f"{tag}{i}") + "\n" for i in range(n)))
+        os.utime(alone / name, (mt, mt))
+    write("b.jsonl", "B", 60, now - 100)
+    write("a.jsonl", "A", logread.WINDOW + 100, now - 50)                     # window 1 ends inside a.jsonl
+    w1 = logread.query("mast", "standalone")
+    assert w1["total"] == logread.WINDOW and "@" in w1["older"]
+    before = logread.query("mast", "standalone", w1["older"])
+    write("b.jsonl", "Bnew", 1, now)                                          # b.jsonl moves ahead of a.jsonl
+    after = logread.query("mast", "standalone", w1["older"])
+    assert before["total"] == after["total"] == 160 and after["older"] is None
+    assert [r["lines"] for r in (before, after)][0] == after["lines"]
+    last = logread.query("mast", "standalone", w1["older"], number=after["pages"])
+    assert last["lines"][-1]["where"] == "labhand / B0"                       # b.jsonl still closes the stream
+    plain = logread.query("mast", "standalone", w1["older"].split("@")[0])    # no token: the live order, as before
+    assert plain["total"] == 100
+
+
+def test_log_mast_stream_pages_anchored_while_logging(home, tmp_path):
+    """Review P8: "start" freezes the whole window (every file's end, in page 1's order), not just its first file: a
+    line logged to an older audit file moves it ahead by mtime, yet pages 2..N keep their lines and count."""
+    alone = tmp_path / "userhome/.mast/audit"
+    alone.mkdir(parents=True)
+    now = datetime.datetime.now().timestamp()
+
+    def write(name, tag, n, mt):
+        with open(alone / name, "a") as h:
+            h.write("".join(ev(i, tool=f"{tag}{i}") + "\n" for i in range(n)))
+        os.utime(alone / name, (mt, mt))
+    write("b.jsonl", "B", 60, now - 100)
+    write("a.jsonl", "A", 60, now - 50)
+    p1 = logread.query("mast", "standalone")
+    assert (p1["total"], p1["pages"]) == (120, 3) and "@" in p1["start"]
+    assert logread.query("mast", "standalone")["start"] == p1["start"]        # an unchanged window: same token (ETag)
+    before = [logread.query("mast", "standalone", p1["start"], number=n) for n in (2, 3)]
+    write("b.jsonl", "Bnew", 1, now)                                          # another session logs while Ve pages
+    write("a.jsonl", "Anew", 1, now - 10)
+    after = [logread.query("mast", "standalone", p1["start"], number=n) for n in (2, 3)]
+    sig = lambda rs: [(r["total"], r["pages"], r["lines"]) for r in rs]
+    assert sig(after) == sig(before)
+    assert after[1]["lines"][-1]["where"] == "labhand / B0"                   # b.jsonl still closes the window
+    assert logread.query("mast", "standalone")["total"] == 122                # page 1 again: a new window with both
+    with pytest.raises(logread.BadRequest):
+        logread.query("mast", "standalone", p1["start"].split("@")[0] + "@nothex!", number=2)
+    gone = logread.query("mast", "standalone", p1["start"].split("@")[0] + "@" + "0" * 16, number=2)
+    assert gone["total"] >= 60                                                 # an unknown token: first file anchored

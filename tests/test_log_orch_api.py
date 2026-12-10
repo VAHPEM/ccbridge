@@ -136,9 +136,10 @@ def test_log_orch_api_rotated_files_and_cursor(home):
     assert [f.split("@")[0] for f, _p in logorch.files()] == ["messages", "messages-20261209", "messages-20261208",
                                                 "messages-20261201"]
     got, cur = [], None
-    for _ in range(5):
+    for _ in range(5):                                         # every window, every numbered page of it
         p = logread.query("orch", "all", cur)
-        got += ids(p)
+        for n in range(1, p["pages"] + 1):
+            got += ids(logread.query("orch", "all", cur, number=n))
         cur = p["older"]
         if not cur:
             break
@@ -162,15 +163,15 @@ def test_log_orch_api_reads_a_days_numbered_rotations_in_order(home):
 def test_log_orch_api_older_cursor_survives_a_rotation(home):
     """F2: an older cursor into messages.jsonl continues in the same file after the store renames it; a cursor into
     a file gone altogether is a bad cursor, never another file's lines."""
-    n = logread.PAGE + 50
+    n = logread.WINDOW + 50
     store(home, [msg(i) for i in range(n)])
     first = logread.query("orch", "all")
-    assert ids(first) == list(range(n - 1, n - 1 - logread.PAGE, -1))
+    assert ids(first) == list(range(n - 1, n - 1 - logread.PAGE, -1)) and first["older"]
     d = home / "orch"
     (d / "messages.jsonl").rename(d / "messages-20261210.jsonl")
     store(home, [msg(i) for i in range(n, n + 5)])
     second = logread.query("orch", "all", first["older"])
-    assert ids(second) == list(range(n - 1 - logread.PAGE, -1, -1))
+    assert ids(second) == list(range(n - 1 - logread.WINDOW, -1, -1))
     (d / "messages-20261210.jsonl").unlink()
     with pytest.raises(logread.BadRequest):
         logread.query("orch", "all", first["older"])
@@ -207,7 +208,7 @@ def test_log_orch_api_page_of_10000_under_50ms(home):
         return statistics.median(out), p
     for args, kw in ((("all",), {}), ((keys["gamma"],), {}), (("all",), {"level": "urgent"})):
         took, p = timed(*args, **kw)
-        assert len(p["lines"]) >= 100 or kw, (args, kw)
+        assert len(p["lines"]) == logread.PAGE or kw, (args, kw)
         assert took < 0.05, (args, kw, took)
     t = time.perf_counter()
     logorch._index.clear()

@@ -12,10 +12,13 @@ Code session (CLAUDECODE) or a run board pane (`orch_base.pane_host_ancestor`) i
 pane's output lands in its Claude transcript / replay): it only opens the browser, and `--print` is refused. The
 URL is handed to `osascript` on stdin (`open location`), never in an argv: `ps` shows every process's arguments to
 every local user. Guarded (a worker must not get the secret).
-`term logout` revokes every login (`termauth.revoke_all`): every cookie stops working, open terminals close."""
+`term logout` revokes every login (`termauth.revoke_all`): every cookie stops working, open terminals close.
+`term restore --dry-run | --status | --hold | --go`: the panes that come back after a Mac restart (`termrestore`).
+"""
 import json
 import os
 import subprocess
+import sys
 
 from . import config, orch_base, orchestrator, termauth, termlaunch
 from .cli_base import UsageError
@@ -67,8 +70,57 @@ def term_logout():
     return 0
 
 
+def restore_dry_run():
+    """-> one line per recorded pane: what a restore would do now, and why. Writes nothing."""
+    from . import termctx, termrecord, termrestore as tr, termsess
+    bi = tr._bi()
+    bt = bi.boot_ts()
+    p = tr._mine(bi.read(), bt) or {}
+    done = {(q.get("key"), q.get("pane")): q for q in p.get("queue", [])}
+    lines = [f"boot {tr._iso(bt) if bt else 'unknown (sysctl failed)'}; "
+             f"{'this boot was seen at ' + tr._iso(p['first_seen']) if p.get('first_seen') else 'not seen yet'}"]
+    for e in sorted(termrecord.read_record().values(), key=lambda e: (e["repo"], e["pane"])):
+        state, why = tr.classify(e, bt)
+        if state == "pending":
+            kind = termsess.kind(e["pane"])
+            if kind == "claude":
+                tok = termctx.usage(e["repo"], e["pane"]).get("context_tokens")
+                limit = int(config.load().get("pane_resume_max_tokens", 150000))
+                how = f"summary ({tok} tokens)" if isinstance(tok, int) and tok >= limit else "resume"
+            else:
+                how = "Eureka open" if kind == "eureka" else "fresh shell"
+            what = f"restore ({how})"
+        else:
+            what = f"skip: {why}" if state else f"wait: {why}"
+        seen = done.get((e["key"], e["pane"]))
+        lines.append(f"{e['repo']} pane {e['pane']}: {what}"
+                     + (f" [this boot: {seen.get('state')}{' - ' + seen['why'] if seen.get('why') else ''}]"
+                        if seen else ""))
+    return lines
+
+
+def term_restore(how):
+    """`term restore --dry-run | --status | --hold | --go` (termrestore). --hold / --go write: orchestrator only."""
+    from . import termrestore
+    try:
+        termrestore._bi()
+    except ImportError as e:                 # bootinfo (task t1210-112823) not merged yet
+        print(f"term restore: ccbridge.bootinfo unavailable ({e})", file=sys.stderr)
+        return 1
+    if how == "dry-run":
+        print("\n".join(restore_dry_run()))
+        return 0
+    if how in ("hold", "go"):
+        orchestrator.refuse_inside_worker()
+    st = termrestore.hold("cli") if how == "hold" else termrestore.go("cli") if how == "go" else termrestore.status()
+    print(json.dumps(st, indent=1, ensure_ascii=False))
+    return 0
+
+
 def cmd_term(args):
     try:
+        if args.op == "restore":
+            return term_restore(args.how)
         if args.op == "open":
             return term_open(args)
         if args.op == "logout":

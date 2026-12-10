@@ -62,8 +62,8 @@ def term_src():
     return "\n".join(read(n) for n in TERM_JS)
 
 
-def run_node(body, timeout=60):
-    """Run an async JS body with H = harness and B = board.js (TZ=UTC); the body returns a JSON-able value."""
+def run_node(body, timeout=60, tz="UTC"):
+    """Run an async JS body with H = harness and B = board.js (TZ=`tz`); the body returns a JSON-able value."""
     script = ("const H = require(%s); const B = H.board;\n(async () => {\n%s\n})().then("
               "(v) => { process.stdout.write(JSON.stringify(v === undefined ? null : v)); },"
               "(e) => { process.stderr.write(String(e && e.stack || e)); process.exit(1); });\n") % (json.dumps(HARNESS), body)
@@ -71,7 +71,7 @@ def run_node(body, timeout=60):
         path = os.path.join(d, "t.js")
         with open(path, "w", encoding="utf-8") as f:
             f.write(script)
-        env = dict(os.environ, TZ="UTC")
+        env = dict(os.environ, TZ=tz)
         p = subprocess.run([NODE, path], capture_output=True, text=True, timeout=timeout, cwd=d, env=env)
     if p.returncode != 0:
         raise AssertionError("node failed:\n" + p.stderr[-3000:])

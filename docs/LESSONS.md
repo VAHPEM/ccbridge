@@ -1096,3 +1096,53 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   100 s `verify_timeout`. **Rule:** create such a task with `config <task> verify_timeout=600 --why ...`.
 - **Showed up:** an over-broad `grep` in a verify made a worker contort its imports to satisfy it. **Rule:** verify
   behaviour, or an anchored pattern on the exact line.
+
+## Orchestrator comms and arbiter run (10-11 Dec): ancestry tests pass only inside a job
+- **Trap:** a security test about process ancestry or identity passes inside a worker job and fails outside.
+- **Showed up:** `ps` fails in the worker sandbox (the gate fails closed), or the worker's own tagged Claude Code / beacon
+  process sits above the test, so an ancestry check looked right. The orchestrator re-ran the tests outside any job and
+  they failed.
+- **Rule:** run ancestry / identity tests detached as well (`tests/detach.py`; the merge queue runs detached).
+
+## Orchestrator comms: finding a job by environment or path string
+- **Trap:** macOS `ps -E` shows no environment for platform binaries such as `/bin/sh`.
+- **Showed up:** an ancestor's env was used to find a job; the shell in the chain showed none.
+- **Rule:** find a job by the runner's command line or the job's session, never an ancestor's env; call `/bin/ps` by
+  absolute path; never take a security root from the caller's env (`CCBRIDGE_HOME`); compare paths by (st_dev, st_ino),
+  not strings.
+
+## Orchestrator comms: a new board route needs a round-trip test
+- **Trap:** fake-DOM tests pass while the real board drops a route.
+- **Showed up:** the Log routes `all` / `app` were dropped by `board_model.js` `LOG_KEY_RE`; only a live board showed it.
+- **Rule:** a new board route gets a `parseRoute` / `routeHash` round-trip test and a live check after merge.
+
+## Orchestrator comms: a store contract shared by two parallel tasks
+- **Trap:** producer and consumer tasks each guess the file layout.
+- **Showed up:** the rotated message files were named `messages-<date>-N.jsonl` by one task and read differently by the other.
+- **Rule:** a spec that splits producer and consumer states the full naming; the reviewer checks both sides.
+
+## Parallel tasks adding to capped files and shared registries
+- **Trap:** several tasks each add to a capped file (CLAUDE.md 12288 bytes, `config.py` 450 lines) and to the shared
+  registries (`cli_parser.py`, `cli.py`, `config.py`).
+- **Showed up:** conflicts at merge; every task was inside its own budget but not the sum.
+- **Rule:** each spec gets its byte / line budget; expect a merge-main round (a staged `git merge --no-commit --no-ff main`
+  checked by a verify).
+
+## A Mac restart in the middle of a merge batch
+- **Showed up:** the Mac restarted mid-batch; the next `tick` re-ran the batch, and interrupted review jobs were lost.
+- **Rule:** let `tick` re-run the batch; resume interrupted review jobs with `task continue`.
+
+## A change on a path every orchestrator command runs through
+- **Trap:** `refuse_inside_worker` now runs `/bin/ps`; tests that mock `subprocess.run` (test_term_auth) broke, and only the
+  merge queue's whole suite caught it.
+- **Rule:** such a change also runs the tests that mock subprocess near it
+  (`rg -l "subprocess\.(run|Popen)" tests/ | xargs rg -l "patch|Mock"`).
+
+## A failed merge batch
+- **Rule:** the queue's finish commit stays on the task branch; the worker merges main on top of it (no reset).
+
+## Eureka chain REQ-33 -> REQ-37 -> REQ-38
+- **Showed up:** REQ-33 (inconclusive) -> follow-up REQ-37 (reject) -> new REQ-38. The follow-up rule worked.
+- **Rule:** a reject that still lists `next_arms` needs a new REQ: a follow-up of a reject is refused. REQ-38 changed the
+  arbiter default on evidence (round-robin inside a level is the cost under load): `arbiter=priority` is aging 30 min +
+  FIFO inside a level; `priority_rr` and `fifo` are opt-ins.

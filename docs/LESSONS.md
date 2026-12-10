@@ -206,6 +206,19 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   `launchctl kickstart -k gui/$(id -u)/com.vahpem.ccbridge.board`. Pane hosts live through a board restart, so a pane
   keeps what it inherited until it is started again.
 
+## A stale merge runner merges with the code it replaced
+- **Trap:** the merge runner is one long-lived process per repo; after a batch fast-forwards ccbridge's own checkout,
+  every later batch in that process ran the old in-memory code (config defaults, mergeq, finish, worktree logic).
+- **Showed up:** 11 Dec: `runner.log` warned "unknown key(s) in config.json" (old `config` against new keys); the next
+  batch started the same second in the same runner and restarted the board against stale code.
+- **Rule:** after a batch whose fast-forward moved the runner's own checkout (`mergeq.own_code`), `mergeq_run.main`
+  releases the runner lock and re-execs itself (`mergeq.exec_runner`, same pid): the next batch runs on the new code.
+  The lock decides who runs, so a concurrent `ensure_runner` never makes two; exec failing carries on as before.
+  "Own code" includes the plugin repos `ext` loads in-process (Mast's `strip_task` at teardown), as for the board.
+  Before each batch it also compares its code fingerprint (`graphserver.fingerprint`: ccbridge + loaded plugins,
+  read now) with the one taken at its start: a plugin moved by another repo's runner or by hand re-execs it too; the
+  fresh process takes its own start, and a failed exec adopts the current one (no restart loop).
+
 ## Claude in Chrome needs a /login sign-in
 - **Trap:** moving panes to an API key or a `claude setup-token` token (the CLI suggests it for unattended jobs when
   a sign-in is about to end) and losing the browser without an error to point at.

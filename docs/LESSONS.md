@@ -26,6 +26,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
+  Example (10 Dec): `test_log_orch_api_page_of_10000_under_50ms` failed at load ~16, passed alone.
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
@@ -266,6 +267,31 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   main again on the committed branch); never apply main's diff by hand, never edit `MERGE_HEAD`.
 - At finish, when main changed `CLAUDE.md`, teardown keeps `CLAUDE.md.beacon-bak` (it holds the old text, so it
   differs): compare it with `git show <old base>:CLAUDE.md` before deleting it.
+
+## Main moved files: stale verifies, stale test copies (Log tab run, 10 Dec)
+- **Trap:** a merge of main that MOVES files. **Showed up:** W3-T4 moved Mast's Log code to `plugins/mast/`; the task's
+  verifies and review demos still imported `logread.logmast` / `tests/test_log_mast_stream.py`; the worker could not
+  pass them and asked. **Rule:** after merging such a main, re-run every verify and demo yourself and adapt them
+  (`problem set-verify ... --allow-passing` with a why) before the worker proposes.
+- **Trap:** the same merge leaves stale test copies. **Showed up:** 12 `tests/test_mast_*.py` beside
+  `plugins/mast/tests/`: `pytest --collect-only tests plugins` stopped with "import file mismatch", so the queue's
+  suite ran nothing (review 4 caught it). **Rule:** after a merge that moves tests run
+  `python3 -m pytest --collect-only -q tests plugins | tail -n 2` (0 errors).
+- **Trap:** a core test importing a plugin test module (`from test_log_mast_stream import ...`). **Showed up:** it
+  passes only when collected with the plugin tests; alone, or on 3.9, it fails at collection. **Rule:** run each new
+  test file alone; shared fixtures live in a helper (`tests/log_mast_fixture.py`), never in a plugin test module.
+- **Trap:** main moves a second time while the first merge is staged (`git merge` is impossible). **Showed up:** the
+  recipe that worked: drop `MERGE_HEAD` / `MERGE_MSG` / `MERGE_MODE` (`git rev-parse --git-path`), `git reset --soft
+  main`, `git checkout main -- <files main changed outside the task's set>`, hand-merge overlapping docs; check that
+  `git diff --name-only main` lists only the task's files. (reference.md section 5 has the short form.)
+- **Trap:** fix-round review thresholds count a hand-made main merge as changed lines (2971, 2654 lines): with
+  `MERGE_HEAD` gone, `review_delta` falls back to the merge-base. **Rule:** `review skip --why` for pure deletions /
+  test moves; a real review for a hand port of code onto main's new layout (review 4 found the stale tests there).
+- **Trap:** SKILL.md edited by two orchestrators at once (`SKILL_MAX` forces trims on both sides). **Showed up:** a
+  `merge_conflict`. **Rule:** a task that edits SKILL.md merges main right before `merge enqueue`.
+- **Trap:** `plan` ids. **Showed up:** `ccbridge plan evidence` prints `evidence #N`; `plan propose --evidence` takes
+  that N, not an E-id; beacon refused `plan start` on a problem node (start its solution node). `plan --help`
+  lists the arguments only.
 
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.

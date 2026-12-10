@@ -47,6 +47,7 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
   one and end in `merge_conflict`): catch up right before enqueueing. If the worker cannot merge, you do and it only
   resolves the markers. Uncommitted tree, main and the task share no changed file: `git reset --soft <main>`, then take
   every file main changed from `<main>` (`git checkout <main> -- <files>`; remove those it deleted).
+  Staged merge, main moved again: also drop MERGE_HEAD / MERGE_MSG / MERGE_MODE first (LESSONS: "Main moved files").
 - `Terminal guard (L1)` teardown errors: a pane the board makes during a suite no longer counts (its owner.json); only
   a board server not yet restarted onto that code still trips it (enqueue again). Otherwise a test leaked: fix it.
 - A long check script: read the head of its output after about 60 s (a patch that does not apply fails at once).

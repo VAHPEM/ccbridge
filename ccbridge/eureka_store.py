@@ -27,7 +27,7 @@ TRANSITIONS = {
 }
 ACTORS = ("factory", "eureka", "ccbridge")
 GOAL_STATES = ("drafting", "locked", "superseded")
-FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"     # the suite's real homes (tests/conftest.py): never written here
+FORBID_VAR = config.FORBID_VAR     # the suite's real homes (tests/conftest.py): never written here
 _PREFIX = {"goal": "G", "req": "REQ", "idea": "I"}
 _SUBDIR = {"goal": "goals", "req": "reqs", "idea": "ideas"}
 IDEA_STATES = ("parked", "promoted", "dropped")
@@ -162,12 +162,7 @@ def check_rule(rule) -> list:
 
 # --- paths --------------------------------------------------------------------------------------
 def root() -> Path:
-    home = config.home()
-    forbid = [p for p in os.environ.get(FORBID_VAR, "").split(os.pathsep) if p]
-    if any(os.path.realpath(home) == os.path.realpath(p) for p in forbid):
-        raise OrchestratorError(f"refused: no Eureka state under {home} ({FORBID_VAR}: the test suite never uses "
-                                "the real home)")
-    d = home / "eureka"
+    d = config.refuse_forbidden_home("Eureka state", OrchestratorError) / "eureka"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d

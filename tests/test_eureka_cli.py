@@ -39,7 +39,7 @@ def env(tmp_path, monkeypatch):
     (repo / "a").write_text("2")
     _git(repo, "commit", "-qam", "two")
     calls = []
-    monkeypatch.setattr(orch_reqs, "_open_pane", lambda cfg, r: calls.append(r) or "Eureka pane of repo: running")
+    monkeypatch.setattr(orch_reqs, "_open_pane", lambda cfg, r, owner=None: calls.append(r) or "Eureka pane of repo: running")
     analysis = {"suggested_verdict": "adopt", "primary": {"metric": "wall_s", "baseline": "base", "vs": {}},
                 "guardrails": [], "min_runs_ok": True, "aa": False, "best_arm": "new", "reasons": ["ok"]}
     monkeypatch.setattr(orch_reqs, "_analyze", lambda rule, text: dict(analysis))

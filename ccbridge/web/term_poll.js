@@ -11,7 +11,7 @@
   L.parts.push(function (A) {
     const { env } = A;
     const { alive, paint, api, S, setMsg, ask, doStop, doStart, restartEureka, reattach, renderList, doc, apply, loadRepos, win,
-      paneBy, removePane, buildPane, addPane, ensureAdapter, mount, attach } = A;
+      paneBy, removePane, buildPane, addPane, ensureAdapter, mount, attach, view } = A;
 
     /** The last restart the page knows of (null: not read yet): another one = another session. */
     const lastAt = (p) => (p.state !== "running" || !p.rules ? null : p.rules.last ? p.rules.last.at : 0);
@@ -235,7 +235,7 @@
         mount(q, ad);
         q.busy = false;
         paint(q);
-        if (q.state === "running") attach(q);
+        if (q.state === "running") attach(q); else view(q);
       });
     }
 

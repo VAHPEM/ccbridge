@@ -104,7 +104,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner}
             store.create_req(doc)
     held = eureka_owner.owner_of(found) if found is not None else owner    # the first owner keeps a found REQ
-    pane = _open_pane(cfg, real, *(() if held is None else (held,)))      # 2 args when shared: the tests' seam
+    pane = _open_pane(cfg, real, owner=held)
     if found is not None:
         by = f", owner {held}" if held else ""
         return found, False, [f"existing {found['id']} ({found['state']}{by})", pane]

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ("logs.py", "cli_log.py", "logread.py", "logmast.py", "weblogs.py", "logs.js")
+MODULES = ("logs.py", "cli_log.py", "logread.py", "weblogs.py", "logs.js")     # logmast.py: in ~/ccbridge-mast
 
 
 def read(rel):
@@ -28,10 +28,11 @@ class LogDocs(unittest.TestCase):
         self.assertIn("| `log [--repo PATH]", read("README.md"))
 
     def test_log_docs_architecture_rows(self):
-        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines()      # logmast.py: the Mast plugin's
-                if ln.startswith(("| `ccbridge/", "| `plugins/mast/ccbridge_mast/"))]
+        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/")]
         for m in MODULES:
             self.assertTrue(any(f"`{m}`" in r.split(" | ")[0] or f"/{m}`" in r.split(" | ")[0] for r in rows), m)
+        mast = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `~/ccbridge-mast`")]
+        self.assertTrue(mast and "`logmast`" in mast[0], mast)          # the Mast stream's module: the plugin repo
         inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")
         self.assertIn("`ccbridge log` is the one command a worker may run", inv)
 

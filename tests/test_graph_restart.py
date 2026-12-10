@@ -87,19 +87,43 @@ class TestGraphRestart(GraphBase):
         self.assertEqual(self.pid(), pid)
         self.assertEqual(ledgerio._probe(f"http://127.0.0.1:{self.port}/")[1], graphserver.fingerprint())
 
-    def test_graph_restart_fingerprint_covers_plugins(self):
+    def test_graph_restart_fingerprint_plugin_dir_from_config(self):
+        """The fingerprint covers the plugin packages ext would load (config `plugins`), not a `plugins/` beside the
+        package: a change in a temporary plugin dir changes it; an in-tree `plugins/` does not count."""
         root = self.home / "checkout"
-        pkg, plug = root / "ccbridge", root / "plugins" / "x" / "ccbridge_x"
-        pkg.mkdir(parents=True)
-        plug.mkdir(parents=True)
+        pkg, plugs = root / "ccbridge", self.tmp / "plugdir"
+        mast, tok = plugs / "ccbridge_mast", plugs / "ccbridge_tokaudit" / "sub"
+        for d in (pkg, mast, tok, root / "plugins" / "x"):
+            d.mkdir(parents=True)
         (pkg / "a.py").write_text("A = 1\n")
-        (plug / "b.py").write_text("B = 1\n")
+        (mast / "b.py").write_text("B = 1\n")
+        (tok / "c.py").write_text("C = 1\n")
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "config.json").write_text(json.dumps({"plugins": {"mast": str(plugs), "tokaudit": str(plugs)}}))
+        names = [n for n, _ in graphserver.plugin_files()]
+        self.assertEqual(names, ["ccbridge_mast/b.py", "ccbridge_tokaudit/sub/c.py"])
         seen = [graphserver.fingerprint(pkg)]
-        (plug / "b.py").write_text("B = 2\n")                      # a plugin-only change
+        (mast / "b.py").write_text("B = 2\n")                      # a Mast plugin-only change
+        seen.append(graphserver.fingerprint(pkg))
+        (tok / "c.py").write_text("C = 2\n")                       # a token-audit plugin change, in a subpackage
         seen.append(graphserver.fingerprint(pkg))
         (pkg / "a.py").write_text("A = 2\n")
         seen.append(graphserver.fingerprint(pkg))
-        self.assertEqual(len(set(seen)), 3)
+        self.assertEqual(len(set(seen)), 4)
+        (root / "plugins" / "x" / "d.py").write_text("D = 1\n")    # the old in-tree place: not loaded, not counted
+        self.assertEqual(graphserver.fingerprint(pkg), seen[-1])
+
+    def test_graph_restart_fingerprint_plugin_default_dirs(self):
+        """No `plugins` in the config: the default dirs ext loads (in the suite: the plugin checkouts)."""
+        from ccbridge import ext
+        files = dict(graphserver.plugin_files())
+        for n in ext.NAMES:
+            init = os.path.join(ext.plugin_dir(n)[0], "ccbridge_" + n, "__init__.py")
+            self.assertEqual(str(files["ccbridge_%s/__init__.py" % n]), init)
+        other = self.tmp / "copy"
+        (other / "ccbridge_mast").mkdir(parents=True)
+        (other / "ccbridge_mast" / "__init__.py").write_text("X = 1\n")
+        self.assertNotEqual(graphserver.fingerprint(plugin_dirs={"mast": str(other)}), graphserver.fingerprint())
 
     def test_graph_restart_changed_code_replaced(self):
         ledgerio.ensure_server(self.cfg)
@@ -166,6 +190,22 @@ class TestGraphRestart(GraphBase):
         self.assertEqual(self.pid(), old)
         os.kill(old, 0)                                   # still running
         self.assertEqual(ledgerio._probe(f"http://127.0.0.1:{self.port}/")[1], graphserver.fingerprint())
+
+    def test_graph_restart_after_a_plugin_repo_finish(self):
+        """Review F1: a finish / merge-queue batch on a plugin repo the board loads restarts a board on other code;
+        an unrelated repo never does."""
+        from ccbridge import ext, orchestrator
+        plug, other = self.tmp / "ccbridge-mast", self.tmp / "other"
+        (plug / "ccbridge_mast").mkdir(parents=True)
+        other.mkdir()
+        cfg = dict(self.cfg, plugins={"mast": str(plug), "tokaudit": str(self.tmp / "nowhere")})
+        with mock.patch.object(ext, "plugin_dir", getattr(ext.plugin_dir, "real", ext.plugin_dir)), \
+                mock.patch.object(ledgerio, "_probe", return_value=(True, "stale-code")), \
+                mock.patch.object(ledgerio, "ensure_server", return_value=("http://127.0.0.1:1", "restarted")) as es:
+            self.assertEqual(orchestrator.restart_board(cfg, str(other)), [])
+            es.assert_not_called()
+            self.assertEqual(orchestrator.restart_board(cfg, str(plug)), ["run board http://127.0.0.1:1: restarted"])
+            es.assert_called_once_with(cfg)
 
     def test_graph_restart_main_checkout_rule(self):
         mc = REAL_MAIN_CHECKOUT

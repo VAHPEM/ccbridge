@@ -84,7 +84,7 @@ class ClaudeMd(unittest.TestCase):
         """The test commands it gives point at files that exist."""
         for rel in re.findall(r"python3 (tests/[\w./]+\.py)", self.text):
             self.assertTrue(os.path.exists(os.path.join(ROOT, rel)), rel)
-        self.assertIn("python3 -m pytest tests plugins -q", self.text)
+        self.assertIn("`tests/run_suite.sh`", self.text)
 
 
 if __name__ == "__main__":

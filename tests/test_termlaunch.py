@@ -68,7 +68,7 @@ class TestPrompt(TermBase):
 
     def test_prompt_known_repo_checks(self):
         cases = {"labhand": "~/venvs/lab/bin/python -m pytest -q -p no:cacheprovider tests",
-                 "ccbridge": "python3 -m pytest tests plugins -q",
+                 "ccbridge": "tests/run_suite.sh --",
                  "mast": "~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests"}
         for name, check in cases.items():
             r = Path(self.tmp.name) / name

@@ -37,8 +37,9 @@ class ExtBase(unittest.TestCase):
         for v in [k for k in os.environ if k.startswith("CCBRIDGE_") and k != "CCBRIDGE_HOME"]:
             os.environ.pop(v, None)
         (self.tmp / "uhome").mkdir()
-        # the in-tree default (repo/plugins/<name>/) points at an empty tmp checkout: "absent" whatever the repo has
-        self.repo = mock.patch.object(config, "repo_root", lambda: self.tmp / "repo")
+        # ext's own plugin_dir (the suite points the default at the plugin checkouts: tests/plugin_checkouts.py), so
+        # the default `~/ccbridge-<name>` is in the tmp HOME: "absent" unless a test makes it
+        self.repo = mock.patch.object(ext, "plugin_dir", getattr(ext.plugin_dir, "real", ext.plugin_dir))
         self.repo.start()
         ext.reset()
         self.saved = {k: m for k, m in sys.modules.items()      # a plugin's submodules too: other tests hold them
@@ -82,15 +83,31 @@ class TestExtLoader(ExtBase):
         self.assertEqual(ext.call("tokaudit", "items", default=[]), [])
         self.assertEqual(ext.call("mast", "check", default="dflt"), "dflt")
 
-    def test_ext_absent_no_config_file_uses_in_tree_default(self):
+    def test_ext_absent_no_config_file_uses_the_default_repo(self):
         base, configured = ext.plugin_dir("mast")
         self.assertFalse(configured)
-        self.assertEqual(base, str(self.tmp / "repo" / "plugins" / "mast"))
+        self.assertEqual(base, str(self.tmp / "uhome" / "ccbridge-mast"))
+        self.assertEqual(ext.plugin_dir("tokaudit"), (str(self.tmp / "uhome" / "ccbridge-tokaudit"), False))
         self.assertIn("absent", ext.status("mast")[1])
+        self.assertIn(str(self.tmp / "uhome" / "ccbridge-mast"), ext.status("mast")[1])
 
-    def test_ext_in_tree_default_good_plugin(self):
-        self.make_plugin("tokaudit", plugin_source(TOK_HOOKS), where="repo/plugins/tokaudit")
+    def test_ext_default_repo_good_plugin(self):
+        self.make_plugin("tokaudit", plugin_source(TOK_HOOKS), where="uhome/ccbridge-tokaudit")
         self.assertTrue(ext.status("tokaudit")[0], ext.status("tokaudit")[1])
+
+    def test_ext_empty_or_default_value_is_the_default_not_configured(self):
+        for raw in ("", "  ", "~/ccbridge-mast"):
+            self.write_config({"mast": raw})
+            self.assertEqual(ext.plugin_dir("mast"), (str(self.tmp / "uhome" / "ccbridge-mast"), False), raw)
+        self.write_config({"tokaudit": "/elsewhere"})           # mast missing from the object: its default
+        self.assertEqual(ext.plugin_dir("mast"), (str(self.tmp / "uhome" / "ccbridge-mast"), False))
+        self.assertEqual(ext.plugin_dir("tokaudit"), ("/elsewhere", True))
+
+    def test_ext_no_in_tree_fallback(self):
+        repo = Path(config.repo_root())
+        for name in ("mast", "tokaudit"):
+            self.assertFalse((repo / "plugins" / name).exists())
+            self.assertNotIn(str(repo), ext.plugin_dir(name)[0])
 
     def test_ext_broken_import_status_false_and_cached(self):
         self.install("mast", "raise RuntimeError('boom at import')\n")
@@ -270,6 +287,25 @@ class TestExtDoctor(ExtBase):
         ext.doctor_rows(lambda level, what, detail="": got.append((level, what, detail)))
         return got
 
+    def test_ext_default_dir_inside_worktrees_refused(self):
+        """Review F2: the default `~/ccbridge-mast` (empty value, or the default written out) resolving into a task
+        worktree is refused like a configured path: its code never runs."""
+        wt = self.tmp / "wts"
+        mark = self.tmp / "mark"
+        self.make_plugin("mast", plugin_source(MAST_HOOKS, body=f"open({str(mark)!r}, 'w').write('x')\n"),
+                         where="wts/t1")
+        os.symlink(str(wt / "t1"), str(self.tmp / "uhome" / "ccbridge-mast"))
+        for value in ("", "~/ccbridge-mast"):
+            with self.subTest(value=value):
+                ext.reset()
+                (self.home / "config.json").write_text(json.dumps({"worktrees_dir": str(wt),
+                                                                   "plugins": {"mast": value}}))
+                ok, why = ext.status("mast")
+                self.assertFalse(ok)
+                self.assertIn("inside the task worktrees", why)
+                self.assertIsNone(ext.mast())
+                self.assertFalse(mark.exists())
+
     def test_ext_doctor_rows_fail_info_when_absent(self):
         rows = self.rows()
         self.assertEqual([(r[0], r[1]) for r in rows], [("FAIL", "mast plugin"), ("INFO", "token audit plugin")])
@@ -288,7 +324,12 @@ class TestExtDoctor(ExtBase):
         base = self.make_plugin("mast", plugin_source(MAST_HOOKS))
         self.make_plugin("tokaudit", plugin_source(TOK_HOOKS))
         self.write_config({"mast": base, "tokaudit": base})
-        self.assertEqual([r[0] for r in self.rows()], ["OK", "OK"])
+        self.assertEqual(self.rows(), [("OK", "mast plugin", f"from {base}"), ("OK", "token audit plugin", f"from {base}")])
+
+    def test_ext_doctor_rows_name_the_default_dir_when_absent(self):
+        rows = self.rows()
+        self.assertTrue(rows[0][2].endswith(f"(from {self.tmp / 'uhome' / 'ccbridge-mast'})"), rows)
+        self.assertTrue(rows[1][2].endswith(f"(from {self.tmp / 'uhome' / 'ccbridge-tokaudit'})"), rows)
 
     def test_ext_doctor_command_prints_rows_and_fails_without_mast(self):
         base = self.make_plugin("tokaudit", plugin_source(TOK_HOOKS))
@@ -317,8 +358,9 @@ class TestExtDoctor(ExtBase):
 
 class TestExtConfig(ExtBase):
     def test_ext_config_plugins_key_default(self):
-        self.assertEqual(config.DEFAULTS["plugins"], {"mast": "", "tokaudit": ""})
-        self.assertEqual(config.load()["plugins"], {"mast": "", "tokaudit": ""})
+        want = {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"}
+        self.assertEqual(config.DEFAULTS["plugins"], want)
+        self.assertEqual(config.load()["plugins"], want)
 
     def test_ext_config_plugins_key_unknown_subkey_ignored(self):
         self.write_config({"mast": "/x", "other": 3})

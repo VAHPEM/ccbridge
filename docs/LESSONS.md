@@ -331,12 +331,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** before splitting work, `rg` the tests for the names, counts and paths that change (and files to be
   deleted) and put those tests in that task's write set.
 
-## `--mast` blocks writes through a `--link` symlink
-- **Trap:** giving a `--mast` worker a `--link` path to write into.
-- **Showed up:** the link's target is outside the worktree, so the sandbox refused the write and the worker stopped
-  to ask, twice in one day.
-- **Rule:** under `--mast` a linked path is read-only. Name a real git-ignored directory inside the worktree for
-  output and copy the results out before `task finish` (`task new` warns when both flags are given).
+## `--mast` blocks writes through a `--link` symlink: moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
 ## An answer alone gives no work once every problem is settled
 - **Trap:** answering a question and then `task continue`, expecting the worker to act on the answer.
@@ -446,11 +441,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** rename with `ccbridge repo rename` (`termproject.follow` carries it; `rename.log` says what happened);
   after a rename by hand, carry the folder to the new path key yourself. A folder two repos share stays.
 
-## An automatic follow-up can break the repo's docs tests
-- **Trap:** a token-audit follow-up whose checklist checks only its own edit.
-- **Showed up:** one edited `CLAUDE.md` past its size limit.
-- **Rule:** a follow-up's checklist must include the repo's own docs tests. A token-audit follow-up now gets them
-  (`tokaudit_docs.find`, a text scan of the repo's tests); when verifying, run any docs test the scan missed.
+## An automatic follow-up can break the repo's docs tests: moved with the plugin to `~/ccbridge-tokaudit` docs/LESSONS.md
 
 ## A live Terminal check during a whole suite breaks every later test
 - **Trap:** adding entries to the real `~/.ccbridge/term/` (repo new / rename, a pane started from the board) while a
@@ -699,42 +690,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   next round retries; expire a stale claim (dead pid, or older than `CLAIM_MAX_AGE`). See `orch_reqclose._claim` and
   `test_concurrent_cancel_and_tick_abandon_once`.
 
-## Mast repo-test mode (G-9b, 2026-12-07)
-- **Trap:** calling a new gate or lab mode done on its own tests and a review, with beacon, Mast and the OS sandbox
-  never run together.
-  **Showed up:** T36 (baa1c8c) passed its tests and review R6; its first real run (T37, Kali) failed. beacon's
-  PreToolUse hook refuses an MCP call whose input names the run folder ("touches the beacon supervisor"), so
-  `<run>/mast/stage` was unreachable; and the sandbox's read deny (`vendor/`) made `git add -A` drop tracked files with
-  only a warning.
-  **Rule:** done only after one real run under beacon, Mast and the sandbox, and its tests call beacon's own hook check
-  (`test_repo_test_stage_outside_beacon_hook_lets_step2_through`,
-  `test_repo_test_harness_command_passes_beacons_guard`; both skip without beacon: read the skip count). Fix (T38,
-  8606bdf): stage in `~/.ccbridge/mast-stage/<task>/`; the snapshot starts from the base tree and adds the changed paths
-  (`test_repo_test_snapshot_hidden_tracked_file_keeps_base_blob`).
-- **Trap:** a gate message holding a value the worker must copy. **Showed up** (second real run, T37b, which otherwise
-  worked): Mast puts quote marks around a hash it saw in untrusted output, so the copied staged path was wrong.
-  **Rule:** give a rule the worker applies (`<stage>/<sha256 of the tar>.tar`, from `shasum -a 256`), never a hash to
-  copy (`test_repo_test_staged_path_gate_answer_gives_rule_not_hash`).
-- **Trap:** snapshotting a wired worktree. **Showed up** (T37b): `.mcp.json`, `.claude/beacon*`,
-  `CLAUDE.md.beacon-bak` and the worker-rules block went into the snapshot. **Rule:** harness files are named once, in
-  `ccbridge/harness.py` (T39, ec6de7c): `test_repo_test_harness_files_and_block_left_out`,
-  `test_repo_test_harness_list_is_orchestrators`.
-- **Trap:** a gate running git in the worker's repository: the worker can write its config, filters, hooks and
-  attributes. **Showed up:** R6's high finding. **Rule:** the gate's git (`ccbridge/mast_repotest.py`) drops inherited
-  `GIT_*` and sets `GIT_DIR` (a private git dir), `GIT_OBJECT_DIRECTORY` (from the `git_dir` recorded at task creation),
-  `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM`, `GIT_NO_REPLACE_OBJECTS`,
-  `GIT_NO_LAZY_FETCH`, with `-c core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.attributesFile=/dev/null`,
-  `protocol.allow=never` (`test_git_isolation_*`).
-- **Trap:** a wiring fix merged while a Mast task is open. **What the code does** (read, not run): every job start,
-  `task continue` too, calls `orch_mast._wire_mast` -> `mast.wire`. Its record argument does not freeze the first
-  wiring: it checks the earlier policy and plugin copies (sha256) and remembers what to strip. Both copies are written
-  again from the current code and the MCP entry and scalar settings replaced; list entries (allow, deny, sandbox lists)
-  are only added, never removed. Kept: the approved source policy (a change needs `--accept-policy`) and the repo-test
-  record from `task new` (hosts, commits, base, `git_dir`); the gate gets only the hosts held now
-  (`test_repo_test_gate_hosts_follow_the_holds_now`).
-  **Rule:** after the merge, let the running job end (or stop it), then `task continue`; first restart a
-  `ccbridge watch` older than the merge (it starts queued tasks with the modules it loaded). A fix that removes a list
-  entry or changes what `task new` records needs a new task.
+## Mast repo-test mode (G-9b, 2026-12-07): moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
 ## G-11 (2026-12-07): the merge queue and the review commands
 

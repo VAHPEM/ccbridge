@@ -281,8 +281,8 @@ def restart_board(cfg, repo):
     `ledgerio.ensure_server` replaces it, by its own rules (never from a worktree or a copy). Terminal pane hosts
     are detached processes and live on. No server answering: none is started. -> output lines; never raises."""
     try:
-        if not os.path.samefile(repo, graphserver.PKG.parent):
-            return []
+        if not any(_same(repo, d) for d in [graphserver.PKG.parent] + [d for _, d in ext.plugin_dirs(cfg)]):
+            return []    # neither ccbridge's own checkout nor a plugin repo the board loads
         ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")
         if not ours or code == graphserver.fingerprint():
             return []
@@ -290,6 +290,13 @@ def restart_board(cfg, repo):
         return [f"run board {url}: {what}"]
     except Exception as e:  # noqa: BLE001 - the work is in: a restart failure must not fail the finish
         return [f"run board not restarted: {stream.one_line(str(e), 300)}. Run `ccbridge serve`"]
+
+
+def _same(a, b):
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
 
 
 def commit_exclude(path, d, droppings=()):

@@ -92,7 +92,7 @@ DEFAULTS = {
     "log_keep_days": 14,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
-    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests plugins"},   # repo name -> suite command
+    "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
@@ -104,11 +104,11 @@ DEFAULTS = {
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
         "term*.py", "webterm*.py", "jobkill.py", "proctree.py", "untrusted.py", "ext.py")]
-        + ["plugins/mast/**", "**/ccbridge_mast/**"],
+        + ["**/ccbridge_mast/**"], "ccbridge-mast": ["ccbridge_mast/**"],     # ccbridge-mast: the Mast plugin repo
         "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py",
                     "beacon/hooks.py", "beacon/ledger.py"]},
-    "plugins": {"mast": "", "tokaudit": ""},   # dirs of ccbridge_<name>/ (ext.py); never from the environment
+    "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))

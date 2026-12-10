@@ -3,14 +3,14 @@
 Bridge from an orchestrator (Cowork, board pane) to Claude Code on Ve's Mac via beacon: `claude -p` jobs, supervised
 tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in full.
 
-## Token discipline (read this first)
+## Token discipline (read first)
 - This map, then line ranges (`rg -n NAME`); never a large file (README.md, `docs/ARCHITECTURE.md`,
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Big output (>5k chars) to a file. Only `-k`; suite: orchestrator.
+- Big output (>5k chars): a file. Only `-k`; suite: orchestrator.
 - Never park on long jobs (5 min idle drops cache): checkpoint.
-- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: record evidence, end.
+- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: evidence, end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -48,6 +48,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` / `ptymodes.py` / `termws.py` / `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termrecord.py` / `termrestore.py` | panes to run / their restore at boot |
 | `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |

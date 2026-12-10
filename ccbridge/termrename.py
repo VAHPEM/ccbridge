@@ -297,7 +297,8 @@ def _do_rename(real, new_name):
             for where in ([real, dest] if state == "partial" else [real]):   # partial: the repo may be at either
                 tr.set_status(where, state=state, reason=reason, **rec)
     out = {"name": new_name, "path": dest, "old_path": real}
-    from . import termrestart
+    from . import termrecord, termrestart
+    termrecord.move(aliases, dest)                          # the restore's record follows the repo
     again = termrestart.after_rename(stopped, aliases, dest)
     if again:
         out["restarted"] = [list(x) for x in again]

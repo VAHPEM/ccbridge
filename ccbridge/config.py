@@ -97,6 +97,17 @@ DEFAULTS = {
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
     "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
+    # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
+    # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
+    "review_min_lines": 100,
+    "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
+        "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
+        "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
+        "term*.py", "webterm*.py", "jobkill.py", "proctree.py", "untrusted.py", "ext.py")]
+        + ["plugins/mast/**", "**/ccbridge_mast/**"],
+        "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
+        "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py",
+                    "beacon/hooks.py", "beacon/ledger.py"]},
     "plugins": {"mast": "", "tokaudit": ""},   # dirs of ccbridge_<name>/ (ext.py); never from the environment
 }
 
@@ -159,12 +170,13 @@ def _file():
 
 
 def _merge(cfg, more):
-    """cfg.update(more), but `ab_experiment` is merged key by key (into a new dict: never into DEFAULTS), so
+    """cfg.update(more), but `ab_experiment` and `review_risk_paths` are merged key by key (into a new dict: never into DEFAULTS), so
     `{"enabled": true}` alone keeps the name and the arms."""
-    old, new = cfg.get("ab_experiment"), more.get("ab_experiment")
+    olds = {k: cfg.get(k) for k in ("ab_experiment", "review_risk_paths")}
     cfg.update(more)
-    if isinstance(old, dict) and isinstance(new, dict):
-        cfg["ab_experiment"] = {**old, **new}
+    for k, old in olds.items():
+        if isinstance(old, dict) and isinstance(more.get(k), dict):
+            cfg[k] = {**old, **more[k]}
     return cfg
 
 
@@ -299,6 +311,11 @@ def validate(cfg):
         raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
+    rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]
+    if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
+            isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
+        raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo "
+                         "name -> a list of path globs")
     from . import ext                   # late: ext imports config
     ext.validate_plugins(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):

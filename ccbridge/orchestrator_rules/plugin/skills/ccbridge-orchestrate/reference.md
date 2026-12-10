@@ -47,13 +47,26 @@ Detail moved out of `SKILL.md`; section numbers are the skill's.
   one and end in `merge_conflict`): catch up right before enqueueing. If the worker cannot merge, you do and it only
   resolves the markers. Uncommitted tree, main and the task share no changed file: `git reset --soft <main>`, then take
   every file main changed from `<main>` (`git checkout <main> -- <files>`; remove those it deleted).
-- A batch failed by `Terminal guard (L1)` teardown errors (a pane was created during the suite) is not a code failure:
-  keep new panes closed and enqueue again.
+- `Terminal guard (L1)` teardown errors: a pane the board makes during a suite no longer counts (its owner.json); only
+  a board server not yet restarted onto that code still trips it (enqueue again). Otherwise a test leaked: fix it.
 - A long check script: read the head of its output after about 60 s (a patch that does not apply fails at once).
 - A worker without beacon tools: file the step yourself (`plan add/evidence/close/propose` on the task id; propose runs the verify).
 - A re-measure missing only under load: declare the re-run rule (load gate, runs, arms) first; use that run.
 
-## 6. A review spec by hand (when `review new` cannot be used)
+## 6. The review threshold; a review spec by hand
+Threshold (`review_need`, Ve 2026-12-09): a task needs a review when its tree vs its base (untracked files in, wiring
+out) has >= `review_min_lines` (default 100) added + deleted lines, `*.md` not counted, or touches a glob of
+`review_risk_paths` (config `{repo name: [globs]}`; defaults for ccbridge, mast, labhand; a repo you set replaces
+only its own; other repos: lines only). Never: docs-only, plans, reviews, `--req` and token-audit tasks. While a
+settled task needs one and has none (no `review_of` task) and no skip: one `review needed` line in `tick` / `watch`
+/ `board`; `task finish` / `merge enqueue` print it and go on. After a review (or `review skip`) only the change
+since its snapshot (`pre/TREE`) or the skipped tree counts: `fix round needs review -> review new <impl>
+--since-review <rev>` (the reviewer gets `pre/since-<rev>.patch` plus the full diff as context). `--base <commit>`
+(an ancestor of the implementer's HEAD, else refused): the reviewer diffs from it, e.g. a wave's start on main, so
+one review sees the merged tasks plus this one. `review skip --why` (>= 8 chars) goes to `decisions.md` and
+`task.json`; a later change meeting the threshold warns again.
+
+A review spec by hand (when `review new` cannot be used):
 (`review new` itself saves the implementer's pre-review state in `<implementer dossier>/reviews/<review>/pre/`.)
 The reviewer sees only the spec and `git diff <base>...ccbridge/<id>`, treats the implementer's worktree as read-only
 (copies it to run anything), backs each finding with a demo that passes while the defect exists; related tests only,
@@ -87,3 +100,12 @@ A detached helper stops the repo's panes, moves the folder and migrates pane sta
 - A reviewer's demo of a contract you then change cannot be the verify: write a test-based one.
 - A spec that touches a capped file (size-capped rules, CLAUDE.md) states the caps and whether they may move; check
   the worker kept every other rule (a phrase list before and after).
+- Fix-round reviews: `auto_round` applies every reproduced finding, even one you rejected as a worker proposal; to keep
+  a decision, `review apply --skip F<n> --why "..."` (or accept that a review may re-add it). It does not apply a
+  review of a task that ended `needs_orchestrator`: `review apply` by hand.
+- A task that touches CLAUDE.md (byte cap) merges current main and runs `tests/test_claude_md.py` on the merged tree
+  before `merge enqueue`: three tasks that each met the cap alone broke it together.
+- Before blaming a branch for a failing test, measure it on main (several runs): a flaky test on main is not the
+  branch's. The queue's order-dependence detection is trustworthy.
+- Shell: zsh aborts the whole line on an argument starting with `=` (`echo ====`); a scratch folder under
+  `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).

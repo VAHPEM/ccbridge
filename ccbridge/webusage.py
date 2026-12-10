@@ -2,8 +2,10 @@
 """Token usage for the run board (`runs.json`): per session, run, repo, and the cache / burn alerts.
 
 Every beacon run dir `<beacon_runs>/<run>/sessions/*.jsonl` holds one Claude Code session's stream-json per file.
-A session's usage is its final `{"type":"result"}` event's `usage` (+ `total_cost_usd`); a session without one
-(killed) sums its assistant messages' `message.usage`, each `message.id` once (the last event per id wins).
+A session's usage is its final `{"type":"result"}` event's `modelUsage` summed over models (every turn and subagent;
+`usage` only without it: the last turn) (+ `total_cost_usd`), less the largest of an earlier file of the run resuming
+it (`--resume` restores both: `websums.resumed`); one without (killed) sums its assistant messages' `message.usage`
+(subagents' too), each `message.id` once (the last event per id wins).
 Four counters: input, cache_write, cache_read, output; total = their sum.
 
 Windows (1 h, 24 h, 7 d, the burn window) use each message's own `timestamp` (UTC ISO 8601), a message without one
@@ -33,7 +35,7 @@ import os
 import re
 import threading
 
-from . import config, ext, termalias, termctx, webcache, webparts, websums
+from . import config, ext, jobscan, termalias, termctx, webcache, webparts, websums
 from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -108,13 +110,12 @@ class _Series:
 
 class _Sess:
     """One session file's running parse state; `mark`: (end, length, hash) of the last bytes read."""
-    __slots__ = ("size", "mtime", "ino", "offset", "mark", "skip", "msgs", "result", "usd", "ctx", "ts", "series")
+    __slots__ = ("size", "mtime", "ino", "offset", "mark", "skip", "msgs", "result", "usd", "ctx", "ts", "series", "sid", "prior")
 
     def __init__(self, ts, offset=0):
-        self.size = self.mtime = self.ino = 0
-        self.mark = None
+        self.size, self.mtime, self.ino, self.mark = 0, 0, 0, None
         self.offset, self.skip = offset, offset > 0          # a read starting mid-file drops its first partial line
-        self.msgs, self.result, self.usd, self.ctx, self.ts = {}, None, 0.0, [], ts
+        self.msgs, self.result, self.usd, self.ctx, self.ts, self.sid, self.prior = {}, None, 0.0, [], ts, None, None
         self.series = _Series(())
 
     def feed(self, line):
@@ -126,8 +127,9 @@ class _Sess:
             return
         if not isinstance(e, dict):
             return
+        self.sid = e["session_id"] if isinstance(e.get("session_id"), str) else self.sid
         if e.get("type") == "result" and isinstance(e.get("usage"), dict):
-            self.result = _counters(e["usage"])
+            self.result = jobscan.model_usage(e) or _counters(e["usage"])   # `usage` alone: the last turn only
             c = e.get("total_cost_usd")
             self.usd = float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0 else 0.0
         elif e.get("type") == "assistant" and isinstance(e.get("message"), dict):
@@ -144,7 +146,8 @@ class _Sess:
             del self.ctx[:-CTX_TURNS]
 
     def snapshot(self):
-        self.series = _Series(self.msgs.values(), self.result, self.usd, self.ts)
+        r, usd = websums.less(self.result, self.usd, self.prior)     # prior: the session's running total before this file
+        self.series = _Series(self.msgs.values(), r, usd, self.ts)
 
     def counters(self):
         return self.series.own
@@ -248,7 +251,7 @@ def run_sessions(root, rid):
     if names is not old:
         _drop(d, set(old).difference(names))
         _names[(root, rid)] = names
-    return [s for s in [session(f"{d}/{n}") for n in names] if s is not None]
+    return websums.resumed([s for s in [session(f"{d}/{n}") for n in names] if s is not None], _lock)
 
 
 def _drop(d, names):

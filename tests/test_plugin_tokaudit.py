@@ -117,8 +117,19 @@ class TestPluginTokauditAbsent(Without):
         self.assertNotIn("token audit", out)
         runs = [{"id": "r1", "project": "p", "repo": str(self.tmp), "status": "running"}]
         repos = [{"project": "p", "repo": str(self.tmp)}]
-        webusage.annotate(self.home / "runs", runs, repos, 1000.0)
+        self.addCleanup(lambda: [c.clear() for c in (webusage._sums, webusage._names, webusage._cache)])
+        webusage.annotate(str(self.home / "runs"), runs, repos, 1000.0)
         self.assertIsNone(repos[0]["audit"])
+
+    def test_plugin_tokaudit_usage_str_root_keys(self):
+        """`webusage` keys its caches by a `str` root; a `Path` here broke test_webruns_incremental run after it."""
+        runs = [{"id": "r1", "project": "p", "repo": str(self.tmp), "status": "running"}]
+        repos = [{"project": "p", "repo": str(self.tmp)}]
+        self.addCleanup(lambda: [c.clear() for c in (webusage._sums, webusage._names, webusage._cache)])
+        webusage.annotate(str(self.home / "runs"), runs, repos, 1000.0)
+        keys = [k for c in (webusage._sums, webusage._names) for k in c]
+        self.assertTrue(keys)
+        self.assertTrue(all(isinstance(k[0], str) for k in keys), keys)
 
     def test_plugin_tokaudit_absent_audit_command_exits_2(self):
         for argv in (["audit"], ["audit", "status"], ["audit", "run", "x", "--days", "3"], ["audit", "--help"],

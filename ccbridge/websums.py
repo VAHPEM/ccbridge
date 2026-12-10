@@ -66,6 +66,29 @@ def spans(series, now, hours):
     return out, since, until
 
 
+def resumed(files, lock):
+    """`files` (a run's `webusage._Sess`, oldest first), each with `prior` set to the largest running total (counters,
+    usd) its session's earlier files there reached (`--resume` restores `modelUsage` and `total_cost_usd`), re-snapshot
+    when that changed."""
+    top = {}
+    for s in files:
+        p = top.get(s.sid) if s.sid else None
+        if p != s.prior:
+            with lock:
+                s.prior = p
+                s.snapshot()
+        if s.sid and s.result is not None and (p is None or (s.usd, sum(s.result)) > (p[1], sum(p[0]))):
+            top[s.sid] = (s.result, s.usd)
+    return files
+
+
+def less(result, usd, prior):
+    """(`result` counters, `usd`) less the `prior` (counters, usd) running total, never below 0; as given without one."""
+    if result is None or prior is None:
+        return result, usd
+    return tuple(max(0, a - b) for a, b in zip(result, prior[0])), max(0.0, usd - prior[1])
+
+
 class Run:
     """One run's usage: `tokens`, and what its sessions add to its repo, from `since` until `until`."""
     __slots__ = ("series", "hours", "tokens", "adds", "since", "until")

@@ -18,7 +18,7 @@ Read what answers it, then ask Ve in ONE round only what changes the work: goal,
 - Waves of independent tasks; same files: one worker; **at most 8 jobs at once** (all panes).
 Exclusive resources via `--hold`. Every spec stands alone. A repo whose running tools load its code uses `--worktree yes` (per its notes).
 - 2+ problems per checklist; **every `verify:` must fail on the base code**; a mid-run finding is a NEW
-problem (`problem add`). Fresh-context review per big change.
+problem (`problem add`). Review if >=100 lines or risk path.
 - **Decisions go to Eureka by default** (skill). Mark each deciding step `decision: REQ-<n>` | `decision: no-req: <reason>` | `decision: build`; later `plan decide`. REQ if a number is the goal, options compete, a new mechanism cures a symptom, security vs ease, or an answered REQ had conditions (copy to gates). Run its `--default` and independent waves; never cancel to save time. Settle decision warnings (`tick`/`watch`/`board`); report `plan decisions <plan> --md`.
 - **Verify yourself, then merge** (queue on: `ccbridge merge enqueue`; else `task finish`, one at a time).
 ## 4. Token discipline

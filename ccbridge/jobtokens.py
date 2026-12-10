@@ -1,45 +1,36 @@
 # -*- coding: utf-8 -*-
 """Token usage per job, task and plan, and the Factory's token alert.
 
-A job's usage is read by the run board's own stream-json reader (`webusage.session`: a session's `result` usage and
-`total_cost_usd`, else its assistant messages, each `message.id` once): a `claude` job's `stream.jsonl`, a `beacon`
-job's sessions = the run's `sessions/*.jsonl` that were not there when its runner started (`runner` records their
-names in the meta, `token_sessions_before`). The runner stores the sum in `result.json` (`usage`) at the job's end; a
-running job, and one whose runner died without `result.json` (lost), is measured from its files; an ended job whose
-`result.json` has no usage (older ccbridge) shows nothing. A resumed session (one file per invocation, one
-`session_id`) counts once: its cost is its largest running total (`usd_by_session`, also across jobs).
+A job's usage is read from its session files (`jobscan`): a `claude` job's `stream.jsonl`, a `beacon` job's sessions =
+the run's `sessions/*.jsonl` that were not there when its runner started (`runner` records their names in the meta,
+`token_sessions_before`), and each session's transcripts (main + subagents, `jobscan.transcripts`). With transcripts,
+every assistant message id of the job (its stream files' and the transcripts' from its time) counts once as the
+transcript records it (final output, model, cache-write TTL), priced by `jobscan.PRICES`; the session's usd is that
+or the session's own `total_cost_usd`, the larger. Without, the last `result`'s `modelUsage` counts (every turn and
+subagent; a running total that `--resume` restores, so less the session's total before the job: `_prior`; a `result`
+without it: its `usage`, the last turn only) plus the messages after it (a stopped, lost or failed job's last turn),
+priced. The runner stores the sum in `result.json` (`usage`) at the job's end, whatever the end; a running job, and one
+whose runner died without `result.json` (lost), is measured from its files, a lost one only up to the next job on its
+run / session (`_next`); an ended job whose `result.json` has no usage (older ccbridge) shows nothing; a stored usage
+is never recomputed. A resumed session (one file per invocation, one `session_id`) counts once: its cost is the larger
+of its largest running total (`usd_by_session`) and the sum of its jobs' own spend (`usd_own_by_session`), also across
+jobs.
 
 A usage: {"input", "output", "cache_read", "cache_write", "total" (their sum), "usd" (cost equivalent, None when no
-session reported one), "sessions", "ctx" (the largest last-turn context of its sessions)}. A task's usage sums its
+session reported one and no message names a priced model), "usd_note" (only when usd is None or leaves a model out:
+why), "sessions", "ctx" (the largest last-turn context of its sessions), "usd_by_session", "usd_own_by_session"}. A
+task's usage sums its
 jobs', a plan's its linked tasks'. `alerts` names the jobs / tasks past the config thresholds (`usage_job_usd_max`,
 `usage_job_ctx_max`, `usage_task_usd_max`)."""
 import math
 import os
-import re
+import time
 
-from . import webusage
+from . import jobs, jobscan, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
-SID_HEAD = 1 << 20                 # bytes read for a session file's `session_id` (the init line comes first)
-_SID = re.compile(rb'"session_id"\s*:\s*"([^"\\]{1,200})"')
-_sids = {}                         # path -> session id (a file's session never changes)
-
-
-def session_id(path):
-    """The Claude session a stream file belongs to (its first `session_id`), else the path itself: a resumed
-    session writes one file per invocation, all with the same id."""
-    sid = _sids.get(path)
-    if sid is None:
-        try:
-            with open(path, "rb") as f:
-                m = _SID.search(f.read(SID_HEAD))
-        except OSError:
-            return "file:" + path
-        if not m:
-            return "file:" + path              # not written yet: looked up again next time
-        sid = _sids[path] = "sid:" + m.group(1).decode("utf-8", "replace")
-    return sid
+SLACK = 5.0                        # seconds around a job's start / end its transcript messages may fall in
 
 
 def _num(v):
@@ -55,54 +46,191 @@ def session_names(run):
         return []
 
 
-def files(job, m):
+def _next(job, m):
+    """The meta of the first job created after this one on the same beacon run (beacon) or Claude session (claude),
+    or None: where a job without `ended_ts` (lost: its runner died) ended at the latest."""
+    key = "beacon_run" if m.get("kind") == "beacon" else "session_id"
+    val, own = m.get(key), (_num(m.get("created_ts")) or 0.0, job.id)
+    if not isinstance(val, str) or not val:
+        return None
+    try:
+        names = sorted(n for n in os.listdir(job.dir.parent) if n[:15] >= job.id[:15] and n != job.id)
+    except OSError:
+        return None
+    best = None
+    for n in names:
+        o = jobs.read_json(job.dir.parent / n / "meta.json", {}) or {}
+        if not isinstance(o, dict) or o.get(key) != val:
+            continue
+        k = (_num(o.get("created_ts")) or 0.0, n)
+        if k > own and (best is None or k < best[0]):
+            best = (k, o)
+    return best[1] if best else None
+
+
+def files(job, m, nxt=None):
     if m.get("kind") == "beacon":
         before = m.get(BEFORE_KEY)
         if not isinstance(before, list):        # started by an older runner: its sessions are not known
             return []
-        before = set(before)
-        run = m.get("beacon_run")
-        return [os.path.join(run, "sessions", n) for n in session_names(run) if n not in before]
+        before, run, end = set(before), m.get("beacon_run"), _num(m.get("ended_ts"))
+        after = nxt.get(BEFORE_KEY) if nxt else None    # a lost job's sessions: those the next job found at its start
+        after = set(after) if isinstance(after, list) else None
+        if end is None and after is None and nxt:
+            end = _num(nxt.get("started_ts"))
+        # an ended job's sessions started before its end: later jobs of the run add theirs to the same folder
+        return [os.path.join(run, "sessions", n) for n in session_names(run) if n not in before
+                and (after is None or n in after) and (end is None or (webusage._name_ts(n) or 0) <= end + SLACK)]
     p = job.p("stream.jsonl")
     return [str(p)] if p.is_file() else []
 
 
+def _prior(job, m):
+    """{session: (usd, modelUsage counters or None)} of the largest running total each session reached before this job: the
+    run's session files from before its start (beacon), the parent job's stream (a `resume` job). Claude Code restores
+    `total_cost_usd` and `modelUsage` on `--resume` (measured: 50 of 50 resumed files), so its results include them."""
+    if m.get("kind") == "beacon":
+        run, before = m.get("beacon_run"), m.get(BEFORE_KEY)
+        paths = [os.path.join(run, "sessions", n) for n in before if isinstance(n, str) and os.path.basename(n) == n] \
+            if isinstance(run, str) and run and isinstance(before, list) else []
+    else:                                       # the whole resume chain: a stopped parent has no result of its own
+        paths, seen, o = [], set(), m
+        while len(paths) < 64:
+            par = o.get("parent") if isinstance(o, dict) and o.get("resume") else None
+            if not (isinstance(par, str) and par not in ("", ".", "..") and os.path.basename(par) == par) \
+                    or par in seen:
+                break
+            seen.add(par)
+            paths.append(str(job.dir.parent / par / "stream.jsonl"))
+            o = jobs.read_json(job.dir.parent / par / "meta.json", {})
+    out = {}
+    for p in paths:
+        r = jobscan.scan(p)
+        if r is not None and r.sid and r.result:
+            k = "sid:" + r.sid
+            if k not in out or r.result[0] > out[k][0]:
+                out[k] = (r.result[0], r.result[1])
+    return out
+
+
 def measure(job, m=None):
-    """The job's usage read from its session files now, or None when it has none."""
+    """The job's usage read from its session files and their transcripts now, or None when it has no session."""
     m = job.meta if m is None else m
-    out, seen_usd, by_sid = empty(), False, {}
-    for path in files(job, m):
-        s = webusage.session(path)        # the board's cache: a live job is read on from where it stopped
-        if s is None:
+    nxt = _next(job, m) if _num(m.get("ended_ts")) is None else None
+    by = {}                                     # session -> its files' `jobscan.Rec`s, in file order
+    for path in files(job, m, nxt):
+        r = jobscan.scan(path)
+        if r is not None and (r.msgs or r.result):
+            by.setdefault("sid:" + r.sid if r.sid else "file:" + path, []).append(r)
+    lo = _num(m.get("started_ts"))
+    hi = _num(m.get("ended_ts")) or (_num(nxt.get("started_ts")) if nxt else None) or time.time()
+    out, by_sid, own, unpriced, seen_usd, memo = empty(), {}, {}, set(), False, {}
+
+    def prior(s):                               # read only for a session without transcripts
+        if "p" not in memo:
+            memo["p"] = _prior(job, m)
+        return memo["p"].get(s)
+
+    for sid, recs in by.items():
+        c, usd, mine, ctx = _session(sid, recs, m.get("cwd"), lo, hi, unpriced, prior)
+        if not (sum(c) or usd):
             continue
-        inp, cache_write, cache_read, output = s.counters()
-        if not (inp or cache_write or cache_read or output):
-            continue
-        out["input"] += inp
-        out["cache_write"] += cache_write
-        out["cache_read"] += cache_read
-        out["output"] += output
-        sid = session_id(path)
-        if s.result is not None:        # a resumed session's `total_cost_usd` is its running total: the largest counts
-            seen_usd = True
-            by_sid[sid] = max(by_sid.get(sid, 0.0), s.usd)
-        else:
-            by_sid.setdefault(sid, 0.0)
-        last = [v for v in s.ctx if v is not None]
-        if last:
-            out["ctx"] = max(out["ctx"], last[-1])
+        for k, v in zip(("input", "cache_write", "cache_read", "output"), c):
+            out[k] += v
+        seen_usd = seen_usd or usd is not None
+        by_sid[sid], own[sid] = usd or 0.0, mine or 0.0
+        out["ctx"] = max(out["ctx"], ctx)
     if not by_sid:
         return None
     out["sessions"] = len(by_sid)
     out["total"] = sum(out[k] for k in FIELDS)
-    out["usd_by_session"] = by_sid
+    out["usd_by_session"], out["usd_own_by_session"] = by_sid, own
     out["usd"] = sum(by_sid.values()) if seen_usd else None
+    if unpriced:
+        out["usd_note"] = "no price for " + ", ".join(sorted(unpriced)) + ": those tokens are not in usd"
+    elif not seen_usd:
+        out["usd_note"] = "no session reported a cost and no message names a priced model"
     return out
+
+
+def stored(job):
+    """What the runner adds to `result.json` at the job's end: {"usage": ...}, or {"usage_note": why} when the job has
+    no session to count (never started, or its child wrote nothing)."""
+    u = measure(job)
+    if u is not None:
+        return {"usage": u}
+    return {"usage_note": "no usage: the job has no session file with a message or result"
+            + ("" if job.meta.get("kind") != "beacon" or isinstance(job.meta.get(BEFORE_KEY), list)
+               else " (its sessions were not recorded at its start)")}
+
+
+def _session(sid, recs, cwd, lo, hi, unpriced, prior=None):
+    """(counters (in, cw, cr, out) of this job, the session's usd (running total) or None, this job's own usd or None,
+    last main-thread context) of one session's files of this job. With Claude Code's transcripts: every message of
+    the job's stream files plus the transcript's (subagents' too) from the job's time, each id once, counted and
+    priced as the transcript records it (own); the running total is that or Claude Code's `total_cost_usd`, the
+    larger (an unpriced model, earlier jobs of a resumed session). Without: the last `result` with `modelUsage` (a
+    running total over the session's life: all turns, subagents and, resumed, earlier invocations) less the running total
+    before this job (`prior(sid)`, `_prior`), else each file's `usage` (an older Claude Code: its last turn), plus the
+    messages no result covers, priced."""
+    res = [r.result[0] for r in recs if r.result]
+    stream = {}
+    for r in recs:
+        for k, v in r.msgs.items():
+            stream.setdefault(k, v)
+    tmsgs = {}
+    for p in (jobscan.transcripts(sid[4:], cwd) if sid.startswith("sid:") else []):
+        t = jobscan.scan(p)
+        if t is not None:
+            tmsgs.update(t.msgs)
+    if tmsgs:
+        ids = set(stream) | {k for k, v in tmsgs.items()
+                             if lo is not None and v[6] is not None and lo - SLACK <= v[6] <= hi + SLACK}
+        c, mine = _sum([tmsgs.get(k) or stream[k] for k in ids], unpriced)
+        usd = max(mine or 0.0, max(res)) if res else mine
+    else:
+        c, extra, base = (0, 0, 0, 0), None, prior(sid) if prior and res else None
+        cum = max((i for i, r in enumerate(recs) if r.result and r.result[1] is not None), default=-1)
+        if cum >= 0:                            # a running total: this job's share is it less the one before the job
+            b = base[1] if base and base[1] else (0, 0, 0, 0)
+            c = tuple(max(0, a - x) for a, x in zip(recs[cum].result[1], b))
+        for i, r in enumerate(recs):
+            if i < cum:                         # inside the later running total
+                continue
+            if r.result and i > cum:
+                c = tuple(a + b for a, b in zip(c, r.result[2]))
+            done = r.result[3] if r.result else 0
+            tc, tusd = _sum([v for v in r.msgs.values() if v[0] >= done], unpriced)
+            c = tuple(a + b for a, b in zip(c, tc))
+            extra = tusd if extra is None else extra + (tusd or 0.0)
+        usd = mine = extra
+        if res:
+            usd = max(res) + (extra or 0.0)
+            mine = max(0.0, max(res) - (base[0] if base else 0.0)) + (extra or 0.0)
+    main = [(v[0], k) for k, v in recs[-1].msgs.items() if v[5]]
+    last = None
+    if main:
+        k = max(main)[1]
+        last = tmsgs.get(k) or recs[-1].msgs[k]
+    return c, usd, mine, (last[2][0] + last[2][1] + last[2][2]) if last else 0
+
+
+def _sum(msgs, unpriced):
+    """(counters, usd or None when no message has a priced model) of message records."""
+    c, usd = [0, 0, 0, 0], None
+    for v in msgs:
+        c = [a + b for a, b in zip(c, v[2])]
+        p = jobscan.price(v)
+        if p is not None:
+            usd = (usd or 0.0) + p
+        elif sum(v[2]):
+            unpriced.add(v[1] if isinstance(v[1], str) else "messages naming no model")
+    return tuple(c), usd
 
 
 def empty():
     return {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0, "total": 0, "usd": None, "sessions": 0,
-            "ctx": 0, "usd_by_session": {}}
+            "ctx": 0, "usd_by_session": {}, "usd_own_by_session": {}}
 
 
 def clean(u):
@@ -116,12 +244,15 @@ def clean(u):
     usd = _num(u.get("usd"))
     out["usd"] = usd if usd is not None and usd >= 0 else None
     out["total"] = sum(out[k] for k in FIELDS)
-    by = u.get("usd_by_session")
-    if isinstance(by, dict):
-        for k, v in by.items():
-            v = _num(v)
-            if isinstance(k, str) and v is not None and v >= 0:
-                out["usd_by_session"][k] = v
+    if isinstance(u.get("usd_note"), str):
+        out["usd_note"] = u["usd_note"][:300]
+    for f in ("usd_by_session", "usd_own_by_session"):
+        by = u.get(f)
+        if isinstance(by, dict):
+            for k, v in by.items():
+                v = _num(v)
+                if isinstance(k, str) and v is not None and v >= 0:
+                    out[f][k] = v
     return out
 
 
@@ -147,19 +278,25 @@ def of_job(job, st=None):
 
 def add(a, b):
     """The sum of two usages (None counts as nothing; both None: None). A session in both (a job resuming another
-    job's session, `ccbridge resume`) counts once: its cost is the larger running total, its counters add (each
-    invocation reports its own)."""
+    job's session, `ccbridge resume`) counts once: its cost is the larger of its running totals (`usd_by_session`)
+    and the sum of each job's own spend (`usd_own_by_session`: a stopped later job has no running total; a usage
+    stored before it existed adds none), its counters add (each job counts its own)."""
     if a is None or b is None:
         return a if b is None else b
     out = {k: a[k] + b[k] for k in FIELDS + ("total",)}
     ba, bb = a.get("usd_by_session") or {}, b.get("usd_by_session") or {}
+    own = dict(a.get("usd_own_by_session") or {})
+    for k, v in (b.get("usd_own_by_session") or {}).items():
+        own[k] = own.get(k, 0.0) + v
     by = dict(ba)
     for k, v in bb.items():
         by[k] = max(by.get(k, 0.0), v)
+    for k in by:
+        by[k] = max(by[k], own.get(k, 0.0))
     rest = [x["usd"] - sum(m.values()) for x, m in ((a, ba), (b, bb)) if x["usd"] is not None]   # not per session
     out["usd"] = None if a["usd"] is None and b["usd"] is None else sum(by.values()) + sum(r for r in rest if r > 1e-9)
     out["sessions"] = a["sessions"] + b["sessions"] - len(set(ba) & set(bb))
-    out["usd_by_session"] = by
+    out["usd_by_session"], out["usd_own_by_session"] = by, own
     out["ctx"] = max(a["ctx"], b["ctx"])
     return out
 

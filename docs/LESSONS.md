@@ -151,8 +151,14 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** `tests/conftest.py` fails a test when the real `~/.ccbridge/term/` has gained entries since the suite
   started; the live board and Ve's panes write there, so a suite run during Terminal use showed dozens of errors
   (21 and 31 on 29 Nov).
-- **Rule:** re-run the suite when the Terminal tab is idle before treating such errors as real. The guard stays strict
-  on purpose: a relaxed version was refused as weakening oversight.
+- **Rule (fixed 9 Dec):** `termsess.pane_dir` writes `owner.json` (its maker's ancestry, `proctree.ancestry`) into a
+  pane dir of the real home before the dir appears; the guard skips a new dir only on positive evidence: a chain
+  without this pytest (pid + start) that holds the board server (graph-server.pid, running `-m ccbridge.graphserver`)
+  or a board pane's host (state.json). A chain read by ppid stops at a double fork, so "this run absent" alone would
+  pass a detached test child (review F1). One moved by a repo rename (same inode) is not counted; an unreadable owner,
+  a chain with neither, or any other name still fails (`tests/term_guard.py`, `tests/test_term_guard_live.py`). The
+  fix needs the board restarted onto the merged code (the merge queue does it; a hand merge needs `ccbridge serve`):
+  until then a board pane still trips it, so re-run then, as before.
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
@@ -424,7 +430,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   whole suite runs on the same Mac. `tests/conftest.py`'s L1 guard compares that folder to its snapshot from the
   suite's start, so every later test errors at teardown.
 - **Showed up:** 3 Dec, 475 errors; the suite was re-run.
-- **Rule:** run live checks before or after a suite, never during one.
+- **Rule:** since 9 Dec a pane the board makes is not counted (owner.json, section above); only a board server not yet
+  restarted onto that code still trips it, so run live checks outside a suite until it is.
 
 ## Split a lazily loaded page script behind its own loader
 - **Trap:** splitting a lazily loaded file (`term.js`) and listing the parts in `index.html`: every page loaded them,
@@ -867,6 +874,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ### `Terminal guard (L1)` errors in a queue batch
 - **Showed up:** hundreds of teardown errors (`new entries in the real ~/.ccbridge/term`) after a Terminal-tab pane was
   created during the ~16 minute suite. Not a code failure: enqueue again ("A live Terminal check during a whole suite").
+  Since 9 Dec only a board server on older code causes it; errors with the board on current code mean a test leaked.
 
 ### A check script that fails at once
 - **Trap:** waiting out a long check unread. **Showed up:** a patch that did not apply cost a 17 minute wait.
@@ -898,3 +906,66 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** a file that several ledger entries name is content-addressed: one file per text, so older entries keep the
   text they pinned. A task's first script is `handoff-verify.sh`, a later text `handoff-<12 hex>.sh`, the names kept in
   task.json `handoff_scripts` (`handoff_wrap.wrap`; `test_handoff_short_verify_coach_change_keeps_older_verifies`).
+
+## 2026-12-09/10 factory flow fixes
+
+Plan t1209-224737; merge queue batches b47-b62 (`~/.ccbridge/mergeq/ccbridge/events.log`).
+
+### auto_round re-added a decision the orchestrator had taken
+- **Trap:** `auto_round` applies every reproduced review finding (`orch_auto._review`, via `review_apply`), also one the
+  orchestrator rejected as a worker proposal. **Showed up:** t1209-224838: proposal P6 rejected, review finding F2
+  re-added it.
+- **Rule:** to keep a decision, `review apply --skip F<n> --why "..."` (`cli_review`: one `--why` per `--skip`), or
+  accept that a review may re-add it.
+
+### auto_round leaves a review whose task needs the orchestrator
+- **Trap:** `_review` applies only a review that ended with every problem settled and nothing waiting (no question,
+  candidate, proposal). **Showed up:** t1210-004822: the review task ended `needs_orchestrator` after a reviewer
+  proposal the orchestrator rejected; nothing applied it.
+- **Rule:** `review apply` by hand for such a review.
+
+### Fix-round reviews by threshold found real defects
+- **Showed up:** t1209-224850 round 2 and round 3 each found a medium defect (a detached descendant leaked; the board
+  restarted mid-suite). Both passed the task's own checks.
+- **Rule:** keep the threshold policy (100 changed lines or a risk path) with `auto_round` on: a small fix round can
+  still carry a real defect.
+
+### The CLAUDE.md byte cap broke a batch of three
+- **Trap:** each of three tasks met the cap (12288) alone; together they did not. **Showed up:** merge queue b49; main
+  then sat at 12283 of 12288 bytes, so every task adding a module failed the queue.
+- **Rule:** a task that touches CLAUDE.md merges current main and runs `tests/test_claude_md.py` on the merged tree
+  before `merge enqueue`. On 2026-12-10 CLAUDE.md was trimmed once to 11881 bytes (detail moved to
+  `docs/ARCHITECTURE.md`) to leave headroom; whether to keep a standing headroom rule is REQ-27's open question, not a
+  rule yet.
+
+### Bisection blamed a flaky test that was already flaky on main
+- **Trap:** blaming a branch for a failing test. **Showed up:** b52-2: `tests/test_term_ptyhost.py::TestPtyHost::
+  test_exit_code_reported` failed 2-8 of 12 runs on main before the fix, and was blamed on a branch.
+- **Rule:** measure a failing test on main (several runs) before blaming. The queue's order-dependence detection
+  worked: b52-1 and b54-1 named `tests/test_webruns_incremental.py` (`mergeq_run`: `order_dep`).
+
+### review_need counted code a merge of main brought in
+- **Trap:** the fix-round delta counted a staged merge of main: 1373 lines for a 3-line round, so the threshold fired.
+  **Showed up:** before t1210-021407.
+- **Rule:** the own-change delta (`ccbridge/review_delta.py`, used by `review_need`;
+  `tests/test_review_delta_main.py`). On an older ccbridge: `review skip --why`.
+
+### Job usage was undercounted, and the board double counted
+- **Trap:** `ccbridge job usage` missed subagent transcripts and extra sessions, priced stopped jobs at 0, and priced
+  1-hour cache writes at the 5-minute rate; the board counted a resumed session's cumulative `modelUsage` again.
+  **Showed up:** the agent-usage-coach trial on this run's jobs.
+- **Rule:** fixed in t1209-234652: `ccbridge/jobscan.py` (`PRICES` with a 1-hour write column, every session and
+  subagent, stopped jobs priced from the transcript or stream; the table matches the coach's `prices.py`, checked
+  2026-12-10). Tests: `tests/test_job_usage_complete.py` (`test_usage_stopped_job_priced_from_transcript`,
+  `test_usage_sessions_resumed_session_split_by_job_time`).
+
+### Orchestrator shell traps
+- **Trap:** zsh aborts the whole command line on an argument starting with `=` (`echo ====`); a scratch folder under
+  `~/.ccbridge/scratch` was reused (an old `guard-base` existed); `git add -N .` in a worker's tree marks beacon's
+  wiring files intent-to-add.
+- **Rule:** no argument starting with `=`; a new scratch folder name every time; never `git add -N .` in a worker's tree.
+
+### The agent-usage-coach handoff verify is transparent
+- **Checked:** the handoff verify wrapper (`handoff_wrap`) keeps the exit code, so the orchestrator's re-verifies
+  through it agree with a direct run (`test_g9fix_verify_failing_coach_never_changes_the_exit_code`). Nothing to change: the wrapper is
+  transparent, so no new rule is needed.

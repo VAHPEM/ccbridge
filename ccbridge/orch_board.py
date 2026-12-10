@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               resources, stream, tasks)
+               resources, review_need, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -242,6 +242,9 @@ def _board_items(cfg, include_done, factory):
         if dw:      # a plan's decision warnings: one count line here, one signal (tick / watch line) per warning
             dl = f"{len(dw)} decision warning(s): `ccbridge plan decisions {t.id}`"
             a, sig = (f"{a}; {dl}" if a else dl), sorted(set(sig if a else ()) | {s for s, _ in dw})
+        rn = _review_need(cfg, t, v, ts, rcache)
+        if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
+            a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
@@ -249,7 +252,7 @@ def _board_items(cfg, include_done, factory):
         if a:
             todo.append(f"  {v['id']}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "decisions": dict(dw)})
+                          "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {}})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
@@ -281,6 +284,20 @@ def _stuck_panes():
         return termidle.stuck()
     except Exception:  # noqa: BLE001 - the pane dirs are best effort: the board never fails for them
         return []
+
+
+def _review_need(cfg, t, v, ts, rcache):
+    """`review_need.warning` of a settled task, else None. `ts`: every task; {impl id: its reviews} is built once
+    per board into `rcache` (one task.json read per task, only when a task is settled)."""
+    if not review_need.settled(v) or review_need.exempt(t.data):
+        return None
+    if "reviews_of" not in rcache:
+        rcache["reviews_of"] = {}
+        for r in ts:
+            of = r.data.get("review_of")
+            if of:
+                rcache["reviews_of"].setdefault(of, []).append(r)
+    return review_need.warning(cfg, t, rcache["reviews_of"].get(t.id, []))
 
 
 def _decision_warnings(t, v, rcache):

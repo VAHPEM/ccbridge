@@ -384,11 +384,9 @@ def main(job_dir):
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
     try:                        # the job's token usage, kept with it (`task show`, the board, the token alert)
-        usage = jobtokens.measure(job)
-    except Exception:   # noqa: BLE001 - a usage never costs the job its end
-        usage = None
-    if usage is not None:
-        result["usage"] = usage
+        result.update(jobtokens.stored(job))
+    except Exception as e:   # noqa: BLE001 - a usage never costs the job its end
+        result["usage_note"] = f"usage not measured: {type(e).__name__}: {e}"[:300]
     jobs.write_json(job.p("result.json"), result)
     job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
                exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))

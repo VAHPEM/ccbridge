@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `review new` / `review apply`, the independent review loop (`orch_review`)."""
+"""CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`)."""
 from . import config, orchestrator, tasks
 from .cli_base import UsageError, read_text_arg
 
@@ -15,8 +15,9 @@ def cmd_review_new(args):
     focus = read_text_arg(args.focus_file, "focus") if args.focus_file else (args.focus or "")
     cfg = config.load()
     impl = tasks.resolve(args.task)
+    since = tasks.resolve(args.since_review) if args.since_review else None
     t, lines = orchestrator.review_new(cfg, impl, focus=focus, tests=(args.tests or "").split(), model=args.model,
-                                       window=not args.no_window)
+                                       window=not args.no_window, base=args.base or "", since_review=since)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}")
@@ -36,6 +37,12 @@ def cmd_review_apply(args):
     return 0
 
 
+def cmd_review_skip(args):
+    orchestrator.refuse_inside_worker()
+    print("\n".join(orchestrator.review_skip(config.load(), tasks.resolve(args.task), args.why)))
+    return 0
+
+
 def add_review_parsers(sub):
     pr = sub.add_parser("review", help="the independent review loop: start a review of a task, apply its findings")
     rsub = pr.add_subparsers(dest="review_cmd", required=True)
@@ -47,7 +54,17 @@ def add_review_parsers(sub):
     p.add_argument("--tests", help="related tests, space separated (\"tests/a.py tests/b.py\")")
     p.add_argument("--model", help="the reviewer's model (default: the configured worker model)")
     p.add_argument("--no-window", action="store_true", help="no viewer window")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--base", metavar="COMMIT", help="review the joined change from COMMIT (an ancestor of IMPL's "
+                                                    "HEAD, e.g. the wave's start on main) to IMPL's tree")
+    g.add_argument("--since-review", metavar="REV", help="review only the fix round: IMPL's tree now vs review REV's "
+                                                         "pre-review snapshot (the full diff as context)")
     p.set_defaults(fn=cmd_review_new)
+    p = rsub.add_parser("skip", help="record that IMPL's current tree needs no independent review (silences the "
+                                     "review-needed warning until a later change meets the threshold again)")
+    p.add_argument("task", help="the implementer's task id")
+    p.add_argument("--why", required=True, help="why no review (at least 8 characters)")
+    p.set_defaults(fn=cmd_review_skip)
     p = rsub.add_parser("apply", help="turn the review's reproduced findings into IMPL's problems, append ## Round "
                                       "N, continue IMPL, finish the review (--no-commit)")
     p.add_argument("task", help="the implementer's task id")

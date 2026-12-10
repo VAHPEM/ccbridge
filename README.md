@@ -42,6 +42,9 @@ ccbridge problem add TASK "blank lines survive the parser" --rationale "review R
 ccbridge problem set-verify TASK P3 "sh check.sh --strict" --why "the old verify passes on round-1 code"
 ccbridge review new TASK --focus "races, lost work" --tests "tests/test_x.py"   # an independent review task
 ccbridge review apply TASK --review REVIEW [--skip F2 --why "..."]   # its DEFECT demos -> problems, Round N, continue
+ccbridge review new TASK --base WAVE_START          # one review of a wave's joined change (merged tasks + TASK)
+ccbridge review new TASK --since-review REVIEW      # a fix round: only the delta since REVIEW's pre-review snapshot
+ccbridge review skip TASK --why "generated fixtures only"   # no review for this tree: silences the warning
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge merge enqueue TASK       # a repo with the merge queue on: full suite per batch, then the finish
@@ -882,6 +885,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |
 | `review new TASK [--focus T \| --focus-file F] [--tests "A B"] [--model M]` / `review apply TASK --review REV [--skip F<n> --why W]...` | the independent review loop: a review task with the findings contract; its reproduced findings become TASK's problems (verify: the demo prints FIXED + its tests), `## Round N`, TASK continued, the review finished `--no-commit` |
+| `review new TASK --base COMMIT` / `--since-review REV` / `review skip TASK --why W` | the reviewer's diff from COMMIT (an ancestor of TASK's HEAD, e.g. a wave's start) / only the fix round since REV's pre-review snapshot; skip: no review for TASK's current tree (decisions.md). A task needs a review at >= `review_min_lines` changed lines or a `review_risk_paths` glob: `tick` / `watch` / `board`, `task finish` and `merge enqueue` warn, never block |
 | `goal new\|note\|brief\|lock\|show\|list` / `req new\|take\|ask\|reply\|rule\|result\|fail\|reject\|cancel\|ack\|observe\|list\|show` / `eureka open\|close\|analyze` / `idea park\|list\|show\|promote\|drop` | research and experiments (see "Eureka") |
 | `audit run REPO [--days N]` / `audit status [REPO]` / `audit reset REPO` / `audit ack REPO` | token audit (see "Token audit"): step 1 only, prints where it wrote / each repo's audit state / automatic audits back on after auto_off / Ve answered the Ask-Ve items |
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
@@ -929,12 +933,20 @@ never at the cost of correctness (no skipped verification, no weaker review). Ev
 (`contract.TOKEN_RULES` reads the file), and the orchestrator rules (`rules.md` section 4), Eureka's (`eureka.md`
 section 10) and the plugin skill (section 7) hold it verbatim: `tests/test_tokens_rule.py` fails when one drifts.
 
-**Usage recorded.** At a job's end the runner stores its token usage in `result.json` (`usage`: input, output,
-cache read, cache write, total, `usd` = the sessions' `total_cost_usd`, sessions, the last-turn context), read by
-the board's own stream-json reader (`webusage`): a single job's `stream.jsonl`, a task job's beacon sessions
-added while it ran. A running job is measured live; a job from before this has none and shows nothing. A task sums
-its jobs, a plan its linked tasks: the board line shows `tok 1.2M $3.40`, `task show` and `digest` the full line
-(`jobtokens.py`).
+**Usage recorded.** At a job's end, however it ended (done, stopped, failed), the runner stores its token usage in
+`result.json` (`usage`: input, output, cache read, cache write, total, `usd`, sessions, the last-turn context; or
+`usage_note` saying why there is none). It counts every session the job ran (a single job's `stream.jsonl`, a task
+job's beacon sessions added while it ran: rotations, resumes) and every subagent: each assistant message once, as
+Claude Code's transcripts record it (`~/.claude/projects/...`, subagents' files too), else from the session's
+`result` (`modelUsage`: all turns and subagents) plus what came after it. `usd` is Claude Code's own
+`total_cost_usd`, or, for what no `result` covers (a stopped or lost job's last turn), the tokens priced by the table
+in `jobscan.py` (cache writes at their recorded 1-hour or 5-minute rate; a model not in the table: `usd_note`). A
+running or lost job is measured live (a lost one only up to the next job on its run or session); a job from before
+this keeps what it stored (never recomputed). A resumed session counts once: a job counts what it added (Claude Code's
+`result` totals carry the earlier invocations on `--resume`), and its cost across jobs is the larger of its running
+total and the sum of each job's own spend, so a stopped later job still adds its turns. A task sums its jobs, a plan
+its linked tasks: the board line shows `tok 1.2M $3.40`, `task show` and `digest` the full line
+(`jobtokens.py`, `jobscan.py`).
 
 **Token alert.** A task's last job above `usage_job_usd_max` (20 USD-equivalent: about half the one runaway
 session measured at 658k context, ~37 USD) or `usage_job_ctx_max` (300000: twice beacon's 150000 rotation limit,
@@ -948,7 +960,8 @@ The **Token usage** box shows each repo's last 7 days, with the total of all rep
 being spent now). A repo's detail adds the last 24 hours, the last hour and the share of interactive sessions ("Interactive
 (Terminal panes and other Claude Code sessions in this repo): 12M").
 
-- **What is counted:** the worker sessions of the runs, and every interactive Claude Code session of the repo: the
+- **What is counted:** the worker sessions of the runs (a session resumed in a later file of its run counts once: that
+  file adds only what its running total grew by), and every interactive Claude Code session of the repo: the
   transcripts in its Claude Code project folder (`~/.claude/projects/<repo path>`, or under `CLAUDE_CONFIG_DIR`) that
   Claude Code marks `entrypoint` `cli` (Terminal tab panes, including after **New conversation** or `/clear`, and
   sessions you start yourself in the repo's folder), with their subagents. Headless sessions (`sdk-cli`) are not read
@@ -1063,6 +1076,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
+| `review_min_lines` / `review_risk_paths` | `100` / ccbridge, mast, labhand globs | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
 | `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model

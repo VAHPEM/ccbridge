@@ -242,6 +242,17 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   `graph-server.pid` and the start mark naming the pid the board answers with in `X-Ccbridge-Pid`:
   `boardserver._wait_current`, `-k start_record`), not just the first sign of life.
 
+## A stale launchd run: the caller's code is older than the checkout
+
+- **Seen (10-11 Dec):** 2 of 8 merge-queue batches (b114, b137) ended "replaced the graph server running other code"
+  twice, then "started (directly: launchd's run did not answer with this code within 20s)": doctor WARN. launchd's
+  run had answered in time, but the merge runner (one long-lived process for many batches) compared it with its own
+  `graphserver.fingerprint()`, run by code imported before the fast-forward. b114 merged a new `fingerprint` itself;
+  in b137 config.json held keys the runner's old `config.DEFAULTS` did not know (`config.save` writes every default),
+  so its `config.load` refused and `plugin_files` dropped the plugins from its hash (runner.log: "unknown key(s)").
+- **Rule:** "this checkout's code" is what a fresh process computes (`graphserver.current_code()`), never a
+  long-lived caller's in-memory functions; `-k stale_launchd_run` (`tests/test_board_launchd.py`) pins it.
+
 ## macOS privacy (TCC) charges the responsible process, not the program that asks
 - **Trap:** reading a denied Apple Event as a missing grant for Terminal or Claude, or detaching a process to give it
   its own permissions.

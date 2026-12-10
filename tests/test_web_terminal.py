@@ -404,7 +404,8 @@ class Panes(unittest.TestCase):
           return [txt(c.byClass("tmsg")[0]), c.byClass("tmsg")[0].className, txt(c.byClass("tst")[0]), t.WS.all.length,
                   t.btn(c, "Start").getAttribute("disabled")];
         """)
-        self.assertEqual(out, ["Start failed: spawn failed", "tmsg", "stopped", 0, None])
+        # the failed start leaves it stopped: one read-only socket for its last screen (stopped_view), nothing more
+        self.assertEqual(out, ["Start failed: spawn failed", "tmsg", "stopped", 1, None])
 
 
 # ---------------------------------------------------------------------------------------------- split layout (FY)
@@ -519,7 +520,8 @@ class SplitLayout(unittest.TestCase):
         self.assertEqual(out["first"]["layout"], "tgrid n3")
         self.assertEqual(out["first"]["cards"], ["pane0", "pane1", "pane3"])    # panes 4-6 not shown
         self.assertIsNone(out["first"]["plus"])
-        self.assertEqual(out["first"]["ws"], ["pane=0", "pane=1"])              # exited pane 3 not restarted, 4 not attached
+        # exited pane 3 not restarted, only its last screen read (stopped_view); 4 not attached
+        self.assertEqual(out["first"]["ws"], ["pane=3", "pane=0", "pane=1"])
         self.assertEqual(out["first"]["starts"], 0)
         self.assertEqual(out["after"], ["tgrid n4", ["pane0", "pane1", "pane2", "pane3"], ""])
         self.assertEqual(out["starts"], [2])                                    # never 4, 5 or 6

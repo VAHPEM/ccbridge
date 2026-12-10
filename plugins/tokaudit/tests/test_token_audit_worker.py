@@ -11,7 +11,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_token_audit import AuditBase  # noqa: E402
 
-from ccbridge import config, contract, jobs, runner, tokaudit_state as state, tokaudit_tick, tokaudit_worker  # noqa: E402
+from ccbridge import config, contract, jobs, runner  # noqa: E402
+from ccbridge_tokaudit import tokaudit_state as state, tokaudit_tick, tokaudit_worker  # noqa: E402
 
 
 class WorkerBase(AuditBase):

@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import graphserver, tokaudit_state, webapi, webread, webruns, webusage  # noqa: E402
+from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
        "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
@@ -267,6 +267,8 @@ class TestRuns(WebBase):
                   updated="2020-01-01T00:00:00+0000")
         self.task("o-task", status="queued", repo="", created_ts=now - 86400 * 20)
         (self.runs / "a-plan" / "graph.json").write_text(json.dumps(graph(["done", "todo"], questions=1)))
+        self.assertTrue(ext.status("tokaudit")[0], ext.status("tokaudit")[1])
+        from ccbridge_tokaudit import tokaudit_state                          # importable once ext loaded it
         st = tokaudit_state.new_state(tokaudit_state.repo_key("/x/alpha"), "/x/alpha")      # alpha was audited, beta not
         st["audits"] = [{"started": now - 3600, "status": "done", "signals": ["big_context"], "ask_ve": ["a", "b"]}]
         tokaudit_state.save(st)

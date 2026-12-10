@@ -5,7 +5,9 @@
 import os
 import time
 
-from . import tasks, termalias, tokaudit_policy as policy, tokaudit_state as state, tokaudit_worker as worker
+from ccbridge import tasks, termalias
+
+from . import tokaudit_policy as policy, tokaudit_state as state, tokaudit_worker as worker
 
 FINAL_TASK = ("done", "abandoned", "failed_to_start", "lost")
 FAILED_TASK = ("failed_to_start", "lost")       # final without a change: an attention line, never "open" forever
@@ -19,7 +21,7 @@ def tick_step(cfg, now=None, alerts=None, orchestrator=None):
         return []
     now = time.time() if now is None else now
     if orchestrator is None:
-        from . import orchestrator
+        from ccbridge import orchestrator
     try:
         with state.held(wait=0):
             return _step(cfg, now, alerts or policy.default_alerts, orchestrator)

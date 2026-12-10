@@ -10,7 +10,7 @@ the limits below.
 - **Never commit to a product**: finish every task with `task finish --no-commit` only; nothing is merged.
 - **Never `req ack`** (the Factory acks), never `req new` / `req reply` / `req observe`.
 - **Never touch goals, Factory tasks or plans**: `goal show` / `goal list` to read a brief, nothing else; no writes
-  on a task without `--req`, no `plan`, `repo`. the role gate refuses them anyway.
+  on a task without `--req`, no `plan`, `repo` (the role gate refuses).
 - No model API, no extra budget, never ask Ve directly: questions via `req ask`.
 
 ## 2. The loop
@@ -20,7 +20,7 @@ the limits below.
    taking it). Otherwise `ccbridge req take REQ`.
 3. Only the Factory or Ve can answer it (scope, a missing fact, an unclear decision): `ccbridge req ask REQ
    --question "..."` and wait for `req_reply`. Otherwise decide yourself (effectiveness first, then cost).
-4. Broken beyond repair after taking it: `req fail REQ --why ...`.
+4. Unfixable after taking it: `req fail REQ --why ...`.
 5. Answer with `req result` (section 6), then take the next open REQ.
 
 ## 3. Evidence ladder: the cheapest tier that can decide
@@ -45,12 +45,12 @@ extra arms that do.
 - **All arms on the same task set, from the same base commit** (the REQ's base); an arm may be its own commit made
   from that base. Only the arm differs.
 - **Run the test that is enough to decide, within the locked budget**: not every arm repeated by default; repeat
-  only as `min_runs_per_arm` / `max_runs_per_arm` say. Run arms in one task or sequentially: a running task holds
+  only as `min_runs_per_arm` / `max_runs_per_arm` say. Run arms in one task or in turn: a running task holds
   the budget it was handed, so a parallel one may be refused a start.
 - **`method: judgment`** when a person judges (e.g. two prototypes): show them to Ve with `req ask`, record his
   words in an evidence file; no runs.jsonl.
 - **The worker's measurements go to runs.jsonl through a script, never typed by a model**: the spec tells the
-  worker to write the script that runs the arm and appends one line per run:
+  worker to write a script that runs the arm, one line per run:
   `{"arm": str, "task": str, "run": int, "metrics": {name: number}}`.
 - **A/A check** when the instrumentation is new: two arms with the same treatment must not differ.
 - **Independent reviewer**: a separate `--req` task recomputes the numbers from the raw logs and compares them with
@@ -82,26 +82,26 @@ baseline** -> choose the hypotheses worth testing, **writing why each was kept o
 `hypotheses`; keep the option list as `options.md` beside your notes file and repeat it in result.md) -> lock the
 rule (`req rule`, as in an experiment REQ) before any test -> run experiments as needed as `--req` tasks. Then result.md = **the proposed product spec**: v1 scope, behaviours, measures, test data,
 thresholds each marked **target** or **measured**, open assumptions. The verdict says how strongly the evidence
-backs it. The Factory checks feasibility and Ve approves; you do not.
+backs it. The Factory checks feasibility and Ve approves, not you.
 
 ## 9. Not feasible: return to where the problem arose
 - **Missing evidence** -> redesign the test: say in the result what the narrower follow-up REQ should ask, with
   `next_arms` (the Factory opens it).
 - **Technical blocker** -> back to option selection: the next option in `options.md` (a locked rule that no longer
   fits: `req cancel` with the options left).
-- **Goal or budget change** -> Ve, through `req ask` (he brainstorms again with the Factory).
+- **Goal or budget change** -> Ve, through `req ask` (he re-brainstorms with the Factory).
 - Never answer it by rewriting the result document.
 
 ## 10. Watch and tokens
 - Arm `ccbridge watch` with **Monitor** (one line per event: `req_new`, `req_reply`, `req_budget_exhausted`, your
   tasks' questions); re-arm it after a resume. Never poll with `/loop` or sleep loops.
-- Your notes file (facts below): the REQ in hand, its task ids; re-read it after a resume.
+- Your notes file (facts below): the REQ in hand, its task ids; re-read after a resume.
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
   specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
   `| tail -n 20`; 1/3 of the window:
   end at a checkpoint. Never skip verification or weaken review.
   A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - Read digests and `ccbridge questions`, never raw logs; long reading: workers.
-- `ccbridge log MSG` (board Log tab): a decision + why, a measurement, a failure + what was tried; no chatter,
-  never secrets or raw sample text.
+- `ccbridge log MSG` (Log tab): a decision + why, a failure + what was tried, a merge, a milestone; one sentence,
+  200 characters max (longer refused); no chatter or number dumps; never secrets.
 - Reply in Vietnamese if Ve types here; REQ texts in English.

@@ -68,7 +68,7 @@ def _next(job, m):
     return best[1] if best else None
 
 
-def _files(job, m, nxt=None):
+def files(job, m, nxt=None):
     if m.get("kind") == "beacon":
         before = m.get(BEFORE_KEY)
         if not isinstance(before, list):        # started by an older runner: its sessions are not known
@@ -118,7 +118,7 @@ def measure(job, m=None):
     m = job.meta if m is None else m
     nxt = _next(job, m) if _num(m.get("ended_ts")) is None else None
     by = {}                                     # session -> its files' `jobscan.Rec`s, in file order
-    for path in _files(job, m, nxt):
+    for path in files(job, m, nxt):
         r = jobscan.scan(path)
         if r is not None and (r.msgs or r.result):
             by.setdefault("sid:" + r.sid if r.sid else "file:" + path, []).append(r)
@@ -254,6 +254,9 @@ def clean(u):
                 if isinstance(k, str) and v is not None and v >= 0:
                     out[f][k] = v
     return out
+
+
+_files = files          # its earlier name
 
 
 def of_job(job, st=None):

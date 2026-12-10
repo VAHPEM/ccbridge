@@ -27,6 +27,7 @@ def add_parser(sub):
     p.add_argument("--level", choices=logs.LEVELS, default="info")
     p.add_argument("--source", default="claude", metavar="NAME", help="what wrote it (default: claude)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the day file's path")
-    p.add_argument("message", nargs="+", metavar="MESSAGE", help=f"the line (cut at {logs.MAX_MSG} bytes)")
+    p.add_argument("message", nargs="+", metavar="MESSAGE", help=f"the line: one sentence, at most {logs.MSG_CHARS} "
+                   "characters (longer is refused)")
     p.set_defaults(fn=cmd_log)
     return p

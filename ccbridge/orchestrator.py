@@ -55,7 +55,7 @@ from .orch_reqtasks import (  # noqa: F401,E402
     eureka_items, req_sets, reap_panes, req_task_filter, nopane_reqs, pane_alive, caller as eureka_caller
 )
 from .orch_reqclose import abandon_req_tasks, abandon_canceled as abandon_canceled_reqs  # noqa: F401,E402
-from .tokaudit_tick import tick_step as token_audit_step, items as token_audit_items  # noqa: F401,E402
+from .orch_board import token_audit_step, token_audit_items  # noqa: F401,E402
 from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines

@@ -80,6 +80,30 @@ def log_event(name, text):
         fh.write(f"{jobs.now_iso()} {text}\n")
 
 
+def log_quiet(name, text):
+    """`log_event`, best effort: the after-fast-forward path must reach the tasks' close even when the queue
+    directory refuses writes."""
+    try:
+        log_event(name, text)
+    except Exception:  # noqa: BLE001 - a lost log line never stops a close
+        pass
+
+
+FF_DONE = "fast-forward done before the restart: finished, not re-tested"
+
+
+def ff_finished(name, bid, ff, done):
+    """The one line for a batch lost after its fast-forward and finished by the next runner: events.log and the
+    board's Log tab (`ccbridge log`; a refused or failed Log write is only noted in events.log)."""
+    text = f"merge queue {name} batch {bid}: {FF_DONE} ({ff['branch']} at {ff['head'][:10]}; {len(done)} task(s))"
+    log_event(name, f"{bid}: {FF_DONE} ({', '.join(done) or 'no task left to close'})")
+    from . import logs                  # here: logs imports proctree, not needed by the board's readers of this module
+    try:
+        logs.write(text[:logs.MSG_CHARS], repo=ff.get("repo"), source="mergeq")
+    except Exception as e:  # noqa: BLE001 - the Log tab is a view; events.log holds the record
+        log_event(name, f"{bid}: Log line not written: {e}")
+
+
 def _capped(r):
     """A result within its bounds: at most FAILING_KEEP failing ids (`failing_total`: how many failed), DETAIL_MAX
     characters of detail. The suite output (`out`) holds them all."""
@@ -213,7 +237,12 @@ def ensure_runner(name):
         return []
     pid = spawn(name)
     lost = st.get("running")
-    if lost:
+    ff = (lost or {}).get("ff")
+    if ff:
+        head = str(ff.get("head") if isinstance(ff, dict) else ff)[:10]
+        log_event(name, f"batch {lost.get('id')} found without its runner after its fast-forward: finished if "
+                  f"{head} is still on its branch, else re-tested (runner {pid})")
+    elif lost:
         log_event(name, f"batch {lost.get('id')} found without its runner: re-run from the start (runner {pid})")
     return [f"merge queue {name}: runner {pid} started" + (" (re-runs a batch whose runner was gone)" if lost else "")]
 

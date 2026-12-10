@@ -115,8 +115,8 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays pending and finished-task done lines: check your notes before acting.
   Stop it before the final report. A filter on it: `command grep --line-buffered` or none.
-- `ccbridge log MSG`: a decision + why, a failure + what was tried, a merge, a milestone; one sentence, max
-  200 characters (longer refused); no chatter or number dumps.
+- `ccbridge log --kind merge|decision|problem|milestone|needs-ve MSG` (progress hidden): plain English
+  for a reader who knows no internal ids: what happened, why it matters
 - **Automatic round** (config `auto_round` per repo, default off): `tick`/`watch` apply a finished `review new`
   review and continue a task whose only next step is `continue`, `auto_round_grace` (120 s) after your logged decision
   (`reference.md`, section 4). Lines `<task>: auto: ...`; a failed one is not retried: do what it says. It never

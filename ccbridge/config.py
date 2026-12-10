@@ -86,10 +86,10 @@ DEFAULTS = {
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
-    # day file and per writer and day, days kept
+    # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
     "log_max_per_min": 60,
     "log_max_day_bytes": 5_000_000,
-    "log_keep_days": 14,
+    "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests plugins"},   # repo name -> suite command
@@ -284,7 +284,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
-                "worker_mcp_trim", "worker_claudeai_connectors"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home"):

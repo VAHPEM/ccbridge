@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""The "Claude" log stream: `ccbridge log` appends one JSON line `{"at", "repo", "level", "source", "msg", "by"}` to
-`<CCBRIDGE_HOME>/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, dirs 0700). Every write holds one flock
+"""The "Claude" log stream: `ccbridge log` appends one JSON line `{"at", "repo", "level", "source", "msg", "by",
+"kind"}` (`kind`: one of KINDS; lines written before it have none) to `<CCBRIDGE_HOME>/logs/<repo key>/<YYYY-MM-DD>.jsonl`
+(files 0600, dirs 0700). Every write holds one flock
 (`logs/.lock`): the per-writer rate state (`logs/.rate.json`), the day file's size check and the append (one
 `os.write` of the whole line, O_APPEND, never through a symlink) happen under it, so two writers never interleave.
 
@@ -27,6 +28,9 @@ from pathlib import Path
 from . import config, jobs, proctree
 
 LEVELS = ("info", "warn", "error")
+KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: hidden by default
+LINT_RES = (re.compile(r"\b[PF]\d+\b"), re.compile(r"\bt\d{4}-\d{6}"),
+            re.compile(r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"))
 MSG_CHARS = 200           # a message is refused above this many characters (one sentence)
 MAX_MSG = 4096            # safety byte cut of cut_message (unreachable through write: 200 chars < 4096 bytes)
 MAX_ENC = 2 * MAX_MSG     # a message's bytes in the file: a control character takes 6
@@ -224,15 +228,28 @@ def _ends_full(path):
         return False
 
 
-def _line(at, repo, level, source, msg, by):
+def lint(message):
+    """-> the first internal id in `message` (a P<n>/F<n> checklist id, a task id, a git hash), else None.
+    `ccbridge log` refuses such a line (config `log_lint`): Ve reads the Log tab without knowing internal ids."""
+    hits = [(m.start(), m.group(0)) for r in LINT_RES for m in r.finditer(message)]
+    return min(hits)[1] if hits else None
+
+
+def _line(at, repo, level, source, msg, by, kind=None):
     doc = {"at": at, "repo": repo, "level": level, "source": source, "msg": msg, "by": by}
+    if kind is not None:
+        doc["kind"] = kind
     return (json.dumps(doc, ensure_ascii=False) + "\n").encode("utf-8", "replace")
 
 
-def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None):
-    """Append one line; -> the day file's path. LogError when refused (nothing written but the one "log full" line)."""
+def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None, kind=None):
+    """Append one line; -> the day file's path. LogError when refused (nothing written but the one "log full" line).
+    `kind` None: the line has no `kind` and always shows (ccbridge's own writers: merge queue, plan priority);
+    `ccbridge log` passes one (default "progress")."""
     if level not in LEVELS:
         raise LogError(f"--level must be one of {', '.join(LEVELS)}")
+    if kind is not None and kind not in KINDS:
+        raise LogError(f"--kind must be one of {', '.join(KINDS)}")
     if not isinstance(source, str) or not SOURCE_RE.fullmatch(source):
         raise LogError("--source must be 1-64 characters of letters, digits and . _ : - (starting with a letter "
                        "or digit)")
@@ -247,7 +264,7 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
     by = by if by is not None else writer()
     now = time.time() if now is None else now
     stamp = datetime.datetime.fromtimestamp(now).astimezone()
-    line = _line(stamp.isoformat(timespec="seconds"), repo, level, source, cut_message(message), by)
+    line = _line(stamp.isoformat(timespec="seconds"), repo, level, source, cut_message(message), by, kind)
     base = _private_dir(root())
     with jobs.locked(base / ".lock"):
         if not _rate_ok(by, lim["log_max_per_min"], now):

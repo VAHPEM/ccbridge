@@ -35,7 +35,7 @@ def _main(argv):
         os.setsid()
         if os.fork() == 0:
             try:
-                p = subprocess.Popen(argv)
+                p = subprocess.Popen(argv, env=dict(os.environ))  # macOS drops XPC_SERVICE_NAME at setsid
             except OSError as e:
                 os.write(w, f"0 {127 if isinstance(e, FileNotFoundError) else 126}\n".encode())
                 os._exit(0)

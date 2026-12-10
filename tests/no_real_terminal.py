@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Pytest plugin (`tests/conftest.py` loads it): no test reaches a real Terminal window.
 
-ccbridge opens Terminal with `open -a Terminal <script>.command` (view.open_window, windows.cleanup's helper) and talks
+ccbridge opens Terminal with `open -g -a Terminal <home>/ccbridge.terminal` (winstart.open_window) and talks
 to it with `osascript` (windows.osascript, the runner's notification), always by name through PATH. This plugin puts
 `tests/no_terminal_bin/` first on this process's PATH, so every child a test starts from `os.environ` (and every
 child of those) finds the shims there instead: they exit 1 without doing anything and append the call to

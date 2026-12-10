@@ -799,13 +799,22 @@ tool calls are in the stream "Mast".
 The page lists at most 256 repos of the stream "Claude": those of tasks and the Terminal first, then the latest
 written. A repo that is not listed still opens by its link (`#/logs/claude/<repo key>`).
 
-The page: pick a stream and a repo on the left; on the right the newest lines first, 200 per page ("Older" /
-"Newest"), filters level, source / by and text. It reads once when shown and when the browser tab becomes visible
+The page: on top one large button per stream ("Claude ▾", "Mast ▾", "Orchestrators ▾"); hovering or clicking it
+(or Enter on it) drops down its repos with today's line counts (Escape, a click outside or a choice closes it); a
+stream without repos says "no logs yet". Under it the chosen repo's lines, newest first, grouped under a day heading
+("Wed 10 Dec", local date and time, Mast's UTC stamps too), 50 per page with numbered pages ("‹ Previous 1 2 3 Next ›"; the server counts the pages of a window
+of at most 1000 lines, "Older ›" opens the next window). A Claude row shows the time (HH:MM), who wrote it ("pane 2",
+pane 7 as "Eureka", a task's id as its slug, the full id on hover) and the message on one line; a click shows the
+whole message. Warn and error rows are coloured and tagged "warn" / "error". A Mast row is one summary line too, a
+click shows all its fields. Lines whose message is over 200 characters (written before the writer's limit) are hidden
+by default: "N older long lines hidden", "show them" includes them (`long=1`); nothing on disk changes. Filters:
+level, who and text. It reads once when shown and when the browser tab becomes visible
 again, then every 15 s while it is shown and visible (the board's own cadence), nothing while hidden; "Refresh" reads
 now. Everything is rendered as text. The server reads only the tail of each file (bounded bytes and files per
 request). Endpoints (read-only GET, the Terminal login cookie and an own or no `Origin` required, like the
 Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
-`GET /api/term/logs/<claude|mast|orch>/<repo key>?cursor=&level=&by=&q=` (one page; for "orch" the key is `all`,
+`GET /api/term/logs/<claude|mast|orch>/<repo key>?cursor=&level=&by=&q=&page=&long=` (one page with `page`,
+`pages`, `total`, `hidden` and `older`, the next window's cursor; for "orch" the key is `all`,
 `app` or a repo's, `level=urgent`). They sit under `/api/term/` because
 the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
 Polls are cheap: both answers carry a strong `ETag` (304 without a body when the tab sends it back and nothing changed,

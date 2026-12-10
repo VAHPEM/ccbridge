@@ -9,6 +9,7 @@ import io
 import json
 import os
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +18,9 @@ from unittest import mock
 
 from term_helpers import ServerBase, TermBase
 
-from ccbridge import cli, cli_term, graphserver, orch_base, termauth, termsess, webterm
+from ccbridge import cli, cli_term, graphserver, orch_base, proctree, termauth, termsess, webterm
+
+REAL_RUN = subprocess.run   # the tests below fake `subprocess.run` for the browser only, never for proctree's `ps`
 
 
 def _cookie_ok(header, port):
@@ -368,6 +371,8 @@ class TestTermOpen(TermBase):
         runs = []
 
         def fake_run(argv, **kw):
+            if argv[0] == proctree.PS:                          # refuse_inside_worker's own `ps`: the real one
+                return REAL_RUN(argv, **kw)
             runs.append((argv, kw.get("input")))
             return mock.Mock(returncode=0, stderr="")
         with mock.patch.object(cli_term.subprocess, "run", fake_run):
@@ -400,6 +405,8 @@ class TestTermOpen(TermBase):
         runs = []
 
         def fake_run(a, **kw):
+            if a[0] == proctree.PS:                             # refuse_inside_worker's own `ps`: the real one
+                return REAL_RUN(a, **kw)
             runs.append((a, kw.get("input")))
             return mock.Mock(returncode=0 if browser is None else 1, stderr=browser or "")
         env = {"CLAUDECODE": "1"} if claude else {}

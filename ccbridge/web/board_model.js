@@ -176,8 +176,8 @@
   //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
     side: "all", q: "", page: 1, term: null, logStream: null, logKey: null };
-  const LOG_STREAM_RE = /^(?:claude|mast)$/;
-  const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone)$/;
+  const LOG_STREAM_RE = /^(?:claude|mast|orch)$/;
+  const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone|all|app)$/;
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }

@@ -14,7 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_ccbridge import Base  # noqa: E402
+from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import boardserver, cli_autostart, config, graphserver  # noqa: E402
 
@@ -219,7 +219,8 @@ class TestBoardViaLaunchdRound2(LaunchdBase):
         import subprocess
         self.install()
         env = dict(self.env, **self.aenv, FAKE_LATENCY="1")      # launchd's `serve` starts 1 s after the kick
-        ps = [subprocess.Popen([sys.executable, "-m", "ccbridge", "serve"], env=env, cwd=str(self.tmp),
+        ps = [subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "serve"], env=env,   # P12: off any job
+                               cwd=str(self.tmp),
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for _ in range(2)]
         outs = [p.communicate(timeout=120)[0] for p in ps]
         self.assertEqual(len(self.kicks()), 1, outs)                 # the second caller waited, never `-k`ed

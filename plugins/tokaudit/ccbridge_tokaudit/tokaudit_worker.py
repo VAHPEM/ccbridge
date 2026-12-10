@@ -20,7 +20,9 @@ import re
 import uuid
 from pathlib import Path
 
-from . import config, jobs, jobtokens, resources, runner, tokaudit_docs, tokaudit_state as state
+from ccbridge import config, jobs, jobtokens, resources, runner
+
+from . import tokaudit_docs, tokaudit_state as state
 
 TITLE = "Token audit: apply safe changes"
 SECTIONS = ("Findings", "Safe changes", "Ask Ve", "Not worth it")
@@ -105,7 +107,7 @@ def brief(repo, md_path, out):
 
 def start(cfg, st, now):
     """Step 2 for `st`'s pending analysis: the job, or None when the start lock found no free slot / a busy dir."""
-    from .cli_base import find_claude
+    from ccbridge.cli_base import find_claude
     pw = st["pending_worker"]
     adir = str(state.root() / st["key"] / pw["stamp"])
     os.makedirs(adir, mode=0o700, exist_ok=True)
@@ -242,7 +244,7 @@ def followup(cfg, st, a, orchestrator):
             f"; {len(a.get('ask_ve') or [])} item(s) wait for Ve" if a.get("ask_ve") else "")
     found = tokaudit_docs.find(st["repo"], [b["fields"].get("file", "").strip("` ") for b in a["safe"]])
     spec, checklist = followup_docs(st["repo"], a["safe"], found)
-    from . import tasks
+    from ccbridge import tasks
     tid = tasks.new_id_base(TITLE)
     a["task"] = tid                              # excluded from the repo's alerts before its job starts
     state.save(st)

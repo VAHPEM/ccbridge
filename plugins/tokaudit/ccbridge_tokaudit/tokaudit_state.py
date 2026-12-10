@@ -18,7 +18,7 @@ import os
 import re
 import time
 
-from . import config, jobs, termalias
+from ccbridge import config, jobs, termalias
 
 SCHEMA = "ccbridge.tokaudit/1"
 _KEY = re.compile(r"[^A-Za-z0-9._-]+")

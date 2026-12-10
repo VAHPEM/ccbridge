@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, resources, termalias, termguard, termproject, termrepos as tr, tokaudit_state
+from . import config, ext, resources, termalias, termguard, termproject, termrepos as tr
 
 
 def spellings_of(real):
@@ -301,7 +301,7 @@ def _do_rename(real, new_name):
     again = termrestart.after_rename(stopped, aliases, dest)
     if again:
         out["restarted"] = [list(x) for x in again]
-    tokaudit_state.follow()                                 # never raises; outside the start lock (a tick's order)
+    ext.call("tokaudit", "follow")                          # never raises; outside the start lock (a tick's order)
     if kept:
         out["kept"] = kept
     return out

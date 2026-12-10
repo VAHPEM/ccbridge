@@ -27,14 +27,18 @@ PKG = Path(__file__).resolve().parent
 
 
 def fingerprint(pkg=PKG):
-    """sha256 (16 hex) over every `ccbridge/*.py` (name + bytes): any change in the package changes it."""
+    """sha256 (16 hex) over every `ccbridge/*.py` and the in-tree `plugins/**/*.py` beside it (name + bytes): any
+    change in the package or a plugin changes it."""
     h = hashlib.sha256()
-    for f in sorted(Path(pkg).glob("*.py")):
+    root = Path(pkg).parent
+    files = [(f.name, f) for f in sorted(Path(pkg).glob("*.py"))]
+    files += [(f.relative_to(root).as_posix(), f) for f in sorted((root / "plugins").rglob("*.py"))]
+    for name, f in files:
         try:
             data = f.read_bytes()
         except OSError:
             continue
-        h.update(f.name.encode() + b"\0" + data + b"\0")
+        h.update(name.encode() + b"\0" + data + b"\0")
     return h.hexdigest()[:16]
 
 

@@ -12,7 +12,9 @@ import os
 import re
 import subprocess
 
-from . import config, jobs, termctx, tokaudit_scan as scan, tokaudit_state as state
+from ccbridge import config, jobs, termctx
+
+from . import tokaudit_scan as scan, tokaudit_state as state
 
 MD_MAX = 150
 TOP = 10

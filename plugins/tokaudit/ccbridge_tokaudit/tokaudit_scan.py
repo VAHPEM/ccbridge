@@ -16,7 +16,7 @@ import os
 import re
 import time
 
-from . import jobs, tasks
+from ccbridge import jobs, tasks
 
 KEYS = (("input", "input_tokens"), ("cache_write", "cache_creation_input_tokens"),
         ("cache_read", "cache_read_input_tokens"), ("output", "output_tokens"))

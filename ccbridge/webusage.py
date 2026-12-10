@@ -35,7 +35,7 @@ import os
 import re
 import threading
 
-from . import config, jobscan, termalias, termctx, tokaudit_state, webcache, webparts, websums
+from . import config, ext, jobscan, termalias, termctx, webcache, webparts, websums
 from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -365,11 +365,9 @@ def _kept(key, series, now, hours):
 
 def _audit(repo, now, cfg, renames):
     """`cfg`: the loaded config, None when it is broken (then no repo shows its audit)."""
-    from . import tokaudit_tick          # late: it reaches jobtokens, which imports this module
-    try:
-        return tokaudit_tick.board_info(repo, cfg, now, renames) if repo and cfg is not None else None
-    except (SystemExit, Exception):      # noqa: BLE001 - never break the board
+    if not repo or cfg is None:
         return None
+    return ext.call("tokaudit", "board_info", repo, cfg, now, renames)    # never raises: never breaks the board
 
 
 def annotate(root, runs, repos, now, reals=None):
@@ -387,7 +385,7 @@ def _annotate(root, runs, repos, now, reals):
     hours = th["usage_burn_hours"]
     parts, ran, ctx = {}, {}, {}         # project -> its runs' [(sums, alert?)], their [_Sess], largest context per turn
     keys = set()                         # of `_sums`, used by this build
-    skip = tokaudit_state.excluded()     # the token audits' follow-up runs: shown, never in an alert
+    skip = ext.call("tokaudit", "excluded", default=set())   # the token audits' follow-up runs: shown, never in an alert
     where = {}                           # real repo path -> project, for the interactive sessions
     for r in runs:
         rid, project = r["id"], r["project"]

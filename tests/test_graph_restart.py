@@ -87,6 +87,20 @@ class TestGraphRestart(GraphBase):
         self.assertEqual(self.pid(), pid)
         self.assertEqual(ledgerio._probe(f"http://127.0.0.1:{self.port}/")[1], graphserver.fingerprint())
 
+    def test_graph_restart_fingerprint_covers_plugins(self):
+        root = self.home / "checkout"
+        pkg, plug = root / "ccbridge", root / "plugins" / "x" / "ccbridge_x"
+        pkg.mkdir(parents=True)
+        plug.mkdir(parents=True)
+        (pkg / "a.py").write_text("A = 1\n")
+        (plug / "b.py").write_text("B = 1\n")
+        seen = [graphserver.fingerprint(pkg)]
+        (plug / "b.py").write_text("B = 2\n")                      # a plugin-only change
+        seen.append(graphserver.fingerprint(pkg))
+        (pkg / "a.py").write_text("A = 2\n")
+        seen.append(graphserver.fingerprint(pkg))
+        self.assertEqual(len(set(seen)), 3)
+
     def test_graph_restart_changed_code_replaced(self):
         ledgerio.ensure_server(self.cfg)
         old = self.pid()

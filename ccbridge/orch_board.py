@@ -3,8 +3,8 @@
 import os
 import time
 
-from . import (config, digest, eureka_store, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               resources, review_need, stream, tasks, tokaudit_tick)
+from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
+               resources, review_need, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -74,7 +74,7 @@ def attention(v):
     """What the orchestrator has to do for this task, or None."""
     n_q, n_p = len(v["questions"]), len(v["pending"])
     st = v["status"]
-    if st == tasks.HELD:        # a token-audit follow-up: `tokaudit_tick.followup_items` is its one item
+    if st == tasks.HELD:        # a token-audit follow-up: token audit's `followup_items` is its one item
         return None
     if st == "queued":
         if v.get("waiting"):    # waiting only for a resource: not the orchestrator's move; its start is
@@ -196,6 +196,14 @@ def _eurekas(states):
     return {rid for rid, state in states.items() if state in eureka_store.OPEN} - orch_reqtasks.nopane_reqs()
 
 
+def token_audit_step(cfg):
+    return ext.call("tokaudit", "tick_step", cfg, default=[])          # no plugin: nothing to do
+
+
+def token_audit_items(cfg):
+    return ext.call("tokaudit", "items", cfg, default=[])
+
+
 def board_items(cfg, include_done=3, factory=None):
     """-> (board text, [{"id", "status", "attention", "waits_for_finish"} for each task that needs the orchestrator]).
     Read-only (the baseline of `tick` uses it).
@@ -247,8 +255,8 @@ def _board_items(cfg, include_done, factory):
                           "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {}})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
-    for i in tokaudit_tick.followup_items(live, sts) + (tokaudit_tick.items(cfg) if factory else []) + merge_items() \
-            + _stuck_panes():
+    followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
+    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes():
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:
@@ -383,7 +391,7 @@ def _tick_items(cfg, window, only=None, factory=True):
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
-        started += tokaudit_tick.tick_step(cfg)      # token audit: at most one step (README "Token audit")
+        started += token_audit_step(cfg)             # token audit: at most one step (README "Token audit")
     text, items = board_items(cfg, factory=factory)
     if factory and extra:       # a --req task's `started:` item: the same rule as its attention
         eurekas = _eurekas(_req_states())

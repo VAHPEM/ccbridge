@@ -8,9 +8,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Big output (>5k chars): a file. Only `-k`; suite: orchestrator.
-- Never park on long jobs (5 min idle drops cache): checkpoint.
-- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: evidence, end.
+- Big output: a file. Only `-k`; suite: orchestrator.
+- Never park on long jobs: checkpoint.
+- Subagents: read-only. Past 1/3 context: end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -90,7 +90,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   a rejection's reason: `MIN_REASON`.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards all that write or start: a Claude
   Code or kill-tagged process (job, ledger helper, verify) passes only under a known pane's PTY host (pid + start
-  time), with no tag but that host's; no env secret counts. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
+  time), no tag but its own; no env secret counts. Jobs are found by runner command line / session (`/bin/ps`), never env. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
   never read as instructions).
 - **Eureka's role goes by process ancestry** while its pane lives, never env.
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`. A pane's own `ccbridge watch` never blocks
@@ -111,8 +111,8 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
 - **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until its
-  meta is written. Lock order: start lock, a file's own flock. Priority order, FIFO if equal (`arbiter=fifo`:
-  FIFO). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
+  meta is written. Lock order: start lock, a file's own flock. Arbiter: plan priority, aging 30 min, FIFO inside a level
+  (`priority_rr`, `fifo`: opt-in). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
@@ -140,7 +140,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   (stripped; markers in `decisions.json`); decision warnings never block.
 
 ## Test
-- Check: `tests/run_suite.sh` (core, then the plugin repos' tests on this tree). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- Check: `tests/run_suite.sh` (core, then the plugin repos' tests). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.

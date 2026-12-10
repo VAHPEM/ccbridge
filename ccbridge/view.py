@@ -3,12 +3,11 @@
 import os
 import shlex
 import shutil
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-from . import config, jobs, stream
+from . import config, jobs, stream, winstart
 
 _COLORS = (("⚙", "36"), ("  ↳ ERROR", "31"), ("  │   ↳ ERROR", "31"), ("  ↳", "2"), ("  │   ↳", "2"),
            ("Claude:", "1"), ("  │ Claude:", "1"), ("■", "32"), ("▶", "35"), ("⛔", "31"), ("⟳", "33"),
@@ -179,13 +178,15 @@ def window_script(job, autoclose=True):
                  + WAIT_FOR_ENTER + "}\n")
     else:
         body += WAIT_FOR_ENTER
-    return "#!/bin/sh\n" + env + f"printf '\\033]0;ccbridge {job.id}\\007'\n" + body
+    return ("#!/bin/sh\n" + env + f"printf '\\033]0;ccbridge {job.id}\\007'\n"
+            + winstart.start_line(job.p("view.command")) + body)
 
 
 def open_window(job, autoclose=True):
-    """Open a Terminal window that follows the job. Uses a .command file (`open -a Terminal`),
-    which needs no Automation permission. Closing the window does not touch the job; with
-    `autoclose` the window closes itself when the job ends."""
+    """Open a background Terminal window that follows the job: view.command, started through the
+    shared ccbridge.terminal settings and launcher (winstart.py: nothing typed, no focus taken, no
+    Automation permission). Closing the window does not touch the job; with `autoclose` the window closes
+    itself when the job ends."""
     if sys.platform != "darwin":
         return False, "not macOS"
     script = job.p("view.command")
@@ -195,9 +196,5 @@ def open_window(job, autoclose=True):
     tmp.write_text(window_script(job, autoclose), encoding="utf-8")
     tmp.chmod(0o700)
     os.replace(tmp, script)
-    try:
-        r = subprocess.run(["open", "-a", "Terminal", str(script)], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError) as e:
-        return False, str(e)
-    return r.returncode == 0, (r.stderr or "").strip()
+    return winstart.open_window(script)
 

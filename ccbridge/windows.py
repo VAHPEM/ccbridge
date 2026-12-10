@@ -10,9 +10,8 @@ reported and nothing else changes; a job's result never depends on its window.
 Which windows are ccbridge's is decided by things only ccbridge produces, never by a title:
 - its tty runs `/bin/sh <ccbridge home>/jobs/<id>/view.command` (a live window, legacy ones
   waiting for Enter included), or
-- the tab is dead (no process left in it) and its scrollback holds both the line Terminal
-  types to start the script (`<ccbridge home>/jobs/<id>/view.command ; exit;`) and the viewer's
-  header `ccbridge · <id>`.
+- the tab is dead (no process left in it) and its scrollback shows the script's start and its
+  header `ccbridge · <id>`, or a start that failed (winstart.py: launch and recognition).
 Only single-tab windows are closed (Terminal cannot close one tab of several); anything uncertain
 stays open. A window is closed by its id, which Terminal never reuses, after checking that its
 tab still has the expected tty and nothing running in it.
@@ -30,6 +29,8 @@ import time
 from pathlib import Path
 
 from . import config, jobs
+from .winstart import helper_of_history as _helper_of_history, job_of_history as _job_of_history
+from .winstart import STALE_AFTER, job_of_command as _job_of_command, open_window as _open_window, start_line
 
 LIST_TABS = '''tell application "Terminal"
   set sep to character id 9
@@ -129,7 +130,7 @@ def ps_table():
 def kill_targets(views, name, prefix):
     """The pids to end for a live ccbridge window, decided from a `ps` read right now (the scan's
     snapshot may be seconds old and a pid may have been reused since): each view pid that still runs
-    `/bin/sh <prefix><its job>/view.command` on tty `name`, with its descendants on that same tty,
+    its job's view script (winstart.job_of_command) on tty `name`, with its descendants on that same tty,
     children first. None when ps fails."""
     table = ps_table()
     if table is None:
@@ -149,7 +150,7 @@ def kill_targets(views, name, prefix):
                 continue
             found.append(p)
             todo.extend(kids.get(p, []))
-        out += [p for p in found if table[p][1] == name and p not in out] + ([pid] if pid not in out else [])
+        out += [p for p in reversed(found) if table[p][1] == name and p not in out] + ([pid] if pid not in out else [])
     return out
 
 
@@ -238,54 +239,7 @@ def close_job_window(job, tty, spawn=None):
     return 0
 
 
-# --- cleanup ------------------------------------------------------------------------------------
-def _job_of_command(cmd, prefix):
-    """Job id when `cmd` is ccbridge's view script under this home (`/bin/sh <prefix><id>/view.command`)."""
-    for sh in ("/bin/sh ", "sh "):
-        if cmd.startswith(sh):
-            rest = cmd[len(sh):]
-            if rest.startswith(prefix) and rest.endswith("/view.command"):
-                jid = rest[len(prefix):-len("/view.command")]
-                if jid and "/" not in jid and " " not in jid:
-                    return jid
-    return None
-
-
-def _helper_of_history(text, cleanup_prefix):
-    """Stamp when a dead tab's scrollback shows it ran one of ccbridge's cleanup helpers of this home
-    (`<prefix><stamp>.command ; exit;` and the helper's header `ccbridge cleanup · <stamp>`)."""
-    found = None
-    tail = ".command ; exit;"
-    for line in (text or "").splitlines():
-        line = line.rstrip()
-        if line.endswith(tail) and cleanup_prefix in line:
-            stamp = line[line.rindex(cleanup_prefix) + len(cleanup_prefix):-len(tail)]
-            if stamp and "/" not in stamp and " " not in stamp:
-                if found and found != stamp:
-                    return None
-                found = stamp
-    if found and f"ccbridge cleanup · {found}" in text:
-        return found
-    return None
-
-
-def _job_of_history(text, prefix):
-    """Job id when a dead tab's scrollback shows it ran ccbridge's view script of this home."""
-    found = None
-    for line in (text or "").splitlines():
-        line = line.rstrip()
-        tail = "/view.command ; exit;"
-        if line.endswith(tail) and prefix in line:
-            path = line[line.rindex(prefix):]
-            jid = path[len(prefix):-len(tail)]
-            if jid and "/" not in jid and " " not in jid:
-                if found and found != jid:
-                    return None          # two different jobs: not one job's window
-                found = jid
-    if found and f"ccbridge · {found}" in text:
-        return found
-    return None
-
+# --- cleanup (a view script's process forms: winstart.job_of_command) ----------------------------
 
 def _kill(pid, sig):
     os.kill(pid, sig)
@@ -372,12 +326,10 @@ def helper_script(out_path, dry_run):
     env = f"export PYTHONPATH={shlex.quote(str(config.repo_root()))}\n"
     env += f"export CCBRIDGE_HOME={shlex.quote(str(config.home()))}\n"
     return ("#!/bin/sh\n" + env + "printf '\\033]0;ccbridge cleanup\\007'\n"
+            + start_line(Path(out_path).with_suffix(".command"))
             + f"echo {shlex.quote('ccbridge cleanup · ' + stamp)}\n"
             + f"{py} -m ccbridge _window cleanup --out {shlex.quote(str(out_path))}"
             + (" --dry-run" if dry_run else "") + ' --tty "$(tty)"\n')
-
-
-STALE_AFTER = 3600      # helper files older than this belong to no running cleanup
 
 
 def _unlink(*paths):
@@ -398,7 +350,7 @@ def _sweep(d, now=None):
     for f in entries:
         try:
             ours = f.name.endswith((".json", ".command")) or ".json.tmp" in f.name
-            if ours and now - f.stat().st_mtime > STALE_AFTER:
+            if ours and now - f.stat().st_mtime > STALE_AFTER:    # winstart.STALE_AFTER
                 f.unlink()
         except OSError:
             pass
@@ -421,12 +373,7 @@ def cleanup(dry_run=False, timeout=120, opener=None):
         script.write_text(helper_script(out, dry_run), encoding="utf-8")
         script.chmod(0o700)
         try:
-            if opener:
-                ok, why = opener(script)
-            else:
-                r = subprocess.run(["open", "-a", "Terminal", str(script)], capture_output=True, text=True,
-                                   timeout=20)
-                ok, why = r.returncode == 0, (r.stderr or "").strip()
+            ok, why = (opener or _open_window)(script)
         except (OSError, subprocess.SubprocessError) as e:
             ok, why = False, str(e)
         if not ok:

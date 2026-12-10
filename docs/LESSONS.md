@@ -361,7 +361,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A locked rule cannot absorb a changed requirement
 - **Trap:** answering a REQ whose locked rule no longer fits what is wanted.
 - **Showed up:** Ve delegated the human review that the rule demanded.
-- **Rule:** Eureka cancels and the Factory opens a new REQ; a second follow-up needs Ve's approval in his words.
+- **Rule:** Eureka cancels and the Factory opens a new REQ; past `eureka_followups_max` follow-ups in a chain, Ve's
+  approval in his words.
 
 ## An answer given while a job is ending may never be read
 - **Trap:** taking "answered" for "applied".

@@ -3,11 +3,12 @@
 settled it. A checklist line `decision: REQ-<n>` / `decision: no-req: <reason>` / `decision: build` under a step,
 or `ccbridge plan decide`, sets the step's marker in the plan's `decisions.json` (dossier dir; atomic write under
 its own flock). Warnings, never refusals: `unmarked` (the step's title or note has decision words and no marker),
-`req_canceled` / `req_failed` (its REQ ended without a verdict). They show in `plan new`, `problem add`,
-`req cancel`, `tick` / `watch` (signal `decision:<plan>:<step>:<warning>`, once each) and `board` (a count)."""
+`req_canceled` / `req_failed` (its REQ ended without a verdict), `req_follow_up` (inconclusive, next arms left:
+`orch_reqchain.followup_line`). They show in `plan new`, `problem add`, `req cancel`, `tick` / `watch` (signal
+`decision:<plan>:<step>:<warning>`, once each) and `board` (a count)."""
 import re
 
-from . import config, eureka_store, jobs, ledgerio, tasks
+from . import config, eureka_store, jobs, ledgerio, orch_reqchain, tasks
 from .orch_base import OperationFailed, OrchestratorError, ledger_state, refuse_inside_worker
 from .orch_problems import MIN_REASON
 
@@ -218,7 +219,8 @@ def step_warnings(plan_id, sid, title, note, entry, reqs):
         return [(f"req_{st}", f"decision {plan_id}: {sid} is marked {entry['req']}, now {st}"
                               + (f" ({why})" if why else "") + f": file a new REQ and ccbridge plan decide "
                               f"{plan_id} {sid} --req REQ-<n>, or --no-req \"<reason>\"")]
-    return []
+    line = orch_reqchain.followup_line(r, reqs) if r else None      # inconclusive with next arms, no follow-up
+    return [("req_follow_up", f"decision {plan_id}: {sid} is marked {line}")] if line else []
 
 
 def _needs_reqs(marks):

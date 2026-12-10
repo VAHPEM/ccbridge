@@ -88,6 +88,11 @@ A brief (Goal / Context / Scope / Targets / Done when / Hints) and
 ## 11. What a rename does from the repo's own pane
 A detached helper stops the repo's panes, moves the folder and migrates pane state and conversations.
 
+## 14. Eureka pane trouble
+`req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a turn and works another REQ): a trust
+or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart
+--repo R`; panes 1-6: Ve.
+
 ## 15. Lessons
 - Never `pkill -f` a suite: find its pid with `lsof`.
 - `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish).

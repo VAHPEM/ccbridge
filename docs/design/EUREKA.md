@@ -51,15 +51,20 @@ named check).
 | `req fail REQ --why W` | | Eureka | open -> failed |
 | `req reject REQ --why W` | | Eureka | submitted -> rejected (question not answerable) |
 | `req cancel REQ --why W` | | Factory or Eureka | open -> canceled |
-| `req ack REQ (--task T \| --none) --why W` | mutually exclusive group, required | Factory | 0 `REQ-<n> acked: task T\|none: why`; 2 REQ not terminal, second ack (prints the first: `already acked <at>: task T / none: <why>`), T is a `--req` task |
+| `req ack REQ (--task T \| --none) --why W [--no-follow-up WHY]` | mutually exclusive group, required; `--no-follow-up` (>= `MIN_REASON`) only with `--none`, inconclusive REQ | Factory | 0 `REQ-<n> acked: task T\|none: why[; no follow-up: WHY]`; 2 REQ not terminal, second ack (prints the first: `already acked <at>: task T / none: <why>`) unless it only adds `--no-follow-up` to an ack without one, T is a `--req` task |
 | `req observe REQ --metric M --value V [--task T]` | `--value` type=float | Factory | appends one line to observations.jsonl; 2 REQ not completed |
 | `req list [--repo R] [--open] [--json]` | | anyone (read) | 0 |
 | `req show REQ [--json]` | | anyone (read) | 0; 2 unknown |
 
 **Follow-up REQs** (`--follow-up REQ`): the previous REQ is of the same repo, terminal, with verdict `inconclusive`.
-Ve's approval (`--approved-by ve --words W`, recorded as `approval`) is needed for a follow-up of a follow-up, a budget
-above the config default, or a second follow-up of the same REQ (a non-canceled sibling). The previous REQ is part of
-the idempotency key.
+A **chain** is a root REQ and every REQ reachable from it through `follow_up_of`, canceled ones not counted
+(`orch_reqchain`). Up to config `eureka_followups_max` (default 3) follow-ups per chain open without Ve's words,
+siblings and follow-ups of follow-ups alike; the next one, or a budget above the config default, needs Ve's approval
+(`--approved-by ve --words W`, recorded as `approval`); the refusal names the chain, its count and the limit. The
+previous REQ is part of the idempotency key. result.json may carry `next_arms` (`[{"name", "value", "why"}]`, checked
+by `req result`, copied to req.json, shown by `req show`); an inconclusive REQ with next arms, follow-ups left, no
+follow-up and no `req ack --none --no-follow-up WHY` gets a warning (`req:follow_up` in the Factory's REQ item;
+`req_follow_up` on a plan step marked with it): never a refusal.
 
 **Judgment results** (rule `method: judgment`): no analysis; `--evidence FILE` (what was shown, who judged, the
 choice) is copied to `evidence/judgment.md`, its hash recorded as `judgment_sha256`; the verdict is free. A discovery
@@ -164,7 +169,7 @@ list[str]` (closes, through the endpoint, a pane whose repo has had no open REQ 
 - `reqs/<R>/rule.json`: `{"method": "stats" (default)|"judgment", "primary": {"metric", "direction": "lower"|"higher", "min_effect": number|"<n>%"}, "guardrails": [{"metric", "direction", "max_regression": number|"<n>%"}] (optional), "min_runs_per_arm": int>=2, "max_runs_per_arm": int (default min), "looks": [ascending run counts in min..max, last = max] (default [max]), "arms": [>=2 distinct], "baseline_arm", "confidence": 0<c<1 (default 0.95), "seed": int, "task_set": str, "hypotheses": [{"id", "text", "kept": bool, "why"}]}`
   (stored 0444; unknown keys refused; `guardrails` optional; `hypotheses` non-empty, at least one kept). With `method: judgment`, `primary`, `min_runs_per_arm`, `seed` and `task_set` are optional.
 - `reqs/<R>/analysis.json`: `{"rule_sha256", "runs_sha256", "arms": {arm: {metric: {"n", "mean", "median", "stdev"}}}, "primary": {"metric", "baseline", "vs": {arm: {"pairs": n, "mean_diff", "rel_diff", "ci": [lo, hi], "confidence", "improves": bool, "beyond_min_effect": bool}}}, "guardrails": [{"metric", "arm", "regression", "limit", "ok"}], "min_runs_ok": bool, "aa": bool, "suggested_verdict": "adopt"|"reject"|"inconclusive"|"continue", "best_arm": str|null (adopt only), "look": {"index" (1-based; 0 = before the first), "runs_per_arm", "final"}, "reasons": [str]}`; `primary.vs.<arm>` also has `min_effect` (absolute) and `aa`; `ci`, `mean_diff`, `rel_diff`, `limit`, `regression` may be null
-- `reqs/<R>/result.json` (optional, Eureka): `{"verdict", "summary", "predictions": [{"metric", "value", "conditions": {"model", "claude_version", "repo", "task_type"}}]}`; `result.md` free text (discovery: the proposed product spec).
+- `reqs/<R>/result.json` (optional, Eureka): `{"verdict", "summary", "predictions": [{"metric", "value", "conditions": {"model", "claude_version", "repo", "task_type"}}], "next_arms": [{"name", "value", "why"}]}`; `result.md` free text (discovery: the proposed product spec).
 - `reqs/<R>/evidence/judgment.md` (judged results only).
 - `ideas/<I>/idea.json`: `{"id": "I-<n>", "repo", "from_task", "text", "state": "parked"|"promoted"|"dropped", "created", "updated", "req", "why"}`.
 - pane dir `role.json`: `{"role": "eureka", "repo": "/real/path"}` (the pane's role record; the PTY host deletes spec.json once read).

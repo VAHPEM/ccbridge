@@ -11,7 +11,7 @@ import os
 import shutil
 import time
 
-from . import config, eureka_pane, eureka_store as store, jobs, tasks, worktree
+from . import config, eureka_pane, eureka_store as store, jobs, orch_reqchain as chain, tasks, worktree
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -362,7 +362,7 @@ def _next_step(rid, r):
     if r.get("state") == "completed" and v == "reject":
         return f"waiting tasks keep the old approach, {ack} --none --why ..`"
     if v == "inconclusive":
-        return f"stop, ask Ve or ONE `req new --follow-up {rid}`, {ack} --task T|--none --why ..`"
+        return f"`req new --follow-up {rid}` (else ask Ve), {ack} --task T|--none --why ..`"
     return f"the default stands, {ack} --task T|--none --why ..`"
 
 
@@ -384,7 +384,7 @@ def _waiting(rid, all_t):
 def eureka_items(cfg, role="factory", repo=None) -> list:
     """Watch / board items of REQs (and, for the Factory, freshly locked goals): {"id", "status", "attention",
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
-    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked, req:wiring (`eureka_pane`). Eureka
+    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked, req:wiring, req:follow_up. Eureka
     (its repo only): req:new, req:reply:<k>, req:budget."""
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
@@ -397,7 +397,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
         rid, st = r["id"], r.get("state")
         if role == "eureka" and os.path.realpath(r.get("repo") or "") != real:
             continue
-        name, lines = os.path.basename(r.get("repo") or ""), {}
+        name, lines = os.path.basename(r.get("repo") or ""), chain.lines(r, reqs, cfg) if role == "factory" else {}
         inputs = r.get("input") or []
         if st in store.OPEN and r.get("tasks") and exhausted(r):      # no task yet: nothing used
             lines["req:budget"] = (f"{rid}: req_budget_exhausted: {_budget_text(r)}: Eureka returns inconclusive "

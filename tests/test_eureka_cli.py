@@ -676,23 +676,15 @@ def test_follow_up_req_records_and_needs_inconclusive(env, capsys):
     assert code == 2 and "--follow-up" in err
 
 
-def test_follow_up_req_second_needs_ve(env, capsys):
+def test_follow_up_of_a_follow_up_opens_within_the_chain_limit(env, capsys):
+    """A follow-up of a follow-up no longer needs Ve's words by itself (chain limit: tests/test_req_followup_chain)."""
     rid, t = _inconclusive(env, capsys)
     fid, _ = _inconclusive(env, capsys, ("--follow-up", rid))
-    assert store.read_req(fid)["follow_up_of"] == rid
-    new = ("req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Third try?", "--decision", "d?",
-           "--from-task", t, "--default", "keep", "--follow-up", fid)
-    n = len(store.all_reqs())
-    code, _, err = run(capsys, *new)
-    assert code == 2 and f"{fid} is itself a follow-up of {rid}" in err and "--approved-by ve" in err
-    code, _, err = run(capsys, *new, "--approved-by", "ve", "--words", "  ")
-    assert code == 2 and len(store.all_reqs()) == n
-    code, out, err = run(capsys, *new, "--approved-by", "ve", "--words", "ok, one more")
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Third?",
+                         "--decision", "d?", "--from-task", t, "--default", "keep", "--follow-up", fid)
     assert code == 0, err
     d = store.read_req(out.split()[0])
-    assert d["follow_up_of"] == fid
-    assert (d["approval"]["by"], d["approval"]["words"]) == ("ve", "ok, one more")
-    assert d["approval"]["for"] == [f"{fid} is itself a follow-up of {rid}"] and d["approval"]["at"]
+    assert (d["follow_up_of"], d["approval"]) == (fid, None)
 
 
 def test_follow_up_req_budget_above_default_needs_ve(env, capsys):
@@ -712,29 +704,26 @@ def test_follow_up_req_budget_above_default_needs_ve(env, capsys):
     assert d["budget"]["sessions"] == 12 and d["approval"]["for"][0] == "the budget is above the config default"
 
 
-def test_follow_up_req_second_sibling_needs_ve(env, capsys):
+def test_follow_up_req_siblings_count_in_the_chain(env, capsys):
+    """A second follow-up of one REQ is no longer refused on its own: siblings count inside the chain's limit."""
     rid, t = _inconclusive(env, capsys)
 
     def new(q, *extra):
         return run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", q, "--decision",
                    "d?", "--from-task", t, "--default", "keep", "--follow-up", rid, *extra)
-    code, out, err = new("Retry one?")
-    assert code == 0, err
-    first = out.split()[0]
+    ids = []
+    for q in ("Retry one?", "Retry two?", "Retry three?"):
+        code, out, err = new(q)
+        assert code == 0, err
+        ids.append(out.split()[0])
     n = len(store.all_reqs())
-    for q in ("Retry two?", "Retry three?"):                                  # reworded siblings: refused
-        code, _, err = new(q)
-        assert code == 2 and f"{rid} already has a follow-up ({first})" in err and "--approved-by ve" in err
     code, _, err = new("Retry one?", "--base", "HEAD")                       # same key: still the first
-    assert code == 0
-    assert len(store.all_reqs()) == n
-    code, out, err = new("Retry two?", "--approved-by", "ve", "--words", "one more, last")
+    assert code == 0 and len(store.all_reqs()) == n
+    code, _, err = new("Retry four?")
+    assert code == 2 and f"chain {rid} has 3 follow-up(s) ({', '.join(ids)}), limit 3" in err
+    assert run(capsys, "req", "cancel", ids[0], "--why", "asked the wrong way")[0] == 0
+    code, out, err = new("Retry four?")                                       # a canceled one does not count
     assert code == 0, err
-    d = store.read_req(out.split()[0])
-    assert d["approval"]["for"] == [f"{rid} already has a follow-up ({first})"]
-    assert run(capsys, "req", "cancel", first, "--why", "asked the wrong way")[0] == 0
-    code, _, err = new("Retry four?")                                         # the approved sibling still counts
-    assert code == 2 and d["id"] in err
 
 
 def test_follow_up_req_other_repo_refused(env, capsys, tmp_path):

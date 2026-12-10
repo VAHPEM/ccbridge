@@ -13,10 +13,11 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
-from test_mast_repo_test_wiring import WIRES, RepoTestBase  # noqa: E402
+import plugin_checkouts  # noqa: E402
+from mast_task_bases import WIRES, RepoTestBase  # noqa: E402
 
-from ccbridge import mast_repotest, orch_finish, tasks, worktree  # noqa: E402
+from ccbridge import orch_finish, tasks, worktree  # noqa: E402
+mast_repotest = plugin_checkouts.mast("mast_repotest")
 
 REPO_TEST = {"mast_auto": {"on": True, "repo_test": {"hosts": ["kali"]}}}
 IDENT = {"name": "t", "email": "t@x"}

@@ -35,7 +35,10 @@ class TestNoRealTerminal(Base):
         self.assertIn("could not open the helper Terminal window", p.stdout + p.stderr)
         log = os.environ[no_real_terminal.LOG_ENV]
         [call] = no_real_terminal.calls(log)
-        self.assertTrue(call.startswith("open -a Terminal "), call)
+        self.assertEqual(call, "open -g -a Terminal %s" % (self.home / "ccbridge.terminal"))  # the shared settings
+        spool = self.home / "window-requests"    # a request was queued for the launcher, then removed: open failed
+        self.assertTrue(spool.is_dir())
+        self.assertEqual(sorted(spool.iterdir()), [])
         open(log, "w").close()
 
     def test_no_real_terminal_guard_fails_a_test_that_reaches_osascript_or_open(self):

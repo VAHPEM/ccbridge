@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows
+from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -215,7 +215,10 @@ def cmd_doctor(args):
     except OSError as e:
         row("FAIL", "jobs dir", str(e))
     if sys.platform == "darwin":
-        row("OK" if shutil.which("open") else "WARN", "Terminal windows", "open -a Terminal <job>/view.command")
+        level, detail = winstart.doctor_row(shutil.which)
+        row(level, "Terminal windows", detail)
+        level, detail = winprofile.profile_drift()
+        row(level, "Terminal profile", detail)
     try:
         bhome, bpy = orchestrator.beacon_paths(cfg)
         p = subprocess.run([bpy, "-c", "import mcp, beacon.ledger as l; print('mcp ok; orchestrator actor:', "

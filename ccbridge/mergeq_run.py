@@ -29,7 +29,7 @@ class Run:
     def __init__(self, cfg, name, bid, repo, branch):
         self.cfg, self.name, self.id, self.repo, self.branch = cfg, name, bid, repo, branch
         self.dir = mergeq.qdir(name)
-        self.wt, self.n, self.out, self.order_dep = self.dir / "wt", 0, None, None
+        self.wt, self.n, self.out, self.order_dep, self.ff = self.dir / "wt", 0, None, None, None
         (self.dir / "runs").mkdir(parents=True, exist_ok=True, mode=0o700)
 
     def note(self, text):
@@ -283,21 +283,80 @@ def _merge(run, base, entries, tested):
     if mp.rev(run.repo, run.branch) != tested["head"]:
         run.note(f"{run.branch} is not the tested {tested['head'][:10]} after the fast-forward: check {run.branch}")
     out = run.dir / "runs" / f"{run.id}-{run.n}.out"
+    ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
+          "branch": run.branch, "out": str(out), "commits": {e["task"]: e["commit"] for e in entries}}
+    run.ff = ff                         # a runner error from here on: finish, never `failed` (`_work`)
+    try:
+        mergeq.update(run.name, lambda st: st["running"] and st["running"].update(ff=ff))  # a restart: finish
+    except Exception as ex:  # noqa: BLE001 - the record only serves crash recovery: close now all the same
+        mergeq.log_quiet(run.name, f"{run.id}: fast-forward record not written ({ex}): closing the batch now")
+    _close(run.cfg, run.name, run.id, entries, ff, len(entries))
+    return []
+
+
+def _close(cfg, name, bid, entries, ff, n, after=""):
+    """Each entry finished after main was fast-forwarded to `ff["head"]` (a task already done: only told)."""
+    err = None
     for e in entries:
-        line = (f"merged into {run.branch} (batch {run.id}, {len(entries)} task(s), {run.branch} fast-forwarded to "
-                f"the tested {tested['head'][:10]}, suite {out})")
+        line = (f"merged into {ff['branch']} (batch {bid}, {n} task(s), {ff['branch']} fast-forwarded to "
+                f"the tested {ff['head'][:10]}{after}, suite {ff['out']})")
         try:
             t = tasks.resolve(e["task"])
-            lines = orchestrator.finish_close(t, run.cfg, ["merge queue: " + line],
-                                              {"commit": e["commit"], "merged": True}, queued=True)
-            run.note(f"{e['task']} finished: " + " | ".join(lines)[:600])
+            if t.status() not in tasks.FINAL:
+                lines = orchestrator.finish_close(t, cfg, ["merge queue: " + line],
+                                                  {"commit": ff["commits"][e["task"]], "merged": True}, queued=True)
+                mergeq.log_quiet(name, f"{bid}: {e['task']} finished: " + " | ".join(lines)[:600])
         except Exception as ex:  # noqa: BLE001 - the tested tree is on main: report, never undo
             line += f"; WARNING: closing the task failed: {ex}"
-            run.note(f"{e['task']}: {line}")
-        _result(run.name, e, "done", line)
-    for ln in orchestrator.restart_board(run.cfg, run.repo):      # once per batch
-        run.note(ln)
-    return []
+            mergeq.log_quiet(name, f"{bid}: {e['task']}: {line}")
+        try:
+            _result(name, e, "done", line)
+        except Exception as ex:  # noqa: BLE001 - the next entries are closed all the same; raised at the end
+            err = err or ex
+    for ln in orchestrator.restart_board(cfg, ff["repo"]):      # once per batch
+        mergeq.log_quiet(name, f"{bid}: {ln}")
+    if err:
+        raise err
+
+
+def _ff_gone(ff):
+    """Why a lost batch's recorded fast-forward cannot be trusted (None: `ff.head` holds the tested tree and is on
+    the branch, i.e. main still holds exactly what the suite passed)."""
+    try:
+        if mp.rev(ff["repo"], f"{ff['head']}^{{tree}}") != ff["tree"]:
+            return f"{ff['head'][:10]} does not hold the tested tree {str(ff['tree'])[:10]}"
+        p = worktree.git(["merge-base", "--is-ancestor", ff["head"], ff["branch"]], ff["repo"], check=False)
+        return None if p.returncode == 0 else f"{ff['head'][:10]} is no longer on {ff['branch']}"
+    except Exception as ex:  # noqa: BLE001 - cannot check: re-test (the safe side)
+        return f"fast-forward {str(ff.get('head'))[:10]} not checkable ({ex})"
+
+
+def recover_ff(name, cfg):
+    """A batch lost AFTER its fast-forward (`running.ff`, written right after `--ff-only`): its tasks are finished
+    without a suite re-run when `ff.head` still holds the tested tree and is on the branch; otherwise the record is
+    dropped and `take` re-queues the batch (re-test, as before the fast-forward). The batch's other entries (left
+    untold, e.g. untested after a bisection) go back to the queue's front. -> True when the batch was finished."""
+    st = mergeq.read(name)
+    lost = st.get("running") or {}
+    ff = lost.get("ff")
+    if not ff:
+        return False
+    bid = lost.get("id")
+    why = _ff_gone(ff) if isinstance(ff, dict) and isinstance(ff.get("commits"), dict) else "bad record"
+    if why:
+        mergeq.log_event(name, f"{bid}: found after its fast-forward, but {why}: re-test")
+        mergeq.update(name, lambda st: st["running"] and st["running"].pop("ff", None))
+        return False
+    left = mergeq.in_batch(st)
+    done = [e for e in left if e["task"] in ff["commits"]]
+    if not left:                        # killed after the last result: nothing left to finish or tell
+        mergeq.update(name, lambda st: st.update(running=None))
+        return True
+    _close(cfg, name, bid, done, ff, len(ff["commits"]), ", before the restart; not re-tested")
+    mergeq.ff_finished(name, bid, ff, [e["task"] for e in done])
+    requeue_front(name, [e for e in left if e["task"] not in ff["commits"]])
+    mergeq.update(name, lambda st: st.update(running=None))
+    return True
 
 
 def main(name):
@@ -321,22 +380,51 @@ def _work(name):
     mergeq.update(name, lambda st: st.update(runner=me))
     while True:
         cfg = config.load()
+        try:
+            recover_ff(name, cfg)           # a batch lost after its fast-forward: finished, not re-tested
+        except Exception as ex:  # noqa: BLE001 - `take` re-queues it: re-tested, as before the fast-forward
+            traceback.print_exc()
+            mergeq.log_event(name, f"recovery of a fast-forwarded batch failed ({ex}): re-test")
         entries, bid = take(name, int(cfg.get("merge_batch") or 3))
         if not entries:
             return
-        since, run = time.time(), None
+        since, run, keep = time.time(), None, False
         try:
             run = Run(cfg, name, bid, entries[0]["repo"], entries[0]["base_branch"])
             run.note(f"started: {', '.join(e['task'] for e in entries)}")
             run_batch(run, entries)
         except Exception as ex:  # noqa: BLE001 - a broken batch must not loop the runner forever
             traceback.print_exc()
-            mergeq.log_event(name, f"{bid}: runner error: {ex}")
-            _fail_pending(name, entries, since, f"merge queue error: {ex}")
+            mergeq.log_quiet(name, f"{bid}: runner error: {ex}")
+            ff = getattr(run, "ff", None)
+            keep = _after_ff_error(name, cfg, bid, entries, since, ff, ex) if ff else False
+            if not ff:
+                _fail_pending(name, entries, since, f"merge queue error: {ex}")
         finally:
             if run is not None:
                 mp.drop_worktree(run.repo, run.wt)
-            mergeq.update(name, lambda st: st.update(running=None))
+            if not keep:
+                mergeq.update(name, lambda st: st.update(running=None))
+
+
+def _after_ff_error(name, cfg, bid, entries, since, ff, ex):
+    """A runner error AFTER main was fast-forwarded to the tested tree: its tasks are merged, never `failed`. The
+    batch keeps `running.ff`, so the next loop's `recover_ff` finishes it (True); if even that record cannot be
+    written, the batch's untold tasks are closed here. -> True when `running` must be kept."""
+    try:
+        mergeq.update(name, lambda st: st["running"] and st["running"].update(ff=ff))
+        mergeq.log_quiet(name, f"{bid}: error after the fast-forward ({ex}): finished by the recovery, not re-tested")
+        return True
+    except Exception as ex2:  # noqa: BLE001 - the state is not writable: close what is left directly
+        mergeq.log_quiet(name, f"{bid}: fast-forward record not written ({ex2}): closing the batch now")
+    try:
+        st = mergeq.read(name)
+        told = mergeq.told_since(st, since)
+        _close(cfg, name, bid, [e for e in entries if e["task"] in ff["commits"] and e["task"] not in told], ff,
+               len(ff["commits"]))          # only the merged entries: a bisection's untested rest is queued
+    except Exception as ex3:  # noqa: BLE001 - main holds the tested tree: report, never undo or fail the tasks
+        mergeq.log_quiet(name, f"{bid}: closing after the fast-forward failed ({ex3}): re-enqueue to finish")
+    return False
 
 
 def _fail_pending(name, entries, since, why):

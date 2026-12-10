@@ -26,6 +26,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** wait on an event (`tests/timing_gate/`: `gate` / `gate_env`, `mark_env`), never on a sleep; assert on what
   happened (an exit code, a file), keeping a wall bound only to catch a hang. Re-run a suspected load flake once
   before treating it as a bug.
+  Example (10 Dec): `test_log_orch_api_page_of_10000_under_50ms` failed at load ~16, passed alone.
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
@@ -267,6 +268,31 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - At finish, when main changed `CLAUDE.md`, teardown keeps `CLAUDE.md.beacon-bak` (it holds the old text, so it
   differs): compare it with `git show <old base>:CLAUDE.md` before deleting it.
 
+## Main moved files: stale verifies, stale test copies (Log tab run, 10 Dec)
+- **Trap:** a merge of main that MOVES files. **Showed up:** W3-T4 moved Mast's Log code to `plugins/mast/`; the task's
+  verifies and review demos still imported `logread.logmast` / `tests/test_log_mast_stream.py`; the worker could not
+  pass them and asked. **Rule:** after merging such a main, re-run every verify and demo yourself and adapt them
+  (`problem set-verify ... --allow-passing` with a why) before the worker proposes.
+- **Trap:** the same merge leaves stale test copies. **Showed up:** 12 `tests/test_mast_*.py` beside
+  `plugins/mast/tests/`: `pytest --collect-only tests plugins` stopped with "import file mismatch", so the queue's
+  suite ran nothing (review 4 caught it). **Rule:** after a merge that moves tests run
+  `python3 -m pytest --collect-only -q tests plugins | tail -n 2` (0 errors).
+- **Trap:** a core test importing a plugin test module (`from test_log_mast_stream import ...`). **Showed up:** it
+  passes only when collected with the plugin tests; alone, or on 3.9, it fails at collection. **Rule:** run each new
+  test file alone; shared fixtures live in a helper (`tests/log_mast_fixture.py`), never in a plugin test module.
+- **Trap:** main moves a second time while the first merge is staged (`git merge` is impossible). **Showed up:** the
+  recipe that worked: drop `MERGE_HEAD` / `MERGE_MSG` / `MERGE_MODE` (`git rev-parse --git-path`), `git reset --soft
+  main`, `git checkout main -- <files main changed outside the task's set>`, hand-merge overlapping docs; check that
+  `git diff --name-only main` lists only the task's files. (reference.md section 5 has the short form.)
+- **Trap:** fix-round review thresholds count a hand-made main merge as changed lines (2971, 2654 lines): with
+  `MERGE_HEAD` gone, `review_delta` falls back to the merge-base. **Rule:** `review skip --why` for pure deletions /
+  test moves; a real review for a hand port of code onto main's new layout (review 4 found the stale tests there).
+- **Trap:** SKILL.md edited by two orchestrators at once (`SKILL_MAX` forces trims on both sides). **Showed up:** a
+  `merge_conflict`. **Rule:** a task that edits SKILL.md merges main right before `merge enqueue`.
+- **Trap:** `plan` ids. **Showed up:** `ccbridge plan evidence` prints `evidence #N`; `plan propose --evidence` takes
+  that N, not an E-id; beacon refused `plan start` on a problem node (start its solution node). `plan --help`
+  lists the arguments only.
+
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
 - **Showed up:** re-arming it printed task done / job ended events that had already been handled.
@@ -305,12 +331,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** before splitting work, `rg` the tests for the names, counts and paths that change (and files to be
   deleted) and put those tests in that task's write set.
 
-## `--mast` blocks writes through a `--link` symlink
-- **Trap:** giving a `--mast` worker a `--link` path to write into.
-- **Showed up:** the link's target is outside the worktree, so the sandbox refused the write and the worker stopped
-  to ask, twice in one day.
-- **Rule:** under `--mast` a linked path is read-only. Name a real git-ignored directory inside the worktree for
-  output and copy the results out before `task finish` (`task new` warns when both flags are given).
+## `--mast` blocks writes through a `--link` symlink: moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
 ## An answer alone gives no work once every problem is settled
 - **Trap:** answering a question and then `task continue`, expecting the worker to act on the answer.
@@ -420,11 +441,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** rename with `ccbridge repo rename` (`termproject.follow` carries it; `rename.log` says what happened);
   after a rename by hand, carry the folder to the new path key yourself. A folder two repos share stays.
 
-## An automatic follow-up can break the repo's docs tests
-- **Trap:** a token-audit follow-up whose checklist checks only its own edit.
-- **Showed up:** one edited `CLAUDE.md` past its size limit.
-- **Rule:** a follow-up's checklist must include the repo's own docs tests. A token-audit follow-up now gets them
-  (`tokaudit_docs.find`, a text scan of the repo's tests); when verifying, run any docs test the scan missed.
+## An automatic follow-up can break the repo's docs tests: moved with the plugin to `~/ccbridge-tokaudit` docs/LESSONS.md
 
 ## A live Terminal check during a whole suite breaks every later test
 - **Trap:** adding entries to the real `~/.ccbridge/term/` (repo new / rename, a pane started from the board) while a
@@ -673,42 +690,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   next round retries; expire a stale claim (dead pid, or older than `CLAIM_MAX_AGE`). See `orch_reqclose._claim` and
   `test_concurrent_cancel_and_tick_abandon_once`.
 
-## Mast repo-test mode (G-9b, 2026-12-07)
-- **Trap:** calling a new gate or lab mode done on its own tests and a review, with beacon, Mast and the OS sandbox
-  never run together.
-  **Showed up:** T36 (baa1c8c) passed its tests and review R6; its first real run (T37, Kali) failed. beacon's
-  PreToolUse hook refuses an MCP call whose input names the run folder ("touches the beacon supervisor"), so
-  `<run>/mast/stage` was unreachable; and the sandbox's read deny (`vendor/`) made `git add -A` drop tracked files with
-  only a warning.
-  **Rule:** done only after one real run under beacon, Mast and the sandbox, and its tests call beacon's own hook check
-  (`test_repo_test_stage_outside_beacon_hook_lets_step2_through`,
-  `test_repo_test_harness_command_passes_beacons_guard`; both skip without beacon: read the skip count). Fix (T38,
-  8606bdf): stage in `~/.ccbridge/mast-stage/<task>/`; the snapshot starts from the base tree and adds the changed paths
-  (`test_repo_test_snapshot_hidden_tracked_file_keeps_base_blob`).
-- **Trap:** a gate message holding a value the worker must copy. **Showed up** (second real run, T37b, which otherwise
-  worked): Mast puts quote marks around a hash it saw in untrusted output, so the copied staged path was wrong.
-  **Rule:** give a rule the worker applies (`<stage>/<sha256 of the tar>.tar`, from `shasum -a 256`), never a hash to
-  copy (`test_repo_test_staged_path_gate_answer_gives_rule_not_hash`).
-- **Trap:** snapshotting a wired worktree. **Showed up** (T37b): `.mcp.json`, `.claude/beacon*`,
-  `CLAUDE.md.beacon-bak` and the worker-rules block went into the snapshot. **Rule:** harness files are named once, in
-  `ccbridge/harness.py` (T39, ec6de7c): `test_repo_test_harness_files_and_block_left_out`,
-  `test_repo_test_harness_list_is_orchestrators`.
-- **Trap:** a gate running git in the worker's repository: the worker can write its config, filters, hooks and
-  attributes. **Showed up:** R6's high finding. **Rule:** the gate's git (`ccbridge/mast_repotest.py`) drops inherited
-  `GIT_*` and sets `GIT_DIR` (a private git dir), `GIT_OBJECT_DIRECTORY` (from the `git_dir` recorded at task creation),
-  `GIT_CONFIG_NOSYSTEM`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_ATTR_NOSYSTEM`, `GIT_NO_REPLACE_OBJECTS`,
-  `GIT_NO_LAZY_FETCH`, with `-c core.hooksPath=/dev/null`, `core.fsmonitor=false`, `core.attributesFile=/dev/null`,
-  `protocol.allow=never` (`test_git_isolation_*`).
-- **Trap:** a wiring fix merged while a Mast task is open. **What the code does** (read, not run): every job start,
-  `task continue` too, calls `orch_mast._wire_mast` -> `mast.wire`. Its record argument does not freeze the first
-  wiring: it checks the earlier policy and plugin copies (sha256) and remembers what to strip. Both copies are written
-  again from the current code and the MCP entry and scalar settings replaced; list entries (allow, deny, sandbox lists)
-  are only added, never removed. Kept: the approved source policy (a change needs `--accept-policy`) and the repo-test
-  record from `task new` (hosts, commits, base, `git_dir`); the gate gets only the hosts held now
-  (`test_repo_test_gate_hosts_follow_the_holds_now`).
-  **Rule:** after the merge, let the running job end (or stop it), then `task continue`; first restart a
-  `ccbridge watch` older than the merge (it starts queued tasks with the modules it loaded). A fix that removes a list
-  entry or changes what `task new` records needs a new task.
+## Mast repo-test mode (G-9b, 2026-12-07): moved with the plugin to `~/ccbridge-mast` docs/LESSONS.md
 
 ## G-11 (2026-12-07): the merge queue and the review commands
 
@@ -970,3 +952,57 @@ Plan t1209-224737; merge queue batches b47-b62 (`~/.ccbridge/mergeq/ccbridge/eve
 - **Checked:** the handoff verify wrapper (`handoff_wrap`) keeps the exit code, so the orchestrator's re-verifies
   through it agree with a direct run (`test_g9fix_verify_failing_coach_never_changes_the_exit_code`). Nothing to change: the wrapper is
   transparent, so no new rule is needed.
+
+## Terminal windows (2026-12-10)
+
+Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens), `ccbridge/windows.py` (closes), tests
+`tests/test_winstart.py`. Ve chose: keep the `.terminal` launch with exactly one extra Terminal profile, "ccbridge".
+
+### A `.command` file is started by typing, so a stray key broke it
+- **Trap:** Terminal starts a `.command` by TYPING `<path> ; exit;` into a fresh login shell. A key pressed while the new
+  window takes focus is glued in front (`k/Users/...`): zsh finds no such file, `exit` returns 127, and a profile that
+  closes only on a clean exit leaves the window at "[Process completed]". **Showed up:** Ve's history had 5 such starts
+  (4, 9 and 10 Dec).
+- **Rule:** ccbridge never starts a window by typed text. Tests `-k stray_keystroke`.
+
+### Every opened `.terminal` file becomes a persistent profile
+- **Trap:** Terminal imports an opened settings file as a PERSISTENT profile named after the FILE (not the plist `name`
+  key). The same name with different bytes is imported again as "<name> 1", "<name> 2", ... **Showed up:** measured
+  live: per-job files added "ccbridge 1". Later (20:35-20:50): Terminal compares an opened file only with the profile
+  that has the file's EXACT name, so a leftover test profile "ccbridge" (other CommandString) made EVERY real window
+  import another identical copy ("ccbridge 2", "3", "4").
+- **Rule:** every window opens the one shared `<ccbridge home>/ccbridge.terminal` with fixed bytes. Its CommandString
+  runs the fixed launcher `<home>/ccbridge-window.sh`, which takes the window's script from the request spool
+  `<home>/window-requests` (claimed by rename, validated, then `exec /bin/sh <script>`). Tests `-k shared_launcher`,
+  `-k ccbridge_profile`.
+- Any change to the settings bytes in a later version, a stale or user-edited "ccbridge" profile adds one profile per
+  window on the user's Mac: change the bytes only when needed. The fix is the user deleting the listed profiles in
+  Terminal > Settings > Profiles; ccbridge never edits Terminal's preferences (a `ccbridge doctor` warning about stale
+  profiles is a separate task of the same plan). Trying a launch from a temporary `CCBRIDGE_HOME` also adds a profile:
+  live-test with the real home.
+
+### The window's process string is the login form, and a test mocked another
+- **Trap:** a `RunCommandAsShell` window's tty shows `login -pf <user> /bin/sh <path>`, and the script as `-sh <path>`
+  (login argv0); without `shellExitAction` 0 the window stays open after a clean exit. **Showed up:** unit tests that
+  mocked the process string missed the real `-sh` form.
+- **Rule:** take such strings from a live measurement, not from a guess. Tests `-k login_shell_form`.
+
+### Live Terminal checks are the orchestrator's, gated by command
+- **Trap:** a live check opens real Terminal windows and changes Terminal's profile list, while a whole suite snapshots
+  real state, so the two must not overlap (Ve's rule). Nothing is typed by the check. **Showed up:** an orchestrator ran one during a suite on 10 Dec (that batch still merged).
+- **Rule:** workers never open windows. The orchestrator gates a live check by command, not by eye: no running batch in
+  `ccbridge merge status` and no whole-suite pytest.
+
+### `open -g` keeps Terminal in the background
+- Measured live: the frontmost app keeps the keyboard, so no key reaches the new window (`winstart.py` opens with
+  `open -g -a Terminal`).
+
+### After `merge_failed` the branch cannot fast-forward to main
+- **Trap:** the task branch holds the queue's finish commit, so `git merge --ff-only main` cannot work (the branch and
+  main diverged). **Rule:** the staged merge: `git merge --no-commit --no-ff main`, resolve, leave staged; the next
+  enqueue makes the merge commit. A "branch contains main" verify must accept a staged merge (`MERGE_HEAD` contains
+  main, nothing unresolved), not only HEAD ancestry.
+
+### A test pinned the launch string
+- **Trap:** `tests/test_no_real_terminal.py` asserted `open -a Terminal `. **Rule:** a test that pins a launch string
+  belongs to the write set of any task that changes that launch: `rg` `tests/` for the old string before the merge queue.

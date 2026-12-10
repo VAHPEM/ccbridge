@@ -9,7 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from ccbridge import config, jobs, logmast, logread, logs, orch_base
+import plugin_checkouts
+from ccbridge import config, jobs, logread, logs, orch_base
+
+logmast = plugin_checkouts.mast("logmast")
 
 RULES = Path(__file__).resolve().parent.parent / "ccbridge" / "orchestrator_rules" / "rules.md"
 T0 = 1_700_000_000.0

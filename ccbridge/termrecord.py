@@ -46,8 +46,10 @@ def read_record():
     return {k: v for k, v in doc.items() if _ok(v)} if isinstance(doc, dict) else {}
 
 
-def _edit(fn):
+def _edit(fn, adds=False):
     from . import jobs, termsess
+    if not adds and not record_path().exists():     # nothing to drop or move: creates nothing (no term/ dir)
+        return {}
     d = termsess.term_dir()
     with jobs.locked(d / LOCK):
         rec = read_record()
@@ -72,7 +74,7 @@ def note(op, key, repo, pane, result=None):
     -> `result`, so a caller wraps its own return value."""
     try:
         if op == "add" and result == "running":
-            _edit(lambda r: _put(r, key, repo, pane))
+            _edit(lambda r: _put(r, key, repo, pane), adds=True)
         elif op == "drop" and result != "kept":
             _edit(lambda r: r.pop(rid(key, pane), None))
     except Exception as e:  # noqa: BLE001 - the record never breaks a start or a stop
@@ -115,6 +117,8 @@ def move(spellings, dest):
 def seed():
     """Add every pane running now (its host alive by `ps`), so the first reboot after this code lands works too."""
     from . import eureka_pane, termrepos, termsess
+    if not record_path().parent.is_dir():   # no pane ever ran here: nothing to seed, and a read creates no term/ dir
+        return []
     paths = set(termrepos.known_paths()) | {rp for rp, _ in eureka_pane.open_panes()}
     found = []
     for p in sorted(paths):
@@ -132,7 +136,7 @@ def seed():
                 _put(r, k, rp, n)
                 added.append((k, rp, n))
     if found:
-        _edit(edit)
+        _edit(edit, adds=True)
     return added
 
 

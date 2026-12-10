@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""REQ-21 G5: the Mast plugin (`plugins/mast/`) and `ccbridge/ext.py` are standard library only and Python 3.9
+"""REQ-21 G5: the Mast plugin (the `~/ccbridge-mast` checkout, `CCBRIDGE_MAST_SRC`) and `ccbridge/ext.py` are standard library only and Python 3.9
 code (macOS `/usr/bin/python3`). An AST scan fails on an import that is neither the standard library nor ccbridge's
 own (`ccbridge`, `ccbridge_mast`, relative, the test helpers), on `mcp`, on the PyPI package `mast` (Ve's Mast is
 reached through its CLI; the one import of it is the repo-test gate's `mast.gateway.gate`, inside `check`, run by
@@ -7,6 +7,7 @@ Mast's own gateway from the copy `<run>/mast/plugin/ccb_repotest.py`), and on 3.
 ext load on `/usr/bin/python3` itself."""
 import ast
 import importlib.util
+import json
 import os
 import subprocess
 import sys
@@ -14,8 +15,11 @@ import sysconfig
 import unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plugin_checkouts  # noqa: E402
+
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN_DIR = ROOT / "plugins" / "mast"
+PLUGIN_DIR = Path(plugin_checkouts.PATHS["mast"])
 SYSTEM_PY = "/usr/bin/python3"
 OWN = ("ccbridge", "ccbridge_mast")
 NEWER_STDLIB = ("tomllib",)          # 3.11+: imported only under try / except ImportError
@@ -139,9 +143,11 @@ class TestStdlibOnly(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home:
             env = {k: v for k, v in os.environ.items() if not k.startswith(("PYTHON", "CCBRIDGE"))}
             env["CCBRIDGE_HOME"] = home
+            with open(os.path.join(home, "config.json"), "w", encoding="utf-8") as fh:
+                json.dump({"plugins": {"mast": str(PLUGIN_DIR)}}, fh)
             code = ("import sys; from ccbridge import ext; m = ext.mast(); assert m is not None, ext.status('mast'); "
-                    "import ccbridge.mast, ccbridge.logmast, ccbridge.orch_mast; "
-                    "print(sys.version_info[:2], m.API_VERSION, ccbridge.mast is m.mast)")
+                    "import ccbridge_mast.mast, ccbridge_mast.logmast, ccbridge_mast.orch_mast; "
+                    "print(sys.version_info[:2], m.API_VERSION, ccbridge_mast.mast is m.mast)")
             p = subprocess.run([SYSTEM_PY, "-c", code], cwd=str(ROOT), env=env, capture_output=True, text=True,
                                timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stderr)

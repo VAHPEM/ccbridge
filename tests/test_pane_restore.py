@@ -132,7 +132,7 @@ def pane(e, rp, n, *, started=BOOT - 3600, ended=BOOT - 15, state="stopped", cod
         (d / "replay.bin").write_bytes(b"old output")
         os.utime(d / "replay.bin", (mtime, mtime))
     if record:
-        termrecord._edit(lambda r: termrecord._put(r, key, rp, n))
+        termrecord._edit(lambda r: termrecord._put(r, key, rp, n), adds=True)
     return key, d
 
 
@@ -218,7 +218,7 @@ def test_pane_restore_record_death_and_rules_restart_keep(env):
 def test_pane_restore_record_rename_moves(env):
     old = repo(env, "old")
     pane(env, old, 1)
-    termrecord._edit(lambda r: termrecord._put(r, old, old, 2))        # the path key form too
+    termrecord._edit(lambda r: termrecord._put(r, old, old, 2), adds=True)      # the path key form too
     new = repo(env, "new")
     termrecord.move([old], new)
     got = termrecord.read_record()
@@ -237,6 +237,24 @@ def test_pane_restore_record_delete_forget_remove(env):
     assert rec_ids() == [f"{key_of(b)}#1"]
     assert "termrecord.drop_repo([real, *aliases])" in inspect.getsource(termdelete._do_delete)
     assert "termrecord.drop_repo([path])" in inspect.getsource(termforget.forget)
+
+
+def test_pane_restore_record_reads_and_noop_edits_create_nothing(env, monkeypatch):
+    term = config.home() / "term"
+    shutil.rmtree(term, ignore_errors=True)
+    rp = repo(env, "quiet")
+    shutil.rmtree(term, ignore_errors=True)
+    termrecord.read_record()
+    termrecord.note("drop", key_of(rp), None, 2, "stopped")             # a stop with no record yet
+    termrecord.drop_repo([rp])
+    termrecord.move([rp], rp + "-new")
+    termrecord.save_watch()
+    monkeypatch.setattr(termrepos, "known_paths", lambda: {rp})
+    assert termrecord.seed() == []                                     # the board start's seed: no pane ever ran
+    termrestore.run_once(env.cfg)
+    assert not term.exists()                                           # a read-only path makes no term/ dir
+    termrecord.note("add", key_of(rp), rp, 1, "running")
+    assert rec_ids() == [f"{key_of(rp)}#1"]
 
 
 def test_pane_restore_record_seeding(env, monkeypatch):

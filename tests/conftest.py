@@ -11,10 +11,16 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
+import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
 
 _INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
+plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC: before the scrub, the real HOME
 hermetic_env.scrub(os.environ, sys.path)
+# the plugins come from the plugin checkouts, here and in every child (a user site through PYTHONUSERBASE)
+_USER_BASE = tempfile.mkdtemp(prefix="ccbridge-test-usersite-")
+atexit.register(shutil.rmtree, _USER_BASE, True)
+plugin_checkouts.setup(os.environ, _USER_BASE)
 # never the real ~/.claude: Claude Code's config dir is a temporary one (a test that needs its own sets it)
 os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PREFIX)
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
@@ -39,6 +45,13 @@ _ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it 
 import pytest  # noqa: E402
 
 
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """A missing plugin checkout: ONE line naming it and its variable (the tests that need it fail, never skip)."""
+    if plugin_checkouts.MISSING and exitstatus != 0:
+        for line in plugin_checkouts.MISSING.values():
+            terminalreporter.write_line(line, red=True, bold=True)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_launch_agent(monkeypatch, tmp_path_factory):
     """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
@@ -50,8 +63,8 @@ def _no_real_launch_agent(monkeypatch, tmp_path_factory):
 @pytest.fixture(autouse=True)
 def _no_host_bridges(monkeypatch):
     """The Mac's bridge interfaces (the Mast plugin's `mast_protect.bridge_nets`) are the host's, not the test's: none
-    by default (a test that wants some passes ifconfig text or patches `_ifconfig` itself). Kept here, not in
-    plugins/mast/tests: core tests (`test_term_secret_deny`) wire --mast in-process too."""
+    by default (a test that wants some passes ifconfig text or patches `_ifconfig` itself). Kept here, not in the
+    ccbridge-mast tests: core tests (`test_term_secret_deny`) wire --mast in-process too."""
     from ccbridge import ext
     mod = ext.mast()
     if mod is not None:

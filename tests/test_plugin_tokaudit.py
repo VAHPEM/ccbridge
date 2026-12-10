@@ -1,57 +1,29 @@
 # -*- coding: utf-8 -*-
-"""The token audit as a plugin (`plugins/tokaudit/ccbridge_tokaudit/`): its own tests (run here in a child pytest, so
-the suite keeps covering them), that core imports none of it, and what core does without it (plugin absent or
+"""The token audit as a plugin (`ccbridge_tokaudit/` of the ccbridge-tokaudit repository; its own tests run there,
+`tests/run_suite.sh` runs them against this tree): that core imports none of it, and what core does without it (plugin absent or
 broken): no tick line, no attention item, no board block, nothing excluded, `ccbridge audit` exits 2."""
 import contextlib
 import io
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
-import hermetic_env
+import plugin_checkouts
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import cli, config, ext, orchestrator, tasks, termalias, webusage  # noqa: E402
 
-PKG = ROOT / "plugins" / "tokaudit" / "ccbridge_tokaudit"
+PKG = Path(plugin_checkouts.PATHS["tokaudit"]) / "ccbridge_tokaudit"      # the checkout the suite loads
 
 
-class TestPluginTokauditSuite(unittest.TestCase):
-    def test_plugin_tokaudit_own_tests_pass(self):
-        env = dict(hermetic_env.AT_START[0] if hermetic_env.AT_START else os.environ)
-        cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "plugins/tokaudit/tests"]
-        p = subprocess.run(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                           universal_newlines=True, timeout=900)
-        self.assertEqual(p.returncode, 0, f"the token-audit plugin's tests failed; run `{' '.join(cmd[1:])}` in "
-                                          f"{ROOT}. Tail:\n{p.stdout[-6000:]}")
-
-    def test_plugin_tokaudit_one_session_keeps_the_terminal_guard_of_the_inherited_home(self):
-        """`pytest tests plugins`: the plugin conftest must not re-run tests/conftest.py (it would drop the
-        inherited CCBRIDGE_HOME from CCBRIDGE_TEST_FORBID_HOME)."""
-        with tempfile.TemporaryDirectory() as d:
-            home = os.path.realpath(d)
-            probe = ROOT / "tests" / "test_zz_guard_probe.py"
-            probe.write_text("import os\n\ndef test_probe():\n"
-                             "    open(os.environ['PROBE_OUT'], 'w').write(os.environ.get('CCBRIDGE_TEST_FORBID_HOME', ''))\n")
-            try:
-                env = dict(os.environ, CCBRIDGE_HOME=home, PROBE_OUT=os.path.join(home, "out"))
-                p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(probe),
-                                    "plugins/tokaudit/tests/test_token_audit_policy.py"], cwd=str(ROOT), env=env,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True,
-                                   timeout=300)
-                self.assertEqual(p.returncode, 0, p.stdout[-3000:])
-                self.assertIn(home, open(os.path.join(home, "out")).read().split(os.pathsep))
-            finally:
-                probe.unlink()
-
+class TestPluginTokauditCore(unittest.TestCase):
     def test_plugin_tokaudit_is_ok_and_core_imports_none_of_it(self):
         ext.reset()
         self.assertEqual(ext.status("tokaudit"), (True, ""))
@@ -167,11 +139,12 @@ class TestPluginTokauditAbsent(Without):
 
 
 class TestSuiteCommandNamesPlugins(unittest.TestCase):
-    """The moved tests must stay in every whole-suite run: each place naming ccbridge's suite command lists plugins."""
-    def test_plugin_suite_command_includes_plugins(self):
-        self.assertEqual(config.DEFAULTS["merge_suite"]["ccbridge"], "python3 -m pytest -q -p no:cacheprovider tests plugins")
+    """The plugin tests stay in every whole-suite run: each place naming ccbridge's suite command runs
+    tests/run_suite.sh (core, then each plugin checkout against the tree)."""
+    def test_plugin_suite_command_is_run_suite(self):
+        self.assertEqual(config.DEFAULTS["merge_suite"]["ccbridge"], "tests/run_suite.sh --")
         repos = json.loads((ROOT / "ccbridge" / "orchestrator_rules" / "repos.json").read_text())
-        self.assertEqual(repos["ccbridge"]["check"], "python3 -m pytest tests plugins -q")
+        self.assertEqual(repos["ccbridge"]["check"], "tests/run_suite.sh --")
 
 
 if __name__ == "__main__":

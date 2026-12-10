@@ -12,10 +12,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import Base  # noqa: E402
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
-from test_mast_rev5 import Rev5Unit  # noqa: E402
+import plugin_checkouts  # noqa: E402
+from mast_task_bases import Rev5Unit  # noqa: E402
 
-from ccbridge import mast_protect, mast_sandbox, runner, worker_sandbox  # noqa: E402
+from ccbridge import runner, worker_sandbox  # noqa: E402
+mast_protect, mast_sandbox = plugin_checkouts.mast("mast_protect"), plugin_checkouts.mast("mast_sandbox")
 
 try:
     import tomllib  # noqa: F401

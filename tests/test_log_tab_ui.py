@@ -19,7 +19,10 @@ from log_mast_fixture import ev, mast_task  # noqa: E402
 from test_web_board import BOARD_JS, NODE, ROOT, code_only, read, run_node  # noqa: E402
 from test_web_terminal import run_node as run_term_node  # noqa: E402
 
-from ccbridge import logmast, logread, logs  # noqa: E402
+import plugin_checkouts  # noqa: E402
+from ccbridge import logread, logs  # noqa: E402
+
+logmast = plugin_checkouts.mast("logmast")
 
 CFG = {"log_max_per_min": 100000, "log_max_day_bytes": 50_000_000, "log_keep_days": 14}
 LOGS_JS = os.path.join(ROOT, "ccbridge", "web", "logs.js")

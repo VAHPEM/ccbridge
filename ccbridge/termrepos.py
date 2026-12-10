@@ -290,7 +290,9 @@ def in_use(real):
     if not known(real):
         return f"not a registered or known repo: {real}"
     from . import termguard
-    if _inside(str(config.repo_root()), real) or termguard.same(real, os.path.expanduser("~")):
+    from .ext import plugin_dirs
+    own = [str(config.repo_root())] + [d for _, d in plugin_dirs()]      # the plugins the bridge loads too
+    if any(_inside(p, real) for p in own) or termguard.same(real, os.path.expanduser("~")):
         return f"{real} holds ccbridge's own code or is the home folder"
     from . import jobs, tasks
     def near(p):                                            # inside the repo, or the repo inside it

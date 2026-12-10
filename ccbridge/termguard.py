@@ -91,6 +91,8 @@ def protected():
            (config.jobs_dir(), "ccbridge's jobs"),
            (cfg.get("worktrees_dir") or home / "worktrees", "ccbridge's worktrees"),
            ("~/.claude", "~/.claude"), (tr.claude_projects().parent, "Claude Code's config")]
+    from . import ext
+    out += [(d, f"ccbridge's {n} plugin") for n, d in ext.plugin_dirs(cfg)]
     return [(_real(p), label) for p, label in out if p]
 
 

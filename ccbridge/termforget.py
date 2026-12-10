@@ -20,7 +20,7 @@ import os
 import time
 from pathlib import Path
 
-from . import config, jobs, resources, tasks, termguard as guard, termrepos as tr
+from . import config, jobs, resources, tasks, termguard as guard, termrecord, termrepos as tr
 
 
 def _norm(p):
@@ -200,6 +200,7 @@ def forget(path, *, confirm_name):
     if confirm_name != name:
         raise ValueError(f"forget refused: type the folder's name {name!r} to confirm (got {confirm_name!r})")
     r = move_history(path, items, standalone=True)
+    termrecord.drop_repo([path])                 # its panes are not restored after a reboot
     if r["failed"]:
         raise ValueError(f"forget partly failed: moved {r['moved']} into {r['trashed_to']}; could not move "
                          f"{', '.join(f['from'] for f in r['failed'][:3])} ({r['failed'][0]['error']})")

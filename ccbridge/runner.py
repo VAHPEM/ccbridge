@@ -88,7 +88,7 @@ def claude_command(meta, cfg, prompt):
         if meta.get(key):
             cmd += [flag, ",".join(meta[key])]
     cmd.append(chrome_flag(meta))
-    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta))]   # deny-only: Terminal secrets, desktop MCP
+    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"))]   # deny-only
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -117,8 +117,8 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
     # the Terminal secrets dir and desktop / file MCP tools (`worker_sandbox.worker_settings`); it passes none.
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
-    cmd += ["--extra", "--settings", meta.get("settings_file") or worker_sandbox.worker_settings(mcp_opt_in(meta)),
-            chrome_flag(meta)]
+    cmd += ["--extra", "--settings", meta.get("settings_file") or
+            worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd")), chrome_flag(meta)]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
@@ -299,7 +299,8 @@ def fresh_settings(meta):
     Bash), so an edit never carries over -> meta; when it cannot be written, meta without it (inline, no hook)."""
     if meta.get("settings_file"):
         try:
-            worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"))
+            worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"),
+                                                meta.get("repo") or meta.get("cwd"))
         except OSError:
             return dict(meta, settings_file=None)
     return meta

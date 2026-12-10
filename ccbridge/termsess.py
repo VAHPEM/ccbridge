@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, proctree, ptyhost
+from . import config, proctree, ptyhost, termrecord
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
@@ -44,7 +44,7 @@ TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_
 KILL_WAIT = 5.0
 END_WAIT = 5.0                     # start: for a host that recorded its end (it still drains slow clients) to be gone
 OWN_HOME = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".ccbridge"))   # tests stand in one
-FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"   # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
+FORBID_VAR = config.FORBID_VAR     # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
 
@@ -58,11 +58,7 @@ def kind(pane):
 
 
 def term_dir():
-    home = config.home()
-    forbid = [p for p in os.environ.get(FORBID_VAR, "").split(os.pathsep) if p]
-    if any(os.path.realpath(home) == os.path.realpath(p) for p in forbid):
-        raise TermError(f"refused: no pane state under {home} ({FORBID_VAR}: the test suite never uses the real home)")
-    d = home / "term"
+    d = config.refuse_forbidden_home("pane state", TermError) / "term"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -265,7 +261,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 s = connect(d)
                 if s is not None:
                     s.close()
-                    return "running"
+                    return termrecord.note("add", key, repo_path, pane, "running")   # the restore's record
                 if read_state(d).get("ended"):
                     return "exited"                   # the child ended at once (exit code in state.json)
                 time.sleep(0.02)
@@ -401,7 +397,7 @@ def forget(key, pane, keep=None):
                     if name != "lock":
                         _remove(d / name)
             _remove(d)
-    return "forgotten"
+    return termrecord.note("drop", key, None, pane, "forgotten")     # closed on purpose: not restored
 
 
 def _remove(p):

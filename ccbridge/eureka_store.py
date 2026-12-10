@@ -27,7 +27,7 @@ TRANSITIONS = {
 }
 ACTORS = ("factory", "eureka", "ccbridge")
 GOAL_STATES = ("drafting", "locked", "superseded")
-FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"     # the suite's real homes (tests/conftest.py): never written here
+FORBID_VAR = config.FORBID_VAR     # the suite's real homes (tests/conftest.py): never written here
 _PREFIX = {"goal": "G", "req": "REQ", "idea": "I"}
 _SUBDIR = {"goal": "goals", "req": "reqs", "idea": "ideas"}
 IDEA_STATES = ("parked", "promoted", "dropped")
@@ -162,12 +162,7 @@ def check_rule(rule) -> list:
 
 # --- paths --------------------------------------------------------------------------------------
 def root() -> Path:
-    home = config.home()
-    forbid = [p for p in os.environ.get(FORBID_VAR, "").split(os.pathsep) if p]
-    if any(os.path.realpath(home) == os.path.realpath(p) for p in forbid):
-        raise OrchestratorError(f"refused: no Eureka state under {home} ({FORBID_VAR}: the test suite never uses "
-                                "the real home)")
-    d = home / "eureka"
+    d = config.refuse_forbidden_home("Eureka state", OrchestratorError) / "eureka"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -397,6 +392,8 @@ def transition(rid, to, actor, why="", _check=None, **fields) -> dict:
     first inside the lock (it may raise to refuse, or write the REQ's files). OrchestratorError when illegal."""
     if actor not in ACTORS:
         raise ValueError(f"actor {actor!r}")
+    if "owner" in fields:     # written once by `req new` (G-13 "Owner"); no transition re-owns a REQ
+        raise OrchestratorError(f"refused: {rid}'s owner is set once by `req new` and never changed")
 
     def change(d):
         cur = d.get("state")

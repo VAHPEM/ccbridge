@@ -213,7 +213,8 @@ def _req(rid, d, own, waiting):
             "created": _text(d.get("created")), "updated": _text(d.get("updated")),
             "budget": {"sessions": _number(budget.get("sessions")), "usd": _number(budget.get("usd"))},
             "usage": _usage(tasks), "tasks": [tid for tid, _ in tasks], "waiting_tasks": waiting.get(rid, []),
-            "ack": ack, "needs_ack": state in TERMINAL_STATES and ack is None}
+            "ack": ack, "needs_ack": state in TERMINAL_STATES and ack is None,
+            "owner": _text(d.get("owner"))}       # null: the shared Eureka (and every REQ older than the field)
 
 
 def _idea(iid, d):

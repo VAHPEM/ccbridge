@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (graphserver, jobs, ledgerio, mast, mast_policy, mergeq, orch_reqtasks, review_need, stream, tasks,
+from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -112,28 +112,26 @@ def teardown(cfg, t):
     return out + changes
 
 
+def has_mast(d):
+    """A task whose end needs the Mast plugin: --mast (its wiring, record) or --repo-test (stage, scratch)."""
+    return bool(d.get("mast") or d.get("mast_wiring") or untrusted._repo_test(d))
+
+
+def mast_refusal(t):
+    """None, or why a Mast task's finish / abandon is refused: the plugin absent or broken (checked before teardown,
+    so a refusal changes nothing; `task finish --no-commit` too)."""
+    if not has_mast(t.data) or ext.status("mast")[0]:
+        return None
+    return (f"task {t.id} runs with Mast but the ccbridge-mast plugin is not available ({ext.status('mast')[1]}): "
+            "only the plugin removes its Mast wiring; install or fix it, then try again. Nothing was changed")
+
+
 def strip_mast(t):
-    """Remove exactly the Mast wiring this task added (`mast.strip`), then forget the record; the repo-test stage
-    (~/.ccbridge/mast-stage/<task id>) and the worktree's snapshot scratch (`mast_policy.remove_scratch`) go too."""
-    try:
-        staged = [x for x in [mast_policy.remove_stage(t.id)] if x]
-    except OSError as e:
-        raise OperationFailed(f"removing the repo-test stage failed: {e}")
-    staged += mast_policy.remove_scratch(t.data)
-    rec, wd = t.data.get("mast_wiring"), t.data.get("workdir")
-    if not rec or not wd or not os.path.isdir(wd):
-        return staged
-    from . import mast_guard
-    gone = mast_guard.drift(wd, rec)      # pol-rev3 F4: a part gone before teardown is named, not passed over
-    try:
-        lines = mast.strip(wd, rec)
-    except (mast.MastError, OSError) as e:
-        raise OperationFailed(f"removing the Mast wiring failed: {e}")
-    if gone:
-        lines.insert(0, f"mast: WARNING: {len(gone)} part(s) of the Mast wiring were changed or removed while the "
-                        "task ran: " + ", ".join(gone[:5]) + (" …" if len(gone) > 5 else ""))
-    t.update(mast_wiring=None)
-    return lines + staged
+    """Remove exactly the Mast wiring this task added, the repo-test stage and the worktree's snapshot scratch, then
+    forget the record: the plugin's `strip_task` (`ext.require_mast`: absent or broken -> MastUnavailable)."""
+    if not has_mast(t.data) and ext.mast() is None:      # with the plugin: always (a stage left by any task goes)
+        return []
+    return ext.require_mast(f"task {t.id} runs with Mast").strip_task(t)
 
 
 def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=None):
@@ -145,7 +143,7 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
         return f"task {t.id} is running; stop it or wait", None, None
     if st in tasks.FINAL:
         return f"task {t.id} is already {st}", None, None
-    why = orch_reqtasks.finish_refusal(t, commit)
+    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t)
     if why:
         return why, None, None
     d = t.data
@@ -298,9 +296,9 @@ def commit_exclude(path, d, droppings=()):
     """What a finish commit in `path` leaves unstaged: every beacon backup (the wired files' ones, any untracked
     or ignored `*.beacon-bak*` anywhere, and the ones teardown kept): they may hold the only copy of Ve's content
     and are never committed; `droppings` (`finish_exclude`: other tools' untracked files); and a --repo-test task's
-    snapshot scratch (`mast_policy.scratch_exclude`). -> relative paths."""
+    snapshot scratch (`untrusted.scratch_exclude`). -> relative paths."""
     return sorted(set(backup_files(path)) | set(worktree.untracked_backups(path)) | set(d.get("kept_backups") or [])
-                  | set(droppings or ()) | set(mast_policy.scratch_exclude(d)))
+                  | set(droppings or ()) | set(untrusted.scratch_exclude(d)))
 
 
 def work_end(t):
@@ -415,6 +413,8 @@ def abandon_task(t, cfg, why):
     st = t.status()
     if st in tasks.FINAL:     # a finished task is merged (or already abandoned): nothing to abandon
         raise OrchestratorError(f"task {t.id} is {st}: a finished task cannot be abandoned")
+    if mast_refusal(t):       # before the job is stopped: a refusal changes nothing
+        raise OrchestratorError(mast_refusal(t))
     if st == "running":
         jobs.stop(t.last_job)
     out = []

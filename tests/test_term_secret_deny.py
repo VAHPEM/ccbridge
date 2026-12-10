@@ -12,6 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import Base  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
 from test_mast_rev5 import Rev5Unit  # noqa: E402
 
 from ccbridge import mast_protect, mast_sandbox, runner, worker_sandbox  # noqa: E402

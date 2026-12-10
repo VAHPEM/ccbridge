@@ -15,7 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from test_mast_repotest import RepoTestBase, git  # noqa: E402
 
 from ccbridge import config, mast_policy, mast_protect, mast_repotest, mast_sandbox, orch_finish  # noqa: E402

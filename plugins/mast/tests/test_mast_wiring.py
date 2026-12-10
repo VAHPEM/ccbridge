@@ -13,6 +13,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+try:
+    import tomllib  # noqa: F401
+    TOMLLIB = True
+except ImportError:     # macOS /usr/bin/python3 (3.9): the policy copy cannot be checked, these skip
+    TOMLLIB = False
+WIRES = unittest.skipUnless(TOMLLIB, "the --mast wiring checks its policy copy with tomllib (Python 3.11+)")
 from test_resources import ResBase  # noqa: E402
 
 from ccbridge import config, jobs, mast, tasks  # noqa: E402
@@ -68,6 +74,7 @@ class MastTaskBase(ResBase):
 
 
 class TestMastWiringTask(MastTaskBase):
+    @WIRES
     def test_mast_wiring_task_routes_lab_tools_through_mast(self):
         t, p = self.task("--allow-labhand", "--mast", str(self.policy))
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -111,6 +118,7 @@ class TestMastWiringTask(MastTaskBase):
         self.assertIn("mast off: --no-mast, why: the test checks the direct lab wiring", show)
         self.wait_job(t)
 
+    @WIRES
     def test_mast_wiring_default_policy_from_config(self):
         self.cc("config", f"mast_policy={self.policy}")
         t, _ = self.task("--allow-labhand", "--mast")
@@ -133,6 +141,7 @@ class TestMastWiringTask(MastTaskBase):
         self.assertIn("is not an executable file", p.stderr)
         self.assertEqual(len(tasks.all_tasks()), n)
 
+    @WIRES
     def test_mast_wiring_teardown_on_finish_removes_exactly_it(self):
         t, _ = self.task("--allow-labhand", "--mast", str(self.policy))
         self.wait_job(t)
@@ -143,6 +152,7 @@ class TestMastWiringTask(MastTaskBase):
         self.assertFalse((wd / MCP).exists())             # the fake beacon's teardown removed the rest
         self.assertIsNone(t.data.get("mast_wiring"))
 
+    @WIRES
     def test_mast_wiring_bare_beacon_job(self):
         d = self.dir()
         p = self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--allow-labhand", "--mast",
@@ -190,6 +200,7 @@ class TestLinkMast(MastTaskBase):
         self.assertIn("setup-project", p.stderr)
         self.assertIn("WARNING: --mast with --link: read-only for the worker: outdata (", p.stderr)
 
+    @WIRES
     def test_link_mast_warning(self):
         out = self.new("--mast", str(self.policy), "--link", "outdata", "--link", "missing")
         [warn] = [x for x in out.splitlines() if x.startswith("WARNING: --mast with --link")]
@@ -197,6 +208,7 @@ class TestLinkMast(MastTaskBase):
         self.assertIn("git-ignored directory inside the worktree", warn)
         self.assertIn("before `task finish`", warn)
 
+    @WIRES
     def test_link_mast_no_warning_with_one_flag(self):
         for more in (("--link", "outdata", "--no-mast", "--why", "the test checks the direct lab wiring"), ("--mast", str(self.policy))):   # no Mast: opted out (mast_auto)
             out = self.new(*more)
@@ -279,6 +291,7 @@ class TestMastWiringUnit(unittest.TestCase):
         self.assertEqual(self.saved, [])
         self.assertFalse((self.d / SETTINGS).exists())
 
+    @WIRES
     def test_mast_wiring_policy_copy_paths(self):
         paths = {"audit": "/r/a/{session}.jsonl", "taint": "/r/a/{session}.taint"}
         out = mast.derive_policy(POLICY, paths)

@@ -67,13 +67,13 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `plugins/tokaudit/ccbridge_tokaudit/` | token audit: in-tree plugin, hooks through `ext.py` (README) |
-| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast` gateway before lab tools / taint marks / task wiring |
+| `plugins/mast/ccbridge_mast/`: `mast.py` `mast_taint.py` `orch_mast.py` `mast_sandbox.py` `mast_protect.py` `mast_guard.py` `mast_policy.py` `mast_repotest.py` `logmast.py` | Mast plugin, hooks via `ext.py`: gateway, taint, wiring, OS boundary, drift, repo-test, Log stream; `ccbridge/` keeps 1-line shims till W4-T8 |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
-| `mast_sandbox.py` / `mast_protect.py` / `worker_sandbox.py` | `--mast` OS boundary; secrets deny; worker settings |
+| `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`); `plugins/mast/` |
-| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, drift; bare strip; takeover; repo-test; wiring |
+| `harness.py` | wired files; repo-test snapshot filter (a script) |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, reads, audits, orch msgs, API |
+| `logs.py` / `cli_log.py` / `logread.py` / `logrow.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, reads (Mast: `ext`), rows, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |

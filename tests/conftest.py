@@ -49,10 +49,13 @@ def _no_real_launch_agent(monkeypatch, tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _no_host_bridges(monkeypatch):
-    """The Mac's bridge interfaces (`mast_protect.bridge_nets`) are the host's, not the test's: none by default
-    (a test that wants some passes ifconfig text or patches `_ifconfig` itself)."""
-    from ccbridge import mast_protect
-    monkeypatch.setattr(mast_protect, "_ifconfig", lambda: "")
+    """The Mac's bridge interfaces (the Mast plugin's `mast_protect.bridge_nets`) are the host's, not the test's: none
+    by default (a test that wants some passes ifconfig text or patches `_ifconfig` itself). Kept here, not in
+    plugins/mast/tests: core tests (`test_term_secret_deny`) wire --mast in-process too."""
+    from ccbridge import ext
+    mod = ext.mast()
+    if mod is not None:
+        monkeypatch.setattr(mod.mast_protect, "_ifconfig", lambda: "")
 
 
 @pytest.fixture(autouse=True)

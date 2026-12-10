@@ -8,7 +8,7 @@ from pathlib import Path
 
 from ccbridge import logmast, logread
 
-ROOT = str(Path(__file__).resolve().parent.parent)
+ROOT = str(Path(__file__).resolve().parents[3])
 
 
 def test_log_mast_standalone_hermetic(tmp_path, monkeypatch):

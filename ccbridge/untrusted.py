@@ -25,6 +25,7 @@ from .ext import MastRefused, MastUnavailable  # noqa: F401  (MastRefused: the o
 MIN_WHY = 8        # characters of a --no-mast reason
 OPT_OUT = 'or opt out with --no-mast --why "<reason, at least 8 characters>"'
 LAB_HOLDS = frozenset(("windows-desktop", "utm", "kali"))       # = runner.LAB_HOLDS (a test keeps them equal)
+SCRATCH = "tmp/repo-test"    # a --repo-test worktree's snapshot scratch (index, objects, tars): never committed
 HOST_HOLDS = {"kali": ("kali",), "windows": ("utm", "windows-desktop")}    # a repo-test host -> the holds that cover it
 
 
@@ -384,3 +385,13 @@ def common_git_dir(workdir):
     except (OSError, subprocess.SubprocessError):
         return ""
     return os.path.realpath(p.stdout.strip()) if p.returncode == 0 and p.stdout.strip() else ""
+
+
+def _repo_test(d):
+    return bool((d.get("mast_auto") or {}).get("repo_test"))
+
+
+def scratch_exclude(d):
+    """What a finish commit of the task (`d`: task.json) never stages: its snapshot scratch, when --repo-test is on
+    (plugin or not). Both forms: the prefix of the files in the folder, and the name itself (a link or file)."""
+    return [SCRATCH, SCRATCH + "/"] if _repo_test(d) else []

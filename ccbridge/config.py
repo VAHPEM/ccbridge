@@ -28,7 +28,7 @@ DEFAULTS = {
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
     "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
-    "arbiter": "priority", "arbiter_aging_min": 30,     # queued work's order (resources.arbiter_order); "fifo" = off
+    "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
@@ -93,6 +93,7 @@ DEFAULTS = {
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
+    "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
@@ -316,19 +317,18 @@ def validate(cfg):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
     if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
         raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
-    if isinstance(cfg["auto_round_grace"], bool) or not isinstance(cfg["auto_round_grace"], (int, float)) \
-            or cfg["auto_round_grace"] < 0:
+    if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0:
         raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
-        raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo "
-                         "name -> a list of path globs")
-    from . import ext, resources        # late: both import config
+        raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
+    from . import ext, orch_headsup, resources        # late: they import config
     ext.validate_plugins(cfg)
     resources.check_config(cfg)
+    orch_headsup.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

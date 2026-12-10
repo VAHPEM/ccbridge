@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The merge queue's next batch in `resources.arbiter_order`: by the task's plan priority, aging from enqueue time,
-round-robin across owners, FIFO among equals; a lost batch keeps the front (no preemption); `arbiter=fifo`: the
-old enqueue order."""
+FIFO among equals (default `arbiter=priority`, no round-robin; `priority_rr`: round-robin across owners first); a
+lost batch keeps the front (no preemption); `arbiter=fifo`: the old enqueue order."""
 import sys
 import time
 import unittest
@@ -77,13 +77,22 @@ class TestArbiterMergeQueue(MQBase):
         self.enqueue(b)
         self.assertEqual(self.taken(1), [a.id])          # ... its runner is gone: re-run first, never overtaken
 
-    def test_arbiter_mq_round_robin_across_owners(self):
-        self.write_cfg(merge_batch=3)
+    def owned(self):
         a1, a2 = (self.task(n, {f"{n}.txt": n}) for n in ("a1", "a2"))
         b1 = self.task("b1", {"b1.txt": "b1\n"})
         for t, o in ((a1, "orch-a"), (a2, "orch-a"), (b1, "orch-b")):
             t.update(owner=o)
         self.enqueue(a1, a2, b1)
+        return a1, a2, b1
+
+    def test_arbiter_mq_b30_default_fifo_across_owners(self):
+        self.write_cfg(merge_batch=3)
+        a1, a2, b1 = self.owned()
+        self.assertEqual(self.taken(3), [a1.id, a2.id, b1.id])
+
+    def test_arbiter_mq_priority_rr_round_robin_across_owners(self):
+        self.write_cfg(merge_batch=3, arbiter="priority_rr")
+        a1, a2, b1 = self.owned()
         self.assertEqual(self.taken(3), [a1.id, b1.id, a2.id])
 
 

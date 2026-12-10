@@ -305,3 +305,67 @@ def test_log_tab_ui_poll_stops_on_the_terminal_tab():
       return { opened, polled, onTerminal, back: reads - n - onTerminal };
     """ % json.dumps(LOGS_JS))
     assert out == {"opened": 1, "polled": 1, "onTerminal": 0, "back": 1}
+
+
+# ---- Log tab text sizes and contrast (ccbridge/web/logs.css, tokens in board.css) ----
+LOGS_CSS = os.path.join(ROOT, "ccbridge", "web", "logs.css")
+BOARD_CSS = os.path.join(ROOT, "ccbridge", "web", "board.css")
+
+
+def _rule(css, sel):
+    """Declarations of every rule whose selector list contains exactly `sel`, joined."""
+    out = []
+    for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        if sel in [x.strip() for x in m.group(1).split(",")]:
+            out.append(m.group(2))
+    assert out, sel
+    return ";".join(out)
+
+
+def _px(css, sel):
+    d = _rule(css, sel)
+    m = re.search(r"(?:^|;)\s*font:\s*(?:\w+\s+)?(\d+(?:\.\d+)?)px", d) or re.search(r"font-size:\s*(\d+(?:\.\d+)?)px", d)
+    assert m, (sel, d)
+    return float(m.group(1))
+
+
+def test_log_font_sizes():
+    css = Path(LOGS_CSS).read_text()
+    assert _px(css, ".lglist") >= 15 and _px(css, ".lgday") >= 15
+    assert re.search(r"\.lglist\{font:15px/1\.6", css)
+    for sel in (".lgf", ".lgbtn", ".lgnotice", ".lgfoot", ".lgpager .pg", ".lgby"):
+        assert _px(css, sel) >= 14, sel
+    for sel in (".lgmenu a .n", ".lgtag"):
+        assert _px(css, sel) >= 13, sel
+    assert _px(css, ".lgdbtn") >= 16 and _px(css, ".lgmenu a") >= 15
+
+
+def _lum(h):
+    c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    c = [x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4 for x in c]
+    return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]
+
+
+def _ratio(a, b):
+    la, lb = sorted((_lum(a), _lum(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def _vars(text):
+    return dict(re.findall(r"(--[\w-]+):\s*(#[0-9a-fA-F]{6})\b", text))
+
+
+def test_log_text_contrast_7_to_1():
+    board = Path(BOARD_CSS).read_text()
+    css = Path(LOGS_CSS).read_text()
+    light_at = board.index("prefers-color-scheme: light")
+    llight = css.index("prefers-color-scheme: light")
+    themes = {"dark": (_vars(board[:light_at]), _vars(css[:llight])),
+              "light": (_vars(board[light_at:]), _vars(css[llight:]))}
+    for name, (bv, lv) in themes.items():
+        dark = name == "dark"
+        v = {**_vars(board[:light_at]), **bv, **(_vars(css[:llight]) if dark else lv)} if not dark else {**bv, **lv}
+        for tok in ("--logfg", "--lgt", "--lgmu", "--lgby", "--lgfrom", "--run", "--bad"):
+            for bg in ("--bg", "--hover", "--sub"):
+                r = _ratio(v[tok], v[bg])
+                assert r >= 7, (name, tok, bg, round(r, 2))

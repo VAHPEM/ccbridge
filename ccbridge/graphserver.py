@@ -62,6 +62,26 @@ def fingerprint(pkg=PKG, plugin_dirs=None):
     return h.hexdigest()[:16]
 
 
+def current_code():
+    """`fingerprint()` as a fresh process from this checkout computes it, i.e. what a board started now would
+    answer with: a long-lived caller (the merge runner) holds ccbridge code imported before a fast-forward, whose
+    `fingerprint` / `ext` / `config.DEFAULTS` may differ from the checkout's (a config key it does not know: its
+    `config.load` refuses, the plugins drop out), so its own `fingerprint()` never matches a new board (stale
+    launchd run, docs/LESSONS.md). The fresh process failing: this process's `fingerprint()`."""
+    import subprocess
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(x for x in (str(PKG.parent), os.environ.get("PYTHONPATH")) if x))
+    try:
+        p = subprocess.run([sys.executable, "-c", "from ccbridge import graphserver as g; print(g.fingerprint())"],
+                           capture_output=True, text=True, timeout=60, env=env, cwd=str(PKG.parent),
+                           stdin=subprocess.DEVNULL)
+        code = p.stdout.strip()
+        if p.returncode == 0 and re.fullmatch(r"[0-9a-f]{16}", code):
+            return code
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return fingerprint()
+
+
 def pid_command(pidfile):
     """(the pid in graph-server.pid, its command line from `ps`) or (None, "")."""
     import subprocess

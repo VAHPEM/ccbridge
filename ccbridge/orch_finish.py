@@ -284,7 +284,7 @@ def restart_board(cfg, repo):
         if not any(_same(repo, d) for d in [graphserver.PKG.parent] + [d for _, d in ext.plugin_dirs(cfg)]):
             return []    # neither ccbridge's own checkout nor a plugin repo the board loads
         ours, code = ledgerio._probe(ledgerio.server_url(cfg) + "/")
-        if not ours or code == graphserver.fingerprint():
+        if not ours or code == graphserver.current_code():     # a fresh process's: the runner's code is older
             return []
         url, what = ledgerio.ensure_server(cfg)
         return [f"run board {url}: {what}"]

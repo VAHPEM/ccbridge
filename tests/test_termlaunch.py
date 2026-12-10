@@ -13,7 +13,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, orch_base, proctree, runner, termlaunch  # noqa: E402
+from ccbridge import config, eureka_ids, orch_base, proctree, runner, termlaunch  # noqa: E402
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
@@ -373,6 +373,35 @@ class TestSettings(TermBase):
         with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(odd)}):
             p = termlaunch.settings()["permissions"]["allow"]
         self.assertIn("Edit(/" + str(odd.parent) + "/we\\[ir\\]d\\*/briefs/**)", p)
+
+
+class TestOwnerEureka(TermBase):
+    """G-13: an owner's Eureka `e:<owner>` launches like pane 7 with its owner: own conversation, notes file, label."""
+
+    def test_owner_eureka_argv_session_label_notes_bash_deny(self):
+        d = termlaunch.describe(str(self.repo), "e:myrepo/p3")
+        argv, env = d["command"]["argv"], d["command"]["env"]
+        self.assertEqual(env["CCBRIDGE_TERM_PANE"], "myrepo:eureka:myrepo/p3")
+        self.assertEqual(termlaunch.describe(str(self.repo), 7)["command"]["env"]["CCBRIDGE_TERM_PANE"], "myrepo:eureka")
+        sid = self.opt(argv, "--session-id")
+        sid7 = self.opt(termlaunch.pane_command(str(self.repo), 7)["argv"], "--session-id")
+        self.assertNotEqual(sid, sid7)
+        data = json.loads((self.home / "term" / "sessions.json").read_text())
+        self.assertEqual(data[f"{os.path.realpath(self.repo)}#e:myrepo/p3"], sid)
+        prompt = self.opt(argv, "--append-system-prompt")
+        self.assertIn(str(self.home / "scratch" / "eureka" / "myrepo" / (eureka_ids.slug("myrepo/p3") + ".md")), prompt)
+        self.assertIn("only REQs with owner `myrepo/p3`", prompt)
+        self.assertTrue((self.home / "scratch" / "eureka" / "myrepo").is_dir())
+        deny = json.loads(self.opt(argv, "--settings"))["permissions"]["deny"]
+        self.assertIn(f"Bash(*{self.home / 'eureka'}*)", deny)
+        self.assertTrue(any(r.startswith("Bash(*") and "term" in r for r in deny), deny)
+        with self.assertRaises(ValueError):
+            termlaunch.pane_command(str(self.repo), "e:myrepo/p3", model="opus")
+        for bad in ("e:../x/p1", "e:app:Bob", "7", "e:"):
+            with self.assertRaises(ValueError, msg=bad):
+                termlaunch.pane_command(str(self.repo), bad)
+            with self.assertRaises(ValueError, msg=bad):
+                termlaunch.session_for(str(self.repo), bad)
 
 
 class TestSession(TermBase):

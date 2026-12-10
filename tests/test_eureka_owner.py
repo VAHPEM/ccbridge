@@ -155,3 +155,16 @@ def test_webeureka_row_has_owner(home, capsys):
     rows = {r["id"]: r for r in webeureka.eureka_doc(None)["reqs"]}
     assert rows[r1]["owner"] == "app:bob"
     assert "owner" in rows[r2] and rows[r2]["owner"] is None
+
+
+@pytest.mark.parametrize("me", ["c#tools/p2", "c\x01x/p3", "repo/eureka", "repo/p2", "app:ve"])
+def test_owner_for_new_maps_through_of_owner(home, monkeypatch, me):
+    """Every owner `req new` writes maps to an Eureka pane id (one owner grammar, review t1211-025053 F1); an
+    identity `of_owner` refuses (a '#' or control char in the repo folder, a Eureka pane) writes None (shared)."""
+    from ccbridge import eureka_ids, eureka_owner
+    monkeypatch.setattr(orch_ident, "whoami", lambda *a, **k: (me, "/x", "app" if me.startswith("app:") else "pane"))
+    owner = eureka_owner.owner_for_new()
+    if owner is None:
+        assert not eureka_ids.valid_owner(me)
+    else:
+        assert owner == me and eureka_owner.of_owner(owner) == "e:" + me

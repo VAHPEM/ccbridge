@@ -56,7 +56,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `stream.py` | stream-json parsing |
 | `digest.py` / `view.py` | status line, digest / live viewer + its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
-| `winstart.py` | opens them (shared `.terminal`, launcher, request spool; nothing typed, `open -g`); spots dead / failed starts |
+| `winstart.py` / `winprofile.py` | opens them / profile check (shared `.terminal`, launcher, spool: nothing typed, `open -g`), spots dead / failed starts |
 | `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka store / role gate / analysis |
 | `orch_goals.py` / `orch_reqs.py` / `orch_reqchain.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqitems.py` / `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
@@ -68,12 +68,11 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `plugins/tokaudit/ccbridge_tokaudit/` | token audit: in-tree plugin, hooks through `ext.py` (README) |
-| `plugins/mast/ccbridge_mast/`: `mast.py` `mast_taint.py` `orch_mast.py` `mast_sandbox.py` `mast_protect.py` `mast_guard.py` `mast_policy.py` `mast_repotest.py` `logmast.py` | Mast plugin, hooks via `ext.py`: gateway, taint, wiring, OS boundary, drift, repo-test, Log stream; `ccbridge/`: 1-line shims till W4-T8 |
+| `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own CLAUDE.md, README, tests |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
-| `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`) |
-| `harness.py` | wired files; repo-test snapshot filter |
+| `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
+| `harness.py` | wired files; repo-test snapshot filter (a script) |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
 | `logs.py` / `cli_log.py` / `logread.py` / `logfile.py` / `logrow.py` / `logwho.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
@@ -119,7 +118,10 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
 - **Never `--bare`**; permission mode `auto`.
 - **No model API from ccbridge**: beacon's model budgets 0 unless the user sets them; no API key in worker env.
 - **`task finish --no-commit` creates no commit or merge, discards nothing** (clean worktree removed).
-- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`.
+- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; the plugin absent or
+  broken -> the start is refused (fail closed).
+- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default the plugin repos); a core API
+  change bumps `API_VERSION`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
 - **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
@@ -137,7 +139,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   (stripped; markers in `decisions.json`); decision warnings never block.
 
 ## Test
-- Check: `python3 -m pytest tests plugins -q` (~5 min). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- Check: `tests/run_suite.sh` (core, then the plugin repos' tests on this tree). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.

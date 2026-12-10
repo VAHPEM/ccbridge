@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from ccbridge import jobs, view, windows, winstart  # noqa: E402
+from ccbridge import jobs, view, windows, winprofile, winstart  # noqa: E402
 from test_windows import FakeTerminal, WinBase, tab  # noqa: E402
 
 SHELLS = ("/bin/zsh -f", "/bin/sh")
@@ -494,3 +494,60 @@ class TestLoginShellForm(WinStartBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTerminalProfileDrift(unittest.TestCase):
+    """winprofile.profile_drift: read-only look at Terminal's profiles named ccbridge."""
+
+    @staticmethod
+    def prefs(**profiles):
+        return plistlib.dumps({"Window Settings": profiles})
+
+    @staticmethod
+    def run_with(out=b"", rc=0, exc=None):
+        def run(argv, **kw):
+            assert argv[:3] == ["defaults", "export", "com.apple.Terminal"], argv
+            if exc:
+                raise exc
+            return subprocess.CompletedProcess(argv, rc, out, b"")
+        return winprofile.profile_drift(run)
+
+    def good(self):
+        return {k: v for k, v in plistlib.loads(winstart.settings()).items() if k in winprofile.MATTERS}
+
+    def test_terminal_profile_drift_clean_and_none(self):
+        self.assertEqual(self.run_with(self.prefs(Basic={}))[0], "OK")
+        self.assertEqual(self.run_with(plistlib.dumps({}))[0], "OK")
+        self.assertEqual(self.run_with(self.prefs(Basic={}, ccbridge=self.good()))[0], "OK")
+
+    def test_terminal_profile_drift_stale_test_profile(self):
+        stale = {"CommandString": "/bin/sh /tmp/ccblive2-a.X/view.command", "RunCommandAsShell": True,
+                 "shellExitAction": 1}
+        level, detail = self.run_with(self.prefs(ccbridge=stale))
+        self.assertEqual(level, "WARN")
+        self.assertIn("'ccbridge'", detail)
+        self.assertIn("Settings > Profiles", detail)
+        self.assertIn("recreates one clean", detail)
+
+    def test_terminal_profile_drift_numbered_copies(self):
+        g = self.good()
+        level, detail = self.run_with(self.prefs(ccbridge=g, **{"ccbridge 2": g, "ccbridge 10": g, "ccbridge 3": g,
+                                                               "ccbridge x": g}))
+        self.assertEqual(level, "WARN")
+        self.assertLess(detail.index("'ccbridge 2'"), detail.index("'ccbridge 3'"))
+        self.assertLess(detail.index("'ccbridge 3'"), detail.index("'ccbridge 10'"))
+        self.assertNotIn("'ccbridge', ", detail)
+        self.assertNotIn("ccbridge x", detail)
+
+    def test_terminal_profile_drift_could_not_look(self):
+        for out in (self.run_with(rc=1), self.run_with(b"not a plist"), self.run_with(exc=OSError("no defaults")),
+                    self.run_with(exc=subprocess.TimeoutExpired("defaults", 20)),
+                    self.run_with(plistlib.dumps({"Window Settings": []})), self.run_with(plistlib.dumps([1]))):
+            self.assertEqual(out[0], "INFO", out)
+            self.assertIn("could not look", out[1])
+
+    def test_terminal_profile_drift_doctor_wiring(self):
+        from ccbridge import cli_admin
+        self.assertIn("winprofile.profile_drift()", Path(cli_admin.__file__).read_text())
+        self.assertIn("Terminal profile", winstart.doctor_row(lambda n: "/x")[1])
+        self.assertNotIn('"write"', Path(winprofile.__file__).read_text())

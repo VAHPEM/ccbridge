@@ -26,13 +26,33 @@ PID = "X-Ccbridge-Pid"        # the serving process: `boardserver._spawn` names 
 PKG = Path(__file__).resolve().parent
 
 
-def fingerprint(pkg=PKG):
-    """sha256 (16 hex) over every `ccbridge/*.py` and the in-tree `plugins/**/*.py` beside it (name + bytes): any
-    change in the package or a plugin changes it."""
+def plugin_files(dirs=None):
+    """[(name, path)] of every `.py` of the plugin packages ext would load (`ext.plugin_dir`: the config's
+    `plugins` or the default repositories); `dirs`: {plugin name: directory holding ccbridge_<name>/} instead."""
+    if dirs is None:
+        from . import ext
+        dirs = {}
+        for n in ext.NAMES:
+            try:
+                dirs[n] = ext.plugin_dir(n)[0]
+            except (Exception, SystemExit):  # noqa: BLE001 - a bad config: no plugin code to cover
+                pass
+    out = []
+    for n in sorted(dirs):
+        pkg = Path(dirs[n]) / ("ccbridge_" + n)
+        try:
+            found = sorted(pkg.rglob("*.py")) if pkg.is_dir() else []
+        except OSError:
+            found = []
+        out += [(f"ccbridge_{n}/" + f.relative_to(pkg).as_posix(), f) for f in found if "__pycache__" not in f.parts]
+    return out
+
+
+def fingerprint(pkg=PKG, plugin_dirs=None):
+    """sha256 (16 hex) over every `ccbridge/*.py` and the `.py` files of the plugin packages ext loads
+    (`plugin_files`) (name + bytes): any change in the package or a plugin changes it."""
     h = hashlib.sha256()
-    root = Path(pkg).parent
-    files = [(f.name, f) for f in sorted(Path(pkg).glob("*.py"))]
-    files += [(f.relative_to(root).as_posix(), f) for f in sorted((root / "plugins").rglob("*.py"))]
+    files = [(f.name, f) for f in sorted(Path(pkg).glob("*.py"))] + plugin_files(plugin_dirs)
     for name, f in files:
         try:
             data = f.read_bytes()

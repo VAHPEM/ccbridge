@@ -16,7 +16,8 @@ def ev(i, **kw):
 
 
 def mast_task(home, tid, repo, run, lines_by_session, mast_on=True):
-    from ccbridge import mast   # the plugin's module (via its shim): imported only when a test writes Mast data
+    import plugin_checkouts
+    mast = plugin_checkouts.mast("mast")    # the plugin's module: loaded only when a test writes Mast data
     d = home / "tasks" / tid
     d.mkdir(parents=True)
     jobs.write_json(d / "task.json", {"id": tid, "repo": str(repo), "beacon_run": str(run),

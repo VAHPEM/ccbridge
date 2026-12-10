@@ -133,6 +133,20 @@ class TestRepoDelete(DeleteBase):
         with mock.patch.object(config, "repo_root", return_value=Path(self.path)):
             self.refused(self.path, "new-repository", "ccbridge's own checkout")
 
+    def test_repo_delete_refuses_the_plugin_repos(self):
+        """Review F3: the plugin repos the bridge loads (default dirs or configured) are refused like its own checkout."""
+        from ccbridge import ext, termguard
+        plugs = {}
+        for n in ext.NAMES:
+            plugs[n] = os.path.realpath(termrepos.create(str(self.work))["path"])
+        with mock.patch.object(ext, "plugin_dir", lambda n, cfg=None: (plugs[n], False)):
+            for n, p in plugs.items():
+                with self.subTest(n=n):
+                    self.assertIn(f"ccbridge's {n} plugin", termguard.path_refusal(p) or "")
+                    self.refused(p, os.path.basename(p), f"ccbridge's {n} plugin")
+                    self.assertIn("holds ccbridge's own code", termrepos.in_use(p) or "")
+            self.assertIsNone(termguard.path_refusal(self.path))
+
     def test_repo_delete_refuses_open_task_and_live_job(self):
         tasks.new_task("x", repo=self.path, workdir=self.path)
         self.refused(self.path, "new-repository", "open ccbridge task")

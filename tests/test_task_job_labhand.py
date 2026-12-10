@@ -10,7 +10,11 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, jobs, mast_guard, mast_sandbox, mast_taint, orch_reqtasks, orch_tasks, resources  # noqa: E402
+from ccbridge import config, jobs, orch_reqtasks, orch_tasks, resources  # noqa: E402
+
+import plugin_checkouts  # noqa: E402
+
+mast_guard, mast_sandbox, mast_taint = (plugin_checkouts.mast(m) for m in ("mast_guard", "mast_sandbox", "mast_taint"))
 
 
 class T:

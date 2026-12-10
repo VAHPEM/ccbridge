@@ -313,8 +313,7 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
 - Eureka takes REQs oldest first; `req_nopane`, `req_untaken`, a turn cut by an API error: `reference.md`, section 14.
 
 ## 15. Lessons
-More (`dontAsk`, split contracts, `--mast`, `plan link`): `reference.md`, section 15.
-- Tests pinning counts, key sets, paths or read files go in the changing task's write set.
-- Related tests: every test reading a changed text (`rg -l` its name in `tests/`).
-- Check files: not `/tmp`.
-- Run `task finish` from `~`, not from the worktree it removes.
+More (`dontAsk`, `--mast`, `plan link`...): `reference.md`, section 15.
+- Tests pinning counts, keys, paths, launch strings: in the task's write set; run readers of changed text.
+- Check files: not `/tmp`; `task finish` from `~`.
+- Live checks (Terminal windows) wait until `ccbridge merge status` shows no running batch and no whole suite runs.

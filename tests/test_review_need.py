@@ -57,10 +57,22 @@ class TestThreshold(unittest.TestCase):
         self.assertFalse(g("mast/gateway/*").match("mast/gateway/a/x.py"))
         rx = [g(x) for x in CFG["review_risk_paths"]["ccbridge"]]
         for p in ("ccbridge/orch_finish.py", "ccbridge/termauth.py", "ccbridge/webterm_eureka.py", "ccbridge/pty_x.py",
-                  "ccbridge/mast_policy.py", "ccbridge/orch_mast.py", "plugins/mast/ccbridge_mast/gateway.py",
+                  "ccbridge/mast_policy.py", "ccbridge/orch_mast.py", "x/ccbridge_mast/gateway.py",
                   "ccbridge/untrusted.py", "ccbridge/ext.py"):                     # the moved Mast gates (review F1)
             self.assertTrue(any(r.match(p) for r in rx), p)
         self.assertFalse(any(r.match("ccbridge/cli_watch.py") for r in rx))
+
+    def test_threshold_risk_ccbridge_mast_repo(self):
+        """W4-T8: the Mast plugin lives in its own repository `ccbridge-mast`: any change to its package is a risk
+        path there (review_need's own matcher, the repo named like `mergeq.name_of`); its tests / docs are not."""
+        cfg = config.DEFAULTS
+        self.assertNotIn("plugins/mast/**", cfg["review_risk_paths"]["ccbridge"])
+        repo = str(Path.home() / "ccbridge-mast")
+        self.assertEqual(review_need.risk_globs(cfg, repo), ["ccbridge_mast/**"])
+        for p in ("ccbridge_mast/__init__.py", "ccbridge_mast/mast_sandbox.py", "ccbridge_mast/sub/x.py"):
+            self.assertEqual(review_need.measure(cfg, repo, [(1, 0, p)])["risk"], p)
+        for p in ("tests/test_mast_wiring.py", "README.md", "docs/LESSONS.md"):
+            self.assertEqual(review_need.measure(cfg, repo, [(1, 0, p)])["risk"], "")
 
     def test_threshold_lines_untracked_wiring_md(self):
         (self.repo / "ccbridge" / "other.py").write_text(lines(5) + lines(40, "y"))     # +40 tracked

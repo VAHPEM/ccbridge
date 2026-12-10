@@ -163,8 +163,10 @@ ccbridge board                    # every task and job, and what needs the orche
   priority PLAN high|normal|low --ve-words "<Ve's words>"` (priorities are Ve's: refused without Ve's words,
   8+ characters; recorded in the plan, its `decisions.md` and the Log) sets the level its tasks (and their
   review tasks) take when scheduled; no plan: normal. Queued tasks and merge-queue entries go high first, one
-  level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), equal levels
-  round-robin across owners, then first come first served. Nothing running is stopped. `board` shows `prio
+  level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), then first come
+  first served inside a level (default `arbiter=priority`; opt-in `arbiter=priority_rr`: equal levels
+  round-robin across owners first; Eureka REQ-38 measured round-robin slower for high work under load).
+  Nothing running is stopped. `board` shows `prio
   high|low` and, on a queued row, who is ahead and when aging lifts it (`behind t... (high); normal -> high in
   12 min`). `arbiter=fifo` restores plain FIFO. `board` shows each task's problems done, open questions (`q`), candidates to verify
   (`v`), proposed problems to review (`p`), the job, and the worker's context size (`ctx`, from the
@@ -1053,7 +1055,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
-| `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order (`fifo`: first come first served); minutes per level of aging (0: none) |
+| `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order: level, then FIFO (`priority_rr`: round-robin across owners inside a level; `fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |

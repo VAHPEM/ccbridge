@@ -184,11 +184,12 @@ def queued_oldest_first(ts=None, statuses=None):
 
 # --- the arbiter: one order for job slots, holds and merge batches (docs/ARCHITECTURE.md "Arbiter") ----------
 LEVELS = ("low", "normal", "high")
-ARBITERS = ("priority", "fifo")
+ARBITERS = ("priority", "priority_rr", "fifo")
 
 
 def check_config(cfg):
-    """config.validate: `arbiter` priority | fifo (today's FIFO), `arbiter_aging_min` whole minutes >= 0 (0: none)."""
+    """config.validate: `arbiter` priority | priority_rr | fifo (an unknown value: refused, as before),
+    `arbiter_aging_min` whole minutes >= 0 (0: none)."""
     if cfg.get("arbiter") not in ARBITERS:
         raise SystemExit(f"ccbridge: arbiter must be one of {', '.join(ARBITERS)}")
     a = cfg.get("arbiter_aging_min")
@@ -198,6 +199,11 @@ def check_config(cfg):
 
 def is_fifo(cfg):
     return (cfg or {}).get("arbiter", "priority") == "fifo"
+
+
+def is_rr(cfg):
+    """arbiter priority_rr (opt-in): round-robin across owners inside a level (the merged C30)."""
+    return (cfg or {}).get("arbiter") == "priority_rr"
 
 
 def _aging_s(cfg):
@@ -223,12 +229,16 @@ def arbiter_order(waiting, now, cfg):
     """THE order of waiters for a job slot, a hold or a merge batch (pure; the policy lives here alone). `waiting`:
     dicts {"since": epoch it began waiting, "prio": low | normal | high (else normal), "owner": its orchestrator
     (none: the shared owner "?"), "owner_last": epoch its owner's latest job started (0: never)} plus the caller's
-    own keys. -> a new list. cfg `arbiter` fifo: by `since` alone (today's order). priority: effective level
-    (`effective_level`) high first; equal levels round-robin across owners (the owner whose job started least
-    recently first, each pick counting as its start); then FIFO. The input order breaks every remaining tie."""
+    own keys. -> a new list. cfg `arbiter` fifo: by `since` alone (today's order). priority (default, B30 of
+    REQ-38): effective level (`effective_level`) high first, then FIFO. priority_rr (opt-in, C30): equal levels
+    round-robin across owners (the owner whose job started least recently first, each pick counting as its start),
+    then FIFO. The input order breaks every remaining tie."""
     fifo = [w for _, _, w in sorted((float(w.get("since") or 0), i, w) for i, w in enumerate(waiting))]
     if is_fifo(cfg):
         return fifo
+    if not is_rr(cfg):
+        lvs = [effective_level(w, now, cfg) for w in fifo]
+        return [w for _, _, w in sorted((-lv, i, w) for i, (w, lv) in enumerate(zip(fifo, lvs)))]
     last = {}
     for w in fifo:
         last.setdefault(_owner(w), float(w.get("owner_last") or 0))
@@ -302,7 +312,7 @@ def queued_view(ts=None, statuses=None, cfg=None, now=None):
     if not qs or is_fifo(cfg):
         return qs, {}
     cache = {t.id: t.data for t in ts}
-    last = owner_last_starts(cache)
+    last = owner_last_starts(cache) if is_rr(cfg) else {}       # owners' starts: priority_rr alone reads jobs
     ws = [dict(waiter(cache[t.id], cache[t.id].get("queued_ts") or cache[t.id].get("created_ts"), cache, last),
                task=t) for t in qs]
     order = arbiter_order(ws, now, cfg)

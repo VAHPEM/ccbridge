@@ -398,9 +398,12 @@ Ve's words; plan task.json `priority`, `priority_ve_words`, `priority_set`, a de
 takes its plan's priority when it is scheduled (`resources.task_priority`; no plan: normal; a review task: its
 implementer's). One pure function orders every waiter, `resources.arbiter_order(waiting, now, cfg)`: effective level
 = priority + one level per `arbiter_aging_min` (30) minutes waited, capped at high (age factor, as Slurm's multifactor
-priority: even a low task is high after 60 min, no starvation); equal levels round-robin across owners (task.json
-`owner`, missing: one shared owner `?`; the owner whose job started least recently first, each pick counting as a
-start: fair share); then FIFO. Users: `tick` / `watch` start queued tasks in that order (each start still checked
+priority: even a low task is high after 60 min, no starvation); then FIFO inside a level (the default
+`arbiter=priority`, "B30"; as the Kubernetes scheduler within one priority class). Opt-in `arbiter=priority_rr`
+("C30", the former default): equal levels round-robin across owners (task.json `owner`, missing: one shared owner
+`?`; the owner whose job started least recently first, each pick counting as a start: fair share), then FIFO.
+Evidence: Eureka REQ-38 (`~/.ccbridge/eureka/reqs/REQ-38/result.md`): under load C30's round-robin costs the high
+items' p95 (+30 % at x8), B30 is never worse than FIFO. Users: `tick` / `watch` start queued tasks in that order (each start still checked
 under the start lock: one job per working tree, holds, Mast); `blockers` (a hold goes to the first waiter in that
 order); the merge runner's `take` (aging from `enqueued_ts`; a lost batch keeps the front). No preemption (as a
 Kubernetes PriorityClass with `preemptionPolicy: Never`): nothing running, job or batch, is ever stopped. `board`

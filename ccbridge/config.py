@@ -28,7 +28,7 @@ DEFAULTS = {
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
     "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
-    "arbiter": "priority", "arbiter_aging_min": 30,     # queued work's order (resources.arbiter_order); "fifo" = off
+    "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],

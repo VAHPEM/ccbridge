@@ -305,7 +305,7 @@ class TestBrainstorm(Base):
     def test_brainstorm_rules_compact(self):
         s = section(self.rules, "## 12. Brainstorm and Eureka REQs")
         self.assert_phrases(s, ("(skill sections 13-14)", "`goal new`", "six coverage categories",
-                                "at most 5 questions", "recommended answer", "`goal note`", "verbatim",
+                                "at most 12 questions", "recommended answer", "`goal note`", "verbatim",
                                 "`goal lock --approved-by ve --words \"<Ve's words>\" --exit research|build`", "only after his explicit yes"))
         self.assertIn("One exception: the brainstorm (section 12)", section(self.rules, "## 2. Ask once"))
 
@@ -314,7 +314,7 @@ class TestBrainstorm(Base):
         self.assert_phrases(s, ("Spec Kit `/clarify`", "BMAD product brief", "one exception",
                                 "not yet a locked brief", "discovery REQ would need a goal", "--supersedes G",
                                 "`ccbridge goal new --repo R --title T`", "name first", "Clear / Partial / Missing",
-                                "at most 5 questions a round", "one decision per question", "recommended answer",
+                                "at most 12 questions a round", "one decision per question", "recommended answer",
                                 "question tool", "`ccbridge goal note G --q \"...\" --a \"...\"`", "word for word",
                                 "Never invent Ve's answers", "until no category is Missing",
                                 "`ccbridge goal brief G --file brief.md`", "show it to Ve, revise",

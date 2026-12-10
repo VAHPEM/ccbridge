@@ -87,9 +87,7 @@ DEFAULTS = {
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
     # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
-    "log_max_per_min": 60,
-    "log_max_day_bytes": 5_000_000,
-    "log_keep_days": 14, "log_lint": True,
+    "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
@@ -108,6 +106,11 @@ DEFAULTS = {
         "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py",
                     "beacon/hooks.py", "beacon/ledger.py"]},
+    "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120,  # orch_owner (REQ-35)
+    "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
+    "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30,   # health.py; boot panes
+    "boot_crash_resume_max": 1, "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15,
+    "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
 }
 
@@ -117,12 +120,9 @@ CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with 
 CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 
 _ENV = {
-    "CCBRIDGE_CLAUDE": "claude",
-    "CCBRIDGE_PERMISSION_MODE": "permission_mode",
-    "CCBRIDGE_MODEL": "model",
-    "CCBRIDGE_WORKER_MODEL": "worker_model",
-    "CCBRIDGE_BEACON_HOME": "beacon_home",
-    "CCBRIDGE_BEACON_PYTHON": "beacon_python",
+    "CCBRIDGE_CLAUDE": "claude", "CCBRIDGE_PERMISSION_MODE": "permission_mode",
+    "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
+    "CCBRIDGE_BEACON_HOME": "beacon_home", "CCBRIDGE_BEACON_PYTHON": "beacon_python",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs", "CCBRIDGE_WORKTREES_DIR": "worktrees_dir", "CCBRIDGE_MAST_BIN": "mast_bin",
     "CCBRIDGE_MAST_TIMEOUT": "mast_timeout",
 }

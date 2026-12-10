@@ -105,14 +105,14 @@ class RunParallelCase(unittest.TestCase):
 
 
 class TestRunParallel(RunParallelCase):
-    def test_run_parallel_default_paths_include_plugins(self):
+    def test_run_parallel_default_paths_core_tests_only(self):
         self.write("test_pass.py", PASSING)
         d = self.root / "plugins" / "p" / "tests"
         d.mkdir(parents=True)
         (d / "test_plug.py").write_text("def test_plugin_one():\n    pass\n")
-        code, out = self.run_runner("-j", "2")                  # no PATH: tests and plugins
+        code, out = self.run_runner("-j", "2")                  # no PATH: core tests only (plugins: run_suite.sh)
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.summary(out)[0], "4 passed, 1 skipped")
+        self.assertEqual(self.summary(out)[0], "3 passed, 1 skipped")
 
     def test_run_parallel_all_pass_exits_zero(self):
         self.write("test_pass.py", PASSING)

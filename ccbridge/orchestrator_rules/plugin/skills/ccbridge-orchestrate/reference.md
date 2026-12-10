@@ -96,6 +96,7 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
 
 ## 15. Lessons
 - Never `pkill -f` a suite: find its pid with `lsof`.
+- After `merge_failed` catch up with `git merge --no-commit --no-ff main` (staged), not `--ff-only`; grep `tests/` for a launch string you change.
 - `--mast` cannot write via `--link` (use a git-ignored worktree dir; copy out before finish).
 - "nothing left for the worker": `problem add`. `plan link` replaces: one step per task.
 - Heuristics: re-score on real samples each round.

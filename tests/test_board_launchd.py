@@ -38,6 +38,10 @@ if op == "kickstart":
     # as launchd: ONLY the plist's environment (never the caller's), plus HOME, PATH, XPC_SERVICE_NAME
     env = dict(pl.get("EnvironmentVariables") or {}, XPC_SERVICE_NAME=pl["Label"], HOME=os.environ["HOME"],
                PATH="/usr/bin:/bin:/usr/sbin:/sbin", CCBRIDGE_PYTHON=sys.executable)
+    # the suite's plugin-checkout shim (tests/conftest.py) is not launchd's: without it the agent's run would load no
+    # plugin (the defaults under the temporary HOME) and its fingerprint (ccbridge + plugin code) differ from the caller's
+    if os.environ.get("PYTHONUSERBASE"):
+        env["PYTHONUSERBASE"] = os.environ["PYTHONUSERBASE"]
     lat = os.environ.get("FAKE_LATENCY", "0")
     log = open(os.path.join(d, "agent.log"), "a")
     subprocess.Popen(["/bin/sh", "-c", 'sleep "$0"; exec "$@"', lat, *pl["ProgramArguments"]], env=env,

@@ -223,7 +223,7 @@ def main(argv=None):
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(prog="run_parallel.py", description=__doc__.split("\n\n")[0])
-    ap.add_argument("paths", nargs="*", default=None, help="test paths (default: tests, and plugins when it exists)")
+    ap.add_argument("paths", nargs="*", default=None, help="test paths (default: core tests; the plugin checkouts: tests/run_suite.sh)")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 2, help="worker processes (default: CPUs)")
     ap.add_argument("--serial", action="append", default=[], help="unit id pattern to run alone at the end")
     ap.add_argument("--split", type=float, default=20.0, help="split a unit longer than this (s) into its tests")
@@ -236,7 +236,7 @@ def main(argv=None):
     if a.jobs < 1:
         ap.error("-j must be at least 1")
     ROOT = Path(a.root).resolve()
-    paths = a.paths or [d for d in ("tests", "plugins") if (ROOT / d).is_dir()]
+    paths = a.paths or ["tests"]
     t0 = time.monotonic()
     try:
         ids = collect(paths, extra, a.python)

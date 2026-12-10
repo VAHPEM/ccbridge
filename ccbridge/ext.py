@@ -3,12 +3,12 @@
 
 `ccbridge_mast` (Mast: the gateway untrusted / lab work runs behind) and `ccbridge_tokaudit` (token audit) live
 outside core. Each is loaded once per process from `<path>/ccbridge_<name>/__init__.py`, where `<path>` is the
-config key `plugins.<name>` (`~` expanded like every other path key; empty: the in-tree package under
-`plugins/<name>/` of this checkout). The module, or the reason it could not be used, is cached.
+config key `plugins.<name>` (`~` expanded like every other path key; empty or missing: the default, the plugin's own
+repository `~/ccbridge-mast` / `~/ccbridge-tokaudit`). The module, or the reason it could not be used, is cached.
 
 Security: plugin code runs in the orchestrator's own process. Its path therefore comes from the config file only,
-never from an environment variable a worker could set, and a configured path inside a task worktree
-(`worktrees_dir`) is refused. (The in-tree default is the checkout this very code runs from: no more trust.)
+never from an environment variable a worker could set, and a path (configured or default) inside a task worktree
+(`worktrees_dir`) is refused. (The default is a fixed path in this code, never derived from the environment but HOME.)
 
 Rules: an absent or broken plugin makes `call` return its `default`. Token audit never raises from `call`;
 Mast's hook exceptions propagate (the caller decides), and `require_mast` FAILS CLOSED: untrusted or lab work
@@ -68,14 +68,27 @@ def validate_plugins(cfg):
 
 
 def plugin_dir(name, cfg=None):
-    """(directory holding `ccbridge_<name>/`, configured: bool). From the config file's `plugins` key only."""
+    """(directory holding `ccbridge_<name>/`, configured: bool). From the config file's `plugins` key only; empty,
+    missing or the default value: the default (`config.DEFAULTS["plugins"]`, the plugin's repository), not configured."""
     _check_name(name)
     cfg = config.load() if cfg is None else cfg
     plugins = cfg.get("plugins") if isinstance(cfg.get("plugins"), dict) else {}
     raw = plugins.get(name) or ""
-    if not isinstance(raw, str) or not raw.strip():
-        return str(config.repo_root() / "plugins" / name), False
+    default = config.DEFAULTS["plugins"][name]
+    if not isinstance(raw, str) or not raw.strip() or raw.strip() == default:
+        return config.expand(default), False
     return config.expand(raw.strip()), True
+
+
+def plugin_dirs(cfg=None):
+    """[(name, directory)] of every plugin ext would load (configured or default). Never raises."""
+    out = []
+    for n in NAMES:
+        try:
+            out.append((n, str(plugin_dir(n, cfg)[0])))
+        except (Exception, SystemExit):  # noqa: BLE001 - a bad config: that plugin is skipped
+            pass
+    return out
 
 
 def _load(name):
@@ -83,16 +96,15 @@ def _load(name):
     pkg = "ccbridge_" + name
     try:
         cfg = config.load()
-        base, configured = plugin_dir(name, cfg)
+        base = plugin_dir(name, cfg)[0]
     except (Exception, SystemExit) as e:  # noqa: BLE001 - a bad config is a broken plugin, never a crash here
         return None, f"cannot read the config: {e}", False
     pkg_dir = os.path.join(base, pkg)
     init = os.path.join(pkg_dir, "__init__.py")
-    if configured:                        # the code that runs, symlinks resolved, not only the configured dir
-        wt = config.expand(cfg.get("worktrees_dir") or config.DEFAULTS["worktrees_dir"])
-        for p in (base, pkg_dir, init):
-            if _under(p, wt):
-                return None, f"{p} is inside the task worktrees ({wt}): never imported from there", False
+    wt = config.expand(cfg.get("worktrees_dir") or config.DEFAULTS["worktrees_dir"])
+    for p in (base, pkg_dir, init):       # configured or default: the code that runs, symlinks resolved
+        if _under(p, wt):
+            return None, f"{p} is inside the task worktrees ({wt}): never imported from there", False
     if not os.path.isfile(init):
         return None, f"absent: no {init}", True
     old = {k: v for k, v in sys.modules.items() if k == pkg or k.startswith(pkg + ".")}
@@ -127,7 +139,7 @@ def _load(name):
 
 def _restore(pkg, old):
     """Undo a failed load: its module and any submodule it imported leave sys.modules, the ones before come back
-    (`old`: name -> module; the `ccbridge/<module>.py` shims alias those submodules)."""
+    (`old`: name -> module)."""
     for k in [k for k in sys.modules if k == pkg or k.startswith(pkg + ".")]:
         sys.modules.pop(k, None)
     sys.modules.update(old)
@@ -195,8 +207,14 @@ def require_mast(reasons):
 
 
 def doctor_rows(row):
-    """doctor: Mast FAIL when absent or broken (with why); token audit INFO."""
+    """doctor: Mast FAIL when absent or broken (with why); token audit INFO. Each row names the directory it loads from."""
     for name, what, bad in (("mast", "mast plugin", "FAIL"), ("tokaudit", "token audit plugin", "INFO")):
-        ok, why = status(name)
-        mod = _get(name)[0]
-        row("OK" if ok else bad, what, getattr(mod, "__file__", "") if ok else why)
+        mod, why, _absent = _get(name)
+        if mod is not None:               # the directory actually loaded: the one holding the package
+            row("OK", what, "from " + os.path.dirname(os.path.dirname(os.path.abspath(mod.__file__))))
+            continue
+        try:
+            where = plugin_dir(name)[0]
+        except (Exception, SystemExit):  # noqa: BLE001 - a bad config is already named by `why`
+            where = "?"
+        row(bad, what, f"{why} (from {where})")

@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
-from test_mast_auto import WHY, AutoBase  # noqa: E402
+import plugin_checkouts  # noqa: E402
+from mast_task_bases import WHY, AutoBase  # noqa: E402
 
 from ccbridge import cli, ext, jobs, orchestrator, runner, tasks, untrusted, windows  # noqa: E402
 
@@ -55,7 +55,7 @@ class FailClosedBase(AutoBase):
         return d
 
     def trusted_task(self):
-        """A task without Mast, its job ended (made while the in-tree plugin is still the configured one)."""
+        """A task without Mast, its job ended (made while the default plugin, the checkout, is still the one used)."""
         t, p = self.task("--allow-labhand", "--no-mast", "--why", WHY)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.wait_job(t)
@@ -302,7 +302,7 @@ class TestFailClosedMatrix(FailClosedBase):
         import shutil
         d = self.tmp / "outside-plugins"
         shutil.rmtree(d, ignore_errors=True)
-        shutil.copytree(Path(ext.__file__).resolve().parent.parent / "plugins" / "mast" / "ccbridge_mast",
+        shutil.copytree(Path(plugin_checkouts.PATHS["mast"]) / "ccbridge_mast",
                         d / "ccbridge_mast", ignore=shutil.ignore_patterns("__pycache__"))
         init = d / "ccbridge_mast" / "__init__.py"
         if mode == "absent":
@@ -357,7 +357,7 @@ class TestFailClosedMatrix(FailClosedBase):
                 self.check_matrix(tasks.resolve(t.id), j, why)
 
     def test_fail_closed_finish_plugin_absent_task_untouched_then_finishes_with_plugin(self):
-        """The refused finish changed nothing: with the in-tree plugin back, the same task finishes."""
+        """The refused finish changed nothing: with the default plugin back, the same task finishes."""
         t, _ = self.tainted(self.trusted_task())
         self.plugin()
         p = self.cc("task", "finish", t.id, "--no-commit", check=False)
@@ -375,14 +375,14 @@ class TestFailClosedMatrix(FailClosedBase):
         d = self.out_of_tree(None)
         root = Path(ext.__file__).resolve().parent.parent
         self.assertFalse(str(d.resolve()).startswith(str(root) + os.sep))
-        code = ("from ccbridge import ext, mast, orch_mast; m = ext.mast(); "
+        code = ("from ccbridge import ext; m = ext.mast(); from ccbridge_mast import mast, orch_mast; "
                 "print(m.__file__); print(mast.__file__); print(orch_mast.mast is mast is m.mast)")
         p = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=str(root), capture_output=True, text=True,
                            timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual(p.returncode, 0, p.stderr)
         init, mod, same = p.stdout.splitlines()
         self.assertEqual(Path(init).resolve(), (d / "ccbridge_mast" / "__init__.py").resolve())
-        self.assertEqual(Path(mod).resolve(), (d / "ccbridge_mast" / "mast.py").resolve())     # the shim aliases it
+        self.assertEqual(Path(mod).resolve(), (d / "ccbridge_mast" / "mast.py").resolve())
         self.assertEqual(same, "True")
         t2, p = self.task()
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -395,19 +395,19 @@ class TestFailClosedMatrix(FailClosedBase):
                 self.out_of_tree(mode)
                 self.check_matrix(tasks.resolve(t.id), j, why)
 
-    def test_fail_closed_out_of_tree_shim_import_fails_closed(self):
-        """A moved module's old name (`ccbridge.mast`, ...) with the plugin broken: the import raises, one line."""
-        self.out_of_tree("import_raises")
+    def test_fail_closed_old_shim_names_are_gone(self):
+        """W4-T8: the moved modules' old names (`ccbridge.mast`, ...) no longer exist: core reaches Mast only via ext."""
         root = Path(ext.__file__).resolve().parent.parent
-        for name in ("mast", "orch_mast", "logmast", "mast_taint"):
-            p = subprocess.run([sys.executable, "-c", f"import ccbridge.{name}"], env=self.env, cwd=str(root),
-                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-            self.assertNotEqual(p.returncode, 0, name)
-            self.assertIn("MastUnavailable: Mast is required (ccbridge." + name, p.stderr)
+        for name in MOVED:
+            self.assertFalse((root / "ccbridge" / (name + ".py")).exists(), name)
+        code = "".join(f"import importlib.util as u; assert u.find_spec('ccbridge.{n}') is None, '{n}'\n" for n in MOVED)
+        p = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=str(root), capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
 
 
 ROOT = Path(__file__).resolve().parent.parent
-PLUGIN = ROOT / "plugins" / "mast" / "ccbridge_mast"
+PLUGIN = Path(plugin_checkouts.PATHS["mast"]) / "ccbridge_mast"      # the checkout the suite loads
 MOVED = ("mast", "mast_guard", "mast_policy", "mast_taint", "mast_repotest", "logmast", "orch_mast", "mast_sandbox",
          "mast_protect")
 # REQ-21 G3, plugin API v1: what the Mast plugin may import from core and which hooks core calls. Growth (a new name
@@ -571,7 +571,7 @@ class TestFailClosedUnits(unittest.TestCase):
 
     def test_fail_closed_unavailable_is_a_mast_refused(self):
         self.assertTrue(issubclass(ext.MastUnavailable, untrusted.MastRefused))
-        from ccbridge import orch_mast
+        orch_mast = plugin_checkouts.mast("orch_mast")
         self.assertIs(orch_mast.MastRefused, untrusted.MastRefused)
         self.assertIs(untrusted.MastRefused, ext.MastRefused)
 

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows, winstart
+from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -217,6 +217,8 @@ def cmd_doctor(args):
     if sys.platform == "darwin":
         level, detail = winstart.doctor_row(shutil.which)
         row(level, "Terminal windows", detail)
+        level, detail = winprofile.profile_drift()
+        row(level, "Terminal profile", detail)
     try:
         bhome, bpy = orchestrator.beacon_paths(cfg)
         p = subprocess.run([bpy, "-c", "import mcp, beacon.ledger as l; print('mcp ok; orchestrator actor:', "

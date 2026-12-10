@@ -1457,6 +1457,6 @@ board over; panes started before keep their old attribution until reopened).
   close itself is closed by the next `cleanup` (recognised by its script path and its
   `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
 - Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs them in parallel with the
-  standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests -q` serially
+  standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests plugins -q` serially
   (about 5 minutes); both measured 2026-11-22, see CLAUDE.md "Test". Task verifies use targeted tests,
   never the whole suite: the orchestrator runs it once, serially, on current main before `task finish`.

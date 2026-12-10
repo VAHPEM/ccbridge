@@ -294,10 +294,10 @@ def spellings(real, known):
     """`known` plus every other path that leads to the folder `real` (by identity: APFS ignores case) and is, or is above,
     a path the board maps: of tasks, goals, REQs, ideas, logs, token audits, earlier renames. Call before the move. Never
     raises: an unreadable store must not stop a rename."""
-    from . import eureka_store, logs, tasks, termguard, tokaudit_state
+    from . import eureka_store, ext, logs, tasks, termguard
     paths, want = set(), termguard.ident(real)
     eureka = (eureka_store.all_goals, eureka_store.all_reqs, eureka_store.all_ideas)        # they create the folder
-    for read in (lambda: [t.data for t in tasks.all_tasks()], tokaudit_state.all_states,
+    for read in (lambda: [t.data for t in tasks.all_tasks()], lambda: ext.call("tokaudit", "all_states", default=[]),
                  *(eureka if (config.home() / "eureka").is_dir() else ()),
                  lambda: [read_json(str(p)) for p in logs.root().glob("*/repo.json")],
                  lambda: [{"repo": r[1]} for r in renames()]):

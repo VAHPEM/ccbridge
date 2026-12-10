@@ -13,8 +13,9 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_termalias import AliasBase  # noqa: E402
 
-from ccbridge import (config, jobs, resources, termalias, tokaudit_policy as policy, tokaudit_state as state,  # noqa: E402
-                      tokaudit_tick, tokaudit_worker)
+from ccbridge import config, ext, jobs, resources, termalias  # noqa: E402
+from ccbridge_tokaudit import (tokaudit_policy as policy, tokaudit_state as state, tokaudit_tick,  # noqa: E402
+                               tokaudit_worker)
 
 
 class TestRenameAudit(AliasBase):
@@ -105,7 +106,7 @@ class TestRenameAudit(AliasBase):
         """Both paths have a state: all audits, of the rest the later; a reset under the new path holds. A crash between
         the two writes doubles nothing."""
         self.put(self.x, self.audit("a"), auto_off=self.off(self.x), last_analysis={"ts": time.time(), "signals": ["1"]})
-        with mock.patch.object(state, "follow"):
+        with mock.patch.object(ext.tokaudit(), "follow"):
             y = self.rename(self.x, "y")
         self.put(y, self.audit("b"), resets=[{"ts": time.time(), "was": None}], note="reset",
                  last_analysis={"ts": time.time(), "signals": ["2"]})
@@ -175,7 +176,7 @@ class TestRenameAudit(AliasBase):
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 free.append(True)
             real()
-        with mock.patch.object(state, "follow", follow):
+        with mock.patch.object(ext.tokaudit(), "follow", follow):
             z = self.rename(self.x, "z")
         self.assertEqual((free, self.exists(z)), ([True], True))
         with mock.patch.object(state, "_settle", side_effect=KeyboardInterrupt):

@@ -8,15 +8,13 @@ description: "Mechanics for a ccbridge orchestrator pane: run board plan, task d
 This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `--help` on any command.
 
 ## 0. Tools
-- Run ccbridge from Bash; filter output (`| tail -n 20`, `board | grep -E ...`).
-- Ask Ve only with AskUserQuestion; never end a turn with a question in plain text (the Stop hook blocks it).
-- Before ending a turn with anything for Ve, do every step that runs on the Mac, costs nothing and can be undone; ask
-  Ve only for what only he can decide or do, with AskUserQuestion; never a list of things you could do yourself.
-- Repo work goes to workers; you edit: only the two exceptions in rules section 1; any doubt: a worker.
-- `ccbridge doctor` checks claude, login, paths, config, beacon. `ccbridge view <job>` / `tail <job>` show a
-  job's window; prefer them to screenshots.
-- Your notes file (path in the facts block) is memory: plan id, your task ids + state, promises to workers,
-  next steps. Update it each check-in; re-read after a resume.
+- Run ccbridge from Bash; filter output (`| tail -n 20`).
+- Ask Ve only with AskUserQuestion (up to 3 cards, 12 questions a round); never end a turn on a plain question.
+- Before ending a turn for Ve, do every step that runs on the Mac, costs nothing and can be undone; ask
+  Ve only what only he can decide; never a list of things you could do.
+- Repo work goes to workers; you edit only the two exceptions in rules section 1; in doubt: a worker.
+- `ccbridge doctor` checks claude, login, paths, config, beacon; `view <job>` / `tail <job>` show a job's window.
+- Your notes file (path in the facts block) is memory: plan id, task ids + state, promises, next steps. Update it each check-in; re-read after resume.
 
 ## 1. Every run starts with a plan on the run board
 1. Write your steps to `~/.ccbridge/briefs/plan-<mmdd>-<slug>.md`: one `- [ ] P<n>: wave <k>: <what must be true>`
@@ -116,8 +114,9 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops while
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays pending and finished-task done lines: check your notes before acting.
-  Stop it before the final report. A filter on it: `command grep --line-buffered` or none (the shell's `grep` can hold
-  the last line).
+  Stop it before the final report. A filter on it: `command grep --line-buffered` or none.
+- `ccbridge log MSG`: a decision + why, a failure + what was tried, a merge, a milestone; one sentence, at most
+  200 characters (longer refused); no chatter or number dumps.
 - **Automatic round** (config `auto_round` for the repo; off by default): `tick` / `watch` apply a finished `review new`
   review and continue a task whose only next step is `continue`, after you logged a decision and `auto_round_grace`
   (120 s) passed (when: `reference.md`, section 4). Lines `<task>: auto: ...`; a failed one: not retried, do
@@ -260,7 +259,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 - **Start**: `ccbridge goal new --repo R --title T`. Settle the repo name here too (section 11: name first).
 - **Coverage scan**: rate each of the six coverage categories Clear / Partial / Missing: functional scope, data,
   interaction and UX, non-functional, integration, success measurement.
-- **Rounds**: at most 5 questions a round, one decision per question, each with a recommended answer and options
+- **Rounds**: at most 12 questions a round (up to 3 cards in a row), one decision per question, each with a recommended answer and options
   (use the question tool where the surface has one). Ask the Missing categories first, then Partial ones.
 - **Record verbatim**: every question and Ve's answer, word for word: `ccbridge goal note G --q "..." --a "..."`.
   Never invent Ve's answers; an unanswered question stays open.

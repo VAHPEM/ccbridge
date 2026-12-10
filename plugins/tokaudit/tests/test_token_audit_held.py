@@ -15,9 +15,10 @@ from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_tasks, orchestrator, tasks,  # noqa: E402
-                      tokaudit_state as state, tokaudit_tick, tokaudit_worker, webruns)
+                      webruns)
+from ccbridge_tokaudit import tokaudit_state as state, tokaudit_tick, tokaudit_worker  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
 AUDIT_MD = """# audit
 ## Findings
 - peak_ctx: 160000
@@ -193,7 +194,7 @@ class TestOwner(HeldBase):
         for part in ("A token-audit follow-up task of your repo is yours", "only CLAUDE.md / docs / rules / config text",
                      "start it with `task continue`, verify and finish it like any task; Ask-Ve items wait for Ve."):
             self.assertIn(part, skill)
-        for p in ("README.md", "docs/ARCHITECTURE.md"):
+        for p in ("README.md", "plugins/tokaudit/README.md"):
             self.assertIn("audit-followup:<", (ROOT / p).read_text(), p)
 
 

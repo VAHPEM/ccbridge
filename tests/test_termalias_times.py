@@ -16,8 +16,8 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_termalias import AliasBase  # noqa: E402
 
-from ccbridge import (logread, logs, orch_goals, orch_ideas, ptyhost, termalias, termctx, termdelete,  # noqa: E402
-                      termrepos, tokaudit_state, tokaudit_tick)
+from ccbridge import (ext, logread, logs, orch_goals, orch_ideas, ptyhost, termalias, termctx, termdelete,  # noqa: E402
+                      termrepos)
 
 
 def local(ts):
@@ -278,6 +278,9 @@ class TestRenameBoardRound3(AliasBase):
 
     # F13
     def test_rename_board_alias_audit_block(self):
+        self.assertTrue(ext.status("tokaudit")[0], ext.status("tokaudit")[1])
+        from ccbridge_tokaudit import tokaudit_state, tokaudit_tick        # importable once ext loaded it
+
         def audit(project):
             return next(r["audit"] for r in self.runs_json()["repos"] if r["project"] == project)
 
@@ -421,7 +424,7 @@ class TestRenameBoardRound3(AliasBase):
 
     def test_rename_board_alias_unreadable_store_never_stops_a_rename(self):
         self.run_at("t-a", self.x)
-        with mock.patch.object(tokaudit_state, "all_states", side_effect=RuntimeError("bad")):
+        with mock.patch.object(ext.tokaudit(), "all_states", side_effect=RuntimeError("bad")):
             self.rename(self.x, "y")
         self.assertEqual(self.board(), {"y": {"t-a"}})
 

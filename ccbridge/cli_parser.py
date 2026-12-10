@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_ab, cli_audit, cli_log, cli_merge, orch_mast, orch_vlint, orchestrator
+from . import __version__, cli_ab, cli_log, cli_merge, ext, orch_mast, orch_vlint, orchestrator
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -22,6 +22,15 @@ from .cli_plans import (add_plan_parsers, cmd_graph, cmd_plan_add, cmd_plan_clos
 from .cli_tasks import (cmd_task_abandon, cmd_task_continue, cmd_task_finish, cmd_task_hold, cmd_task_list,
                         cmd_task_new, cmd_task_note, cmd_task_show, cmd_task_ask_ve)
 
+
+def _add_audit_parser(sub):
+    """`audit` is the token-audit plugin's; absent or broken: a stub that refuses whatever follows (exit 2)."""
+    if ext.call("tokaudit", "add_parser", sub) is None:
+        why = "not installed" if ext.absent("tokaudit") else "unavailable: " + (ext.status("tokaudit")[1] or "add_parser failed")
+        refuse = lambda args: (_ for _ in ()).throw(orchestrator.OrchestratorError("ccbridge-tokaudit " + why))
+        sub._name_parser_map.pop("audit", None)          # a hook that raised half way: no "conflicting subparser"
+        p = sub.add_parser("audit", add_help=False, help="token audit (ccbridge-tokaudit " + why + ")")
+        p.parse_known_args = lambda args=None, namespace=None: (argparse.Namespace(fn=refuse), [])
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="ccbridge", description="Drive Claude Code (claude -p) from an orchestrator.")
@@ -266,13 +275,7 @@ def build_parser():
     p.add_argument("--evidence", type=int, nargs="+", required=True)
     p.add_argument("--summary")
     p.set_defaults(fn=cmd_plan_propose)
-    add_plan_parsers(psub)      # link, decide, decisions
-    from .cli_plans import cmd_plan_priority
-    p = psub.add_parser("priority", help="set a plan's priority (the arbiter's order for its tasks; Ve's words)")
-    p.add_argument("plan")
-    p.add_argument("level", choices=("high", "normal", "low"))
-    p.add_argument("--ve-words", help="Ve's own words asking for it (required, at least 8 characters)")
-    p.set_defaults(fn=cmd_plan_priority)
+    add_plan_parsers(psub)      # link, decide, decisions, priority
 
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")
@@ -289,7 +292,7 @@ def build_parser():
     p.add_argument("--interval", type=float, default=15)
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_tick)
-    cli_audit.add_audit_parser(sub)
+    _add_audit_parser(sub)
 
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
                           ("result", cmd_result, "result.json of a finished job"),

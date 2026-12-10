@@ -102,7 +102,7 @@ def cmd_plan_priority(args):
 
 
 def add_plan_parsers(psub):
-    """`plan link`, `plan decide`, `plan decisions` (`cli_parser.build_parser` calls it, in help order)."""
+    """`plan link`, `plan decide`, `plan decisions`, `plan priority` (`cli_parser.build_parser` calls it, in help order)."""
     p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
     p.add_argument("plan")
     p.add_argument("slot", metavar="P<n>")
@@ -123,3 +123,8 @@ def add_plan_parsers(psub):
     p.add_argument("plan")
     p.add_argument("--md", action="store_true", help="a Markdown table (for the final report)")
     p.set_defaults(fn=cmd_plan_decisions)
+    p = psub.add_parser("priority", help="set a plan's priority (the arbiter's order for its tasks; Ve's words)")
+    p.add_argument("plan")
+    p.add_argument("level", choices=("high", "normal", "low"))
+    p.add_argument("--ve-words", help="Ve's own words asking for it (required, at least 8 characters)")
+    p.set_defaults(fn=cmd_plan_priority)

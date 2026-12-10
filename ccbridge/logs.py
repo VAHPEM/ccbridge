@@ -27,7 +27,8 @@ from pathlib import Path
 from . import config, jobs, proctree
 
 LEVELS = ("info", "warn", "error")
-MAX_MSG = 4096
+MSG_CHARS = 200           # a message is refused above this many characters (one sentence)
+MAX_MSG = 4096            # safety byte cut of cut_message (unreachable through write: 200 chars < 4096 bytes)
 MAX_ENC = 2 * MAX_MSG     # a message's bytes in the file: a control character takes 6
 NEW_DIRS_MAX = 1000       # repo folders one writer may create per day
 SOURCE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,63}")
@@ -237,6 +238,10 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
                        "or digit)")
     if not isinstance(message, str) or not message.strip():
         raise LogError("the message is empty")
+    if len(message) > MSG_CHARS:
+        raise LogError(f"the message is {len(message)} characters, over the limit of {MSG_CHARS}: log one sentence "
+                       "(what was decided and why, or what failed and what was tried); put details in a task note "
+                       "or report")
     lim = limits(cfg)
     repo = resolve_repo(repo)
     by = by if by is not None else writer()

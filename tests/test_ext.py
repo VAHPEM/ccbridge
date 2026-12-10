@@ -41,17 +41,16 @@ class ExtBase(unittest.TestCase):
         self.repo = mock.patch.object(config, "repo_root", lambda: self.tmp / "repo")
         self.repo.start()
         ext.reset()
-        self.saved = {k: sys.modules.get(k) for k in ("ccbridge_mast", "ccbridge_tokaudit")}
+        self.saved = {k: m for k, m in sys.modules.items()      # a plugin's submodules too: other tests hold them
+                      if k.split(".")[0] in ("ccbridge_mast", "ccbridge_tokaudit")}
         for k in self.saved:        # an earlier test may have loaded the in-tree adapter: each test starts without
             sys.modules.pop(k, None)
 
     def tearDown(self):
         ext.reset()
-        for k, m in self.saved.items():
-            if m is None:
-                sys.modules.pop(k, None)
-            else:
-                sys.modules[k] = m
+        for k in [k for k in sys.modules if k.split(".")[0] in ("ccbridge_mast", "ccbridge_tokaudit")]:
+            sys.modules.pop(k, None)
+        sys.modules.update(self.saved)
         self.repo.stop()
         self.env.stop()
 

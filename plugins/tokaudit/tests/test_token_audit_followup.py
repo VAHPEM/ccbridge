@@ -15,9 +15,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_token_audit import AuditBase  # noqa: E402
 
-from ccbridge import cli, config, orchestrator, tokaudit_state as state, tokaudit_tick, tokaudit_worker  # noqa: E402
+from ccbridge import cli, config, orchestrator  # noqa: E402
+from ccbridge_tokaudit import tokaudit_state as state, tokaudit_tick, tokaudit_worker  # noqa: E402
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[3]
+PKG = ROOT / "plugins" / "tokaudit" / "ccbridge_tokaudit"
 
 AUDIT_MD = """# audit
 ## Findings
@@ -180,7 +182,9 @@ class TestFollowup(FollowupBase):
 
     def test_token_audit_followup_never_installs(self):
         """No token-audit module runs a program but `git ls-files` (step 1); the worker goes through ccbridge's jobs."""
-        for p in sorted((ROOT / "ccbridge").glob("tokaudit*.py")) + [ROOT / "ccbridge" / "cli_audit.py"]:
+        found = sorted(PKG.glob("*.py"))
+        self.assertGreaterEqual(len(found), 9)
+        for p in found:
             src = p.read_text()
             runs = re.findall(r"subprocess\.\w+\(([^\n]*)", src) + re.findall(r"os\.(?:system|exec\w*|spawn\w*)\(", src)
             self.assertTrue(all('"git"' in r for r in runs), (p.name, runs))
@@ -207,8 +211,10 @@ class TestFollowup(FollowupBase):
             self.assertIn(line, p.read_text(), p.name)
         self.assertRegex((ROOT / "README.md").read_text(), r"(?m)^#+ Token audit")
         arch = (ROOT / "docs" / "ARCHITECTURE.md").read_text()
+        self.assertIn("plugins/tokaudit/ccbridge_tokaudit/", arch)
+        own = (PKG.parent / "README.md").read_text()
         for name in ("tokaudit.py", "tokaudit_policy.py", "tokaudit_worker.py", "tokaudit_tick.py", "audits/<repo-key>"):
-            self.assertIn(name, arch)
+            self.assertIn(name, own)
 
 
 class TestScreens(AuditBase):

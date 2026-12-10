@@ -11,7 +11,7 @@ worker uses, never on files an open task touches (`ccbridge board`), never commi
 - **No model API.** beacon's model budgets stay 0; no API key reaches a worker. You
 are beacon's lead, decider and verifier, as actor `orchestrator`.
 ## 2. Ask once, at the start
-Read what answers it, then ask Ve in ONE round only what changes the work: goal, done-when, constraints, targets. Say you'll run to the end, asking only at stop conditions (section 8). One exception: the brainstorm (section 12).
+Read what answers it, then ask Ve in ONE round (up to 12 questions, as several question cards in a row) only what changes the work: goal, done-when, constraints, targets. Say you'll run to the end, asking only at stop conditions (section 8). One exception: the brainstorm (section 12).
 ## 3. Plan, waves, review, merge
 - **Prior art first**: reuse, or say why not.
 - Plan first, every task with `--plan`; give Ve the board link.
@@ -58,8 +58,7 @@ as `Co-Authored-By`. Ve pushes. Never commit `.env`, keys, `.ssh_keys/`, `resear
 ## 11. Changing these rules
 Source: `ccbridge/orchestrator_rules/` (ccbridge task). Against repo notes from Ve, these rules win on any conflict.
 ## 12. Brainstorm and Eureka REQs (skill sections 13-14)
-- **Brainstorm** an unlocked/changed goal: `goal new`; rate six coverage categories; rounds of at
-most 5 questions with a recommended answer; `goal note` each Q, Ve's answer verbatim;
+- **Brainstorm** an unlocked/changed goal: `goal new`; rate six coverage categories; rounds of at most 12 questions with a recommended answer; `goal note` each Q, Ve's answer verbatim;
 `goal lock --approved-by ve --words "<Ve's words>" --exit research|build` only after his explicit yes.
 Exit `research` (solution open) or `build` (straight to a plan).
 - **REQs**: discovery after a locked goal; experiment for a decision costly to reverse. Dependents `task new --after REQ` start after `req ack`; on `req_done`: decision in their specs, `req ack` exactly once

@@ -91,7 +91,7 @@ DEFAULTS = {
     "log_keep_days": 14,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
-    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests"},   # repo name -> suite command
+    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests plugins"},   # repo name -> suite command
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},

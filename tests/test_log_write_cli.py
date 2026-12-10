@@ -142,8 +142,7 @@ def test_log_write_cli_by_from_ancestry(home, monkeypatch, tmp_path):
 
 
 def test_log_write_cli_message_cut(home, repo):
-    logs.write("é" * 3000, repo=str(repo), cfg=CFG, by="shell")
-    msg = lines(home, repo)[0]["msg"]
+    msg = logs.cut_message("é" * 3000)             # write() refuses over 200 characters: the byte cut is a backstop
     assert msg.endswith("more bytes)") and "cut, 1904 more bytes" in msg
     assert len(msg.split(" …(cut")[0].encode()) == logs.MAX_MSG
 
@@ -214,7 +213,7 @@ def test_log_write_cli_cleanup_old_days(home, repo, tmp_path, monkeypatch, capsy
 def test_log_write_cli_two_writers_never_interleave(home, repo):
     (home / "config.json").write_text(json.dumps({"log_max_per_min": 1000}))
     code = ("import sys; from ccbridge import logs\n"
-            "for i in range(60): logs.write(sys.argv[1] * (300 + i), repo=sys.argv[2], by=sys.argv[1])")
+            "for i in range(60): logs.write(sys.argv[1] * (100 + i), repo=sys.argv[2], by=sys.argv[1])")
     env = dict(os.environ, CCBRIDGE_HOME=str(home), PYTHONPATH=str(ROOT))
     ps = [subprocess.Popen([sys.executable, "-c", code, w, str(repo)], env=env) for w in ("A", "B", "C")]
     assert all(p.wait(timeout=120) == 0 for p in ps)
@@ -227,3 +226,33 @@ def test_log_write_cli_eureka_pane_may_log(monkeypatch):
     eureka_role.gate(argparse.Namespace(command="log"))
     with pytest.raises(cli.OrchestratorError):
         eureka_role.gate(argparse.Namespace(command="cleanup"))
+
+
+def test_log_msg_limit_200_chars_accepted(home, repo):
+    assert logs.MSG_CHARS == 200
+    logs.write("x" * 200, repo=str(repo), cfg=CFG, by="shell")
+    assert lines(home, repo)[0]["msg"] == "x" * 200
+
+
+def test_log_msg_limit_201_refused_nothing_written(home, repo, capsys):
+    with pytest.raises(logs.LogError):
+        logs.write("x" * 201, repo=str(repo), cfg=CFG, by="shell")
+    assert not list((home / "logs").rglob("*.jsonl"))
+    with pytest.raises(cli.UsageError):
+        cli.cmd_log(argparse.Namespace(message=["x" * 100, "y" * 101], repo=str(repo), level="info",
+                                       source="claude", verbose=False))
+    assert not list((home / "logs").rglob("*.jsonl"))
+
+
+def test_log_msg_limit_vietnamese_200_chars_accepted(home, repo):
+    msg = "ạ" * 100 + "Việt " * 20                       # 200 characters, far more bytes
+    assert len(msg) == 200 and len(msg.encode()) > 300 and logs.MSG_CHARS == 200
+    logs.write(msg, repo=str(repo), cfg=CFG, by="shell")
+    assert lines(home, repo)[0]["msg"] == msg
+
+
+def test_log_msg_limit_refusal_names_limit(home, repo):
+    with pytest.raises(logs.LogError) as e:
+        logs.write("ạ" * 250, repo=str(repo), cfg=CFG, by="shell")
+    t = str(e.value)
+    assert "250" in t and "200" in t and "task note" in t and "one sentence" in t

@@ -30,7 +30,7 @@
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
-      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setMsg, paint, apply, doStart, attach,
+      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setMsg, paint, apply, doStart, attach, view,
       schedulePoll, copyText, loadRepos, getToken, login, host, plansChanged } = A;
 
     function closeRepo() {
@@ -92,10 +92,10 @@
           p.busy = false;
           if (p.def.kind !== "shell") apply(p, s);
           paint(p);
-          // pane 1 starts when it does not run; others (0, 2-3) only via "+" or their own Start
+          // pane 1 starts when it does not run; others (0, 2-3) only via "+" or their own Start, and show their last screen
           const go = p.state === "running" ? Promise.resolve(true)
             : AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
-          go.then((ok) => { if (ok) attach(p); });
+          go.then((ok) => { if (ok) attach(p); else view(p); });
         }
         schedulePoll();
       });

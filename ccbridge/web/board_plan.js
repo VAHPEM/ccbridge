@@ -257,6 +257,21 @@
       }
       return out;
     }
+    /** Who holds the plan and what it does next (runs.json `owner`, `next`, `orphan`; read-only: adopting is an
+     *  orchestrator's act, so the hint is text, never a button). Every value goes in as text. */
+    function ownerBox(plan) {
+      const b = keyed(box("Owner and next action", [A.orphanChip(plan)]), "owner");
+      b.className = "box mt owner";
+      const dl = el("dl", "kv");
+      add(dl, el("dt", null, "owner"), el("dd", null, plan.owner || "unknown"));
+      add(dl, el("dt", null, "next"), el("dd", "next", plan.next || "none set"));
+      if (plan.orphan) {
+        add(dl, el("dt", null, "orphan"), el("dd", "adopt", "its owner is gone; another orchestrator of this repo adopts it with: "
+          + A.adoptHint(plan)));
+      }
+      b.append(dl);
+      return b;
+    }
     function renderPlan(page) {
       const r = S.route;
       page.className = "page";
@@ -278,7 +293,7 @@
         main.append(missingNote(null, r.id, gs || (S.loaded ? { status: "missing" } : null)));
         if (g) { const c = stepsBox(r.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
       } else {
-        add(main, ...planBoard(plan, g, r));
+        add(main, ...planBoard(plan, g, r), ownerBox(plan));
         if (g) { const c = stepsBox(plan.id, g, box("Checklist")); c.className = "box steps mt"; main.append(c); }
         else { const m = missingNote(plan, r.id, gs); m.className = "box mt"; main.append(m); }
       }

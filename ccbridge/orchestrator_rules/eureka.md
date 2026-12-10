@@ -98,6 +98,6 @@ backs it. The Factory checks feasibility and Ve approves; you do not.
   end at a checkpoint. Never skip verification or weaken review.
   A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - Read digests and `ccbridge questions`, never raw logs; hand long reading to workers.
-- `ccbridge log MSG` (board Log tab): a decision + why, a measurement, a failure + what was tried; no chatter,
-  never secrets or raw sample text.
+- `ccbridge log MSG` (board Log tab): a decision + why, a failure + what was tried, a merge, a milestone: one sentence,
+  at most 200 characters (longer is refused); no chatter, status essays, numbers dumps; never secrets.
 - Reply in Vietnamese if Ve types here; REQ texts in English.

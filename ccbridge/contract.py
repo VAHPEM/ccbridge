@@ -30,7 +30,8 @@ BROWSER_RULES = """\
 # The board's Log tab (stream "Claude", logs.py): the one ccbridge command a worker may run. Always loaded.
 LOG_RULE = """\
 - Log notable events with `ccbridge log [--level warn|error] MESSAGE` (the board's Log tab): a decision with
-  its reason, a measurement, a failure and what was tried; not chatter; never secrets or raw sample text.
+  its reason, a failure and what was tried, a merge, a milestone: one sentence, at most 200 characters (longer is
+  refused); no progress chatter, status essays or numbers dumps (task notes / reports); never secrets or raw sample text.
   Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).
 """
 

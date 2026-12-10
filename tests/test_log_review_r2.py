@@ -174,9 +174,8 @@ def test_log_writer_day_cap_ignores_the_callers_time_zone(home, tmp_path, monkey
 
 
 def test_log_writer_day_cap_counts_the_escaped_line(home, tmp_path):
-    f = logs.write("\x01" * logs.MAX_MSG, repo=folder(tmp_path, "r"), by="w")
-    assert f.stat().st_size < logs.MAX_ENC + 1000
-    msg = json.loads(f.read_text(encoding="utf-8"))["msg"]
+    msg = logs.cut_message("\x01" * logs.MAX_MSG)       # write() refuses over 200 characters; the cut is a backstop
+    assert len(json.dumps(msg)) < logs.MAX_ENC + 1000
     kept = msg.split(" …(cut")[0]
     assert kept == "\x01" * (logs.MAX_ENC // 6) and f"cut, {logs.MAX_MSG - len(kept)} more bytes" in msg
     assert logs.cut_message("\n" * logs.MAX_MSG) == "\n" * logs.MAX_MSG      # plain text of 4 KB is never cut

@@ -20,6 +20,7 @@ os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PR
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
+hermetic_env.LOADED = sys.modules[__name__]   # a plugin's conftest reuses this module: the setup runs once per process
 # never the real launchd: a launchctl that refuses everything (a test that wants one sets its own fake), so no
 # board start (`boardserver.agent_target` / kickstart) in a test or its children reaches the real LaunchAgent
 _NO_LAUNCHCTL = os.path.join(tempfile.mkdtemp(prefix="ccbridge-test-launchctl-"), "launchctl")
@@ -38,6 +39,23 @@ _ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it 
 import pytest  # noqa: E402
 
 
+def _outside_this_run():
+    """P12: `refuse_inside_worker` refuses any process under a job runner (of any home), and a worker runs this suite
+    under its own job: in this process the suite's own ancestors, session and group are not looked past (children a
+    test starts get no such boundary: real-process tests run detached)."""
+    from ccbridge import orch_base, proctree
+    plain = proctree._ps(proctree.PS_NOENV) or {}
+    chain, p = [], os.getppid()
+    while p in plain and p > 1 and p not in chain:
+        chain.append(p)
+        p = plain[p][0]
+    out = set(chain) | {p, os.getsid(0), os.getpgid(0)}
+    orch_base.OUTSIDE = frozenset(x for x in out if x and x > 1)
+
+
+_outside_this_run()
+
+
 @pytest.fixture(autouse=True)
 def _no_real_launch_agent(monkeypatch, tmp_path_factory):
     """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
@@ -48,10 +66,13 @@ def _no_real_launch_agent(monkeypatch, tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def _no_host_bridges(monkeypatch):
-    """The Mac's bridge interfaces (`mast_protect.bridge_nets`) are the host's, not the test's: none by default
-    (a test that wants some passes ifconfig text or patches `_ifconfig` itself)."""
-    from ccbridge import mast_protect
-    monkeypatch.setattr(mast_protect, "_ifconfig", lambda: "")
+    """The Mac's bridge interfaces (the Mast plugin's `mast_protect.bridge_nets`) are the host's, not the test's: none
+    by default (a test that wants some passes ifconfig text or patches `_ifconfig` itself). Kept here, not in
+    plugins/mast/tests: core tests (`test_term_secret_deny`) wire --mast in-process too."""
+    from ccbridge import ext
+    mod = ext.mast()
+    if mod is not None:
+        monkeypatch.setattr(mod.mast_protect, "_ifconfig", lambda: "")
 
 
 @pytest.fixture(autouse=True)

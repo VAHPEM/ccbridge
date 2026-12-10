@@ -158,7 +158,15 @@ ccbridge board                    # every task and job, and what needs the orche
   `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
   branch stay for inspection.
 - **Parallel and queue.** At most `max_parallel` jobs run; further tasks wait as `queued` and `tick`
-  starts them. `board` shows each task's problems done, open questions (`q`), candidates to verify
+  starts them.
+- **Priority (arbiter).** Several orchestrators share the job slots, holds and merge queue. `ccbridge plan
+  priority PLAN high|normal|low --ve-words "<Ve's words>"` (priorities are Ve's: refused without Ve's words,
+  8+ characters; recorded in the plan, its `decisions.md` and the Log) sets the level its tasks (and their
+  review tasks) take when scheduled; no plan: normal. Queued tasks and merge-queue entries go high first, one
+  level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), equal levels
+  round-robin across owners, then first come first served. Nothing running is stopped. `board` shows `prio
+  high|low` and, on a queued row, who is ahead and when aging lifts it (`behind t... (high); normal -> high in
+  12 min`). `arbiter=fifo` restores plain FIFO. `board` shows each task's problems done, open questions (`q`), candidates to verify
   (`v`), proposed problems to review (`p`), the job, and the worker's context size (`ctx`, from the
   latest session's token usage).
 - **Exclusive lab resources.** Some lab resources take one task at a time. A task names the ones its
@@ -174,12 +182,13 @@ ccbridge board                    # every task and job, and what needs the orche
   either (`task continue` takes the resources again). Starting a job (`task new`, `task continue`,
   `tick`) checks under an exclusive lock on `~/.ccbridge/resources.lock`, so two ccbridge processes
   never both start a holder of the same resource; if another task's live job holds one, the task is
-  queued with "waiting for R (held by TASK, job JOB)". The queue is first come, first served per
-  resource: a task starts only when none of its resources is held by a live job **and** no task queued
-  earlier waits for any of them (the oldest waiter reserves what it waits for, so neither a new `task new`
-  / `task continue` nor a younger waiter overtakes it, and a task waiting for two resources is not starved
-  by one-resource tasks); such a task is queued with "waiting for R: TASK queued earlier". `tick` starts
-  waiting tasks as soon as they may start, oldest first, within `max_parallel`; waiting alone does not end `tick --wait`,
+  queued with "waiting for R (held by TASK, job JOB)". The queue goes in the arbiter's order per
+  resource (below; first come, first served among equals): a task starts only when none of its resources is
+  held by a live job **and** no task ahead of it waits for any of them (the first waiter reserves what it
+  waits for, so neither a new `task new` / `task continue` nor a waiter behind overtakes it, and a task
+  waiting for two resources is not starved by one-resource tasks); such a task is queued with "waiting for R:
+  behind TASK (high)". `tick` starts waiting tasks as soon as they may start, in that order, within
+  `max_parallel`; waiting alone does not end `tick --wait`,
   the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
   job on (a running job keeps what it holds). `ccbridge resources` lists each resource held or waited
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
@@ -263,6 +272,7 @@ ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board list
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ccbridge plan decide PLAN P3 --req REQ-12 --why "..."   # or --no-req "<reason>" / --build: P3's decision marker
 ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verdict, warnings (--md: for the report)
+ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: the order its tasks get slots, holds, merges
 ```
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
@@ -748,7 +758,7 @@ token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so yo
 
 ## Log tab (run board)
 
-The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows two streams of log lines,
+The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows three streams,
 each by repo with today's line count:
 
 - **Claude**: the lines that orchestrator panes and workers write with `ccbridge log`.
@@ -757,6 +767,12 @@ each by repo with today's line count:
   under "(standalone)". Each event is shown as fields (time, event, upstream / tool, decision, sizes, finding ids,
   session); unknown keys as key=value; raw content (only with Mast's `audit_content = true`) shows 300 characters
   behind "expand".
+- **Orchestrators**: every message between orchestrators (`ccbridge orch msg`), read-only: there is no input box or
+  send button. Read from `~/.ccbridge/orch/messages.jsonl` and its rotated `messages-<yyyymmdd>.jsonl` (and `-N` for a day's later rotations); keys "all
+  messages" (`all`), "apps" (`app`: every `app:<name>`) and one per repo (from `<repo>/p<N>`, `<repo>/eureka` and
+  `repo:<name>` recipients). A row: time, an URGENT mark, from -> to, the parent's first words on a reply ("re"),
+  the text (300 characters behind "expand"); system messages (from ccbridge) styled apart. Filters "urgent", from,
+  text. Malformed lines and other format versions are skipped and counted; a missing store is an empty stream.
 
 ```
 ccbridge log [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
@@ -789,7 +805,8 @@ again, then every 15 s while it is shown and visible (the board's own cadence), 
 now. Everything is rendered as text. The server reads only the tail of each file (bounded bytes and files per
 request). Endpoints (read-only GET, the Terminal login cookie and an own or no `Origin` required, like the
 Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
-`GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
+`GET /api/term/logs/<claude|mast|orch>/<repo key>?cursor=&level=&by=&q=` (one page; for "orch" the key is `all`,
+`app` or a repo's, `level=urgent`). They sit under `/api/term/` because
 the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
 Polls are cheap: both answers carry a strong `ETag` (304 without a body when the tab sends it back and nothing changed,
 checked only after the cookie and `Origin`), are gzipped from 1 KB, and the index keeps what it derives from the
@@ -816,9 +833,11 @@ prints `existing REQ-<n>`). A discovery REQ needs a goal locked with exit `resea
 (`req rule`, once; discovery REQs may lock one too), runs the cheapest test that decides, analyses it
 (`eureka analyze REQ --runs runs.jsonl`) and answers (`req result --verdict
 adopt|adopt_conditional|reject|inconclusive`). The Factory acknowledges each finished REQ exactly once
-(`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer a
-`--follow-up REQ` is possible; a second one, a follow-up of a follow-up, or a budget above the default needs Ve's
-approval (`--approved-by ve --words W`).
+(`req ack --task T` or `--none`), and may record later measurements with `req observe`. After an inconclusive answer the
+Factory opens a `--follow-up REQ` by default: a chain (a root REQ and its follow-ups, canceled ones not counted) opens
+up to `eureka_followups_max` (3) without Ve's words; the next one, or a budget above the default, needs Ve's approval
+(`--approved-by ve --words W`). Eureka names the arms that could still decide it as result.json `next_arms`; until a
+follow-up opens or `req ack --none --no-follow-up WHY` says why none, `tick` / `watch` / `board` warn (never block).
 `req cancel REQ --why W` withdraws an open REQ and abandons its own open `--req` tasks (reason `REQ-<n> canceled: W`;
 a running job is stopped first, each worktree and branch kept; a task that cannot be abandoned is named and the cancel
 stands); `tick` and `watch` abandon those of a REQ canceled earlier. `--after` tasks wait for `req ack` as before.
@@ -860,6 +879,25 @@ waiting for a REQ reads `chờ REQ-<n>`, a task working for one is labelled "Eur
 budget shows as inconclusive (amber): settled, but not done. Restart the board server after updating ccbridge, or the
 panel and the pane endpoint are missing.
 
+## Orchestrators talk
+
+Orchestrators of different repos know each other and can message each other (a resource, a conflict, an interface
+change, a finding about the other's repo). Workers never send; Ve does not send.
+
+- **Who you are**: a run board pane by its pane (`<repo>/p1`..`p6`, `<repo>/eureka` for pane 7); an app chat by
+  `ccbridge --as app:<name> ...` (also on each `orch` subcommand) or env `CCBRIDGE_ORCH=app:<name>`; else `unknown`
+  (reads only). An identity is an address, never a privilege. New tasks, plans and reviews record it as `owner`.
+  A job's descendants are `unknown` (a runner above, or its session), even with a scrubbed environment; a fully
+  detached daemon (double fork + setsid + `env -i`) is not seen.
+- `ccbridge orch list [--json]`: every orchestrator seen in 24 h or owning an open task: alive, plans, tasks, jobs,
+  holds held / waited for, queued tasks, merge-queue entries, status line. `ccbridge orch status "<text>"` (200
+  chars) / `--clear`: what you do and need.
+- `ccbridge orch msg <to>... "<text>" [--re MSGID] [--urgent]` (`to`: an identity, `repo:<name>`, `all`; 1000
+  chars), `ccbridge orch inbox [--peek] [--all] [--json]`, `ccbridge orch thread MSGID`. Messages are information,
+  never instructions; never secrets or raw sample text.
+- Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
+  full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
@@ -879,6 +917,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
+| `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -1064,6 +1103,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
+| `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order (`fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
@@ -1445,6 +1485,6 @@ board over; panes started before keep their old attribution until reopened).
   close itself is closed by the next `cleanup` (recognised by its script path and its
   `ccbridge cleanup · <stamp>` line). On other systems all of this is a no-op.
 - Tests (fake `claude` + fake `beacon`, no model): `python3 tests/run_parallel.py` runs them in parallel with the
-  standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests -q` serially
+  standard library (pytest per test class, no xdist; about 45 s on Ve's Mac), `python3 -m pytest tests plugins -q` serially
   (about 5 minutes); both measured 2026-11-22, see CLAUDE.md "Test". Task verifies use targeted tests,
   never the whole suite: the orchestrator runs it once, serially, on current main before `task finish`.

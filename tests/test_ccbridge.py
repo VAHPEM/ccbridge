@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 from ccbridge import (digest, jobs, ledgerio, orch_base, orch_finish, orch_plans, runner,  # noqa: E402
                       stream, termlaunch)
 from ccbridge.runner import last_json_object  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
 class Base(unittest.TestCase):
@@ -61,7 +62,7 @@ class Base(unittest.TestCase):
 
     def cc(self, *args, check=True, extra_env=None):
         env = dict(self.env, **(extra_env or {}))
-        p = subprocess.run([sys.executable, "-m", "ccbridge", *args], capture_output=True, text=True, env=env,
+        p = subprocess.run([*DETACH, sys.executable, "-m", "ccbridge", *args], capture_output=True, text=True, env=env,
                            cwd=str(self.tmp), timeout=300)
         if check and p.returncode not in (0,):
             raise AssertionError(f"ccbridge {args} -> {p.returncode}\n{p.stdout}\n{p.stderr}")

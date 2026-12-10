@@ -26,7 +26,8 @@ NAMES = ("mast", "tokaudit")
 HOOKS = {
     "mast": ("check", "held_by", "link_warning", "wire_task", "wire_bare", "direct_denied_warning", "strip_task",
              "strip_job", "cleanup", "accept_policy", "mark_job_text", "mark_task_text", "mark_result", "show",
-             "log_sources", "log_row", "log_parsed", "log_match", "log_text", "log_kept", "protect_targets"),
+             "repo_test_paragraph", "log_sources", "log_row", "log_parsed", "log_match", "log_text", "log_kept",
+             "protect_targets"),
     "tokaudit": ("tick_step", "items", "followup_items", "board_info", "excluded", "all_states", "follow",
                  "add_parser"),
 }
@@ -94,7 +95,7 @@ def _load(name):
                 return None, f"{p} is inside the task worktrees ({wt}): never imported from there", False
     if not os.path.isfile(init):
         return None, f"absent: no {init}", True
-    old = sys.modules.get(pkg)
+    old = {k: v for k, v in sys.modules.items() if k == pkg or k.startswith(pkg + ".")}
     try:
         spec = importlib.util.spec_from_file_location(pkg, init, submodule_search_locations=[pkg_dir])
         if spec is None or spec.loader is None:
@@ -125,13 +126,11 @@ def _load(name):
 
 
 def _restore(pkg, old):
-    """Undo a failed load: its module and any submodule it imported leave sys.modules."""
-    for k in [k for k in sys.modules if k.startswith(pkg + ".")]:
+    """Undo a failed load: its module and any submodule it imported leave sys.modules, the ones before come back
+    (`old`: name -> module; the `ccbridge/<module>.py` shims alias those submodules)."""
+    for k in [k for k in sys.modules if k == pkg or k.startswith(pkg + ".")]:
         sys.modules.pop(k, None)
-    if old is None:
-        sys.modules.pop(pkg, None)
-    else:
-        sys.modules[pkg] = old
+    sys.modules.update(old)
 
 
 def _get(name):

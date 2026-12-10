@@ -5,7 +5,7 @@
     "notes": "\"The Muscle\": deterministic, no model calls; drives the Kali + Windows lab VMs over SSH and UTM power, never interprets results. Also holds beacon (worker supervisor). Tasks here use --worktree yes."
   },
   "ccbridge": {
-    "check": "python3 -m pytest tests -q",
+    "check": "python3 -m pytest tests plugins -q",
     "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from ~/ccbridge."
   },
   "mast": {

@@ -8,16 +8,18 @@ while hidden or away, a Refresh button)."""
 import json
 import os
 import re
+import sys
 import unittest
 from pathlib import Path
 
 import pytest
 
-from test_log_mast_stream import ev, mast_task
-from test_web_board import BOARD_JS, NODE, ROOT, code_only, read, run_node
-from test_web_terminal import run_node as run_term_node
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
+from test_log_mast_stream import ev, mast_task  # noqa: E402
+from test_web_board import BOARD_JS, NODE, ROOT, code_only, read, run_node  # noqa: E402
+from test_web_terminal import run_node as run_term_node  # noqa: E402
 
-from ccbridge import logmast, logread, logs
+from ccbridge import logmast, logread, logs  # noqa: E402
 
 CFG = {"log_max_per_min": 100000, "log_max_day_bytes": 50_000_000, "log_keep_days": 14}
 LOGS_JS = os.path.join(ROOT, "ccbridge", "web", "logs.js")
@@ -155,8 +157,9 @@ def test_log_tab_ui_board_tab_streams_and_text_only(data):
     assert out["home"][2] == ["Log", "#/logs", "", None]
     assert out["onLogs"][2] == ["Log", f"#/logs/claude/{k}", "on", "page"]
     assert out["onLogs"][0][2] == "" and out["onLogs"][0][3] is None
-    assert out["heads"] == ["Claude", "Mast"]
-    assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"]]
+    assert out["heads"] == ["Claude", "Mast", "Orchestrators"]
+    assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"],
+                           ["all messages0", "#/logs/orch/all"]]
     assert out["count"] == 200 and out["first"].endswith("m249") and out["last"].endswith("m50")
     assert out["xss"] == [XSS] and out["bad"] == 0
     assert out["away"] == 0

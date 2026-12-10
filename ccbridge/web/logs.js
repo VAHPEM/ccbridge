@@ -1,6 +1,7 @@
-/* ccbridge run board, Log tab (#/logs[/<stream>[/<repo key>]]): two streams on the left, "Claude" (the lines
-   `ccbridge log` writes, orchestrator panes and workers) and "Mast" (the Mast audit logs of --mast tasks, and a
-   standalone ~/.mast/audit), each with its repos and today's line count; on the right the chosen repo's lines,
+/* ccbridge run board, Log tab (#/logs[/<stream>[/<repo key>]]): three streams on the left, "Claude" (the lines
+   `ccbridge log` writes, orchestrator panes and workers), "Mast" (the Mast audit logs of --mast tasks, and a
+   standalone ~/.mast/audit) and "Orchestrators" (every message between orchestrators, read-only: no input or send
+   control here; keys "all", "app" and one per repo), each with its repos and today's line count; on the right the chosen repo's lines,
    newest first, PAGE lines per page ("Older" / "Newest"), filters level, source / by and text search (the server
    filters: GET /api/term/logs/<stream>/<key>?level=&by=&q=&cursor=, weblogs.py).
 
@@ -8,17 +9,21 @@
    Terminal tab's cadence) while the tab is shown, the page visible and the newest page open; nothing while hidden
    (the timer is cleared), and a Refresh button. Every value from the server is rendered as text (textContent):
    no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from validated ids.
-   A Mast content field shows SHOW_MAX characters, the rest behind "expand". A refresh sends the last ETag of each
+   A Mast content field and a message's text show SHOW_MAX characters, the rest behind "expand". A message row:
+   time, urgent mark, from -> to, a thread mark ("re <parent's sender>: <its first words>"), the text; system
+   messages (from ccbridge) styled apart. A refresh sends the last ETag of each
    URL (If-None-Match): an unchanged answer is a 304 without a body and shows the kept one. */
 (function () {
   "use strict";
-  const STREAMS = ["claude", "mast"];
-  const STREAM_NAMES = { claude: "Claude", mast: "Mast" };
-  const KEY_RE = /^(?:[0-9a-f]{12}|standalone)$/;
+  const STREAMS = ["claude", "mast", "orch"];
+  const STREAM_NAMES = { claude: "Claude", mast: "Mast", orch: "Orchestrators" };
+  const KEY_RE = /^(?:[0-9a-f]{12}|standalone|all|app)$/;
   const POLL_MS = 15000;
   const ETAGS_MAX = 32;                 // URLs whose last answer and ETag are kept (getJson)
   const SHOW_MAX = 300;
   const LEVELS = ["", "info", "warn", "error"];
+  const ORCH_LEVELS = ["", "urgent"];
+  function levelsOf(stream) { return stream === "orch" ? ORCH_LEVELS : LEVELS; }
   const FILTER_MAX = { by: 120, q: 200 };
 
   function validStream(s) { return typeof s === "string" && STREAMS.includes(s); }
@@ -34,7 +39,7 @@
     const q = [];
     const add = (k, v) => { if (v) q.push(k + "=" + encodeURIComponent(v)); };
     add("cursor", str(cursor).slice(0, 400));
-    add("level", LEVELS.includes(f && f.level) ? f.level : "");
+    add("level", levelsOf(stream).includes(f && f.level) ? f.level : "");
     add("by", str(f && f.by).slice(0, FILTER_MAX.by));
     add("q", str(f && f.q).slice(0, FILTER_MAX.q));
     return "/api/term/logs/" + stream + "/" + key + (q.length ? "?" + q.join("&") : "");
@@ -50,7 +55,7 @@
     const cmd = body && typeof body.open === "string" && OPEN_RE.test(body.open) ? body.open : OPEN_CMD;
     return "Locked: log in on the Terminal tab first (" + cmd + ").";
   }
-  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, lockText, POLL_MS, SHOW_MAX, STREAMS };
+  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, lockText, POLL_MS, SHOW_MAX, STREAMS, levelsOf };
 
   function createLogs(env) {
     const doc = env.document;
@@ -79,10 +84,13 @@
     const head = el("div", "bh lghead");
     const title = el("b", "bt", "Log");
     const level = el("select", "sel");
-    for (const l of LEVELS) {
-      const o = el("option", null, l || "all levels");
-      o.setAttribute("value", l);
-      level.append(o);
+    function levelOptions(stream) {
+      level.replaceChildren(...levelsOf(stream).map((l) => {
+        const o = el("option", null, l || (stream === "orch" ? "all messages" : "all levels"));
+        o.setAttribute("value", l);
+        return o;
+      }));
+      by.placeholder = stream === "orch" ? "from" : "source / by";
     }
     level.setAttribute("aria-label", "level");
     const by = el("input", "filter lgf");
@@ -93,6 +101,7 @@
     q.setAttribute("type", "search");
     q.setAttribute("aria-label", "search");
     q.placeholder = "search";
+    levelOptions(null);
     const refreshBtn = button("Refresh", "refresh now", () => refresh());
     const status = el("span", "small lgstatus");
     add(head, title, level, by, q, el("span", "sp"), status, refreshBtn);
@@ -101,7 +110,7 @@
     add(main, head, list, foot);
     add(host, side, main);
     function setFilters() {
-      const f = { level: LEVELS.includes(level.value) ? level.value : "", by: str(by.value).slice(0, FILTER_MAX.by),
+      const f = { level: levelsOf(S.stream).includes(level.value) ? level.value : "", by: str(by.value).slice(0, FILTER_MAX.by),
         q: str(q.value).slice(0, FILTER_MAX.q) };
       if (f.level === S.filters.level && f.by === S.filters.by && f.q === S.filters.q) return;
       S.filters = f;
@@ -231,6 +240,37 @@
       add(row, t, el("span", "lglv", str(r.event)), body);
       return row;
     }
+    /** One message between orchestrators: every field as text; the text clamped to SHOW_MAX behind "expand". */
+    function orchRow(r, i) {
+      const sys = r.kind === "system";
+      const row = el("div", "lgrow lgo" + (sys ? " lgsys" : "") + (r.urgent === true ? " lgurg" : ""));
+      const t = el("span", "lgt", shortTime(r.at));
+      t.setAttribute("title", str(r.at));
+      const to = Array.isArray(r.to) ? r.to.map(str).join(", ") + (r.more_to > 0 ? " +" + Number(r.more_to) : "") : "";
+      const body = el("span", "lgmsg");
+      const hd = el("span", "lgwho");
+      add(hd, r.urgent === true ? el("span", "lgmark", "URGENT") : null, sys ? el("span", "lgmark", "system") : null,
+        el("span", "lgfrom", str(r.from)), el("span", "lgarrow", " → "), el("span", "lgto", to));
+      body.append(hd);
+      if (typeof r.re === "string" && r.re) {
+        const re = el("span", "lgre", "↳ re " + (typeof r.re_text === "string"
+          ? str(r.re_from) + ": " + r.re_text : r.re));
+        re.setAttribute("title", r.re);
+        body.append(re);
+      }
+      const text = str(r.text);
+      const id = str(r.id) + "|" + i;
+      const open = S.expanded.has(id);
+      body.append(el("span", "lgtext", open || text.length <= SHOW_MAX ? text : text.slice(0, SHOW_MAX) + "…"));
+      if (text.length > SHOW_MAX) {
+        body.append(button(open ? "collapse" : "expand", "the whole message", () => {
+          if (S.expanded.has(id)) S.expanded.delete(id); else S.expanded.add(id);
+          drawList();
+        }));
+      }
+      add(row, t, body);
+      return row;
+    }
     function drawList() {
       const rows = [];
       if (S.error) rows.push(el("div", "lgerr", S.error));
@@ -241,7 +281,7 @@
           if (!r || typeof r !== "object") return;
           if (r.too_long) rows.push(el("div", "lgrow lgbad", "a line longer than 64 KB (not shown)"));
           else if (r.bad) rows.push(el("div", "lgrow lgbad", "unreadable line: " + str(r.text)));
-          else rows.push(S.stream === "mast" ? mastRow(r, i) : claudeRow(r));
+          else rows.push(S.stream === "mast" ? mastRow(r, i) : S.stream === "orch" ? orchRow(r, i) : claudeRow(r));
         });
         if (!lines.length) rows.push(el("div", "small lgempty", "No lines" + (S.cursor ? " here." : " yet.")));
       }
@@ -260,7 +300,8 @@
       drawSide();
       const name = S.page && typeof S.page.name === "string" ? S.page.name : "";
       title.textContent = S.stream ? STREAM_NAMES[S.stream] + (name ? " · " + name : "") : "Log";
-      status.textContent = S.page ? S.page.lines.length + " lines" + (S.cursor ? " (older page)" : "") : "";
+      const skipped = S.page && Number.isFinite(S.page.skipped) && S.page.skipped > 0 ? ", " + S.page.skipped + " unreadable skipped" : "";
+      status.textContent = S.page ? S.page.lines.length + " lines" + skipped + (S.cursor ? " (older page)" : "") : "";
       drawList();
     }
 
@@ -271,6 +312,9 @@
       const changed = s !== S.stream || k !== S.key;
       const wasShown = S.shown;
       S.shown = true;
+      if (changed && s !== S.stream) {               // another stream: its own level choices, filters reset
+        levelOptions(s); level.value = ""; S.filters = Object.assign({}, S.filters, { level: "" });
+      }
       if (changed) { S.stream = s; S.key = k; S.cursor = null; S.back = []; S.page = null; S.expanded.clear(); draw(); }
       if (changed || !wasShown) refresh();
     }

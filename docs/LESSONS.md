@@ -361,7 +361,8 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A locked rule cannot absorb a changed requirement
 - **Trap:** answering a REQ whose locked rule no longer fits what is wanted.
 - **Showed up:** Ve delegated the human review that the rule demanded.
-- **Rule:** Eureka cancels and the Factory opens a new REQ; a second follow-up needs Ve's approval in his words.
+- **Rule:** Eureka cancels and the Factory opens a new REQ; past `eureka_followups_max` follow-ups in a chain, Ve's
+  approval in his words.
 
 ## An answer given while a job is ending may never be read
 - **Trap:** taking "answered" for "applied".
@@ -969,3 +970,11 @@ Plan t1209-224737; merge queue batches b47-b62 (`~/.ccbridge/mergeq/ccbridge/eve
 - **Checked:** the handoff verify wrapper (`handoff_wrap`) keeps the exit code, so the orchestrator's re-verifies
   through it agree with a direct run (`test_g9fix_verify_failing_coach_never_changes_the_exit_code`). Nothing to change: the wrapper is
   transparent, so no new rule is needed.
+
+## Orchestrators talk: the job-runner gate (P10-P12, 2026-12-10)
+- **Trap:** `refuse_inside_worker` refuses any process under a job runner of ANY home (a scrubbed child picks its own
+  `CCBRIDGE_HOME`), and a worker job runs tests (its verifies too): a test's `python -m ccbridge <guarded command>`
+  child descends from that job and is refused; a test that expects a refusal then passes for the wrong reason.
+- **Rule:** start such children as `[*DETACH, sys.executable, "-m", "ccbridge", ...]` (`tests/detach.py`: double
+  fork + setsid, Popen semantics kept); in-process the suite's own ancestors are `orch_base.OUTSIDE` (conftest).
+  Check a gate test detached too (`oc1210-detached-pytest.py`).

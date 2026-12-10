@@ -10,7 +10,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
 - Big output (>5k chars) to a file. Only `-k`; suite: orchestrator.
 - Never park on long jobs (5 min idle drops cache): checkpoint.
-- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: finish the step, record evidence, end.
+- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: record evidence, end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -23,7 +23,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
-| `cli_board.py` / `cli_audit.py` | `resources`, `board`, `tick` / `audit ...` |
+| `cli_board.py` | `resources`, `board`, `tick` |
 | `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor`'s stray rows |
 | `cli_frozen.py` | `refresh-frozen` |
@@ -38,11 +38,12 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
-| `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, FIFO `blockers` |
+| `resources.py` | exclusive resources (`--hold`), THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | the task dossier (`task.json`, spec, checklist, ...), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's process tree |
+| `bootinfo.py` / `health.py` | boot facts, loop / memory guards / hold health checks |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host, DEC modes, WebSocket |
@@ -56,24 +57,25 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `digest.py` / `view.py` | status line and digest / live viewer and its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
 | `eureka_store.py` / `eureka_role.py` / `eureka_analyze.py` | Eureka store / role gate / analysis |
-| `orch_goals.py` / `orch_reqs.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | `goal` / `req` / `idea`, REQ tasks, cancel |
+| `orch_goals.py` / `orch_reqs.py` / `orch_reqchain.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
 | `termlaunch.py` | Terminal launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos and their pane data |
 | `cli_watch.py` | `watch`: a line per orchestrator event |
+| `orch_ident.py` / `orch_comm.py` / `orch_aware.py` / `cli_orch.py` | orchestrators talk: identity, messages, `orch list` |
 | `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `tokaudit.py` / `tokaudit_scan.py` / `tokaudit_state.py` / `tokaudit_policy.py` / `tokaudit_tick.py` / `tokaudit_worker.py` / `tokaudit_docs.py` | token audit (README) |
-| `mast.py` / `mast_taint.py` / `orch_mast.py` | `--mast` gateway before lab tools / taint marks / task wiring |
+| `plugins/tokaudit/ccbridge_tokaudit/` | token audit: in-tree plugin, hooks through `ext.py` (README) |
+| `plugins/mast/ccbridge_mast/`: `mast.py` `mast_taint.py` `orch_mast.py` `mast_sandbox.py` `mast_protect.py` `mast_guard.py` `mast_policy.py` `mast_repotest.py` `logmast.py` | Mast plugin, hooks via `ext.py`: gateway, taint, wiring, OS boundary, drift, repo-test, Log stream; `ccbridge/` keeps 1-line shims till W4-T8 |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
-| `mast_sandbox.py` / `mast_protect.py` / `worker_sandbox.py` | `--mast` OS boundary; secrets deny; worker settings |
+| `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`); `plugins/mast/` |
-| `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, drift; bare strip; takeover; repo-test; wiring |
+| `harness.py` | wired files; repo-test snapshot filter (a script) |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer, `log`, reads, audits, API |
+| `logs.py` / `cli_log.py` / `logread.py` / `logrow.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, reads (Mast: `ext`), rows, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |
@@ -109,8 +111,8 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
 - **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until its
-  meta is written. Lock order: start lock, a file's own flock. FIFO per resource. No job gets Mac control without the
-  hold `mac-desktop` (`mac_leak`).
+  meta is written. Lock order: start lock, a file's own flock. Priority order, FIFO if equal (`arbiter=fifo`:
+  FIFO). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
@@ -135,7 +137,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   (stripped; markers live in `decisions.json`); decision warnings never block.
 
 ## Test
-- Check: `python3 -m pytest tests -q` (~5 min). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- Check: `python3 -m pytest tests plugins -q` (~5 min). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.

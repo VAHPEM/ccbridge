@@ -69,7 +69,28 @@ class _T:
         self.id, self.data = tid, data
 
 
-def queued_reasons(ts):
+def _arbiter_view(ts, queued, cfg, now):
+    """`queued` (FIFO) in `resources.arbiter_order` and {task id: waiter + "level"}, like `resources.queued_view`
+    but from the already-read records (owner's last start: its tasks' latest jobs); arbiter fifo: as is, {}."""
+    if not queued or resources.is_fifo(cfg):
+        return queued, {}
+    cache, last = {t["id"]: t["d"] for t in ts if isinstance(t.get("d"), dict)}, {}
+    for t in ts:
+        if t["meta"]:
+            o = t["d"].get("owner") or "?"
+            last[o] = max(last.get(o, 0.0), _num(t["meta"].get("started_ts") or t["meta"].get("created_ts")))
+    ws = [dict(resources.waiter(t["d"], t["d"].get("queued_ts") or t["d"].get("created_ts"), cache, last), task=t)
+          for t in queued]
+    order = resources.arbiter_order(ws, now, cfg)
+    for w in order:
+        w["level"] = resources.LEVELS[resources.effective_level(w, now, cfg)]
+    return [w["task"] for w in order], {w["task"]["id"]: w for w in order}
+
+
+def queued_reasons(ts, cfg=None, now=None):
+    """{queued task id: why it waits for its holds (`resources.explain`, the arbiter's order), else None}."""
+    cfg = config.load() if cfg is None else cfg
+    now = time.time() if now is None else now
     held = {}
     for t in ts:
         m = t["meta"]
@@ -79,12 +100,14 @@ def queued_reasons(ts):
                 held.setdefault(r, []).append((job, _str(m.get("task")) or t["id"]))
     queued = sorted((t for t in ts if t["status"] == "queued"),
                     key=lambda t: (_num(t["d"].get("queued_ts") or t["d"].get("created_ts")), t["id"]))
+    queued, info = _arbiter_view(ts, queued, cfg, now)
     qobjs = [_T(t["id"], {"holds": [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]}) for t in queued]
     out = {}
     for t in queued:
         holds = [h for h in _list(t["d"].get("holds")) if isinstance(h, str)]
         if holds:
-            out[t["id"]] = resources.reason(resources.blockers(t["id"], holds, held, qobjs)) or None
+            out[t["id"]] = resources.explain(t["id"], resources.blockers(t["id"], holds, held, qobjs), info, cfg,
+                                             now) or None
     return out
 
 

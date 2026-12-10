@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_role, eureka_store as store, jobs, tasks, worktree
+from . import eureka_role, eureka_store as store, jobs, orch_reqchain, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -54,50 +54,10 @@ def _number(value, what, kind):
     return kind(value)
 
 
-def _follow_up(prev_ref, real, sessions, usd, cfg, approved_by, words):
-    """A follow-up of a terminal REQ whose verdict is inconclusive, same repo. -> (REQ id, reasons Ve's approval is
-    needed so far, his words). A follow-up of a follow-up, or a budget above the config default, needs Ve's approval
-    (`approved_by` "ve" + his `words`); `_approve` adds the sibling check under `reqs.lock`."""
-    if not prev_ref:
-        if approved_by or words:
-            raise OrchestratorError("--approved-by / --words go with --follow-up (Ve approves a follow-up REQ)")
-        return None, [], ""
-    prev = store.resolve_req(prev_ref)
-    p = store.read_req(prev)
-    if p.get("state") not in store.TERMINAL or p.get("verdict") != "inconclusive":
-        raise OrchestratorError(f"refused: {prev} is {p.get('state')} with verdict {p.get('verdict')}: a follow-up "
-                                "needs a finished REQ whose verdict is inconclusive")
-    if os.path.realpath(p.get("repo") or "") != real:
-        raise OrchestratorError(f"refused: {prev} is a REQ of {p.get('repo')}, not of {real}")
-    need = []
-    if p.get("follow_up_of"):
-        need.append(f"{prev} is itself a follow-up of {p['follow_up_of']}")
-    if sessions > _number(cfg.get("eureka_budget_sessions", 6), "eureka_budget_sessions", int) or \
-            usd > _number(cfg.get("eureka_budget_usd", 20.0), "eureka_budget_usd", float):
-        need.append("the budget is above the config default")
-    words = (words or "").strip()
-    if (approved_by or words) and not (approved_by == "ve" and words):
-        raise OrchestratorError("Ve's approval is --approved-by ve --words W (his words, not empty)")
-    return prev, need, words
-
-
-def _approve(prev, need, words):
-    """Under `reqs.lock`: at most one follow-up per inconclusive REQ without Ve's words (F02: another follow-up of
-    `prev` that is not canceled counts, siblings as well as a chain). -> approval record or None."""
-    if not prev:
-        return None
-    sibs = sorted(r["id"] for r in store.all_reqs() if r.get("follow_up_of") == prev and r.get("state") != "canceled")
-    need = need + ([f"{prev} already has a follow-up ({', '.join(sibs)})"] if sibs else [])
-    if need and not words:
-        raise OrchestratorError("refused: " + "; ".join(need) + ": a follow-up like this needs Ve's approval "
-                                "(--approved-by ve --words W)")
-    return {"by": "ve", "words": words, "for": need, "at": jobs.now_iso()} if words else None
-
-
 def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None,
             budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None):
     """-> (req.json, created, lines). An existing REQ with the same key (not canceled) is returned instead.
-    `follow_up`: the inconclusive REQ this one follows (see `_follow_up`; recorded as `follow_up_of`)."""
+    `follow_up`: the inconclusive REQ this one follows (`orch_reqchain`: the chain limit; `follow_up_of`)."""
     real = _repo(repo)
     if kind not in KINDS:
         raise OrchestratorError(f"--kind must be one of {', '.join(KINDS)}")
@@ -123,14 +83,14 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     sessions = _number(cfg.get("eureka_budget_sessions", 6) if budget_sessions is None else budget_sessions,
                        "--budget-sessions", int)
     usd = _number(cfg.get("eureka_budget_usd", 20.0) if budget_usd is None else budget_usd, "--budget-usd", float)
-    prev, need, words = _follow_up(follow_up, real, sessions, usd, cfg, approved_by, words)
+    prev, need, words = orch_reqchain.follow_up(follow_up, real, sessions, usd, cfg, approved_by, words, _number)
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
     key = req_key(kind, real, (tid or gid or "") + (f"+follow-up:{prev}" if prev else ""), question, sha)
     with store.reqs_lock():
         found = store.find_by_key(key)
         if found is None:
-            approval = _approve(prev, need, words)
+            approval = orch_reqchain.approve(cfg, prev, need, words)
             now = jobs.now_iso()
             doc = {"id": store.next_id("req"), "key": key, "kind": kind, "repo": real, "question": question,
                    "decision": decision, "goal": gid, "from_task": tid, "base": sha,
@@ -282,7 +242,7 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
     if verdict not in VERDICTS:
         raise OrchestratorError(f"--verdict must be one of {', '.join(VERDICTS)}")
     _text(result_md, "result.md")
-    rj = None
+    rj, extra = None, {}
     if result_json is not None:
         try:
             rj = json.loads(result_json)
@@ -290,13 +250,15 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
             raise OrchestratorError(f"refused: result.json is not JSON: {e}")
         if not isinstance(rj, dict) or rj.get("verdict", verdict) != verdict:
             raise OrchestratorError("refused: result.json must be an object whose verdict is --verdict")
+        arms = orch_reqchain.next_arms(rj)      # optional: the arms that could still decide it
+        if arms is not None:
+            extra["next_arms"] = arms
     why = (override_why or "").strip()
     if override_why is not None and len(why) < MIN_REASON:
         raise OrchestratorError(f"refused: --why must say why in at least {MIN_REASON} characters")
     if evidence is not None:
         _text(evidence, "the judgment evidence")
     rd = store.req_dir(rid)
-    extra = {}
 
     def check(d):
         ruled = d.get("kind") == "experiment" or d.get("rule_sha256")
@@ -343,25 +305,40 @@ def _ack_line(ack):
     return f"already acked {ack.get('at')}: {who}: {ack.get('why')}"
 
 
-def req_ack(req_id, task_id=None, why="") -> dict:
+def req_ack(req_id, task_id=None, why="", no_follow_up=None) -> dict:
     """Once per terminal REQ: the Factory says which task acts on it (or none). A second ack is refused, naming the
-    first. -> req.json."""
+    first, except one that only adds `no_follow_up` (why no follow-up REQ opens) to an ack without it. -> req.json."""
     eureka_role.require("factory", "req ack")
     rid = store.resolve_req(req_id)
     _text(why, "--why")
+    nf = orch_reqchain.no_follow_up_reason(no_follow_up, none=not task_id)
     t = tasks.resolve(task_id) if task_id else None
     if t is not None and t.data.get("req"):
         raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data['req']}); ack with the Factory "
                                 "task that acts on the answer, or --none")
 
     def change(d):
+        if nf and d.get("verdict") != "inconclusive":
+            raise OrchestratorError(f"refused: {rid} has verdict {d.get('verdict')}: --no-follow-up is for an "
+                                    "inconclusive REQ (why no follow-up REQ opens)")
+        if d.get("ack") and nf and not d["ack"].get("none"):
+            raise OrchestratorError(f"refused: {rid} is acked to task {d['ack'].get('task')}: --no-follow-up goes "
+                                    "only with a --none ack")
+        if d.get("ack") and nf and not d["ack"].get("no_follow_up"):
+            d["ack"].update(no_follow_up=nf, no_follow_up_at=jobs.now_iso())     # the reason only, ack kept
+            late.append(1)
+            return
         if d.get("ack"):
             raise OrchestratorError(_ack_line(d["ack"]))
         if d.get("state") not in store.TERMINAL:
             raise OrchestratorError(f"refused: {rid} is {d.get('state')}; ack only a finished REQ")
         d["ack"] = {"task": t.id if t else None, "none": t is None, "at": jobs.now_iso(), "why": why, "pane": pane}
-    pane = _label()
+        if nf:
+            d["ack"]["no_follow_up"] = nf
+    pane, late = _label(), []
     d = store.update_req(rid, change)
+    if late:
+        return d
     if t is not None:       # after req.lock is released (no task.lock under an Eureka lock)
         t.log_decision("req ack", rid, f"{rid} {d.get('state')} verdict {d.get('verdict')}: acted on by this task",
                        why)

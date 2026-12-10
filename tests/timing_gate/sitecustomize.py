@@ -30,9 +30,16 @@ def _tokens(path):
         return 0
 
 
+def _is_ps(proc):
+    """A `ps` child (refuse_inside_worker's snapshot) is never gated: its output (~100 KB on a busy Mac) fills the
+    pipe nobody reads while the gate polls, so it would never exit and every gated wait would cost the full LIMIT."""
+    args = proc.args if isinstance(proc.args, (list, tuple)) else [proc.args]
+    return bool(args) and os.path.basename(str(args[0])) == "ps"
+
+
 def _waiter(path, n, state, opened=None):
     def wait_for_event(proc):
-        if state["open"]:
+        if state["open"] or _is_ps(proc):
             return
         deadline = time.monotonic() + LIMIT
         while time.monotonic() < deadline:

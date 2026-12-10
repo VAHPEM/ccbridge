@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Cheap Log tab polls (G-6 fix B): the index's task scan kept (`logmast.kept`: tasks folder / Terminal files' stat,
+"""Cheap Log tab polls (G-6 fix B): the index's task scan kept (`logread.kept`: tasks folder / Terminal files' stat,
 TTL), and conditional GETs on `/api/term/logs*` (weblogs.send: strong ETag of path, query and body, 304 only after
 the cookie and Origin checks, gzip from 1 KB when accepted) with logs.js sending back the last ETag of each URL.
 Names: "cache" = P1, "etag" = P2. Hermetic (CCBRIDGE_HOME, HOME and the standalone Mast folder in a temp dir)."""
@@ -15,7 +15,7 @@ import pytest
 from term_helpers import ServerBase
 from test_web_board import NODE, run_node
 
-from ccbridge import logmast, logread, logs, tasks
+from ccbridge import logread, logs, tasks
 
 CFG = {"log_max_per_min": 100000, "log_max_day_bytes": 50_000_000, "log_keep_days": 14}
 LOGS_JS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ccbridge", "web", "logs.js")
@@ -27,7 +27,7 @@ def today_of(doc, key):
 
 def fresh_index():
     """The index made without anything kept: what main answers."""
-    logmast._kept.clear()
+    logread._kept.clear()
     return logread.index()
 
 
@@ -38,9 +38,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     monkeypatch.setenv("HOME", str(tmp_path / "userhome"))
     monkeypatch.setenv("CCBRIDGE_MAST_AUDIT", str(tmp_path / "noaudit"))
-    logmast._kept.clear()
+    logread._kept.clear()
     yield h
-    logmast._kept.clear()
+    logread._kept.clear()
 
 
 def add_task(h, tid, repo, **more):
@@ -133,12 +133,12 @@ def test_logs_cache_new_task_and_terminal_files_rebuild(home, tmp_path, monkeypa
 
 def test_logs_cache_ttl(home, tmp_path, monkeypatch):
     """A task.json rewritten in place changes no folder: it shows after TTL (<= 15 s), not before."""
-    assert 0 < logmast.TTL <= 15
+    assert 0 < logread.TTL <= 15
     repo, run = repo_dir(tmp_path, "mrepo"), tmp_path / "run"
     add_task(home, "t-1", repo)
     calls = counted(monkeypatch)
     now = [1000.0]
-    monkeypatch.setattr(logmast.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(logread.time, "monotonic", lambda: now[0])
     first = logread.index()
     assert first["streams"][1]["repos"] == []
     tasks_mtime = os.stat(home / "tasks").st_mtime_ns
@@ -148,7 +148,7 @@ def test_logs_cache_ttl(home, tmp_path, monkeypatch):
     (audit / "s1.jsonl").write_text(json.dumps({"v": 1, "ts": "2026-12-05T10:00:00Z", "event": "call"}) + "\n")
     os.utime(home / "tasks", ns=(tasks_mtime, tasks_mtime))
     n = calls[0]
-    now[0] += logmast.TTL - 0.5
+    now[0] += logread.TTL - 0.5
     assert logread.index() == first and calls[0] == n       # kept: inside the TTL
     now[0] += 1.0
     got = logread.index()                                   # past the TTL: read again
@@ -162,8 +162,8 @@ def test_logs_cache_ttl(home, tmp_path, monkeypatch):
 class TestLogsEtag(ServerBase):
     def setUp(self):
         super().setUp()
-        logmast._kept.clear()
-        self.addCleanup(logmast._kept.clear)
+        logread._kept.clear()
+        self.addCleanup(logread._kept.clear)
         p = mock.patch.dict(os.environ, {"HOME": str(self.tmp / "userhome"),
                                          "CCBRIDGE_MAST_AUDIT": str(self.tmp / "noaudit")})
         p.start()

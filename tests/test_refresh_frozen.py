@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import cli_frozen, jobs  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
 def git(*args, cwd):
@@ -124,7 +125,7 @@ class TestRefreshFrozen(FrozenBase):
             f"    while not os.path.exists({str(release)!r}): time.sleep(0.05)\n")],
             env=dict(self.env), stdout=subprocess.PIPE, text=True, cwd=str(ROOT))
         self.assertEqual(holder.stdout.readline().strip(), "held")
-        r = subprocess.Popen([sys.executable, "-m", "ccbridge", "refresh-frozen", "--source", str(self.src)],
+        r = subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "refresh-frozen", "--source", str(self.src)],
                              env=dict(self.env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              cwd=str(self.tmp))
         time.sleep(1.0)

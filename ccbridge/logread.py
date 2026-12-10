@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Reading the board's Log tab streams (read-only, bounded): "claude" (`ccbridge log`'s day files, logs.py) and
-"mast" (the Mast audit logs of `--mast` tasks and a standalone `~/.mast/audit`, logmast.py).
+"mast" (Mast audit logs, only through the Mast plugin's `log_*` hooks: absent or broken -> one row says so) and "orch"
+(messages between orchestrators, logorch.py).
 
 Only tails are read: a page reads files backwards from a cursor, newest line first, at most `READ_MAX` bytes and
 `FILES_MAX` files per request, and stops at `PAGE` lines; a line longer than `LINE_MAX` is never parsed (one
@@ -12,8 +13,11 @@ import datetime
 import itertools
 import os
 import stat
+import threading
+import time
 
-from . import logmast, logs, tasks, termalias, termctx
+from . import config, logs, tasks, termalias, termctx
+from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin and logorch)
 
 READ_MAX = 512 * 1024
 CHUNK = 128 * 1024
@@ -26,9 +30,10 @@ COUNT_MAX = 2 * 1024 * 1024
 SPLIT_MAX = 8 * 1024 * 1024        # bytes of a day file read to see which of its stretches have lines
 SPLIT_KEEP = 1024                  # day files whose stretches are remembered
 _split = {}                        # day file -> (signature, `_stretches`' answer)
-FIELD_MAX = 300
+TTL = 10.0                # seconds a value derived from the task.json files is kept at most (`kept`)
+_kept, _kept_lock = {}, threading.Lock()  # name -> (inputs' signature, made at (monotonic), value)
 MSG_MAX = 4400            # a message is at most logs.MAX_MSG bytes plus its cut mark
-STREAMS = ("claude", "mast")
+STREAMS = ("claude", "mast", "orch")
 
 
 class BadRequest(ValueError):
@@ -100,10 +105,10 @@ def count_lines(path, budget):
     return data.count(b"\n"), size > n, n
 
 
-def page(files, cursor, parse, match, show_markers=True):
+def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX):
     """One page of a stream: `files` = [(file id, path, keep)] newest first (`keep(row)` -> whether the line belongs to
     the page, row None: one too long to parse; None: all do), `cursor` = None or "<id>|<end>|<skip>", `parse(raw)` -> row dict, `match(row, raw)` ->
-    bool. -> {"lines", "older", "read"}."""
+    bool; at most `budget` bytes read. -> {"lines", "older", "read"}."""
     ids = [f[0] for f in files]
     if cursor:
         try:
@@ -117,7 +122,7 @@ def page(files, cursor, parse, match, show_markers=True):
         end = None if end == -1 else end
     else:
         idx, end, skip = 0, None, False
-    out, budget, touched, older = [], READ_MAX, 1, None
+    out, start, touched, older = [], budget, 1, None
     while idx < len(files):
         if len(out) >= PAGE or budget < 2 * LINE_MAX:
             older = f"{ids[idx]}|{-1 if end is None else end}|{int(skip)}"
@@ -146,10 +151,31 @@ def page(files, cursor, parse, match, show_markers=True):
         if idx < len(files) and touched > FILES_MAX:
             older = f"{ids[idx]}|-1|0"
             break
-    return {"lines": out, "older": older, "read": READ_MAX - budget}
+    return {"lines": out, "older": older, "read": start - budget}
 
 
-text = logmast.text
+def _sig(p):
+    try:
+        st = os.stat(p)
+        return st.st_mtime_ns, st.st_size, st.st_ino
+    except OSError:
+        return None
+
+
+def kept(name, build):
+    """`build()` (its value is never changed by a caller), made again when a task came or went (the tasks folder's
+    mtime), when the Terminal's repos.json, sessions.json or renames.json changed, or after TTL seconds."""
+    term = config.home() / "term"
+    sig = (str(config.home()), _sig(config.tasks_dir()),
+           *(_sig(term / n) for n in ("repos.json", "sessions.json", "renames.json")))
+    now = time.monotonic()
+    hit = _kept.get(name)
+    if hit is not None and hit[0] == sig and 0 <= now - hit[1] < TTL:
+        return hit[2]
+    value = build()                                       # signature taken first: a change during the build shows next time
+    with _kept_lock:
+        _kept[name] = (sig, now, value)
+    return value
 
 
 def claude_repo(key):
@@ -171,12 +197,11 @@ def claude_repo(key):
 
 
 def known_keys():
-    """Keys of the repos ccbridge knows (tasks', the Terminal's): `ccbridge log --repo` cannot add to them. Kept
-    (`logmast.kept`: one task.json read per task)."""
+    """Keys of the repos ccbridge knows (tasks', the Terminal's; `ccbridge log --repo` cannot add to them), `kept`."""
     def build():
         paths = [t.data.get("repo") for t in tasks.all_tasks()] + termctx.known_repos()
         return frozenset(logs.repo_key(p) for p in paths if isinstance(p, str) and p and "\0" not in p)
-    return logmast.kept("known_keys", build)
+    return kept("known_keys", build)
 
 
 def claude_repos():
@@ -220,7 +245,7 @@ def claude_files(d):
 
 
 def claude_row(raw):
-    return logmast.parsed(raw, lambda rec: {
+    return parsed(raw, lambda rec: {
         "at": text(rec.get("at", ""), 64), "level": text(rec.get("level", ""), 16),
         "source": text(rec.get("source", ""), 80), "by": text(rec.get("by", ""), 120),
         "msg": text(rec.get("msg", ""), MSG_MAX)})
@@ -336,7 +361,7 @@ def matcher(stream, level="", by="", q=""):
         if level and r.get("level", "").lower() != level:
             return False
         if by:
-            hay = logmast.match_text(r) if stream == "mast" else f"{r.get('by', '')} {r.get('source', '')}".lower()
+            hay = (mast_hook("log_match", r)[0] or "") if stream == "mast" else f"{r.get('by', '')} {r.get('source', '')}".lower()
             if by not in hay:
                 return False
         return not q or q in raw.decode("utf-8", "replace").lower()
@@ -352,10 +377,18 @@ def query(stream, key, cursor=None, level="", by="", q=""):
         files = [(f, p, None) for f, p in claude_files(src["dir"])] if src["dir"] else src["files"]
         parse = claude_row
     elif stream == "mast":
-        src = logmast.sources().get(key)
+        srcs, why = mast_hook("log_sources")
+        if srcs is None:                  # one row says so; nothing of the audit logs is read or shown
+            return {"lines": [{"bad": True, "text": f"{NO_MAST}: {text(why)}"}], "older": None, "read": 0,
+                    "stream": stream, "key": key, "name": NO_MAST}
+        src = srcs.get(key)
         if src is None:
             raise BadRequest("unknown repo")
-        files, parse = [(f, p, None) for f, p, _m in src["files"][:FILES_MAX]], logmast.row
+        files = [(f, p, None) for f, p, _m in src["files"][:FILES_MAX]]
+        parse = lambda raw: mast_hook("log_row", raw)[0] or {"bad": True, "text": NO_MAST}  # noqa: E731
+    elif stream == "orch":
+        from . import logorch                  # here: logorch reads through this module
+        return logorch.query(key, cursor, level, by, q)
     else:
         raise BadRequest("unknown stream")
     out = page(files, cursor, parse, matcher(stream, level, by, q), show_markers=not (level or by or q))
@@ -385,10 +418,12 @@ def index():
         n, more = count([(os.path.join(src["dir"], day), None)] if src["dir"] else
                         [(p, keep) for _f, p, keep in src["files"] if os.path.basename(p) == day])
         mine.append({"key": key, "name": src["name"], "today": n, "more": more})
-    masts = []
-    for key, src in sorted(logmast.sources().items()):
+    srcs = mast_hook("log_sources")[0]
+    masts = [] if srcs is not None else [{"key": "mast-unavailable", "name": NO_MAST, "today": 0, "more": False}]
+    for key, src in sorted((srcs or {}).items()):
         fresh = [(p, None) for _f, p, m in src["files"][:FILES_MAX] if datetime.date.fromtimestamp(m) == today]
         n, more = count(fresh)
         masts.append({"key": key, "name": src["name"], "today": n, "more": more})
+    from . import logorch
     return {"streams": [{"id": "claude", "name": "Claude", "repos": mine},
-                        {"id": "mast", "name": "Mast", "repos": masts}], "page": PAGE}
+                        {"id": "mast", "name": "Mast", "repos": masts}, logorch.index_entry()], "page": PAGE}

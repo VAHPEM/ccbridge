@@ -26,6 +26,7 @@ from .orch_finish import (  # noqa: F401
 from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
 )
+from .orch_plans import PRIORITIES, plan_priority  # noqa: F401
 from .orch_board import (  # noqa: F401
     STALL_WHYS, _ctx, task_view, attention, waits_for_finish, signals, board, board_items, tick, tick_items,
     usage_warning, usage_waits
@@ -44,6 +45,7 @@ from .orch_reqs import (  # noqa: F401,E402
     req_rule, check_rule, req_analyze, req_result, req_ack, req_observe, req_list, req_show, eureka_open, eureka_close,
     eureka_restart
 )
+from .orch_reqchain import chain as req_chain, arm_lines as req_arm_lines, followup_line as req_followup_line  # noqa: F401,E402,E501
 from .orch_ideas import idea_park, idea_list, idea_show, idea_promote, idea_drop  # noqa: F401,E402
 from .eureka_role import caller_role, gate as role_gate, active as role_gate_active, require as role_require  # noqa: F401,E402,E501
 from .eureka_store import (  # noqa: F401,E402
@@ -54,7 +56,7 @@ from .orch_reqtasks import (  # noqa: F401,E402
     eureka_items, req_sets, reap_panes, req_task_filter, nopane_reqs, pane_alive, caller as eureka_caller
 )
 from .orch_reqclose import abandon_req_tasks, abandon_canceled as abandon_canceled_reqs  # noqa: F401,E402
-from .tokaudit_tick import tick_step as token_audit_step, items as token_audit_items  # noqa: F401,E402
+from .orch_board import token_audit_step, token_audit_items  # noqa: F401,E402
 from .orch_decisions import (  # noqa: F401,E402
     DECISION_WORDS, decision_words, split_checklist, checklist_markers, decide as plan_decide,
     table as decisions_table, rows as decisions_rows, plan_warnings, new_step_lines, req_cancel_lines
@@ -63,3 +65,10 @@ from .orch_review import review_new, review_apply, review_skip, review_spec, rev
 from .orch_vlint import lint as verify_lint  # noqa: F401,E402
 from .orch_auto import auto_round, continue_ready  # noqa: F401,E402
 from .orch_trigger import capture as continue_capture, trigger as continue_trigger  # noqa: F401,E402
+from .orch_ident import identity as orch_identity, whoami as orch_whoami, HOW as ORCH_HOW  # noqa: F401,E402
+from .orch_comm import (  # noqa: F401,E402
+    post as orch_post, send as orch_send, inbox as orch_inbox, thread as orch_thread, unread as orch_unread,
+    set_status as orch_set_status, touch as orch_touch, line_of as orch_msg_line, follow as orch_follow,
+    reader as orch_reader
+)
+from .orch_aware import gather as orch_gather, text as orch_list_text, summary as orch_summary  # noqa: F401,E402

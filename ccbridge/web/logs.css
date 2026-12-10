@@ -1,4 +1,4 @@
-/* Log tab (logs.js): the two streams' repos on the left, the chosen repo's lines on the right; board colours only */
+/* Log tab (logs.js): the streams' repos on the left, the chosen repo's lines on the right; board colours only */
 .i-log{border-radius:3px;border:1.4px solid var(--mu)}.i-log::after{content:"\2261";color:var(--fg);font:bold 11px/13px var(--m)}
 .lg{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;min-height:420px}
 .lgside{border-right:1px solid var(--bdm);padding-right:16px}
@@ -17,3 +17,7 @@
 .lgkv{margin-right:10px;color:var(--mu)}.lgcontent{color:var(--fg);white-space:pre-wrap;overflow-wrap:anywhere;margin-right:8px}
 .lgerr{padding:8px 16px;color:var(--bad)}.lgempty{padding:12px 16px}
 .lgfoot{display:flex;gap:8px;padding:8px 16px;border-top:1px solid var(--bdm)}.lgfoot:empty{display:none}
+.lgrow.lgo{grid-template-columns:64px minmax(0,1fr)}.lgwho,.lgre,.lgtext{display:block}
+.lgfrom{color:var(--tcyan)}.lgarrow{color:var(--mu)}.lgto{color:var(--needfg)}.lgre{color:var(--mu)}
+.lgmark{font-weight:bold;margin-right:8px;color:var(--mu)}.lgurg .lgmark{color:var(--bad)}
+.lgsys{color:var(--mu);font-style:italic}.lgtext{white-space:pre-wrap;overflow-wrap:anywhere}

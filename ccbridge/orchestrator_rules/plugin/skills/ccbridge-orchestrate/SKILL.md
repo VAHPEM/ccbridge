@@ -8,21 +8,18 @@ description: "Mechanics for a ccbridge orchestrator pane: run board plan, task d
 This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `--help` on any command.
 
 ## 0. Tools
-- Run ccbridge from Bash; filter output (`| tail -n 20`, `board | grep -E ...`).
-- Ask Ve only with AskUserQuestion; never end a turn with a question in plain text (the Stop hook blocks it).
-- Before ending a turn with anything for Ve, do every step that runs on the Mac, costs nothing and can be undone; ask
-  Ve only for what only he can decide or do, with AskUserQuestion; never a list of things you could do yourself.
-- Repo work goes to workers; you edit: only the two exceptions in rules section 1; any doubt: a worker.
-- `ccbridge doctor` checks claude, login, paths, config, beacon. `ccbridge view <job>` / `tail <job>` show a
-  job's window; prefer them to screenshots.
-- Your notes file (path in the facts block) is memory: plan id, your task ids + state, promises to workers,
-  next steps. Update it each check-in; re-read after a resume.
+- Run ccbridge from Bash; filter output (`| tail -n 20`).
+- Ask Ve only with AskUserQuestion (up to 3 cards, 12 questions a round); never end a turn on a plain question.
+- Before ending a turn for Ve, do every step that runs on the Mac, costs nothing and can be undone; ask
+  Ve only what only he can decide; never a list of things you could do.
+- Repo work goes to workers; you edit only the two exceptions in rules section 1; in doubt: a worker.
+- `ccbridge doctor` checks claude, login, paths, config, beacon; `view <job>` / `tail <job>` show a job's window.
+- Your notes file (path in the facts block) is memory: plan id, task ids + state, promises, next steps. Update it each check-in; re-read after resume.
 
 ## 1. Every run starts with a plan on the run board
 1. Write your steps to `~/.ccbridge/briefs/plan-<mmdd>-<slug>.md`: one `- [ ] P<n>: wave <k>: <what must be true>`
-   per step, with `verify: <command>` (runs from `--workdir`) or `note:`; the last step checks the work. Steps added
-   mid-run also carry the wave label
-   (`ccbridge problem add <plan> "P<n>: wave <k>: ..."`), else they fall into "Steps without a wave".
+   per step, with `verify: <command>` (runs from `--workdir`) or `note:`; the last step checks the work. Steps added mid-run
+   also carry the wave label (`ccbridge problem add <plan> "P<n>: wave <k>: ..."`), else they fall into "Steps without a wave".
 2. `ccbridge plan new --checklist <file> --workdir <repo> --title "<title>"` prints the link
    (`http://127.0.0.1:8765/#/r/<project>/plan/<plan>`). Give it to Ve at once; open it only for a live check (section 12).
 3. Create every task with `--plan <plan>` (or `ccbridge plan link <plan> P<n> <task>`).
@@ -33,17 +30,18 @@ This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge
 - Mark each step that settles a decision with a line under it: `decision: REQ-<n>` (`ccbridge req new`) or
   `decision: no-req: <reason>`; a step that only looks like one: `decision: build`. Added mid-run or changed:
   `ccbridge plan decide <plan> P<n> --req REQ-<n> | --no-req "<reason>" | --build --why "..."`.
-- REQ by default when: the success criterion is a number (faster, lighter, fewer, p95, bytes, a rate); you choose
+- REQ by default when: the success criterion is a number (faster, fewer, p95, bytes, a rate); you choose
   between designs, libraries, models or settings; you add a mechanism (cache, lock, background process, gate, retry,
   threshold) to cure a symptom; security versus convenience; an answered REQ came back with conditions (copy every
   one into the implementer's gates).
 - `no-req` holds for: cheap to reverse and quick to see; only one sensible option; Ve already decided (quote him).
   "Faster to build first" is not a reason.
-- Do not wait: file the REQ, start its `--default` and every independent wave while Eureka measures; only tasks that
-  depend on the answer wait (`task new --after REQ`). Never cancel a decision REQ to save time; only when the question
-  no longer matters, and mark the step `no-req` with that reason.
-- `tick`, `watch` and `board` warn about a decision-looking step without a marker and about a step whose REQ was
-  canceled or failed: settle each (a REQ, or a marker and reason) before that step's tasks start.
+- **You decide what a REQ informs** (effectiveness first, then cost) and report it; a `--decision` names Ve as
+  decider only when he said so (quote him).
+- Do not wait: file the REQ, start its `--default` and independent waves while Eureka measures; only dependent tasks
+  wait (`task new --after REQ`). Cancel a decision REQ only once the question no longer matters (step: `no-req`).
+- `tick` / `watch` / `board` warn about a decision-looking step without a marker, a step whose REQ was canceled or
+  failed, and an inconclusive REQ with next arms and no follow-up: settle each before its tasks start.
 - The final report includes the table from `ccbridge plan decisions <plan> --md`.
 
 ## 2. The dossier (English), saved under `~/.ccbridge/briefs/`
@@ -116,13 +114,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops while
   idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
   replays pending and finished-task done lines: check your notes before acting.
-  Stop it before the final report. A filter on it: `command grep --line-buffered` or none (the shell's `grep` can hold
-  the last line).
-- **Automatic round** (config `auto_round` for the repo; off by default): `tick` / `watch` apply a finished `review new`
-  review and continue a task whose only next step is `continue`, after you logged a decision and `auto_round_grace`
-  (120 s) passed (when: `reference.md`, section 4). Lines `<task>: auto: ...`; a failed one: not retried, do
-  what it says. It never accepts or rejects; questions, proposals and candidates stay yours. A manual `task continue`
-  within the grace is fine (claimed once).
+  Stop it before the final report. A filter on it: `command grep --line-buffered` or none.
+- `ccbridge log MSG`: a decision + why, a failure + what was tried, a merge, a milestone; one sentence, max
+  200 characters (longer refused); no chatter or number dumps.
+- **Automatic round** (config `auto_round` per repo, default off): `tick`/`watch` apply a finished `review new`
+  review and continue a task whose only next step is `continue`, `auto_round_grace` (120 s) after your logged decision
+  (`reference.md`, section 4). Lines `<task>: auto: ...`; a failed one is not retried: do what it says. It never
+  accepts or rejects; a manual `task continue` within the grace is fine (claimed once).
 - **Before touching a task, re-read its dossier**: `ccbridge task show <task>`. Never carry facts
   between tasks unless the spec says so.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
@@ -183,8 +181,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   statement checked against the code; no one-off bugs. Review the diff, finish. Nothing new: say so in the report.
 
 ## 6. Parallel tasks and the context split
-- Waves: tasks in a wave neither depend on each other nor write the same files; a task that needs another's result
-  goes in a later wave. Cheap end-to-end probes first.
+- Waves: tasks in a wave neither depend on each other nor write the same files; a task needing another's result: a later wave. Cheap end-to-end probes first.
 - Cut by repo; inside a repo by write set (same files -> ONE worker); by target for measurements; read-only work
   parallelises freely. Fix contracts first (signatures, file / JSON formats, branch names written into each spec);
   the last wave integrates and runs the integration tests.
@@ -204,7 +201,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 ## 7. Token discipline
 - Read digests, `questions`, `problems`, a `board` line per task; never raw logs or
   whole files; long reading is a worker task.
-- Past ~150k tokens: `/compact` with a note, or new conversation after a handoff in your notes: plan, task ids + state, next actions.
+- Past ~150k tokens: `/compact` with a note, or a new conversation after a handoff in your notes (plan, tasks, next).
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
   specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
   `| tail -n 20`; 1/3 of the window: end at a checkpoint. Never skip verification or weaken review.
@@ -260,7 +257,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 - **Start**: `ccbridge goal new --repo R --title T`. Settle the repo name here too (section 11: name first).
 - **Coverage scan**: rate each of the six coverage categories Clear / Partial / Missing: functional scope, data,
   interaction and UX, non-functional, integration, success measurement.
-- **Rounds**: at most 5 questions a round, one decision per question, each with a recommended answer and options
+- **Rounds**: at most 12 questions a round (up to 3 cards in a row), one decision per question, each with a recommended answer and options
   (use the question tool where the surface has one). Ask the Missing categories first, then Partial ones.
 - **Record verbatim**: every question and Ve's answer, word for word: `ccbridge goal note G --q "..." --a "..."`.
   Never invent Ve's answers; an unanswered question stays open.
@@ -289,8 +286,8 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   it for less than being wrong would cost: `--kind experiment` with `--from-task T` or `--goal G`, and `--default D`.
   Small clear proposals: accept / reject directly. A proposal that changes the goal goes to Ve (brainstorm again).
 - **REQ content**: a narrow question, the decision it informs, `--base COMMIT`, a budget (`--budget-sessions N`,
-  `--budget-usd X`), `--default` (what you do if inconclusive), `--blocks TASK ...` (the tasks it blocks).
-- **Ve feels a problem now**: start the REQ's default while Eureka measures; the REQ decides only what goes beyond it.
+  `--budget-usd X`), `--default` (what you do if inconclusive), `--blocks TASK ...`. A one-way
+  trade-off (a threshold, size, timeout, count): **the arms bracket the target** (one expected past it or a guardrail).
 - **Keep independent work running**; dependent tasks wait with `ccbridge task new ... --after REQ`.
 - **Eureka asks** (`req_input` in watch): answer with `ccbridge req reply REQ --answer "..."`; what only Ve knows
   goes to Ve first.
@@ -303,20 +300,17 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   |---|---|
   | `adopt` / `adopt_conditional` | create or update **one** implementation task, the conditions in its acceptance criteria; `req ack REQ --task T` |
   | `reject` | `req ack REQ --none`; waiting tasks continue on the old approach if it is still feasible |
-  | `inconclusive` | stop, ask Ve, or open **at most one follow-up REQ** (`ccbridge req new ... --follow-up REQ`: a narrower question, default budget); more than that needs Ve's words |
-- **Not feasible returns to where the problem arose**: missing evidence -> Eureka redesigns the test (a new REQ or a
-  follow-up); technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
+  | `inconclusive` | **default: open ONE follow-up REQ** (`ccbridge req new ... --follow-up REQ`) when `next_arms` or the measured curve leaves a point that could reach the target. Ask Ve only if (a) the chain used its follow-ups, (b) a stop condition applies, (c) the result changes the goal, (d) no option is left: AskUserQuestion with the measured curve and an option "Eureka measures <next arms>". (d) only: `req ack REQ --none --no-follow-up "<why>"` |
+- **Not feasible returns to where the problem arose**: missing evidence -> Eureka redesigns the test (a follow-up);
+  technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
   "rewrite the result document". A changed requirement: Eureka cancels the REQ, you open a new one.
-- Do not build past an open decision REQ; carry an answered REQ's caveats into the gates. Which decisions get a REQ, the
-  `decision:` markers and the warnings: section 1.
+- Do not build past an open decision REQ; carry an answered REQ's caveats into the gates. Who decides (you), which
+  decisions get a REQ, markers, warnings: section 1.
 - **Never** finish, steer or verify `--req` tasks (they are Eureka's); never `req rule` / `req result`.
-  `req cancel` (abandons the REQ's own open `--req` tasks, work kept in their worktrees: never abandon them by hand)
-  only once the question is moot.
+  `req cancel` (abandons its open `--req` tasks, work kept; never abandon them by hand) only once the question is moot.
 - **After deployment**: record the real numbers result.json predicted:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
-- Eureka takes REQs oldest first. `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a
-  turn and works another REQ): a trust or "New MCP server" prompt waits; only Ve answers it. "last turn cut by
-  an API error": pane 7 `ccbridge eureka restart --repo R`; 1-6: Ve.
+- Eureka takes REQs oldest first; `req_nopane`, `req_untaken`, a turn cut by an API error: `reference.md`, section 14.
 
 ## 15. Lessons
 More (`dontAsk`, split contracts, `--mast`, `plan link`): `reference.md`, section 15.

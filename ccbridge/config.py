@@ -29,11 +29,11 @@ DEFAULTS = {
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
     "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
+    "arbiter": "priority", "arbiter_aging_min": 30,     # queued work's order (resources.arbiter_order); "fifo" = off
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
-    "git_name": "",                     # commit identity for task commits ("" = git's own config)
-    "git_email": "",
+    "git_name": "", "git_email": "",    # commit identity for task commits ("" = git's own config)
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
     # untracked paths other tools drop into a checkout (Codex, multi-agent tools): a finish commit never stages
     # them; root-relative, "dir/" = an untracked directory holding no tracked file, else one untracked file
@@ -69,6 +69,7 @@ DEFAULTS = {
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
+    "eureka_followups_max": 3,          # follow-up REQs per chain without Ve's words (`req new --follow-up`)
     # token audit (`tokaudit*`, README "Token audit"): a repo whose `burn` / `cache` alert holds gets a $0 analysis,
     # a small read-only worker only for causes the last audit did not have, then one safe-changes task; anti-loop caps
     "token_audit": True,                # off: no check, analysis, worker or follow-up at all
@@ -89,10 +90,9 @@ DEFAULTS = {
     "log_max_per_min": 60,
     "log_max_day_bytes": 5_000_000,
     "log_keep_days": 14,
-    # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo name: off unless true here
-    "merge_queue": {},
+    "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
-    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests"},   # repo name -> suite command
+    "merge_suite": {"ccbridge": "python3 -m pytest -q -p no:cacheprovider tests plugins"},   # repo name -> suite command
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
@@ -142,6 +142,10 @@ def jobs_dir() -> Path:
 
 def tasks_dir() -> Path:
     return home() / "tasks"
+
+
+def orch_dir() -> Path:         # orch_comm: messages, status lines, read marks
+    return home() / "orch"
 
 
 def repo_root() -> Path:
@@ -270,8 +274,7 @@ def validate(cfg):
             raise ValueError
         cfg["eureka_budget_sessions"], cfg["eureka_budget_usd"] = int(sessions), usd
     except (TypeError, ValueError, OverflowError):
-        raise SystemExit("ccbridge: eureka_budget_sessions must be a whole number >= 1 and eureka_budget_usd a "
-                         "number above 0")
+        raise SystemExit("ccbridge: eureka_budget_sessions must be a whole number >= 1 and eureka_budget_usd above 0")
     if not 0 < cfg["usage_burn_hours"] <= 168:                  # also refuses nan
         raise SystemExit("ccbridge: usage_burn_hours must be a number of hours above 0, at most 168")
     n = cfg["pane_resume_max_tokens"]
@@ -320,8 +323,9 @@ def validate(cfg):
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo "
                          "name -> a list of path globs")
-    from . import ext                   # late: ext imports config
+    from . import ext, resources        # late: both import config
     ext.validate_plugins(cfg)
+    resources.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
@@ -419,14 +423,10 @@ def load() -> dict:
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
-    if os.environ.get("CCBRIDGE_NO_WINDOW"):
-        cfg["window"] = False
-    if os.environ.get("CCBRIDGE_NO_NOTIFY"):
-        cfg["notify"] = False
-    if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
-        cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
-    if os.environ.get("CCBRIDGE_GRAPH_PORT"):
-        cfg["graph_port"] = os.environ["CCBRIDGE_GRAPH_PORT"]
+    for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+        if os.environ.get(var):
+            cfg[key] = os.environ[var] if val is None else val
     return validate(cfg)
 
 

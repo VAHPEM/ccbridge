@@ -20,6 +20,13 @@ from test_ccbridge import ROOT  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import jobs, resources, tasks  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
+
+
+def _real(p, piddir):
+    """P12: the pid of the command a DETACH launcher `p` ran (env CCBRIDGE_TEST_DETACH_PIDS=piddir)."""
+    import detach
+    return detach.real_pid(p.pid, str(piddir))
 
 R = "windows-desktop"
 NO_MAST = ("--no-mast", "--why", "test: the direct lab wiring is what is tested")
@@ -402,10 +409,10 @@ class TestResourceFifo(ResBase):
         self.assertEqual(c.status(), "queued", p.stdout)
         self.assertIn(f"queued: waiting for {R}: {b.id} queued earlier", p.stdout)
         board = self.cc("board").stdout
-        self.assertIn(f"waiting for {R}: {b.id} queued earlier",
+        self.assertIn(f"waiting for {R}: behind {b.id} (normal)",           # the arbiter's order (equal levels: FIFO)
                       [ln for ln in board.splitlines() if ln.strip().startswith(c.id)][0])
-        self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: {b.id} queued earlier",
-                      self.cc("resources").stdout)
+        self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: behind {b.id} (normal); "
+                      "normal -> high in ", self.cc("resources").stdout)
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")}).stdout
         self.assertIn(f"started queued task {b.id}", out)                     # the older waiter first
         self.assertIn(f"still queued {c.id}: waiting for {R} (held by {b.id}", out)
@@ -490,14 +497,14 @@ class TestResourceRace(ResBase):
         os.mkfifo(race / "inside")
         ready, ready_w = _fifo_reader(race / "ready")
         inside, inside_w = _fifo_reader(race / "inside")
-        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"))
+        env = dict(self.env, CCBRIDGE_TEST_RACE_DIR=str(race), FAKE_BEACON_WAIT_FILE=self.go("race"), CCBRIDGE_TEST_DETACH_PIDS=str(self.tmp))
         procs = []
         for _ in range(2):
             procs.append(subprocess.Popen(
-                [sys.executable, "-m", "ccbridge", "task", "new", "--repo", str(self.dir()), "--spec", str(self.spec),
+                [*DETACH, sys.executable, "-m", "ccbridge", "task", "new", "--repo", str(self.dir()), "--spec", str(self.spec),
                  "--checklist", str(self.ck), "--hold", R, *NO_MAST], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True))
-        pids = sorted(str(p.pid) for p in procs)
+        pids = sorted(str(_real(p, self.tmp)) for p in procs)
         self.assertEqual(sorted(ready.readline().strip() for _ in range(2)), pids)   # both are about to lock
         for _ in range(2):          # release whoever is inside, one at a time; with the lock the second gets
             pid = inside.readline().strip()     # inside only after the first has written its job's meta

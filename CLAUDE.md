@@ -46,7 +46,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `bootinfo.py` / `health.py` | boot facts, loop / memory guards / hold health checks |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
-| `ptyhost.py` / `ptymodes.py` / `termws.py` | Terminal: PTY host, DEC modes, WebSocket |
+| `ptyhost.py` / `ptymodes.py` / `termws.py` / `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
 | `termsess.py` / `termctx.py` / `termrestart.py` / `termctxrestart.py` / `ctxsched.py` / `termscan.py` / `termhook.py` / `termask.py` / `termhandoff.py` / `termwait.py` / `termnotify.py` / `termidle.py` / `termpoll.py` | panes, poll |
 | `webterm.py` | Terminal endpoints (`/api/term/*`) |
 | `termauth.py` | Terminal login secret, cookies |

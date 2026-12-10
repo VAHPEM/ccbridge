@@ -46,7 +46,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termpoll, termsess, termguard, termws, webruns
+from . import termauth, termframe, termpoll, termsess, termguard, termws, webruns
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -361,7 +361,7 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
     conn = termsess.attach(key, pane)
     if conn is None:                                  # not running: what it left, its end, then close
         try:
-            data = termsess.replay(key, pane)
+            data = termframe.last_frame(termsess.replay(key, pane))   # its last screen, input modes off
             if data:
                 ws.send_binary(data)
         except termws.Closed:

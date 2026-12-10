@@ -184,7 +184,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
-                        starter_pid=me, starter_start=jobs.proc_start(me), **more), None
+                        repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
 
 
 def start_task(t, cfg, window=True):

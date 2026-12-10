@@ -98,6 +98,7 @@ connectors of Ve's login).
 Environment of every trimmed job: `ENABLE_CLAUDEAI_MCP_SERVERS=false` (no claude.ai connector; config
 `worker_claudeai_connectors: true` drops this and the strictness) and `ENABLE_TOOL_SEARCH=true`.
 `worker_mcp_trim: false` gives the old command and environment.
+Config `worker_bash_max_output` (per repo, default `{}` = off): `ccbridge config 'worker_bash_max_output={"work-ai-guard": 8000}'` puts `bashOutputMaxChars` (Claude Code's inline cap for Bash output; 4000..128000, anything else is refused) into the `--settings` of every worker job of that repo, trimmed or not; other repos get none.
 
 **Probe**: 6 short `-p` sessions (`"reply OK" --max-turns 1 --output-format stream-json --verbose --model haiku`) in
 a temporary folder with a copy of a worktree's `.mcp.json` (beacon enabled), flags and environment built by the

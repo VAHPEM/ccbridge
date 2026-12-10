@@ -3,14 +3,17 @@
 hook raises). Untrusted work never starts (exit 2, nothing created), a --mast task never continues, the text of a
 Mast-marked task or job is never shown unmarked, cleanup and a bare job's end print a line and delete nothing, and
 `--no-mast --why` (trusted work) still works. Hermetic: the test home's config.json, fake beacon / claude / mast."""
+import ast
 import json
 import os
+import subprocess
 import sys
 import unittest
 from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
 from test_mast_auto import WHY, AutoBase  # noqa: E402
 
 from ccbridge import cli, ext, jobs, orchestrator, runner, tasks, untrusted, windows  # noqa: E402
@@ -180,6 +183,34 @@ class TestFailClosedAbsent(FailClosedBase):
         self.wait_job(t2)
 
 
+class TestFailClosedLogStream(FailClosedBase):
+    """The Log tab's Mast stream with the plugin absent, raising or returning None: one "Mast plugin not available"
+    row, no crash, no audit line shown unmarked (logread reaches Mast only through the `log_*` hooks)."""
+    def check_log(self, why):
+        from ccbridge import logread
+        idx = logread.index()
+        mast = [s for s in idx["streams"] if s["id"] == "mast"][0]["repos"]
+        self.assertEqual([(r["key"], r["name"]) for r in mast], [("mast-unavailable", logread.NO_MAST)])
+        page = logread.query("mast", "mast-unavailable")
+        self.assertEqual(len(page["lines"]), 1, page)
+        self.assertTrue(page["lines"][0]["bad"])
+        self.assertTrue(page["lines"][0]["text"].startswith(logread.NO_MAST + ": "), page)
+        self.assertIn(why, page["lines"][0]["text"])
+        self.assertIsNone(page["older"])
+
+    def test_fail_closed_log_stream_plugin_absent_one_row(self):
+        self.plugin()
+        self.check_log("absent: no")
+
+    def test_fail_closed_log_stream_hook_raises_one_row(self):
+        self.plugin(RAISING)
+        self.check_log("log_sources failed: RuntimeError")
+
+    def test_fail_closed_log_stream_hook_returns_none_one_row(self):
+        self.plugin(NONE_PLUGIN)
+        self.check_log("")
+
+
 class TestFailClosedHookRaises(FailClosedBase):
     def test_fail_closed_hook_raises_task_new_refused(self):
         self.plugin(RAISING)
@@ -246,6 +277,292 @@ class TestFailClosedHookRaises(FailClosedBase):
             untrusted.check_mast({}, "", True)
         self.assertEqual(untrusted.strip_job(jobs.Job(self.tmp), "why"),
                          ["mast: wiring not stripped: RuntimeError: boom in strip_job"])
+
+
+class TestFailClosedMatrix(FailClosedBase):
+    """REQ-21 G1: plugin absent / raising on import / API_VERSION != 1 (in a test directory, or a copy of the real
+    plugin OUTSIDE the checkout) x every start or read that needs Mast, and `task finish` / `--no-commit` /
+    `task abandon` of a Mast task: exit 2, nothing on stdout, nothing created or changed; an ordinary task still
+    starts."""
+    BROKEN = (("absent", None, "absent: no"), ("import_raises", "raise RuntimeError('boom on import')\n", "import of"),
+              ("api_v2", NONE_PLUGIN.replace("API_VERSION = 1", "API_VERSION = 2"), "ccbridge_mast API_VERSION is 2"))
+
+    def files(self, d):
+        """Every file under `d` with its bytes (a refused finish changes none)."""
+        out = {}
+        for root, _dirs, names in os.walk(d):
+            for n in names:
+                p = os.path.join(root, n)
+                out[os.path.relpath(p, d)] = Path(p).read_bytes() if not os.path.islink(p) else os.readlink(p)
+        return out
+
+    def out_of_tree(self, mode):
+        """plugins.mast -> a copy of this checkout's real plugin in the test's temp dir (outside the checkout), then
+        broken as `mode` says (None: left working)."""
+        import shutil
+        d = self.tmp / "outside-plugins"
+        shutil.rmtree(d, ignore_errors=True)
+        shutil.copytree(Path(ext.__file__).resolve().parent.parent / "plugins" / "mast" / "ccbridge_mast",
+                        d / "ccbridge_mast", ignore=shutil.ignore_patterns("__pycache__"))
+        init = d / "ccbridge_mast" / "__init__.py"
+        if mode == "absent":
+            init.unlink()
+        elif mode == "import_raises":
+            init.write_text("raise RuntimeError('boom on import')\n" + init.read_text())
+        elif mode == "api_v2":
+            init.write_text(init.read_text().replace("API_VERSION = 1", "API_VERSION = 2"))
+        p = self.home / "config.json"
+        cfg = json.loads(p.read_text()) if p.exists() else {}
+        cfg["plugins"] = {"mast": str(d)}
+        p.write_text(json.dumps(cfg))
+        ext.reset()
+        sys.modules.pop("ccbridge_mast", None)
+        return d
+
+    def refused(self, p, why, what):
+        self.assertEqual(p.returncode, 2, (what, p.stdout, p.stderr))
+        self.assertEqual(p.stdout, "", what)
+        self.assertIn("plugin is not available (" + why, p.stderr, what)
+        self.assertNotIn("Traceback", p.stderr, what)
+        self.assertNotIn("SAMPLE-TEXT", p.stderr, what)
+
+    def check_matrix(self, t, j, why):
+        """Every start / read / end that needs Mast is refused (exit 2, stdout empty, nothing changed)."""
+        before, rec, tree = self.state(), t.p("task.json").read_bytes(), self.files(t.data["workdir"])
+        made = self.setups()
+        for more in UNTRUSTED + (("--allow-labhand", "--mast", str(self.policy)),):     # --untrusted, lab hold
+            _, p = self.task(*more, check=False)
+            self.refused(p, why, more)
+            if "--hold" not in more:
+                _, q = self.beacon_job(*more, check=False)
+                self.refused(q, why, ("beacon",) + more)
+        for cmd in (("task", "continue", t.id, "--no-window"), ("digest", j.id), ("result", j.id),
+                    ("questions", t.id), ("problems", t.id), ("task", "finish", t.id),
+                    ("task", "finish", t.id, "--no-commit"), ("task", "abandon", t.id, "--why", WHY)):
+            p = self.cc(*cmd, check=False)
+            self.refused(p, why, cmd)
+            self.assertEqual(self.state(), before, cmd)
+            self.assertEqual(t.p("task.json").read_bytes(), rec, cmd)          # finish / abandon: nothing changed
+            self.assertEqual(self.files(t.data["workdir"]), tree, cmd)
+        self.assertEqual(self.setups(), made)                          # no wiring call either
+        t2, p = self.task()                                            # an ordinary task still starts
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.wait_job(t2)
+
+    def test_fail_closed_finish_plugin_absent_broken_api_matrix(self):
+        t, j = self.tainted(self.trusted_task())
+        for mode, source, why in self.BROKEN:
+            with self.subTest(mode=mode):
+                self.plugin(source)
+                self.check_matrix(tasks.resolve(t.id), j, why)
+
+    def test_fail_closed_finish_plugin_absent_task_untouched_then_finishes_with_plugin(self):
+        """The refused finish changed nothing: with the in-tree plugin back, the same task finishes."""
+        t, _ = self.tainted(self.trusted_task())
+        self.plugin()
+        p = self.cc("task", "finish", t.id, "--no-commit", check=False)
+        self.refused(p, "absent: no", "finish")
+        self.assertNotEqual(tasks.resolve(t.id).data.get("status"), "done")
+        cfg = json.loads((self.home / "config.json").read_text())
+        cfg["plugins"] = {}
+        (self.home / "config.json").write_text(json.dumps(cfg))
+        ext.reset()
+        p = self.cc("task", "finish", t.id, "--no-commit", check=False)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertIn(f"task {t.id} done", p.stdout)
+
+    def test_fail_closed_out_of_tree_plugin_loads_from_its_path(self):
+        d = self.out_of_tree(None)
+        root = Path(ext.__file__).resolve().parent.parent
+        self.assertFalse(str(d.resolve()).startswith(str(root) + os.sep))
+        code = ("from ccbridge import ext, mast, orch_mast; m = ext.mast(); "
+                "print(m.__file__); print(mast.__file__); print(orch_mast.mast is mast is m.mast)")
+        p = subprocess.run([sys.executable, "-c", code], env=self.env, cwd=str(root), capture_output=True, text=True,
+                           timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        init, mod, same = p.stdout.splitlines()
+        self.assertEqual(Path(init).resolve(), (d / "ccbridge_mast" / "__init__.py").resolve())
+        self.assertEqual(Path(mod).resolve(), (d / "ccbridge_mast" / "mast.py").resolve())     # the shim aliases it
+        self.assertEqual(same, "True")
+        t2, p = self.task()
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.wait_job(t2)
+
+    def test_fail_closed_out_of_tree_plugin_broken_matrix(self):
+        t, j = self.tainted(self.trusted_task())
+        for mode, _source, why in self.BROKEN:
+            with self.subTest(mode=mode):
+                self.out_of_tree(mode)
+                self.check_matrix(tasks.resolve(t.id), j, why)
+
+    def test_fail_closed_out_of_tree_shim_import_fails_closed(self):
+        """A moved module's old name (`ccbridge.mast`, ...) with the plugin broken: the import raises, one line."""
+        self.out_of_tree("import_raises")
+        root = Path(ext.__file__).resolve().parent.parent
+        for name in ("mast", "orch_mast", "logmast", "mast_taint"):
+            p = subprocess.run([sys.executable, "-c", f"import ccbridge.{name}"], env=self.env, cwd=str(root),
+                               capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+            self.assertNotEqual(p.returncode, 0, name)
+            self.assertIn("MastUnavailable: Mast is required (ccbridge." + name, p.stderr)
+
+
+ROOT = Path(__file__).resolve().parent.parent
+PLUGIN = ROOT / "plugins" / "mast" / "ccbridge_mast"
+MOVED = ("mast", "mast_guard", "mast_policy", "mast_taint", "mast_repotest", "logmast", "orch_mast", "mast_sandbox",
+         "mast_protect")
+# REQ-21 G3, plugin API v1: what the Mast plugin may import from core and which hooks core calls. Growth (a new name
+# here) needs API_VERSION 2; a shrink is fine. Names: `module` or `module.name` of `ccbridge`.
+API_V1_CORE_IMPORTS = frozenset((
+    "config", "harness", "jobs", "logs", "tasks", "termalias", "webruns", "worktree",
+    "logread.kept", "logread.parsed", "logread.text",
+    "orch_base.OperationFailed", "orch_base.OrchestratorError", "orch_base.fail_job",
+    "untrusted.MastRefused", "untrusted.SCRATCH", "untrusted._repo_test", "untrusted.auto_decide",
+    "untrusted.auto_reasons", "untrusted.auto_show", "untrusted.common_git_dir", "untrusted.gate_options",
+    "untrusted.hold_check", "untrusted.scratch_exclude",
+    *("worker_sandbox." + n for n in (
+        "CCB_NAMES", "LABHAND", "WORKER_MCP_DENY", "_connectors", "_home_form", "_names", "_read_obj", "_rule_paths",
+        "_under", "_x", "both", "logfilter_file", "mcp_args", "mcp_env", "mcp_opt_in", "mcp_trimmed", "strips_beacon",
+        "term_bash_rules", "term_paths", "term_secret_rules", "worker_mcp_rules", "worker_mcp_servers",
+        "worker_settings", "write_worker_settings"))))
+API_V1_HOOKS_CALLED = frozenset((
+    "accept_policy", "check", "cleanup", "direct_denied_warning", "held_by", "link_warning", "mark_job_text",
+    "mark_result", "mark_task_text", "repo_test_paragraph", "strip_job", "wire_bare", "wire_task",
+    "strip_task", "log_sources", "log_row", "log_match"))
+
+
+def _core_files():
+    """ccbridge/*.py without the shims of the moved modules."""
+    return [p for p in sorted((ROOT / "ccbridge").glob("*.py")) if p.stem not in MOVED]
+
+
+def _const(node):
+    return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _is_ext(node, name):
+    """`ext.<name>(...)` (or a bare `<name>(...)` inside ext.py)."""
+    f = node.func if isinstance(node, ast.Call) else None
+    return (isinstance(f, ast.Attribute) and f.attr == name and isinstance(f.value, ast.Name) and f.value.id == "ext")
+
+
+def hooks_core_calls():
+    """{hook name: [file:line]} of every Mast hook core calls: `ext.call("mast", H)`, `untrusted.hook(why, H)` /
+    `hook(why, H)`, `_mast_hook(why, H)`, `mast_hook(H)` (logread), `ext.require_mast(...).H(...)` and `M.H(...)` where
+    M was assigned `ext.mast()` / `ext.require_mast(...)` in the same function."""
+    out = {}
+
+    def add(h, p, n):
+        if h and f"{p.name}:{n.lineno}" not in out.get(h, []):
+            out.setdefault(h, []).append(f"{p.name}:{n.lineno}")
+    for p in _core_files():
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+        for fn in [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]:
+            mods = {t.id for n in ast.walk(fn) if isinstance(n, ast.Assign) and isinstance(n.value, ast.Call)
+                    and (_is_ext(n.value, "mast") or _is_ext(n.value, "require_mast"))
+                    for t in n.targets if isinstance(t, ast.Name)}
+            for n in ast.walk(fn):
+                if not isinstance(n, ast.Call):
+                    continue
+                f, a = n.func, n.args
+                fname = f.attr if isinstance(f, ast.Attribute) else f.id if isinstance(f, ast.Name) else ""
+                if _is_ext(n, "call") and a and _const(a[0]) == "mast" and len(a) > 1:
+                    add(_const(a[1]), p, n)
+                elif fname in ("hook", "_mast_hook") and len(a) > 1 and not (
+                        isinstance(f, ast.Attribute) and not (isinstance(f.value, ast.Name) and f.value.id == "untrusted")):
+                    add(_const(a[1]), p, n)
+                elif fname == "mast_hook" and a:
+                    add(_const(a[0]), p, n)
+                elif isinstance(f, ast.Attribute) and (_is_ext(f.value, "require_mast") or _is_ext(f.value, "mast") or (
+                        isinstance(f.value, ast.Name) and f.value.id in mods)):
+                    add(f.attr, p, n)
+    return out
+
+
+def plugin_core_imports():
+    """The `ccbridge` names the Mast plugin imports (`module` or `module.name`)."""
+    names = set()
+    for p in sorted(PLUGIN.glob("*.py")):
+        for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.ImportFrom) and n.level == 0 and n.module and n.module.split(".")[0] == "ccbridge":
+                mod = n.module[len("ccbridge."):] if n.module != "ccbridge" else ""
+                names.update(f"{mod}.{a.name}" if mod else a.name for a in n.names)
+            elif isinstance(n, ast.Import):
+                names.update(a.name[len("ccbridge."):] for a in n.names if a.name.startswith("ccbridge."))
+    return names
+
+
+class TestPluginGates(unittest.TestCase):
+    """REQ-21 gates G2 (every hook core calls is required of the plugin), G3 (plugin API v1 frozen), G6 (single writer:
+    the plugin writes task / job state only through Task.update / Job.update, never the start lock). Static."""
+
+    def test_hooks_complete_every_called_hook_is_required(self):
+        called = hooks_core_calls()
+        missing = {h: w for h, w in called.items() if h not in ext.HOOKS["mast"]}
+        self.assertEqual(missing, {}, "core calls Mast hooks a plugin need not have: add them to ext.HOOKS['mast']")
+        self.assertIn("repo_test_paragraph", called)        # orch_tasks: the one that was missing (G2)
+        self.assertIn("strip_task", called)                 # orch_finish
+        self.assertTrue({"log_sources", "log_row", "log_match"} <= set(called))      # logread
+
+    def test_hooks_complete_scanner_finds_known_call_forms(self):
+        """The scanner itself: each call form it claims to see is seen (a silent scanner would pass anything)."""
+        called = hooks_core_calls()
+        for h, where in (("held_by", "orch_tasks.py"), ("wire_bare", "cli_jobs.py"), ("mark_task_text", "untrusted.py"),
+                         ("strip_job", "untrusted.py"), ("cleanup", "untrusted.py"), ("check", "untrusted.py")):
+            self.assertTrue(any(w.startswith(where) for w in called.get(h, [])), (h, called.get(h)))
+
+    def test_api_v1_hooks_called_frozen(self):
+        called = set(hooks_core_calls())
+        if ext.API_VERSION == 1:
+            self.assertEqual(called - API_V1_HOOKS_CALLED, set(), "a new hook call needs plugin API_VERSION 2")
+        self.assertEqual(API_V1_HOOKS_CALLED - called, set(), "a hook left core: shrink API_V1_HOOKS_CALLED too")
+
+    def test_api_v1_plugin_imports_core_only_frozen(self):
+        names = plugin_core_imports()
+        moved = sorted(n for n in names if n.split(".")[0] in MOVED)
+        self.assertEqual(moved, [], "the plugin imports its own modules relatively, never the ccbridge shims")
+        for n in names:
+            self.assertTrue((ROOT / "ccbridge" / (n.split(".")[0] + ".py")).is_file(), n)
+        if ext.API_VERSION == 1:
+            self.assertEqual(sorted(names - API_V1_CORE_IMPORTS), [],
+                             "the plugin needs more of core: plugin API_VERSION 2 (or use what v1 has)")
+
+    def test_api_v1_core_never_imports_the_plugin(self):
+        bad = []
+        for p in _core_files():
+            for n in ast.walk(ast.parse(p.read_text(encoding="utf-8"))):
+                mods = ([a.name for a in n.names] if isinstance(n, ast.Import) else
+                        [n.module or ""] + [a.name for a in n.names] if isinstance(n, ast.ImportFrom) else [])
+                if any(m.split(".")[0] in MOVED + ("ccbridge_mast",) or m.startswith("ccbridge_mast")
+                       or m.split(".")[-1] in MOVED for m in mods):
+                    bad.append(f"{p.name}:{n.lineno}")
+        self.assertEqual(bad, [])
+
+    def test_plugin_single_writer_no_state_files_no_start_lock(self):
+        """task.json / meta.json are written by core's Task.update / Job.update (flock, atomic) only; the plugin
+        never names them in code (docstrings and comments aside), never imports `resources`, never calls `.lock()`."""
+        bad = []
+        for p in sorted(PLUGIN.glob("*.py")):
+            tree = ast.parse(p.read_text(encoding="utf-8"))
+            docs = {id(n.value) for n in ast.walk(tree) if isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)}
+            for n in ast.walk(tree):
+                s = _const(n)
+                if s is not None and id(n) not in docs and ("task.json" in s or "meta.json" in s):
+                    bad.append(f"{p.name}:{n.lineno}: names {s!r}")
+                if isinstance(n, (ast.Import, ast.ImportFrom)) and any(
+                        "resources" in (a.name or "") for a in n.names) | ("resources" in (getattr(n, "module", "") or "")):
+                    bad.append(f"{p.name}:{n.lineno}: imports resources")
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "lock":
+                    bad.append(f"{p.name}:{n.lineno}: calls .lock()")
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr in (
+                        "write_json", "_write") and isinstance(n.func.value, ast.Name) and n.func.value.id in ("tasks", "jobs"):
+                    bad.append(f"{p.name}:{n.lineno}: core state writer {n.func.value.id}.{n.func.attr}")
+        self.assertEqual(bad, [])
+
+    def test_plugin_single_writer_updates_go_through_task_job_update(self):
+        """The plugin's state changes: `t.update(...)` / `job.update(...)` (at least the ones G6 names exist)."""
+        src = "".join(p.read_text(encoding="utf-8") for p in PLUGIN.glob("*.py"))
+        self.assertIn("t.update(", src)
+        self.assertIn("job.update(", src)
 
 
 class TestFailClosedUnits(unittest.TestCase):

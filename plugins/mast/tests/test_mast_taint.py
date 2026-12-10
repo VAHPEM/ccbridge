@@ -12,6 +12,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_mast_auto import WIRES  # noqa: E402  (3.9: no tomllib, these skip)
 from test_mast_wiring import MastTaskBase  # noqa: E402
 
 from ccbridge import jobs, mast_taint  # noqa: E402
@@ -83,6 +84,7 @@ class TaintBase(MastTaskBase):
 
 
 class TestMastTaintDigest(TaintBase):
+    @WIRES
     def test_mast_taint_digest_marks_from_one_store_verbatim(self):
         job, run = self.mast_job()
         self.store(run, "s1", (EVIL, "labhand.read_file#c1"))
@@ -95,6 +97,7 @@ class TestMastTaintDigest(TaintBase):
         self.assertEqual([c[:2] for c in calls], [["taint", "scan"], ["taint", "mark"]])
         self.assertTrue(all(c[c.index("--store") + 1].endswith("s1.taint") for c in calls))
 
+    @WIRES
     def test_mast_taint_digest_merges_several_stores(self):
         job, run = self.mast_job()
         self.store(run, "s1", (EVIL, "labhand.read_file#c1"))
@@ -108,6 +111,7 @@ class TestMastTaintDigest(TaintBase):
         tokens = set(__import__("re").findall(r"token=([0-9a-f]{8})", out))
         self.assertEqual(len(tokens), 1)                                        # one token per call, like mark_text
 
+    @WIRES
     def test_mast_taint_no_store_unchanged_with_note(self):
         job, run = self.mast_job()
         out = self.cc("digest", job.id).stdout
@@ -116,6 +120,7 @@ class TestMastTaintDigest(TaintBase):
         self.assertNotIn("untrusted-quote", out)
         self.assertFalse(self.mlog.exists())
 
+    @WIRES
     def test_mast_taint_missing_binary_and_timeout_and_error(self):
         job, run = self.mast_job()
         self.store(run, "s1", (EVIL, "labhand.read_file#c1"))
@@ -138,6 +143,7 @@ class TestMastTaintDigest(TaintBase):
         self.assertIn(f"[mast] NOT MARKED: the mast CLI {self.mast_bin} is not an executable", out[:600])
         self.assertIn(EVIL, out)
 
+    @WIRES
     def test_mast_taint_result_marks_text_fields_and_stays_json(self):
         job, run = self.mast_job()
         self.store(run, "s1", (EVIL, "labhand.read_file#c1"))
@@ -151,6 +157,7 @@ class TestMastTaintDigest(TaintBase):
         self.assertRegex(doc["result"], f"token=[0-9a-f]{{8}}\u27e7{EVIL}\u27e6/untrusted-quote")
         self.assertEqual(doc["short"], "ok")
 
+    @WIRES
     def test_mast_taint_result_without_store_says_so(self):
         job, run = self.mast_job()
         for text in (f"Final: {EVIL}.", "ok"):        # a short-only result too: never "0 spans" without a store

@@ -28,7 +28,8 @@ class LogDocs(unittest.TestCase):
         self.assertIn("| `log [--repo PATH]", read("README.md"))
 
     def test_log_docs_architecture_rows(self):
-        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/")]
+        rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines()      # logmast.py: the Mast plugin's
+                if ln.startswith(("| `ccbridge/", "| `plugins/mast/ccbridge_mast/"))]
         for m in MODULES:
             self.assertTrue(any(f"`{m}`" in r.split(" | ")[0] or f"/{m}`" in r.split(" | ")[0] for r in rows), m)
         inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")

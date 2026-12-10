@@ -1,16 +1,18 @@
 # -*- coding: utf-8 -*-
-"""ccbridge-mast, in-tree adapter (API_VERSION 1): every Mast hook `ccbridge.ext` requires, delegating to the Mast
-code that still lives in ccbridge (`mast`, `mast_guard`, `mast_taint`, `mast_protect`, `orch_mast`, `logmast`), with no
-change of behaviour. Core reaches it only through `ext` (`ext.require_mast(...).<hook>`, `untrusted.hook`), never by
-import. A later wave moves the real Mast modules into this package, then into their own repo.
+"""ccbridge-mast, in-tree plugin (API_VERSION 1): the Mast modules (`mast`, `mast_guard`, `mast_policy`, `mast_taint`,
+`mast_repotest`, `mast_sandbox`, `mast_protect`, `orch_mast`, `logmast`) and every Mast hook `ccbridge.ext` requires.
+Core reaches it only through `ext` (`ext.require_mast(...).<hook>`, `untrusted.hook`), never by import (the
+`ccbridge/<module>.py` shims alias these modules until W4-T8). The plugin imports only core's plugin API (`tests/
+test_mast_fail_closed.py` `api_v1`). A later wave moves this package into its own repo.
 
 Errors: `check`, `wire_bare`, `strip_task` raise MastError / OSError as the code they wrap; core treats any hook
 exception as a refusal (`untrusted.HookFailed`)."""
 import os
 
-from ccbridge import logmast, mast, mast_guard, mast_policy, mast_protect, mast_taint, orch_mast
-from ccbridge.mast import MastError  # noqa: F401  (the hooks' error class)
 from ccbridge.orch_base import OperationFailed, OrchestratorError
+
+from . import logmast, mast, mast_guard, mast_policy, mast_protect, mast_taint, orch_mast
+from .mast import MastError  # noqa: F401  (the hooks' error class)
 
 API_VERSION = 1
 
@@ -139,7 +141,7 @@ def show(d):
     return [line] if line else []
 
 
-# --- Log tab (unused by core until a later wave) ----------------------------------------------------------------
+# --- Log tab (`logread`: the "mast" stream) ----------------------------------------------------------------------
 def log_sources():
     return logmast.sources()
 

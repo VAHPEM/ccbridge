@@ -14,6 +14,7 @@ from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_mast_auto import WIRES  # noqa: E402  (3.9: no tomllib, these skip)
 from test_mast_rev3 import Rev3Unit  # noqa: E402
 from test_mast_wiring import MCP, SETTINGS, MastTaskBase, POLICY  # noqa: E402
 from test_tasks import git  # noqa: E402
@@ -68,6 +69,7 @@ class Rev5Unit(Rev3Unit):
 
 
 class TestMastRev5F1(Rev5Unit):
+    @WIRES
     def test_mast_rev5_f1_unsandboxed_code_and_config_write_denied(self):
         before = None
         rec, _ = self.wire()
@@ -90,6 +92,7 @@ class TestMastRev5F1(Rev5Unit):
         mast.strip(str(self.project), rec)                         # teardown: byte-for-byte back (here: no file)
         self.assertFalse((self.project / SETTINGS).exists(), before)
 
+    @WIRES
     def test_mast_rev5_f1_existing_settings_restored_byte_for_byte(self):
         (self.project / ".claude").mkdir()
         raw = json.dumps({"permissions": {"blockWritesOutsideWorkingDirectories": False, "deny": ["Bash(x)"]}},
@@ -100,6 +103,7 @@ class TestMastRev5F1(Rev5Unit):
         mast.strip(str(self.project), rec)
         self.assertEqual((self.project / SETTINGS).read_text(), raw)
 
+    @WIRES
     def test_mast_rev5_f1_never_denies_the_worktree_or_its_parents(self):
         wt = self.ccb / "worktrees" / "t1"
         wt.mkdir()
@@ -127,6 +131,7 @@ class TestMastRev5F1(Rev5Unit):
 
 
 class TestMastRev5F1Task(MastTaskBase):
+    @WIRES
     def test_mast_rev5_f1_task_on_gateway_checkout_gets_worktree(self):
         (self.repo / "examples").mkdir()
         pol = self.repo / "examples" / "policy.toml"
@@ -149,6 +154,7 @@ class TestMastRev5F1Task(MastTaskBase):
 
 
 class TestMastRev5F3(Rev5Unit):
+    @WIRES
     def test_mast_rev5_f3_changed_source_refused_until_approved(self):
         info = {"policy": str(self.policy), "bin": str(self.bin), "source_sha256": mast.sha256(str(self.policy))}
         rec, _ = mast.wire(str(self.project), str(self.run), info, None, self.saved.append, beacon_home=str(self.bhome))
@@ -167,6 +173,7 @@ class TestMastRev5F3(Rev5Unit):
 
 
 class TestMastRev5F3Task(MastTaskBase):
+    @WIRES
     def test_mast_rev5_f3_task_continue_accept_policy(self):
         env = {"FAKE_BEACON_SCENARIO": "ask"}
         t, p = self.task("--allow-labhand", "--mast", str(self.policy), env=env)
@@ -187,6 +194,7 @@ class TestMastRev5F3Task(MastTaskBase):
 
 
 class TestMastRev5F5(Rev5Unit):
+    @WIRES
     def test_mast_rev5_f5_drift_flags_additions(self):
         rec, _ = self.wire()
         ctx = {"data": {"mast_wiring": rec}, "project": str(self.project)}

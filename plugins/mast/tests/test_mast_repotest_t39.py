@@ -7,6 +7,7 @@
 import hashlib
 import json
 import os
+import shlex
 import subprocess
 import sys
 import types
@@ -15,7 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from test_mast_repotest import RepoTestBase, git  # noqa: E402
 from test_mast_repotest_t38 import BEACON_HOME, BEACON_PY, HAS_BEACON  # noqa: E402
 
@@ -152,8 +153,9 @@ class TestRepoTestHarness(RepoTestBase):
             self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
             return json.loads(p.stdout.strip().splitlines()[-1])
 
-        with mock.patch.object(mast_repotest, "__file__", "/opt/tools/ccbridge/ccbridge/mast_repotest.py"):
-            cmd = mast_repotest.snapshot_cmd(self.base)
+        from ccbridge import harness as core_harness       # the default: core's harness.py, wherever ccbridge is
+        self.assertIn(shlex.quote(os.path.abspath(core_harness.__file__)), mast_repotest.snapshot_cmd(self.base))
+        cmd = mast_repotest.snapshot_cmd(self.base, "/opt/tools/ccbridge/ccbridge/harness.py")
         self.assertIn("/opt/tools/ccbridge/ccbridge/harness.py", cmd)
         self.assertIsNone(guard(cmd))
         self.assertTrue(guard("git add -- . ':(exclude).mcp.json'"))     # why the list is not in the command

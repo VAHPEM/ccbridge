@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_ab, cli_log, cli_merge, ext, orch_mast, orch_vlint, orchestrator
+from . import __version__, cli_ab, cli_log, cli_merge, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -70,7 +70,7 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for a new run")
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
-    orch_mast.auto_args(p, bare=True)
+    untrusted.auto_args(p, bare=True)
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's mouse, keyboard, screen); "
                         "the job holds mac-desktop (refused while another live job holds it)")
@@ -95,7 +95,7 @@ def build_parser():
     p.add_argument("--permission-mode")
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
-    orch_mast.auto_args(p)
+    untrusted.auto_args(p)
     p.add_argument("--allow-mac", action="store_true",
                    help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
                         "screen); implies --hold mac-desktop")

@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_mast_auto import WIRES  # noqa: E402  (3.9: no tomllib, these skip)
 from test_mast_taint import FAKE_MAST  # noqa: E402
 from test_mast_wiring import MCP, SETTINGS, POLICY, MastTaskBase  # noqa: E402
 
@@ -60,6 +61,7 @@ class Rev3Unit(unittest.TestCase):
 
 
 class TestMastRev3Boundary(Rev3Unit):
+    @WIRES
     def test_mast_rev3_f1_sandbox_on_no_escape_lab_hosts_denied(self):
         _, lines = self.wire()
         sb = self.settings()["sandbox"]
@@ -70,6 +72,7 @@ class TestMastRev3Boundary(Rev3Unit):
                                                           "fc00::/7", "*:22"])    # CIDR: pol-rev5 F2
         self.assertIn("lab hosts 192.168.64.5, 192.168.64.10 denied", lines[0])
 
+    @WIRES
     def test_mast_rev3_f1_existing_sandbox_merged_and_restored(self):
         (self.project / ".claude").mkdir()
         before = json.dumps({"sandbox": {"enabled": False, "network": {"allowedDomains": ["pypi.org"]},
@@ -89,6 +92,7 @@ class TestMastRev3Boundary(Rev3Unit):
         mast.strip(str(self.project), rec)
         self.assertEqual(json.loads((self.project / SETTINGS).read_text()), {"sandbox": {"enabled": True}})
 
+    @WIRES
     def test_mast_rev3_f2_key_and_env_unreadable_incl_beacon_home_links(self):
         self.wire()
         st = self.settings()
@@ -103,6 +107,7 @@ class TestMastRev3Boundary(Rev3Unit):
                      f"Edit(/{lab}/.env*)"):
             self.assertIn(rule, deny)
 
+    @WIRES
     def test_mast_rev3_f3_policy_named_secrets_outside_labhand_covered(self):
         other = self.root / "elsewhere"
         other.mkdir()
@@ -115,7 +120,7 @@ class TestMastRev3Boundary(Rev3Unit):
         self.assertIn(f"{self.real(other)}/lab.env", deny_read)
         self.assertIn(f"{self.real(other)}/keys", deny_read)
         self.assertIn("10.9.8.7", st["sandbox"]["network"]["deniedDomains"])
-        readme = (Path(__file__).resolve().parent.parent / "README.md").read_text()
+        readme = (Path(__file__).resolve().parents[3] / "README.md").read_text()
         sec = readme[readme.index("Mast in front of the lab tools"):]
         sec = sec[:sec.index("\n## ")] if "\n## " in sec else sec
         self.assertIn("tripwire", sec)                                    # text rules are not called a boundary
@@ -126,6 +131,7 @@ class TestMastRev3Integrity(Rev3Unit):
     def ctx(self, data):
         return {"data": data, "update": lambda **f: data.update(f), "project": str(self.project)}
 
+    @WIRES
     def test_mast_rev3_f4_run_dir_and_wiring_write_denied(self):
         self.wire()
         st = self.settings()
@@ -138,6 +144,7 @@ class TestMastRev3Integrity(Rev3Unit):
                      "Edit(/.claude/settings.json)", f"Edit(/{self.project}/.mcp.json)"):
             self.assertIn(rule, st["permissions"]["deny"])
 
+    @WIRES
     def test_mast_rev3_f4_policy_sha_checked_at_start_and_look(self):
         rec, _ = self.wire()
         copy = self.run / "mast" / "policy.toml"
@@ -149,6 +156,7 @@ class TestMastRev3Integrity(Rev3Unit):
         with self.assertRaises(mast.MastError):                         # the next start / continue refuses
             self.wire(rec)
 
+    @WIRES
     def test_mast_rev3_f4_store_deleted_or_shrunk_flagged(self):
         rec, _ = self.wire()
         audit = self.run / "mast" / "audit"
@@ -170,6 +178,7 @@ class TestMastRev3Integrity(Rev3Unit):
         self.assertTrue(head.startswith("[mast] NOT MARKED: taint store(s) missing"), head)
         self.assertNotIn("no lab tool output was fingerprinted yet", head)
 
+    @WIRES
     def test_mast_rev3_f4_wiring_drift_flagged(self):
         rec, _ = self.wire()
         data = {"mast_wiring": rec}
@@ -239,6 +248,7 @@ class TestMastRev3Result(Rev3Unit):
 
 
 class TestMastRev3Policy(Rev3Unit):
+    @WIRES
     def test_mast_rev3_f8_array_tables_and_no_tomllib(self):
         text = POLICY + '\n[taint]\nenabled = true\n\n[[notes]]\ntext = "after taint"\n'
         text = text.replace("[taint]\nenabled = true\n\n[upstreams", "[upstreams", 1)
@@ -278,6 +288,7 @@ class TestMastRev3BareJob(MastTaskBase):
         return self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--allow-labhand", *extra,
                        "--no-window", check=check)
 
+    @WIRES
     def test_mast_rev3_f9_bare_job_wiring(self):
         # (2) the bare job's wiring is stripped when it ends
         d = self.dir()

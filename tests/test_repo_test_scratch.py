@@ -13,6 +13,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "plugins" / "mast" / "tests"))  # Mast test helpers
 from test_mast_repo_test_wiring import WIRES, RepoTestBase  # noqa: E402
 
 from ccbridge import mast_repotest, orch_finish, tasks, worktree  # noqa: E402

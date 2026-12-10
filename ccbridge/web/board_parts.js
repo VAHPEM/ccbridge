@@ -47,7 +47,13 @@
       const parts = [];
       const plan = planOf(r) ? S.byId.get(planOf(r)) : null;
       if (r.kind === "plan") {
-        sub.append(el("span", null, ["Plan", progressText(r, "steps"), tasksOfPlan(S.runs, r).length + " tasks"].filter(Boolean).join(" · ")));
+        sub.append(el("span", null, ["Plan", progressText(r, "steps"), tasksOfPlan(S.runs, r).length + " tasks",
+          r.owner ? "owner " + r.owner : ""].filter(Boolean).join(" · ")));
+        if (r.next) {
+          const n = el("span", "next", " · next: " + clip(r.next, NEXT_CLIP));
+          n.setAttribute("title", r.next);
+          sub.append(n);
+        }
         return sub;
       }
       const word = r.kind === "review" ? "Review" : "Task";
@@ -68,13 +74,25 @@
       for (const n of S.handling) m.set(n.run, (m.get(n.run) || []).concat(n.kind));
       return m;
     }
+    const NEXT_CLIP = 120;
+    /** `s` cut to `n` characters, "…" when cut. */
+    function clip(s, n) { return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+    /** The "orphan" badge of an orphaned plan (`orch_owner.orphans`) with the adopt hint as text: adopting is an
+     *  orchestrator's act, so no button. */
+    function orphanChip(r) {
+      if (!r.orphan) return null;
+      const c = el("span", "chip orphan", "orphan");
+      c.setAttribute("title", adoptHint(r));
+      return c;
+    }
+    function adoptHint(r) { return "ccbridge plan adopt " + r.id + ' --why "..."'; }
     function runRow(r, nb, hb) {
       const a = anchor(runRoute(r), "row");
       const mid = el("div", "mid");
       const hk = (hb && hb.get(r.id)) || [];
       const chip = !nb.get(r.id) && hk.length ? el("span", "chip", handlingChip(hk)) : null;
       const wait = r.status === "waiting_req" ? el("span", "chip wait", statusWord(r)) : null;
-      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), wait, chip);
+      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), wait, chip, orphanChip(r));
       add(mid, tt, runSub(r));
       add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
       return a;
@@ -253,6 +271,7 @@
         if (run) runs.add(run);
         const ids = new Set(Array.from(runs, (x) => x.id));
         out.push(...runs, "items");
+        for (const x of runs) if (x.kind === "plan") out.push(x.owner, x.next, x.orphan);   // plan rows and page
         for (const n of items) if (projects.includes(n.project) || ids.has(n.run)) out.push(n, S.byId.get(n.run));
         return out;
       }
@@ -260,7 +279,7 @@
       return out;
     }
 
-    Object.assign(A, { shownNow, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+    Object.assign(A, { shownNow, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
       needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
   });
 })();

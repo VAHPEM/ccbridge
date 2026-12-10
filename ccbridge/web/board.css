@@ -160,6 +160,7 @@ font:14px var(--f);cursor:pointer}
 .bc .s{color:var(--mu)}.bc .here{color:var(--fg);overflow-wrap:anywhere}
 .subnav{align-items:center}
 /* token usage (Round 4): amber alert chips, compact totals, the home page's Token usage box */
+.chip.orphan{color:var(--run);border-color:var(--run)}
 .chip.warn{color:var(--run);border-color:var(--run);margin-left:0;font-size:11px;cursor:pointer}
 .repo h3 .chip.warn{font-size:12px}
 .repo .m .tok::before{content:"◆ ";opacity:.6}.row .meta .tok::before{content:"◆ ";opacity:.7}

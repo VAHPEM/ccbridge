@@ -942,6 +942,14 @@ even a brand-new one, may adopt it. Never another repo's.
   stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
   new owner reads first.
 
+**Where Ve and every orchestrator see it** (read-only). `ccbridge orch list` starts with an `orphan plans` block (plan
+id, title, repo, owner, last seen, next action, the adopt hint) and lists under each identity its `orphaned` plan ids
+and its plans' next actions; a dossier without an `owner` is listed under its derived owner (`legacy-unknown` when
+none). `--json` carries the same: per identity `orphaned`, per plan `owner`, `owner_source`, `repo`, `next` and
+`orphan` (`{last_seen, why}` or false). The run board shows on each plan's row and on its Summary page its owner, its
+next action (one line, as text, clipped on the row) and an **orphan** badge with the hint `ccbridge plan adopt <id>
+--why "..."` as text: no button, adopting is an orchestrator's act.
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode

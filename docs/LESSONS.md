@@ -1014,3 +1014,61 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 ### A test pinned the launch string
 - **Trap:** `tests/test_no_real_terminal.py` asserted `open -a Terminal `. **Rule:** a test that pins a launch string
   belongs to the write set of any task that changes that launch: `rg` `tests/` for the old string before the merge queue.
+
+## The real config was overwritten by a plugin repo's test (Mast / token audit split, 10 Dec)
+- **Trap:** a test that calls `config.save()` without a temporary `CCBRIDGE_HOME`. **Showed up:** 10 Dec 19:21 a plugin
+  repo test (`test_worktree_refusal_kept`) rewrote the REAL `~/.ccbridge/config.json` (`worktrees_dir` -> a pytest temp
+  dir, `plugins.mast` dropped); another orchestrator's task got a temporary worktree.
+- **Rule:** every plugin-repo test runs under its own temporary `CCBRIDGE_HOME` (`tests/conftest.py` of
+  `~/ccbridge-mast` and `~/ccbridge-tokaudit`), and both repos export `CCBRIDGE_TEST_FORBID_HOME` (the suite's real
+  homes; `real_config_guard.install_forbid`, Mast's `ccb_env.forbid_value`). A guard only fails, it never writes the real
+  file back (other orchestrators change it legitimately). A core-side refusal in `config.save` is not on main yet.
+- **Rule:** a verify that runs a worker's tests runs them under a fake `HOME` and compares the real config's bytes
+  (sha256) before and after.
+
+## A failing session guard must name a test id
+- **Trap:** a guard that fails in `pytest_sessionfinish` (it sets the exit status). **Showed up:** pytest prints no
+  `FAILED` / `ERROR <id>` line for it; the merge queue re-runs only the ids it finds (`mergeq_patch.FAIL_RE`), so it
+  re-ran nothing useful and the whole batch failed, e.g. when another orchestrator changed the config during the batch.
+- **Rule:** a session-scoped autouse fixture whose teardown fails: pytest reports `ERROR <last test id>`, a re-runnable
+  id (`make_fixtures` in `~/ccbridge-tokaudit/tests/real_config_guard.py`; Mast's `_real_config_guard` in its
+  `tests/conftest.py`).
+
+## The queue's re-run drops a suite command's trailing script
+- **Trap:** `mergeq_patch.rerun_argv` drops trailing relative arguments that exist in the tree (pytest's `tests`).
+  **Showed up:** the suite command `tests/run_suite.sh` lost its script on the re-run of failing ids.
+- **Rule:** the command ends in `--`: `config.DEFAULTS["merge_suite"]` is `tests/run_suite.sh --`; a new suite command
+  is checked against `rerun_argv`. `tests/run_suite.sh` prints plugin test ids absolute so they re-run from the core tree.
+
+## Plugin repos are code the running board loads
+- **Trap:** treating `~/ccbridge-mast` / `~/ccbridge-tokaudit` as ordinary repos. **Rule:** tasks on them use
+  `--worktree yes`; `task finish` restarts the board after a merge there (`orch_finish.restart_board` checks
+  `ext.plugin_dirs`); `termguard` refuses to delete or rename them; `doctor` rows say "from <dir>". The board
+  fingerprint covers the plugin files (`graphserver.plugin_files` / `fingerprint`), so a change of config `plugins`
+  needs a board restart. After the 14a9f53 merge `doctor` said "board started by launchd: no"; the kickstart in "Server-side
+  changes need a board restart" fixed it.
+
+## A test that rebuilds a child's environment must keep the plugin checkouts
+- **Trap:** the fake launchctl in `tests/test_board_launchd.py` starts the board with only the plist's environment.
+  **Showed up:** without `PYTHONUSERBASE` (the suite's `tests/childshim` usercustomize, set up in `tests/conftest.py`)
+  the child loaded no plugin and its fingerprint differed ("graph server runs other code").
+- **Rule:** such a test passes `PYTHONUSERBASE` on; a change to the board fingerprint runs every test that starts a
+  board (`rg -l fingerprint tests/`).
+
+## Moving files out while others edit them
+- **Trap:** splitting files into another repo from a copy. **Showed up:** main changed `plugins/mast/tests/...`
+  (ec07d2a) after the copy, and the copy failed on 3.9. **Rule:** re-sync moved files against main right before the
+  merge (a verify that compares them), and run them on `/usr/bin/python3` too.
+
+## Bringing main into a worktree with no commit of its own
+- **Rule:** the worker runs `git stash; git merge --ff-only main; git stash pop --index`. `task continue` refuses
+  "nothing left for the worker" (`orch_tasks`) when no problem is open: `problem add` a catch-up problem whose verify
+  checks `git merge-base --is-ancestor <main sha> HEAD` plus the touched tests. Main can move again while the task
+  waits in the queue (`merge_conflict`): repeat, and enqueue right after the catch-up. `review_delta.own_base` keeps
+  main's commits out of a fix round's changed-line count after such a catch-up.
+
+## Verifies: timeout and anchoring (Mast / token audit split run)
+- **Showed up:** two tasks' verifies (several test files, a plugin suite) took 144-180 s under load and hit the
+  100 s `verify_timeout`. **Rule:** create such a task with `config <task> verify_timeout=600 --why ...`.
+- **Showed up:** an over-broad `grep` in a verify made a worker contort its imports to satisfy it. **Rule:** verify
+  behaviour, or an anchored pattern on the exact line.

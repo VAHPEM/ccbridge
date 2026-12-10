@@ -116,3 +116,8 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
   branch's. The queue's order-dependence detection is trustworthy.
 - Shell: zsh aborts the whole line on an argument starting with `=` (`echo ====`); a scratch folder under
   `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).
+- Plugin repos (`~/ccbridge-mast`, `~/ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
+- A task whose verifies run several test files or a plugin suite: `ccbridge config <task> verify_timeout=600 --why ...` at creation.
+- A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
+- zsh: keep a test list in an array, `F=(a b); pytest "${F[@]}"`; a plain variable is not word-split (pytest ran nothing).
+- `auto_round` (`orch_auto`) in another pane's tick may apply a review task of yours: expected, not a foreign orchestrator.

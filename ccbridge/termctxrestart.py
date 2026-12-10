@@ -2,6 +2,8 @@
 """Terminal tab: a Claude pane (1-6; never the shell pane 0, never Eureka's pane 7) restarts at a context threshold
 (REQ-22's A/B switch; config `pane_ctx_restart`, `{}` = off everywhere).
 
+- **Schedule**: a key's value may be `{"YYYY-MM-DD": tokens | false}` keyed by pane-day (06:00 local boundary,
+  `config.CTX_DAY_START_HOUR`); a date not listed is off.
 - **Config**: an object, key `<repo name>:<pane>` (checked first) or `<repo name>`, value a context size in tokens
   (a whole number > 0) or false (off; a pane key's false beats its repo's number). `threshold` reads it.
 - **Trigger**: `termrestart.check_pane` lets a pane whose rules are current through when it has a threshold, then
@@ -25,7 +27,7 @@
   Standard library only."""
 import json
 
-from . import config, ptyhost, termlaunch, termsess
+from . import config, ctxsched, ptyhost, termlaunch, termsess
 
 MARKS = "ctx_marks.json"
 KEEP = 20
@@ -37,8 +39,10 @@ def valid(v):
     return v is False or (type(v) is int and v >= MIN)
 
 
-def threshold(cfg, repo, pane):
-    """Tokens at or above which pane `pane` of `repo` restarts, None when off (or pane 0 / 7)."""
+def threshold(cfg, repo, pane, now=None):
+    """Tokens at or above which pane `pane` of `repo` restarts, None when off (or pane 0 / 7). A value may be a
+    schedule {"YYYY-MM-DD": tokens | false} by the pane-day of `now` (epoch seconds or a naive local datetime;
+    default the current time; see `ctxsched.pane_day`); a date not in it is off."""
     table = cfg.get("pane_ctx_restart") or {}
     if pane not in range(1, 7) or not isinstance(table, dict) or not repo:
         return None
@@ -46,6 +50,8 @@ def threshold(cfg, repo, pane):
     for k in (f"{name}:{pane}", name):
         if k in table:
             v = table[k]
+            if isinstance(v, dict):
+                v = v.get(ctxsched.pane_day(now, config.CTX_DAY_START_HOUR))
             return v if valid(v) and v is not False else None
     return None
 

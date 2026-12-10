@@ -114,6 +114,7 @@ DEFAULTS = {
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
 PERMISSION_MODES = ("default", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions")
 CTX_MIN = 50_000    # pane_ctx_restart's floor: above a fresh conversation with a handoff (termctxrestart, F1)
+CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart schedules are keyed by its date (ctxsched)
 
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude",
@@ -278,8 +279,11 @@ def validate(cfg):
         raise SystemExit("ccbridge: pane_resume_max_tokens must be a whole number of tokens above 0")
     cfg["pane_resume_max_tokens"] = int(n)
     pc = cfg["pane_ctx_restart"]                # REQ-22: false or whole tokens >= CTX_MIN (termctxrestart.valid)
-    if not isinstance(pc, dict) or not all(v is False or type(v) is int and v >= CTX_MIN for v in pc.values()):
-        raise SystemExit(f"ccbridge: pane_ctx_restart must be an object: repo or <repo>:<pane> -> tokens >= {CTX_MIN}")
+    from . import ctxsched
+    bad = ctxsched.bad_key(pc, CTX_MIN) if isinstance(pc, dict) else ""
+    if bad is not None:
+        raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
+                         f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
                 "worker_mcp_trim", "worker_claudeai_connectors"):
         if not isinstance(cfg[key], bool):

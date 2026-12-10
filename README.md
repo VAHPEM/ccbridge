@@ -664,7 +664,7 @@ itself.
 **Restart at a context size (`pane_ctx_restart`, off by default).** For REQ-22's measurement a pane can also restart
 when its conversation gets long, rules unchanged: `ccbridge config 'pane_ctx_restart={"ccbridge": 150000}'` (a repo
 name, or `"ccbridge:2"` for one pane; a number of tokens, at least 50000, or false; `{}` = off everywhere, the default). Panes 1-6 only,
-never the shell pane or Eureka's. Same rules as above: only once the pane is idle, never typed into; it restarts with a
+never the shell pane or Eureka's. A value may also be a schedule by pane-day, `{"2026-12-11": 150000, "2026-12-12": false}` (`YYYY-MM-DD`; a pane-day runs 06:00 to 06:00 local time, so 05:59 on 12 Dec is 11 Dec; a date not listed = off; ccbridge applies it by itself). Same rules as above: only once the pane is idle, never typed into; it restarts with a
 handoff summary into a new conversation and its watch re-armed, logged in `restarts.jsonl` with reason
 `context >= 150000`. If the handoff fails the pane resumes the same conversation, and that conversation is never
 restarted for its size again (no loop); nor is a handoff's new conversation that already starts at or above the
@@ -1077,7 +1077,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `review_min_lines` / `review_risk_paths` | `100` / ccbridge, mast, labhand globs | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
-| `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
+| `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 
 beacon settings of each run (not in this file; `task new --set KEY=VALUE` overrides one): the model
 budgets `max_lighthouse_calls` / `max_decider_calls` / `max_classifier_calls` / `max_followup_calls` = `0`

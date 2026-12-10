@@ -213,12 +213,13 @@ def _set_aside(real, name, others, aliases=None):
     to `<keep>/manifest.json` first, so `_restore` can undo them. `aliases`: the folder's spellings (`_spellings`),
     needed from a caller whose folder is already gone. -> the folder used."""
     import fcntl
-    from . import termlaunch, termrename
+    from . import eureka_ids, termlaunch, termrename, termsess
     (tr.term_dir() / "deleted").mkdir(mode=0o700, exist_ok=True)
     keep = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-", dir=tr.term_dir() / "deleted"))
     aliases = aliases or _spellings(real)
-    moves = [(tr.pane_dir_path(key, pane), keep / tr.pane_dir_path(key, pane).name)
-             for a in aliases for key in tr.pane_keys(a) for pane in tr.PANES if tr.pane_dir_path(key, pane).is_dir()]
+    moves = [(termsess.pane_path(key, pane), keep / termsess.pane_path(key, pane).name)
+             for a in aliases for key in tr.pane_keys(a) for pane in eureka_ids.pids_of(key)
+             if termsess.pane_path(key, pane).is_dir()]
     owner = termrename.namesake_of(others, real)             # identities, not strings: APFS ignores case (Foo = foo)
     for i, f in enumerate(termrename.per_name_paths(name)):    # override, reports, Claude + Eureka pane notes
         if f.exists() and owner(f) is None:
@@ -235,8 +236,8 @@ def _set_aside(real, name, others, aliases=None):
         with open(tr.term_dir() / "sessions.lock", "a") as lk:
             fcntl.flock(lk, fcntl.LOCK_EX)
             data = tr._sessions()
-            gone = {k: v for k, v in data.items() if _real(k.rpartition("#")[0]) == real
-                    or k.rpartition("#")[0] in aliases}
+            gone = {k: v for k, v in data.items() for p in [eureka_ids.session_split(k)[0]]
+                    if p is not None and (_real(p) == real or p in aliases)}
             if gone:
                 termlaunch._write_json(keep / "sessions.json", gone)
                 termlaunch._write_json(tr.term_dir() / "sessions.json", {k: v for k, v in data.items()

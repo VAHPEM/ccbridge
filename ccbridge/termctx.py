@@ -47,7 +47,8 @@ def _sessions():
 
 def session_id(repo_path, pane):
     """The pane's conversation id from sessions.json (read-only, no new id), or None."""
-    return _sessions().get(f"{os.path.realpath(str(repo_path))}#{int(pane)}")
+    from . import eureka_ids
+    return _sessions().get(f"{os.path.realpath(str(repo_path))}#{eureka_ids.norm(pane)}")
 
 
 def pane_sessions():

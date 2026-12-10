@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""What the Eureka pane (Terminal-tab pane `termsess.EUREKA_PANE` = 7 of a repo) runs: an interactive `claude`, the
-Eureka orchestrator (docs/design/EUREKA.md "Pane plan").
+"""What a Eureka pane runs (the shared pane `termsess.EUREKA_PANE` = 7 of a repo, or the Eureka of one owner, pid
+`e:<owner>`: `eureka_ids`, `owner` below): an interactive CLI session, the Eureka orchestrator (EUREKA.md "Pane plan").
 
 argv = [claude, "--permission-mode", "auto", "--settings", <settings()>, "--plugin-dir", <the orchestrator plugin>,
-"--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, 7,
-fresh=True)>, initial_prompt(repo)]. The initial prompt is claude's positional argument (interactive mode starts with
-it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
+"--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
+fresh=True)>: one conversation per owner, initial_prompt(repo)]. The initial prompt is the positional argument
+(interactive mode starts with it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
 REQs), no `--chrome`, no `--model`.
 - `build_prompt`: `orchestrator_rules/eureka.md` (read at every launch; written by another task) + facts (repo,
-  pane, ccbridge, board link, notes file `~/.ccbridge/scratch/eureka/<name>/notes.md`). A missing / empty rules file
+  pane, ccbridge, board link, notes file `scratch/eureka/<name>/notes.md`, an owner's `<owner-slug>.md`). A missing / empty rules file
   gives the built-in `FALLBACK` text, and both prompts say so.
 - `settings`: edits allowed without asking under `~/.ccbridge/scratch/eureka/`; Edit denied under
   `~/.ccbridge/eureka/` (the REQ store: written by ccbridge commands only) and `~/.ccbridge/term/` (pane state, the
-  login secret). Claude Code matches every file write (Edit, Write, NotebookEdit) against Edit rules.
-The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCBRIDGE_TERM_PANE=<name>:eureka`,
+  login secret), Bash command lines naming them too (best effort). Edit rules match every file write.
+The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCBRIDGE_TERM_PANE=<name>:eureka[:<owner>]`,
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import config, termlaunch
+from . import config, eureka_ids, termlaunch
 
 RULES_FILE = "eureka.md"
 FALLBACK = """# Eureka orchestrator (built-in fallback rules)
@@ -47,20 +47,29 @@ def notes_dir(name):
     return config.home() / "scratch" / "eureka" / name
 
 
-def notes_path(name):
-    return notes_dir(name) / "notes.md"
+def notes_path(name, owner=None):
+    """The shared Eureka's notes.md, or `<owner-slug>.md` of an owner's (validated: `eureka_ids.slug`)."""
+    return notes_dir(name) / ((eureka_ids.slug(owner) + ".md") if owner is not None else "notes.md")
 
 
-def facts(repo, cfg, from_file=True):
+def _whose(owner):
+    if owner is None:
+        return (f"- You are the shared Eureka pane (pane {termlaunch.EUREKA_PANE}) of this repo's Terminal tab: "
+                "opened and closed by ccbridge (Ve cannot start or close it from the page).")
+    return (f"- You are the Eureka of owner `{owner}` of this repo (pane `{eureka_ids.of_owner(owner)}`): only REQs "
+            f"with owner `{owner}` are yours (the shared Eureka takes REQs without an owner). Several Eurekas may run "
+            "on this repo; ccbridge opens and closes each (Ve cannot start or close it from the page).")
+
+
+def facts(repo, cfg, from_file=True, owner=None):
     name = termlaunch.repo_name(repo)
     lines = [
         "# Facts for this session (generated at launch)",
         f"- Repository: **{name}** at `{repo}` (your working directory).",
-        f"- You are the Eureka pane (pane {termlaunch.EUREKA_PANE}) of this repo's Terminal tab: one per repo, "
-        "opened and closed by ccbridge (Ve cannot start or close it from the page).",
+        _whose(owner),
         f"- Run board for this repo: {termlaunch.board_link(cfg, name)}.",
         f"- ccbridge: `{termlaunch.ccbridge_bin()}`.",
-        f"- Your notes file (REQ ids, state, next actions): `{notes_path(name)}` (edits allowed under "
+        f"- Your notes file (REQ ids, state, next actions): `{notes_path(name, owner)}` (edits allowed under "
         f"`{config.home() / 'scratch' / 'eureka'}/`).",
     ]
     if not from_file:
@@ -69,16 +78,18 @@ def facts(repo, cfg, from_file=True):
     return "\n".join(lines)
 
 
-def build_prompt(repo, cfg=None):
+def build_prompt(repo, cfg=None, owner=None):
     cfg = cfg if cfg is not None else config.load()
     text, from_file = rules()
-    return f"{text}\n\n{facts(repo, cfg, from_file)}\n"
+    return f"{text}\n\n{facts(repo, cfg, from_file, owner)}\n"
 
 
-def initial_prompt(repo):
+def initial_prompt(repo, owner=None):
     name = termlaunch.repo_name(repo)
-    text = (f"You are the Eureka orchestrator for {name} ({repo}). Start with `ccbridge req list --repo {repo} "
-            f"--open`, then arm `ccbridge watch` with Monitor.")
+    who = "" if owner is None else f" of owner {owner}"
+    mine = "" if owner is None else " --mine"
+    text = (f"You are the Eureka orchestrator{who} for {name} ({repo}). Start with `ccbridge req list --repo {repo} "
+            f"--open{mine}`, then arm `ccbridge watch` with Monitor.")
     if not rules()[1]:
         text += f" Note: {rules_path()} was missing at launch; you run on the built-in fallback rules: tell Ve."
     return text
@@ -90,21 +101,33 @@ def settings():
     allow = termlaunch._forms(home / "scratch" / "eureka")
     deny = [p for d in (home / "eureka", home / "term") for p in termlaunch._forms(d)]
     return {"permissions": {"allow": termlaunch._rules(("Edit",), allow),
-                            "deny": termlaunch._rules(("Edit",), deny)}, "hooks": termlaunch.hooks()}
+                            "deny": termlaunch._rules(("Edit",), deny) + bash_deny()}, "hooks": termlaunch.hooks()}
 
 
-def command(repo, cfg=None, resume=False, first=None):
+def bash_deny():
+    """Best effort (the command text only; the proof of a Eureka's owner is its pane dir's name): no Bash command
+    line naming the REQ store `~/.ccbridge/eureka` or the pane state `~/.ccbridge/term` (`worker_sandbox`'s rules)."""
+    import os
+    from . import worker_sandbox
+    store, user = str(config.home() / "eureka"), os.path.expanduser("~")
+    pats = list(dict.fromkeys([store, os.path.realpath(store)]))
+    pats += [f"{p}/{os.path.relpath(store, user)}" for p in ("~", "$HOME", "${HOME}")
+             if os.path.realpath(store).startswith(os.path.realpath(user) + os.sep)] + [".ccbridge/eureka/"]
+    return worker_sandbox.term_bash_rules() + [f"Bash(*{p}*)" for p in pats]
+
+
+def command(repo, cfg=None, resume=False, first=None, owner=None):
     """The Eureka pane's argv (a fresh conversation every time; see the module docstring). A restart
     (`termrestart`): `resume` keeps the stored conversation (`--resume`, its next message `first`; a fresh one when
     Claude Code stored none), else a fresh one; a fresh one's initial prompt ends with `first` (handoff, message)."""
     from .cli_base import find_claude
     cfg = cfg if cfg is not None else config.load()
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
-    sid, stored = termlaunch.session_for(repo, termlaunch.EUREKA_PANE, fresh=not resume)
+    sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             "--settings", json.dumps(settings(), separators=(",", ":")),
             "--plugin-dir", str(termlaunch.PLUGIN_DIR),
-            "--append-system-prompt", build_prompt(repo, cfg)]
+            "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])
-    return head + ["--session-id", sid, initial_prompt(repo) + (f"\n\n{first}" if first else "")]
+    return head + ["--session-id", sid, initial_prompt(repo, owner) + (f"\n\n{first}" if first else "")]

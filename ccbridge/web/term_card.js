@@ -197,7 +197,7 @@
       return s;
     }
     function buildPane(def, key, gen) {
-      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, opened: false, retries: 0, seq: 0,
+      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, view: null, opened: false, retries: 0, seq: 0,
         timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
         model: null, effort: null, ctx: null, today: 0,
         started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };

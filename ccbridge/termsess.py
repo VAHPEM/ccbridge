@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """The Terminal tab's session manager: (repo key, pane 0..7) -> its PTY host (`ptyhost`); pane 7 (`EUREKA_PANE`) is
-the repo's Eureka orchestrator (kind "eureka"), opened and closed by ccbridge only. Its role record is role.json
-{"role": "eureka", "repo": real path} in the pane dir: written at start, kept while the pane exists (also stopped),
-rewritten by `repo rename`, removed by `forget` (spec.json's "role" key stays, but the host unlinks spec.json).
+the repo's shared Eureka (kind "eureka", as every `e:<owner>` pid of `eureka_ids`), opened and closed by ccbridge
+only. Its role record is role.json {"role": "eureka", "repo", "owner"} in the pane dir: written at start, kept while
+the pane exists (also stopped), rewritten by `repo rename`, removed by `forget` (spec.json's "role" goes with it).
 
 Pane state lives under `~/.ccbridge/term/` (`config.home()`, mode 0700): one directory per pane named by a short
 hash of (key, pane) (mode 0700) holding `s` (the host's socket, 0600), state.json, replay.bin and host.log. Nothing
@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, proctree, ptyhost
+from . import config, eureka_ids, proctree, ptyhost
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
@@ -44,7 +44,7 @@ TERM_WAIT = 5.0                    # stop: then SIGTERM to the host, then (KILL_
 KILL_WAIT = 5.0
 END_WAIT = 5.0                     # start: for a host that recorded its end (it still drains slow clients) to be gone
 OWN_HOME = os.path.realpath(os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".ccbridge"))   # tests stand in one
-FORBID_VAR = "CCBRIDGE_TEST_FORBID_HOME"   # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
+FORBID_VAR = config.FORBID_VAR     # homes (os.pathsep list) refused for pane state: tests/conftest.py (L1)
 _locks = {}
 _locks_guard = threading.Lock()
 
@@ -53,16 +53,11 @@ class TermError(Exception):
     pass
 
 
-def kind(pane):
-    return "shell" if pane == 0 else "eureka" if pane == EUREKA_PANE else "claude"
+kind = eureka_ids.kind             # "shell" (0), "eureka" (7 and every `e:<owner>` pid), else "claude"
 
 
 def term_dir():
-    home = config.home()
-    forbid = [p for p in os.environ.get(FORBID_VAR, "").split(os.pathsep) if p]
-    if any(os.path.realpath(home) == os.path.realpath(p) for p in forbid):
-        raise TermError(f"refused: no pane state under {home} ({FORBID_VAR}: the test suite never uses the real home)")
-    d = home / "term"
+    d = config.refuse_forbidden_home("pane state", TermError) / "term"
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -70,7 +65,7 @@ def term_dir():
 
 def pane_path(key, pane):
     """The pane's directory, not created."""
-    return term_dir() / hashlib.sha256(f"{key}\0{int(pane)}".encode()).hexdigest()[:16]
+    return term_dir() / hashlib.sha256(f"{key}\0{eureka_ids.norm(pane)}".encode()).hexdigest()[:16]
 
 
 def pane_dir(key, pane):
@@ -151,7 +146,7 @@ def _lives(host, d, until=None):
 
 def _lock(key, pane):
     with _locks_guard:
-        return _locks.setdefault((key, int(pane)), threading.RLock())   # reentrant: forget(keep=) holds it over stop
+        return _locks.setdefault((key, eureka_ids.norm(pane)), threading.RLock())   # reentrant: forget(keep=) holds
 
 
 class _Flock:
@@ -218,8 +213,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             fp = None
             if kind(pane) in ("claude", "eureka"):    # hashed before the launcher reads them: a change between is stale
                 from . import termrestart
-                fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), int(pane))
-            cmd = (command or pane_command)(str(repo_path), int(pane), fresh=bool(fresh), **choice)
+                fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), eureka_ids.norm(pane))
+            cmd = (command or pane_command)(str(repo_path), eureka_ids.norm(pane), fresh=bool(fresh), **choice)
             _drop_fork(d)
             for name in ("state.json", "s", "replay.bin", "started.json", "role.json", "activity.json", "input.json",
                          "restart.json", "rearm.json"):
@@ -237,16 +232,17 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 cmd = dict(cmd, argv=[str(a).replace(termlaunch.DIR_SLOT, slot) for a in cmd["argv"]])
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
                                                              "effort": _flag(cmd["argv"], "--effort"), "key": key,
-                                                             "repo": real, "pane": int(pane),
+                                                             "repo": real, "pane": eureka_ids.norm(pane),
                                                              "rules": fp, **extra})
             ptyhost.write_json(str(d / "spec.json"), {"argv": list(cmd["argv"]), "cwd": cmd["cwd"],
                                                       "env": dict(cmd["env"]), "sock": sock,
                                                       "repo": os.path.realpath(str(repo_path)),
                                                       "cols": cols, "rows": rows, "prelude":
                                                       base64.b64encode(prelude or b"").decode("ascii"),
-                                                      **({"role": "eureka"} if pane == EUREKA_PANE else {})})
-            if pane == EUREKA_PANE:                   # spec.json is unlinked by the host once read: the role stays here
-                ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path))})
+                                                      **({"role": "eureka"} if kind(pane) == "eureka" else {})})
+            if kind(pane) == "eureka":                # spec.json is unlinked by the host once read: the role stays here
+                ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path)),
+                                                          **eureka_ids.owner_field(pane)})
             env = dict(os.environ)
             root = str(Path(__file__).resolve().parent.parent)
             env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -386,8 +382,8 @@ def listed(key):
 def forget(key, pane, keep=None):
     """Close a pane other than 1: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten".
     `keep()` (optional) is asked under the pane's lock right before the stop: true -> nothing changes, "kept"."""
-    if not isinstance(pane, int) or isinstance(pane, bool) or pane not in PANES or pane in ALWAYS:
-        raise ValueError(f"only panes 0 and 2..{PANES[-1]} can be closed, got {pane!r}")
+    if not eureka_ids.closable(pane):
+        raise ValueError(f"only panes 0, 2..{PANES[-1]} and e:<owner> can be closed, got {pane!r}")
     with _lock(key, pane):
         if keep is not None and keep():
             return "kept"

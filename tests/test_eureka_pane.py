@@ -296,6 +296,107 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertEqual([s[:2] + (s[2]["mode"],) for s in seen], [(7, False, "resume")])
         self.assertIn("ccbridge tick --wait 0", seen[0][2]["message"])          # its watch ended with the old host
 
+    # ------------------------------------------------------------------ G-13: an owner's Eureka `e:<owner>`
+    def owner_post(self, op, owner, **extra):
+        return self.post("/api/term/eureka", dict({"repo": self.key, "op": op, "owner": owner}, **extra))
+
+    def sessions(self):
+        return json.loads((termsess.term_dir() / "sessions.json").read_text())
+
+    def gate(self, ready=True):
+        """The wave-2 role gate's flag (`eureka_ids.gate_ready`): owners' Eurekas start only once it is set."""
+        from ccbridge import eureka_role
+        p = mock.patch.object(eureka_role, "KNOWS_OWNERS", ready, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_eureka_owner_refused_until_role_gate_knows_owners(self):
+        """Until eureka_role knows `e:` dirs, an owner's Eureka neither opens nor restarts (409, no dir: a process in
+        it would count as Factory); the shared pane 7 opens and an owner pane still closes."""
+        self.assertEqual(self.owner_post("open", "app:bob")[0], 409)
+        self.assertEqual(self.owner_post("restart", "app:bob")[0], 409)
+        self.assertFalse(termsess.pane_path(self.key, "e:app:bob").exists())
+        self.assertEqual(self.owner_post("open", None), (200, {"pane": 7, "state": "running"}))
+        self.gate()
+        self.assertEqual(self.owner_post("open", "app:bob")[0], 200)
+        self.gate(False)
+        self.assertEqual(self.owner_post("close", "app:bob"), (200, {"pane": "e:app:bob", "state": "forgotten"}))
+        self.assertEqual(self.eureka("close"), (200, {"pane": 7, "state": "forgotten"}))
+
+    def test_eureka_owner_open_restart_close_own_dir_role_session_notes(self):
+        """An owner's Eureka opens / restarts / closes through /api/term/eureka in its own dir (role.json owner), with
+        its own conversation and notes file, while the shared pane 7 runs on untouched."""
+        self.gate()
+        real, pid = os.path.realpath(self.repo), "e:app:bob"
+        self.assertEqual(self.eureka(), (200, {"pane": 7, "state": "running"}))
+        d7 = termsess.pane_path(self.key, 7)
+        host7 = termsess.read_state(d7)["host_pid"]
+        self.recorded()
+        self.assertEqual(self.owner_post("open", "app:bob"), (200, {"pane": pid, "state": "running"}))
+        self.assertEqual(self.owner_post("open", "app:bob"), (200, {"pane": pid, "state": "already running"}))
+        d = termsess.pane_path(self.key, pid)
+        self.assertNotEqual(d, d7)
+        self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": real, "owner": "app:bob"})
+        self.assertEqual(json.loads((d7 / "role.json").read_text()), {"role": "eureka", "repo": real})   # unchanged
+        self.assertEqual(json.loads((d / "started.json").read_text())["pane"], pid)
+        rec = wait_until(lambda: [r for r in self.recorded() if r["env"]["CCBRIDGE_TERM_PANE"] != "repo:eureka"])
+        argv, env = rec[0]["argv"], rec[0]["env"]
+        self.assertEqual(env["CCBRIDGE_TERM_PANE"], "repo:eureka:app:bob")
+        sid = self.sessions()[f"{real}#{pid}"]
+        self.assertNotEqual(sid, self.sessions()[f"{real}#7"])          # its own conversation
+        self.assertEqual(argv[argv.index("--session-id") + 1], sid)
+        prompt = argv[argv.index("--append-system-prompt") + 1]
+        notes = eureka_launch.notes_path("repo", "app:bob")
+        self.assertEqual(notes, self.home / "scratch" / "eureka" / "repo" / (eureka_pane.eureka_ids.slug("app:bob") + ".md"))
+        self.assertIn(str(notes), prompt)
+        self.assertIn("owner `app:bob`", prompt)
+        self.assertIn("--mine", argv[-1])
+        self.assertEqual(sorted(map(str, eureka_pane.eureka_ids.live(self.key))), ["7", pid])
+        self.assertTrue(eureka_pane.is_open(real, pid))
+        # restart: same dir, same conversation id, a new host; pane 7 untouched
+        old = termsess.read_state(d)
+        self.assertEqual(self.owner_post("restart", "app:bob"), (200, {"pane": pid, "state": "running"}))
+        new = termsess.read_state(d)
+        self.assertNotEqual(new["host_pid"], old["host_pid"])
+        self.assertEqual(self.sessions()[f"{real}#{pid}"], sid)
+        self.assertEqual(json.loads((d / "role.json").read_text())["owner"], "app:bob")
+        self.assertEqual(termsess.read_state(d7)["host_pid"], host7)
+        # close: forgets only the owner's pane
+        self.assertEqual(self.owner_post("close", "app:bob"), (200, {"pane": pid, "state": "forgotten"}))
+        self.assertFalse(d.exists())
+        self.assertFalse(eureka_pane.is_open(real, pid))
+        self.assertEqual(termsess.status(self.key, 7)["state"], "running")
+        self.assertEqual(termsess.read_state(d7)["host_pid"], host7)
+        self.assertEqual(self.eureka("close"), (200, {"pane": 7, "state": "forgotten"}))
+
+    def test_eureka_owner_field_validated_400_nothing_started(self):
+        before = sorted(os.listdir(termsess.term_dir()))
+        for bad in ("", "app:Bob", "../../x/p1", "repo/p7", "repo", 7, ["app:bob"], {"x": 1}, True, "app:bob\n"):
+            st, doc = self.owner_post("open", bad)
+            self.assertEqual(st, 400, repr(bad))
+            self.assertIn("owner", doc["error"])
+        self.assertEqual(sorted(os.listdir(termsess.term_dir())), before)
+        self.assertEqual(self.owner_post("open", None), (200, {"pane": 7, "state": "running"}))   # null = shared
+        self.assertEqual(self.owner_post("restart", "repo/p2")[0], 409)       # never opens a pane
+        self.assertFalse(termsess.pane_path(self.key, "e:repo/p2").exists())
+
+    def test_eureka_owner_reap_closes_by_owner_reqs(self):
+        """reap: an owner's Eureka stays while its owner has an open REQ and closes once idle; the shared pane 7
+        keeps counting every REQ of its repo (as before)."""
+        self.gate()
+        real, now = os.path.realpath(self.repo), time.time()
+        self.assertEqual(self.owner_post("open", "app:bob")[0], 200)
+        self.assertEqual(self.owner_post("open", "app:amy")[0], 200)
+        d = self.home / "eureka" / "reqs" / "REQ-1"
+        d.mkdir(parents=True)
+        (d / "req.json").write_text(json.dumps(dict(req_doc("REQ-1", real, "working", iso(now - 7200)), owner="app:bob")))
+        cfg = dict(config.load(), graph_port=self.port)
+        with mock.patch("ccbridge.boardserver.ensure_server", lambda c: (self.port, "")):
+            lines = eureka_pane.reap(cfg, now=now + 2 * eureka_pane.IDLE_CLOSE)
+        self.assertTrue(any("e:app:amy" in x and "closed" in x for x in lines), lines)
+        self.assertTrue((termsess.pane_path(self.key, "e:app:bob") / "state.json").exists())
+        self.assertFalse(termsess.pane_path(self.key, "e:app:amy").exists())
+
     def test_eureka_restart_auth(self):
         self.assertEqual(self.eureka()[0], 200)
         d = termsess.pane_path(self.key, 7)
@@ -751,6 +852,72 @@ class Rename(FakeMixin, TermBase):
         d = termsess.pane_path(key_of(old), 7)
         self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": old})
         self.assertEqual([rp for rp, _ in eureka_pane.open_panes()], [old])
+
+
+    def test_rename_moves_owner_eureka_dir_owner_kept(self):
+        """`repo rename` moves an owner's Eureka dir (stopped too) to the new key with its owner kept, its role.json
+        repointed, its conversation re-keyed and its per-owner notes file moved with scratch/eureka/<name>/."""
+        from ccbridge import eureka_ids, termrename
+        old = os.path.realpath(self.tmp / "repo-old")
+        os.mkdir(old)
+        pid = "e:repo-old/p2"
+        termsess.start(key_of(old), old, pid, fresh=True)
+        termsess.start(key_of(old), old, 7, fresh=True)
+        sid = termlaunch.session_for(old, pid)[0]                 # the launcher is a stand-in here (TermBase)
+        notes = eureka_launch.notes_path("repo-old", "repo-old/p2")
+        notes.parent.mkdir(parents=True)
+        notes.write_text("n")
+        self.assertEqual(eureka_ids.pids_of(key_of(old))[8:], [pid])
+        new = os.path.join(os.path.dirname(old), "repo-new")
+        self.assertEqual(sorted(map(str, termrename._stop_panes(old))), sorted(map(str, [(key_of(old), 7), (key_of(old), pid)])))
+        os.rename(old, new)
+        termrename._migrate_pane_dirs(old, new)
+        termrename._set_sessions([old], new, [])
+        termrename._per_name_files("repo-old", "repo-new", False)
+        self.assertFalse(termsess.pane_path(key_of(old), pid).exists())
+        d = termsess.pane_path(key_of(new), pid)
+        self.assertEqual(json.loads((d / "role.json").read_text()), {"role": "eureka", "repo": new, "owner": "repo-old/p2"})
+        self.assertEqual(json.loads((termsess.term_dir() / "sessions.json").read_text())[f"{new}#{pid}"], sid)
+        self.assertEqual(sorted((rp, str(p)) for rp, p, _ in eureka_ids.open_pids()), [(new, "7"), (new, pid)])
+        self.assertEqual((eureka_launch.notes_dir("repo-new") / notes.name).read_text(), "n")
+
+    def test_rename_moves_owner_eureka_dir_without_role_json(self):
+        """The pane deleted its own role.json: rename still stops and moves its dir (started.json / sessions.json
+        name the pid, the dir name proves it)."""
+        from ccbridge import eureka_ids, termrename
+        old = os.path.realpath(self.tmp / "repo-old")
+        os.mkdir(old)
+        pid = "e:app:bob"
+        termsess.start(key_of(old), old, pid, fresh=True)
+        termsess.stop(key_of(old), pid)
+        (termsess.pane_path(key_of(old), pid) / "role.json").unlink()
+        self.assertEqual(eureka_ids.pids_of(key_of(old))[8:], [pid])
+        new = os.path.join(os.path.dirname(old), "repo-new")
+        os.rename(old, new)
+        termrename._migrate_pane_dirs(old, new)
+        self.assertFalse(termsess.pane_path(key_of(old), pid).exists())
+        self.assertTrue(termsess.pane_path(key_of(new), pid).is_dir())
+
+    def test_owner_eureka_rules_restart_round(self):
+        """The automatic restart round handles an owner's Eureka: its session id reads back (termctx) and a stale
+        rules fingerprint restarts it when idle, no ValueError (pid 7 the same)."""
+        from ccbridge import termctx, termrestart
+        repo = os.path.realpath(self.tmp / "repo-r")
+        os.mkdir(repo)
+        pid = "e:app:bob"
+        sid = termlaunch.session_for(repo, pid)[0]
+        self.assertEqual(termctx.session_id(repo, pid), sid)
+        self.assertEqual(termctx.usage(repo, pid).get("context_tokens"), None)
+        for p in (pid, 7):
+            d = termsess.pane_dir(key_of(repo), p)
+            (d / "started.json").write_text(json.dumps({"key": key_of(repo), "repo": repo, "pane": p,
+                                                        "rules": "0" * 64}))
+        with mock.patch.object(termrestart, "_blocked", lambda *a, **k: ""), \
+                mock.patch.object(termrestart, "idle", lambda d, now=None: (True, "")), \
+                mock.patch.object(termrestart, "restart", return_value="restarted") as rs:
+            out = termrestart.check_all({"pane_auto_restart": True})
+        self.assertEqual(out.get((key_of(repo), pid)), "restarted", out)
+        self.assertEqual(out.get((key_of(repo), 7)), "restarted", out)
 
 
 class AuthAndRepos(FakeMixin, TermBase):

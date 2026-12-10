@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, ext, resources, termalias, termguard, termproject, termrepos as tr
+from . import config, eureka_ids, ext, resources, termalias, termguard, termproject, termrepos as tr
 
 
 def spellings_of(real):
@@ -41,8 +41,8 @@ def _stop_panes(*paths):
     from . import termrestart, termsess
     was = []
     for key in [k for p in paths for k in tr.pane_keys(p)]:
-        for pane in tr.PANES:
-            if tr.pane_dir_path(key, pane).is_dir():
+        for pane in eureka_ids.pids_of(key):                # 0..7 and every owner's Eureka `e:<owner>`
+            if termsess.pane_path(key, pane).is_dir():
                 if termsess.status(key, pane).get("state") == "running":
                     was.append((key, pane))
                     if termsess.kind(pane) != "shell":
@@ -86,8 +86,8 @@ def _set_sessions(olds, new, undos):
         taken = set()
         for old in olds:
             for k in list(data):
-                path, sep, pane = k.rpartition("#")
-                if not sep or path != old:
+                path, pane = eureka_ids.session_split(k)    # an owner's Eureka: `<path>#e:<owner>`
+                if path != old:
                     continue
                 if pane in taken:
                     kept.append(f"sessions.json {k} left as is (pane {pane} has another conversation)")
@@ -103,10 +103,11 @@ def _set_sessions(olds, new, undos):
 def _migrate_pane_dirs(old, new, undos=None):
     """Move the pane dirs to the new path's keys and repoint their records. Each undo goes to `undos` as its step is
     made. -> undos."""
+    from . import termsess
     undos = [] if undos is None else undos
     for ok, nk in zip(tr.pane_keys(old), tr.pane_keys(new)):
-        for pane in tr.PANES:
-            src, dst = tr.pane_dir_path(ok, pane), tr.pane_dir_path(nk, pane)
+        for pane in eureka_ids.pids_of(ok):                 # an owner's Eureka moves too, its owner kept
+            src, dst = termsess.pane_path(ok, pane), termsess.pane_path(nk, pane)
             if not src.is_dir() or dst.exists():
                 continue
             try:

@@ -48,7 +48,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termscan, termsess, termwait
+from . import config, eureka_ids, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termscan, termsess, termwait
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
@@ -63,13 +63,13 @@ _round = threading.Lock()
 
 def sources(repo, pane):
     """[(label, path)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
-    rules = termlaunch.RULES_DIR / ("eureka.md" if pane == termlaunch.EUREKA_PANE else "rules.md")
+    rules = termlaunch.RULES_DIR / ("eureka.md" if termsess.kind(pane) == "eureka" else "rules.md")
     out = [("rules", rules)]
     for top, dirs, files in os.walk(termlaunch.PLUGIN_DIR):
         dirs.sort()
         out += [("plugin/" + os.path.relpath(os.path.join(top, f), termlaunch.PLUGIN_DIR), Path(top) / f)
                 for f in sorted(files)]
-    if pane != termlaunch.EUREKA_PANE:
+    if termsess.kind(pane) != "eureka":
         out.append(("override", termlaunch.override_path(termlaunch.repo_name(repo))))
     return out
 
@@ -123,7 +123,7 @@ def rearm(pane, reason, asked=None):
     """The first message of a restarted pane whose `ccbridge watch` ended with the old session (a start-up argument,
     never typed into a pane): catch up, arm it again, go on. `reason` is fixed text of the caller's, never a file's:
     the pane's own processes can write the files of its dir, and this message speaks as ccbridge."""
-    notes = " Re-read your notes file." if pane == termsess.EUREKA_PANE else ""
+    notes = " Re-read your notes file." if termsess.kind(pane) == "eureka" else ""
     again = " You had asked Ve something that has no answer yet: end this turn by asking it again." if asked else ""
     return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
             "Run `ccbridge tick --wait 0` once to catch up, arm one `ccbridge watch` with Monitor again as your rules "
@@ -133,7 +133,7 @@ def rearm(pane, reason, asked=None):
 def note_watch(d, pane):
     """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm)? Then
     REARM says so until a session starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
-    armed = pane == termsess.EUREKA_PANE or bool((_scan(d) or {}).get("watch"))
+    armed = termsess.kind(pane) == "eureka" or bool((_scan(d) or {}).get("watch"))
     if armed:
         ptyhost.write_json(str(Path(d) / REARM), {"at": time.time()})
     return armed
@@ -169,12 +169,12 @@ def busy(d, ps=True):
     return why or (_background(d) if ps else "") or ("" if act else None)
 
 
-def eureka_busy(d, repo, ps):
-    """`busy` of the Eureka pane (its Restart button is always there, so a fresh one is asked about too): first the
-    REQs it works on ("working on REQ-3; turn running")."""
+def eureka_busy(d, repo, ps, pid=7):
+    """`busy` of a Eureka pane (its Restart button is always there, so a fresh one is asked about too): first the
+    REQs it works on ("working on REQ-3; turn running"): an owner's Eureka (`pid` `e:<owner>`) only that owner's."""
     from . import eureka_pane
     why = busy(d, ps)
-    ids = [r["id"] for r in (eureka_pane.open_reqs(repo) if repo else ()) if r.get("state") in ("working", "input_required")]
+    ids = [r["id"] for r in (eureka_pane.open_reqs(repo, pid) if repo else ()) if r.get("state") in ("working", "input_required")]
     return "; ".join(x for x in ("working on " + ", ".join(ids) if ids else "", why) if x) or why
 
 
@@ -343,7 +343,7 @@ def check_pane(d, cfg, now=None):
     now = time.time() if now is None else now
     rec = _json(Path(d) / "started.json")
     pane, key, repo = rec.get("pane"), rec.get("key"), rec.get("repo")
-    if pane not in range(1, 8) or not key or not repo or Path(d) != termsess.pane_path(key, pane):
+    if not eureka_ids.valid(pane) or pane == 0 or not key or not repo or Path(d) != termsess.pane_path(key, pane):
         return "not a claude pane"
     if not isinstance(repo, str) or not os.path.isdir(repo):      # before a stop: it could not be started again
         return "its repo is not a directory"
@@ -411,7 +411,7 @@ def check_all(cfg=None):
     with _round, termscan.one_table():
         for sub in sorted(termsess.term_dir().iterdir()):
             rec = _json(sub / "started.json") if sub.is_dir() else {}
-            if not rec.get("key") or not isinstance(rec["key"], str) or not isinstance(rec.get("pane"), int):
+            if not rec.get("key") or not isinstance(rec["key"], str) or not eureka_ids.valid(rec.get("pane")):
                 continue
             try:
                 res = check_pane(sub, cfg)
@@ -429,7 +429,7 @@ def marker(key, pane):
         return None
     is_stale, auto = stale(rec) if rec.get("repo") and rec.get("pane") else (True, False)
     return {"stale": is_stale, "auto": auto, "waiting": _last.get((key, pane)) if is_stale else None,
-            "busy": eureka_busy(d, rec.get("repo"), is_stale) if pane == termsess.EUREKA_PANE
+            "busy": eureka_busy(d, rec.get("repo"), is_stale, pane) if termsess.kind(pane) == "eureka"
             else busy(d) if is_stale else None,
             "last": last_restart(rec.get("repo"), pane)}
 

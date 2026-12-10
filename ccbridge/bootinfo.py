@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+"""Facts about this boot for the restart recovery (design: scratch restart-recovery-1210, `## Recover at boot`).
+
+- `boot_ts()`: `sysctl -n kern.boottime` seconds, None = could not look (never guessed); cached 60 s.
+- `read()` / `update(fn)`: `<home>/boot.json` (recover's state), read-modify-write under `boot.lock`.
+- `record_boot(ts, clean)`: keeps the last `BOOTS_KEEP` boots `{boot_ts, clean}` in boot.json `boots`.
+- `net_ok()`: DNS of the API host only (no model API, no HTTP). `suite_running()`: a whole test suite in `ps`.
+- `loop_guard(cfg)` (G1): this boot looks like a crash / overload loop: a short gap since the previous boot, or the
+  previous run ended unclean (ccbridge's `clean_stop.json`, `last reboot shutdown`, DiagnosticReports names). A
+  signal that cannot be read is "no information", never "clean".
+- `memory_ok(cfg)` (G2): False while swap free AND memory free are both low; None = a sysctl failed (wait).
+
+Every command runs by absolute path (a LaunchAgent's PATH is short), without a shell, with a timeout. Config keys
+are read with `cfg.get(key, DEFAULT)` from the constants below. Standard library only."""
+import os
+import re
+import socket
+import subprocess
+import threading
+import time
+
+from . import config, jobs
+
+SYSCTL, LAST, PS = "/usr/sbin/sysctl", "/usr/bin/last", "/bin/ps"
+DIAG_DIR = "/Library/Logs/DiagnosticReports"
+RUN_TIMEOUT, CACHE_S = 5.0, 60.0
+BOOTS_KEEP = 5
+API_HOST = "api.anthropic.com"
+DEFAULTS = {"boot_min_gap_min": 30, "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15}
+LAST_MATCH_S = 180       # `last` has minute resolution: this boot's `reboot time` line within 3 min of boot_ts()
+DIAG_AFTER_S = 900       # a reset report is written just after the boot it reports (ResetCounter at 21:38:45)
+DIAG_NOPREV_S = 3600     # no previous boot known: only reports from the hour before this boot count
+
+_BOOT_RE = re.compile(r"\{\s*sec\s*=\s*(\d+)\s*,\s*usec\s*=\s*(\d+)\s*\}")
+_SWAP_RE = re.compile(r"\bfree\s*=\s*([0-9.]+)([KMGT])\b")
+_LAST_RE = re.compile(r"^(reboot|shutdown)\s+time\s+\w{3}\s+(\w{3})\s+(\d{1,2})\s+(\d{1,2}):(\d{2})\s*$")
+_DIAG_RE = re.compile(r"(\d{4}-\d{2}-\d{2}-\d{6})")
+_UNIT_MB = {"K": 1 / 1024, "M": 1.0, "G": 1024.0, "T": 1024.0 * 1024}
+
+_clock = time.monotonic          # the cache's clock (tests inject one)
+_now = time.time                 # wall clock: the year of `last`'s dates
+_listdir = os.listdir
+_cache = {"ts": None, "at": None}
+
+
+def _run(argv, timeout=None):
+    """stdout of `argv` (no shell), or None when it is missing, times out or exits non-zero."""
+    timeout = RUN_TIMEOUT if timeout is None else timeout
+    try:
+        r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if r.returncode != 0:
+        return None
+    return r.stdout.decode("utf-8", "replace")
+
+
+def parse_boottime(text):
+    m = _BOOT_RE.search(text or "")
+    return int(m.group(1)) + int(m.group(2)) / 1e6 if m else None
+
+
+def boot_ts():
+    """This boot's time (epoch seconds) or None = could not look. A value is cached `CACHE_S`; a failure is not."""
+    at = _cache["at"]
+    if _cache["ts"] is not None and at is not None and 0 <= _clock() - at < CACHE_S:
+        return _cache["ts"]
+    ts = parse_boottime(_run([SYSCTL, "-n", "kern.boottime"]))
+    if ts is not None:
+        _cache.update(ts=ts, at=_clock())
+    return ts
+
+
+def path():
+    return config.home() / "boot.json"
+
+
+def _lock_path():
+    return config.home() / "boot.lock"
+
+
+def clean_stop_path():
+    return config.home() / "clean_stop.json"
+
+
+def read():
+    """boot.json as a dict; a missing or malformed file (or a non-object) reads as {}."""
+    d = jobs.read_json(path(), {})
+    return d if isinstance(d, dict) else {}
+
+
+def update(fn):
+    """Read-modify-write of boot.json under `boot.lock`: `fn(d)` changes `d` in place (or returns a new dict).
+    -> the dict written."""
+    config.home().mkdir(parents=True, exist_ok=True)
+    with jobs.locked(_lock_path()):
+        d = read()
+        out = fn(d)
+        d = d if out is None else out
+        jobs.write_json(path(), d)
+        return d
+
+
+def record_boot(ts, clean):
+    """Add boot `ts` (with `clean`: True / False / None = unknown) to boot.json `boots`, once; keeps the last
+    `BOOTS_KEEP`, oldest first. A boot already listed gets its `clean` updated."""
+    def put(d):
+        boots = [b for b in (d.get("boots") or []) if isinstance(b, dict) and _num(b.get("boot_ts")) is not None]
+        same = [b for b in boots if abs(_num(b["boot_ts"]) - ts) < 1]
+        if same:
+            same[0]["clean"] = clean
+        else:
+            boots.append({"boot_ts": ts, "clean": clean})
+        boots.sort(key=lambda b: _num(b["boot_ts"]))
+        d["boots"] = boots[-BOOTS_KEEP:]
+    return update(put)
+
+
+def _num(x):
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def net_ok(timeout=5):
+    """True when `API_HOST` resolves within `timeout` s (DNS only). getaddrinfo has no timeout of its own: it runs
+    in a daemon thread, abandoned when late."""
+    res = {}
+
+    def look():
+        try:
+            res["ok"] = bool(socket.getaddrinfo(API_HOST, 443))
+        except (OSError, UnicodeError):
+            res["ok"] = False
+    th = threading.Thread(target=look, name="bootinfo-dns", daemon=True)
+    th.start()
+    th.join(timeout)
+    return bool(res.get("ok"))
+
+
+def _suite_line(line):
+    toks = line.split()
+    if any(t.endswith("tests/run_parallel.py") for t in toks):
+        return True
+    if not any(os.path.basename(t) in ("pytest", "py.test") for t in toks):
+        return False
+    return any(os.path.basename(t.rstrip("/")) in ("tests", "plugins") for t in toks)
+
+
+def suite_running():
+    """True when `ps` shows a pytest run over a `tests` / `plugins` directory or `tests/run_parallel.py`; False
+    when it shows none; None when `ps` failed ("could not look", never "no")."""
+    out = _run([PS, "-A", "-o", "command="], timeout=10.0)
+    if out is None:
+        return None
+    return any(_suite_line(line) for line in out.splitlines())
+
+
+def _cfg(cfg, key):
+    return (cfg or {}).get(key, DEFAULTS[key])
+
+
+def prev_boot(now, d=None):
+    """The newest boot in boot.json `boots` before `now`, or None."""
+    d = read() if d is None else d
+    olds = [_num(b.get("boot_ts")) for b in (d.get("boots") or []) if isinstance(b, dict)]
+    olds = [b for b in olds if b is not None and b < now - 1]
+    return max(olds) if olds else None
+
+
+def _last_events(text, now_wall):
+    """`last reboot shutdown` -> [(kind, ts)] newest first (its own order); [] when no line parses. `last` prints
+    no year: the year that puts the date at most a day ahead of `now_wall`."""
+    out = []
+    for line in (text or "").splitlines():
+        m = _LAST_RE.match(line.strip())
+        if not m:
+            continue
+        kind, mon, day, hh, mi = m.groups()
+        year = time.localtime(now_wall).tm_year
+        for y in (year, year - 1):
+            try:
+                ts = time.mktime(time.strptime(f"{y} {mon} {day} {hh}:{mi}", "%Y %b %d %H:%M"))
+            except ValueError:
+                ts = None
+                break
+            if ts <= now_wall + 86400:
+                break
+        if ts is not None:
+            out.append((kind, ts))
+    return out
+
+
+def last_unclean(now, text=None):
+    """From `last reboot shutdown`: (True, why) = no shutdown line between the previous reboot and this one;
+    (False, why) = there is one; (None, why) = no information (`last` failed, this boot not listed, no older
+    reboot). Also the previous reboot's time (or None), for the reset-report window."""
+    text = _run([LAST, "reboot", "shutdown"]) if text is None else text
+    if text is None:
+        return None, "last: failed", None
+    ev = _last_events(text, _now())
+    this = next((i for i, (k, ts) in enumerate(ev) if k == "reboot" and abs(ts - now) <= LAST_MATCH_S), None)
+    if this is None:
+        return None, "last: this boot not listed", None
+    prev = next((i for i in range(this + 1, len(ev)) if ev[i][0] == "reboot"), None)
+    if prev is None:
+        return None, "last: no earlier reboot", None
+    if any(k == "shutdown" for k, _ in ev[this + 1:prev]):
+        return False, "last: shutdown before this boot", ev[prev][1]
+    return True, "last: no shutdown between the previous reboot and this one", ev[prev][1]
+
+
+def _diag_kind(name):
+    if name.startswith("ResetCounter-") and name.endswith(".diag"):
+        return True
+    if name.startswith("forceReset-") and name.endswith(".diag"):
+        return True
+    return name.endswith(".panic")
+
+
+def reset_reports(lo, hi, names=None):
+    """Reset / panic report names dated in (lo, hi]; [] when the directory cannot be listed. Unknown names and names
+    without a date are ignored (Apple's names are no stable interface)."""
+    if names is None:
+        try:
+            names = _listdir(DIAG_DIR)
+        except OSError:
+            return []
+    hits = []
+    for n in sorted(names):
+        m = _DIAG_RE.search(n) if _diag_kind(n) else None
+        if not m:
+            continue
+        try:
+            ts = time.mktime(time.strptime(m.group(1), "%Y-%m-%d-%H%M%S"))
+        except ValueError:
+            continue
+        if lo < ts <= hi:
+            hits.append(n)
+    return hits
+
+
+def clean_stop_unclean(prev, now):
+    """(True, why) = `clean_stop.json` names another boot than the previous one; (False, why) = it names the
+    previous boot; (None, why) = no file, no previous boot, or written in this boot (no information)."""
+    cs = jobs.read_json(clean_stop_path(), None)
+    if not isinstance(cs, dict) or _num(cs.get("boot_ts")) is None:
+        return None, "clean_stop: none"
+    if prev is None:
+        return None, "clean_stop: previous boot unknown"
+    b = _num(cs["boot_ts"])
+    if abs(b - prev) < 1:
+        return False, "clean_stop: previous boot stopped cleanly"
+    if abs(b - now) < 1:
+        return None, "clean_stop: written in this boot"
+    return True, "clean_stop: the previous boot left no clean-stop marker"
+
+
+def loop_guard(cfg):
+    """G1. -> (True, why) when this boot looks like a crash / overload loop, else (False, why). An unknown boot
+    time counts as a loop (the safe side: nothing starts by itself)."""
+    now = boot_ts()
+    if now is None:
+        return True, "boot time unknown (sysctl failed)"
+    prev = prev_boot(now)
+    gap_min = _cfg(cfg, "boot_min_gap_min")
+    if prev is not None and now - prev < gap_min * 60:
+        return True, f"boot {int((now - prev) // 60)} min after the previous one (< {gap_min} min)"
+    unclean, why = clean_stop_unclean(prev, now)
+    if unclean:
+        return True, why
+    l_unclean, l_why, l_prev = last_unclean(now)
+    if l_unclean:
+        return True, l_why
+    # a report written just after the previous boot is about the run before it: the window is shifted by DIAG_AFTER_S;
+    # it starts at the newest previous boot known (boot.json misses boots recover did not record; `last` may know them)
+    known = max((b for b in (prev, l_prev) if b is not None), default=None)
+    lo = known + DIAG_AFTER_S if known is not None else now - DIAG_NOPREV_S
+    hits = reset_reports(lo, now + DIAG_AFTER_S)
+    if hits:
+        return True, f"reset report {hits[0]}"
+    return False, f"normal ({why}; {l_why})"
+
+
+def parse_swap_free_mb(text):
+    m = _SWAP_RE.search(text or "")
+    return float(m.group(1)) * _UNIT_MB[m.group(2)] if m else None
+
+
+def memory_ok(cfg):
+    """G2. -> (True, why) start allowed; (False, why) wait: swap free < `boot_swap_free_min_mb` AND memory free <
+    `boot_mem_free_min_pct`; (None, why) a sysctl failed (could not look = wait)."""
+    swap = parse_swap_free_mb(_run([SYSCTL, "vm.swapusage"]))
+    if swap is None:
+        return None, "sysctl vm.swapusage failed"
+    lv = (_run([SYSCTL, "-n", "kern.memorystatus_level"]) or "").strip()
+    if not lv.isdigit():
+        return None, "sysctl kern.memorystatus_level failed"
+    level = int(lv)
+    smin, pmin = _cfg(cfg, "boot_swap_free_min_mb"), _cfg(cfg, "boot_mem_free_min_pct")
+    what = f"swap free {swap:.0f} MB, memory free {level}%"
+    if swap < smin and level < pmin:
+        return False, f"{what} (< {smin} MB and < {pmin}%)"
+    return True, what

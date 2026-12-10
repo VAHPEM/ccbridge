@@ -135,7 +135,14 @@ def new_id_base(title):
 
 
 def new_task(title, task_id=None, **data):
-    """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one."""
+    """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
+    review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege)."""
+    if "owner" not in data:
+        from . import orch_ident
+        try:
+            data["owner"] = orch_ident.identity()
+        except Exception:  # noqa: BLE001 - `ps` failed: the dossier still gets made
+            data["owner"] = orch_ident.UNKNOWN
     root = config.tasks_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = task_id or new_id_base(title)

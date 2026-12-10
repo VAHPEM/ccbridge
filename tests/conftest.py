@@ -45,6 +45,23 @@ _ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it 
 import pytest  # noqa: E402
 
 
+def _outside_this_run():
+    """P12: `refuse_inside_worker` refuses any process under a job runner (of any home), and a worker runs this suite
+    under its own job: in this process the suite's own ancestors, session and group are not looked past (children a
+    test starts get no such boundary: real-process tests run detached)."""
+    from ccbridge import orch_base, proctree
+    plain = proctree._ps(proctree.PS_NOENV) or {}
+    chain, p = [], os.getppid()
+    while p in plain and p > 1 and p not in chain:
+        chain.append(p)
+        p = plain[p][0]
+    out = set(chain) | {p, os.getsid(0), os.getpgid(0)}
+    orch_base.OUTSIDE = frozenset(x for x in out if x and x > 1)
+
+
+_outside_this_run()
+
+
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
     """A missing plugin checkout: ONE line naming it and its variable (the tests that need it fail, never skip)."""
     if plugin_checkouts.MISSING and exitstatus != 0:

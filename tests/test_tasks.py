@@ -14,6 +14,7 @@ from test_ccbridge import ROOT, Base  # noqa: E402
 
 from ccbridge import tasks, termlaunch  # noqa: E402
 from timing_gate.sitecustomize import mark_env, marks_in, slow_env  # noqa: E402
+DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
 def git(*args, cwd):
@@ -76,7 +77,7 @@ class TaskBase(Base):
         env = dict(self.env, **(extra_env or {}))
         env.update(mark_env([("ccbridge.cli_board", "_tick_baseline", base),
                              ("ccbridge.orchestrator", "tick_items", rounds)], str(ROOT)))
-        p = subprocess.Popen([sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", interval,
+        p = subprocess.Popen([*DETACH, sys.executable, "-m", "ccbridge", "tick", "--wait", str(wait), "--interval", interval,
                               "--no-window"], env=env, cwd=str(self.tmp), stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE, text=True)
         p.baseline, p.rounds = base, rounds
@@ -429,7 +430,7 @@ class TestPlans(TaskBase):
         env["CLAUDE_CONFIG_DIR"] = str(self.tmp / "cfg")
         boot = ("import sys; from ccbridge import cli, orch_base; orch_base._orchestrator_pane = lambda: True; "
                 "sys.exit(cli.main(sys.argv[1:]))")
-        p = subprocess.run([sys.executable, "-c", boot, "task", "new", "--repo", str(self.repo), "--spec",
+        p = subprocess.run([*DETACH, sys.executable, "-c", boot, "task", "new", "--repo", str(self.repo), "--spec",
                             str(self.spec), "--checklist", str(self.ck)], capture_output=True, text=True, env=env,
                            cwd=str(self.tmp), timeout=300)
         self.assertEqual(p.returncode, 0, p.stderr)

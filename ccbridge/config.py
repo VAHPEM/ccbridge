@@ -86,10 +86,10 @@ DEFAULTS = {
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
-    # day file and per writer and day, days kept
+    # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
     "log_max_per_min": 60,
     "log_max_day_bytes": 5_000_000,
-    "log_keep_days": 14,
+    "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
@@ -142,6 +142,10 @@ def jobs_dir() -> Path:
 
 def tasks_dir() -> Path:
     return home() / "tasks"
+
+
+def orch_dir() -> Path:         # orch_comm: messages, status lines, read marks
+    return home() / "orch"
 
 
 def repo_root() -> Path:
@@ -284,7 +288,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
-                "worker_mcp_trim", "worker_claudeai_connectors"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home"):
@@ -419,14 +423,10 @@ def load() -> dict:
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]
-    if os.environ.get("CCBRIDGE_NO_WINDOW"):
-        cfg["window"] = False
-    if os.environ.get("CCBRIDGE_NO_NOTIFY"):
-        cfg["notify"] = False
-    if os.environ.get("CCBRIDGE_MAX_PARALLEL"):
-        cfg["max_parallel"] = os.environ["CCBRIDGE_MAX_PARALLEL"]
-    if os.environ.get("CCBRIDGE_GRAPH_PORT"):
-        cfg["graph_port"] = os.environ["CCBRIDGE_GRAPH_PORT"]
+    for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
+                          ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
+        if os.environ.get(var):
+            cfg[key] = os.environ[var] if val is None else val
     return validate(cfg)
 
 

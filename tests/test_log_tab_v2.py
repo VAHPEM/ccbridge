@@ -231,12 +231,12 @@ def test_log_rows_lean_claude_rows_by_day(data):
       return p1;
     """, data)
     rows = out["rows"]
-    # newest first: t89 (pane 7 -> Eureka), t88 (pane 2), t87 (shell, error), t86 (task id -> its slug), ...
+    # newest first: t89 (pane 7 -> Eureka), t88 (pane 2), t87 (shell, error), t86 (task id, no dossier -> its slug)
     assert [[c for c, _t, _ti in r] for r in rows[:3]] == [["lgt", "lgby", "lgmsg"], ["lgt", "lgby", "lgmsg"],
                                                             ["lgt", "lgby", "lgtag", "lgmsg"]]
     assert rows[0][0][1] == "09:29" and re.fullmatch(r"\d\d:\d\d", rows[0][0][1])  # HH:MM, the full time in the title
     assert rows[0][0][2].endswith("T09:29:01+07:00")
-    assert [r[1][1] for r in rows[:4]] == ["Eureka", "pane 2", "shell", "log-tab-a-read-only-orch"]
+    assert [r[1][1] for r in rows[:4]] == ["Eureka", "Orchestrator pane 2", "Shell", "Worker · log tab a read only orch"]
     assert rows[3][1][2] == TASK_ID and rows[0][1][2] == "pane 7"
     assert rows[2][2][1] == "error" and rows[2][3][1] == "t87"
     tags = {r[3][1] if len(r) == 4 else r[2][1]: r[2][1] for r in rows if len(r) == 4}

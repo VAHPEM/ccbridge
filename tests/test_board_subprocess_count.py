@@ -51,7 +51,7 @@ class Counter:
 
     @property
     def ps(self):
-        return [c for c in self.calls if (c[0] if isinstance(c, list) else c.split()[0]) == "ps"]
+        return [c for c in self.calls if os.path.basename(c[0] if isinstance(c, list) else c.split()[0]) == "ps"]
 
 
 class TestBoardSubprocessCount(ResBase):
@@ -128,9 +128,10 @@ class TestBoardSubprocessCount(ResBase):
     def test_board_subprocess_count_tick_is_bounded(self):
         c, out = self.count(self.tick)
         self.assertIn(f"{LIVE} open task(s)", out)
-        # baseline, one round and the timeout's re-check: one ps snapshot each; ledger helpers in two boards
-        self.assertLessEqual(len(c.ps), 3, c.ps)
-        self.assertLessEqual(len(c.calls), 3 + 2 * LIVE, c.calls)
+        # baseline, one round and the timeout's re-check: one ps snapshot each; ledger helpers in two boards;
+        # + refuse_inside_worker's own ps (the runner link), once per command, never per task
+        self.assertLessEqual(len(c.ps), 4, c.ps)
+        self.assertLessEqual(len(c.calls), 4 + 2 * LIVE, c.calls)
         self.stale(6)
         c2, _ = self.count(self.tick)
         self.assertEqual(len(c2.calls), len(c.calls), c2.calls)

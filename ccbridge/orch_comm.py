@@ -1,0 +1,389 @@
+# -*- coding: utf-8 -*-
+"""Orchestrators talk (README "Orchestrators talk"): the store under `config.orch_dir()` (`~/.ccbridge/orch/`).
+
+Contract (the Log tab reads it; change it only with the orchestrator's consent):
+- `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
+  rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
+  "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",
+  "text": at most 1000 chars}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read
+  every `messages*.jsonl`).
+- `status.json`: {identity: {"text", "ts", "last_seen", "repo"}}, `write_json` under `status.lock`.
+- `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to),
+  `write_json` under `reads.lock`. Everything addressed to the identity before the mark counts as read.
+Readers ignore unknown keys and skip (and count) malformed lines. A read starts at a byte offset and parses only the
+lines that may concern the reader (a byte test first): never the whole history per poll. Malformed lines are counted
+among the lines read in full (`inbox --all` / `thread` read every line)."""
+import datetime
+import json
+import os
+import secrets
+import time
+
+from . import config, jobs, orch_ident
+from .orch_base import OrchestratorError
+
+TEXT_MAX = 1000
+STATUS_MAX = 200
+ROTATE_BYTES = 5 * 1024 * 1024
+SEEN_EVERY = 60.0               # seconds between two `last_seen` writes of one identity
+MSG = "messages.jsonl"
+
+
+def root():
+    return config.orch_dir()
+
+
+def _dir():
+    d = root()
+    d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return d
+
+
+def now_iso():
+    return datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def new_id():
+    return f"m-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(3)}"
+
+
+def _dumps(obj):
+    return json.dumps(obj, ensure_ascii=False, separators=(", ", ": "))
+
+
+def check_to(to):
+    """`to` (one target or a list) -> a list of valid targets; OrchestratorError (exit 2) otherwise."""
+    to = [to] if isinstance(to, str) else list(to or ())
+    if not to:
+        raise OrchestratorError("refused: no recipient (an identity, repo:<name> or all)")
+    for t in to:
+        ok = t == "all" or orch_ident.valid(t) or (
+            isinstance(t, str) and t.startswith("repo:") and 0 < len(t) - 5 <= 200 and "/" not in t)
+        if not ok:
+            raise OrchestratorError(f"refused: bad recipient {t!r} (an identity like app:<name> or <repo>/p<N>, "
+                                    "repo:<name>, or all)")
+    return list(dict.fromkeys(to))
+
+
+def check_text(text, limit=TEXT_MAX, what="text"):
+    if not isinstance(text, str) or not text.strip():
+        raise OrchestratorError(f"refused: empty {what}")
+    if len(text) > limit:
+        raise OrchestratorError(f"refused: the {what} has {len(text)} chars, at most {limit}")
+    return text
+
+
+def _rotate(d):
+    """Under messages.lock: the active file past ROTATE_BYTES -> messages-<yyyymmdd>[-N].jsonl."""
+    p = d / MSG
+    try:
+        if p.stat().st_size < ROTATE_BYTES:
+            return
+    except OSError:
+        return
+    day = datetime.datetime.now().strftime("%Y%m%d")
+    for i in range(1000):
+        dest = d / (f"messages-{day}.jsonl" if i == 0 else f"messages-{day}-{i}.jsonl")
+        if not dest.exists():
+            os.rename(p, dest)
+            return
+
+
+def append(sender, to, text, *, re=None, urgent=False, kind="msg"):
+    """Append one message under the flock. -> the stored message (dict)."""
+    msg = {"v": 1, "id": new_id(), "ts": now_iso(), "from": sender, "to": check_to(to),
+           "re": re or None, "urgent": bool(urgent), "kind": kind, "text": check_text(text)}
+    d = _dir()
+    line = (_dumps(msg) + "\n").encode("utf-8")
+    with jobs.locked(d / "messages.lock"):
+        _rotate(d)
+        fd = os.open(d / MSG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+    return msg
+
+
+def post(to, text, *, kind="system", urgent=False, re=None):
+    """A message from ccbridge itself (other modules: heads-ups). -> the stored message."""
+    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind)
+
+
+def send(to, text, *, re=None, urgent=False):
+    """`orch msg`: from the caller's identity (workers and `unknown` refused). -> the stored message."""
+    me = orch_ident.require()
+    if re is not None and find(re) is None:
+        raise OrchestratorError(f"refused: no message {re!r} to answer")
+    return append(me, to, text, re=re, urgent=urgent)
+
+
+# --- reading ----------------------------------------------------------------------------------------------------
+def files():
+    """Every messages*.jsonl, oldest first (rotated ones by name, the active one last)."""
+    d = root()
+
+    def order(p):                       # messages-<day>.jsonl, then -1, -2, ...: the order they were rotated in
+        day, _, n = p.name[len("messages-"):-len(".jsonl")].partition("-")
+        return day, int(n) if n.isdigit() else 0, p.name
+    try:
+        rotated = sorted(d.glob("messages-*.jsonl"), key=order)
+    except OSError:
+        rotated = []
+    return rotated + ([d / MSG] if (d / MSG).exists() else [])
+
+
+def parse(raw, stats=None):
+    """One line (bytes) -> a message dict, or None (malformed: counted in stats["bad"])."""
+    try:
+        m = json.loads(raw)
+    except ValueError:
+        m = None
+    if not (isinstance(m, dict) and isinstance(m.get("id"), str) and isinstance(m.get("to"), list)
+            and isinstance(m.get("text"), str) and isinstance(m.get("from"), str)):
+        if stats is not None:
+            stats["bad"] = stats.get("bad", 0) + 1
+        return None
+    return m
+
+
+def _read_from(path, off, keep=None, stats=None):
+    """Messages of `path` from byte `off` on (only whole lines) -> (messages, offset after the last whole line).
+    `keep(raw bytes)`: a cheap byte test before json.loads (False: skipped unparsed)."""
+    try:
+        with open(path, "rb") as fh:
+            return _read_fh(fh, off, keep, stats)
+    except OSError:
+        return [], off
+
+
+def _read_fh(fh, off, keep=None, stats=None):
+    fh.seek(off)
+    data = fh.read()
+    end = data.rfind(b"\n") + 1
+    out = []
+    for raw in data[:end].split(b"\n"):
+        if raw.strip() and (keep is None or keep(raw)):
+            m = parse(raw, stats)
+            if m is not None:
+                out.append(m)
+    return out, off + end
+
+
+def read_all(stats=None):
+    out = []
+    for p in files():
+        out += _read_from(p, 0, stats=stats)[0]
+    return out
+
+
+def find(mid):
+    for m in read_all():
+        if m["id"] == mid:
+            return m
+    return None
+
+
+def thread(mid):
+    """Every message of `mid`'s thread (its root and every answer below it), in store order."""
+    msgs = read_all()
+    by_id = {m["id"]: m for m in msgs}
+    if mid not in by_id:
+        raise LookupError(f"no message {mid!r}")
+    top, seen = mid, set()
+    while by_id.get(top, {}).get("re") in by_id and top not in seen:
+        seen.add(top)
+        top = by_id[top]["re"]
+    ids = {top}
+    for m in msgs:                              # answers come after what they answer (append order)
+        if m.get("re") in ids:
+            ids.add(m["id"])
+    return [m for m in msgs if m["id"] in ids]
+
+
+class Reader:
+    """What concerns one identity: messages to it, to `all`, or to `repo:<name>` of one of its repos (`repos()`:
+    called once, only when a candidate line names a repo), never its own."""
+
+    def __init__(self, me, repos=None):
+        self.me, self._repos, self._names = me, repos, None
+        self.tags = [_dumps(me).encode("utf-8"), b'"all"', b'"repo:']
+
+    def keep(self, raw):
+        return any(t in raw for t in self.tags)
+
+    def names(self):
+        if self._names is None:
+            self._names = {f"repo:{os.path.basename(os.path.realpath(r))}" for r in (self._repos() if self._repos
+                                                                                    else ()) if r}
+        return self._names
+
+    def mine(self, m):
+        if m.get("from") == self.me:
+            return False
+        to = [t for t in m["to"] if isinstance(t, str)]
+        return self.me in to or "all" in to or any(t in self.names() for t in to if t.startswith("repo:"))
+
+    def since(self, mark, stats=None):
+        """-> (messages for me after `mark` {"ino", "off"}, the new mark). No mark (or an empty store's, ino None):
+        every file from its start, rotated ones first (F2: an identity that never read keeps its unread)."""
+        act = root() / MSG
+        try:
+            fh = open(act, "rb")        # the inode of what is read, not of a path a rotation may move meanwhile
+        except OSError:
+            fh = None
+        try:
+            ino = os.fstat(fh.fileno()).st_ino if fh else None
+            out, last = [], {"ino": None, "off": 0}
+            if not (mark and mark.get("ino")) or mark.get("ino") != ino:   # unmarked, or the marked file rotated
+                rotated = [p for p in files() if p != act]
+                at = (next((i for i, p in enumerate(rotated) if _ino(p) == mark.get("ino")), None)
+                      if mark and mark.get("ino") else 0)
+                for i, p in enumerate(rotated[at:] if at is not None else ()):
+                    pino = _ino(p)
+                    if pino != ino:
+                        start = int(mark.get("off") or 0) if i == 0 and mark and mark.get("ino") else 0
+                        got, end = _read_from(p, start, self.keep, stats)
+                        out, last = out + got, ({"ino": pino, "off": end} if pino else last)
+                mark = None
+            if fh is None:
+                return [m for m in out if self.mine(m)], last
+            got, off = _read_fh(fh, int((mark or {}).get("off") or 0), self.keep, stats)
+            return [m for m in out + got if self.mine(m)], {"ino": ino, "off": off}
+        finally:
+            if fh:
+                fh.close()
+
+
+def _ino(p):
+    try:
+        return os.stat(p).st_ino
+    except OSError:
+        return None
+
+
+def reader(me):
+    """A Reader whose repos are the identity's pane repo, or for an app the repos of its open dossiers."""
+    def repos():
+        live = orch_ident.live_panes()
+        if me in live:
+            return [live[me]]
+        from . import tasks
+        return [t.data.get("repo") for t in tasks.all_tasks()       # the stored status: no job reads
+                if t.data.get("owner") == me and t.data.get("status") not in tasks.FINAL]
+    return Reader(me, repos)
+
+
+def follow(me, mark=None, rd=None, stats=None):
+    """`watch`: messages for `me` after `mark` (None: after its stored read mark: the unread ones). Never marks read.
+    -> (messages, the mark to pass next time). `rd`: a Reader kept by the caller (its repos looked up once)."""
+    if me in (orch_ident.UNKNOWN, None):
+        return [], mark
+    if mark is None:
+        m = _marks().get(me)
+        mark = m if isinstance(m, dict) else None
+    return (rd or reader(me)).since(mark, stats)
+
+
+def _marks():
+    doc = jobs.read_json(root() / "reads.json", {})
+    return doc if isinstance(doc, dict) else {}
+
+
+def unread(me, stats=None):
+    """-> (unread messages for `me`, the mark that would make them read). Never writes."""
+    if me in (orch_ident.UNKNOWN, None):
+        return [], None
+    m = _marks().get(me)
+    return reader(me).since(m if isinstance(m, dict) else None, stats)
+
+
+def _mark_locked(d, me, mark):
+    doc = _marks()
+    old = doc.get(me) if isinstance(doc.get(me), dict) else {}
+    if old.get("ino") == mark.get("ino") and int(old.get("off") or 0) >= mark["off"]:
+        return
+    doc[me] = {"ino": mark["ino"], "off": mark["off"]}
+    jobs.write_json(d / "reads.json", doc)
+
+
+def mark_read(me, mark):
+    """Move `me`'s high-water mark to `mark` (never backwards in the same file)."""
+    d = _dir()
+    with jobs.locked(d / "reads.lock"):
+        _mark_locked(d, me, mark)
+
+
+def inbox(me, *, peek=False, every=False, stats=None):
+    """`orch inbox`: unread messages for `me`, marked read unless `peek` (read and marked under reads.lock: two
+    inboxes of one identity never both show a message); `every`: all ever addressed to it."""
+    if me in (orch_ident.UNKNOWN, None):
+        return []
+    if peek:
+        if every:
+            rd = reader(me)
+            return [m for m in read_all(stats) if rd.mine(m)]
+        return unread(me, stats)[0]
+    d = _dir()
+    with jobs.locked(d / "reads.lock"):
+        msgs, mark = unread(me, None if every else stats)
+        if every:
+            rd = reader(me)
+            msgs = [m for m in read_all(stats) if rd.mine(m)]
+        if mark:
+            _mark_locked(d, me, mark)
+    return msgs
+
+
+# --- status and last_seen ---------------------------------------------------------------------------------------
+def statuses():
+    doc = jobs.read_json(root() / "status.json", {})
+    return {k: v for k, v in doc.items() if isinstance(v, dict)} if isinstance(doc, dict) else {}
+
+
+def _update_status(me, **fields):
+    d = _dir()
+    with jobs.locked(d / "status.lock"):
+        doc = statuses()
+        cur = dict(doc.get(me) or {})
+        cur.update(fields)
+        doc[me] = cur
+        jobs.write_json(d / "status.json", doc)
+    return cur
+
+
+def set_status(text=None, clear=False):
+    """`orch status "<text>"` / `--clear`. -> the caller's record."""
+    me = orch_ident.require()
+    _ident, repo, _src = orch_ident.whoami()
+    if not clear:
+        check_text(text, STATUS_MAX, "status")
+    return _update_status(me, text=None if clear else " ".join(text.split()), ts=now_iso(), last_seen=time.time(),
+                          repo=repo)
+
+
+def touch(me=None):
+    """Stamp `last_seen` of `me` (default: `orch_ident.cheap()`), at most once per SEEN_EVERY. Never raises."""
+    try:
+        me = me or orch_ident.cheap()
+        if not me or me == orch_ident.UNKNOWN:
+            return False
+        cur = statuses().get(me) or {}
+        if time.time() - float(cur.get("last_seen") or 0) < SEEN_EVERY:
+            return False
+        if not orch_ident.cached():   # a claimed name: the stamp is due, so pay whoami's worker check (one `ps`)
+            res = orch_ident.whoami()[0]
+            if res != me:
+                return False
+        repo = orch_ident.whoami()[1]
+        _update_status(me, last_seen=time.time(), **({"repo": repo} if repo else {}))
+        return True
+    except Exception:  # noqa: BLE001 - a status stamp never fails the command it rides on
+        return False
+
+
+def line_of(m, n=160):
+    """`msg <from> -> you: <first n chars>` (urgent marked)."""
+    text = " ".join(m.get("text", "").split())
+    text = text if len(text) <= n else text[:n - 3] + "..."
+    return f"msg {m.get('from')} -> you{' URGENT' if m.get('urgent') else ''}: {text} (ccbridge orch inbox)"

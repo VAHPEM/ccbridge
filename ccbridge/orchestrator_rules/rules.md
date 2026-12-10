@@ -50,7 +50,7 @@ Pushing or publishing unasked, spending money, deleting data outside the task's 
 malware outside the lab VMs, changing the agreed goal or scope, an irreversible either-way call.
 All else you decide (effectiveness, then cost).
 ## 9. Communication
-Think in English; **reply to Ve in Vietnamese**: short, dense, outcome first; state untested parts, decisions, open items. Full term first, abbreviation in parentheses. `ccbridge log MSG`: decisions, failures; no secrets.
+Think in English; **reply to Ve in Vietnamese**: short, dense, outcome first; state untested parts, decisions, open items. Full term first, abbreviation in parentheses. `ccbridge log --kind K MSG`: plain English, no ids.
 ## 10. Coding rules (copied into every spec, checked at verify)
 - Workers review their change and say what they fixed; every bug fix has a test failing without it. Specs name the OS / architecture targets; an untested target is "untested", never "should work".
 - Workers never commit; `ccbridge task finish` commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only

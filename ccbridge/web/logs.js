@@ -11,12 +11,17 @@
    server counts a window of at most 20 pages (bounded reads) and gives "pages" and "start" (the window's own cursor:
    pages 2..N read the same files to the same ends, so a line logged meanwhile shifts none of them), and "older" opens the next window
    ("Older ›", "Newest").
-   A Claude row: HH:MM, who wrote it ("pane 2", pane 7 as "Eureka", a task/job id as its slug, the full id in the
-   title), a "warn" / "error" tag on those rows only (plus their colour), the message on ONE line; a click on the row
+   A Claude row: HH:MM, who wrote it (the server's readable "who": "Worker · <task title>", "Orchestrator pane 2",
+   "Eureka"; the raw "by" in the title; without "who" whoName's older rule), a "warn" / "error" tag on those rows only
+   (plus their colour), a kind tag on non-progress rows (merge / decision / problem / milestone / needs Ve), the
+   message on ONE line; a click on the row
    (or Enter on it) shows it whole, again collapses. A Mast row likewise: one summary line, a click shows all fields
    (its content field still behind "expand"). Claude lines over 200 characters (older than the writer's limit) are
-   hidden unless asked: "N older long lines hidden" with a toggle (the server filters: long=1). Filters level, who and
-   text search go to the server too: GET /api/term/logs/<stream>/<key>?cursor=&level=&by=&q=&page=&long= (weblogs.py).
+   hidden unless asked: "N older long lines hidden" with a toggle (the server filters: long=1). The Claude stream shows
+   important lines only by default (progress lines hidden, "N progress lines hidden · Show all"); the header's
+   "Show all" / "Important only" button flips it (all=1; not remembered, like the long-lines toggle). Filters level,
+   who and text search go to the server too:
+   GET /api/term/logs/<stream>/<key>?cursor=&level=&by=&q=&page=&long=&all= (weblogs.py).
 
    Refresh: once when the tab is shown and when the page becomes visible again, then every POLL_MS (15 s, the
    Terminal tab's cadence) while the tab is shown, the page visible and the newest page (page 1 of the newest window)
@@ -49,7 +54,7 @@
     if (!validStream(stream)) return "#/logs";
     return "#/logs/" + stream + (validKey(key) ? "/" + key : "");
   }
-  /** The page URL: fixed path from validated ids, every query value encoded; f.page (2..PAGES_MAX) and f.long. */
+  /** The page URL: fixed path from validated ids, every query value encoded; f.page (2..PAGES_MAX), f.long, f.all. */
   function pageUrl(stream, key, cursor, f) {
     if (!validStream(stream) || !validKey(key)) return null;
     const q = [];
@@ -61,6 +66,7 @@
     const n = f && Number.isInteger(f.page) && f.page > 1 && f.page <= PAGES_MAX ? String(f.page) : "";
     add("page", n);
     add("long", f && f.long === true ? "1" : "");
+    add("all", stream === "claude" && f && f.all === true ? "1" : "");
     return "/api/term/logs/" + stream + "/" + key + (q.length ? "?" + q.join("&") : "");
   }
   function shortTime(at) {
@@ -94,12 +100,23 @@
     if (mo < 1 || mo > 12 || d < 1 || d > 31) return "";
     return DAYS[new Date(Date.UTC(y, mo - 1, d)).getUTCDay()] + " " + d + " " + MONTHS[mo - 1];
   }
-  /** Who wrote a line, readable: pane 7 is Eureka, a task id (t1210-091749-<slug>[/<job>]) its slug; else as is. */
+  /** Who wrote a line when the server sent no "who" (older server): pane 7 is Eureka, a task id
+      (t1210-091749-<slug>[/<job>]) its slug; else as is. */
   function whoName(by) {
     const s = str(by).trim();
     if (/^pane 7$/.test(s)) return "Eureka";
     const t = /^t\d{4}-\d{6}-([a-z0-9][a-z0-9-]*)(?:\/.*)?$/.exec(s);
     return t ? t[1] : s;
+  }
+  /** A row's who cell: the server's readable "who", else whoName(by). */
+  function whoText(r) {
+    return r && typeof r.who === "string" && r.who.trim() ? r.who : whoName(r && r.by);
+  }
+  /** Kind tags (non-progress kinds only; an unknown kind shows none). */
+  const KIND_TAGS = { merge: "merge", decision: "decision", problem: "problem", milestone: "milestone",
+    "needs-ve": "needs Ve" };
+  function kindTag(kind) {
+    return typeof kind === "string" && Object.prototype.hasOwnProperty.call(KIND_TAGS, kind) ? KIND_TAGS[kind] : null;
   }
   /** `‹ Previous 1 2 3 … 9 Next ›` numbers (as board_model.pagerItems). */
   function pagerItems(cur, pages) {
@@ -122,13 +139,13 @@
     const cmd = body && typeof body.open === "string" && OPEN_RE.test(body.open) ? body.open : OPEN_CMD;
     return "Locked: log in on the Terminal tab first (" + cmd + ").";
   }
-  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, pagerItems, lockText,
+  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, whoText, kindTag, pagerItems, lockText,
     POLL_MS, SHOW_MAX, STREAMS, levelsOf };
 
   function createLogs(env) {
     const doc = env.document;
     const S = { stream: null, key: null, shown: false, timer: null, seq: 0, index: null, page: null, error: "",
-      cursor: null, anchor: null, back: [], pageNo: 1, long: false, filters: { level: "", by: "", q: "" }, expanded: new Set(),
+      cursor: null, anchor: null, back: [], pageNo: 1, long: false, all: false, filters: { level: "", by: "", q: "" }, expanded: new Set(),
       fetches: 0, etags: new Map(), menu: null, pinned: false };
 
     function el(tag, cls, text) {
@@ -179,8 +196,23 @@
     q.placeholder = "search";
     levelOptions(null);
     const refreshBtn = button("Refresh", "refresh now", () => refresh());
+    const allBtn = button("Show all", null, () => setAll(!S.all));
+    function drawAllBtn() {
+      allBtn.textContent = S.all ? "Important only" : "Show all";
+      allBtn.setAttribute("title", S.all ? "hide progress lines (show merges, decisions, problems, milestones, "
+        + "lines for Ve, warnings and errors)" : "show every line, progress too");
+      const on = S.stream === "claude";                    // only the Claude stream has it
+      if (on && allBtn.parentNode !== head) head.insertBefore(allBtn, refreshBtn);
+      else if (!on && allBtn.parentNode === head) head.removeChild(allBtn);
+    }
+    function setAll(on) {
+      S.all = on === true; S.pageNo = 1; S.cursor = null; S.anchor = null; S.back = [];
+      drawAllBtn();
+      refresh();
+    }
     const status = el("span", "small lgstatus");
     add(head, title, level, by, q, el("span", "sp"), status, refreshBtn);
+    drawAllBtn();
     const notice = el("div", "lgnotice");
     const list = el("div", "lglist");
     const foot = el("div", "lgfoot");
@@ -327,7 +359,7 @@
       const why = body && typeof body.error === "string" ? body.error : "HTTP " + st;
       return "Could not read the log: " + why.slice(0, 200);
     }
-    function filtersNow() { return Object.assign({}, S.filters, { page: S.pageNo, long: S.long }); }
+    function filtersNow() { return Object.assign({}, S.filters, { page: S.pageNo, long: S.long, all: S.all }); }
     async function refresh() {
       clearTimer();
       if (!S.shown || doc.hidden) return;                  // hidden: read once the page is visible (visibilitychange)
@@ -390,10 +422,15 @@
       const row = el("div", "lgrow lgc lv-" + l);
       const t = el("span", "lgt", hhmm(r.at));
       t.setAttribute("title", str(r.at));
-      const who = el("span", "lgby", whoName(r.by));
+      const who = el("span", "lgby", whoText(r));
       who.setAttribute("title", str(r.by));
-      add(row, t, who, el("span", "lgmsg", str(r.msg)));
-      if (l === "warn" || l === "error") row.insertBefore(el("span", "lgtag", l), row.childNodes[2]);
+      add(row, t, who);
+      let tags = 0;
+      if (l === "warn" || l === "error") { row.append(el("span", "lgtag", l)); tags++; }
+      const k = kindTag(r.kind);
+      if (k) { row.append(el("span", "lgtag lgkind k-" + r.kind, k)); tags++; }
+      if (tags) row.className += " t" + tags;
+      row.append(el("span", "lgmsg", str(r.msg)));
       return foldable(row, "c|" + str(r.at) + "|" + str(r.by) + "|" + str(r.msg).slice(0, 200));   // not the index: a poll shifts rows
     }
     function mastRow(r, i) {
@@ -463,6 +500,11 @@
         kids.push(button(S.long ? "hide them" : "show them", "lines over 200 characters (older than the writer's limit)",
           () => { S.long = !S.long; S.pageNo = 1; S.cursor = null; S.anchor = null; S.back = []; refresh(); }));
       }
+      const p = S.page && Number.isFinite(S.page.hidden_progress) ? S.page.hidden_progress : 0;
+      if (S.stream === "claude" && S.key && !S.all && p > 0) {
+        kids.push(el("span", "small", p + " progress line" + (p === 1 ? "" : "s") + " hidden"));
+        kids.push(button("Show all", "show every line, progress too", () => setAll(true)));
+      }
       notice.replaceChildren(...kids);
     }
     function drawList() {
@@ -517,6 +559,7 @@
     }
     function draw() {
       drawMenus();
+      drawAllBtn();
       const name = S.stream && S.key ? repoName(S.stream, S.key) : "";
       title.textContent = S.stream ? STREAM_NAMES[S.stream] + (name ? " · " + name : "") : "Log";
       const p = S.page;

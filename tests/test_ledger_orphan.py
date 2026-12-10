@@ -115,7 +115,7 @@ class TestLedgerOrphan(unittest.TestCase):
         orig = subprocess.run
 
         def no_ps(args, *a, **kw):
-            if args and args[0] == "ps":
+            if args and os.path.basename(args[0]) == "ps":
                 raise FileNotFoundError("ps")
             return orig(args, *a, **kw)
 

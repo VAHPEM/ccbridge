@@ -32,7 +32,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import resources, termguard as guard, termrepos as tr
+from . import resources, termguard as guard, termrecord, termrepos as tr
 
 FINDER_TIMEOUT = 60
 DIRTY_TIMEOUT = 5
@@ -332,6 +332,7 @@ def _do_delete(real, name, ident, mover):
             finally:
                 if moved:
                     _drop_rows(real, aliases)
+                    termrecord.drop_repo([real, *aliases])   # its panes are not restored after a reboot
             _own(real, token)
             ok = True
     finally:

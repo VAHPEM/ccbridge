@@ -15,8 +15,7 @@ DEFAULTS = {
     # object is merged over this one key by key (`_merge`)
     "ab_experiment": {"enabled": False, "name": "g4-1", "block_size": 6, "arms": {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
-    # more experiments beside it, each with its own draws (docs/ab-experiment.md): a list replaced as a whole
-    "ab_experiments": [],
+    "ab_experiments": [],               # more experiments, each with its own draws (docs/ab-experiment.md); replaced whole
     # agent-usage-coach, which an arm's features `logfilter` / `handoff` call (docs/ab-experiment.md "Features")
     "coach_root": "~/agent-usage-coach",    # its checkout (holds the package folder agent_usage_coach/)
     "coach_python": "",                 # "" = the first python3 / python3.1x on PATH of version 3.12 or later
@@ -29,7 +28,7 @@ DEFAULTS = {
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
     "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
-    "arbiter": "priority", "arbiter_aging_min": 30,     # queued work's order (resources.arbiter_order); "fifo" = off
+    "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
@@ -48,6 +47,7 @@ DEFAULTS = {
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
     "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
+    "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_bin": "",
@@ -62,8 +62,7 @@ DEFAULTS = {
     "usage_burn_factor": 3,             # the window's tokens >= this x that average: burn alert
     "usage_burn_min": 15_000_000,       # ... and at least this many tokens in the window
     "usage_ctx_max": 250_000,           # a running job's context per turn (last 20 turns) above this: burn alert
-    # the Factory's token alert (`jobtokens.alerts`: one `tick` / `watch` line per job, per task): one worker session
-    # at 658k context cost ~37 USD-equivalent alone (2026-11-23), healthy jobs rotate at max_session_context_tokens
+    # Factory token alert (`jobtokens.alerts`): a 658k-context worker session cost ~37 USD-equivalent (2026-11-23)
     "usage_job_usd_max": 20.0,          # a job's cost equivalent above this (about half that runaway session)
     "usage_job_ctx_max": 300_000,       # a job's session context above this (2x beacon's 150k rotation limit)
     "usage_task_usd_max": 50.0,         # a task's jobs together above this (several continue rounds)
@@ -268,8 +267,7 @@ def validate(cfg):
         for key in USAGE_KEYS:
             cfg[key] = float(cfg[key])
     except (TypeError, ValueError):
-        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin and usage_* must be "
-                         "numbers")
+        raise SystemExit("ccbridge: max_parallel, graph_port, mast_timeout, handoff_verify_margin, usage_* must be numbers")
     try:
         sessions, usd = cfg["eureka_budget_sessions"], float(cfg["eureka_budget_usd"])
         if isinstance(sessions, bool) or float(sessions) != int(sessions) or int(sessions) < 1 or not usd > 0 \
@@ -316,6 +314,8 @@ def validate(cfg):
     for key in ("merge_queue", "merge_suite", "auto_round"):
         if not isinstance(cfg[key], dict) or not all(isinstance(v, (bool, str)) for v in cfg[key].values()):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
+    if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
+        raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
     if isinstance(cfg["auto_round_grace"], bool) or not isinstance(cfg["auto_round_grace"], (int, float)) \
             or cfg["auto_round_grace"] < 0:
         raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")

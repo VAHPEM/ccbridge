@@ -170,3 +170,13 @@ class Dirs(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOneOfOwner(unittest.TestCase):
+    def test_eureka_ids_of_owner_is_eureka_owner_of_owner(self):
+        """One definition (G-13 W1-T2 x W1-T3): `eureka_owner.of_owner` is `eureka_ids.of_owner`, validation included."""
+        from ccbridge import eureka_owner
+        self.assertIs(eureka_owner.of_owner, eureka_ids.of_owner)
+        self.assertEqual(eureka_owner.of_owner(None), 7)
+        with self.assertRaises(ValueError):
+            eureka_owner.of_owner("a#b/p1")

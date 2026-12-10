@@ -107,6 +107,16 @@ def test_log_tab_ui_static_csp_and_sinks():
 
 
 @unittest.skipIf(NODE is None, "node not installed")
+def test_log_route_orch_keys(data):
+    out = node("""
+      const P = (h) => { const r = B.parseRoute(h); return [r.view, r.logStream, r.logKey, B.routeHash(r)]; };
+      return ["#/logs/orch/all", "#/logs/orch/app", "#/logs/orch/other", "#/logs/orch/ALL"].map(P);
+    """, data)
+    assert out == [["logs", "orch", "all", "#/logs/orch/all"], ["logs", "orch", "app", "#/logs/orch/app"],
+                   ["logs", "orch", None, "#/logs/orch"], ["logs", "orch", None, "#/logs/orch"]]
+
+
+@unittest.skipIf(NODE is None, "node not installed")
 def test_log_tab_ui_route_and_url_validation(data):
     out = node("""
       const P = (h) => { const r = B.parseRoute(h); return [r.view, r.logStream, r.logKey, B.routeHash(r)]; };

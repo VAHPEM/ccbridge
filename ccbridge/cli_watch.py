@@ -49,7 +49,7 @@ def event_line(item, sig):
     """One compact line for one new signal of a board item (None: not an event for the orchestrator)."""
     tid, att = item["id"], item.get("attention") or ""
     kind, _, rest = sig.partition(":")
-    if kind in ("req", "goal", "merge", "pane", "review"):     # review: `review_need` (needed / fix round)
+    if kind in ("req", "goal", "merge", "pane", "review", "plan"):     # review: `review_need`; plan: orphan plan
         line = (item.get("lines") or {}).get(sig)
         return _cut(line) if line else None
     if kind == "decision":               # `orch_decisions.plan_warnings`: decision:<plan>:<step>:<warning>, once each
@@ -215,6 +215,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
                 return True
             if not (task_ids or plan_ids):
                 return False
+        if item.get("kind") == "orphan":                # `plan:orphan:<plan>` (already the caller's repos)
+            return not (task_ids or plan_ids) or item["plan"] in plan_ids
         if item.get("kind") in ("req", "goal", "pane") or item["id"].startswith("audit-followup:"):
             return concerns(item)
         return watched(item["id"], task_ids, plan_ids, plan_of)

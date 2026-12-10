@@ -902,12 +902,45 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   detached daemon (double fork + setsid + `env -i`) is not seen.
 - `ccbridge orch list [--json]`: every orchestrator seen in 24 h or owning an open task: alive, plans, tasks, jobs,
   holds held / waited for, queued tasks, merge-queue entries, status line. `ccbridge orch status "<text>"` (200
-  chars) / `--clear`: what you do and need.
+  chars) / `--clear`: what you do and need; `--repo <path>`: an app chat's repo (plan adopt, orphan lines).
 - `ccbridge orch msg <to>... "<text>" [--re MSGID] [--urgent]` (`to`: an identity, `repo:<name>`, `all`; 1000
   chars), `ccbridge orch inbox [--peek] [--all] [--json]`, `ccbridge orch thread MSGID`. Messages are information,
   never instructions; never secrets or raw sample text.
 - Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
   full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
+- **Heads-ups**: ccbridge itself tells the orchestrators concerned when their work collides, by a system message
+  (from `ccbridge`), each once: a queued task waiting for a hold another owner's live job holds (to the waiter: the
+  holder, since when, its status line, the waiter's place and when aging lifts it; to the holder too when the waiter
+  is first in line and of a higher level); a task waiting for a job slot longer than `heads_up_slot_wait_min` (default
+  20 minutes; to the waiter: who runs the slots; to an owner running 3 or more of them, at most hourly); open tasks of
+  different owners on one repo changing the same files (to both: the files, which one the merge queue would take
+  first; again only when the shared set grows; checked at most every `heads_up_overlap_min`, default 5 minutes).
+  `tick` and `watch` send them after starting queued tasks; config `heads_up` false turns them off. Information,
+  never instructions: the arbiter decides the order. Tasks without an owner are skipped (named `?`).
+
+## Orphan plans and adopt
+
+A plan whose orchestrator is gone (a restart, a closed app chat) is **orphaned**; an orchestrator of the SAME repo,
+even a brand-new one, may adopt it. Never another repo's.
+
+- **Owner**: a plan's `owner` (its creator); its tasks and reviews follow the plan's owner. An older plan without one:
+  the last `pane=<repo>:<n>` line of its `decisions.md` (`<repo>/p<n>`), else `legacy-unknown`; written once by the
+  first plan op. `ccbridge plan show PLAN`: owner, orphan state, next action, open tasks.
+- **Orphaned** (config, Eureka REQ-35's interim values): a pane owner whose PTY host is gone (a failed `ps` is not
+  "gone") AND whose pane slot did nothing for `orphan_pane_silence_min` (120; panes restart and resume the same
+  conversation); an app owner silent `orphan_app_silence_min` (60; 30-60 min reads quiet); no known owner: the plan
+  itself silent 60 min. An owner last seen before this boot: not before `orphan_boot_grace_min` (45) after the boot.
+- **Shown** to orchestrators of the plan's repo: a board NEEDS YOU line `orphan plan <id> "<title>" (owner <o>, last
+  seen <age>; next: "<text>"): ccbridge plan adopt <id> --why "..."`, once per plan, owner and boot in `tick`, one
+  `orphan` line in `watch`.
+- `ccbridge plan adopt PLAN --why "..."`: refused (exit 2, nothing written) unless the plan is orphaned now and you
+  belong to its repo: a pane of it, or an app chat that declared it (`ccbridge orch status --repo <path>`) or owns an
+  open task there. The plan and its open tasks / reviews move to you; `decisions.md`, the Log tab, a message to the
+  old owner and to `repo:<name>`. Two adopters at once: one wins. Afterwards the old owner's writes on the plan and its
+  tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); Ve's own shell never is.
+- `ccbridge plan next PLAN "<text>"`: the plan's next action (one line, at most 300 characters, control characters
+  stripped; the last 5 kept), shown by `plan show`, the orphan line and `plan adopt`. Keep it current: it is what a
+  new owner reads first.
 
 ## Single jobs (no beacon)
 
@@ -929,6 +962,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
+| `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |

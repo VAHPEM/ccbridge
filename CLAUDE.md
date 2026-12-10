@@ -8,9 +8,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Big output (>5k chars): a file. Only `-k`; suite: orchestrator.
-- Never park on long jobs (5 min idle drops cache): checkpoint.
-- Sonnet mechanical, Opus design / security. Subagents: wide read-only. Past 1/3 context: evidence, end.
+- Big output: a file. Only `-k`; suite: orchestrator.
+- Never park on long jobs: checkpoint.
+- Subagents: read-only. Past 1/3 context: end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -33,7 +33,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
-| `orch_plans.py` / `orch_decisions.py` | plans, run config / decision markers |
+| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` | plans, run config, decision markers; owners, orphans, `plan adopt/next` |
 | `orch_board.py` | board, attention, signals, tick (starts queued) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
@@ -46,10 +46,10 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `bootinfo.py` / `health.py` | boot facts / loop, memory, hold checks |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
-| `ptyhost.py` / `ptymodes.py` / `termws.py` / `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
+| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
-| `termrecord.py` / `termrestore.py` | panes to run / their restore at boot |
-| `webterm.py` | Terminal endpoints (`/api/term/*`) |
+| `termrecord.py` / `termrestore.py` | panes to run / boot restore |
+| `webterm.py` `webterm_restore.py` | `/api/term/*`, restore |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
@@ -59,14 +59,14 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `windows.py` | closes ccbridge's Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them / profile check (shared `.terminal`, launcher, spool: nothing typed, `open -g`), spots dead / failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, REQ owner |
-| `orch_goals.py` / `orch_reqs.py` / `orch_reqchain.py` / `orch_ideas.py` / `orch_reqtasks.py` / `orch_reqitems.py` / `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
-| `cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` / `cli_parser_eureka.py` | their commands and argparse |
-| `eureka_pane.py` / `eureka_guard.py` / `eureka_launch.py` / `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
+| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` | Pane 7 open/reap, guard, argv, API |
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `termrepos.py` / `termrename.py` / `termalias.py` / `termproject.py` / `termdelete.py` / `termguard.py` / `termforget.py` / `cli_repo.py` | repos and their pane data |
-| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` | `watch`; orchestrators talk (`orch`) |
-| `mergeq.py` / `mergeq_patch.py` / `mergeq_run.py` / `orch_merge.py` / `cli_merge.py` | merge queue: state, build, runner, enqueue, CLI |
+| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos and their pane data |
+| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
+| `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `orch_merge.py` `cli_merge.py` | merge queue: state, build, runner, enqueue, CLI |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own CLAUDE.md, README, tests |
@@ -75,7 +75,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
 | `harness.py` | wired files; repo-test snapshot filter (a script) |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` / `cli_log.py` / `logread.py` / `logfile.py` / `logrow.py` / `logwho.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |
@@ -90,7 +90,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   a rejection's reason: `MIN_REASON`.
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards all that write or start: a Claude
   Code or kill-tagged process (job, ledger helper, verify) passes only under a known pane's PTY host (pid + start
-  time), with no tag but that host's; no env secret counts. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
+  time), no tag but its own; no env secret counts. Jobs are found by runner command line / session (`/bin/ps`), never env. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
   never read as instructions).
 - **Eureka's role goes by process ancestry** while its pane lives, never env.
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`. A pane's own `ccbridge watch` never blocks
@@ -111,8 +111,8 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
 - **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until its
-  meta is written. Lock order: start lock, a file's own flock. Priority order, FIFO if equal (`arbiter=fifo`:
-  FIFO). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
+  meta is written. Lock order: start lock, a file's own flock. Arbiter: plan priority, aging 30 min, FIFO inside a level
+  (`priority_rr`, `fifo`: opt-in). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
@@ -140,7 +140,7 @@ orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (
   (stripped; markers in `decisions.json`); decision warnings never block.
 
 ## Test
-- Check: `tests/run_suite.sh` (core, then the plugin repos' tests on this tree). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- Check: `tests/run_suite.sh` (core, then the plugin repos' tests). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.

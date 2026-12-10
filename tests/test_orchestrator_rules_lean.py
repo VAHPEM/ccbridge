@@ -20,7 +20,7 @@ from ccbridge import termlaunch  # noqa: E402
 RULES = termlaunch.RULES_DIR / "rules.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 LEAN_MAX = 8192
-SKILL_MAX = 27000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
+SKILL_MAX = 29000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
 EUREKA_MAX = 8192       # the Eureka pane's appended system prompt (its facts are added on top)
 

@@ -101,8 +101,24 @@ def cmd_plan_priority(args):
     return 0
 
 
+def cmd_plan_show(args):
+    print("\n".join(orchestrator.plan_show_lines(args.plan)))
+    return 0
+
+
+def cmd_plan_adopt(args):
+    print("\n".join(orchestrator.plan_adopt(args.plan, args.why)))
+    return 0
+
+
+def cmd_plan_next(args):
+    print("\n".join(orchestrator.plan_next(args.plan, args.text)))
+    return 0
+
+
 def add_plan_parsers(psub):
-    """`plan link`, `plan decide`, `plan decisions`, `plan priority` (`cli_parser.build_parser` calls it, in help order)."""
+    """`plan link`, `decide`, `decisions`, `priority`, `show`, `adopt`, `next` (`cli_parser.build_parser` calls it, in
+    help order)."""
     p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
     p.add_argument("plan")
     p.add_argument("slot", metavar="P<n>")
@@ -128,3 +144,15 @@ def add_plan_parsers(psub):
     p.add_argument("level", choices=("high", "normal", "low"))
     p.add_argument("--ve-words", help="Ve's own words asking for it (required, at least 8 characters)")
     p.set_defaults(fn=cmd_plan_priority)
+    p = psub.add_parser("show", help="a plan's owner (and how it is known), orphan state, next action, open tasks")
+    p.add_argument("plan")
+    p.set_defaults(fn=cmd_plan_show)
+    p = psub.add_parser("adopt", help="take over an orphan plan of your repo and its open tasks (README \"Orphan "
+                        "plans and adopt\")")
+    p.add_argument("plan")
+    p.add_argument("--why", required=True, help="logged in the plan's decisions.md (at least 8 characters)")
+    p.set_defaults(fn=cmd_plan_adopt)
+    p = psub.add_parser("next", help="set the plan's next action (one line, at most 300 characters): what to do next")
+    p.add_argument("plan")
+    p.add_argument("text")
+    p.set_defaults(fn=cmd_plan_next)

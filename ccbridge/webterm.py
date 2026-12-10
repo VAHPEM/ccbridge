@@ -20,6 +20,7 @@ POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Toke
 POST /api/term/close {"repo","pane"}           same rules; pane 0, 2..6: `termsess.forget` (stop + forget the pane)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
 POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 (`webterm_eureka`)
+GET|POST /api/term/restore {"action"}    same rules: this boot's pane restore, hold / go (`webterm_restore`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal, history}; confirm (the folder's name) -> to the Trash
@@ -54,7 +55,7 @@ REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-check
 ENDPOINTS = {"/api/term/login": "POST", "/api/term/token": "GET", "/api/term/repos": "GET", "/api/term/panes": "GET",
              "/api/term/start": "POST", "/api/term/stop": "POST", "/api/term/ws": "GET", "/api/term/close": "POST",
              "/api/term/prefs": "POST", "/api/term/repos/new": "POST", "/api/term/repos/delete": "POST",
-             "/api/term/repos/forget": "POST", "/api/term/eureka": "POST"}
+             "/api/term/repos/forget": "POST", "/api/term/eureka": "POST", "/api/term/restore": "GET, POST"}
 PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
 
 
@@ -185,7 +186,7 @@ def route(h, method, head=False):
             return False                               # 405 like every other POST
         send_json(h, 404, {"error": "unknown endpoint"}, head)
         return True
-    if method != ENDPOINTS[path] or head:
+    if method not in ENDPOINTS[path].split(", ") or head:
         send_json(h, 405, {"error": "method not allowed"}, head)
         return True
     q = parse_qs(url.query)
@@ -223,6 +224,8 @@ def route(h, method, head=False):
         send_json(h, *(termpoll.markers_answer(rows) if one("markers") == "1" and not one("repo") else
                        termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows)))
         return True
+    if path == "/api/term/restore":                 # the Terminal tab's restore banner (webterm_restore)
+        return __import__("ccbridge.webterm_restore", fromlist=["x"]).route(h, method)
     doc = read_body(h)
     if isinstance(doc, tuple):
         send_json(h, doc[0], {"error": doc[1]})

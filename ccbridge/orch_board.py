@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               resources, review_need, stream, tasks)
+               orch_headsup, resources, review_need, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -267,7 +267,8 @@ def _board_items(cfg, include_done, factory):
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
-    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes():
+    from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
+    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg):
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:
@@ -400,6 +401,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         if waited:
             extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})
+    orch_headsup.step(cfg)      # heads-ups between orchestrators: after the starts, outside the lock, never raises
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
         started += token_audit_step(cfg)             # token audit: at most one step (README "Token audit")

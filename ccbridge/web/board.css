@@ -223,6 +223,11 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .trepo .tn,.trepo .tp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trepo .tp{color:var(--mu);font:12px var(--m)}
 .tempty{padding:12px 8px;color:var(--mu)}.tempty.terr{color:var(--bad)}.tempty.tbig{padding:48px 16px;text-align:center}
+/* Terminal tab: this boot's pane restore (term_restore.js): a row above the repo list and the panes while it has news */
+.term.trs{grid-template-rows:auto minmax(0,1fr)}
+.trestore{grid-column:1/-1;border:1px solid var(--need);border-radius:6px;padding:6px 10px;font-size:12px;display:flex;flex-direction:column;gap:3px}
+.trhead{display:flex;align-items:center;gap:8px}.trtitle{font-weight:600;color:var(--needfg)}.trpanes,.trwhy{color:var(--mu)}
+.trestore .tbad:empty,.trwhy:empty{display:none}
 .tmain{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
 .ttitle{display:flex;align-items:center;gap:12px;margin-bottom:12px;min-width:0}
 .ttitle .pill{font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);white-space:nowrap;

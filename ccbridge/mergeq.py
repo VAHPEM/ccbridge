@@ -206,6 +206,66 @@ def needs_runner(st):
     return bool(st.get("queue") or st.get("running"))
 
 
+def _own_root():
+    return config.repo_root()
+
+
+def own_code(ff):
+    """`ff` (a batch's fast-forward record) moved code this process runs: ccbridge's checkout or a plugin repo `ext`
+    loads in-process (Mast's `strip_task` at teardown), as `restart_board` counts them. The runner's code is stale."""
+    try:
+        if not ff:
+            return False
+        moved = os.path.realpath(ff["repo"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    from . import ext  # lazy: ext imports config only; plugin_dirs never raises
+    roots = [str(_own_root())] + [d for _, d in ext.plugin_dirs()]
+    return any(moved == os.path.realpath(r) for r in roots)
+
+
+def claim_runner(name):
+    """Record this process as the repo's runner (it holds `runner.lock`)."""
+    me = {"pid": os.getpid(), "start": jobs.proc_start(os.getpid()), "since": jobs.now_iso()}
+    update(name, lambda st: st.update(runner=me))
+
+
+def code_fingerprint():
+    """The fingerprint of the code a runner runs, read now: ccbridge's `ccbridge/*.py` and the plugin packages `ext`
+    loads (`graphserver.fingerprint`, the board's own staleness test). None: it could not be read (never raises)."""
+    try:
+        from . import graphserver  # lazy: only the runner needs it
+        return graphserver.fingerprint()
+    except Exception:  # noqa: BLE001 - unknown is never "changed": no restart loop on a read error
+        return None
+
+
+def code_changed(start):
+    """The runner's code differs from `start`, its fingerprint at process start (either unknown: False)."""
+    now = start and code_fingerprint()
+    return bool(now and now != start)
+
+
+def exec_runner(name, stale=True, start=None):
+    """`stale`: replace this runner (lock already released) by a fresh process on the checkout's new code: it takes
+    the lock, or finds another runner holding it and exits. exec failing: the caller carries on with the old code.
+    -> the start fingerprint to compare with from now on: `start`, or (exec failed) the code's current one, so a
+    failed exec is not retried before every batch."""
+    if not stale:
+        return start
+    try:
+        log_event(name, "runner restarts on the new code: its code (ccbridge or a plugin) changed")
+        for f in (sys.stdout, sys.stderr):
+            f and f.flush()
+        os.execv(sys.executable, [sys.executable, "-m", "ccbridge.mergeq_run", name])
+    except Exception as e:  # noqa: BLE001 - never leave queued work without its runner: carry on, old code
+        try:
+            log_event(name, f"runner restart failed ({e}): it carries on with its old code")
+        except OSError:
+            pass
+    return code_fingerprint()
+
+
 _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new_session=True); "
            "open(sys.argv[1], 'w').write(f'{p.pid}\\n'); p.returncode = 0")
 

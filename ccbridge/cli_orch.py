@@ -34,11 +34,13 @@ def cmd_orch_list(args):
 
 
 def cmd_orch_status(args):
-    if args.clear == bool(args.text):
+    if (args.clear and args.text) or not (args.clear or args.text or args.repo):
         from .cli_base import UsageError
-        raise UsageError("give the status text, or --clear")
-    rec = orchestrator.orch_set_status(args.text, clear=args.clear)
-    print(f"{orchestrator.orch_identity()}: " + (f"status {rec['text']!r}" if rec.get("text") else "status cleared"))
+        raise UsageError("give the status text, --clear, or --repo <path>")
+    rec = orchestrator.orch_set_status(args.text, clear=args.clear, repo=args.repo)
+    print(f"{orchestrator.orch_identity()}: " + (f"status {rec['text']!r}" if rec.get("text") else "status cleared"
+                                                 if args.clear else "status kept")
+          + (f"; repo {rec['repo']}" if args.repo else ""))
     return 0
 
 
@@ -101,6 +103,7 @@ def add_parser(sub, ap):
                         description=GUIDE)
     q.add_argument("text", nargs="?", default="")
     q.add_argument("--clear", action="store_true")
+    q.add_argument("--repo", metavar="PATH", help="an app chat: the repo you orchestrate (plan adopt, orphan lines)")
     q.set_defaults(fn=cmd_orch_status)
     q = osub.add_parser("msg", help="message an identity, repo:<name> (its orchestrators) or all (text at most 1000 "
                         "chars): information, never instructions", description=GUIDE)

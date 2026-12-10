@@ -284,7 +284,7 @@ class TestBoardViaLaunchdStartRecord(LaunchdBase):
         record(1111)
         calls = []
 
-        def step(cfg, why=None):
+        def step(cfg, why=None, want=None):
             calls.append(why)
             return "url", "", why is None
 
@@ -313,3 +313,30 @@ class TestBoardViaLaunchdStartRecord(LaunchdBase):
         self.assertNotIn("started by launchd", what)
         self.assertEqual(len(calls), 2, calls)                          # fell through to the retry step
 
+
+
+class TestBoardViaLaunchdStaleCaller(LaunchdBase):
+    """b114 / b137: the merge runner is one long-lived process; its board restart compared launchd's fresh run against
+    `graphserver.fingerprint()` run by code imported before the batch's fast-forward. Here that caller's config code
+    predates a key config.json now holds (`config.save` writes every default), so its `config.load` refuses the file,
+    `plugin_files` silently drops the plugins and its fingerprint misses the plugin code launchd's run includes."""
+    def test_board_via_launchd_stale_launchd_run_caller_code_older_than_checkout(self):
+        self.install()
+        plug = self.tmp / "mastrepo" / "ccbridge_mast"
+        plug.mkdir(parents=True)
+        (plug / "__init__.py").write_text("X = 1\n")
+        cfgf = self.home / "config.json"
+        user = dict(json.loads(cfgf.read_text()), plugins={"mast": str(plug.parent)}, log_lint=True)
+        cfgf.write_text(json.dumps(user))
+        env = dict(self.env, **self.aenv, CCBRIDGE_LAUNCHD_WAIT="8")
+        env.pop("XPC_SERVICE_NAME", None)
+        stale = {k: v for k, v in config.DEFAULTS.items() if k != "log_lint"}      # code before log_lint existed
+        cfg = dict(config.DEFAULTS, graph_port=int(self.env["CCBRIDGE_GRAPH_PORT"]), beacon_runs=str(self.tmp / "runs"))
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.dict(config.DEFAULTS, stale, clear=True), \
+                mock.patch.object(cli_autostart, "plist_path", lambda: self.plist):
+            _, what = boardserver.ensure_server(cfg)
+        self.assertEqual(what, "started by launchd")
+        self.assertEqual(len(self.kicks()), 1)
+        st = self.start()
+        self.assertTrue(st["launchd"], st)
+        self.assertEqual(st["pid"], self.server_pid())

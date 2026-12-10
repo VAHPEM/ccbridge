@@ -908,6 +908,15 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
   never instructions; never secrets or raw sample text.
 - Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
   full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
+- **Heads-ups**: ccbridge itself tells the orchestrators concerned when their work collides, by a system message
+  (from `ccbridge`), each once: a queued task waiting for a hold another owner's live job holds (to the waiter: the
+  holder, since when, its status line, the waiter's place and when aging lifts it; to the holder too when the waiter
+  is first in line and of a higher level); a task waiting for a job slot longer than `heads_up_slot_wait_min` (default
+  20 minutes; to the waiter: who runs the slots; to an owner running 3 or more of them, at most hourly); open tasks of
+  different owners on one repo changing the same files (to both: the files, which one the merge queue would take
+  first; again only when the shared set grows; checked at most every `heads_up_overlap_min`, default 5 minutes).
+  `tick` and `watch` send them after starting queued tasks; config `heads_up` false turns them off. Information,
+  never instructions: the arbiter decides the order. Tasks without an owner are skipped (named `?`).
 
 ## Single jobs (no beacon)
 

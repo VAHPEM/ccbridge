@@ -34,8 +34,7 @@ DEFAULTS = {
     "worktree_links": [".env", ".ssh_keys", ".venv", "venv", "node_modules"],
     "git_name": "", "git_email": "",    # commit identity for task commits ("" = git's own config)
     "commit_trailers": ["Co-Authored-By: Claude <noreply@anthropic.com>"],
-    # untracked paths other tools drop into a checkout (Codex, multi-agent tools): a finish commit never stages
-    # them; root-relative, "dir/" = an untracked directory holding no tracked file, else one untracked file
+    # other tools' untracked files (Codex, ...): never staged by a finish; root-relative, "dir/" = dir with no tracked file
     "finish_exclude": [".codex/", "AGENTS.md", ".agents/"],
     "frozen_source": "~/labhand",       # repo whose beacon/ and labhand/ `ccbridge refresh-frozen` copies
     "graph_port": 8765,                 # localhost port serving the run board (Ve opens its link himself)
@@ -53,8 +52,7 @@ DEFAULTS = {
     "mast_bin": "",
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
     "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
-    # run board token alerts (`webusage`): cache = 7 d hit rate / cache-write share; burn = the last
-    # usage_burn_hours vs the same length's average over the 7 days before them (messages by their own time)
+    # board token alerts (`webusage`): cache = 7 d hit / write share; burn = last usage_burn_hours vs prior 7 d average
     "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
     "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
     "usage_cache_write_max": 0.10,      # cache_write share above this: cache alert (restarts, idle past the TTL)
@@ -69,8 +67,7 @@ DEFAULTS = {
     "eureka_budget_sessions": 6,        # `req new` without --budget-sessions: beacon sessions an Eureka REQ may use
     "eureka_budget_usd": 20.0,          # `req new` without --budget-usd: its cost cap in USD
     "eureka_followups_max": 3,          # follow-up REQs per chain without Ve's words (`req new --follow-up`)
-    # token audit (`tokaudit*`, README "Token audit"): a repo whose `burn` / `cache` alert holds gets a $0 analysis,
-    # a small read-only worker only for causes the last audit did not have, then one safe-changes task; anti-loop caps
+    # token audit (`tokaudit*`, README "Token audit"): held burn / cache alert -> $0 analysis, small worker, one task; caps
     "token_audit": True,                # off: no check, analysis, worker or follow-up at all
     "token_audit_sustain_min": 30,      # the alert in two checks at least this far apart (one spike never triggers)
     "token_audit_check_every_min": 15,  # tick recomputes the board's alerts at most this often
@@ -84,8 +81,7 @@ DEFAULTS = {
     "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
-    # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
-    # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
+    # Log tab (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
@@ -106,6 +102,10 @@ DEFAULTS = {
         "mast": ["mast/gateway/*", "mast/policy.py", "mast/envelope.py", "mast/taint/*"],
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py",
                     "beacon/hooks.py", "beacon/ledger.py"]},
+    "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120,  # orch_owner (REQ-35)
+    "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
+    "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
+    "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
 }
 

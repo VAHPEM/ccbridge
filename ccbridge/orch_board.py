@@ -267,7 +267,8 @@ def _board_items(cfg, include_done, factory):
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
-    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes():
+    from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
+    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg):
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:

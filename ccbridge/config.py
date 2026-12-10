@@ -87,8 +87,7 @@ DEFAULTS = {
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
     # the board's Log tab, stream "Claude" (`ccbridge log`, logs.py): lines per writer per minute, bytes per
     # day file and per writer and day, days kept; log_lint: refuse a line naming an internal id (logs.lint)
-    "log_max_per_min": 60,
-    "log_max_day_bytes": 5_000_000,
+    "log_max_per_min": 60, "log_max_day_bytes": 5_000_000,
     "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_batch": 3,                   # tasks tested together in one suite run
@@ -96,6 +95,7 @@ DEFAULTS = {
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
     # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
     "auto_round": {},
+    "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
@@ -119,8 +119,7 @@ CTX_DAY_START_HOUR = 6    # a pane-day starts at 06:00 local; pane_ctx_restart s
 _ENV = {
     "CCBRIDGE_CLAUDE": "claude",
     "CCBRIDGE_PERMISSION_MODE": "permission_mode",
-    "CCBRIDGE_MODEL": "model",
-    "CCBRIDGE_WORKER_MODEL": "worker_model",
+    "CCBRIDGE_MODEL": "model", "CCBRIDGE_WORKER_MODEL": "worker_model",
     "CCBRIDGE_BEACON_HOME": "beacon_home",
     "CCBRIDGE_BEACON_PYTHON": "beacon_python",
     "CCBRIDGE_BEACON_RUNS": "beacon_runs", "CCBRIDGE_WORKTREES_DIR": "worktrees_dir", "CCBRIDGE_MAST_BIN": "mast_bin",
@@ -323,9 +322,10 @@ def validate(cfg):
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo "
                          "name -> a list of path globs")
-    from . import ext, resources        # late: both import config
+    from . import ext, orch_headsup, resources        # late: they import config
     ext.validate_plugins(cfg)
     resources.check_config(cfg)
+    orch_headsup.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

@@ -268,7 +268,9 @@ def _board_items(cfg, include_done, factory):
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
     from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
-    for i in followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg):
+    from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
+    for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
+              + recovered(ts)):
         todo.append(f"  {i['attention']}")
         items.append(i)
     if limited:
@@ -368,6 +370,8 @@ def tick_items(cfg, window=True, only=None):
 def _tick_items(cfg, window, only=None, factory=True):
     started, extra = [], []
     if factory:
+        from .recover import tick_run
+        started += tick_run(cfg)            # after a Mac restart: lost jobs resume once (one boot.json read if settled)
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick

@@ -34,16 +34,25 @@ def _ctx(run):
     return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
 
 
-def task_view(cfg, t, held=None, queued=None, st=None):
-    """`held` / `queued` / `st`: resources.holders() / queued_oldest_first() / the task's status computed once for
-    a whole board (None: computed here when needed)."""
+def task_view(cfg, t, held=None, queued=None, st=None, info=None):
+    """`held` / `queued` / `st` / `info`: resources.holders() / queued_view() (its two parts) / the task's status
+    computed once for a whole board (None: computed here when needed)."""
     d, st = t.data, (t.status() if st is None else st)
     j = t.last_job
     holds = list(d.get("holds") or [])
-    waiting = ""
-    if st == "queued" and holds:
-        waiting = resources.reason(resources.blockers(t.id, holds, held, queued))
-    v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
+    waiting = arb = ""
+    if st == "queued":
+        if queued is None:
+            queued, info = resources.queued_view(cfg=cfg)
+        info, ids = info or {}, [q.id for q in queued]
+        levels = {k: w["level"] for k, w in info.items()}
+        bl = resources.blockers(t.id, holds, held, queued) if holds else []
+        waiting = resources.explain(t.id, bl, info, cfg, time.time()) if bl else ""   # not the orchestrator's move
+        prev = ids[ids.index(t.id) - 1] if t.id in ids[1:] else None       # the arbiter's order (resources.py)
+        arb = "" if bl else "; ".join(x for x in (f"behind {prev} ({levels[prev]})" if prev in levels else "",
+                                                  resources.explain(t.id, [], info, cfg, time.time())) if x)
+    v = {"after_req": d.get("after_req"), "req": d.get("req"), "holds": holds, "waiting": waiting, "arb": arb,
+         "prio": resources.task_priority(d) if st not in tasks.FINAL else "normal", "mac": bool(d.get("allow_mac")), "mast": bool(d.get("mast")), "model": d.get("model") or "", "id": t.id, "title": d.get("title"), "status": st, "repo": os.path.basename(d.get("repo") or ""),
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
@@ -174,6 +183,8 @@ def _line(v, indent="  "):
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
             + (f" · {v['waiting']}" if v["waiting"] else "")
+            + (f" · {v['arb']}" if v.get("arb") else "")
+            + (f" · prio {v['prio']}" if v.get("prio", "normal") != "normal" else "")
             + (f" · {digest.usage_text(v['usage'])}" if v.get("usage") else "")
             + (" · ended at the usage limit" if v.get("usage_ended") else ""))
 
@@ -224,7 +235,7 @@ def _board_items(cfg, include_done, factory):
     live = [t for t in ts if sts[t.id] not in tasks.FINAL]
     done = [t for t in ts if sts[t.id] in tasks.FINAL][-include_done:] if include_done else []
     act = jobs.active_jobs()
-    held, queued = resources.holders(), resources.queued_oldest_first(ts, sts)
+    held, (queued, info) = resources.holders(), resources.queued_view(ts, sts, cfg)
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
     rows, limited = [], []
     todo, items = [], []
@@ -232,7 +243,7 @@ def _board_items(cfg, include_done, factory):
     eurekas = None                             # computed once, and only if a --req task needs somebody
     rcache = {}                                # the REQ store, read at most once per board (decision markers)
     for t in live:
-        v = task_view(cfg, t, held, queued, sts[t.id])
+        v = task_view(cfg, t, held, queued, sts[t.id], info)
         v["req_state"] = states.get(v["req"])
         if v.get("usage"):
             limited.append(v)
@@ -337,8 +348,8 @@ def tick(cfg, window=True):
 
 
 def tick_items(cfg, window=True, only=None):
-    """Start queued tasks while slots are free (the one queued first first; a task whose resource another task's
-    live job holds, or an older queued task waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
+    """Start queued tasks while slots are free (in `resources.arbiter_order`, fifo: queued first first; a task whose resource another task's
+    live job holds, or a task ahead waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
     started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
     orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`).
     `only(task) -> bool`: start only those queued tasks; None: decided by the caller's role (an Eureka pane starts only
@@ -366,7 +377,7 @@ def _tick_items(cfg, window, only=None, factory=True):
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
-    for t in resources.queued_oldest_first():
+    for t in resources.queued_ordered(cfg=cfg):      # the arbiter's order; each start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)):
             continue
         if wall:

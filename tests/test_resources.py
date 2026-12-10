@@ -402,10 +402,10 @@ class TestResourceFifo(ResBase):
         self.assertEqual(c.status(), "queued", p.stdout)
         self.assertIn(f"queued: waiting for {R}: {b.id} queued earlier", p.stdout)
         board = self.cc("board").stdout
-        self.assertIn(f"waiting for {R}: {b.id} queued earlier",
+        self.assertIn(f"waiting for {R}: behind {b.id} (normal)",           # the arbiter's order (equal levels: FIFO)
                       [ln for ln in board.splitlines() if ln.strip().startswith(c.id)][0])
-        self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: {b.id} queued earlier",
-                      self.cc("resources").stdout)
+        self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: behind {b.id} (normal); "
+                      "normal -> high in ", self.cc("resources").stdout)
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")}).stdout
         self.assertIn(f"started queued task {b.id}", out)                     # the older waiter first
         self.assertIn(f"still queued {c.id}: waiting for {R} (held by {b.id}", out)

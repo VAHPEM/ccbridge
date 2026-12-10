@@ -158,7 +158,15 @@ ccbridge board                    # every task and job, and what needs the orche
   `task abandon` stops the job and removes the beacon wiring from the working tree; a worktree and its
   branch stay for inspection.
 - **Parallel and queue.** At most `max_parallel` jobs run; further tasks wait as `queued` and `tick`
-  starts them. `board` shows each task's problems done, open questions (`q`), candidates to verify
+  starts them.
+- **Priority (arbiter).** Several orchestrators share the job slots, holds and merge queue. `ccbridge plan
+  priority PLAN high|normal|low --ve-words "<Ve's words>"` (priorities are Ve's: refused without Ve's words,
+  8+ characters; recorded in the plan, its `decisions.md` and the Log) sets the level its tasks (and their
+  review tasks) take when scheduled; no plan: normal. Queued tasks and merge-queue entries go high first, one
+  level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), equal levels
+  round-robin across owners, then first come first served. Nothing running is stopped. `board` shows `prio
+  high|low` and, on a queued row, who is ahead and when aging lifts it (`behind t... (high); normal -> high in
+  12 min`). `arbiter=fifo` restores plain FIFO. `board` shows each task's problems done, open questions (`q`), candidates to verify
   (`v`), proposed problems to review (`p`), the job, and the worker's context size (`ctx`, from the
   latest session's token usage).
 - **Exclusive lab resources.** Some lab resources take one task at a time. A task names the ones its
@@ -174,12 +182,13 @@ ccbridge board                    # every task and job, and what needs the orche
   either (`task continue` takes the resources again). Starting a job (`task new`, `task continue`,
   `tick`) checks under an exclusive lock on `~/.ccbridge/resources.lock`, so two ccbridge processes
   never both start a holder of the same resource; if another task's live job holds one, the task is
-  queued with "waiting for R (held by TASK, job JOB)". The queue is first come, first served per
-  resource: a task starts only when none of its resources is held by a live job **and** no task queued
-  earlier waits for any of them (the oldest waiter reserves what it waits for, so neither a new `task new`
-  / `task continue` nor a younger waiter overtakes it, and a task waiting for two resources is not starved
-  by one-resource tasks); such a task is queued with "waiting for R: TASK queued earlier". `tick` starts
-  waiting tasks as soon as they may start, oldest first, within `max_parallel`; waiting alone does not end `tick --wait`,
+  queued with "waiting for R (held by TASK, job JOB)". The queue goes in the arbiter's order per
+  resource (below; first come, first served among equals): a task starts only when none of its resources is
+  held by a live job **and** no task ahead of it waits for any of them (the first waiter reserves what it
+  waits for, so neither a new `task new` / `task continue` nor a waiter behind overtakes it, and a task
+  waiting for two resources is not starved by one-resource tasks); such a task is queued with "waiting for R:
+  behind TASK (high)". `tick` starts waiting tasks as soon as they may start, in that order, within
+  `max_parallel`; waiting alone does not end `tick --wait`,
   the start does. `ccbridge task hold TASK R [R ...]` / `--clear` changes a task's holds from its next
   job on (a running job keeps what it holds). `ccbridge resources` lists each resource held or waited
   for: the holder (task, job, since when) and the queued tasks waiting for it. Plans hold nothing.
@@ -263,6 +272,7 @@ ccbridge task new ... --plan PLAN  # this task is a step of PLAN (the board list
 ccbridge plan link PLAN P3 TASK    # plan step P3 is done by TASK; `plan link PLAN P3 --clear` removes it
 ccbridge plan decide PLAN P3 --req REQ-12 --why "..."   # or --no-req "<reason>" / --build: P3's decision marker
 ccbridge plan decisions PLAN [--md] # each step's marker, its REQ's state / verdict, warnings (--md: for the report)
+ccbridge plan priority PLAN high --ve-words "<Ve's words>"   # high|normal|low: the order its tasks get slots, holds, merges
 ```
 
 - **Graph.** Every ledger write (plans and tasks, through `ledgerio`) rewrites the run's
@@ -888,6 +898,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
 | `task new ... --plan PLAN` / `plan link PLAN P<n> TASK` / `plan link PLAN P<n> --clear` | a task as a plan's step (the run board lists it under the plan) |
 | `plan decide PLAN P<n> (--req REQ-<n> \| --no-req "<reason>" \| --build) --why W` / `plan decisions PLAN [--md]` | a plan step's decision marker / every step's marker, REQ state and warnings |
+| `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
 | `task continue TASK [--note]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
@@ -1073,6 +1084,7 @@ audit starts. The board's Token usage detail shows the same information for each
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
 | `max_parallel` | `3` | |
+| `arbiter` / `arbiter_aging_min` | `priority` / `30` | queued work's order (`fifo`: first come first served); minutes per level of aging (0: none) |
 | `worktrees_dir` / `worktree_links` | `~/.ccbridge/worktrees` / `.env .ssh_keys .venv venv node_modules` | |
 | `git_name` / `git_email` / `commit_trailers` | git's own / `Co-Authored-By: Claude …` | task commits |
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |

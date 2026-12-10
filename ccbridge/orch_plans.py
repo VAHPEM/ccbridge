@@ -196,3 +196,37 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
     note = f" (replaces {before}{released})" if before and before != t.id else ""
     p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
     return f"plan {p.id}: {slot} -> {t.id}{note}"
+
+
+# --- plan priority (the arbiter's level for the plan's tasks: resources.arbiter_order) --------------------------
+PRIORITIES = ("high", "normal", "low")
+MIN_VE_WORDS = 8
+
+
+def plan_priority(plan_ref, level, ve_words):
+    """`plan priority PLAN high|normal|low --ve-words "..."`: priorities are Ve's, so Ve's own words (at least
+    MIN_VE_WORDS characters) are required. Recorded in the plan's task.json (`priority`, `priority_ve_words`,
+    `priority_set`) under its flock, a decisions.md entry (actor orchestrator) and a Log line. -> the line to print."""
+    refuse_inside_worker()
+    if level not in PRIORITIES:
+        raise OrchestratorError(f"priority must be one of {', '.join(PRIORITIES)}, not {level!r}")
+    words = " ".join((ve_words or "").split())
+    if len(words) < MIN_VE_WORDS:
+        raise OrchestratorError(f"refused: a plan's priority is Ve's: --ve-words \"<Ve's words, at least "
+                                f"{MIN_VE_WORDS} characters>\" is required; nothing was changed")
+    p = plan_of(plan_ref)
+    with jobs.locked(p.p("task.lock")):
+        pd = p.data
+        before = pd.get("priority") or "normal"
+        now = jobs.now_iso()
+        jobs.write_json(p.p("task.json"), dict(pd, priority=level, priority_ve_words=words, priority_set=now,
+                                               updated=now))
+    p.log_decision("plan priority", p.id, f"actor: orchestrator\npriority {before} -> {level}\nVe's words: {words}",
+                   "")
+    from . import logs
+    try:
+        logs.write(f"plan {p.id}: priority {before} -> {level} (Ve's words recorded in its decisions.md)",
+                   repo=pd.get("repo") or pd.get("workdir") or None, source="orchestrator")
+    except Exception as e:  # noqa: BLE001 - the Log tab is a view; the dossier and decisions.md hold the record
+        return f"plan {p.id}: priority {level} (was {before}); Log line not written: {e}"
+    return f"plan {p.id}: priority {level} (was {before}); its tasks take it when they are scheduled"

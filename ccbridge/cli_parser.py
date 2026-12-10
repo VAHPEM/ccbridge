@@ -275,7 +275,7 @@ def build_parser():
     p.add_argument("--evidence", type=int, nargs="+", required=True)
     p.add_argument("--summary")
     p.set_defaults(fn=cmd_plan_propose)
-    add_plan_parsers(psub)      # link, decide, decisions
+    add_plan_parsers(psub)      # link, decide, decisions, priority
 
     p = sub.add_parser("graph", help="rewrite a task's / plan's run graph, serve the run board, print its link")
     p.add_argument("task", nargs="?")

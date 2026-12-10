@@ -155,8 +155,9 @@ def test_log_tab_ui_board_tab_streams_and_text_only(data):
     assert out["home"][2] == ["Log", "#/logs", "", None]
     assert out["onLogs"][2] == ["Log", f"#/logs/claude/{k}", "on", "page"]
     assert out["onLogs"][0][2] == "" and out["onLogs"][0][3] is None
-    assert out["heads"] == ["Claude", "Mast"]
-    assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"]]
+    assert out["heads"] == ["Claude", "Mast", "Orchestrators"]
+    assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"],
+                           ["all messages0", "#/logs/orch/all"]]
     assert out["count"] == 200 and out["first"].endswith("m249") and out["last"].endswith("m50")
     assert out["xss"] == [XSS] and out["bad"] == 0
     assert out["away"] == 0

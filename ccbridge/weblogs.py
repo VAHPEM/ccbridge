@@ -3,7 +3,8 @@
 loopback `Host` check, before `webterm`). They sit under `/api/term/` because the Terminal login cookie they need
 is set with `Path=/api/term` (termauth): a browser sends it nowhere else.
 
-- `GET /api/term/logs`: the two streams ("claude", "mast"), each with its repos and today's line counts;
+- `GET /api/term/logs`: the three streams ("claude", "mast", "orch": messages between orchestrators, logorch.py),
+  each with its repos and today's line counts;
 - `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=`: one page, newest first (`logread.query`).
 
 Like the Terminal endpoints that read: the Terminal login cookie (`termauth.session`) and an own or no `Origin`
@@ -26,7 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import logread, termauth, webcache, webterm
 
 PREFIX = "/api/term/logs"
-PAGE_RE = re.compile(r"/api/term/logs/(claude|mast)/([0-9a-f]{12}|standalone)")
+PAGE_RE = re.compile(r"/api/term/logs/(claude|mast|orch)/([0-9a-f]{12}|standalone|all|app)")
 PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200}
 
 
@@ -63,7 +64,7 @@ def route(h, head=False):
                 return True
             doc = logread.query(m.group(1), m.group(2), args["cursor"] or None, args["level"], args["by"], args["q"])
     except logread.BadRequest as e:
-        webterm.send_json(h, 400 if "cursor" in str(e) else 404, {"error": str(e)}, head, store=True)
+        webterm.send_json(h, 400 if str(e) in ("bad cursor", "bad level") else 404, {"error": str(e)}, head, store=True)
         return True
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"log read failed: {type(e).__name__}"}, head, store=True)

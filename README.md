@@ -748,7 +748,7 @@ token in `~/.ccbridge/term/orchestrator.token`; nothing reads it any more, so yo
 
 ## Log tab (run board)
 
-The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows two streams of log lines,
+The run board's "Log" tab (next to "Terminal", `http://127.0.0.1:8765/#/logs`) shows three streams,
 each by repo with today's line count:
 
 - **Claude**: the lines that orchestrator panes and workers write with `ccbridge log`.
@@ -757,6 +757,12 @@ each by repo with today's line count:
   under "(standalone)". Each event is shown as fields (time, event, upstream / tool, decision, sizes, finding ids,
   session); unknown keys as key=value; raw content (only with Mast's `audit_content = true`) shows 300 characters
   behind "expand".
+- **Orchestrators**: every message between orchestrators (`ccbridge orch msg`), read-only: there is no input box or
+  send button. Read from `~/.ccbridge/orch/messages.jsonl` and its rotated `messages-<yyyymmdd>.jsonl` (and `-N` for a day's later rotations); keys "all
+  messages" (`all`), "apps" (`app`: every `app:<name>`) and one per repo (from `<repo>/p<N>`, `<repo>/eureka` and
+  `repo:<name>` recipients). A row: time, an URGENT mark, from -> to, the parent's first words on a reply ("re"),
+  the text (300 characters behind "expand"); system messages (from ccbridge) styled apart. Filters "urgent", from,
+  text. Malformed lines and other format versions are skipped and counted; a missing store is an empty stream.
 
 ```
 ccbridge log [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
@@ -789,7 +795,8 @@ again, then every 15 s while it is shown and visible (the board's own cadence), 
 now. Everything is rendered as text. The server reads only the tail of each file (bounded bytes and files per
 request). Endpoints (read-only GET, the Terminal login cookie and an own or no `Origin` required, like the
 Terminal's): `GET /api/term/logs` (streams, repos, today's counts) and
-`GET /api/term/logs/<claude|mast>/<repo key>?cursor=&level=&by=&q=` (one page). They sit under `/api/term/` because
+`GET /api/term/logs/<claude|mast|orch>/<repo key>?cursor=&level=&by=&q=` (one page; for "orch" the key is `all`,
+`app` or a repo's, `level=urgent`). They sit under `/api/term/` because
 the login cookie is only sent there; a locked board shows "Locked": log in with `ccbridge term open`.
 Polls are cheap: both answers carry a strong `ETag` (304 without a body when the tab sends it back and nothing changed,
 checked only after the cookie and `Origin`), are gzipped from 1 KB, and the index keeps what it derives from the

@@ -73,7 +73,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`); `plugins/mast/` |
 | `mast_guard.py` / `mast_policy.py` / `mast_repotest.py` / `harness.py` | `--mast` hashes, drift; bare strip; takeover; repo-test; wiring |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `weblogs.py` | Log tab: writer, `log`, reads, audits, API |
+| `logs.py` / `cli_log.py` / `logread.py` / `logmast.py` / `logorch.py` / `weblogs.py` | Log tab: writer, `log`, reads, audits, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |

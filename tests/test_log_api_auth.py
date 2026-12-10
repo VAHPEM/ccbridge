@@ -42,7 +42,7 @@ class TestLogApi(ServerBase):
             st, h, b = self.get("/api/term/logs", origin=origin)
             self.assertEqual(st, 200, (origin, b))
             doc = json.loads(b)
-            self.assertEqual([s["id"] for s in doc["streams"]], ["claude", "mast"])
+            self.assertEqual([s["id"] for s in doc["streams"]], ["claude", "mast", "orch"])
             self.assertEqual(doc["streams"][0]["repos"][0]["today"], 3)
             self.assertEqual(h["cache-control"], "no-store")
             self.assertEqual(h["x-content-type-options"], "nosniff")
@@ -84,9 +84,9 @@ class TestLogApi(ServerBase):
     def test_log_api_auth_no_traversal(self):
         b = "/api/term/logs/"
         bad404 = [b + "claude/../../etc/passwd", b + "claude/%2e%2e%2fx", f"{b}claude/{self.lkey}/x",
-                  f"{b}claude/{self.lkey.upper()}", b + "other/" + self.lkey, b + "claude",
+                  f"{b}claude/{self.lkey[:-1]}G", b + "other/" + self.lkey, b + "claude",
                   b + "mast/" + self.lkey, b + "claude/standalone", b + "claude/" + "0" * 12,
-                  b + "../term/repos"]
+                  b + "../term/repos"] + ([f"{b}claude/{self.lkey.upper()}"] if self.lkey.upper() != self.lkey else [])
         for path in bad404:
             st, _h, b = self.get(path)
             self.assertEqual(st, 404, (path, b))

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Reading the board's Log tab streams (read-only, bounded): "claude" (`ccbridge log`'s day files, logs.py) and
-"mast" (the Mast audit logs of `--mast` tasks and a standalone `~/.mast/audit`, logmast.py).
+"mast" (the Mast audit logs of `--mast` tasks and a standalone `~/.mast/audit`, logmast.py) and "orch" (messages
+between orchestrators, logorch.py).
 
 Only tails are read: a page reads files backwards from a cursor, newest line first, at most `READ_MAX` bytes and
 `FILES_MAX` files per request, and stops at `PAGE` lines; a line longer than `LINE_MAX` is never parsed (one
@@ -28,7 +29,7 @@ SPLIT_KEEP = 1024                  # day files whose stretches are remembered
 _split = {}                        # day file -> (signature, `_stretches`' answer)
 FIELD_MAX = 300
 MSG_MAX = 4400            # a message is at most logs.MAX_MSG bytes plus its cut mark
-STREAMS = ("claude", "mast")
+STREAMS = ("claude", "mast", "orch")
 
 
 class BadRequest(ValueError):
@@ -100,10 +101,10 @@ def count_lines(path, budget):
     return data.count(b"\n"), size > n, n
 
 
-def page(files, cursor, parse, match, show_markers=True):
+def page(files, cursor, parse, match, show_markers=True, budget=READ_MAX):
     """One page of a stream: `files` = [(file id, path, keep)] newest first (`keep(row)` -> whether the line belongs to
     the page, row None: one too long to parse; None: all do), `cursor` = None or "<id>|<end>|<skip>", `parse(raw)` -> row dict, `match(row, raw)` ->
-    bool. -> {"lines", "older", "read"}."""
+    bool; at most `budget` bytes read. -> {"lines", "older", "read"}."""
     ids = [f[0] for f in files]
     if cursor:
         try:
@@ -117,7 +118,7 @@ def page(files, cursor, parse, match, show_markers=True):
         end = None if end == -1 else end
     else:
         idx, end, skip = 0, None, False
-    out, budget, touched, older = [], READ_MAX, 1, None
+    out, start, touched, older = [], budget, 1, None
     while idx < len(files):
         if len(out) >= PAGE or budget < 2 * LINE_MAX:
             older = f"{ids[idx]}|{-1 if end is None else end}|{int(skip)}"
@@ -146,7 +147,7 @@ def page(files, cursor, parse, match, show_markers=True):
         if idx < len(files) and touched > FILES_MAX:
             older = f"{ids[idx]}|-1|0"
             break
-    return {"lines": out, "older": older, "read": READ_MAX - budget}
+    return {"lines": out, "older": older, "read": start - budget}
 
 
 text = logmast.text
@@ -356,6 +357,9 @@ def query(stream, key, cursor=None, level="", by="", q=""):
         if src is None:
             raise BadRequest("unknown repo")
         files, parse = [(f, p, None) for f, p, _m in src["files"][:FILES_MAX]], logmast.row
+    elif stream == "orch":
+        from . import logorch                  # here: logorch reads through this module
+        return logorch.query(key, cursor, level, by, q)
     else:
         raise BadRequest("unknown stream")
     out = page(files, cursor, parse, matcher(stream, level, by, q), show_markers=not (level or by or q))
@@ -390,5 +394,6 @@ def index():
         fresh = [(p, None) for _f, p, m in src["files"][:FILES_MAX] if datetime.date.fromtimestamp(m) == today]
         n, more = count(fresh)
         masts.append({"key": key, "name": src["name"], "today": n, "more": more})
+    from . import logorch
     return {"streams": [{"id": "claude", "name": "Claude", "repos": mine},
-                        {"id": "mast", "name": "Mast", "repos": masts}], "page": PAGE}
+                        {"id": "mast", "name": "Mast", "repos": masts}, logorch.index_entry()], "page": PAGE}

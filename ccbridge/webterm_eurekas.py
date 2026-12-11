@@ -5,9 +5,10 @@ or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Termina
 {"repo": K, "max", "memory": {"ok": bool|null, "why"}, "eurekas": [row], "v"}; without: the same rows for every
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |
-closing | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
+stopped | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
 (60 chars), "created"}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
-input_required, or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
+input_required, or null, "name": the card's title (`eureka_names.name`), "current_label": "REQ-<n>: <title>" of
+`current`, or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
 every owner with open REQs and no live pid (state "waiting", reason `eureka_sched.why(cfg, repo, owner)`; that
 module is wave 2's: until it lands the reason is null). "v": a hash of the rows (the page skips an equal re-render).
 
@@ -19,7 +20,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, termsess
+from . import config, eureka_ids, eureka_names, req_titles, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -112,11 +113,12 @@ def _num(rid):
 def _req_row(r):
     q = r.get("question") if isinstance(r.get("question"), str) else ""
     return {"id": r["id"], "state": r["state"], "question": q[:QUESTION_MAX],
-            "created": r.get("created") if isinstance(r.get("created"), str) else None}
+            "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None}
 
 
 def _state(d):
-    """running / exited / closing of a live pane dir `d`, without creating or writing anything."""
+    """running / exited / stopped of a live pane dir `d`, without creating or writing anything. "stopped": its host
+    is gone after a stop (Stop all, a stop); a close forgets the dir in the same call, so no row waits "closing"."""
     s = termsess.connect(d)
     if s is not None:
         s.close()
@@ -124,13 +126,17 @@ def _state(d):
     st = termsess.read_state(d)
     if termsess._lives(termsess._host(st), d) is not False:
         return "running"
-    return "closing" if st.get("state") == "stopped" else "exited"   # stopped: a close under way (stop, then forget)
+    return "stopped" if st.get("state") == "stopped" else "exited"
 
 
 def rows(cfg, key, rp, reqs):
     """The rows of one repo (key, path); `reqs` = `open_reqs()`; the scheduler gets the real path (as REQs hold)."""
     real, out = os.path.realpath(rp), []
     mine = reqs.get(real, {})
+    try:
+        rs_all = eureka_names.all_reqs()           # the names' REQs (finished ones too), each read once per change
+    except Exception:  # noqa: BLE001 - names then fall back to the labels
+        rs_all = []
     live = eureka_ids.live(key, rp)
     for pid in sorted(live, key=lambda p: (p != eureka_ids.SHARED, str(p))):
         owner = eureka_ids.owner_of_pid(pid)
@@ -140,10 +146,12 @@ def rows(cfg, key, rp, reqs):
             launched = _time(termsess.read_state(d).get("started")) or os.stat(role).st_mtime
         except OSError:
             launched = None
-        out.append(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, [])))
+        out.append(_named(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, [])),
+                          real, owner, rs_all))
     for owner, rs in sorted(mine.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")):
         if eureka_ids.of_owner(owner) not in live:
-            out.append(_row(key, eureka_ids.of_owner(owner), owner, "waiting", why(cfg, real, owner), None, None, rs))
+            out.append(_named(_row(key, eureka_ids.of_owner(owner), owner, "waiting", why(cfg, real, owner), None,
+                                   None, rs), real, owner, rs_all))
     return out
 
 
@@ -151,6 +159,19 @@ def _row(key, pid, owner, state, waiting, launched, turn, rs):
     cur = next((r["id"] for r in rs if r.get("state") in CURRENT), None)
     return {"repo": key, "pid": pid, "owner": owner, "label": label(owner), "state": state, "waiting": waiting,
             "launched": launched, "turn": turn, "reqs": [_req_row(r) for r in rs], "current": cur}
+
+
+def _named(row, real, owner, rs_all):
+    """+ "name" (`eureka_names.name`: the card's title) and "current_label" ("REQ-<n>: <title>" of `current`, or
+    null); a names failure: the label and no current label (the page then words it itself)."""
+    try:
+        row["name"] = eureka_names.name(real, owner, rs_all)
+        work = next((r for r in rs_all if r.get("id") == row["current"]), None) if row["current"] else None
+        row["current_label"] = eureka_names.req_label(work) if work else None
+    except Exception:  # noqa: BLE001 - a GET never fails on a name
+        row.setdefault("name", row["label"])
+        row["current_label"] = None
+    return row
 
 
 def _all_repos(listed, reqs):

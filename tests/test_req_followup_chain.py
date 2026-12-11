@@ -12,7 +12,7 @@ from test_eureka_cli import _inconclusive, env, run  # noqa: F401 - env is a fix
 
 def _follow(env, capsys, prev, q, *extra):
     t = store.read_req(prev)["from_task"]
-    return run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", q, "--decision", "d?",
+    return run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", q, "--decision", "d?",
                "--from-task", t, "--default", "keep", "--follow-up", prev, *extra)
 
 

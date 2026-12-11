@@ -38,10 +38,12 @@
   }
   /** A repo path -> its folder name. */
   const repoName = (p) => { const s = cut(p, 400).replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1) || s || "?"; };
-  /** A pane item -> its name: "repo pane N" (Claude Code), "repo Eureka pane N" (7, or `e:<owner>/pN`); no repo and pane: "" ; else the raw key. */
+  /** A pane item -> its name: "repo pane N" (Claude Code); an Eureka pane (7, `e:<owner>`): the server's `display`
+   *  (eureka_names: "Eureka P17 · REQ-43: …"), else "repo Eureka pane N"; no repo and pane: "" ; else the raw key. */
   function paneName(x) {
     x = x && typeof x === "object" ? x : {};
     const p = x.pane, m = isStr(p) ? /^e:.*\/p(\d+)$/.exec(p) : null, has = isStr(x.repo) && x.repo !== "";
+    if ((p === 7 || (isStr(p) && p.startsWith("e:"))) && isStr(x.display) && x.display.trim()) return cut(x.display, 200);
     const num = Number.isInteger(p) ? p : m ? m[1] : null, eu = m !== null || p === 7;
     if (num === null) return isStr(p) && p ? (has ? repoName(x.repo) + " " : "") + cut(p, 80) : has ? repoName(x.repo) : "";
     return (has ? repoName(x.repo) + " " : "") + (eu ? "Eureka pane " : "pane ") + num;
@@ -91,10 +93,11 @@
   /** The detail lines of a {jobs, panes, merge, vms}: one per item, panes waiting since the boot say so. */
   function itemLines(s, st) {
     s = s && typeof s === "object" ? s : {};
-    const why = new Map(arr(st && st.waiting).map((x) => [paneName(x), cut(x.why, 200)]));
+    const at = (x) => (x && typeof x === "object" ? cut(x.repo, 1000) + "#" + String(x.pane) : "");   // by place, not name
+    const why = new Map(arr(st && st.waiting).map((x) => [at(x), cut(x.why, 200)]));
     const out = [];
     for (const j of arr(s.jobs)) out.push("job " + cut(j.job, 80) + (cut(j.task, 120) ? " (task " + cut(j.task, 120) + ")" : ""));
-    for (const p of arr(s.panes)) { const k = paneName(p); out.push(k + (why.has(k) ? ": did not come back (" + (why.get(k) || "waiting") + ")" : "")); }
+    for (const p of arr(s.panes)) { const k = at(p); out.push(paneName(p) + (why.has(k) ? ": did not come back (" + (why.get(k) || "waiting") + ")" : "")); }
     for (const m of arr(s.merge)) out.push(Number.isInteger(m.queued)    // a runner Restart all starts: queue, how much waits
       ? "merge runner " + repoName(m.repo) + (cut(m.queue, 80) ? " (queue " + cut(m.queue, 80) + ", " : " (") + m.queued + " queued)"
       : "merge " + repoName(m.repo) + (cut(m.batch, 80) ? " batch " + cut(m.batch, 80) : ""));
@@ -183,7 +186,7 @@
     }
     function list(lines, cls) {
       const ul = el("ul", cls || "ctllist");
-      for (const l of lines.slice(0, SHOW_MAX)) ul.append(el("li", null, l));
+      for (const l of lines.slice(0, SHOW_MAX)) { const li = el("li", null, l); li.setAttribute("title", l); ul.append(li); }   // cut on screen: whole on hover
       if (lines.length > SHOW_MAX) ul.append(el("li", "ctlmu", "… " + (lines.length - SHOW_MAX) + " more"));
       return ul;
     }

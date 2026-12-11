@@ -107,7 +107,7 @@ A detached helper stops the repo's panes, moves the folder and migrates pane sta
 or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart
 --repo R`; panes 1-6: Ve.
 
-Per owner (G-13): each owner has its own Eureka (`req new --owner X` or `--as app:NAME`; a pane's own REQs carry the
+Per owner (G-13): each owner has its own Eureka (`req new --title "<= 60 chars>" --owner X` or `--as app:NAME`; a pane's own REQs carry the
 pane as owner; no owner: the shared one). `req list --mine`: your REQs. At most `eureka_max` (default 6, the shared
 one included) Eurekas per repo; they open and close by themselves. `req_eureka_wait` (limit / memory): do nothing, it
 opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By hand: `ccbridge eureka open --repo R

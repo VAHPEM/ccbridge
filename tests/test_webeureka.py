@@ -77,7 +77,7 @@ class TestDoc(EurekaBase):
                                            "locked_at": "2026-11-30T11:00:00+0100", "exit": None})
         r = doc["reqs"][0]
         self.assertEqual(set(r), {"id", "repo", "project", "kind", "question", "state", "verdict", "created", "updated",
-                                  "budget", "usage", "tasks", "waiting_tasks", "ack", "needs_ack", "owner"})
+                                  "budget", "usage", "tasks", "waiting_tasks", "ack", "needs_ack", "owner", "title"})
         self.assertEqual(len(r["question"]), 200)
         self.assertEqual((r["project"], r["state"], r["verdict"], r["needs_ack"]), ("trial-repo", "completed", "adopt", False))
         self.assertEqual(r["ack"], {"task": "t-x", "none": False, "at": "2026-11-30T12:00:00+0100"})

@@ -17,7 +17,7 @@
   const node = typeof module !== "undefined" && module.exports;
   const POLL_MS = 3000;
   const COLLAPSE_OVER = 2;                          // more cards than this: terminals collapsed by default
-  const STATES = ["running", "exited", "waiting", "closing"];
+  const STATES = ["running", "exited", "waiting", "stopped"];
   // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control chars) or `app:<name>`
   const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39})$/;
   const isStr = (x) => typeof x === "string";
@@ -33,16 +33,19 @@
       if (!repo) continue;
       const reqs = (Array.isArray(x.reqs) ? x.reqs : []).slice(0, 50).filter((q) => q && isStr(q.id))
         .map((q) => ({ id: str(q.id, 40), state: str(q.state, 40), question: str(q.question, 200), created: str(q.created, 40) }));
-      rows.push({ repo, pid: x.pid, owner: isStr(x.owner) ? str(x.owner, 200) : null,
+      const row = { repo, pid: x.pid, owner: isStr(x.owner) ? str(x.owner, 200) : null,
         label: str(x.label, 120) || (isStr(x.owner) ? str(x.owner, 120) : "shared"),
+        name: "", current_label: isStr(x.current_label) && x.current_label ? str(x.current_label, 200) : null,
         state: STATES.includes(x.state) ? x.state : "exited", waiting: isStr(x.waiting) ? str(x.waiting, 1000) : null,
-        launched: num(x.launched), turn: num(x.turn), reqs, current: isStr(x.current) ? str(x.current, 40) : null });
+        launched: num(x.launched), turn: num(x.turn), reqs, current: isStr(x.current) ? str(x.current, 40) : null };
+      row.name = isStr(x.name) && x.name.trim() ? str(x.name, 300) : row.label;   // eureka_names: "Eureka P17 · REQ-43: …"
+      rows.push(row);
     }
     const m = j && j.memory && typeof j.memory === "object" ? j.memory : {};
     return { repo: isStr(j && j.repo) ? j.repo : null, max: Number.isInteger(j && j.max) && j.max > 0 ? j.max : 6,
       memory: { ok: typeof m.ok === "boolean" ? m.ok : null, why: str(m.why, 400) }, v: isStr(j && j.v) ? j.v : null, rows };
   }
-  /** A live Eureka: a pane that exists (running, exited or closing); "waiting" is an owner with no pane yet. */
+  /** A live Eureka: a pane that exists (running, exited or stopped); "waiting" is an owner with no pane yet. */
   function isLive(row) { return row.state !== "waiting"; }
   /** The header line: `N/6 live · memory ok` or `· memory low: <why>`. */
   function headLine(rows, max, memory) {
@@ -61,7 +64,7 @@
     const A = { env };
     for (const part of L.parts) part(A);            // a second Terminal view: its own state, token and sockets
     const { S, el, button, api, ensureAdapter, buildPane, mount, unmount, dispose, paint, attach, view, reattach,
-      restartEureka, setMsg, ask, dropAsk, alive, doc, main } = A;
+      restartEureka, setMsg, ask, dropAsk, alive, doc, main, paintName } = A;
     const E = { shown: false, key: null, timer: null, busy: false, v: null, doc: null, cards: new Map(), repos: [],
       live: null, renders: 0, err: "" };
 
@@ -153,14 +156,14 @@
     }
 
     function makeCard(k, r) {
-      const p = buildPane({ pane: r.pid, kind: "eureka", title: r.label, owner: r.owner }, r.repo, S.gen);
+      const p = buildPane({ pane: r.pid, kind: "eureka", title: r.name, owner: r.owner }, r.repo, S.gen);
       p.busy = false;
       p.state = r.state;
       p.card.setAttribute("data-k", "eureka:" + k);
       p.word.className = "tst echip";
       const c = { k, p, row: r, user: null, count: 1, mounting: false };
       c.info = el("div", "einfo");
-      c.toggle = button("tb etoggle", "Show terminal", "show or hide the terminal of " + r.label, () => {
+      c.toggle = button("tb etoggle", "Show terminal", "show or hide the terminal of " + r.name, () => {
         c.user = !expanded(c);
         update(c, c.row, c.count);
       });
@@ -181,13 +184,17 @@
         } else if (r.state !== p.state && !p.ws) { p.state = r.state; paint(p); if (p.term) view(p); }
       }
       paint(p);
+      paintName(p, { name: r.name });                 // the header (cut on screen) and its hover: the whole name
+      c.toggle.setAttribute("aria-label", "show or hide the terminal of " + r.name);
       p.card.className = "tcard teureka ecard s-" + r.state;
       const kids = [];
       if (!E.key) kids.push(el("div", "erepo", repoName(r.repo)));
       if (r.state === "waiting") kids.push(el("div", "ewait", "waiting: " + (r.waiting || "no reason given")));
       const cur = r.current ? r.reqs.find((q) => q.id === r.current) || { id: r.current, state: "", question: "" } : null;
       const cl = el("div", "ecur");
-      cl.append(el("span", "elab", "Current: "), el("span", null, cur ? reqLine(cur) : "none"));
+      const cv = el("span", "ecv", cur ? r.current_label || reqLine(cur) : "none");   // "REQ-43: <short title>"
+      if (cur) cv.setAttribute("title", reqLine(cur));
+      cl.append(el("span", "elab", "Current: "), cv);
       kids.push(cl);
       const queue = r.reqs.filter((q) => q.id !== r.current);
       if (queue.length) {
@@ -226,7 +233,7 @@
       if (!c || p.busy || p.checking || (p.state !== "running" && p.state !== "exited")) return;
       const r = c.row;
       const cur = r.current ? r.reqs.find((q) => q.id === r.current) : null;
-      const text = "Restart " + r.label + " now? " + (p.state !== "running" ? "It has exited: it starts again with the same conversation."
+      const text = "Restart " + r.name + " now? " + (p.state !== "running" ? "It has exited: it starts again with the same conversation."
         : (cur ? "ccbridge sees: working on " + cur.id + " (" + cur.state + "). The restart cuts that off;"
           : "ccbridge sees no REQ in progress; a turn that runs is cut off;") + " the conversation continues.");
       p.checking = true;

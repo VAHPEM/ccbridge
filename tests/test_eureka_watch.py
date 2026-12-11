@@ -449,7 +449,7 @@ class EurekaEvents(WatchBase):
         plain = self.queued()
         mine = self.queued(req=rid)
         tid = tasks.new_task("anchor", repo=os.path.realpath(other)).id
-        out = self.ok("req", "new", "--repo", other, "--kind", "experiment", "--question", "q", "--decision", "d",
+        out = self.ok("req", "new", "--repo", other, "--title", "t", "--kind", "experiment", "--question", "q", "--decision", "d",
                       "--from-task", tid, "--default", "keep")
         rid2 = out.split()[0]
         self.ok("req", "rule", rid2, "--file", self.file("rule2.json", __import__("test_eureka_tasks").RULE))

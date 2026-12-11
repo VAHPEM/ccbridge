@@ -124,7 +124,7 @@ class TestNamesCli(NamesCliBase):
             cwd = os.getcwd()
             self.addCleanup(os.chdir, cwd)
             os.chdir(str(self.tmp))                                    # outside the repo: --repo names it
-            for argv, dests in ((["req", "new", "--repo", str(self.repo), "--kind", "discovery", "--question", "q",
+            for argv, dests in ((["req", "new", "--repo", str(self.repo), "--title", "t", "--kind", "discovery", "--question", "q",
                                   "--decision", "d", "--from-task", "P0.T1", "--blocks", "P0.T1"],
                                  ("from_task", "blocks")),
                                 (["idea", "park", "--repo", str(self.repo), "--from-task", "P0.T1", "--text", "x"],

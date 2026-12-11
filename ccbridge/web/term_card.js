@@ -23,7 +23,7 @@
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
-      // an Eureka card restarts a running or exited Eureka only (never one waiting for its open, or closing)
+      // an Eureka card restarts a running or exited Eureka only (never one waiting for its open, or stopped)
       if (p.bRules) setDisabled(p.bRules, p.busy || p.checking || (p.def.kind === "eureka" && !run && p.state !== "exited"));
       paintStarted(p);
       A.paintRules(p);
@@ -278,6 +278,8 @@
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
+      if (p.fixed && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay (term_conn.view) ends with its terminal
+      p.shown = p.fixed = null;
       p.retries = 0;
     }
     function dispose(p) {

@@ -18,7 +18,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `__init__.py` / `__main__.py` | `__version__` / `python -m` |
 | `cli.py` | facade: `main` (exit 1 failed / 2 refused / 3 running), re-exports `cli_*` |
 | `cli_parser.py` | `build_parser`: every command's argparse, help order |
-| `cli_base.py` | shared CLI helpers |
+| `cli_base.py` | CLI helpers |
 | `cli_jobs.py` | single jobs and job readers |
 | `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
@@ -38,13 +38,13 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_board.py` | board, attention, signals, tick (starts queued) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
-| `orch_auto.py` / `orch_trigger.py` / `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
+| `orch_auto.py` `orch_trigger.py` `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
 | `resources.py` | `--hold` resources, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | task dossier (`task.json`, spec, checklist), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's tree |
-| `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs |
+| `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `cli_stopall.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
@@ -54,22 +54,22 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
-| `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
+| `jobs.py` `jobtokens.py` `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | detached runner: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parse |
-| `digest.py` / `view.py` | status line, digest / live viewer + window |
+| `digest.py` `view.py` | status line, digest / live viewer + window |
 | `windows.py` | closes ccbridge's Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
-| `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, REQ owner |
+| `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` | role gate, owner, names |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, limits, API |
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES` |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
-| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos and their pane data |
+| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, their pane data |
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
-| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper |
+| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own docs, tests |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
@@ -80,7 +80,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages, reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests, verifies, PTY work |
+| `docs/LESSONS.md` | past traps: read before tests, verifies, PTY |
 
 **Group modules.** New command: `cmd_*` in `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
 orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).

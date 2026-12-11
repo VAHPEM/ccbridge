@@ -13,7 +13,19 @@ C0 controls, blanks, an unfinished sequence at the very end: an exit sequence). 
 leaving (a shell prompt after `vim`, the restart separator) keeps its stream as is. Then the stream is cut right before
 the leave and `INPUT_OFF` is appended: mouse tracking, bracketed paste, focus events and kitty keyboard off, cursor
 visible, so the page never reports a click or key to a dead pane. The page resets its terminal on every new connection
-(`term_conn.js`), so a resumed pane draws from a clean state. Standard library only."""
+(`term_conn.js`), so a resumed pane draws from a clean state.
+
+Size (T1, 12 Dec 2026): Claude Code draws cursor-addressed frames for the pane's own terminal size; written into a page
+terminal of another width those moves land in the wrong cells (text scattered, a two-column split). So the host
+records the size with the ring (`Sizes`, as asciinema records cols / rows and "r" resize events): state.json "sizes"
+= [[offset in replay.bin, cols, rows], ...], the first at offset 0 (the size in effect at the ring's first byte).
+`stopped_view` hands the page the replay cut at those offsets, each part after a text frame
+{"type": "size", "cols", "rows"}: the page resizes its terminal to that size before writing on (`term_conn.view`).
+A ring that overflowed starts mid-stream: when its frame ends on the alternate screen it starts at that screen's last
+enter (which clears it: what is shown is the same, minus the half redraw before it). A main-screen stream is left as
+it is: its last screen is drawn by its own last redraws, and cutting at a clear would drop the scrollback the page
+shows. Standard library only."""
+import json
 import re
 
 ALT = (b"1049", b"1047", b"47")
@@ -30,19 +42,131 @@ def _alt(params):
     return any(p.lstrip(b"0") in ALT for p in params.split(b";"))
 
 
+def _alts(data):
+    """(last alternate-screen enter, last leave) offsets, -1 when none."""
+    enter = leave = -1
+    for m in _DECSET.finditer(data):
+        if _alt(m.group(1)):
+            if m.group(2) == b"h":
+                enter = m.start()
+            else:
+                leave = m.start()
+    return enter, leave
+
+
+def _cut(data):
+    """-> (frame, end): `last_frame(data)` and how many of `data`'s bytes it keeps."""
+    try:
+        enter, leave = _alts(data)
+        if leave < 0 or leave < enter or not _CONTROL.match(data, leave):
+            return data, len(data)
+        return bytes(data[:leave]) + INPUT_OFF, leave
+    except (TypeError, ValueError, RecursionError):
+        return data, len(data or b"")
+
+
 def last_frame(data):
     """`data` (a stopped pane's replay, bytes) ending on its last alternate-screen frame when it ends by leaving
     it; else `data` itself, unchanged."""
+    return _cut(data)[0]
+
+
+def _clamp(v, default):
     try:
-        enter = leave = -1
-        for m in _DECSET.finditer(data):
-            if _alt(m.group(1)):
-                if m.group(2) == b"h":
-                    enter = m.start()
-                else:
-                    leave = m.start()
-        if leave < 0 or leave < enter or not _CONTROL.match(data, leave):
-            return data
-        return bytes(data[:leave]) + INPUT_OFF
-    except (TypeError, ValueError, RecursionError):
-        return data
+        return max(2, min(int(v), 1000))                   # = ptyhost.winsize's bounds
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+class Sizes:
+    """The pane's terminal size over its output stream (the host's `ptymodes.Modes.total` counts the bytes):
+    [offset, cols, rows] rows, only those the ring still needs, at most MAX_SIZES."""
+    MAX_SIZES = 1000
+
+    def __init__(self, cols, rows):
+        self.log = [[0, _clamp(cols, 80), _clamp(rows, 24)]]
+
+    def prelude(self, data, ring, sizes):
+        """A restart's prelude (the old session's replay + a separator) seeds the stream: its last `ring` bytes are
+        returned to be fed first; the old host's sizes (spec.json "prelude_sizes", its state.json "sizes": offsets in
+        `data`) are kept for them, shifted by the cut, and the spawn size takes over where the new output begins."""
+        kept = data[-ring:] if ring else b""
+        cut, rows = len(data) - len(kept), sizes_of({"sizes": sizes})
+        if kept and rows:
+            log = [[max(0, o - cut), c, r] for o, c, r in rows if o - cut < len(kept)]
+            while len(log) > 1 and log[1][0] == 0:         # rows before the cut: the last one is in effect at 0
+                del log[0]
+            spawn = self.log[-1][1:]
+            self.log = log + ([[len(kept)] + spawn] if log[-1][1:] != spawn else [])
+            del self.log[:-self.MAX_SIZES]
+        return kept
+
+    def resize(self, total, ring_len, cols, rows):
+        row = [total, _clamp(cols, self.log[-1][1]), _clamp(rows, self.log[-1][2])]
+        if self.log[-1][0] >= total:                       # nothing drawn at the size before: replaced
+            self.log.pop()
+        self.log.append(row)
+        start = total - ring_len                           # the ring's first byte; the size in effect there stays
+        while len(self.log) > 1 and self.log[1][0] <= start:
+            del self.log[0]
+        del self.log[:-self.MAX_SIZES]
+
+    def window(self, total, ring_len):
+        """-> [[offset in the ring, cols, rows], ...] for state.json, the first at 0."""
+        start = total - ring_len
+        out = [[max(0, o - start), c, r] for o, c, r in self.log]
+        out[0][0] = 0
+        return out
+
+
+def sizes_of(doc):
+    """state.json's "sizes" checked (it is read back from disk): -> [[offset, cols, rows], ...] or [] when absent
+    or malformed."""
+    rows = doc.get("sizes") if isinstance(doc, dict) else None
+    if not isinstance(rows, list) or not rows or len(rows) > Sizes.MAX_SIZES:
+        return []
+    last = 0
+    for r in rows:
+        if not (isinstance(r, list) and len(r) == 3 and all(type(v) is int for v in r)) or r[0] < last \
+                or not all(2 <= v <= 1000 for v in r[1:]):
+            return []
+        last = r[0]
+    return rows
+
+
+def view_parts(data, sizes, cut_ring=False):
+    """A stopped pane's replay `data` with its `sizes` -> [str (a size text frame) | bytes, ...]: `last_frame`, from
+    the last alternate-screen enter when `cut_ring` (the ring overflowed) and the frame ends on that screen."""
+    frame, end = _cut(data)
+    start = 0
+    if cut_ring:
+        enter, leave = _alts(frame[:end])
+        start = enter if enter > leave else 0
+    if not sizes:
+        return [frame[start:]] if frame[start:] else []
+    cuts = [[0, sizes[0][1], sizes[0][2]]]
+    for o, c, r in sizes[1:]:
+        if o >= end:                                       # a resize after the frame was drawn: not part of it
+            break
+        if o <= start:
+            cuts = [[0, c, r]]
+        else:
+            cuts.append([o - start, c, r])
+    body, out = frame[start:], []
+    for i, (o, c, r) in enumerate(cuts):
+        stop = cuts[i + 1][0] if i + 1 < len(cuts) else len(body)
+        out.append(json.dumps({"type": "size", "cols": c, "rows": r}))
+        if body[o:stop]:
+            out.append(body[o:stop])
+    return out
+
+
+def stopped_view(key, pane):
+    """The parts `webterm.bridge` sends for a pane that is not running (`view_parts` of its stored replay)."""
+    from . import ptyhost, termsess
+    data = termsess.replay(key, pane)
+    try:
+        st = termsess.read_state(termsess.pane_path(key, pane))
+    except Exception:  # noqa: BLE001 - the size is an extra: without it the replay is sent as before
+        st = {}
+    return view_parts(data, sizes_of(st), len(data) >= ptyhost.RING)

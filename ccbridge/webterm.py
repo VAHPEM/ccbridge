@@ -363,10 +363,9 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
     from . import ptyhost
     conn = termsess.attach(key, pane)
     if conn is None:                                  # not running: what it left, its end, then close
-        try:
-            data = termframe.last_frame(termsess.replay(key, pane))   # its last screen, input modes off
-            if data:
-                ws.send_binary(data)
+        try:          # its last screen, input modes off, at the size it was drawn (size text frames between)
+            for part in termframe.stopped_view(key, pane):
+                ws.send_text(part) if isinstance(part, str) else ws.send_binary(part)
         except termws.Closed:
             pass
         _exit_frame(ws, termsess.status(key, pane))

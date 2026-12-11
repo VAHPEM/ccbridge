@@ -82,7 +82,7 @@ class EurekaBase(TaskBase):
 
     def experiment(self, question="Is new faster?", rule=True, **kw):
         more = [x for k, v in kw.items() for x in (f"--{k.replace('_', '-')}", v)]
-        out = self.ok("req", "new", "--repo", self.repo, "--kind", "experiment", "--question", question,
+        out = self.ok("req", "new", "--repo", self.repo, "--title", "t", "--kind", "experiment", "--question", question,
                       "--decision", "switch?", "--from-task", self.anchor(), "--default", "keep current", *more)
         rid = out.split()[0] if out.startswith("REQ-") else out.split()[1]
         if rule:

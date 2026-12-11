@@ -141,7 +141,7 @@ def halting(fn, *a):
 def status():
     d = read()
     try:
-        wait = [{k: w[k] for k in ("repo", "pane", "why")} for w in _parts().waiting(d)]
+        wait = [dict({k: w[k] for k in ("repo", "pane", "why")}, **_parts().display(w)) for w in _parts().waiting(d)]
     except Exception as e:  # noqa: BLE001 - the state itself is still worth showing
         wait = [{"repo": None, "pane": None, "why": f"could not look: {type(e).__name__}: {e}"[:200]}]
     return {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "stopped": d["stopped"],

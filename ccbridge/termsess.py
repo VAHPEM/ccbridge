@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, eureka_ids, proctree, ptyhost, termrecord
+from . import config, eureka_ids, proctree, ptyhost, termframe, termrecord
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
@@ -241,6 +241,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                                                       "repo": os.path.realpath(str(repo_path)),
                                                       "cols": cols, "rows": rows, "prelude":
                                                       base64.b64encode(prelude or b"").decode("ascii"),
+                                                      "prelude_sizes": termframe.sizes_of(old) if prelude else [],
                                                       **({"role": "eureka"} if kind(pane) == "eureka" else {})})
             if kind(pane) == "eureka":                # spec.json is unlinked by the host once read: the role stays here
                 ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path)),

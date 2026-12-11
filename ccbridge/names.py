@@ -277,6 +277,9 @@ def resolve(text, *, repo=None):
     else:
         where = given or repo or _repo_here() or _repo_of_caller()
         if not where:
+            one = {t for k, v in keys.items() if ":" in k and k.rsplit(":", 1)[1] == key.lower() for t in v}
+            if len(one) == 1:           # outside any repo: a ref held by exactly one repo is that one
+                return next(iter(one))
             c = _cands(keys, key)
             raise RefError(f"{text}: say which repo, e.g. ccbridge:{key}" + (f"; candidates: {', '.join(c)}" if c else ""))
         rks = {r.lower() for r in _rks(where)}
@@ -352,6 +355,14 @@ def owner_label(identity, *, repo=False):
         last = max(owned, key=lambda x: (str(x[2].get("finished") or x[2].get("updated") or ""), _pn(x[1])))
         return "✓ " + pre(last[1]) + label(last[0])
     return f"{pane.group('repo')} · pane {pane.group('n')}" if pane else f"app {app}"
+
+
+def open_plans(identity):
+    """Short names ("P3") of the open plans `identity` owns, by number, as `owner_label` joins them (Eureka names)."""
+    ident = str(identity or "")
+    live = [i for tid, i in _plans() for d in [_dossier(tid)]
+            if d.get("owner") == ident and d.get("status") not in names_store.FINAL]
+    return [i["plan"] for i in sorted(live, key=_pn)]
 
 
 def _joined(live, repo):

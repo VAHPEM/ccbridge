@@ -32,7 +32,7 @@
       return false;
     }
     function sendSize(p, force) {
-      if (!p.term || !p.ws || !p.opened) return;
+      if (!p.term || !p.ws || !p.opened || p.fixed) return;          // a sized replay: never reflowed
       const sz = p.term.fit() || {};
       const cols = clampSize(sz.cols);
       const rows = clampSize(sz.rows);
@@ -46,7 +46,7 @@
       p.fitTimer = env.setTimeout(() => {
         p.fitTimer = null;
         if (!alive(p) || !p.term) return;
-        if (p.ws && p.opened) sendSize(p, false); else p.term.fit();
+        if (p.ws && p.opened) sendSize(p, false); else if (!p.fixed) p.term.fit();   // a sized replay: never reflowed
       }, FIT_MS);
     }
     function scheduleReconnect(p) {
@@ -78,20 +78,56 @@
       p.view = null;
       if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
     }
+    /** The terminal back to the card's size after a sized replay (a start, a new view). */
+    function unfix(p) {
+      p.shown = null;
+      if (!p.fixed) return;
+      p.fixed = null;
+      if (p.body) p.body.setAttribute("data-fixed", "");
+      if (p.term) p.term.fit();
+    }
+    /** A stopped pane's replay, written at the sizes it was drawn at: from the first {"type": "size"} frame on, every
+     *  resize and write waits for xterm to parse what came before (write callbacks), the terminal takes the size (the
+     *  card scrolls, `data-fixed`; no fit reflows it until a start). `mine()` false: the rest is dropped. */
+    function sizedWriter(p, mine) {
+      let queue = null;
+      const step = (fn) => { queue = queue.then(() => (mine() ? fn() : null)); };
+      return {
+        size(m) {
+          if (!queue) queue = Promise.resolve();
+          step(() => {
+            p.fixed = { cols: m.cols, rows: m.rows };
+            if (p.body) p.body.setAttribute("data-fixed", "1");   // board.css: the card scrolls
+            p.term.resize(m.cols, m.rows);
+          });
+        },
+        write(b) {
+          if (queue) step(() => new Promise((done) => p.term.write(b, done)));
+          else p.term.write(b);
+        },
+      };
+    }
     /** A stopped pane's last screen: webterm.bridge's not-running branch sends its trimmed replay (input modes off),
      *  then closes. One socket per call (repo opening, a card added by the poll), never reopened and never `p.ws`:
-     *  no key, paste, mouse or resize is sent on it, and a start's own socket (attach) closes it and resets. */
+     *  no key, paste, mouse or resize is sent on it, and a start's own socket (attach) closes it and resets.
+     *  A text frame {"type": "size"} (termframe.view_parts) comes before the bytes drawn at that size: the terminal
+     *  takes that size (the card scrolls; no fit reflows it until a start) once xterm parsed what came before, so
+     *  cursor-addressed frames land where the pane drew them. Its exit frame changes nothing: the list says. */
     function view(p) {
       if (!alive(p) || !p.term || p.ws || p.view || p.busy || p.state === "running" || !WS) return;
       let ws;
       try { ws = new WS(wsUrl(win.location, p.key, p.def.pane)); } catch (e) { return; }
       ws.binaryType = "arraybuffer";
       p.view = ws;
-      ws.addEventListener("open", () => { if (p.view === ws) p.term.reset(); });
-      ws.addEventListener("message", (ev) => {           // a text frame (its exit) changes nothing: the list says
-        if (p.view !== ws || p.ws || p.state === "running" || !p.term) return;
-        const b = bytes(ev.data);
-        if (b) p.term.write(b);
+      const mine = () => p.shown === ws && !p.ws && p.state !== "running" && !!p.term;
+      const out = sizedWriter(p, mine);
+      ws.addEventListener("open", () => { if (p.view === ws) { unfix(p); p.term.reset(); p.shown = ws; } });
+      ws.addEventListener("message", (ev) => {
+        if (p.view !== ws || !mine()) return;
+        const d = ev.data;
+        if (isStr(d)) { const m = parseServerText(d); if (m && m.type === "size") out.size(m); return; }
+        const b = bytes(d);
+        if (b) out.write(b);
       });
       ws.addEventListener("close", () => { if (p.view === ws) p.view = null; });
     }
@@ -114,21 +150,28 @@
           // The server replays the pane's buffer (no doubled output), and before it the modes set earlier that are
           // still on (ptymodes: mouse tracking, so the wheel reaches Claude). The page adds no mode of its own: it
           // cannot know what the program turned off while the repo was not open.
+          unfix(p);
           p.term.reset();
+          p.shown = ws;
           setMsg(p, "");
           sendSize(p, true);
         });
+        // A size frame: the host was gone when this socket reached the server (webterm.bridge's stopped branch), so
+        // the rest is the stopped replay: written at its recorded size like view(), and no resize is sent on it.
+        // Queued steps outlive the socket (its exit and close come before xterm parsed the bytes): owned by p.shown, which
+        // the next socket's open (this one's, view()'s) takes over.
+        const out = sizedWriter(p, () => p.shown === ws && (!p.ws || p.ws === ws) && !!p.term);
         ws.addEventListener("message", (ev) => {
           if (p.ws !== ws) return;
           const d = ev.data;
           if (isStr(d)) {
             const m = parseServerText(d);
             if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
+            else if (m && m.type === "size") out.size(m);
             return;
           }
           const b = bytes(d);
-          if (!b) return;
-          p.term.write(b);
+          if (b) out.write(b);
         });
         ws.addEventListener("close", () => {
           if (p.ws !== ws) return;                  // closed on purpose (stop, close, repo switch, leaving the tab)

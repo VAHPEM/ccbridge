@@ -223,6 +223,9 @@ class TestResolve(NamesBase):
         here = os.getcwd()
         self.addCleanup(os.chdir, here)
         os.chdir(self.tmp)
+        other = self.repo_dir("elsewhere")                             # P3 in two repos: still ask which
+        for i in range(3):
+            self.plan(f"other {i}", repo=other)
         with mock.patch.object(orch_ident, "whoami", return_value=("unknown", None, "unknown")):
             with self.assertRaises(names.RefError) as e:
                 names.resolve("P3")

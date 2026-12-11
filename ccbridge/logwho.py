@@ -82,8 +82,18 @@ _who, _who_lock = {}, threading.Lock()
 
 def orch_display(identity, repo=False):
     """THE name the Log tab shows for an orchestrator identity (`repo=True`: where repos mix, the repo too):
-    `names.owner_label` (one seam: every shown identity)."""
-    return names.owner_label(identity, repo=repo) if isinstance(identity, str) else ""
+    `names.owner_label` (one seam: every shown identity); the Eureka `<repo>/eureka`: `eureka_names.identity_name`."""
+    if not isinstance(identity, str):
+        return ""
+    if identity.endswith("/eureka"):
+        from . import eureka_names
+        try:
+            got = eureka_names.identity_name(identity)
+        except Exception:  # noqa: BLE001 - a broken REQ store: the plain name below
+            got = None
+        if got:
+            return got
+    return names.owner_label(identity, repo=repo)
 
 
 def task_display(task_id):

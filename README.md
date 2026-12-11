@@ -978,6 +978,9 @@ recorded its end. The recover pass resumes each lost job by itself, **once per b
 - **Summary**: one Log-tab line and one notification when it resumed, capped or held anything, or found orphan plans:
   `restart <time>: N jobs resumed, M waiting (<why>), K capped; orphan plans: <ids>`. Off: config
   `recover_after_boot=false`.
+- **Panes first**: a merge queue about to start a batch waits while this boot's panes are still being restored
+  (not held), re-checking every 30 s for at most `mergeq_restore_wait_max_min` (20) min (then it starts, logged);
+  `merge status` says `waiting for pane restore (N pending, up to M min)`; a running batch is never paused.
 
 ## Single jobs (no beacon)
 

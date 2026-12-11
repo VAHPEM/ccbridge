@@ -88,6 +88,8 @@ def merge_status(repo=None):
                    + f"; flakes {st.get('flakes', 0)}")
         for i, e in enumerate(st["queue"], 1):
             out.append(f"  {i}. {e['task']} (enqueued {e.get('enqueued')})")
+        if alive and (st.get("restore_wait") or {}).get("text"):         # mergeq_yield: before a batch starts
+            out.append(f"  {st['restore_wait']['text']}")
         b = st.get("running")
         if b:
             out.append(f"  running batch {b.get('id')}: {', '.join(b.get('tasks') or [])} on base "

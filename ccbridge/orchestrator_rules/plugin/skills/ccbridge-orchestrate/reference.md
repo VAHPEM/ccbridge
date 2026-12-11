@@ -90,6 +90,18 @@ A brief (Goal / Context / Scope / Targets / Done when / Hints) and
 ## 11. What a rename does from the repo's own pane
 A detached helper stops the repo's panes, moves the folder and migrates pane state and conversations.
 
+## 16. Heads-ups between orchestrators
+- One thread per collision: the first heads-up for two tasks (per kind) is its root; a later one in the same thread
+  names only what is new (new shared files, a new hold). The root's `needs_reply` lists both owners; any message of
+  yours in the thread (`orch msg <other> "..." --re <any message of it>`; the options go anywhere) answers it. Until
+  then `tick`, `watch` and `orch inbox` show `reply needed: <subject>`; after `heads_up_reply_min` (15) minutes one
+  reminder, then one every `heads_up_reply_repeat_min` (60), until both answered or one task closed.
+- An agreement is between orchestrators; the merge queue and the start arbiter (plan priority, aging 30 min, FIFO
+  inside a level) still run in their own order: the one that waits does not `task continue` or
+  `merge enqueue` before its turn, and brings main in after, as agreed.
+- *Slot wait* (your task waited `heads_up_slot_wait_min` for a job slot, or you run most slots): information only,
+  one thread per owner. Never about two tasks of one owner, plans, review copies or closed tasks.
+
 ## 14. Eureka pane trouble
 `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a turn and works another REQ): a trust
 or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart

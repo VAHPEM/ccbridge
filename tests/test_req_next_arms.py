@@ -13,6 +13,7 @@ from test_eureka_cli import RULE, _file, _task, env, run  # noqa: E402,F401 - en
 from test_plan_decisions import DecisionsBase  # noqa: E402
 
 from ccbridge import cli_watch, config, eureka_store as store, orch_decisions, orchestrator  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 
 ARMS = [{"name": "threshold", "value": 1.4, "why": "past the +10 target", "extra": "ignored"},
         {"name": "threshold-2", "value": 2.0}]
@@ -136,9 +137,9 @@ class TestPlanStep(DecisionsBase):
         self.assertEqual(list(got), [key])
         self.assertIn(f"decision {t.id}: P1 is marked {rid}: req_follow_up: inconclusive, next arms t=1.6", got[key])
         out = self.tick_out()
-        self.assertIn(f"{t.id}: 1 decision warning(s)", out)
+        self.assertIn(f"{orch_board.named(t.id)}: 1 decision warning(s)", out)
         self.assertIn(f"P1 is marked {rid}: req_follow_up", out)
-        self.assertIn(f"{t.id}: 1 decision warning(s)", self.ok("board"))
+        self.assertIn(f"{orch_board.named(t.id)}: 1 decision warning(s)", self.ok("board"))
         lines = []
         cli_watch.watch(config.load(), rounds=2, window=False, out=lines.append, sleep=lambda s: None)
         self.assertEqual(len([ln for ln in lines if f"P1 is marked {rid}: req_follow_up" in ln]), 1, lines)

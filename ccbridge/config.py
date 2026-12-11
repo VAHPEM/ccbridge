@@ -90,7 +90,7 @@ DEFAULTS = {
     "mergeq_restore_wait_max_min": 20,  # mergeq_yield: minutes per boot a new batch waits for a pending pane restore
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
-    "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
+    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120,     # reminders; auto round
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
     "review_min_lines": 100,

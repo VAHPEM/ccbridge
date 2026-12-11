@@ -20,6 +20,7 @@ from test_ccbridge import ROOT  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import jobs, resources, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
@@ -384,12 +385,12 @@ class TestResourceCli(ResBase):
         self.assertIn("utm  (", out)
         self.assertIn("  free", out)                                  # utm: nobody holds it, B waits for it
         board = self.cc("board").stdout
-        line = [ln for ln in board.splitlines() if ln.strip().startswith(b.id)][0]
+        line = [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(b.id))][0]
         self.assertIn("queued", line)
         self.assertIn(f"holds utm,{R}", line)
         self.assertIn(f"waiting for {R} (held by {a.id}, job {ja.id})", line)
         self.assertNotIn(f"  {b.id}: ", board)                        # not in NEEDS YOU
-        self.assertIn(f"holds {R}", [ln for ln in board.splitlines() if ln.strip().startswith(a.id)][0])
+        self.assertIn(f"holds {R}", [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(a.id))][0])
         self.release("a")
         self.wait_job(a)
         out = self.cc("resources").stdout
@@ -410,7 +411,7 @@ class TestResourceFifo(ResBase):
         self.assertIn(f"queued: waiting for {R}: {b.id} queued earlier", p.stdout)
         board = self.cc("board").stdout
         self.assertIn(f"waiting for {R}: behind {b.id} (normal)",           # the arbiter's order (equal levels: FIFO)
-                      [ln for ln in board.splitlines() if ln.strip().startswith(c.id)][0])
+                      [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(c.id))][0])
         self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: behind {b.id} (normal); "
                       "normal -> high in ", self.cc("resources").stdout)
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")}).stdout

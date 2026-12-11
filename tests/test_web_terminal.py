@@ -1213,7 +1213,7 @@ class TermPlansList(unittest.TestCase):
                                        ["BUTTON", "button", "Plans of mast", ["1"], 1],
                                        ["BUTTON", "button", "Plans of labhand", [], 1]])     # no badge at 0
         self.assertEqual(out["hash"], "#/terminal")                   # never selects the repo
-        self.assertEqual(out["panes"], [])                            # never starts panes
+        self.assertEqual(out["panes"], ["/api/term/panes?repo=ccbridge"])   # one read (its plan labels), never a start
         self.assertEqual(out["cards"], 0)
         self.assertTrue(out["open"])
         self.assertEqual(out["focusIn"], 1)

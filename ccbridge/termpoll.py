@@ -15,8 +15,9 @@ directory walk, no git, no JSON parse. It also rides on the 404 of a repo that i
 deleted): the page re-reads the list and follows a rename (`renamed_from`). Standard library only."""
 import hashlib
 import os
+import re
 
-from . import termctx, termidle, termscan, termsess, termwait
+from . import names, termctx, termidle, termscan, termsess, termwait
 
 
 def repos_version():
@@ -55,6 +56,68 @@ def panes_answer(key, repo_path, listing=()):
             panes = [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]
     except (termsess.TermError, OSError) as e:
         return 500, {"error": f"{type(e).__name__}: {e}"[:300]}
-    return 200, {"repo": key, "panes": panes, "repos_version": repos_version(), "waiting": termwait.all_waiting(),
+    for e in panes:
+        e.update(pane_name(rp, e.get("pane")))
+    return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
+                 "waiting": termwait.all_waiting(),
                  "quiet": dict({key: None}, **termidle.states()),
                  "running": termidle.running(listing)}
+
+
+_JOINED = re.compile(r"^P[0-9]+(?: \+ P[0-9]+)+$")
+PLANS_MAX = 200
+
+
+def _repo_name(rp):
+    """The repo's name as identities carry it (`orch_ident.pane_of_dir`: basename of the realpath). `names` gets the
+    name, never the path: a path lookup reads the rename record on every call, the name only the cached index."""
+    real = os.path.realpath(rp)
+    return os.path.basename(real) or real
+
+
+def pane_name(rp, pane):
+    """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
+    gives it), all from `names` (index + the plans' task.json, each cached by its stat): `name` = `owner_label`,
+    `plans` = the full labels of its open plans when the name joins two or more ("P3 + P4"), else []. The shell (0)
+    and anything unknown: {} (the page keeps its own title). Never raises (a names failure: no name)."""
+    if not isinstance(pane, int) or not 1 <= pane <= 7:
+        return {}
+    repo = _repo_name(rp)
+    ident = f"{repo}/" + ("eureka" if pane == 7 else f"p{pane}")
+    try:
+        name = names.owner_label(ident)
+    except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
+        return {}
+    try:
+        plans = _joined_labels(names.owner_label(ident, repo=True), repo) if _JOINED.match(name) else []
+    except Exception:  # noqa: BLE001 - e.g. two repos of one name (RefError): the name alone, no hover list
+        plans = []
+    return {"name": name, "plans": plans}
+
+
+_PART = re.compile(r"^(?:(?P<repo>.+) )?(?P<p>P[0-9]+)$")
+
+
+def _joined_labels(full, home):
+    """Full labels of a joined name given with its repos ("beacon P1 + ccbridge P2 + P3", `owner_label(repo=True)`):
+    each P<n> is resolved in its own repo (the last one named before it), since a pane may own plans of other repos.
+    When any plan is outside the pane's repo `home`, every label names its repo ("beacon P1: ...", the spec's rule
+    where repos mix); else the plain "P<n>: <title>"."""
+    parts, where = [], None
+    for part in full.split(" + "):
+        m = _PART.match(part)
+        if not m or not (m.group("repo") or where):
+            raise ValueError(f"unexpected joined name {full!r}")
+        where = m.group("repo") or where
+        parts.append((where, m.group("p")))
+    mixed = any(r != home for r, _ in parts)
+    return [names.label(names.resolve(p, repo=r), repo=mixed) for r, p in parts]
+
+
+def plan_labels(rp):
+    """The Terminal plans panel's rows: [{"id", "label": "P<n>: <title>"}] of the repo in `names.plans_order` (running
+    first, then newest P first), at most PLANS_MAX; a names failure: []."""
+    try:
+        return [{"id": t, "label": names.label(t)} for t in names.plans_order(_repo_name(rp))[:PLANS_MAX]]
+    except Exception:  # noqa: BLE001 - the poll goes on; the panel then shows the board's titles
+        return []

@@ -131,6 +131,7 @@ def _from(rid, want, what):
 
 def req_take(req_id) -> dict:
     rid = store.resolve_req(req_id)
+    eureka_role.own(rid, "req take")        # a Eureka: its owner's REQ, oldest first, one at a time
     return store.transition(rid, "working", "eureka", "req take", _check=_from(rid, "submitted", "take"))
 
 
@@ -170,8 +171,8 @@ def req_cancel(req_id, why, actor) -> dict:
 def req_rule(req_id, rule_text) -> str:
     """Lock the decision rule of an open REQ (once; an experiment needs one, a discovery may lock one for the tests it
     runs, C2); submitted -> working. -> sha256 of rule.json."""
-    eureka_role.require("eureka", "req rule")
     rid = store.resolve_req(req_id)
+    eureka_role.require("eureka", "req rule", rid)
     try:
         rule = json.loads(rule_text or "")
     except ValueError as e:
@@ -242,8 +243,8 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
     `continue` (stopping early, on budget, may always be inconclusive); adopt / reject while it says `continue` (an
     intermediate look that did not decide) need the override too. Method judgment: no analysis; `evidence` (what was
     shown, who judged, the choice) is copied to evidence/judgment.md and the verdict is free."""
-    eureka_role.require("eureka", "req result")
     rid = store.resolve_req(req_id)
+    eureka_role.require("eureka", "req result", rid)
     if verdict not in VERDICTS:
         raise OrchestratorError(f"--verdict must be one of {', '.join(VERDICTS)}")
     _text(result_md, "result.md")

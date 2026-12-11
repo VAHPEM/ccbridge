@@ -37,7 +37,7 @@
         T = mod.createTerm(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
           setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, onChange: () => { S.dirty = true; render(); },
           go: (key) => navigate({ view: "terminal", term: key }, true),
-          plans: { count: openPlanCount, open: (repo) => openPlans(repo) },
+          plans: { count: openPlanCount, open: (repo, extra) => openPlans(repo, extra) },
           loginSecret: termSecret }));
         termSecret = null;
       }).catch(() => { Tfail = true; }).then(() => { Tloading = false; S.dirty = true; render(); });

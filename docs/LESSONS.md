@@ -1238,3 +1238,18 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
   DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
   refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.
+- **Stop all / Restart all (P51, 11 Dec): five traps.**
+  - A new web file broke the queue's whole suite: `web/control.js` was not in `tests/test_board_split.py`'s pinned file
+    list (batch b204). **Rule:** an add-on file the board boots without goes in `ADDON_JS` (`tests/test_web_board.py`),
+    with a test that the board still boots without it; a real board file keeps "boot needs every file".
+  - `utmctl list` exits 0 even when macOS refuses Automation (OSStatus -1743); the error is on stderr, the VM list on
+    stdout. **Rule:** match the error on stderr only, so a VM whose name holds the phrase is still listed and stopped
+    (`stopall_vms.py`, `tests/test_stopall_tcc.py`). The line is non-fatal and names System Settings > Privacy &
+    Security > Automation.
+  - A warning the server computes must reach the page: the -1743 line was in the API result but `web/control.js`
+    dropped it, so Ve would not see why the VMs did not stop (`test_control_dialog_warnings_shown`).
+  - An integration test must fail when the real check is removed: the pane-start refusal under Stop all came from the
+    test's own fake `termsess.start`, not the real lock check (`test_control_integration_stop_locks_restart_unlocks`).
+  - Orphan handoff suggests only pane owners whose host is gone: an app chat survives a Mac restart
+    (app:restart-recovery was listed orphaned at 09:28 while working), so app-chat and legacy owners are never
+    suggested (`orch_handoff.py`, `tests/test_plan_handoff.py`).

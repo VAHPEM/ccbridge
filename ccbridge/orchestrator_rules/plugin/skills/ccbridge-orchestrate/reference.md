@@ -110,7 +110,9 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - Permission rules under `dontAsk`: allow `Edit(//f)`, not `Write(//f)`; `//` is absolute, `/` relative to the
   settings source; `--setting-sources ""` drops user / project / local settings; no prompt right after `--tools`.
 - Desktop Commander waits: under 120 s each (140 s drops the bridge); poll output files.
-- One contract split across parallel tasks: an integration check with nothing faked before live acceptance.
+- One feature split across parallel tasks: fix the contract first (function names, JSON shapes, endpoint) and let each side
+  import the other lazily, so they merge in any order; then one integration task WITHOUT fakes proves the joins (it found
+  the -1743 handling and an empty restart label).
 - A reviewer's demo of a contract you then change cannot be the verify: write a test-based one.
 - A spec that touches a capped file (size-capped rules, CLAUDE.md) states the caps and whether they may move; check
   the worker kept every other rule (a phrase list before and after).
@@ -133,3 +135,8 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
 - A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
 - An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.
+- Before `merge enqueue`, predict the merge from the WHOLE working tree (temporary index, `git add -A` minus the beacon
+  wiring, `git merge-tree --write-tree`), not the index alone (that missed a board.js conflict); run the targeted tests on it, both pythons.
+- `merge enqueue` is refused while the task is inside a running batch that is bisecting: wait for its merge_failed, enqueue again.
+- A worker that marked problems blocked: `reopen` them before `task continue`, else the job ends in 0 s.
+- A CLAUDE.md near its byte cap conflicts at every main move: each catch-up round re-runs `tests/test_claude_md.py` in its verify.

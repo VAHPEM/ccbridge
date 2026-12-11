@@ -185,6 +185,12 @@ def _log(cfg, text, level="info"):
         print(f"stopall: log: {type(e).__name__}: {e}", file=sys.stderr)
 
 
+def _warn(errors):
+    """-> (errors, warnings): a VM look macOS refused (Automation, -1743) is a warning, never a failure."""
+    w = [e for e in errors if e == getattr(_parts(), "AUTOMATION", None)]
+    return [e for e in errors if e not in w], list(dict.fromkeys(w))
+
+
 def _count(got):
     return ", ".join(f"{len(got[k])} {k if k != 'merge' else 'merge batches'}" for k in KINDS)
 
@@ -195,7 +201,8 @@ def stop_all(by, *, dry_run=False):
     p, cfg = _parts(), config.load()
     if dry_run:
         found, errors = p.find(cfg)
-        return {"stopped": {k: [p.public(k, x) for x in found[k]] for k in KINDS}, "errors": errors}
+        errors, warns = _warn(errors)
+        return {"stopped": {k: [p.public(k, x) for x in found[k]] for k in KINDS}, "errors": errors, "warnings": warns}
     from . import resources
     t = _now()
 
@@ -208,7 +215,7 @@ def stop_all(by, *, dry_run=False):
     got, errors = p.stop_everything(cfg)
     more, errs2 = p.stop_everything(cfg, only="jobs")        # a job whose start raced the lock
     got["jobs"] += [j for j in more["jobs"] if _ident(j) not in [_ident(x) for x in got["jobs"]]]
-    errors += errs2
+    errors, warns = _warn(errors + errs2)
 
     def done(d):
         d["seq"] = n = _seq(d) + 1                 # Restart all keeps what a Stop all after its start stopped again
@@ -219,13 +226,14 @@ def stop_all(by, *, dry_run=False):
         d.update(state="stopped", errors=errors[-50:])
     _update(done)
     _log(cfg, f"Stop all by {by}: {_count(got)} stopped; nothing starts until Restart all"
-         + (f"; {len(errors)} error(s)" if errors else ""), "warn" if errors else "info")
+         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused"
+                                                               if warns else ""), "warn" if errors or warns else "info")
     for x in [x for x in got["panes"] if x.get("own")]:   # typed in a pane: that pane last (this process ends too)
         try:
             p.stop_own(x)
         except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped already
             errors.append(f"{p.label('panes', x)}: {type(e).__name__}: {e}"[:300])
-    return {"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors}
+    return {"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors, "warnings": warns}
 
 
 # --- Restart all --------------------------------------------------------------------------------------------------
@@ -277,6 +285,9 @@ def restart_all(by, *, dry_run=False):
                 state, why = "failed", f"{type(e).__name__}: {e}"
             if state == "failed":
                 errors.append(f"{what}: {why}"[:300])
+                continue
+            if state == "kept":                    # not started, not failed (macOS Automation): the next one tries
+                skipped.append({"what": what, "why": why})
                 continue
             gone[kind].append(_ident(x))           # started, or nothing to start: no longer Stop all's to bring back
             if state == "started":

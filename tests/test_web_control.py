@@ -399,6 +399,31 @@ class ControlPage(unittest.TestCase):
         self.assertIn("Could not read what it would stop: stop / restart all: OSError", out["body"])
         self.assertTrue(out["ok"] and out["close"])
 
+    def test_control_dialog_warnings_shown(self):
+        # a VM look macOS refused (Automation, -1743) is a warning, not an error: the dialog and the result still say it
+        out = page("""
+          const W = "lab VMs: macOS refused Automation (-1743) to the process running this; allow it in System Settings";
+          const t = await start("#/");
+          const pre = { stopped: { jobs: [], panes: [], merge: [], vms: [] }, errors: [], warnings: [W] };
+          t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: pre }) };
+          t.btn("Stop all").click(); await H.settle();
+          const stopPre = txt(t.dlg().byClass("ctlbody")[0]);
+          t.S.fail = { status: 200, body: Object.assign({}, pre) };
+          t.dbtn("Stop all").click(); await H.settle();
+          const stopRes = txt(t.dlg().byClass("ctlbody")[0]);
+          t.dbtn("Close").click(); await H.settle();
+          t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: { started: {}, skipped: [], errors: [], warnings: [W] } }) };
+          t.btn("Restart all").click(); await H.settle();
+          const rsPre = txt(t.dlg().byClass("ctlbody")[0]);
+          t.S.fail = { status: 200, body: { started: {}, skipped: [], errors: [], warnings: [W], handoffs: [] } };
+          t.dbtn("Restart all").click(); await H.settle();
+          return { stopPre, stopRes, rsPre, rsRes: txt(t.dlg().byClass("ctlbody")[0]) };
+        """)
+        for k in ("stopPre", "stopRes", "rsPre", "rsRes"):
+            self.assertIn("Note:", out[k] or "", k)
+            self.assertIn("macOS refused Automation", out[k] or "", k)
+            self.assertNotIn("Error", out[k] or "", k)
+
     def test_control_dialog_no_native_dialogs_in_web(self):
         for name in os.listdir(WEB):
             if not name.endswith(".js"):

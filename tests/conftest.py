@@ -121,3 +121,39 @@ def _term_real_home_guard():
     if left or new:
         pytest.fail(f"Terminal guard (L1): pane hosts left running {left}; new entries in the real "
                     f"~/.ccbridge/term {sorted(new)}", pytrace=False)
+
+
+class _NoBackgroundOS:
+    """`stopall_bg.osl` in tests: this Mac's processes and launchd jobs are never looked at, signalled or started."""
+
+    def ps(self, env=True):
+        return {}
+
+    def launchctl(self, args):
+        return (0, "PID\tStatus\tLabel\n", "") if list(args) == ["list"] else (None, "", "test: no real launchctl")
+
+    def procargs(self, pid):
+        return None
+
+    def files(self, pid):
+        return {}
+
+    def uid(self):
+        return 501
+
+    def kill(self, pid, sig):
+        raise AssertionError("test: a real kill from stopall_bg")
+
+    killpg = kill
+
+    def spawn(self, argv, cwd, env, out, err):
+        raise AssertionError("test: a real start from stopall_bg")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_background_work(monkeypatch):
+    """Stop all's background-work layer (`stopall_bg.osl`) and its safe-stop driver (`stopall_safe.spawn_driver`) are
+    the host's: a test that wants them injects its own fake (never a real kill, launchctl call or detached driver)."""
+    from ccbridge import stopall_bg, stopall_safe
+    monkeypatch.setattr(stopall_bg, "osl", _NoBackgroundOS())
+    monkeypatch.setattr(stopall_safe, "spawn_driver", lambda: None)

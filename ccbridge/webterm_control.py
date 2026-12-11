@@ -4,7 +4,8 @@
 cookie, `X-CCB-Token` (GET too: it reveals plans and panes).
 GET -> `{**stopall.status(), "orphans": orch_handoff.orphans()}`; `?preview=stop` adds `"preview":
 stopall.stop_all(BY, dry_run=True)`, `?preview=restart` `stopall.restart_all(BY, dry_run=True)`; another preview: 400.
-POST {"action": "stop"} -> `stop_all(BY)`; {"action": "restart", "adopt": [plan ids]} -> `restart_all(BY)`, then
+POST {"action": "stop", "mode": "safe" | "now"} -> `stop_all(BY, mode=...)` (default safe; while a safe stop waits,
+GET's "stopping" has the deadline and what still runs); {"action": "restart", "adopt": [plan ids]} -> `restart_all(BY)`, then
 `handoff(p, BY)` per adopted plan, answered as "handoffs". Every adopted id must be listed by `orphans()` (checked
 before anything runs: else 400, nothing done); an unknown action or field: 400. POST is refused inside a worker
 (`refuse_inside_worker`: 403). `stopall` (T1) and `orch_handoff` (T2) are imported inside the handler (they may not be
@@ -15,7 +16,8 @@ BY = "board"
 ACTIONS = ("stop", "restart")
 PREVIEWS = ("stop", "restart")
 ADOPT_MAX = 100
-FIELDS = ("action", "adopt")
+FIELDS = ("action", "adopt", "mode")
+MODES = ("safe", "now")
 
 
 def _mods():
@@ -50,6 +52,9 @@ def route(h, method):
                 not all(isinstance(p, str) and p for p in adopt):
             send(h, 400, {"error": "adopt: a list of plan ids (restart only)"})
             return True
+        if "mode" in doc and (act != "stop" or doc["mode"] not in MODES):
+            send(h, 400, {"error": "mode: safe | now (stop only)"})
+            return True
         from . import orch_base
         try:
             orch_base.refuse_inside_worker()
@@ -79,7 +84,7 @@ def route(h, method):
             elif preview == "restart":
                 out["preview"] = stopall.restart_all(BY, dry_run=True)
         elif doc["action"] == "stop":
-            out = dict(stopall.stop_all(BY))
+            out = dict(stopall.stop_all(BY, **({"mode": doc["mode"]} if "mode" in doc else {})))   # default: safe
         else:
             adopt = list(dict.fromkeys(doc.get("adopt", [])))
             if adopt:

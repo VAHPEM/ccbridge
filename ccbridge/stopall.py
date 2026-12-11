@@ -5,8 +5,8 @@ from `delete`, `resurrect` brings a saved list back). The parts (what runs, how 
 
 - **State** `<home>/stopall.json` {"state": running | stopping | stopped | restarting, "since" (ISO), "since_ts",
   "by", "stopped": {"jobs": [{job, task}], "panes": [{repo, pane, key, mid, armed}], "merge": [{repo, batch, name}],
-  "vms": [name]}, "errors", "last_restart"}: this module is its one writer (atomic `jobs.write_json` under
-  `stopall.lock`). What a Restart all could not start stays listed for the next one.
+  "vms": [name], "bg": [item]}, "safe" (while a safe stop waits), "errors", "last_restart"}: this module is its one
+  writer (atomic `jobs.write_json` under `stopall.lock`). What a Restart all could not start stays listed for the next.
 - **The lock**: `stopped()` is True from Stop all until Restart all clears it (state stopping / stopped). Every start
   path refuses then with `line()`: `refuse()` (OrchestratorError, CLI exit 2) in `jobs.new_job` (every job: task,
   plan, review, `--req`, `run` / `resume`, token audit), `create_task`, `continue_task`, `start_task`; `tick` / `watch`
@@ -15,10 +15,11 @@ from `delete`, `resurrect` brings a saved list back). The parts (what runs, how 
   `termrestart.restart`, `eureka_pane.server_restart`, `eureka_sched`; shells (pane 0) stay startable: Stop all
   leaves them running); the boot restore (`termrestore._gate`, `go`), `recover`. Read-only commands keep working.
 - **Stop all** (`stop_all`): the lock first, set under the start lock `resources.lock()` (a start that passed its check
-  has its meta written: it is seen), then at once (threads): every live job like `ccbridge stop`, every Claude Code /
-  Eureka pane (`termsess.stop`: kept in the intended record, session ids kept), the merge queue's running batch (its
-  suite tree killed; the runner puts it back at the queue's front and exits; main unchanged), the started UTM VMs
-  (shutdown request, VM_WAIT_S, forced stop). An error is recorded, never aborts the rest.
+  has its meta written: it is seen). Mode "safe" (default; `stopall_safe`): what is busy stops at the end of its turn,
+  forced at the deadline (`safe`). Mode "now" / that end, at once (threads): every live job like `ccbridge stop`, every
+  Claude Code / Eureka pane (`termsess.stop`: kept in the intended record, session ids kept), the merge queue's running
+  batch (its suite tree killed; back at the queue's front; main unchanged), the started UTM VMs (shutdown request,
+  VM_WAIT_S, forced stop), detached background work (`stopall_bg`). An error is recorded, never aborts the rest.
 - **Restart all** (`restart_all`): the lock cleared first (restarting, then running); one start at a time,
   SPACING_S apart, `bootinfo.memory_ok` before each (low: waits up to MEM_WAIT_S, then it and the rest are skipped
   with the reason); no suite wait, no hold window. Order: the VMs, the panes, the jobs, the merge runners with work,
@@ -36,7 +37,8 @@ from . import config
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
 STATES = ("running", "stopping", "stopped", "restarting")
 LOCKED = ("stopping", "stopped")
-KINDS = ("jobs", "panes", "merge", "vms")
+KINDS = ("jobs", "panes", "merge", "vms", "bg")       # bg: detached background work (`stopall_bg`)
+MODES = ("safe", "now")                                # safe: `stopall_safe` (the default); now: everything at once
 SPACING_S, MEM_WAIT_S, MEM_POLL_S = 10.0, 120.0, 15.0      # config restart_all_spacing_s, restart_all_mem_wait_s
 _now, _sleep = time.time, time.sleep
 parts = None                     # stopall_parts' contract; tests inject a fake
@@ -94,7 +96,7 @@ def read():
 
 
 def _update(fn):
-    from .jobs import write_json
+    from .stopall_bg import write_private as write_json     # 0600: background work's argv / cwd / env
     with _flock(LOCK):
         d = read()
         fn(d)
@@ -107,17 +109,32 @@ def stopped():
     return read()["state"] in LOCKED
 
 
+def cutting():
+    """True when running work is cut now: stopped, a Stop now, or a safe stop past its deadline (`halting`)."""
+    from . import stopall_safe
+    d = read()
+    return d["state"] == "stopped" or d["state"] == "stopping" and (not isinstance(d.get("safe"), dict)
+                                                                     or stopall_safe.expired(d))
+
+
 def _hhmm(d):
     ts = d.get("since_ts")
     return time.strftime("%H:%M", time.localtime(float(ts))) if isinstance(ts, (int, float)) else "?"
 
 
-def line():
-    """The one line every refused start and `tick` / `watch` / `board` show while stopped, else None."""
+def line(expire=False):
+    """The one line every refused start and `tick` / `watch` / `board` show while stopped, else None. `expire` (tick):
+    an expired safe stop's deadline is acted on first."""
+    if expire:
+        from . import stopall_safe
+        stopall_safe.expire()
     d = read()
     if d["state"] not in LOCKED:
         return None
-    return f"ccbridge is stopped since {_hhmm(d)} (Stop all by {d.get('by') or '?'}); `ccbridge restart-all` resumes"
+    s = d.get("safe") if d["state"] == "stopping" and isinstance(d.get("safe"), dict) else None
+    how = f"; safe stop, forced at {_hhmm({'since_ts': s.get('deadline_ts')})}" if s else ""
+    return (f"ccbridge is {'stopping' if s else 'stopped'} since {_hhmm(d)} (Stop all by {d.get('by') or '?'}{how}); "
+            "`ccbridge restart-all` resumes")
 
 
 def refuse():
@@ -129,23 +146,30 @@ def refuse():
 
 
 def halting(fn, *a):
-    """`fn(*a)` (the merge runner's suite) between two looks at the lock: stopped before or after -> Halt."""
-    if stopped():
+    """`fn(*a)` (the merge runner's suite) between two looks at the lock: cut before or after -> Halt (a safe stop
+    lets a running batch finish inside its window: `cutting`)."""
+    if cutting():
         raise Halt()
     out = fn(*a)
-    if stopped():
+    if cutting():
         raise Halt()
     return out
 
 
 def status():
+    from . import stopall_bg, stopall_safe
+    stopall_safe.expire()                          # an expired deadline is acted on by the board's poll
     d = read()
     try:
         wait = [dict({k: w[k] for k in ("repo", "pane", "why")}, **_parts().display(w)) for w in _parts().waiting(d)]
     except Exception as e:  # noqa: BLE001 - the state itself is still worth showing
         wait = [{"repo": None, "pane": None, "why": f"could not look: {type(e).__name__}: {e}"[:200]}]
-    return {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "stopped": d["stopped"],
-            "waiting": wait}
+    out = {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "waiting": wait,
+           "stopped": {k: [stopall_bg.public(x) if k == "bg" and isinstance(x, dict) else x for x in v]
+                       for k, v in d["stopped"].items()}}          # bg: never its env / argv record (board GET)
+    if d["state"] == "stopping":
+        out["stopping"] = stopall_safe.info(d)
+    return out
 
 
 def _iso(t):
@@ -169,6 +193,8 @@ def _seq(d):
 def _ident(x):
     if isinstance(x, str) or not isinstance(x, dict):
         return x
+    if x.get("kind") in ("launchd", "proc"):       # background work: its launchd label, else pid + start
+        return ("bg", x.get("label") if x["kind"] == "launchd" else f"{x.get('pid')}:{x.get('start')}")
     if x.get("job"):
         return x["job"]
     if "batch" in x:                               # a merge queue: by its name (a plan entry has no batch)
@@ -192,48 +218,147 @@ def _warn(errors):
 
 
 def _count(got):
-    return ", ".join(f"{len(got[k])} {k if k != 'merge' else 'merge batches'}" for k in KINDS)
+    names = {"merge": "merge batches", "bg": "background"}
+    return ", ".join(f"{len(got.get(k) or [])} {names.get(k, k)}" for k in KINDS)
 
 
 # --- Stop all -----------------------------------------------------------------------------------------------------
-def stop_all(by, *, dry_run=False):
-    """-> {"stopped": {jobs, panes, merge, vms}, "errors": [str]}. `dry_run`: what it would stop; changes nothing."""
+def _kinds(got):
+    return {k: list((got or {}).get(k) or []) for k in KINDS}
+
+
+def _out(p, got, errors, warns, **more):
+    return dict({"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors,
+                 "warnings": warns}, **more)
+
+
+def stop_all(by, *, dry_run=False, mode="safe"):
+    """-> {"stopped": {jobs, panes, merge, vms, bg}, "errors": [str], "warnings"} (+ "stopping": `stopall_safe.info`
+    while a safe stop waits). `mode` "safe" (the default, `stopall_safe`): the lock at once, what is at rest stops now,
+    what is busy at the end of its turn or at the deadline; "now": everything at once (also cuts a safe stop's wait).
+    `dry_run`: what it would stop ("busy": what a safe stop would wait for); changes nothing."""
+    if mode not in MODES:
+        raise ValueError("mode: safe | now")
+    from . import resources, stopall_safe
     p, cfg = _parts(), config.load()
     if dry_run:
         found, errors = p.find(cfg)
-        errors, warns = _warn(errors)
-        return {"stopped": {k: [p.public(k, x) for x in found[k]] for k in KINDS}, "errors": errors, "warnings": warns}
-    from . import resources
+        found, (errors, warns) = _kinds(found), _warn(errors)
+        busy = (getattr(p, "busy", None) or (lambda c, f: []))(cfg, found) if mode == "safe" else []
+        return _out(p, found, errors, warns, mode=mode, grace_min=stopall_safe.grace_s(cfg) / 60.0,
+                    busy=[{"kind": k, "what": p.label(k, x), "why": why} for k, x, why in busy])
     t = _now()
+    end = t + stopall_safe.grace_s(cfg)
 
     def lock(d):
         if d["state"] not in LOCKED:
             d.update(since=_iso(t), since_ts=t, by=str(by))
-        d.update(state="stopping")
+        keep = d["state"] == "stopping" and isinstance(d.get("safe"), dict)
+        if mode == "now":
+            d.pop("safe", None)                    # Stop now: a safe stop's wait is cut
+        elif not keep:
+            d["safe"] = {"mode": "safe", "by": str(by), "deadline_ts": end, "deadline": _iso(end), "busy": []}
+        d.update(state="stopping", seq=_seq(d) + 1, errors=[])   # marks: Restart all keeps what a later Stop all stops
     with resources.lock():           # no start is between its check and its meta now: every job started is seen
         _update(lock)
-    got, errors = p.stop_everything(cfg)
-    more, errs2 = p.stop_everything(cfg, only="jobs")        # a job whose start raced the lock
-    got["jobs"] += [j for j in more["jobs"] if _ident(j) not in [_ident(x) for x in got["jobs"]]]
-    errors, warns = _warn(errors + errs2)
-
-    def done(d):
-        d["seq"] = n = _seq(d) + 1                 # Restart all keeps what a Stop all after its start stopped again
-        marks = d["marks"] = {k: v for k, v in (d.get("marks") or {}).items() if isinstance(v, dict)}
-        for k in KINDS:
-            d["stopped"][k] = _add(d["stopped"][k], [p.public(k, x, keep=True) for x in got[k]])
-            marks.setdefault(k, {}).update({_key(x): n for x in got[k]})
-        d.update(state="stopped", errors=errors[-50:])
-    _update(done)
-    _log(cfg, f"Stop all by {by}: {_count(got)} stopped; nothing starts until Restart all"
-         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused"
-                                                               if warns else ""), "warn" if errors or warns else "info")
+    with stopall_safe.driving(True):     # one stepper at a time: a Stop now waits for a driver's step in flight
+        state, got, errors, warns = _step(p, cfg, by, first=True)
+    if state == "waiting":
+        stopall_safe.spawn_driver()
+    res = _out(p, got, errors, warns)
+    if state == "waiting":
+        res["stopping"] = stopall_safe.info(read())
     for x in [x for x in got["panes"] if x.get("own")]:   # typed in a pane: that pane last (this process ends too)
         try:
             p.stop_own(x)
         except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped already
             errors.append(f"{p.label('panes', x)}: {type(e).__name__}: {e}"[:300])
-    return {"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors, "warnings": warns}
+    return res
+
+
+def safe_step(by=None):
+    """One step of a safe stop (`stopall_safe.step`, under the drive lock). -> "done" | "waiting"."""
+    p, cfg = _parts(), config.load()
+    state, got, errors, _w = _step(p, cfg, by)
+    for x in [x for x in got["panes"] if x.get("own")]:
+        p.stop_own(x)
+    return state
+
+
+def _record(p, got, errors, final, busy=None):
+    def fn(d):
+        n = _seq(d)
+        marks = d["marks"] = {k: v for k, v in (d.get("marks") or {}).items() if isinstance(v, dict)}
+        for k in KINDS:
+            d["stopped"][k] = _add(d["stopped"][k], [p.public(k, x, keep=True) for x in got[k]])
+            marks.setdefault(k, {}).update({_key(x): n for x in got[k]})
+        d["errors"] = ([e for e in d.get("errors") or [] if isinstance(e, str)] + errors)[-50:]
+        if final:
+            d.pop("safe", None)
+            d["state"] = "stopped"
+        elif isinstance(d.get("safe"), dict):
+            d["safe"]["busy"] = busy or []
+    return _update(fn)
+
+
+def _step(p, cfg, by, first=False):
+    """-> (state, got, errors, warnings). Not stopping (a Restart all or a Stop now came first): "done", nothing."""
+    from . import stopall_safe
+    d = read()
+    if d["state"] != "stopping":
+        return "done", _empty(), [], []
+    by = by or d.get("by") or "?"
+    safe = d.get("safe") if isinstance(d.get("safe"), dict) else None
+    if safe is None or stopall_safe.expired(d):
+        return _stop_now(p, cfg, by, d, forced=safe is not None)
+    found, errors = p.find(cfg)
+    found = _kinds(found)
+    busy = (getattr(p, "busy", None) or (lambda c, f: []))(cfg, found)
+    if not busy:                                   # everything at rest: the rest stops as Stop now does
+        return _stop_now(p, cfg, by, d)
+    n, held = _seq(d), {(k, _key(x)) for k, x, _ in busy}
+    termed = {k for k, v in ((d.get("marks") or {}).get("bg") or {}).items() if v == n}
+    ready = {k: [x for x in found[k] if (k, _key(x)) not in held] for k in KINDS}
+    soft = [x for x in found["bg"] if _key(x) not in termed]       # SIGTERM once (launchd: removed): time to save
+    got, errs = p.stop_everything(cfg, found=ready) if any(ready.values()) else (_empty(), [])
+    got = _kinds(got)
+    if soft:
+        g2, e2 = p.stop_everything(cfg, found=dict(_empty(), bg=soft), soft=True)
+        got["bg"] += _kinds(g2)["bg"]
+        errs += e2
+    errors, warns = _warn(errors + errs)
+    rows = [{"kind": k, "what": p.label(k, x), "why": why} for k, x, why in busy]
+    _record(p, got, errors, False, rows)
+    if first:
+        _log(cfg, f"Stop all (safe) by {by}: {_count(got)} stopped at once; {len(rows)} still running (stopped at the "
+             f"end of their turn, at the latest {_hhmm({'since_ts': safe.get('deadline_ts')})}); nothing starts "
+             "until Restart all")
+    return "waiting", got, errors, warns
+
+
+def _stop_now(p, cfg, by, d, forced=False):
+    """Today's Stop all (mode now; the end of a safe stop): everything at once, then the jobs a start raced in."""
+    got, errors = p.stop_everything(cfg)
+    more, errs2 = p.stop_everything(cfg, only="jobs")         # a job whose start raced the lock
+    got, more = _kinds(got), _kinds(more)
+    got["jobs"] += [j for j in more["jobs"] if _ident(j) not in [_ident(x) for x in got["jobs"]]]
+    left = []
+    if forced:                                     # the deadline: background work still alive after its SIGTERM
+        try:
+            from . import stopall_bg
+            n = _seq(d)
+            left = stopall_bg.kill_left([x for x in d["stopped"]["bg"] if isinstance(x, dict) and
+                                         ((d.get("marks") or {}).get("bg") or {}).get(_key(x)) == n])
+        except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped
+            errors.append(f"bg: could not kill what was left: {type(e).__name__}: {e}"[:300])
+    errors, warns = _warn(errors + errs2)
+    _record(p, got, errors, True)
+    how = (" (safe stop: forced at its deadline" + (f", {len(left)} background killed" if left else "") + ")"
+           if forced else "")
+    _log(cfg, f"Stop all by {by}{how}: {_count(got)} stopped; nothing starts until Restart all"
+         + (f"; {len(errors)} error(s)" if errors else "") + ("; lab VMs not looked at: macOS Automation refused"
+                                                               if warns else ""), "warn" if errors or warns else "info")
+    return "done", got, errors, warns
 
 
 # --- Restart all --------------------------------------------------------------------------------------------------
@@ -252,12 +377,13 @@ def _memory(cfg):
 
 def restart_all(by, *, dry_run=False):
     """-> {"started": {jobs, panes, merge, vms}, "skipped": [{what, why}], "errors": [str]}. `dry_run`: what it
-    would start; changes nothing."""
+    would start; changes nothing. During a safe Stop all's wait (`stopping`) it CANCELS that stop: what it stopped
+    starts again, what it had not stopped yet runs on ("cancelled": True)."""
+    from . import stopall_safe
     p, cfg = _parts(), config.load()
-    d = read()
-    plan, errors = p.plan(d, cfg)
     started, skipped = _empty(), []
     if dry_run:
+        plan, errors = p.plan(read(), cfg)
         for kind, x in plan:
             started[kind].append(p.public(kind, x))
         return {"started": started, "skipped": skipped, "errors": errors}
@@ -265,7 +391,14 @@ def restart_all(by, *, dry_run=False):
         if not mine:
             return {"started": started, "skipped": [], "errors": ["Restart all is running already"]}
         t = _now()
-        seq0 = _seq(_update(lambda d: d.update(state="restarting", since=_iso(t), since_ts=t, by=str(by))))
+
+        def go(d):
+            go.cancelled = d["state"] == "stopping"
+            d.pop("safe", None)
+            d.update(state="restarting", since=_iso(t), since_ts=t, by=str(by))
+        with stopall_safe.driving(True):           # no safe-stop step in flight: the driver sees `restarting`, ends
+            seq0 = _seq(_update(go))
+        plan, errors = p.plan(read(), cfg)
         gone, last, low, when = _empty(), None, None, _iso(t)
         spacing = float(cfg.get("restart_all_spacing_s", SPACING_S))
         for kind, x in plan:
@@ -307,6 +440,8 @@ def restart_all(by, *, dry_run=False):
             if not halted:
                 d.update(state="running", since=_iso(_now()), since_ts=_now(), by=str(by))
         _update(fin)
-    _log(cfg, f"Restart all by {by}: {_count(started)} started" + (f", {len(skipped)} skipped" if skipped else "")
+    _log(cfg, f"Restart all by {by}" + (" (the safe Stop all under way cancelled)" if go.cancelled else "")
+         + f": {_count(started)} started" + (f", {len(skipped)} skipped" if skipped else "")
          + (f"; {len(errors)} error(s)" if errors else ""), "warn" if errors or skipped else "info")
-    return {"started": started, "skipped": skipped, "errors": errors}
+    return dict({"started": started, "skipped": skipped, "errors": errors}, **({"cancelled": True} if go.cancelled
+                                                                              else {}))

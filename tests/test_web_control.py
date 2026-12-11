@@ -91,6 +91,23 @@ class ControlApi(ServerBase):
         self.assertEqual(doc["stopped"]["vms"], ["kali"])
         self.sa.restart_all.assert_not_called()
 
+    def test_control_dialog_safe_api_post_mode(self):
+        calls = []
+        self.sa.stop_all.side_effect = lambda by, dry_run=False, mode="safe": calls.append((by, mode)) or {
+            "stopped": {}, "errors": [], "stopping": {"mode": mode}}
+        for body, want in (({"action": "stop", "mode": "now"}, ("board", "now")),
+                           ({"action": "stop", "mode": "safe"}, ("board", "safe")), ({"action": "stop"}, ("board", "safe"))):
+            st, doc = self.post(URL, body)
+            self.assertEqual(st, 200, doc)
+            self.assertEqual(calls[-1], want)
+        n = len(calls)
+        for body in ({"action": "stop", "mode": "later"}, {"action": "stop", "mode": 1},
+                     {"action": "restart", "mode": "now"}, {"action": "stop", "mode": "now", "x": 1}):
+            st, doc = self.post(URL, body)
+            self.assertEqual(st, 400, (body, doc))
+        self.assertEqual(len(calls), n)
+        self.sa.restart_all.assert_not_called()
+
     def test_control_api_post_restart_then_handoffs(self):
         order = []
         self.sa.restart_all.side_effect = lambda by, dry_run=False: order.append(("restart", by, dry_run)) or {
@@ -330,7 +347,7 @@ class ControlPage(unittest.TestCase):
           t.dbtn("Cancel").click(); await H.settle();
           const cancelled = t.dlg() === null && t.S.posts.length === 0;
           t.btn("Stop all").click(); await H.settle();
-          t.dbtn("Stop all").click(); await H.settle();
+          t.dbtn("Stop all (safe, up to 5 min)").click(); await H.settle();
           const res = txt(t.dlg().byClass("ctlbody")[0]);
           return { first, closed, cancelled, prevented: !!esc.defaultPrevented, posts: t.S.posts, res, close: !!t.dbtn("Close"),
             label: txt(t.ctl.childNodes[0]), stopDisabled: t.btn("Stop all").disabled };
@@ -428,7 +445,7 @@ class ControlPage(unittest.TestCase):
           const t = await start("#/");
           t.S.fail = { status: 500, body: { error: "stop / restart all: OSError" } };
           t.btn("Stop all").click(); await H.settle();
-          return { body: txt(t.dlg().byClass("ctlbody")[0]), ok: t.dbtn("Stop all").disabled, close: !!t.dbtn("Close") };
+          return { body: txt(t.dlg().byClass("ctlbody")[0]), ok: t.dbtn("Stop all (safe, up to 5 min)").disabled, close: !!t.dbtn("Close") };
         """)
         self.assertIn("Could not read what it would stop: stop / restart all: OSError", out["body"])
         self.assertTrue(out["ok"] and out["close"])
@@ -443,7 +460,7 @@ class ControlPage(unittest.TestCase):
           t.btn("Stop all").click(); await H.settle();
           const stopPre = txt(t.dlg().byClass("ctlbody")[0]);
           t.S.fail = { status: 200, body: Object.assign({}, pre) };
-          t.dbtn("Stop all").click(); await H.settle();
+          t.dbtn("Stop all (safe, up to 5 min)").click(); await H.settle();
           const stopRes = txt(t.dlg().byClass("ctlbody")[0]);
           t.dbtn("Close").click(); await H.settle();
           t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: { started: {}, skipped: [], errors: [], warnings: [W] } }) };
@@ -457,6 +474,85 @@ class ControlPage(unittest.TestCase):
             self.assertIn("Note:", out[k] or "", k)
             self.assertIn("macOS refused Automation", out[k] or "", k)
             self.assertNotIn("Error", out[k] or "", k)
+
+    SAFE = {"mode": "safe", "deadline": "2026-12-11T09:05:00+00:00", "running": [{"kind": "panes", "what": "ccbridge pane 2", "why": "turn running"}]}
+
+    def test_control_dialog_safe_stop_dialog_offers_safe_and_now(self):
+        out = page("""
+          const t = await start("#/");
+          t.S.pv = { stopped: { jobs: [{ job: "j1", task: "t1" }], panes: [], merge: [], vms: [],
+            bg: [{ kind: "launchd", what: "launchd job com.vahpem.req43-pipeline", label: "com.vahpem.req43-pipeline" }] },
+            errors: [], grace_min: 3, busy: [{ kind: "jobs", what: "job j1 (task t1)", why: "1 tool call(s) running" }] };
+          t.btn("Stop all").click(); await H.settle();
+          const body = txt(t.dlg().byClass("ctlbody")[0]);
+          const btns = t.dlg().findAll((e) => e.tagName === "BUTTON").map(txt);
+          t.dbtn("Stop now").click(); await H.settle();
+          const res = txt(t.dlg().byClass("ctlbody")[0]);
+          return { body, btns, posts: t.S.posts, res, left: t.dlg().findAll((e) => e.tagName === "BUTTON").map(txt) };
+        """)
+        self.assertEqual(out["btns"], ["Cancel", "Stop now", "Stop all (safe, up to 3 min)"])
+        self.assertIn("It stops 1 job, 1 background job", out["body"])
+        self.assertIn("launchd job com.vahpem.req43-pipeline", out["body"])
+        self.assertIn("A safe stop waits for:job j1 (task t1): 1 tool call(s) running", out["body"])
+        self.assertIn("new starts are locked at once", out["body"])
+        self.assertEqual(out["posts"], [{"action": "stop", "mode": "now"}])
+        self.assertEqual(out["left"], ["Close"])
+
+    def test_control_dialog_safe_header_countdown_and_running(self):
+        out = page("""
+          const st = clone(ST); st.state = "stopping"; st.since = "2026-12-11T09:00:00+00:00"; st.waiting = [];
+          st.stopping = %s; st.stopping.deadline_ts = clock / 1000 + 125;
+          const t = await start("#/", st);
+          const a = [txt(t.ctl.childNodes[0]), t.btn("Stop all").disabled, t.btn("Restart").disabled, t.ctl.className,
+            t.btn("Stop all").getAttribute("title"), t.btn("Restart").getAttribute("title")];
+          const n = t.S.gets.length;
+          clock += 1000; await t.timers.fire();
+          return { a, b: txt(t.ctl.childNodes[0]), reads: t.S.gets.length - n };
+        """ % json.dumps(self.SAFE))
+        label, stop_off, restart_off, cls, stop_title, restart_title = out["a"]
+        self.assertEqual((label, stop_off, restart_off, cls), ("Stopping… 2:05 left", False, False, "ctl busy"))
+        self.assertIn("Stop now cuts the wait", stop_title)
+        self.assertIn("Still running:\nccbridge pane 2: turn running", stop_title)
+        self.assertIn("Cancel the safe stop", restart_title)
+        self.assertEqual((out["b"], out["reads"]), ("Stopping… 2:04 left", 0))   # repainted on the poll, no read
+
+    def test_control_dialog_safe_while_stopping_only_stop_now(self):
+        out = page("""
+          const st = clone(ST); st.state = "stopping"; st.since = "2026-12-11T09:00:00+00:00"; st.waiting = [];
+          st.stopping = %s; st.stopping.deadline_ts = clock / 1000 + 125;
+          const t = await start("#/", st);
+          t.btn("Stop all").click(); await H.settle();
+          const body = txt(t.dlg().byClass("ctlbody")[0]);
+          const btns = t.dlg().findAll((e) => e.tagName === "BUTTON").map(txt);
+          t.dbtn("Stop now").click(); await H.settle();
+          return { body, btns, posts: t.S.posts };
+        """ % json.dumps(self.SAFE))
+        self.assertEqual(out["btns"], ["Cancel", "Stop now"])
+        self.assertIn("A safe stop is under way", out["body"])
+        self.assertIn("ccbridge pane 2: turn running", out["body"])
+        self.assertEqual(out["posts"], [{"action": "stop", "mode": "now"}])
+
+    def test_control_dialog_safe_results_stopping_and_cancelled(self):
+        out = page("""
+          const t = await start("#/");
+          t.btn("Stop all").click(); await H.settle();
+          t.S.fail = { status: 200, body: { stopped: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [], vms: [], bg: [] },
+            errors: [], stopping: Object.assign(%s, { deadline_ts: clock / 1000 + 300 }) } };
+          t.dbtn("Stop all (safe, up to 5 min)").click(); await H.settle();
+          const stopRes = txt(t.dlg().byClass("ctlbody")[0]);
+          t.dbtn("Close").click(); await H.settle();
+          t.S.fail = null;
+          t.btn("Restart").click(); await H.settle();
+          t.S.fail = { status: 200, body: { started: { jobs: [], panes: [], merge: [], vms: [], bg: [{ kind: "proc", what: "background process 500 (python long.py)" }] },
+            skipped: [], errors: [], cancelled: true, handoffs: [] } };
+          t.dbtn("Restart all").click(); await H.settle();
+          return { stopRes, rsRes: txt(t.dlg().byClass("ctlbody")[0]), posts: t.S.posts };
+        """ % json.dumps(self.SAFE))
+        self.assertIn("Stopped: 1 Claude Code / Eureka pane.", out["stopRes"])
+        self.assertIn("Stopping: 1 still runs, each stopped at the end of its turn", out["stopRes"])
+        self.assertIn("ccbridge pane 2: turn running", out["stopRes"])
+        self.assertIn("The safe stop under way was cancelled", out["rsRes"])
+        self.assertIn("background process 500 (python long.py)", out["rsRes"])
 
     def test_control_dialog_no_native_dialogs_in_web(self):
         for name in os.listdir(WEB):

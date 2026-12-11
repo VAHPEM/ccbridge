@@ -5,7 +5,11 @@
    Read on the board's own poll (board_core's tick calls `tick`, at most once per CONTROL_MS; nothing while the page is
    hidden: the board's tick does not run then): no timer of its own. Each button opens an in-page modal dialog (never
    window.confirm / alert / prompt: they block the Claude in Chrome extension): Cancel has the focus, Esc closes, Tab
-   stays inside. Stop: "Do you want to stop all?" with the counts of ?preview=stop -> POST {"action": "stop"}. Restart:
+   stays inside. Stop: "Do you want to stop all?" with the counts of ?preview=stop, what a safe stop waits for and the
+   detached background work -> "Stop all (safe, up to N min)" POST {"action": "stop"} (the server's default mode safe)
+   or "Stop now" POST {"action": "stop", "mode": "now"}. While a safe stop waits (status "stopping" with
+   stopping.mode "safe"): the header says "Stopping… mm:ss left" (repainted on every board poll) and what still runs
+   (title); Stop all offers only "Stop now", Restart all cancels the stop. Restart:
    what comes back (?preview=restart) and the orphan plans, a checkbox each (checked when suggested) -> POST
    {"action": "restart", "adopt": [checked plan ids]}. Results show in the dialog. The calls go through
    board_repo_dialog.js's makeApi (login cookie + X-CCB-Token). Every server text goes in with textContent. Under node
@@ -55,8 +59,21 @@
     return arr(st && st.waiting).filter((x) => typeof x === "object").map((x) => [paneName(x), cut(x.why, 200)].filter(Boolean).join(": "));
   }
 
-  /** The header's look from the last status read (null: none yet) and its error ("locked": no Terminal login). */
-  function headView(st, err) {
+  /** A safe stop's status part (status()["stopping"] with mode "safe") or null. */
+  const safeOf = (st) => (st && st.state === "stopping" && st.stopping && typeof st.stopping === "object" && st.stopping.mode === "safe" ? st.stopping : null);
+  /** Seconds -> "m:ss". */
+  const mmss = (s) => Math.floor(s / 60) + ":" + two(s % 60);
+  /** A safe stop's seconds left at `nowMs` (its deadline_ts, else left_s as read), null when unknown. */
+  function leftS(sf, nowMs) {
+    if (typeof sf.deadline_ts === "number" && isFinite(sf.deadline_ts) && typeof nowMs === "number") return Math.max(0, Math.ceil(sf.deadline_ts - nowMs / 1000));
+    return Number.isInteger(sf.left_s) ? Math.max(0, sf.left_s) : null;
+  }
+  /** What a safe stop still waits for -> ["what: why"]. */
+  const runningLines = (rows) => arr(rows).filter((x) => typeof x === "object").map((x) => [cut(x.what, 160), cut(x.why, 200)].filter(Boolean).join(": "));
+
+  /** The header's look from the last status read (null: none yet) and its error ("locked": no Terminal login); `nowMs`:
+   *  the clock for a safe stop's countdown. */
+  function headView(st, err, nowMs) {
     if (!st || typeof st !== "object") {
       const why = err === "locked" ? "The Terminal login is needed first: run " + RD.OPEN_CMD + " and open its link"
         : err ? "Stop all / Restart all: " + err : "Reading the state…";
@@ -65,13 +82,19 @@
     const state = isStr(st.state) ? st.state : "running";
     const wait = waitingLines(st);
     const view = { label: "", cls: "ctl", stop: true, restart: true, restartText: wait.length ? "Restart all (" + wait.length + ")" : "Restart all",
-      stopTitle: "Stop every job, Claude Code and Eureka pane, merge batch and lab VM, keeping their work; nothing starts until Restart all",
+      stopTitle: "Stop every job, Claude Code and Eureka pane, merge batch, lab VM and detached background work, keeping their work; nothing starts until Restart all",
       restartTitle: wait.length ? "Waiting for a restore:\n" + wait.slice(0, SHOW_MAX).join("\n") + (wait.length > SHOW_MAX ? "\n…" : "")
         : "Start again what Stop all stopped and what did not come back after a boot" };
     if (state === "stopped") {
       const at = hhmm(st.since);
       Object.assign(view, { label: at ? "Stopped since " + at : "Stopped", cls: "ctl stopped", stop: false,
         stopTitle: "Stopped" + (isStr(st.by) && st.by ? " by " + cut(st.by, 60) : "") + (at ? " since " + at : "") + "; Restart all starts again" });
+    } else if (safeOf(st)) {
+      const sf = safeOf(st), left = leftS(sf, nowMs), run = runningLines(sf.running);
+      const still = run.length ? "Still running:\n" + run.slice(0, SHOW_MAX).join("\n") + (run.length > SHOW_MAX ? "\n…" : "") : "Nothing busy is left";
+      Object.assign(view, { label: "Stopping…" + (left === null ? "" : " " + mmss(left) + " left"), cls: "ctl busy",
+        stopTitle: "Safe stop under way: each stops at the end of its turn, the rest at the deadline. Stop now cuts the wait.\n" + still,
+        restartTitle: "Cancel the safe stop: start again what it stopped; what it has not stopped yet runs on.\n" + still });
     } else if (state === "stopping" || state === "restarting") {
       Object.assign(view, { label: state === "stopping" ? "Stopping…" : "Restarting…", cls: "ctl busy", stop: false, restart: false });
     }
@@ -88,6 +111,7 @@
     if (n("panes")) out.push(plural(n("panes"), "Claude Code / Eureka pane", "Claude Code / Eureka panes"));
     if (n("merge")) out.push(restart ? plural(n("merge"), "merge runner", "merge runners") : plural(n("merge"), "merge batch", "merge batches"));
     if (n("vms")) out.push(plural(n("vms"), "lab VM", "lab VMs"));
+    if (n("bg")) out.push(plural(n("bg"), "background job", "background jobs"));
     return out;
   }
   /** The detail lines of a {jobs, panes, merge, vms}: one per item, panes waiting since the boot say so. */
@@ -102,6 +126,7 @@
       ? "merge runner " + repoName(m.repo) + (cut(m.queue, 80) ? " (queue " + cut(m.queue, 80) + ", " : " (") + m.queued + " queued)"
       : "merge " + repoName(m.repo) + (cut(m.batch, 80) ? " batch " + cut(m.batch, 80) : ""));
     for (const v of arr(s.vms)) out.push("VM " + cut(String(v), 80));
+    for (const b of arr(s.bg)) if (typeof b === "object") out.push(cut(b.what, 200) || (b.label ? "launchd job " + cut(b.label, 120) : "background process " + cut(String(b.pid), 20)));
     return out;
   }
   /** An orphan plan's line: title, repo, owner, last seen. */
@@ -138,7 +163,7 @@
 
     function paint() {
       if (!host) return;
-      const v = headView(S.st, S.err);
+      const v = headView(S.st, S.err, now());
       if (host.className !== v.cls) host.className = v.cls;
       if (label.textContent !== v.label) label.textContent = v.label;
       if (bRestart.textContent !== v.restartText) bRestart.textContent = v.restartText;
@@ -152,7 +177,7 @@
     function tick(force) {
       if (!host || doc.hidden || S.busy) return Promise.resolve();
       const t = now();
-      if (!force && t - S.at < CONTROL_MS) return Promise.resolve();
+      if (!force && t - S.at < CONTROL_MS) { if (safeOf(S.st)) paint(); return Promise.resolve(); }   // the countdown
       S.busy = true;
       S.at = t;
       return api("GET", URL).then((j) => { S.st = j && typeof j === "object" ? j : null; S.err = ""; },
@@ -175,7 +200,7 @@
       if (!d) return false;
       if (e.key === "Escape") { if (e.preventDefault) e.preventDefault(); closeDlg(); return true; }
       if (e.key !== "Tab") return true;
-      const f = d.checks.map((x) => x.cb).concat([d.no, d.ok]).filter((x) => x.parentNode && !x.disabled);
+      const f = d.checks.map((x) => x.cb).concat([d.no, d.now, d.ok]).filter((x) => x && x.parentNode && !x.disabled);
       const i = f.indexOf(doc.activeElement);
       if (!f.length || i < 0 || (e.shiftKey ? i === 0 : i === f.length - 1)) {
         if (e.preventDefault) e.preventDefault();
@@ -212,10 +237,16 @@
       const row = el("div", "trow ctlrow");
       const d = { kind, bk, box, opener, body, checks: [] };
       const no = button("tb", "Cancel", () => { if (S.dlg === d) closeDlg(); });
-      const ok = button("tb " + (stop ? "tok ctldanger" : "tok"), stop ? "Stop all" : "Restart all", () => send(d));
+      const safe = stop && safeOf(S.st);                  // a safe stop waits already: only Stop now is left
+      const ok = button("tb " + (stop ? "tok ctldanger" : "tok"), stop ? (safe ? "Stop now" : "Stop all (safe, up to 5 min)") : "Restart all",
+        () => send(d, safe ? "now" : "safe"));
+      const nowB = stop && !safe ? button("tb ctldanger", "Stop now", () => send(d, "now")) : null;
       ok.disabled = true;
-      Object.assign(d, { no, ok });
-      row.append(no, ok);
+      if (nowB) nowB.disabled = true;
+      Object.assign(d, { no, ok, now: nowB });
+      row.append(no);
+      if (nowB) row.append(nowB);
+      row.append(ok);
       box.append(el("h2", "ctlt", title), body, row);
       bk.append(box);
       S.dlg = d;
@@ -234,16 +265,29 @@
       if (j && typeof j === "object") { S.st = j; S.err = ""; paint(); }
       const pre = j && j.preview && typeof j.preview === "object" ? j.preview : {};
       body.replaceChildren();
-      if (stop) fillStop(d, pre); else fillRestart(d, pre, j);
+      if (stop) fillStop(d, pre, safeOf(j)); else fillRestart(d, pre, j);
+      const g = typeof pre.grace_min === "number" && isFinite(pre.grace_min) && pre.grace_min >= 0 ? Math.round(pre.grace_min * 10) / 10 : 5;
+      if (stop && !safe) ok.textContent = "Stop all (safe, up to " + g + " min)";
       ok.disabled = false;
+      if (nowB) nowB.disabled = false;
       return d;
     }
-    function fillStop(d, pre) {
+    function fillStop(d, pre, sf) {
+      if (sf) {                                           // a safe stop waits: what still runs, Stop now cuts it
+        const run = runningLines(sf.running);
+        d.body.append(el("p", null, "A safe stop is under way" + (sf.deadline ? " (forced at " + hhmm(sf.deadline) + ")" : "") +
+          ". Stop now stops what still runs at once (the turn in flight is lost)."));
+        if (run.length) d.body.append(el("p", "ctlmu", "Still running:"), list(run));
+        return;
+      }
       const c = countLines(pre.stopped, false);
       d.body.append(el("p", null, c.length ? "It stops " + c.join(", ") + ", keeping their files and sessions (at most the turn in flight is lost)."
-        : "Nothing runs now."), el("p", "ctlmu", "Shell panes keep running. Until Restart all, nothing starts: no job, pane or merge batch."));
+        : "Nothing runs now."), el("p", "ctlmu", "Shell panes keep running. Until Restart all, nothing starts: no job, pane or merge batch."),
+        el("p", "ctlmu", "Safe: new starts are locked at once; each job and pane stops at the end of its turn and background work gets time to save; what still runs at the limit is stopped. Stop now: everything at once."));
       const items = itemLines(pre.stopped, null);
       if (items.length) d.body.append(list(items));
+      const busy = runningLines(pre.busy);
+      if (busy.length) d.body.append(el("p", "ctlmu", "A safe stop waits for:"), list(busy, "ctllist ctlmu"));
       errLines(pre.errors, d.body);
       warnLines(pre.warnings, d.body);
     }
@@ -274,11 +318,13 @@
       }
       d.body.append(ul);
     }
-    async function send(d) {
+    async function send(d, mode) {
       if (S.dlg !== d) return;
       const stop = d.kind === "stop";
-      const body = stop ? { action: "stop" } : { action: "restart", adopt: d.checks.filter((x) => x.cb.checked).map((x) => x.plan) };
+      const body = !stop ? { action: "restart", adopt: d.checks.filter((x) => x.cb.checked).map((x) => x.plan) }
+        : mode === "now" ? { action: "stop", mode: "now" } : { action: "stop" };
       d.ok.disabled = true;
+      if (d.now) d.now.disabled = true;
       for (const x of d.checks) x.cb.disabled = true;
       d.ok.textContent = stop ? "Stopping…" : "Restarting…";
       try { d.no.focus(); } catch (e) { /* no focus */ }
@@ -288,6 +334,7 @@
       tick(true);
       if (S.dlg !== d) return;
       d.ok.parentNode.removeChild(d.ok);
+      if (d.now && d.now.parentNode) d.now.parentNode.removeChild(d.now);
       d.no.textContent = "Close";
       const out = el("div", "ctlres");
       if (err) out.append(el("p", "ctlerr", (stop ? "Stop all failed: " : "Restart all failed: ") + err));
@@ -297,7 +344,15 @@
     function showResult(out, r, stop, checks) {
       const what = stop ? r.stopped : r.started;
       const c = countLines(what, !stop);
+      if (r.cancelled === true) out.append(el("p", null, "The safe stop under way was cancelled: what it had not stopped yet runs on."));
       out.append(el("p", null, (stop ? "Stopped: " : "Started: ") + (c.length ? c.join(", ") : "nothing") + "."));
+      const sf = stop && r.stopping && typeof r.stopping === "object" ? r.stopping : null;
+      if (sf) {
+        const run = runningLines(sf.running);
+        out.append(el("p", null, "Stopping: " + plural(run.length, "still runs", "still run") + ", each stopped at the end of its turn" +
+          (sf.deadline ? ", the rest at " + hhmm(sf.deadline) : "") + "."));
+        if (run.length) out.append(list(run, "ctllist ctlmu"));
+      }
       const items = itemLines(what, null);
       if (items.length) out.append(list(items));
       const sk = arr(r.skipped).filter((x) => typeof x === "object").map((x) => cut(x.what, 160) + ": " + cut(x.why, 200));
@@ -314,6 +369,6 @@
     return { tick, key, paint, open: openDialog, close: closeDlg, state: S, host };
   }
 
-  const mod = { createControl, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, CONTROL_MS, URL };
+  const mod = { createControl, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, runningLines, CONTROL_MS, URL };
   if (node) module.exports = mod; else window.ccbControl = mod;
 })();

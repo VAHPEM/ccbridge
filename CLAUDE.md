@@ -16,7 +16,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | file (in `ccbridge/` unless a path) | role |
 |---|---|
 | `__init__.py` / `__main__.py` | `__version__` / `python -m` |
-| `cli.py` | facade: `main` (exit 1 failed / 2 refused / 3 running), re-exports `cli_*` |
+| `cli.py` | facade: `main` (exit 1 failed/2 refused/3 running), re-exports `cli_*` |
 | `cli_parser.py` | `build_parser`: every command's argparse, help order |
 | `cli_base.py` | CLI helpers |
 | `cli_jobs.py` | single jobs and job readers |
@@ -44,8 +44,8 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's tree |
-| `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs |
-| `stopall.py` `stopall_parts.py` `stopall_vms.py` `cli_stopall.py` | Stop/Restart all |
+| `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
+| `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
@@ -55,7 +55,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
-| `runner.py` | detached runner: `claude -p` / `beacon watch` child, `result.json` |
+| `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parse |
 | `digest.py` `view.py` | status line, digest / live viewer + window |
 | `windows.py` | closes ccbridge's Terminal windows |
@@ -71,7 +71,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own docs, tests |
+| `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py` |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |

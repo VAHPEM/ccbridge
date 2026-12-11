@@ -250,4 +250,14 @@ def cmd_doctor(args):
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
+    hold_rows(cfg, row)
     return 1 if "FAIL" in rows else 0
+
+
+def hold_rows(cfg, row):
+    """One line per hold without a health check (`health.unchecked`): after a restart, recover resumes its tasks
+    without waiting for it."""
+    from . import health
+    for h in health.unchecked(cfg):
+        row("INFO", f"hold {h}", "no health check (config hold_health): after a restart, `recover` resumes its "
+                                 "tasks without waiting for it")

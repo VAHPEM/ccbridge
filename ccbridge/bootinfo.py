@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """Facts about this boot for the restart recovery (design: scratch restart-recovery-1210, `## Recover at boot`).
 
-- `boot_ts()`: `sysctl -n kern.boottime` seconds, None = could not look (never guessed); cached 60 s.
+- `boot_ts()`: `kern.boottime` seconds via `sysctlbyname` (ctypes, no process: tick stays cheap), else
+  `sysctl -n kern.boottime`; None = could not look (never guessed); cached 60 s.
 - `read()` / `update(fn)`: `<home>/boot.json` (recover's state), read-modify-write under `boot.lock`.
 - `record_boot(ts, clean)`: keeps the last `BOOTS_KEEP` boots `{boot_ts, clean}` in boot.json `boots`.
 - `net_ok()`: DNS of the API host only (no model API, no HTTP). `suite_running()`: a whole test suite in `ps`.
@@ -61,12 +62,36 @@ def parse_boottime(text):
     return int(m.group(1)) + int(m.group(2)) / 1e6 if m else None
 
 
+def _ctypes_boottime():
+    """`kern.boottime` read in-process (`sysctlbyname`, a `struct timeval`), or None when ctypes cannot."""
+    try:
+        import ctypes
+
+        class _TV(ctypes.Structure):
+            _fields_ = [("tv_sec", ctypes.c_long), ("tv_usec", ctypes.c_int32)]
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        tv, size = _TV(), ctypes.c_size_t(ctypes.sizeof(_TV))
+        if libc.sysctlbyname(b"kern.boottime", ctypes.byref(tv), ctypes.byref(size), None, ctypes.c_size_t(0)) != 0:
+            return None
+        if size.value < 12 or tv.tv_sec <= 0 or not 0 <= tv.tv_usec < 1000000:
+            return None
+        return int(tv.tv_sec) + int(tv.tv_usec) / 1e6
+    except (ImportError, OSError, AttributeError, TypeError, ValueError):
+        return None
+
+
+_sysctl_boottime = _ctypes_boottime   # tests swap it out to drive the `sysctl` fallback
+
+
 def boot_ts():
     """This boot's time (epoch seconds) or None = could not look. A value is cached `CACHE_S`; a failure is not."""
     at = _cache["at"]
     if _cache["ts"] is not None and at is not None and 0 <= _clock() - at < CACHE_S:
         return _cache["ts"]
-    ts = parse_boottime(_run([SYSCTL, "-n", "kern.boottime"]))
+    ts = _sysctl_boottime()
+    if ts is None:
+        ts = parse_boottime(_run([SYSCTL, "-n", "kern.boottime"]))
     if ts is not None:
         _cache.update(ts=ts, at=_clock())
     return ts

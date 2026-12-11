@@ -39,6 +39,19 @@ def auto_mode():
         _auto.on = prev
 
 
+@contextlib.contextmanager
+def given(trig, **fields):
+    """An automatic continue with a trigger of its own (the restart recovery: `auto: lost-after-restart`, `boot=`,
+    `job=`): every continue started inside is logged `trigger=<trig>; mode=auto; <k>=<v>...; pane=..`."""
+    prev = getattr(_auto, "given", None)
+    _auto.given = (trig, fields)
+    try:
+        with auto_mode():
+            yield
+    finally:
+        _auto.given = prev
+
+
 def entries(t):
     """[(epoch seconds, "op target")] of the task's decisions.md, in file order."""
     out = []
@@ -79,6 +92,9 @@ def trigger(t, since=None):
         if op:
             found = (op, ts)
     return found
+
+
+_since = trigger         # `capture`'s argument `trigger` shadows the name
 
 
 def last_decision(t, since):
@@ -142,11 +158,13 @@ def attribution():
     return f"pane={name}:{'?' if num is None else num}; pane_id={pid}"
 
 
-def capture(t, auto=False):
+def capture(t, auto=False, trigger=None):
     """Before the continue starts anything: what it will log. -> a Logger (`.log(job, lines)` after the start).
-    No job end (never ran, held, lost without an end time): no trigger. A manual continue also claims the job end
-    (`CLAIM`, under the task's flock) so the automatic round leaves it alone."""
-    auto = auto or getattr(_auto, "on", False)
+    No job end (never ran, held, lost without an end time): no trigger, unless one is given (`trigger` = (text,
+    {fields}) or `given(...)`: automatic). A manual continue also claims the job end (`CLAIM`, under the task's
+    flock) so the automatic round leaves it alone."""
+    trigger = trigger or getattr(_auto, "given", None)
+    auto = auto or bool(trigger) or getattr(_auto, "on", False)
     ended, j = job_end(t), t.last_job
     if j is not None and not auto:
         busy = []
@@ -162,7 +180,9 @@ def capture(t, auto=False):
             from .orch_base import OrchestratorError
             raise OrchestratorError(f"task {t.id}: the automatic round is continuing it right now; see `ccbridge "
                                     "watch` / `ccbridge task show`")
-    return Logger(t, auto, ended, trigger(t, ended) if ended is not None else (None, None))
+    if trigger:
+        return Logger(t, True, ended, (None, None), given=trigger)
+    return Logger(t, auto, ended, _since(t, ended) if ended is not None else (None, None))
 
 
 def in_flight(claim, now=None):
@@ -193,10 +213,14 @@ def void(claim):
 
 
 class Logger:
-    def __init__(self, t, auto, ended, trig):
-        self.t, self.auto, self.ended, self.trig = t, auto, ended, trig
+    def __init__(self, t, auto, ended, trig, given=None):
+        self.t, self.auto, self.ended, self.trig, self.given = t, auto, ended, trig, given
 
     def line(self, now=None):
+        if self.given:
+            text, fields = self.given
+            return "; ".join([f"trigger={text}", "mode=auto"] + [f"{k}={v}" for k, v in fields.items()]
+                             + [attribution()])
         now = time.time() if now is None else now
         op, ts = self.trig
         secs = (lambda x: "-" if x is None else str(max(0, int(round(now - x)))))
@@ -207,6 +231,7 @@ class Logger:
         """Log the continue (once), -> (job, lines) unchanged."""
         try:
             self.t.log_decision("continue", self.t.id, self.line(),
+                                "restart recovery (config recover_after_boot)" if self.given else
                                 "automatic round (config auto_round)" if self.auto else "", attr=False)
         except OSError:
             pass

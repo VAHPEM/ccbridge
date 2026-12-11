@@ -76,3 +76,4 @@ from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,
     effective_owner, derived_owner
 )
+from .recover import run as recover, board_items as recover_items  # noqa: F401,E402

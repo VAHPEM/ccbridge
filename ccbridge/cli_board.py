@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""CLI: `resources`, `board`, `tick` (and `_tick_baseline`)."""
+"""CLI: `resources`, `board`, `tick` (and `_tick_baseline`), `recover`."""
+import argparse
 import time
 
 from . import config, jobs, orchestrator, resources
@@ -89,3 +90,29 @@ def _tick_baseline(cfg):
         items += orchestrator.eureka_items(cfg, "factory")     # every REQ / goal signal: fresh only when new
     return {i["id"]: {s for s in i.get("signals") or () if not (i["id"] in ran and s.startswith("state:"))}
             for i in items}
+
+
+def add_recover_parser(sub):
+    p = sub.add_parser("recover", help="after a Mac restart: resume the jobs it lost, once (README \"After a restart\")")
+    p.add_argument("--dry-run", action="store_true", help="print what it would do; change nothing")
+    p.add_argument("--source", choices=("cli", "boot", "tick", "watch"), default="cli", help=argparse.SUPPRESS)
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--hold", action="store_true", help="keep this boot's lost jobs and panes stopped")
+    g.add_argument("--go", action="store_true", help="clear this boot's hold and guards, start now")
+    p.set_defaults(fn=cmd_recover)
+
+
+def cmd_recover(args):
+    """`recover`: one pass (`recover.run`); --hold / --go: the boot's hold shared with the pane restore."""
+    from . import recover, termrestore
+    if not args.dry_run or args.hold or args.go:          # --hold / --go write the boot's hold, even with --dry-run
+        orchestrator.refuse_inside_worker()
+    if args.hold:
+        termrestore.hold("cli")
+        print("recover: held for this boot (lost jobs and panes); `ccbridge recover --go` starts them")
+        return 0
+    if args.go:
+        termrestore.go("cli")
+    lines = recover.run(config.load(), args.source, dry_run=args.dry_run)
+    print("\n".join(lines) if lines else "recover: nothing to do")
+    return EXIT_RUNNING if lines and lines[0].startswith("recover: running") else 0

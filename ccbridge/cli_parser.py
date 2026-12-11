@@ -6,7 +6,7 @@ from . import __version__, cli_ab, cli_log, cli_merge, cli_orch, ext, orch_vlint
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
-from .cli_board import cmd_board, cmd_resources, cmd_tick
+from .cli_board import add_recover_parser, cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
@@ -292,8 +292,8 @@ def build_parser():
     p.add_argument("--interval", type=float, default=15)
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_tick)
+    add_recover_parser(sub)
     _add_audit_parser(sub)
-
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),
                           ("result", cmd_result, "result.json of a finished job"),
                           ("view", cmd_view, "print the job as the Terminal window shows it"),

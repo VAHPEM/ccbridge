@@ -1302,3 +1302,32 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   - An app chat named like its repo got the same Eureka name as the repo's shared Eureka
     (`eureka_names.owner_part`). **Rule:** two Eureka panes of one repo never share a name; a colliding app chat gets
     " (app)". Test every owner kind against the shared one.
+- **End of the stopped-screens + safe Stop all run (12 Dec 2026): five traps.**
+  - **A stopped pane's screen came out scattered:** Claude Code draws cursor-addressed frames for the pane's own size,
+    and the replay ring was drawn into an xterm of another size. The ring now records the pane size with it
+    (`termframe.Sizes`, state.json "sizes"; `ptyhost.py`) and the page resizes before writing on (`web/term_conn.js`
+    `view()`). **Rule:** every path that draws a replay uses the recorded size, including a live attach that reaches
+    the stopped branch (`webterm.bridge`), and a restart that seeds the new ring with the old replay keeps the old
+    sizes, shifted by the cut (`Sizes.prelude`; review findings F1/F2 of that task). A new draw path needs a test with
+    a size other than 80x24.
+  - **Detached background work cannot be found by a tag or a path scan.** An env tag never reaches platform binaries
+    (`ps -E` hides their env), `env -i` daemons or anything `launchctl submit` starts, and a path scan cannot tell
+    ccbridge's launchd jobs from Ve's (REQ-44..46). Stop all now stops only labels a pane or worker newly loaded during
+    a Bash call, known from a Pre/Post hook pair (`launchlog.py`: the label set before, the new ones after), and
+    only those under a ccbridge path, submitted, or from a plist outside `~/Library/LaunchAgents`; path-only matches
+    are listed, never stopped. **Rule:** recording at PreToolUse alone was forgeable (a command that never ran
+    launchctl): record only what the PostToolUse diff shows. Known miss: a `submit` inside a script.
+  - **A failed `ps` read as "gone".** `stopall_bg` must treat it as "could not look" (a process never ends because
+    the look failed); recorded env for a restart is an allowlist (`ENV_KEEP`), stored 0600 and never served raw to the
+    board; ccbridge's own processes are recognised exactly (`CCB_CMD`: `-m ccbridge`, or the command as program or
+    script), never by a path argument that ends in `/ccbridge`.
+  - **Safe Stop all:** locks at once, stops at the end of a turn, forced at `stopall_grace_min`; an expired deadline
+    is acted on by status / tick / board poll, so no timer is needed. Tests must never kill, `launchctl` or start a
+    detached driver: conftest's autouse fakes `_NoBackgroundOS` (for `stopall_bg.osl`) and `spawn_driver` (None) cover
+    it. A new test file that reaches `stopall_*` without them is a bug; a test that wants real behaviour patches its
+    own fake.
+  - **Orchestrator.** A `ccbridge watch` piped through anything but the plain form `only_watch` accepts
+    (`termscan._WATCH`: at most `| [command ]grep --line-buffered PATTERN` and `; echo TEXT`) is background work to the
+    pane-restart logic, so it blocks the restart and is not re-armed: arm it unfiltered (skill section 4). An Eureka
+    REQ chain that stays inconclusive twice, with next arms that need Ve's manual setup, may adopt the arm that settles
+    the safety guardrail deterministically (0 false hits on Ve's own work), saying why in `req ack` (skill section 14).

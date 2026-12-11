@@ -112,42 +112,39 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`
   (only your own ids; REQ events only: `watch --req REQ-<n>`). It prints ONE line per event that needs you (open
   question, candidate to verify, proposed problem, job ended / needs orchestrator, stall, task done), never the same
-  event twice within one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
-  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops while
-  idle. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
-  replays pending and finished-task done lines: check your notes before acting.
-  Stop it before the final report. A filter on it: `command grep --line-buffered` or none.
+  event twice in one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
+  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
+  replays pending and done lines: check your notes first.
+  Stop it before the final report. Arm it unfiltered (no `| grep`): a filtered one is not seen as armed on restart.
 - `ccbridge log --kind merge|decision|problem|milestone|needs-ve MSG` (progress hidden): plain English
   for a reader who knows no internal ids: what happened, why it matters; outside a repo `ccbridge log --repo PATH`
 - **Automatic round** (config `auto_round` per repo, default off): `tick`/`watch` apply a finished `review new`
   review and continue a task whose only next step is `continue`, `auto_round_grace` (120 s) after your logged decision
   (`reference.md`, section 4). Lines `<task>: auto: ...`; a failed one is not retried: do what it says. It never
-  accepts or rejects; a manual `task continue` within the grace is fine (claimed once).
-- **Before touching a task, re-read its dossier**: `ccbridge task show <task>`. Never carry facts
-  between tasks unless the spec says so.
+  accepts or rejects; a manual `task continue` in the grace is fine (claimed once).
+- **Before touching a task, re-read its dossier** (`task show`); never carry facts between tasks.
 - **Questions** (`ccbridge questions <task>`): answer from the spec, Ve's answers, the evidence, the repo; on a judgment
   call decide (effectiveness first, then cost) and say why:
-  `ccbridge answer <task> <qid> "<answer>" --why "<spec section / evidence / reasoning>"`.
-  An answer given as a job ends may go unread: check the next job saw it; if it matters, `problem add`.
+  `ccbridge answer <task> <qid> "<answer>" --why "<spec / evidence / reasoning>"`.
+  An answer given as a job ends may go unread: check the next job saw it, else `problem add`.
 - **Proposed problems** (`ccbridge problems <task>`): `accept <task> P<n> --why ...` when it is a real done criterion the
   checklist lacks, in scope and satisfiable by THIS worker; `reject <task> P<n> --why "<at least 8 characters>"` when
-  out of scope, a duplicate, a sub-step, your own job, or another task's. A proposal that changes Ve's goal: ask Ve.
+  out of scope, a duplicate, a sub-step, your own job, or another task's. One changing Ve's goal: ask Ve.
   `task continue` if the job ended.
 - **Candidates**: check them yourself, then `ccbridge verify <task> P<n> --accept --why ...` or `--reject "<what is
-  wrong>" --why ...`. Before finish verify every problem yourself; record each check with `task note`.
+  wrong>" --why ...`. Before finish verify every problem; record each check with `task note`.
 - **New findings** (your own check; a review's: `review apply`, section 6): each becomes a NEW problem:
-  first append `## Round N` to the task's `spec.md` (in its dossier under `~/.ccbridge/`, not in the repo), then
+  first append `## Round N` to the task's `spec.md` (its dossier, not the repo), then
   `ccbridge problem add <task> "<title>" --rationale "..." --verify "<cmd>" --why "..."` (it refuses a verify that
-  already passes; `--allow-passing` only when intended; `problem set-verify` replaces a wrong one), then
+  already passes; `--allow-passing` if intended; `problem set-verify` replaces one), then
   `task continue --note "..."`.
-- **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full` if needed); then `task continue`. A
+- **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full`); `task continue`. A
   failure: stderr, `doctor`, fix, continue. Stalled ("act as the lighthouse"): read evidence and dead
-  ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`, then continue.
-- `ccbridge stop <job>`: a job gone wrong. `ccbridge board` = every task: problems done,
-  questions (`q`), candidates (`v`), job, context; act on your own rows only.
+  ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`; continue.
+- `ccbridge stop <job>`: a job gone wrong. `ccbridge board`: every task (problems, `q`, `v`, job, context); act on your own rows.
 - **A token-audit follow-up task of your repo is yours** (`held`, item `audit-followup`): read its spec (only
   CLAUDE.md / docs / rules / config text), start it with `task continue`, verify and finish it like any task;
-  Ask-Ve items wait for Ve.
+  Ask-Ve items wait.
 
 ## 5. Review and finish
 - Check it yourself: in the workdir re-run EVERY verify (later edits break done ones;
@@ -303,6 +300,8 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   | `adopt` / `adopt_conditional` | create or update **one** implementation task, the conditions in its acceptance criteria; `req ack REQ --task T` |
   | `reject` | `req ack REQ --none`; waiting tasks continue on the old approach if it is still feasible |
   | `inconclusive` | **default: open ONE follow-up REQ** (`ccbridge req new ... --follow-up REQ`) when `next_arms` or the measured curve leaves a point that could reach the target. Ask Ve only if (a) the chain used its follow-ups, (b) a stop condition applies, (c) the result changes the goal, (d) no option is left: AskUserQuestion with the measured curve and an option "Eureka measures <next arms>". (d) only: `req ack REQ --none --no-follow-up "<why>"` |
+- **Chain stuck on Ve's setup** (two inconclusive follow-ups, next arms need Ve): you may adopt the arm settling
+  the safety guardrail deterministically (0 false hits on Ve's work); say why in `req ack`.
 - **Not feasible returns to where the problem arose**: missing evidence -> Eureka redesigns the test (a follow-up);
   technical blocker -> back to option selection; goal or budget change -> Ve (brainstorm again). Never
   "rewrite the result document". A changed requirement: Eureka cancels the REQ, you open a new one.

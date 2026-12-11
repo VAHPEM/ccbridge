@@ -59,8 +59,8 @@
      *  server no longer has it (an exited pane stays exited), then a new socket. */
     async function reconnect(p) {
       if (!alive(p)) return;
-      let st;
-      try { st = paneState(normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key))), p.def.pane); }
+      let st;                                        // an Eureka card: its row of the Eureka tab's list (A.eurekaState)
+      try { st = p.def.kind === "eureka" ? await A.eurekaState(p) : paneState(normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key))), p.def.pane); }
       catch (e) { if (alive(p)) scheduleReconnect(p); return; }
       if (!alive(p) || p.busy) return;
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); A.paint(p); return; }
@@ -188,22 +188,24 @@
         }
       }
     }
-    /** The Eureka pane's restart: the server stops and starts it (a page never starts it: ccbridge opens it).
-     *  The socket stays until the answer, so a refusal's message is not wiped by a new one opening. */
+    /** An Eureka card's restart (the Eureka tab): the server stops and starts it (a page never starts it: ccbridge opens
+     *  it); `def.owner` names an owner's Eureka (`e:<owner>`), none the shared one (pane 7). The socket stays until the
+     *  answer, so a refusal's message is not wiped by a new one opening. */
     async function restartEureka(p) {
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       A.paint(p);
       let ok = false;
       try {
-        const j = await api("POST", "/api/term/eureka", { repo: p.key, op: "restart" });
+        const body = { repo: p.key, op: "restart" };
+        if (isStr(p.def.owner)) body.owner = p.def.owner;
+        const j = await api("POST", "/api/term/eureka", body);
         if (!alive(p)) return false;
         p.state = j.state === "exited" ? "exited" : "running";
         p.exitCode = null;
         setMsg(p, "");
         p.started = undefined;
         p.rules = null;
-        A.refreshStarted(p);
         ok = p.state === "running";
       } catch (e) {
         if (alive(p)) setMsg(p, "Restart failed: " + String(e && e.message || e));
@@ -220,6 +222,8 @@
      *  server after an exit, would block attach). */
     function reattach(p) { closeWs(p); attach(p); }
 
-    Object.assign(A, { scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
+    // the Eureka tab (eureka_tab.js) replaces this with its own row read
+    const eurekaState = async () => ({ state: "stopped", exit_code: null });
+    Object.assign(A, { eurekaState, scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
   });
 })();

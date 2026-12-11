@@ -1238,3 +1238,33 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
   DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
   refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.
+
+## Short names, Log tab Orchestrators, heads-ups (plan P49, 11 Dec 2026)
+- **Heads-up false positives seen live.** A worktree holding a staged `git merge main` was reported as changing main's
+  files (20 files, 3 real); a merged task kept being announced (55 files); two review copies "both change 423 files".
+  **Rule:** a task's files are its own change against current main; closed tasks and review copies never collide.
+- **`orch inbox` after `tick` in one shell call printed nothing useful** (the unread count was consumed with no visible
+  text). **Rule:** run `orch inbox` alone (orchestrator skill, reference.md).
+- **`task continue` on a task whose remaining problems are all `blocked`** starts a job that ends in 0 s.
+  **Rule:** `ccbridge reopen <task> P<n> --why ...` first.
+- **The merge queue reported a CLAUDE.md content conflict twice for one task** while parallel tasks added map rows
+  (CLAUDE.md near its 12288-byte cap). **Rule:** new detail goes to `docs/ARCHITECTURE.md`; resolve by merging main.
+- **A worker's merge of main kept a stale CLAUDE.md map row and appended duplicates** (12912 > 12288 bytes): the
+  orchestrator's merged-main check passed, the merge queue failed. **Rule:** every merged-main verify includes
+  `tests/test_claude_md.py`; a task that needs no CLAUDE.md change keeps main's file exactly.
+- **Two tasks of one plan in one merge batch edited `web/board_dialog.js`:** the queue merged the first, reported a
+  conflict for the second, which then merged main again keeping both. **Rule:** expect it, or give the file to one task.
+- **Names.** Run `ccbridge names backfill` once after a store change (951 dossiers numbered in 0.27 s; a second run
+  numbers 0). Never type "T5:" or "P3:" into a title (labels add the number). Settle a short plan title with
+  `ccbridge rename` once the plan is settled (the pane is named after it).
+- **A worker rewrote a machine-read line** (`<id>: all problems settled` became `T1 (no plan) [<id>] ...`) to lead with
+  the short name: 10 tests broke, and orchestrators grep that phrase. **Rule:** machine-read phrases stay as they are;
+  add names around them (a line prefix, or in parentheses after the phrase).
+- **A table of free text in the Log tab broke short columns letter by letter** on a wide screen. **Rule:** short
+  columns `nowrap`, long ones clamped with the full text on hover. A fake DOM cannot measure layout: a UI layout change
+  gets a live look in Chrome.
+- **Review rounds.** A later fix can legitimately change output a previous review demo pinned (the demo then prints
+  DEFECT though the behaviour is right): note it and rely on the test that replaced it. A small low-severity fix on a
+  risk path after two reviews: `ccbridge review skip <task> --why "..."`, not a third review.
+- **Orchestrators negotiated for real once the rule asked for replies:** another pane answered a collision heads-up
+  first, proposed an order and messaged when its task merged.

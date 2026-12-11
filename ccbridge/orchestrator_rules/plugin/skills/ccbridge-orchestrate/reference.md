@@ -145,3 +145,8 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
 - A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
 - An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.
+- App-chat: run `orch inbox` alone, never chained after `tick` in one shell call (the unread count is consumed, no text shows).
+- `task continue` when all remaining problems are `blocked` starts a job that ends in 0 s: `ccbridge reopen <task> P<n> --why ...` first.
+- A small low-severity fix on a risk path after two reviews: `review skip <task> --why "..."`, not a third review; a pinned demo that now prints DEFECT after a legitimate later fix: note it, rely on the replacing test.
+- A merged-main verify includes `tests/test_claude_md.py`; a task needing no CLAUDE.md change keeps main's file exactly. Two same-plan tasks sharing a file: expect a queue conflict for the second, or give the file to one task.
+- Names: `ccbridge names backfill` once after a store change; never put "T5:" in a title; `ccbridge rename` a plan once settled. Machine-read line phrases stay as they are, names are added around them.

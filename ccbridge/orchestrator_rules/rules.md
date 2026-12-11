@@ -28,7 +28,7 @@ specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orches
 A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
 - Monitor (session-scoped) + `ccbridge watch`. There is no `send_later` here: never poll with `/loop` or `tick` loops while idle. `ccbridge questions`, never raw logs. 150k: /compact. `task new --model`. Hand long reading to workers.
 ## 5. Several orchestrators share one ccbridge
-- **You own only the plans and tasks you created**: note their ids at once.
+- **You own the plans and tasks you created or adopted** (skill §17: orphans, plan next).
 Never answer, verify, accept, reject, continue, finish or abandon others'.
 ## 6. New repos from the Terminal tab
 **New repo** (`ccbridge repo new`) makes `new-repository[-N]`. Once Ve and you have

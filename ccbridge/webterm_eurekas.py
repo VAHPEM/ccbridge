@@ -19,7 +19,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, termsess
+from . import config, eureka_ids, req_titles, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -112,7 +112,7 @@ def _num(rid):
 def _req_row(r):
     q = r.get("question") if isinstance(r.get("question"), str) else ""
     return {"id": r["id"], "state": r["state"], "question": q[:QUESTION_MAX],
-            "created": r.get("created") if isinstance(r.get("created"), str) else None}
+            "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None}
 
 
 def _state(d):

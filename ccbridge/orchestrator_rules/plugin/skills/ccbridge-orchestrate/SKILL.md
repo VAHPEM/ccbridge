@@ -283,7 +283,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 ## 14. Eureka REQs: the Factory side
 Eureka: the repo's research orchestrator (own pane, opened on `req new`). You are the Factory.
 - **Discovery REQ** after a locked goal when the product's shape or approach is uncertain:
-  `ccbridge req new --repo R --kind discovery --goal G --question Q --decision D ...`.
+  `ccbridge req new --repo R --kind discovery --goal G --title "<= 60 chars>" --question Q --decision D ...` (`--title` is required).
 - **Experiment REQ** when a decision (a worker's proposal, a plan choice) is costly to reverse and evidence can settle
   it for less than being wrong would cost: `--kind experiment` with `--from-task T` or `--goal G`, and `--default D`.
   Small clear proposals: accept / reject directly. A proposal that changes the goal goes to Ve (brainstorm again).

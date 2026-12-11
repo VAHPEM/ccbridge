@@ -86,7 +86,7 @@ class EurekaTab(ServerBase):
                          (None, "shared", "exited", None, r1, 1_700_000_500))
         self.assertEqual(sh["launched"], 1_700_000_100)
         self.assertEqual(sh["reqs"], [{"id": r1, "state": "working", "question": "shared question",
-                                       "created": "2026-12-11T10:01:00+0100"}])
+                                       "title": "shared question", "created": "2026-12-11T10:01:00+0100"}])
         p2 = rows["e:repo/p2"]
         self.assertEqual((p2["owner"], p2["label"], p2["current"]), ("repo/p2", "pane 2", r3))
         self.assertEqual([q["id"] for q in p2["reqs"]], [r2, r3])            # oldest first

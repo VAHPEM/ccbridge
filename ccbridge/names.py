@@ -277,6 +277,9 @@ def resolve(text, *, repo=None):
     else:
         where = given or repo or _repo_here() or _repo_of_caller()
         if not where:
+            one = {t for k, v in keys.items() if ":" in k and k.rsplit(":", 1)[1] == key.lower() for t in v}
+            if len(one) == 1:           # outside any repo: a ref held by exactly one repo is that one
+                return next(iter(one))
             c = _cands(keys, key)
             raise RefError(f"{text}: say which repo, e.g. ccbridge:{key}" + (f"; candidates: {', '.join(c)}" if c else ""))
         rks = {r.lower() for r in _rks(where)}

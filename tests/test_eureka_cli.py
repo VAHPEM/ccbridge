@@ -72,7 +72,7 @@ def _task(env, **data):
 
 def _experiment(env, capsys, question="Is new faster?"):
     t = _task(env)
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", question,
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", question,
                          "--decision", "switch?", "--from-task", t, "--default", "keep current")
     assert code == 0, err
     return out.split()[0] if out.startswith("REQ-") else out.split()[1]
@@ -129,7 +129,7 @@ def test_goal_lock_refuses_missing_or_absent_coverage(env, capsys, cat):
 
 # --- req new ------------------------------------------------------------------------------------
 def test_req_new_discovery_needs_a_locked_goal(env, capsys):
-    base = ("req", "new", "--repo", env.repo, "--kind", "discovery", "--question", "What?", "--decision", "build?")
+    base = ("req", "new", "--repo", env.repo, "--title", "t", "--kind", "discovery", "--question", "What?", "--decision", "build?")
     code, _, err = run(capsys, *base)
     assert code == 2 and "locked goal" in err
     run(capsys, "goal", "new", "--repo", env.repo, "--title", "T")
@@ -149,7 +149,7 @@ def test_req_new_discovery_needs_a_locked_goal(env, capsys):
 
 def test_req_new_experiment_rules(env, capsys):
     t = _task(env)
-    base = ("req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Faster?", "--decision", "d")
+    base = ("req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Faster?", "--decision", "d")
     code, _, err = run(capsys, *base, "--from-task", t)
     assert code == 2 and "--default" in err
     assert run(capsys, *base, "--default", "keep")[0] == 2                 # no anchor
@@ -171,7 +171,7 @@ def test_req_new_experiment_rules(env, capsys):
 
 def test_req_new_duplicate_key_is_idempotent(env, capsys):
     t = _task(env)
-    base = ("req", "new", "--repo", env.repo, "--kind", "experiment", "--decision", "d", "--from-task", t,
+    base = ("req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--decision", "d", "--from-task", t,
             "--default", "keep")
     assert run(capsys, *base, "--question", "Is  new faster?")[0] == 0
     code, out, _ = run(capsys, *base, "--question", "is new   FASTER? ")
@@ -260,7 +260,7 @@ def test_req_rule_locks_once(env, capsys):
 def _discovery(env, capsys):
     if not (store.root() / "goals" / "G-1").exists():
         _locked_goal(env, capsys)
-    code, out, _ = run(capsys, "req", "new", "--repo", env.repo, "--kind", "discovery", "--question",
+    code, out, _ = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "discovery", "--question",
                        "What to build?", "--goal", "G-1", "--decision", "d")
     return out.split()[0] if out.startswith("REQ-") else out.split()[1]
 
@@ -511,7 +511,7 @@ def test_goal_exit_cli_required_and_discovery_needs_research(env, capsys):
     assert code == 0 and out.startswith("G-1 locked · brief sha256 ")
     assert "exit build" in run(capsys, "goal", "show", "G-1")[1]
     assert json.loads(run(capsys, "goal", "show", "G-1", "--json")[1])["exit"] == "build"
-    code, _, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "discovery", "--question", "What?",
+    code, _, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "discovery", "--question", "What?",
                        "--decision", "d?", "--goal", "G-1")
     assert code == 2 and "--exit research" in err
     assert not list((store.root() / "reqs").glob("REQ-*")) and env.panes == []
@@ -636,7 +636,7 @@ def _inconclusive(env, capsys, extra=()):
     """A finished experiment REQ with verdict inconclusive; extra: more `req new` args (a follow-up's)."""
     env.analysis["suggested_verdict"] = "inconclusive"
     t = _task(env)
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question",
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question",
                          f"Is new faster? ({len(extra)})", "--decision", "switch?", "--from-task", t, "--default",
                          "keep", *extra)
     assert code == 0, err
@@ -649,7 +649,7 @@ def _inconclusive(env, capsys, extra=()):
 
 def test_follow_up_req_records_and_needs_inconclusive(env, capsys):
     rid, t = _inconclusive(env, capsys)
-    new = ("req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Is new faster?", "--decision",
+    new = ("req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Is new faster?", "--decision",
            "switch?", "--from-task", t, "--default", "keep")
     code, _, err = run(capsys, *new, "--follow-up", "REQ-99")
     assert code == 2
@@ -680,7 +680,7 @@ def test_follow_up_of_a_follow_up_opens_within_the_chain_limit(env, capsys):
     """A follow-up of a follow-up no longer needs Ve's words by itself (chain limit: tests/test_req_followup_chain)."""
     rid, t = _inconclusive(env, capsys)
     fid, _ = _inconclusive(env, capsys, ("--follow-up", rid))
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Third?",
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Third?",
                          "--decision", "d?", "--from-task", t, "--default", "keep", "--follow-up", fid)
     assert code == 0, err
     d = store.read_req(out.split()[0])
@@ -689,14 +689,14 @@ def test_follow_up_of_a_follow_up_opens_within_the_chain_limit(env, capsys):
 
 def test_follow_up_req_budget_above_default_needs_ve(env, capsys):
     rid, t = _inconclusive(env, capsys)
-    new = ("req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Bigger?", "--decision", "d?",
+    new = ("req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Bigger?", "--decision", "d?",
            "--from-task", t, "--default", "keep", "--follow-up", rid)
     for extra in (("--budget-sessions", "7"), ("--budget-usd", "20.5")):
         code, _, err = run(capsys, *new, *extra)
         assert code == 2 and "above the config default" in err
     code, out, err = run(capsys, *new, "--budget-sessions", "6", "--budget-usd", "20")     # the default itself
     assert code == 0, err
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Biggest?",
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Biggest?",
                          "--decision", "d?", "--from-task", t, "--default", "keep", "--follow-up", rid,
                          "--budget-sessions", "12", "--approved-by", "ve", "--words", "worth it")
     assert code == 0, err
@@ -709,7 +709,7 @@ def test_follow_up_req_siblings_count_in_the_chain(env, capsys):
     rid, t = _inconclusive(env, capsys)
 
     def new(q, *extra):
-        return run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", q, "--decision",
+        return run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", q, "--decision",
                    "d?", "--from-task", t, "--default", "keep", "--follow-up", rid, *extra)
     ids = []
     for q in ("Retry one?", "Retry two?", "Retry three?"):
@@ -735,7 +735,7 @@ def test_follow_up_req_other_repo_refused(env, capsys, tmp_path):
     _git(other, "add", "a")
     _git(other, "commit", "-qm", "one")
     t2 = tasks.new_task("t", repo=os.path.realpath(other)).id
-    code, _, err = run(capsys, "req", "new", "--repo", other, "--kind", "experiment", "--question", "q",
+    code, _, err = run(capsys, "req", "new", "--repo", other, "--title", "t", "--kind", "experiment", "--question", "q",
                        "--decision", "d", "--from-task", t2, "--default", "keep", "--follow-up", rid)
     assert code == 2 and "not of" in err
 

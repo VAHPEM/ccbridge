@@ -23,7 +23,7 @@ def _result(env, capsys, rj, q="Is new faster?", verdict="inconclusive"):
     """An experiment REQ through rule and analysis, then `req result --json` with `rj`. -> (REQ id, code, err)."""
     env.analysis["suggested_verdict"] = verdict
     t = _task(env)
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", q,
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", q,
                          "--decision", "switch?", "--from-task", t, "--default", "keep")
     assert code == 0, err
     rid = out.split()[0]
@@ -101,7 +101,7 @@ def test_follow_up_clears_and_a_canceled_one_brings_it_back(env, capsys):
     rid, code, err = _result(env, capsys, {"next_arms": ARMS})
     assert code == 0, err
     t = store.read_req(rid)["from_task"]
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", "Sweep?",
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", "Sweep?",
                          "--decision", "d", "--from-task", t, "--default", "keep", "--follow-up", rid)
     assert code == 0, err
     assert _warn(rid) is None

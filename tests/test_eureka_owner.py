@@ -40,7 +40,7 @@ def _pane(monkeypatch, repo, pane, tag="host-tag"):
 def _new(capsys, env, *extra, question="Is new faster?", task=None):
     orch_ident.forget()
     t = task or _task(env)
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment",
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment",
                          "--question", question, "--decision", "switch?", "--from-task", t, "--default", "keep",
                          *extra)
     rid = out.split()[1] if out.startswith("existing") else (out.split()[0] if code == 0 else None)
@@ -65,7 +65,7 @@ def test_owner_flag_outside_a_pane_is_an_app_name(home, capsys):
     code, rid2, _out, err = _new(capsys, home, "--owner", "app:carol", question="Other?")
     assert code == 0, err
     assert _owner(rid2) == "app:carol"
-    assert run(capsys, "req", "new", "--repo", home.repo, "--kind", "experiment", "--question", "q", "--decision",
+    assert run(capsys, "req", "new", "--repo", home.repo, "--title", "t", "--kind", "experiment", "--question", "q", "--decision",
                "d", "--from-task", _task(home), "--default", "k", "--owner", "Bad_Name")[0] == 2
 
 
@@ -87,7 +87,7 @@ def test_no_owner_outside_a_pane_is_null(home, capsys):
 
 def test_global_as_is_the_same_owner(home, capsys):
     orch_ident.forget()
-    code, out, err = run(capsys, "--as", "app:bob", "req", "new", "--repo", home.repo, "--kind", "experiment",
+    code, out, err = run(capsys, "--as", "app:bob", "req", "new", "--repo", home.repo, "--title", "t", "--kind", "experiment",
                          "--question", "Q?", "--decision", "d", "--from-task", _task(home), "--default", "k")
     assert code == 0, err
     assert _owner(out.split()[0]) == "app:bob"

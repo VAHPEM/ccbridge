@@ -102,7 +102,7 @@ def test_log_tab_ui_static_csp_and_sinks():
     assert len(re.findall(r"setAttribute\(", js)) == len(re.findall(r'setAttribute\(\s*"', js))   # names fixed
     assert re.findall(r'setAttribute\("href",\s*(.+?)\);', js) == ["logsHash(id, r.key)"]
     assert re.findall(r"env\.fetch\(([^,)]*)", js) == ["url"]                # only getJson fetches
-    assert sorted(set(re.findall(r"getJson\(([^)]*)\)", js))) == ['"/api/term/logs"', "url"]
+    assert sorted(set(re.findall(r"getJson\(([^)]*)\)", js))) == ['"/api/term/logs"', "turl", "url"]   # turl: a thread
     html = read("index.html")
     assert re.findall(r'<script src="([^"]+)" defer></script>', html) == ["/web/logs.js"] + ["/web/" + n for n in BOARD_JS]
     css = read("logs.css")

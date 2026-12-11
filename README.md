@@ -772,8 +772,12 @@ each by repo with today's line count:
 - **Orchestrators**: every message between orchestrators (`ccbridge orch msg`), read-only: there is no input box or
   send button. Read from `~/.ccbridge/orch/messages.jsonl` and its rotated `messages-<yyyymmdd>.jsonl` (and `-N` for a day's later rotations); keys "all
   messages" (`all`), "apps" (`app`: every `app:<name>`) and one per repo (from `<repo>/p<N>`, `<repo>/eureka` and
-  `repo:<name>` recipients). A row: time, an URGENT mark, from -> to, the parent's first words on a reply ("re"),
-  the text (300 characters behind "expand"); system messages (from ccbridge) styled apart. Filters "urgent", from,
+  `repo:<name>` recipients). On top a "who is doing what" table (each orchestrator `ccbridge orch list` shows: repo,
+  open plans, status line, what it waits for, last seen, alive). Below, one row per conversation (a message and every
+  reply under it): last activity, heads-up or message, participants, subject, number of messages, "waiting for a
+  reply from" whoever a `needs_reply` names and has not replied; 50 per page with the same pager as the other streams
+  (the address keeps the page: `#/logs/orch/all?page=2`). A click opens the whole conversation, oldest first: time,
+  URGENT mark, from -> to, the text (300 characters behind "expand"); heads-ups (from ccbridge) styled apart. Filters "urgent", from,
   text. Malformed lines and other format versions are skipped and counted; a missing store is an empty stream.
 
 ```

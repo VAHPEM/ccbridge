@@ -3,8 +3,8 @@
 `"role": "eureka"`), and what each may run (docs/design/EUREKA.md "State machine", role table).
 
 `cli.main` calls `gate(args)` after parsing, before the handler. `caller_role()` decides by process ancestry (the
-pane's PTY host: pid + start time) and the pane dir's identity (its name is the hash of (repo key, EUREKA_PANE);
-role.json names the repo), never by a secret or the environment: while an Eureka pane host is alive every caller is
+pane's PTY host: pid + start time) and the pane dir's identity (its name is the hash of (repo key, 7 or
+`e:<owner>`); role.json names repo and owner; G-13: each owner's Eureka only its owner's REQs), never env: while an Eureka pane host is alive every caller is
 checked, CLAUDECODE / a kill tag or not (F01); Ve's shell and Cowork otherwise pay one glob of pane states. For
 Eureka the gate is fail-closed: a command not in its allow list is refused. Workers stay refused by
 `refuse_inside_worker` as before."""
@@ -22,6 +22,10 @@ EUREKA_REQ = {"req take", "req ask", "req rule", "req result", "req fail", "req 
               "eureka analyze"}                          # on a REQ of its own repo
 EUREKA_REQ_TASK = {"task continue", "task finish", "task abandon", "task note", "task hold", "answer", "verify",
                    "accept", "reject", "pick", "reopen", "lead", "problem add", "problem set-verify"}  # its --req tasks
+TURN = {"req take", "req ask", "req rule", "req result", "task new"}  # these move a submitted REQ: its turn first
+UNSURE = "eureka?"                   # a Eureka pane host whose owner cannot be told: owns nothing (reads, `log`)
+EUREKAS = ("eureka", UNSURE)
+KNOWS_OWNERS = True                  # the gate maps `e:<owner>` dirs: owner Eurekas may open (`eureka_ids.gate_ready`)
 _SUB = ("task_cmd", "goal_cmd", "req_cmd", "eureka_cmd", "idea_cmd", "problem_cmd", "plan_cmd", "op")
 
 
@@ -35,29 +39,55 @@ def _eureka_pane():
     return getattr(termsess, "EUREKA_PANE", 7)
 
 
+class Owned(tuple):
+    """A tuple as before (equality, unpacking, slicing unchanged) that also carries the caller Eureka's `owner`
+    (None = shared, also for a plain tuple: `owner_of_role`)."""
+    owner = None
+
+
+def with_owner(values, owner):
+    t = Owned(values)
+    t.owner = owner
+    return t
+
+
+def owner_of_role(t):
+    return getattr(t, "owner", None)
+
+
 def _pane_role(d):
-    """What the live pane host's dir `d` is: ("eureka", repo realpath) when its name is the Eureka pane's dir of a
-    repo it records (role.json `repo`, else state.json / spec.json `repo`); ("factory", None) when its name is
-    another pane's dir of such a repo; (None, None) when it cannot be told (fail-closed callers treat that as possibly
-    Eureka). role.json (`{"role": "eureka", "repo": ...}`, C1) names the repo; the dir name decides: a pane-7 dir is
-    Eureka even without role.json or with another role in it, a role.json in another pane's dir is ignored."""
-    from . import termsess, webterm
-    repos = []
+    """(role, repo) of `_pane_role_owner(d)`, as before G-13 (`eureka_alive` reads its role)."""
+    return _pane_role_owner(d)[:2]
+
+
+def _pane_role_owner(d):
+    """What the live pane host's dir `d` is: ("eureka", repo realpath, owner) when its name is the Eureka pane's dir
+    of a repo and owner it records (repo: role.json, else state.json / spec.json; owner: role.json's, plus None =
+    the shared pane 7); ("factory", None, None) when its name is another pane's dir of such a repo; (None, None,
+    None) when it cannot be told (callers treat that as possibly Eureka). The dir name decides (G-13 "Role gate"):
+    `pane_path(key(repo), of_owner(owner)).name` is recomputed, so a role.json naming another owner or repo than
+    its dir's hash proves nothing; a pane-7 dir is the shared Eureka even without role.json."""
+    from . import eureka_ids, termsess, webterm
+    repos, owners = [], [None]
     for name in ("role.json", "state.json", "spec.json"):
         doc = jobs.read_json(d / name, {})
-        repo = doc.get("repo") if isinstance(doc, dict) else None
+        doc = doc if isinstance(doc, dict) else {}
+        repo, owner = doc.get("repo"), doc.get("owner")
         if isinstance(repo, str) and repo and repo not in repos:
             repos.append(repo)
+        if eureka_ids.valid_owner(owner) and owner not in owners:
+            owners.append(owner)
     ep, other = _eureka_pane(), False
     for repo in repos:
         try:
             key = webterm.repo_key(repo)
-            if termsess.pane_path(key, ep).name == d.name:
-                return "eureka", os.path.realpath(repo)
+            for owner in owners:
+                if termsess.pane_path(key, ep if owner is None else eureka_ids.of_owner(owner)).name == d.name:
+                    return "eureka", os.path.realpath(repo), owner
             other = other or any(termsess.pane_path(key, p).name == d.name for p in range(16) if p != ep)
         except Exception:  # noqa: BLE001 - a term_dir refusal or a bad repo: this repo tells nothing
             continue
-    return ("factory", None) if other else (None, None)
+    return ("factory", None, None) if other else (None, None, None)
 
 
 def eureka_alive():
@@ -66,28 +96,41 @@ def eureka_alive():
 
 
 def caller_role(snapshot=None):
-    """-> ("eureka", repo realpath) when this process runs under a live Eureka pane host, else ("factory", None)."""
+    """(role, repo) of `caller_role_owner()`, its owner carried as `.owner` (`Owned`): the seam `_role` reads."""
+    role, repo, owner = caller_role_owner(snapshot)
+    return with_owner((role, repo), owner)
+
+
+def caller_role_owner(snapshot=None):
+    """-> ("eureka", repo realpath, owner) under a live Eureka pane host (owner None = the shared Eureka);
+    ("factory", None, None) under no pane host or a Claude / shell pane's; ("eureka?", None, None) when the host
+    maps to >= 2 dirs or to a dir that cannot be told: a Eureka owning nothing (reads and `log` only)."""
     tag = orch_base.pane_host_ancestor(snapshot)
     if not tag:
-        return "factory", None
+        return "factory", None, None
     dirs = [d for d, t, _start in orch_base._known_pane_hosts().values() if t == tag]
-    if len(dirs) != 1:
-        return "factory", None
-    role, repo = _pane_role(dirs[0])
-    return ("eureka", repo) if role == "eureka" else ("factory", None)
+    if not dirs:
+        return "factory", None, None
+    if len(dirs) > 1:
+        return UNSURE, None, None
+    role, repo, owner = _pane_role_owner(dirs[0])
+    return (role, repo, owner) if role == "eureka" else ("factory", None, None) if role == "factory" else (
+        UNSURE, None, None)
 
 
 def _role():
-    """-> (role, repo, full): full = apply the Factory side too (CLAUDECODE / a kill tag). Without them the caller is
-    still checked by ancestry while an Eureka pane runs (F01: unsetting env vars must not lift Eureka's limits); Ve's
-    shell and Cowork pay one glob, and one process snapshot only while an Eureka pane host is alive."""
+    """-> (role, repo, full), the caller Eureka's owner as `.owner` (`Owned`): full = apply the Factory side too
+    (CLAUDECODE / a kill tag). Without them the caller is still checked by ancestry while an Eureka pane runs (F01:
+    unsetting env vars must not lift Eureka's limits); Ve's shell and Cowork pay one glob, and one process snapshot
+    only while an Eureka pane host is alive."""
     if active():
-        return caller_role() + (True,)
+        c = caller_role()
+        return with_owner(tuple(c) + (True,), owner_of_role(c))
     if eureka_alive():
-        role, repo = caller_role()
-        if role == "eureka":
-            return role, repo, False
-    return "factory", None, False
+        c = caller_role()
+        if c[0] in EUREKAS:
+            return with_owner(tuple(c) + (False,), owner_of_role(c))
+    return with_owner(("factory", None, False), None)
 
 
 def command(args) -> str:
@@ -105,22 +148,48 @@ def _req_repo(ref):
     return rid, eureka_store.read_req(rid)
 
 
-def _own_req(ref, repo, what):
+def _who(owner):
+    return f"owner {owner}" if owner else "no owner (shared)"
+
+
+def _own_req(ref, repo, what, owner=None):
+    """The REQ `ref` of the caller Eureka's repo AND owner (the shared Eureka: owner None), else refused."""
+    from .eureka_owner import owner_of
     rid, r = _req_repo(ref)
     if os.path.realpath(r.get("repo") or "") != repo:
         raise OrchestratorError(f"refused: {rid} belongs to another repo ({r.get('repo')}); Eureka of {repo} may "
                                 f"not run `{what}` on it")
+    if owner_of(r) != owner:
+        raise OrchestratorError(f"refused: {rid} belongs to {_who(owner_of(r))}; the Eureka of {_who(owner)} may "
+                                f"not run `{what}`")
     return rid, r
 
 
-def _req_task(ref, repo, what):
+def turn(rid, r, owner):
+    """One REQ at a time, oldest first, per Eureka (G-13 "Scheduler"): taking the submitted REQ `r` is refused while
+    another REQ of the same repo and owner is working / input_required, or an older one is still submitted."""
+    from .eureka_owner import owner_of
+    if r.get("state") != "submitted":
+        return
+    real = os.path.realpath(r.get("repo") or "")
+
+    def age(x):
+        return (x.get("created_ts") or 0, eureka_store._num(x["id"], "REQ"))
+    for x in eureka_store.all_reqs(dirs_only=True):
+        if x["id"] == rid or owner_of(x) != owner or os.path.realpath(x.get("repo") or "") != real:
+            continue
+        if x.get("state") in ("working", "input_required") or (x.get("state") == "submitted" and age(x) < age(r)):
+            raise OrchestratorError(f"refused: work {x['id']} first (oldest first, one at a time)")
+
+
+def _req_task(ref, repo, what, owner=None):
     from . import tasks
     t = tasks.resolve(ref)
     rid = t.data.get("req")
     if not rid:
         raise OrchestratorError(f"refused: task {t.id} is not an Eureka task (`task new --req`); Eureka may not run "
                                 f"`{what}` on it")
-    _own_req(rid, repo, what)
+    _own_req(rid, repo, what, owner)
     return t
 
 
@@ -135,10 +204,12 @@ def _refuse(what, who="Eureka"):
 
 def gate(args) -> None:
     """The role table; OrchestratorError (exit 2) on a refusal. The Factory side only when `active()`; the Eureka
-    side whenever the caller descends from an Eureka pane host (whatever its environment)."""
-    role, repo, full = _role()
+    side whenever the caller descends from an Eureka pane host (whatever its environment): its REQ steps and `--req`
+    tasks on REQs of its own repo and owner only; `eureka?` (owner cannot be told) reads and `log` only."""
+    who = _role()
+    (role, repo, full), owner = who, owner_of_role(who)
     what = command(args)
-    if role != "eureka":
+    if role not in EUREKAS:
         if not full:
             return
         if what in EUREKA_ONLY:
@@ -150,10 +221,17 @@ def gate(args) -> None:
                 raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data.get('req')}): it finishes "
                                         "only with --no-commit")
         return
-    if what in READS or what == "log" or what in ORCH_TALK:  # log: the Log tab's files; orch: talk only
+    if what in READS or what == "log":       # log: the Log tab's files
+        return
+    if role == UNSURE:
+        raise OrchestratorError(f"refused: `ccbridge {what}`: this Eureka pane's owner cannot be told (two pane dirs "
+                                "name its host, or its dir is unknown): it owns nothing (reads and `log` only)")
+    if what in ORCH_TALK:                    # orch: talk only
         return
     if what in EUREKA_REQ:
-        _own_req(getattr(args, "req", None), repo, what)
+        rid, r = _own_req(getattr(args, "req", None), repo, what, owner)
+        if what in TURN:
+            turn(rid, r, owner)
         return
     if what == "task new":
         rq = getattr(args, "req", None)
@@ -161,24 +239,44 @@ def gate(args) -> None:
             _refuse("task new without --req")
         if os.path.realpath(os.path.expanduser(getattr(args, "repo", "") or "")) != repo:
             raise OrchestratorError(f"refused: Eureka of {repo} creates tasks on its own repo only")
-        rid, r = _own_req(rq, repo, what)
+        rid, r = _own_req(rq, repo, what, owner)
         if r.get("state") not in eureka_store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {r.get('state')}: `task new --req` needs an open REQ")
+        turn(rid, r, owner)                  # the first `--req` task takes a submitted REQ
         return
     if what in EUREKA_REQ_TASK:
         if what == "task finish" and not getattr(args, "no_commit", False):
             raise OrchestratorError("refused: Eureka finishes its tasks only with --no-commit")
-        _req_task(getattr(args, "task", None), repo, what)
+        _req_task(getattr(args, "task", None), repo, what, owner)
         return
     _refuse(what)
 
 
-def require(role_wanted, what) -> None:
-    """Defence in depth inside `req_rule` / `req_result` / `req_ack`: the caller's role must be `role_wanted`
-    (the Factory side only when `active()`, the Eureka side whatever the environment)."""
-    role, _repo, full = _role()
+def require(role_wanted, what, req=None) -> None:
+    """Defence in depth inside `req_rule` / `req_result` / `req_ack`: the caller's role must be `role_wanted` (the
+    Factory side only when `active()`, the Eureka side whatever the environment); with `req`, `own` repeats the
+    gate's owner check for a Eureka."""
+    who = _role()
+    (role, repo, full), owner = who, owner_of_role(who)
     if role == "factory" and not full:
         return
     if role != role_wanted:
         name = {"eureka": "Eureka pane", "factory": "Factory"}[role_wanted]
         raise OrchestratorError(f"refused: `{what}` is for the {name} only (caller: {role})")
+    if req is not None:
+        own(req, what, (role, repo, owner))
+
+
+def own(req, what, caller=None) -> None:
+    """For a Eureka caller (`caller` = (role, repo, owner), else looked up): `req` must be its repo's and owner's, and for a
+    TURN step its turn (one at a time, oldest first); `eureka?` owns nothing. Nothing for the Factory."""
+    if caller is None:
+        who = _role()
+        caller = (who[0], who[1], owner_of_role(who))
+    role, repo, owner = caller
+    if role == UNSURE:
+        raise OrchestratorError(f"refused: `{what}`: this Eureka pane's owner cannot be told: it owns nothing")
+    if role == "eureka":
+        rid, r = _own_req(req, repo, what, owner)
+        if what in TURN:
+            turn(rid, r, owner)

@@ -279,24 +279,35 @@ def release_waiting(cfg, only_req=None) -> list:
 
 
 def caller():
-    """(role, repo) of this process: `eureka_role.caller_role()`, skipped (factory) while no Eureka pane host lives."""
+    """(role, repo) of this process: `eureka_role.caller_role()` (its owner as `.owner`; role "eureka?": a Eureka
+    owning nothing), skipped (factory) while no Eureka pane host lives."""
     from . import eureka_role
     if not eureka_role.eureka_alive():
-        return "factory", None
+        return eureka_role.with_owner(("factory", None), None)
     return eureka_role.caller_role()
 
 
-def req_task_filter(repo):
-    """only= of an Eureka pane's tick / watch: the `--req` tasks of REQs of its repo."""
+def caller_owner():
+    """(role, repo, owner) of `caller()`."""
+    from . import eureka_role
+    c = caller()
+    return c[0], c[1], eureka_role.owner_of_role(c)
+
+
+def req_task_filter(repo, owner=None):
+    """only= of an Eureka pane's tick / watch: the `--req` tasks of REQs of its repo and owner (None: the shared
+    Eureka's, REQs without owner); `repo` None (a Eureka whose owner cannot be told): none."""
+    from .eureka_owner import owner_of
     real, cache = os.path.realpath(repo or ""), {}
 
     def only(t):
         rid = t.data.get("req")
-        if not rid:
+        if not rid or repo is None:
             return False
         if rid not in cache:
             try:
-                cache[rid] = os.path.realpath(store.read_req(rid).get("repo") or "") == real
+                r = store.read_req(rid)
+                cache[rid] = os.path.realpath(r.get("repo") or "") == real and owner_of(r) == owner
             except LookupError:
                 cache[rid] = False
         return cache[rid]

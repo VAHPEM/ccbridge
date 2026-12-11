@@ -46,8 +46,8 @@ def world(env, capsys, monkeypatch, tmp_path):
     return env
 
 
-def _as(monkeypatch, role, repo=None):
-    monkeypatch.setattr(eureka_role, "caller_role", lambda snapshot=None: (role, repo))
+def _as(monkeypatch, role, repo=None, owner=None):
+    monkeypatch.setattr(eureka_role, "caller_role", lambda snapshot=None: eureka_role.with_owner((role, repo), owner))
 
 
 # --- no-op for Ve's shell / Cowork ---------------------------------------------------------------
@@ -239,6 +239,9 @@ def test_caller_role_from_fake_pane_dir(env, monkeypatch):
 
 
 def test_caller_role_factory_cases(env, monkeypatch, tmp_path):
+    """G-13 W2-T4 changed the ambiguity rule: a host in >= 2 dirs, or in a dir that cannot be told (records naming
+    another repo than its hash, a corrupt record), is no longer the Factory but `eureka?` (a Eureka owning nothing):
+    a copied state.json used to turn a Eureka into the Factory (more rights); now it loses them."""
     monkeypatch.setattr(termsess, "EUREKA_PANE", 7, raising=False)
     good = _pane(env.repo, 7, {"role": "eureka", "repo": env.repo})
     # no pane host among the ancestors (Ve's shell, Cowork, a worker)
@@ -253,18 +256,18 @@ def test_caller_role_factory_cases(env, monkeypatch, tmp_path):
     other.mkdir()
     jobs.write_json(good / "spec.json", {"role": "eureka", "repo": str(other)})
     _hosts(monkeypatch, [(good, "host-tag")])
-    assert eureka_role.caller_role() == ("factory", None)
+    assert eureka_role.caller_role() == ("eureka?", None)
     # two pane dirs claiming the same host tag: ambiguous
     jobs.write_json(good / "spec.json", {"role": "eureka", "repo": env.repo})
     _hosts(monkeypatch, [(good, "host-tag"), (forged, "host-tag")])
-    assert eureka_role.caller_role() == ("factory", None)
+    assert eureka_role.caller_role() == ("eureka?", None)
     # the tag matches no known host
     _hosts(monkeypatch, [(good, "other-tag")])
     assert eureka_role.caller_role() == ("factory", None)
     # a corrupt spec.json
     (good / "spec.json").write_text("[1, 2]")
     _hosts(monkeypatch, [(good, "host-tag")])
-    assert eureka_role.caller_role() == ("factory", None)
+    assert eureka_role.caller_role() == ("eureka?", None)
 
 
 def test_caller_role_follows_termsess_eureka_pane(env, monkeypatch):
@@ -307,7 +310,7 @@ def test_caller_role_record_forged_elsewhere(env, monkeypatch, tmp_path):
     other.mkdir()
     d7 = _pane(env.repo, 7, {"role": "eureka", "repo": str(other)}, "role.json")   # names another repo than its hash
     _hosts(monkeypatch, [(d7, "host-tag")])
-    assert eureka_role.caller_role() == ("factory", None)
+    assert eureka_role.caller_role() == ("eureka?", None)                    # cannot be told: owns nothing
     assert eureka_role.eureka_alive()                                              # cannot be told: checked
 
 
@@ -361,3 +364,234 @@ def test_eureka_idea_gate(world, monkeypatch, capsys):
             eureka_role.gate(a)
     code, _, err = run(capsys, "idea", "park", "--repo", world.repo, "--text", "from Eureka")
     assert code == 2 and not (store.root() / "ideas").exists()
+
+
+# --- G-13 W2-T4: one Eureka per owner ------------------------------------------------------------
+ALICE, BOB = "app:alice", "app:bob"
+
+
+def _owned(env, capsys, question, owner):
+    """A submitted REQ of the env repo whose owner is `owner` (None = shared), written as `req new` writes it."""
+    t = tasks.new_task("from", repo=env.real).id
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", question,
+                         "--decision", "d?", "--from-task", t, "--default", "keep")
+    assert code == 0, err
+    rid = out.split()[0] if out.startswith("REQ-") else out.split()[1]
+    d = store.read_req(rid)
+    d["owner"] = owner
+    jobs.write_json(store.req_dir(rid) / "req.json", d)
+    return rid
+
+
+@pytest.fixture
+def owners(env, capsys, monkeypatch):
+    """alice's REQ (older), bob's REQ, a shared REQ, and a `--req` task of each; then the gate is active."""
+    a, b, s = (_owned(env, capsys, q, o) for q, o in (("Alice?", ALICE), ("Bob?", BOB), ("Shared?", None)))
+    ta, tb = (tasks.new_task("arm", repo=env.real, req=r).id for r in (a, b))
+    monkeypatch.setenv("CLAUDECODE", "1")
+    env.__dict__.update(a=a, b=b, s=s, ta=ta, tb=tb)
+    return env
+
+
+def _cli_as(monkeypatch, repo, owner):
+    """`run` (cli.main) as that owner's Eureka: ancestry decides, not CLAUDECODE (unset: no worker refusal)."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(eureka_role, "eureka_alive", lambda: True)
+    _as(monkeypatch, "eureka", repo, owner)
+
+
+def _owner_pane(repo, owner, doc_owner=None):
+    """An owner Eureka's pane dir (named by (repo key, e:<owner>)) holding the role.json termsess.start writes."""
+    return _pane(repo, "e:" + owner, {"role": "eureka", "repo": os.path.realpath(repo),
+                                      "owner": doc_owner or owner}, "role.json")
+
+
+def test_owner_eureka_lists_and_takes_only_own(owners, monkeypatch, capsys):
+    _cli_as(monkeypatch, owners.real, ALICE)
+    for argv in (("req", "list"), ("req", "show", owners.b), ("task", "list")):
+        assert eureka_role.gate(_args(*argv)) is None, argv
+    only = orch_reqs_tasks().req_task_filter(owners.real, ALICE)
+    assert only(tasks.resolve(owners.ta)) and not only(tasks.resolve(owners.tb))
+    for rid in (owners.b, owners.s):
+        code, _, err = run(capsys, "req", "take", rid)
+        assert code == 2 and "belongs to" in err and store.read_req(rid)["state"] == "submitted"
+    code, _, err = run(capsys, "req", "take", owners.a)
+    assert code == 0, err
+    assert store.read_req(owners.a)["state"] == "working"
+
+
+def orch_reqs_tasks():
+    from ccbridge import orch_reqtasks
+    return orch_reqtasks
+
+
+def test_owner_eureka_refused_other_owners_req_result_rule_and_tasks(owners, monkeypatch):
+    _as(monkeypatch, "eureka", owners.real, ALICE)
+    b, tb = owners.b, owners.tb
+    for argv in (("req", "result", b, "--verdict", "adopt", "--file", "x"), ("req", "rule", b, "--file", "x"),
+                 ("req", "ask", b, "--question", "q"), ("req", "fail", b, "--why", "w"),
+                 ("req", "reject", b, "--why", "w"), ("req", "cancel", b, "--why", "w"),
+                 ("eureka", "analyze", b, "--runs", "-"),
+                 ("task", "new", "--repo", owners.repo, "--spec", "s", "--checklist", "c", "--req", b),
+                 ("task", "continue", tb), ("task", "finish", tb, "--no-commit"), ("task", "note", tb, "x"),
+                 ("answer", tb, "1", "x", "--why", "w"), ("verify", tb, "P1", "--accept", "--why", "w"),
+                 ("problem", "add", tb, "x", "--rationale", "r", "--why", "w")):
+        with pytest.raises(OrchestratorError, match=f"belongs to owner {BOB}; the Eureka of owner {ALICE}"):
+            eureka_role.gate(_args(*argv))
+    # the handlers repeat the check (defence in depth), past the gate
+    with pytest.raises(OrchestratorError, match="belongs to owner"):
+        orch_reqs.req_rule(b, '{"metric": "m"}')
+    with pytest.raises(OrchestratorError, match="belongs to owner"):
+        orch_reqs.req_result(b, "adopt", "# r")
+    with pytest.raises(OrchestratorError, match="belongs to owner"):
+        orch_reqs.req_take(b)
+    assert store.read_req(b)["state"] == "submitted"
+    assert eureka_role.gate(_args("task", "continue", owners.ta)) is None
+
+
+def test_shared_eureka_refused_owned_req(owners, monkeypatch):
+    _as(monkeypatch, "eureka", owners.real, None)
+    for argv in (("req", "take", owners.a), ("req", "result", owners.b, "--verdict", "adopt", "--file", "x"),
+                 ("task", "continue", owners.ta)):
+        with pytest.raises(OrchestratorError, match="the Eureka of no owner \\(shared\\) may not"):
+            eureka_role.gate(_args(*argv))
+    assert eureka_role.gate(_args("req", "take", owners.s)) is None
+    only = orch_reqs_tasks().req_task_filter(owners.real, None)
+    assert not only(tasks.resolve(owners.ta)) and not only(tasks.resolve(owners.tb))
+
+
+def test_owner_from_dir_name_not_env(owners, monkeypatch):
+    d = _owner_pane(owners.repo, ALICE)
+    _hosts(monkeypatch, [(d, "host-tag")])
+    for k, v in (("CCBRIDGE_TERM_PANE", f"x:eureka:{BOB}"), ("CCBRIDGE_ORCH", BOB)):
+        monkeypatch.setenv(k, v)
+    assert eureka_role.caller_role_owner() == ("eureka", owners.real, ALICE)
+    assert eureka_role.caller_role().owner == ALICE
+    assert eureka_role.gate(_args("req", "take", owners.a)) is None
+    with pytest.raises(OrchestratorError, match="belongs to owner"):
+        eureka_role.gate(_args("req", "take", owners.b))
+    # the shared pane's dir (7) whose role.json claims alice: the dir name says shared
+    d7 = _pane(owners.repo, 7, {"role": "eureka", "repo": owners.real, "owner": ALICE}, "role.json")
+    _hosts(monkeypatch, [(d7, "host-tag")])
+    assert eureka_role.caller_role_owner() == ("eureka", owners.real, None)
+
+
+def test_forged_owner_role_json_owns_nothing(owners, monkeypatch):
+    d = _owner_pane(owners.repo, ALICE, doc_owner=BOB)       # alice's dir, its role.json rewritten to bob
+    _hosts(monkeypatch, [(d, "host-tag")])
+    assert eureka_role.caller_role() == ("eureka?", None)
+    for rid in (owners.a, owners.b, owners.s):
+        with pytest.raises(OrchestratorError, match="owns nothing"):
+            eureka_role.gate(_args("req", "take", rid))
+    for argv in (("orch", "msg", "x", "hi"), ("task", "continue", owners.ta), ("req", "ack", owners.a, "--none",
+                                                                                 "--why", "nothing to do here")):
+        with pytest.raises(OrchestratorError, match="refused"):
+            eureka_role.gate(_args(*argv))
+    with pytest.raises(OrchestratorError, match="owns nothing|for the Eureka pane only"):
+        orch_reqs.req_take(owners.a)
+    for argv in (("req", "list"), ("req", "show", owners.a), ("log", "x")):
+        assert eureka_role.gate(_args(*argv)) is None, argv
+
+
+def test_two_dirs_one_host_fails_closed(owners, monkeypatch):
+    da, db = _owner_pane(owners.repo, ALICE), _owner_pane(owners.repo, BOB)
+    _hosts(monkeypatch, [(da, "host-tag"), (db, "host-tag")])     # a copied state.json: one host in two dirs
+    assert eureka_role.caller_role() == ("eureka?", None)
+    for rid in (owners.a, owners.b):
+        with pytest.raises(OrchestratorError, match="owns nothing"):
+            eureka_role.gate(_args("req", "take", rid))
+    with pytest.raises(OrchestratorError, match="for the Eureka pane only"):
+        eureka_role.require("eureka", "req rule", owners.a)
+    with pytest.raises(OrchestratorError, match="for the Factory only"):
+        eureka_role.require("factory", "req ack")
+    assert eureka_role.gate(_args("req", "list")) is None
+
+
+def test_eureka_cannot_ack_or_reply_for_its_owner(owners, monkeypatch, capsys):
+    _as(monkeypatch, "eureka", owners.real, ALICE)
+    a = owners.a
+    for argv in (("req", "ack", a, "--none", "--why", "nothing to do here"), ("req", "reply", a, "--answer", "x"),
+                 ("req", "observe", a, "--metric", "m", "--value", "1"),
+                 ("req", "new", "--repo", owners.repo, "--kind", "discovery", "--question", "q", "--decision", "d",
+                  "--goal", "G-1")):
+        with pytest.raises(OrchestratorError, match="not for the Eureka pane"):
+            eureka_role.gate(_args(*argv))
+    with pytest.raises(OrchestratorError, match="for the Factory only"):
+        orch_reqs.req_ack(a, None, why="nothing to do here")
+
+
+def test_take_refused_while_owner_has_working_req(owners, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDECODE")
+    a2 = _owned(owners, capsys, "Alice again?", ALICE)              # filed by the Factory, after alice's first
+    _cli_as(monkeypatch, owners.real, ALICE)
+    assert run(capsys, "req", "take", owners.a)[0] == 0
+    code, _, err = run(capsys, "req", "take", a2)
+    assert code == 2 and f"refused: work {owners.a} first (oldest first, one at a time)" in err
+    assert store.read_req(a2)["state"] == "submitted"
+    with pytest.raises(OrchestratorError, match=f"work {owners.a} first"):
+        eureka_role.gate(_args("task", "new", "--repo", owners.repo, "--spec", "s", "--checklist", "c", "--req", a2))
+    with pytest.raises(OrchestratorError, match=f"work {owners.a} first"):
+        orch_reqs.req_take(a2)
+    assert eureka_role.gate(_args("req", "reject", a2, "--why", "not mine to answer")) is None
+    assert eureka_role.gate(_args("task", "new", "--repo", owners.repo, "--spec", "s", "--checklist", "c",
+                                  "--req", owners.a)) is None          # more tasks of the REQ it works: fine
+    _as(monkeypatch, "eureka", owners.real, BOB)                     # bob's Eureka is not held up by alice's work
+    assert eureka_role.gate(_args("req", "take", owners.b)) is None
+
+
+def test_take_refused_when_older_submitted_req_of_owner(owners, monkeypatch, capsys):
+    monkeypatch.delenv("CLAUDECODE")
+    a2 = _owned(owners, capsys, "Alice again?", ALICE)              # filed by the Factory, after alice's first
+    _cli_as(monkeypatch, owners.real, ALICE)
+    for argv in (("req", "take", a2), ("req", "rule", a2, "--file", "x"),
+                 ("task", "new", "--repo", owners.repo, "--spec", "s", "--checklist", "c", "--req", a2)):
+        with pytest.raises(OrchestratorError, match=f"refused: work {owners.a} first"):
+            eureka_role.gate(_args(*argv))
+    assert eureka_role.gate(_args("req", "reject", a2, "--why", "out of scope")) is None
+    code, _, err = run(capsys, "req", "reject", a2, "--why", "out of scope for now")
+    assert code == 0, err
+    assert run(capsys, "req", "take", owners.a)[0] == 0
+
+
+def test_knows_owners_flag_set():
+    from ccbridge import eureka_ids, eureka_owner
+    assert eureka_role.KNOWS_OWNERS is True and eureka_ids.gate_ready()
+    assert eureka_owner.of_owner is eureka_ids.of_owner
+
+
+def test_board_hides_owned_req_items_only_while_owner_eureka_lives(owners, monkeypatch):
+    from ccbridge import orch_board, orch_reqtasks
+    monkeypatch.setattr(orch_reqtasks, "nopane_reqs", lambda: set())
+    states = {owners.a: "submitted", owners.b: "working", owners.s: "submitted"}
+    monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {})
+    assert orch_board._eurekas(states) == set()               # no Eureka alive: the Factory sees every REQ's items
+    d = _owner_pane(owners.repo, ALICE)
+    monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {100: (d, "t", "s")})
+    assert orch_board._eurekas(states) == {owners.a}          # alice's Eureka is not the shared one, nor bob's
+
+
+def test_board_shared_req_items_need_shared_eureka(owners, monkeypatch):
+    from ccbridge import orch_board, orch_reqtasks
+    monkeypatch.setattr(orch_reqtasks, "nopane_reqs", lambda: set())
+    states = {owners.a: "submitted", owners.b: "working", owners.s: "submitted"}
+    d7 = _pane(owners.repo, 7, {"role": "eureka", "repo": owners.real}, "role.json")
+    monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {100: (d7, "t", "s")})
+    assert orch_board._eurekas(states) == {owners.s}          # the shared Eureka works only owner-null REQs
+    da = _owner_pane(owners.repo, ALICE)
+    monkeypatch.setattr(orch_base, "_known_pane_hosts", lambda: {100: (d7, "t", "s"), 101: (da, "t", "s")})
+    assert orch_board._eurekas(states) == {owners.a, owners.s}
+
+
+
+def test_watch_eureka_sees_only_its_owners_reqs(owners, monkeypatch):
+    from unittest import mock
+    from ccbridge import cli_watch, config, orchestrator
+
+    def lines(caller):
+        out = []
+        with mock.patch.object(orchestrator, "eureka_caller", return_value=caller):
+            cli_watch.watch(config.load(), rounds=1, interval=0, window=False, out=out.append, sleep=lambda s: None)
+        return [ln.split(":")[0].split()[-1] for ln in out if "req_new" in ln]
+    assert lines(eureka_role.with_owner(("eureka", owners.real), ALICE)) == [owners.a]
+    assert lines(("eureka", owners.real)) == [owners.s]                # a plain tuple: the shared Eureka
+    assert lines(eureka_role.with_owner(("eureka?", None), None)) == []

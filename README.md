@@ -833,6 +833,12 @@ Eureka answers the questions that evidence can settle. Each repo gets its own Eu
 usual orchestrator) asks it through **requests** (REQs) and acts on the answers. Data lives in `~/.ccbridge/eureka/`.
 The design and the exact contract are in [docs/design/EUREKA.md](docs/design/EUREKA.md).
 
+**Per owner.** Each orchestrator (a pane, an app chat) has its own Eureka, and one shared Eureka keeps the REQs
+without a known owner. `req new --owner NAME` (or `--as app:NAME`) sets the owner; `req list --mine` lists yours;
+`ccbridge eureka open --repo R --owner NAME` opens one by hand. At most `eureka_max` (default 6) Eurekas run per
+repo; when the limit or low memory holds one back, the Factory sees `req_eureka_wait` and it opens by itself. Ve
+sees them all in the board's **Eureka tab** (next to Terminal), not in the Terminal tab.
+
 **Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
 rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
 (functional scope, data, interaction and UX, non-functional, integration, success measurement) is Missing. Each answer
@@ -978,6 +984,9 @@ recorded its end. The recover pass resumes each lost job by itself, **once per b
 - **Summary**: one Log-tab line and one notification when it resumed, capped or held anything, or found orphan plans:
   `restart <time>: N jobs resumed, M waiting (<why>), K capped; orphan plans: <ids>`. Off: config
   `recover_after_boot=false`.
+- **Panes first**: a merge queue about to start a batch waits while this boot's panes are still being restored
+  (not held), re-checking every 30 s for at most `mergeq_restore_wait_max_min` (20) min (then it starts, logged);
+  `merge status` says `waiting for pane restore (N pending, up to M min)`; a running batch is never paused.
 
 ## Single jobs (no beacon)
 

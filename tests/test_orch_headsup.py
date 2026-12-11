@@ -70,10 +70,10 @@ def test_hold_wait_tells_waiter_once_with_holder_status_place_and_aging(home, mo
     w = queued("alpha work", A, ["ollama"])
     assert orch_headsup.step(cfg()) == 1
     (m,) = msgs()
-    assert m["from"] == "ccbridge" and m["kind"] == "system" and m["to"] == [A]
+    assert m["from"] == "ccbridge" and m["kind"] == "system" and m["to"] == [A, B] and m["needs_reply"] == [A, B]
     t = m["text"]
-    for part in (w.id, "ollama", B, holder.id, j.id, "since 10:12", "training run until 15:00", "place: 1 of 1",
-                 "level normal", "normal -> high in", "Information only"):
+    for part in (w.id, "ollama", "app beta", holder.id, "since 10:12", "training run until 15:00", "1 of 1 in line",
+                 "level normal", "from normal to high in", "agree"):
         assert part in t, (part, t)
     assert orch_headsup.step(cfg()) == 0 and len(msgs()) == 1          # never twice
     assert len(msgs()) == 1                                             # the holder: not higher, nothing
@@ -86,13 +86,13 @@ def test_hold_holder_told_when_waiter_first_and_higher(home, monkeypatch):
     w = queued("alpha urgent", A, ["ollama"], plan=plan.id)
     queued("gamma later", C, ["ollama"], ago=10)
     orch_headsup.step(cfg())
-    to_b = [m for m in msgs() if m["to"] == [B]]
-    assert len(to_b) == 1 and f"{A}'s high task {w.id} waits for ollama you hold" in to_b[0]["text"]
-    assert "first in line" in to_b[0]["text"]
-    to_c = [m for m in msgs() if m["to"] == [C]]
-    assert len(to_c) == 1 and "place: 2 of 2" in to_c[0]["text"]       # gamma is second: B hears only of alpha
+    to_ab = [m for m in msgs() if m["to"] == [A, B]]
+    assert len(to_ab) == 1 and f"{w.id}: alpha urgent (app alpha) waits for the hold ollama" in to_ab[0]["text"]
+    assert "1 of 2 in line for ollama, level high" in to_ab[0]["text"]
+    to_cb = [m for m in msgs() if m["to"] == [C, B]]
+    assert len(to_cb) == 1 and "2 of 2 in line" in to_cb[0]["text"]     # one thread per (waiter, holder) pair
     orch_headsup.step(cfg())
-    assert len([m for m in msgs() if m["to"] == [B]]) == 1
+    assert len(msgs()) == 2
 
 
 def test_hold_holder_not_told_when_waiter_not_higher(home, monkeypatch):
@@ -100,7 +100,7 @@ def test_hold_holder_not_told_when_waiter_not_higher(home, monkeypatch):
     holding(monkeypatch, "ollama", holder)
     queued("alpha work", A, ["ollama"])
     orch_headsup.step(cfg())
-    assert [m["to"] for m in msgs()] == [[A]]
+    assert [m["to"] for m in msgs()] == [[A, B]]                       # both must agree an order
 
 
 def test_hold_never_about_own_tasks(home, monkeypatch):
@@ -116,13 +116,13 @@ def test_hold_owner_less_named_question_mark_and_never_addressed(home, monkeypat
     queued("alpha work", A, ["ollama"])
     orch_headsup.step(cfg())
     (m,) = msgs()
-    assert m["to"] == [A] and f"held by ?'s task {holder.id}" in m["text"] and "orch msg" not in m["text"]
-    # a waiter with no owner (or `unknown`) cannot be told
+    assert m["to"] == [A] and m["needs_reply"] == [A] and f"{holder.id}: no owner (no owner) has held" in m["text"]
+    # a waiter with no owner (or `unknown`) cannot be told: only its holder is
     holder2 = tasks.new_task("beta", owner=B)
     holding(monkeypatch, "lab-vm", holder2, jid="j2")
     queued("unknown work", "unknown", ["lab-vm"])
     orch_headsup.step(cfg())
-    assert len(msgs()) == 1
+    assert len(msgs()) == 2 and msgs()[-1]["to"] == [B]
 
 
 def test_hold_dedupe_survives_restart_and_is_pruned_when_wait_ends(home, monkeypatch):
@@ -131,16 +131,19 @@ def test_hold_dedupe_survives_restart_and_is_pruned_when_wait_ends(home, monkeyp
     w = queued("alpha work", A, ["ollama"])
     orch_headsup.step(cfg())
     st = json.loads((config.orch_dir() / "headsup.json").read_text())
-    assert any(w.id in k for k in st["hold"])
+    assert any(w.id in k for k in st["threads"])
     orch_headsup.step(cfg())                                       # a fresh read of the state: a restart
     assert len(msgs()) == 1
-    w.update(status="active", waiting_for=None)                    # the wait ended
+    w.update(status="active", waiting_for=None)                    # the wait ended: the thread stays (both open)
     orch_headsup.step(cfg())
-    assert json.loads((config.orch_dir() / "headsup.json").read_text())["hold"] == {}
-    holding(monkeypatch, "ollama", holder, jid="j-new")            # a new holder job: a new wait, one new message
+    assert any(w.id in k for k in json.loads((config.orch_dir() / "headsup.json").read_text())["threads"])
+    holding(monkeypatch, "ollama", holder, jid="j-new")            # a new holder job, same hold: nothing new
     w.update(status="queued")
     orch_headsup.step(cfg())
-    assert len(msgs()) == 2
+    assert len(msgs()) == 1
+    holder.update(status="done")                                   # a task closed: the thread is dropped
+    orch_headsup.step(cfg())
+    assert json.loads((config.orch_dir() / "headsup.json").read_text())["threads"] == {}
 
 
 # --- 2. job slots ----------------------------------------------------------------------------------------------
@@ -163,8 +166,8 @@ def test_slot_wait_after_threshold_lists_who_runs_the_slots(home, monkeypatch):
     orch_headsup.step(cfg())
     (m,) = msgs()
     assert m["to"] == [A]
-    for part in (w.id, "waited 25 min", f'{B}: 2 (status "big refactor")', f"{C}: 1 (no status line)",
-                 "place: 1 of 1"):
+    for part in (w.id, "waited 25 min", 'app beta runs 2 (status "big refactor")', "app gamma runs 1 (no status set)",
+                 "1 of 1 in the queue", "no reply needed"):
         assert part in m["text"], (part, m["text"])
     orch_headsup.step(cfg())
     assert len(msgs()) == 1
@@ -176,8 +179,8 @@ def test_slot_heavy_owner_told_at_most_hourly(home, monkeypatch):
     w1 = queued("alpha 1", A, ago=25 * 60)
     orch_headsup.step(cfg())
     to_b = [m for m in msgs() if m["to"] == [B]]
-    assert len(to_b) == 1 and f"{A}'s normal task {w1.id}" in to_b[0]["text"] and "you run 3 of the 3" in \
-        to_b[0]["text"]
+    assert len(to_b) == 1 and f"{w1.id}: alpha 1 (app alpha) has waited" in to_b[0]["text"] and \
+        "you run 3 of the 3" in to_b[0]["text"]
     queued("gamma 1", C, ago=24 * 60)
     orch_headsup.step(cfg())
     assert len([m for m in msgs() if m["to"] == [B]]) == 1          # within the hour: not again
@@ -272,7 +275,8 @@ def test_overlap_message_to_both_with_files_and_merge_order(repo, quiet):
     (m,) = msgs()
     assert sorted(m["to"]) == [A, B]
     t = m["text"]
-    assert a.id in t and b.id in t and "on repo shop" in t and "2 file(s): f2.py, shared_new.py." in t
+    assert a.id in t and b.id in t and m["subject"].startswith("shop ") and "both change f2.py and shared_new.py." in t
+    assert m["subject"].endswith("both change 2 files") and m["needs_reply"] == sorted(m["to"])
     assert f"would take {b.id} first" in t                              # beta's plan is high
     assert "f1.py" not in t and "f3.py" not in t
 
@@ -281,13 +285,15 @@ def test_overlap_resent_only_when_shared_set_grows(repo, quiet):
     worktree_task(repo, "ta", A, edits=["f1.py", "f2.py"])
     worktree_task(repo, "tb", B, edits=["f2.py"])
     now = time.time()
-    orch_headsup.step(cfg(), now=now)
+    orch_headsup.step(cfg(heads_up_reply_min=60), now=now)
     assert len(msgs()) == 1
-    orch_headsup.step(cfg(), now=now + 600)                             # same set: nothing
+    orch_headsup.step(cfg(heads_up_reply_min=60), now=now + 600)                             # same set: nothing
     assert len(msgs()) == 1
     (repo.parent / "tb" / "f1.py").write_text("b\n")
-    orch_headsup.step(cfg(), now=now + 1200)
-    assert len(msgs()) == 2 and "2 file(s): f1.py, f2.py" in msgs()[-1]["text"]
+    orch_headsup.step(cfg(heads_up_reply_min=60), now=now + 1200)
+    last = msgs()[-1]
+    assert len(msgs()) == 2 and last["re"] == msgs()[0]["id"] and "now also both change f1.py." in last["text"]
+    assert "f2.py" not in last["text"] and "needs_reply" not in last
 
 
 def test_overlap_computed_at_most_every_overlap_min(repo, quiet, monkeypatch):
@@ -312,8 +318,9 @@ def test_overlap_names_at_most_ten_files_then_plus_n(repo, quiet):
     worktree_task(repo, "tb", B, edits=fs)
     orch_headsup.step(cfg())
     t = msgs()[0]["text"]
-    shown = sorted(fs)[:10]                                             # f0, f1, f10, f11, f12, f2, ...
-    assert "13 file(s): " + ", ".join(shown) + " +3." in t and t.count(".py") == 10
+    shown = sorted(fs)[:5]                                              # f0, f1, f10, f11, f12, f2, ...
+    assert ", ".join(shown) + " and 8 more files." in t and t.count(".py") == 5
+    assert msgs()[0]["subject"].endswith("13 files")
 
 
 def test_overlap_leaves_out_wiring_and_same_owner(repo, quiet):
@@ -340,10 +347,10 @@ def test_overlap_checkout_mode_diffs_against_head_and_closed_tasks_drop(repo, qu
     orch_headsup.step(cfg(), now=now)
     (m,) = msgs()
     assert co.id in m["text"] and "f4.py" in m["text"]
-    assert list(json.loads((config.orch_dir() / "headsup.json").read_text())["pairs"])
+    assert list(json.loads((config.orch_dir() / "headsup.json").read_text())["threads"])
     wt.update(status="done")
     orch_headsup.step(cfg(), now=now + 400)
-    assert json.loads((config.orch_dir() / "headsup.json").read_text())["pairs"] == {}
+    assert json.loads((config.orch_dir() / "headsup.json").read_text())["threads"] == {}
 
 
 # --- 4. hook, dedupe, off switch -------------------------------------------------------------------------------
@@ -408,7 +415,7 @@ def test_dedupe_state_file_is_atomic_and_corrupt_state_recovers(home, monkeypatc
     (d / "headsup.json").write_text("{not json")
     assert orch_headsup.step(cfg()) == 1
     st = json.loads((d / "headsup.json").read_text())
-    assert set(st) >= {"hold", "slot", "heavy", "pairs"}
+    assert set(st) >= {"threads", "slot", "heavy", "slot_root"}
     assert not [p for p in os.listdir(d) if ".tmp" in p]
 
 

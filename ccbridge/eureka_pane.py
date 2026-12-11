@@ -172,6 +172,9 @@ def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):
                 raise PaneError("the Eureka pane runs for another path: close it first")
             if termrepos.renaming(real):
                 raise PaneError(f"{real} is being renamed or deleted")
+            from . import stopall
+            if stopall.stopped():                                  # Stop all: its stop would stay a stop
+                raise PaneError(stopall.line() or "Stop all")
             why = wait_reason(real)
             if why is not None:
                 raise PaneError(wait_text(real, why))

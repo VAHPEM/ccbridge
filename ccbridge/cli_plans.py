@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `plan new/start/add/evidence/close/propose`, and `graph`."""
-from . import config, orchestrator, tasks
+from . import cli_names, config, orchestrator, tasks
 from .cli_base import read_text_arg, title_of
 
 
@@ -12,6 +12,7 @@ def cmd_plan_new(args):
     t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [])
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
+    print(cli_names.line(t))
     if text and t.p("checklist.md").exists():       # a new run: the warnings of its steps (never a refusal)
         for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
             print(line)
@@ -116,9 +117,24 @@ def cmd_plan_next(args):
     return 0
 
 
+def cmd_plan_orphans(args):
+    from .orch_handoff import orphan_line
+    found = orchestrator.handoff_orphans()
+    print("\n".join(orphan_line(o) for o in found) if found else "no orphan plan")
+    return 0
+
+
+def cmd_plan_handoff(args):
+    from .orch_base import refuse_inside_worker
+    refuse_inside_worker()
+    r = orchestrator.plan_handoff(args.plan, "cli", dry_run=args.dry_run)
+    print(f"plan {r['plan']}: {r['why']}")
+    return 0 if r["ok"] else (2 if r["why"].startswith("refused") else 1)
+
+
 def add_plan_parsers(psub):
-    """`plan link`, `decide`, `decisions`, `priority`, `show`, `adopt`, `next` (`cli_parser.build_parser` calls it, in
-    help order)."""
+    """`plan link`, `decide`, `decisions`, `priority`, `show`, `adopt`, `next`, `orphans`, `handoff`
+    (`cli_parser.build_parser` calls it, in help order)."""
     p = psub.add_parser("link", help="link a plan step P<n> to its worker task (the run board shows it), or --clear")
     p.add_argument("plan")
     p.add_argument("slot", metavar="P<n>")
@@ -156,3 +172,11 @@ def add_plan_parsers(psub):
     p.add_argument("plan")
     p.add_argument("text")
     p.set_defaults(fn=cmd_plan_next)
+    p = psub.add_parser("orphans", help="every orphan plan, all repos; `suggested`: its owner is a pane "
+                        "orchestrator whose pane is gone (read-only)")
+    p.set_defaults(fn=cmd_plan_orphans)
+    p = psub.add_parser("handoff", help="start a NEW Claude Code pane (first free slot 1-6 of the plan's repo) that "
+                        "adopts an orphan plan and runs it to its end")
+    p.add_argument("plan")
+    p.add_argument("--dry-run", action="store_true", help="check and name the slot; start nothing")
+    p.set_defaults(fn=cmd_plan_handoff)

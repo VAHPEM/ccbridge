@@ -96,7 +96,7 @@ def test_log_orch_api_page_newest_first_filters_and_keys(home):
     r4 = p["lines"][0]
     assert set(r4) == {"id", "at", "first_at", "count", "kind", "urgent", "subject", "participants", "more_people",
                        "waiting"}                                 # one row per conversation (test_log_orch_threads)
-    assert (r4["participants"], r4["subject"], r4["kind"]) == (["app:shop", "repo:gamma"], "price feed ready", "msg")
+    assert (r4["participants"], r4["subject"], r4["kind"]) == (["app shop", "repo:gamma"], "price feed ready", "msg")
     assert p["lines"][1]["kind"] == "system"
     assert ids(logread.query("orch", "all", level="urgent")) == [2]
     assert ids(logread.query("orch", "all", by="BETA")) == [2]
@@ -182,7 +182,7 @@ def test_log_orch_api_thread_reply_names_its_parent(home):
     store(home, lines)
     t = logread.query("orch", "all", thread="m-20261210T000000-000001")["thread"]
     ok = t["messages"][1]
-    assert (ok["text"], ok["re_from"], ok["from_name"], ok["to_names"]) == ("ok", "alpha/p1", "beta/p2", ["beta/p2"])
+    assert (ok["text"], ok["re_from"], ok["from_name"], ok["to_names"]) == ("ok", "alpha · pane 1", "beta · pane 2", ["beta · pane 2"])
     o = logread.query("orch", "all", thread="m-20261210T000000-00138a")["thread"]["messages"][0]
     assert "re_from" not in o and o["re"] == "m-nowhere"
 

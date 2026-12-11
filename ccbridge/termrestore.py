@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
 """After a Mac restart, every pane that was running comes back (task t1210-165853; design: scratch
 restart-recovery-1210 `## Panes at boot`, `### Guards`). Prior art: tmux-resurrect + tmux-continuum.
-
-- **The record** (`termrecord`): the panes that should be running; `seed()` at board start.
-- **The restore** (`run_once`, the board server's one-shot thread `start_once`; config `restore_panes`): at the
-  first board start of a boot, boot.json `panes` = {"boot_ts", "first_seen", "loop", "queue": [{key, repo, pane,
-  state, why}], "waiting", "done"}; a later start in the same boot only goes on with what is pending. Restored: host
-  gone and started before this boot (`ps` cannot tell: looked at again, never restored blind, state "held" after
-  GIVE_UP_S until `go`; ended by itself, exit >= 0, ENDED_SELF_S before the shutdown: was not running). Most
-  recently active first. Claude panes 1-6 resume their conversation and prefs (summary at `pane_resume_max_tokens`,
-  resume when the handoff fails); Eureka through its open path (wiring guard, `server_open`); the shell fresh.
-  First message (fixed text + ISO time, positional argv): the re-arm text when its watch was armed, one line when
-  mid-turn or idle owning open work (`termrecord.owns_open`); none for an idle pane owning nothing.
+- **The record** (`termrecord`): the panes that should be running; `seed()` at board start. **The restore**
+  (`run_once`, the board server's one-shot thread `start_once`; config `restore_panes`): at the first board start of a
+  boot, boot.json `panes` = {"boot_ts", "first_seen", "loop", "queue": [{key, repo, pane, state, why}], "waiting",
+  "done"}; a later start in the same boot only goes on with what is pending. Restored: host gone and started before
+  this boot (`ps` cannot tell: looked at again, never restored blind, "held" after GIVE_UP_S until `go`; ended by
+  itself, exit >= 0, ENDED_SELF_S before the shutdown: was not running). Most recently active first. Claude panes 1-6
+  resume their conversation and prefs (summary at `pane_resume_max_tokens`, resume when the handoff fails); Eureka
+  through its open path (wiring guard, `server_open`); the shell fresh. First message (fixed text + ISO time,
+  positional argv): the re-arm text when its watch was armed, one line when mid-turn or idle owning open work
+  (`termrecord.owns_open`); none for an idle pane owning nothing.
 - **Guards** (design G1-G3, G5's mode rule; top-level boot.json `hold_until`, `held` {by, ts, why} and `go` {by,
   ts} are shared with recover's): nothing before `hold_until` (first sight + `boot_hold_min`), announced once (one
   notification, one Log-tab line); `held` -> nothing; a boot loop (`bootinfo.loop_guard`) -> no pane until `go`;
-  a whole test suite running or `ps` failing -> wait WAIT_S, held after GIVE_UP_S; `bootinfo.memory_ok` False / None
-  -> the same (skipped after `go`); `boot_start_spacing_s` between two starts. `go(by)` clears `held`, ends the hold
-  window and lifts the loop and memory guards for this boot. Standard library only."""
+  no wait for a test suite (Ve, 11 Dec 2026); `bootinfo.memory_ok` False / None -> wait WAIT_S, held after GIVE_UP_S
+  (skipped after `go`); `boot_start_spacing_s` between two starts; Stop all -> nothing until Restart all. `go(by)`
+  (refused while stopped) clears `held`, ends the hold window, lifts the loop and memory guards for this boot. Lists
+  (`status()`, `term restore --dry-run`): only panes not running."""
 import datetime
 import importlib
 import os
@@ -33,6 +33,7 @@ CCB = "~/ccbridge/bin/ccbridge term restore"
 bootinfo = None                       # bootinfo's contract; tests inject a fake
 _sleep, _now = time.sleep, time.time
 _one = threading.Lock()               # one restore pass per process
+_warn = termrecord._warn
 
 
 def _bi():
@@ -49,9 +50,6 @@ def _hhmm(ts):
 
 def _iso(ts):
     return datetime.datetime.fromtimestamp(ts).astimezone().isoformat(timespec="seconds")
-
-
-_warn = termrecord._warn
 
 
 # --- which panes --------------------------------------------------------------------------------------------------
@@ -281,10 +279,9 @@ def _gate(cfg, bi, bt, d, t, last, waits):
     spacing = float(cfg.get("boot_start_spacing_s", SPACING_S))
     if last is not None and t < last + spacing:
         return "spacing between two starts", last + spacing - t, None
-    s = bi.suite_running()
-    if s is not False:
-        return _waiting(waits, "suite", "a whole test suite runs" if s else "ps could not look for a test suite", t)
-    waits.pop("suite", None)
+    from . import stopall
+    if halt := stopall.line():          # Stop all: Restart all starts them (no give-up while it lasts)
+        return halt, POLL_S, None
     if not go:
         ok, why = bi.memory_ok(cfg)
         if ok is not True:
@@ -419,10 +416,11 @@ def status():
     bi = _bi()
     bt = bi.boot_ts()
     d = bi.read()
-    p = _mine(d, bt) or {}
-    q = [{k: x.get(k) for k in ("repo", "pane", "state", "why")} for x in p.get("queue", [])]
+    p, runs = _mine(d, bt) or {}, importlib.import_module("ccbridge.stopall_parts").pane_runs
+    allq = p.get("queue", [])                           # running now (the page started it): no news; ps unsure: kept
+    q = [{k: x.get(k) for k in ("repo", "pane", "state", "why")} for x in allq if not runs(x, False)]
     return {"boot_ts": bt, "hold_until": _hold_until(d, bt), "held": _this_boot(d.get("held"), bt),
-            "waiting": p.get("waiting"), "queue": q, "started": sum(x["state"] == "started" for x in q)}
+            "waiting": p.get("waiting"), "queue": q, "started": sum(x.get("state") == "started" for x in allq)}
 
 
 def hold(by):
@@ -433,6 +431,8 @@ def hold(by):
 
 def go(by):
     """Clear this boot's holds (held, the hold window, the loop and memory guards) and start now. -> status()."""
+    from . import stopall
+    stopall.refuse()                    # Stop all: only Restart all starts panes again
     bi, t = _bi(), _now()
     bt = bi.boot_ts()
 

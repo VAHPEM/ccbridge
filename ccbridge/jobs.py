@@ -4,8 +4,7 @@
 One job = one detached runner process = one `claude -p` invocation (kind "claude") or one
 `beacon watch` (kind "beacon"). Layout of ~/.ccbridge/jobs/<id>/:
 
-    meta.json       what was asked: kind, cwd, title, session, mode, command (written by the CLI
-                    at creation, then by the runner only)
+    meta.json       what was asked: kind, cwd, title, session, mode, command (CLI at creation, then runner)
     meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
     runner.pid      pid of the runner (written once at the start, read by everyone)
@@ -32,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config
+from . import config, stopall
 
 ACTIVE = ("starting", "running")
 
@@ -255,6 +254,7 @@ class Job:
 
 
 def new_job(title, kind, **meta):
+    stopall.refuse()            # Stop all: no job of any kind starts until Restart all
     root = config.jobs_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + slug(title)

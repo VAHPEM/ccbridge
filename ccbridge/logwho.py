@@ -16,7 +16,7 @@ import re
 import threading
 import time
 
-from . import config
+from . import config, names
 
 TASK_RE = re.compile(r"(t\d{4}-\d{6}-([a-z0-9][a-z0-9-]{0,80}))(?:/.*)?")
 TASK_ID_RE = re.compile(r"t\d{4}-\d{6}-[a-z0-9][a-z0-9-]{0,80}")
@@ -81,16 +81,18 @@ _who, _who_lock = {}, threading.Lock()
 
 
 def orch_display(identity, repo=False):
-    """THE name the Log tab shows for an orchestrator identity (`repo=True`: where repos mix, the repo too). For now
-    the identity itself; the names module's `owner_label` replaces this body (one seam: every shown identity)."""
-    return identity if isinstance(identity, str) else ""
+    """THE name the Log tab shows for an orchestrator identity (`repo=True`: where repos mix, the repo too):
+    `names.owner_label` (one seam: every shown identity)."""
+    return names.owner_label(identity, repo=repo) if isinstance(identity, str) else ""
 
 
 def task_display(task_id):
-    """THE name the Log tab shows for a task or plan: its id and title ("<id> · <title>"; the id alone without a
-    readable dossier). The names module's `label` replaces this body (one seam: every shown task / plan)."""
+    """THE name the Log tab shows for a task or plan: `names.label(repo=True)`; not numbered yet: its id and title
+    ("<id> · <title>"; the id alone without a readable dossier). One seam: every shown task / plan."""
     if not isinstance(task_id, str) or not TASK_ID_RE.fullmatch(task_id):
         return task_id if isinstance(task_id, str) else ""
+    if names.number_of(task_id):
+        return names.label(task_id, repo=True)
     try:
         with open(config.tasks_dir() / task_id / "task.json", encoding="utf-8") as f:
             d = json.load(f)

@@ -90,10 +90,28 @@ A brief (Goal / Context / Scope / Targets / Done when / Hints) and
 ## 11. What a rename does from the repo's own pane
 A detached helper stops the repo's panes, moves the folder and migrates pane state and conversations.
 
+## 16. Heads-ups between orchestrators
+- One thread per collision: the first heads-up for two tasks (per kind) is its root; a later one in the same thread
+  names only what is new (new shared files, a new hold). The root's `needs_reply` lists both owners; any message of
+  yours in the thread (`orch msg <other> "..." --re <any message of it>`; the options go anywhere) answers it. Until
+  then `tick`, `watch` and `orch inbox` show `reply needed: <subject>`; after `heads_up_reply_min` (15) minutes one
+  reminder, then one every `heads_up_reply_repeat_min` (60), until both answered or one task closed.
+- An agreement is between orchestrators; the merge queue and the start arbiter (plan priority, aging 30 min, FIFO
+  inside a level) still run in their own order: the one that waits does not `task continue` or
+  `merge enqueue` before its turn, and brings main in after, as agreed.
+- *Slot wait* (your task waited `heads_up_slot_wait_min` for a job slot, or you run most slots): information only,
+  one thread per owner. Never about two tasks of one owner, plans, review copies or closed tasks.
+
 ## 14. Eureka pane trouble
 `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a turn and works another REQ): a trust
 or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart
 --repo R`; panes 1-6: Ve.
+
+Per owner (G-13): each owner has its own Eureka (`req new --owner X` or `--as app:NAME`; a pane's own REQs carry the
+pane as owner; no owner: the shared one). `req list --mine`: your REQs. At most `eureka_max` (default 6, the shared
+one included) Eurekas per repo; they open and close by themselves. `req_eureka_wait` (limit / memory): do nothing, it
+opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By hand: `ccbridge eureka open --repo R
+--owner X` (same limits). Ve sees them in the Eureka tab (route `#/eureka`), not in the Terminal tab.
 
 ## 15. Lessons
 - Never `pkill -f` a suite: find its pid with `lsof`.
@@ -123,3 +141,7 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
 - zsh: keep a test list in an array, `F=(a b); pytest "${F[@]}"`; a plain variable is not word-split (pytest ran nothing).
 - `auto_round` (`orch_auto`) in another pane's tick may apply a review task of yours: expected, not a foreign orchestrator.
+- A task's CLAUDE.md change is one byte-neutral map-row edit (detail in docs/); bring main in right before `merge enqueue`.
+- Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
+- A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
+- An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.

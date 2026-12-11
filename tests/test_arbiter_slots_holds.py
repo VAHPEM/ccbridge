@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_resources import R, ResBase  # noqa: E402
 
 from ccbridge import config, jobs, resources, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 
 WORDS = "Ve: this plan goes first, it blocks the release"
 
@@ -34,7 +35,7 @@ class ArbiterBase(ResBase):
         return t
 
     def row(self, board, t):
-        return [ln for ln in board.splitlines() if ln.strip().startswith(t.id + " ")][0]
+        return [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(t.id) + " ")][0]
 
 
 class TestArbiterSlots(ArbiterBase):
@@ -59,8 +60,8 @@ class TestArbiterSlots(ArbiterBase):
 
     def test_arbiter_tick_starts_the_high_priority_task_first(self):
         n1, h1, board, out = self.slot_race(fifo=False)
-        self.assertIn(f"started queued task {h1.id} (", out)
-        self.assertNotIn(f"started queued task {n1.id} (", out)
+        self.assertIn(f"started queued task {orch_board.named(h1.id)} (", out)
+        self.assertNotIn(f"started queued task {orch_board.named(n1.id)} (", out)
         self.assertEqual(tasks.resolve(n1.id).status(), "queued")
         # the board said why n1 waits: who is ahead, its level, when aging lifts n1
         self.assertIn(f"behind {h1.id} (high); normal -> high in 30 min", self.row(board, n1))
@@ -70,8 +71,8 @@ class TestArbiterSlots(ArbiterBase):
 
     def test_arbiter_fifo_kill_switch_starts_the_older_task_first(self):
         n1, h1, board, out = self.slot_race(fifo=True)
-        self.assertIn(f"started queued task {n1.id} (", out)
-        self.assertNotIn(f"started queued task {h1.id} (", out)
+        self.assertIn(f"started queued task {orch_board.named(n1.id)} (", out)
+        self.assertNotIn(f"started queued task {orch_board.named(h1.id)} (", out)
         self.assertEqual(tasks.resolve(h1.id).status(), "queued")
         self.assertNotIn("behind", board)
         self.assertNotIn("-> high in", board)
@@ -112,8 +113,8 @@ class TestArbiterHolds(ArbiterBase):
         self.assertIn(f"behind {c.id} (high); normal -> high in", rep)
         self.assertIn("resources free: `ccbridge tick` starts it", rep)
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("c")}).stdout
-        self.assertIn(f"started queued task {c.id} (", out)
-        self.assertIn(f"still queued {b.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(c.id)} (", out)
+        self.assertIn(f"still queued {orch_board.named(b.id)}", out)
         self.assertEqual(tasks.resolve(b.id).status(), "queued")
         self.release("c")
 
@@ -128,7 +129,7 @@ class TestArbiterHolds(ArbiterBase):
         self.wait_job(a)
         self.assertIn(f"waiting for {R}: {b.id} queued earlier", self.row(self.cc("board").stdout, c))
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")}).stdout
-        self.assertIn(f"started queued task {b.id} (", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)} (", out)
         self.assertEqual(tasks.resolve(c.id).status(), "queued")
         self.release("b")
 

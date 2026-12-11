@@ -26,7 +26,7 @@ from .orch_finish import (  # noqa: F401
 from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
 )
-from .orch_plans import PRIORITIES, plan_priority  # noqa: F401
+from .orch_plans import PRIORITIES, plan_priority, PLAN_TITLE_MAX, rename_dossier  # noqa: F401
 from .orch_board import (  # noqa: F401
     STALL_WHYS, _ctx, task_view, attention, waits_for_finish, signals, board, board_items, tick, tick_items,
     usage_warning, usage_waits
@@ -71,9 +71,13 @@ from .orch_comm import (  # noqa: F401,E402
     set_status as orch_set_status, touch as orch_touch, line_of as orch_msg_line, follow as orch_follow,
     reader as orch_reader
 )
-from .orch_aware import gather as orch_gather, text as orch_list_text, summary as orch_summary  # noqa: F401,E402
+from .orch_aware import (  # noqa: F401,E402
+    gather as orch_gather, text as orch_list_text, summary as orch_summary, pending as orch_pending,
+    reply_line as orch_reply_line, named as orch_named, named_text as orch_named_text
+)
 from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,
     effective_owner, derived_owner
 )
+from .orch_handoff import orphans as handoff_orphans, handoff as plan_handoff  # noqa: F401,E402
 from .recover import run as recover, board_items as recover_items  # noqa: F401,E402

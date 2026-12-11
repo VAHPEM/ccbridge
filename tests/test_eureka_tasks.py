@@ -21,6 +21,7 @@ from test_tasks import TaskBase, git  # noqa: E402
 from ccbridge import (  # noqa: E402
     cli, config, eureka_store as store, jobs, orch_base, orch_reqs, orch_reqtasks, orchestrator, resources, tasks
 )
+from ccbridge import orch_board  # noqa: E402
 
 RULE = {"primary": {"metric": "wall_s", "direction": "lower", "min_effect": "10%"},
         "guardrails": [{"metric": "fail_rate", "direction": "lower", "max_regression": 0.05}],
@@ -155,7 +156,7 @@ class AfterTests(EurekaBase):
         self.assertEqual(t.status(), "waiting_req")
         self.ok("req", "ack", rid, "--none", "--why", "the waiting task goes on unchanged")
         out = self.tick_out()
-        self.assertIn(f"started queued task {t.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(t.id)}", out)
         self.assertEqual(len(t.jobs), 1)
 
     def test_release_on_ack_after_terminal_unacked_req_waits(self):
@@ -198,11 +199,11 @@ class AfterTests(EurekaBase):
         rid, t = self.finished_waiting()
         out = self.tick_out()
         self.assertNotIn(f"released task {t.id}", out)
-        self.assertNotIn(f"started queued task {t.id}", out)
+        self.assertNotIn(f"started queued task {orch_board.named(t.id)}", out)
         from ccbridge import cli_watch
         lines = []
         cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
-        self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
+        self.assertFalse(any(ln.startswith(orch_board.named(t.id)) for ln in lines), lines)
         self.assertTrue(any("req_done" in ln and "waiting tasks start after `req ack`" in ln for ln in lines), lines)
         code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
         self.assertEqual(code, 2, err)
@@ -222,7 +223,7 @@ class AfterTests(EurekaBase):
         self.assertEqual(t.status(), "queued")
         self.assertEqual(store.read_req(rid)["ack"]["task"], t.id)
         out = self.tick_out()
-        self.assertIn(f"started queued task {t.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(t.id)}", out)
         self.assertEqual(len(t.jobs), 1)
 
     def test_release_on_ack_by_none(self):
@@ -230,7 +231,7 @@ class AfterTests(EurekaBase):
         d = orchestrator.req_ack(rid, why="the waiting task continues on the old approach")
         self.assertEqual(d["released"], [f"released task {t.id}: {rid} canceled, acked (queued)"])
         self.assertEqual(t.status(), "queued")
-        self.assertIn(f"started queued task {t.id}", self.tick_out())
+        self.assertIn(f"started queued task {orch_board.named(t.id)}", self.tick_out())
 
     def test_release_on_ack_exactly_once(self):
         rid, t = self.finished_waiting()
@@ -242,7 +243,7 @@ class AfterTests(EurekaBase):
         self.assertIn("already acked", err)
         out = self.tick_out()
         self.assertNotIn("released task", out)
-        self.assertEqual(out.count(f"started queued task {t.id}"), 1)
+        self.assertEqual(out.count(f"started queued task {orch_board.named(t.id)}"), 1)
         self.wait_ended(t)
         self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
         self.assertEqual(len(t.jobs), 1)

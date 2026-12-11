@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
+from . import ab_experiment, cli_names, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -53,6 +53,7 @@ def cmd_task_new(args):
         no_ab=bool(getattr(args, "no_ab", False)), **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
+    print(cli_names.line(t))
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))

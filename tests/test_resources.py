@@ -20,6 +20,7 @@ from test_ccbridge import ROOT  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
 from ccbridge import jobs, resources, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
 
@@ -134,7 +135,7 @@ class TestResourceLock(ResBase):
         self.wait_job(a)
         self.assertEqual(a.last_job.status(), "done")
         out = self.tick(extra_env=dict(b_env or {}, FAKE_BEACON_WAIT_FILE=self.go("b"))).stdout  # b runs until released
-        self.assertIn(f"started queued task {b.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)
         self.assertEqual(status(b), "running")
         self.assertIsNone(b.data.get("waiting_for"))
         self.release("b")
@@ -147,7 +148,7 @@ class TestResourceLock(ResBase):
         self.assertEqual(b.status(), "queued")
         end(a)
         out = self.tick().stdout
-        self.assertIn(f"started queued task {b.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)
         self.assertEqual(b.last_job.meta["holds"], [R])     # it took the resource (its job may be over already)
         return a, b
 
@@ -202,7 +203,7 @@ class TestResourceLock(ResBase):
         self.release("b")
         self.wait_job(b)
         out = self.tick(extra_env=env).stdout
-        self.assertIn(f"started queued task {a.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(a.id)}", out)
         self.assertEqual(a.last_job.meta["holds"], [R])
 
     def test_resource_lock_never_stale_after_a_failed_start(self):
@@ -264,7 +265,7 @@ class TestResourceLock(ResBase):
         self.release("a")
         self.wait_job(a)
         out = self.tick(extra_env=dict(env, FAKE_BEACON_WAIT_FILE=self.go("b"))).stdout
-        self.assertIn(f"started queued task {b.id}", out)         # B was queued first
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)         # B was queued first
         self.assertEqual(d.status(), "queued")                     # 2 running (B, C): D waits ...
         self.assertEqual(len(jobs.active_jobs()), 2)
         self.assertIn(f"waiting for {R} (held by {b.id}", self.cc("board").stdout)   # ... and now for R too
@@ -274,7 +275,7 @@ class TestResourceLock(ResBase):
         self.assertEqual(d.status(), "queued")                     # a slot is free, but B holds R
         self.release("b")
         self.wait_job(b)
-        self.assertIn(f"started queued task {d.id}", self.tick(extra_env=env).stdout)
+        self.assertIn(f"started queued task {orch_board.named(d.id)}", self.tick(extra_env=env).stdout)
 
     def test_resource_lock_unrelated_tasks_unaffected(self):
         env = {"CCBRIDGE_MAX_PARALLEL": "5"}
@@ -301,7 +302,7 @@ class TestResourceLock(ResBase):
         p = self.cc("tick", "--wait", "120", "--interval", "0.2", check=False,
                     extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")})
         self.assertEqual(p.returncode, 0, p.stdout)
-        self.assertIn(f"started queued task {b.id}", p.stdout)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", p.stdout)
         self.assertIn(f"it was waiting for {R} (held by {a.id}", p.stdout)
         self.release("b")
 
@@ -338,7 +339,7 @@ class TestResourceCli(ResBase):
         self.assertIn("holds nothing", out)
         self.assertIn("takes effect for its next job", out)
         self.assertEqual(b.data["holds"], [])
-        self.assertIn(f"started queued task {b.id}", self.tick().stdout)   # holds nothing now: starts
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", self.tick().stdout)   # holds nothing now: starts
         for args in (["task", "hold", a.id], ["task", "hold", a.id, "kali", "--clear"],
                      ["task", "hold", a.id, "Bad_Name"]):
             p = self.cc(*args, check=False)
@@ -384,12 +385,12 @@ class TestResourceCli(ResBase):
         self.assertIn("utm  (", out)
         self.assertIn("  free", out)                                  # utm: nobody holds it, B waits for it
         board = self.cc("board").stdout
-        line = [ln for ln in board.splitlines() if ln.strip().startswith(b.id)][0]
+        line = [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(b.id))][0]
         self.assertIn("queued", line)
         self.assertIn(f"holds utm,{R}", line)
         self.assertIn(f"waiting for {R} (held by {a.id}, job {ja.id})", line)
         self.assertNotIn(f"  {b.id}: ", board)                        # not in NEEDS YOU
-        self.assertIn(f"holds {R}", [ln for ln in board.splitlines() if ln.strip().startswith(a.id)][0])
+        self.assertIn(f"holds {R}", [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(a.id))][0])
         self.release("a")
         self.wait_job(a)
         out = self.cc("resources").stdout
@@ -410,15 +411,15 @@ class TestResourceFifo(ResBase):
         self.assertIn(f"queued: waiting for {R}: {b.id} queued earlier", p.stdout)
         board = self.cc("board").stdout
         self.assertIn(f"waiting for {R}: behind {b.id} (normal)",           # the arbiter's order (equal levels: FIFO)
-                      [ln for ln in board.splitlines() if ln.strip().startswith(c.id)][0])
+                      [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(c.id))][0])
         self.assertIn(f"waiting: {c.id} · queued since {c.data['queued']} · waiting for {R}: behind {b.id} (normal); "
                       "normal -> high in ", self.cc("resources").stdout)
         out = self.tick(extra_env={"FAKE_BEACON_WAIT_FILE": self.go("b")}).stdout
-        self.assertIn(f"started queued task {b.id}", out)                     # the older waiter first
-        self.assertIn(f"still queued {c.id}: waiting for {R} (held by {b.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)                     # the older waiter first
+        self.assertIn(f"still queued {orch_board.named(c.id)}: waiting for {R} (held by {b.id}", out)
         self.release("b")
         self.wait_job(b)
-        self.assertIn(f"started queued task {c.id}", self.tick().stdout)
+        self.assertIn(f"started queued task {orch_board.named(c.id)}", self.tick().stdout)
 
     def test_resource_fifo_task_continue_does_not_overtake_an_older_waiter(self):
         env = {"FAKE_BEACON_SCENARIO": "ask"}
@@ -436,8 +437,8 @@ class TestResourceFifo(ResBase):
         self.assertEqual(a.status(), "queued")
         self.assertNotIn(a.last_job.meta.get("status"), jobs.ACTIVE)          # no job was started for it
         out = self.tick(extra_env=dict(env, FAKE_BEACON_WAIT_FILE=self.go("b"))).stdout
-        self.assertIn(f"started queued task {b.id}", out)
-        self.assertIn(f"still queued {a.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)
+        self.assertIn(f"still queued {orch_board.named(a.id)}", out)
         self.release("b")
 
     def test_resource_fifo_multi_resource_waiter_is_not_starved(self):
@@ -450,17 +451,17 @@ class TestResourceFifo(ResBase):
         self.release("k")
         self.wait_job(k)
         out = self.tick(extra_env=dict(env, FAKE_BEACON_WAIT_FILE=self.go("c"))).stdout
-        self.assertNotIn(f"started queued task {c.id}", out)                           # kali is B's
-        self.assertIn(f"still queued {c.id}: waiting for kali: {b.id} queued earlier", out)
-        self.assertIn(f"still queued {b.id}: waiting for {R} (held by {a.id}", out)
+        self.assertNotIn(f"started queued task {orch_board.named(c.id)}", out)                           # kali is B's
+        self.assertIn(f"still queued {orch_board.named(c.id)}: waiting for kali: {b.id} queued earlier", out)
+        self.assertIn(f"still queued {orch_board.named(b.id)}: waiting for {R} (held by {a.id}", out)
         self.release("a")
         self.wait_job(a)
         out = self.tick(extra_env=dict(env, FAKE_BEACON_WAIT_FILE=self.go("b"))).stdout
-        self.assertIn(f"started queued task {b.id}", out)                               # B gets both
-        self.assertIn(f"still queued {c.id}: waiting for kali (held by {b.id}", out)
+        self.assertIn(f"started queued task {orch_board.named(b.id)}", out)                               # B gets both
+        self.assertIn(f"still queued {orch_board.named(c.id)}: waiting for kali (held by {b.id}", out)
         self.release("b")
         self.wait_job(b)
-        self.assertIn(f"started queued task {c.id}", self.tick(extra_env=env).stdout)
+        self.assertIn(f"started queued task {orch_board.named(c.id)}", self.tick(extra_env=env).stdout)
 
     def test_resource_fifo_other_resources_and_plain_tasks_unaffected(self):
         env = {"CCBRIDGE_MAX_PARALLEL": "5"}

@@ -4,20 +4,22 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               orch_headsup, resources, review_need, stream, tasks)
+               names, orch_headsup, resources, review_need, stopall, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
 
-# Gate endings that mean "stalled": the lighthouse's moment, which is the orchestrator's now.
-STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")
+STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")  # = stalled
+
+
+def named(tid):     # a task / plan in CLI lines: `P5 · T3 [<id>]` (the id kept), the id alone while not numbered
+    return f"{names.label(tid, title=False)} [{tid}]" if isinstance(tid, str) and names.number_of(tid) else tid
 
 
 # --- board / tick --------------------------------------------------------------------------------
 def verifying(s, now=None):
-    """The pending candidates beacon's own verify may still be checking: their problem has a verify command and
-    they were proposed less than the run's verify_timeout + ledgerio's margin ago (no result yet: still pending).
-    Not the orchestrator's move yet; reported once still pending after that, or at once without a verify."""
+    """Pending candidates beacon's own verify may still check (a verify command, proposed < verify_timeout + margin
+    ago): not the orchestrator's move yet; reported once still pending after that, or at once without a verify."""
     try:
         window = float(s.get("verify_timeout")) + ledgerio.verify_margin()
     except (TypeError, ValueError):
@@ -29,14 +31,11 @@ def verifying(s, now=None):
 
 def _ctx(run):
     f = digest._latest_session_file(run) if run else None
-    if not f:
-        return 0
-    return stream.summarize(stream.load_events(f)).get("context_tokens") or 0
+    return (stream.summarize(stream.load_events(f)).get("context_tokens") or 0) if f else 0
 
 
 def task_view(cfg, t, held=None, queued=None, st=None, info=None):
-    """`held` / `queued` / `st` / `info`: resources.holders() / queued_view() (its two parts) / the task's status
-    computed once for a whole board (None: computed here when needed)."""
+    """`held`/`queued`/`info`/`st`: holders(), queued_view()'s two parts, status, once per board (None: here)."""
     d, st = t.data, (t.status() if st is None else st)
     j = t.last_job
     holds = list(d.get("holds") or [])
@@ -170,9 +169,8 @@ def board(cfg, include_done=3):
 def _line(v, indent="  "):
     probs = v["problems"]
     n_done = sum(1 for p in probs if p["status"] == "done")
-    return (f"{indent}{v['id']:<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
-            f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} "
-            f"p{len(v['proposed'])}"
+    return (f"{indent}{named(v['id']):<34} {v['status']:<18} {v['repo']}{' (wt)' if v['worktree'] else ''} · "
+            f"{n_done}/{len(probs)} done · q{len(v['questions'])} v{len(v['pending'])} p{len(v['proposed'])}"
             + (_req_mark(v["req"], v.get("req_state")) if v.get("req") else "")
             + (f" · verifying {','.join(p['id'] for p in v['verifying'])}" if v.get("verifying") else "")
             + (f" · job {v['job_status']} {v['elapsed']}" if v["job"] else "")
@@ -273,7 +271,7 @@ def _board_items(cfg, include_done, factory):
             if v["req"] in eurekas:
                 a = None
         if a:
-            todo.append(f"  {v['id']}: {a}")
+            todo.append(f"  {named(v['id'])}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {}})
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
@@ -293,7 +291,7 @@ def _board_items(cfg, include_done, factory):
         lines.append(left)
     lines += rows
     for t in done:
-        lines.append(f"  {t.id:<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
+        lines.append(f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
                      f"finished {t.data.get('finished', '')}")
     other = [j for j in act if not j.meta.get("task")]
     for j in other:
@@ -363,19 +361,18 @@ def tick(cfg, window=True):
 
 
 def tick_items(cfg, window=True, only=None):
-    """Start queued tasks while slots are free (in `resources.arbiter_order`, fifo: queued first first; a task whose resource another task's
-    live job holds, or a task ahead waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
-    started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
-    orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`).
-    `only(task) -> bool`: start only those queued tasks; None: decided by the caller's role (an Eureka pane starts only
-    its repo's `--req` tasks; the Factory also releases `waiting_req` tasks, reaps idle Eureka panes and gets no
-    item of a `--req` task that is Eureka's: `board_items(factory=True)`)."""
+    """Start queued tasks while slots are free (`resources.arbiter_order`: a task held or behind a waiter stays queued),
+    return (board text, items); a start after a wait is an item (`started:<job>`). One `ps` per round. `only(task)`:
+    start only those; None: by role (Eureka: its repo's `--req` tasks; Factory: + `waiting_req`, reaps idle Eurekas)."""
     with jobs.ps_snapshot():
         factory = only is None
         if factory:
             role, repo, owner = orch_reqtasks.caller_owner()
             if role != "factory":       # a Eureka: its owner's --req tasks; "eureka?": none
                 factory, only = False, orch_reqtasks.req_task_filter(repo if role == "eureka" else None, owner)
+        if halt := stopall.line():      # Stop all: nothing starts (no recover, merge, auto round): the board as is
+            text, items = board_items(cfg, factory=factory)
+            return halt + "\n\n" + text, items
         return _tick_items(cfg, window, only, factory)
 
 
@@ -398,7 +395,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         if t.status() != "queued" or (only is not None and not only(t)):
             continue
         if wall:
-            started.append(f"still queued {t.id}: {wall}")
+            started.append(f"still queued {named(t.id)}: {wall}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break
@@ -406,14 +403,14 @@ def _tick_items(cfg, window, only=None, factory=True):
         try:
             job, lines = start_task(t, cfg, window=window)
         except OrchestratorError as e:
-            started.append(f"could not start {t.id}: {e}")
+            started.append(f"could not start {named(t.id)}: {e}")
             continue
         if job is None:
             if not t.data.get("waiting_for"):    # no free slot after all (another process started one meanwhile)
                 break
-            started.append(f"still queued {t.id}: {t.data.get('queued_reason')}")
+            started.append(f"still queued {named(t.id)}: {t.data.get('queued_reason')}")
             continue
-        started.append(f"started queued task {t.id} (job {job.id})" + (f"; it was {waited}" if waited else ""))
+        started.append(f"started queued task {named(t.id)} (job {job.id})" + (f"; it was {waited}" if waited else ""))
         if waited:
             extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})

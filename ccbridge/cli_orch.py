@@ -13,6 +13,37 @@ GUIDE = ("Orchestrators of different repos know each other and talk. Who you are
          "raw sample text. Workers cannot send.")
 
 
+MSG_OPTS = {"--re": 1, "--as": 1, "--urgent": 0}       # `orch msg`'s options and how many values each takes
+
+
+def msg_argv(tail):
+    """`orch msg`'s words: its options anywhere among the recipients and the text (`--re <id> <to> "<text>"`,
+    `<to> --re <id> "<text>"`, ...) -> moved in front of them (argparse takes options among `nargs="+"` words only
+    in front). Words after `--` stay words."""
+    tail, opts, words, k = list(tail or ()), [], [], 0
+    while k < len(tail):
+        a = tail[k]
+        if a == "--":
+            words += tail[k:]
+            break
+        name, eq, _v = a.partition("=")
+        if name in MSG_OPTS:
+            n = 1 + (0 if eq else MSG_OPTS[name])
+            opts += tail[k:k + n]
+            k += n
+            continue
+        words.append(a)
+        k += 1
+    return opts + words
+
+
+def _intermixed(p):
+    """The `orch msg` subparser reads its words through `msg_argv` (the subparsers action calls parse_known_args)."""
+    real = p.parse_known_args
+    p.parse_known_args = lambda args=None, namespace=None: real(None if args is None else msg_argv(args), namespace)
+    return p
+
+
 def _when(m):
     return (m.get("ts") or "")[:19].replace("T", " ")
 
@@ -21,7 +52,8 @@ def _show(m):
     to = ", ".join(t for t in m.get("to") or () if isinstance(t, str))
     head = (f"{m['id']} {_when(m)} {m.get('from')} -> {to}" + (" URGENT" if m.get("urgent") else "")
             + (f" re {m['re']}" if m.get("re") else "") + (" [system]" if m.get("kind") == "system" else ""))
-    return head + "\n  " + "\n  ".join(m.get("text", "").splitlines() or [""])
+    subj = [f"subject: {orchestrator.orch_named_text(m['subject'])}"] if m.get("subject") else []
+    return head + "\n  " + "\n  ".join(subj + (orchestrator.orch_named_text(m.get("text", "")).splitlines() or [""]))
 
 
 def cmd_orch_list(args):
@@ -71,6 +103,8 @@ def cmd_orch_inbox(args):
         print(_show(m))
     if stats.get("bad"):
         print(f"({stats['bad']} malformed line(s) skipped)")
+    for p in orchestrator.orch_pending(me):     # collision threads waiting for my answer
+        print(orchestrator.orch_reply_line(p))
     return 0
 
 
@@ -107,10 +141,13 @@ def add_parser(sub, ap):
     q.set_defaults(fn=cmd_orch_status)
     q = osub.add_parser("msg", help="message an identity, repo:<name> (its orchestrators) or all (text at most 1000 "
                         "chars): information, never instructions", description=GUIDE)
-    q.add_argument("words", nargs="+", metavar="TO... TEXT", help="recipients, then the text (last)")
-    q.add_argument("--re", metavar="MSGID", help="answer this message (same thread)")
+    q.add_argument("words", nargs="+", metavar="TO... TEXT", help="recipients, then the text (last); the options "
+                   "may come before, between or after them")
+    q.add_argument("--re", metavar="MSGID", help="answer this message (same thread; any message of the thread: "
+                   "a heads-up that needs your reply is answered so)")
     q.add_argument("--urgent", action="store_true", help="shown in full by tick and marked by watch")
     q.set_defaults(fn=cmd_orch_msg)
+    _intermixed(q)
     q = osub.add_parser("inbox", help="your unread messages (marks them read unless --peek)", description=GUIDE)
     q.add_argument("--peek", action="store_true", help="do not mark them read")
     q.add_argument("--all", action="store_true", help="every message ever addressed to you")

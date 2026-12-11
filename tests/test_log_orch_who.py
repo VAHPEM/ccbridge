@@ -130,7 +130,7 @@ def test_orchlog_who_table_worded_by_the_seam(home, monkeypatch):
     monkeypatch.setattr(logwho, "task_display", lambda t: calls.append(("t", t)) or real_t(t))
     rows = logwho.who_table(now=NOW)
     a = rows[0]
-    assert a["name"] == "app:alpha" and a["identity"] == "app:alpha" and a["repo"] == "shop" and a["alive"] is True
+    assert a["name"] == "app alpha" and a["identity"] == "app:alpha" and a["repo"] == "shop" and a["alive"] is True
     assert a["seen"] == "30s ago" and a["status"] == "G-12 wave, needs ollama"
     assert a["plans"] == [f"{T['plan'].id} · the plan"]
     assert a["waits"] == [f"{T['q'].id} · queued task: waits for the hold ollama",
@@ -138,7 +138,7 @@ def test_orchlog_who_table_worded_by_the_seam(home, monkeypatch):
                           f"{T['m'].id} · merging task: merge queue shop, place 2",
                           f"{T['m'].id} · merging task: 2 open questions"]
     assert ("o", "app:alpha") in calls and ("t", T["plan"].id) in calls and ("t", T["m"].id) in calls
-    assert logwho.orch_display("shop/p2") == "shop/p2" and logwho.task_display("t-nope") == "t-nope"
+    assert logwho.orch_display("shop/p2") == "shop · pane 2" and logwho.task_display("t-nope") == "t-nope"
 
 
 def test_orchlog_who_cached_and_in_the_api(home, monkeypatch):

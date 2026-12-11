@@ -42,7 +42,7 @@ named check).
 
 | command | argparse | who | exit |
 |---|---|---|---|
-| `req new --repo R --kind discovery\|experiment --question Q --decision D [--goal G] [--from-task T] [--base COMMIT] [--budget-sessions N] [--budget-usd X] [--default D] [--blocks TASK ...] [--follow-up REQ [--approved-by ve --words W]]` | `--budget-sessions` int >=1 (default config `eureka_budget_sessions` = 6), `--budget-usd` > 0 (default `eureka_budget_usd` = 20.0) | Factory | 0 `REQ-<n> created (submitted)` or `existing REQ-<n> (<state>)` (+ the pane line); 2 discovery without a goal locked with exit research, experiment without (`--from-task` or `--goal`) and `--default`, a goal of another repo or superseded, unknown task / goal, base not a commit of R, a follow-up the rules below refuse |
+| `req new --repo R --kind discovery\|experiment --question Q --decision D [--goal G] [--from-task T] [--base COMMIT] [--budget-sessions N] [--budget-usd X] [--default D] [--blocks TASK ...] [--follow-up REQ [--approved-by ve --words W]] [--owner NAME]` | `--budget-sessions` int >=1 (default config `eureka_budget_sessions` = 6), `--budget-usd` > 0 (default `eureka_budget_usd` = 20.0) | Factory | 0 `REQ-<n> created (submitted)` or `existing REQ-<n> (<state>)` (+ the pane line); 2 discovery without a goal locked with exit research, experiment without (`--from-task` or `--goal`) and `--default`, a goal of another repo or superseded, unknown task / goal, base not a commit of R, a follow-up the rules below refuse |
 | `req take REQ` | | Eureka | submitted -> working; 2 other state |
 | `req ask REQ --question Q` | | Eureka | working -> input_required (watch `req_input` for the Factory) |
 | `req reply REQ --answer A` | | Factory | input_required -> working (watch `req_reply` for Eureka) |
@@ -53,7 +53,7 @@ named check).
 | `req cancel REQ --why W` | | Factory or Eureka | open -> canceled |
 | `req ack REQ (--task T \| --none) --why W [--no-follow-up WHY]` | mutually exclusive group, required; `--no-follow-up` (>= `MIN_REASON`) only with `--none`, inconclusive REQ | Factory | 0 `REQ-<n> acked: task T\|none: why[; no follow-up: WHY]`; 2 REQ not terminal, second ack (prints the first: `already acked <at>: task T / none: <why>`) unless it only adds `--no-follow-up` to an ack without one, T is a `--req` task |
 | `req observe REQ --metric M --value V [--task T]` | `--value` type=float | Factory | appends one line to observations.jsonl; 2 REQ not completed |
-| `req list [--repo R] [--open] [--json]` | | anyone (read) | 0 |
+| `req list [--repo R] [--open] [--mine] [--json]` | | anyone (read) | 0 |
 | `req show REQ [--json]` | | anyone (read) | 0; 2 unknown |
 
 **Follow-up REQs** (`--follow-up REQ`): the previous REQ is of the same repo, terminal, with verdict `inconclusive`.
@@ -74,9 +74,9 @@ REQ without a rule completes with its result.md alone; one with a stats rule nee
 
 | command | argparse | who | exit |
 |---|---|---|---|
-| `eureka open --repo R` | | Factory | 0 `Eureka pane of <name>: running\|already running`; 1 board server not reachable / host did not start |
-| `eureka close --repo R [--force]` | | Factory | 0 `...: closed\|not open`; 1 the board could not close it; 2 open REQs on R without `--force` |
-| `eureka restart --repo R` | | Factory | 0 `Eureka pane of <name>: restarted (running\|exited)`; 1 board unreachable; 2 not open / wiring / renaming / inside a worker |
+| `eureka open --repo R [--owner NAME \| --shared]` | | Factory | 0 `Eureka pane of <name>: running\|already running`; 1 board server not reachable / host did not start |
+| `eureka close --repo R [--force] [--owner NAME \| --shared]` | | Factory | 0 `...: closed\|not open`; 1 the board could not close it; 2 open REQs on R without `--force` |
+| `eureka restart --repo R [--owner NAME \| --shared]` | | Factory | 0 `Eureka pane of <name>: restarted (running\|exited)`; 1 board unreachable; 2 not open / wiring / renaming / inside a worker |
 | `eureka analyze REQ --runs runs.jsonl [--json]` (`-` = stdin) | | Eureka or Factory | 0 prints the summary + `suggested_verdict`; 2 REQ not open, no locked rule, a judgment rule, malformed runs |
 
 `idea` (handlers in `cli_ideas.py`; ideas parked for later, Factory only):
@@ -254,6 +254,25 @@ spec.
 - Idempotency: `req_new` computes `req_key`, then under `reqs.lock`: `find_by_key(key)` (scan of `reqs/*/req.json`,
   state != canceled) -> existing, else `next_id` + `create_req`. The pane is ensured after `reqs.lock` is released.
 - Workers: `~/.ccbridge/eureka/` holds no secret; `--req` task workers get what they need through their spec.
+
+## Per-owner Eurekas (G-13)
+
+Each orchestrator opens its own Eureka (Ve, 10 Dec 2026), plus one shared Eureka for REQs without a known owner.
+- **Owner.** `req new --owner NAME` (alias of the global `--as`; `app:NAME` for an app chat, a pane's own owner is the
+  pane `<repo>/p<N>`); no owner = shared. `req list --mine` shows the caller's REQs (`eureka_owner.py`).
+- **Ids.** The shared Eureka stays pane 7; an owner's is `e:<owner>` (`eureka_ids.py`), with its own dir, session
+  and notes. `eureka open|close|restart --repo R [--owner NAME | --shared]`.
+- **Role gate.** `eureka_role.py` decides by the pane dir's name (fail closed); an owner's Eureka works only its
+  owner's REQs, the shared one only owner-less REQs; oldest first, one REQ at a time.
+- **Limit.** At most `eureka_max` (config, 1..6, default 6, the shared one included) Eurekas per repo
+  (`eureka_sched.py`). Opening and closing are automatic: an Eureka opens for an owner with an open REQ, closes after
+  its REQs end (at once if another owner waits for a slot).
+- **Memory waits.** No open while `bootinfo.memory_ok` is not True; running Eurekas never close for memory. A
+  waiting owner gets the Factory item `req_eureka_wait: owner X waits for a Eureka of R: limit | memory`; nothing to
+  do, it opens by itself; Ve lowers `eureka_max` on memory pressure.
+- **No restore.** A reboot never restores Eurekas (`termrecord.py`); tick or Ve reopens them past the memory guard.
+- **Eureka tab.** A tab "Eureka" next to Terminal (route `#/eureka[/<repo key>]`), fed by `GET /api/term/eurekas`:
+  one card per Eureka (owner, state, waiting reason, current REQ, queue, Restart). The Terminal tab shows none.
 
 ## State machine
 

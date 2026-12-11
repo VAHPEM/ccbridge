@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_tasks import DETACH, TaskBase  # noqa: E402
 
 from ccbridge import tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 from test_ccbridge import ROOT  # noqa: E402
 from timing_gate.sitecustomize import mark_env, slow_env  # noqa: E402
 
@@ -67,11 +68,11 @@ class TestBoardRateLimit(RateLimitBase):
         until = time.time() + 5400
         self.wait_event(t, until=until, reset="12pm (Asia/Saigon)")
         out = self.board()
-        line = next(ln for ln in out.splitlines() if ln.strip().startswith(t.id))
+        line = next(ln for ln in out.splitlines() if ln.strip().startswith(orch_board.named(t.id)))
         self.assertIn(f"waiting for the usage limit, resets {hm(until)} (12pm (Asia/Saigon))", line)
         self.assertIn("running", line)
         needs = self.needs(out)
-        self.assertEqual(needs.count(f"{t.id}: waiting for the usage limit, resets {hm(until)}"), 1)
+        self.assertEqual(needs.count(f"{orch_board.named(t.id)}: waiting for the usage limit, resets {hm(until)}"), 1)
         self.assertIn("new jobs would hit the same limit", needs)
 
     def test_board_ratelimit_old_shape_until_is_event_time_plus_seconds(self):
@@ -118,7 +119,7 @@ class TestBoardRateLimit(RateLimitBase):
         rc, out, took = self.tick_during(lambda: self.wait_event(t, until=until, reset="3pm (Asia/Saigon)"))
         self.assertEqual(rc, 0, out)
         self.assertLess(took, 30)                                  # it woke on the wait, not at --wait 40
-        self.assertIn(f"{t.id}: waiting for the usage limit, resets {hm(until)}", out)
+        self.assertIn(f"{orch_board.named(t.id)}: waiting for the usage limit, resets {hm(until)}", out)
         q = self.tick(wait=2)                                       # the same wait goes on: no new signal
         self.assertEqual(q.returncode, 3, q.stdout + q.stderr)
         self.assertIn("waiting for the usage limit", q.stdout)      # still shown
@@ -141,7 +142,7 @@ class TestBoardRateLimit(RateLimitBase):
         rc, out, took = self.tick_during(lambda: self.wait_event(t, until=until), extra_env=slow_env(3.5, str(ROOT)))
         self.assertEqual(rc, 0, out)
         self.assertLess(took, 30)
-        self.assertIn(f"{t.id}: waiting for the usage limit, resets {hm(until)}", out)
+        self.assertIn(f"{orch_board.named(t.id)}: waiting for the usage limit, resets {hm(until)}", out)
 
     def test_board_ratelimit_ended_usage_limit_says_continue_resumes(self):
         until = time.time() + 7 * 3600
@@ -153,9 +154,9 @@ class TestBoardRateLimit(RateLimitBase):
         t = tasks.resolve(t.id)
         self.assertEqual(t.status(), "needs_orchestrator")
         out = self.board()
-        line = next(ln for ln in out.splitlines() if ln.strip().startswith(t.id))
+        line = next(ln for ln in out.splitlines() if ln.strip().startswith(orch_board.named(t.id)))
         self.assertIn("ended at the usage limit", line)
-        self.assertIn(f"{t.id}: ended at the usage limit (resets {hm(until)} (9pm (Asia/Saigon))): "
+        self.assertIn(f"{orch_board.named(t.id)}: ended at the usage limit (resets {hm(until)} (9pm (Asia/Saigon))): "
                       f"`ccbridge task continue {t.id}` after the reset resumes it", out)
         self.assertNotIn("waiting for the usage limit", out)       # it no longer waits: it ended
         self.assertEqual(self.warnings(out), [], out)
@@ -174,7 +175,7 @@ class TestBoardRateLimit(RateLimitBase):
         t, _ = self.new_task(extra_env=env)
         self.cc("wait", tasks.resolve(t.id).last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
         out = self.board()
-        self.assertIn(f"{t.id}: ended at the usage limit: `ccbridge task continue {t.id}` after the reset resumes it",
+        self.assertIn(f"{orch_board.named(t.id)}: ended at the usage limit: `ccbridge task continue {t.id}` after the reset resumes it",
                       out)
 
     def test_board_ratelimit_tick_no_start_during_wait(self):
@@ -191,7 +192,7 @@ class TestBoardRateLimit(RateLimitBase):
         self.assertEqual(q.returncode, 3, q.stdout + q.stderr)       # no signal: nothing started
         self.assertEqual(tasks.resolve(b.id).status(), "queued")
         self.assertIsNone(tasks.resolve(b.id).last_job)
-        self.assertIn(f"still queued {b.id}: waiting for the usage limit, resets {hm(until)}", q.stdout)
+        self.assertIn(f"still queued {orch_board.named(b.id)}: waiting for the usage limit, resets {hm(until)}", q.stdout)
         self.assertNotIn("started queued task", q.stdout)
         self.log(a, event="session", n=2, result={"subtype": "success"}, gate={"action": "allow", "why": "x"})
         b_go = self.tmp / "b-may-end"                                # b, once started, runs until released
@@ -308,5 +309,5 @@ class TestBoardRateLimitUnderLoad(RateLimitBase):
         out = self.board()
         self.assertIn(pid, [s[0] for s in tasks.resolve(t.id).last_job.meta.get("stray") or []], out)
         self.assertIn("process(es) left after a job ended", out)    # the line that broke the old assertion
-        self.assertIn(f"{t.id}: ended at the usage limit", out)
+        self.assertIn(f"{orch_board.named(t.id)}: ended at the usage limit", out)
         self.assertEqual(self.warnings(out), [], out)

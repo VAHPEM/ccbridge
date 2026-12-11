@@ -218,6 +218,10 @@ def hooks():
         entry = {"hooks": [{"type": "command", "timeout": 10, "command":
                             f"{shlex.quote(sys.executable)} -I {shlex.quote(str(script))} {arg} {DIR_SLOT}"}]}
         out.setdefault(event, []).append(dict(entry, matcher=matcher) if matcher else entry)
+    from .worker_sandbox import launchlog_hook       # launchctl labels for Stop all (`launchlog`): never blocks
+    for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):     # Pre notes, Post records the new jobs
+        out.setdefault(event, []).append({"matcher": "Bash", "hooks": [{"type": "command", "timeout": 10,
+                                                                        "command": launchlog_hook("pane", DIR_SLOT)}]})
     return out
 
 

@@ -31,7 +31,9 @@ def _settings_of(cmd):
 
 
 def _assert_deny_only(tc, st):
-    tc.assertEqual(list(st), ["permissions"])
+    tc.assertEqual([k for k in st if k != "hooks"], ["permissions"])        # T3: + the launch log's Bash hook only
+    tc.assertEqual(st.get("hooks", {}).get("PreToolUse", [])[-1:], [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": worker_sandbox.launchlog_hook("job")}]}])
     tc.assertEqual(list(st["permissions"]), ["deny"])
 
 

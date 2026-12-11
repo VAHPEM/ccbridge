@@ -110,7 +110,9 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None):
     (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
     allowed: the hook and the worker may read it). `repo`: the job's repo (`meta["repo"]`): its config cap
     (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON."""
-    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in)
+    deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + \
+        [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
+        ["Bash(*launchlog.jsonl*)"]                     # best effort (command text): no forged record line
     if own_path:
         home = _home_form(own_path)
         deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
@@ -119,9 +121,21 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None):
     cap = bash_max_chars(repo)
     if cap:
         out["bashOutputMaxChars"] = cap
-    if bash_hook:
-        out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": bash_hook}]}]}
+    log = [launchlog_hook("job")]          # launchctl labels for Stop all (`launchlog`); with logfilter: both run
+    out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": h}]}
+                                   for h in ([bash_hook] if bash_hook else []) + log]}
+    for event in ("PostToolUse", "PostToolUseFailure"):     # the launch log records what the call newly loaded
+        out["hooks"][event] = [{"matcher": "Bash", "hooks": [{"type": "command", "command": log[0]}]}]
     return json.dumps(out, separators=(",", ":"))
+
+
+def launchlog_hook(who, *more):
+    """The PreToolUse Bash hook that records launchctl submit / bootstrap / load labels (`launchlog`)."""
+    import shlex
+    import sys
+    script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "launchlog.py")
+    rec = str(config.home() / "launchlog.jsonl")
+    return " ".join([shlex.quote(sys.executable), "-I", "-S", shlex.quote(script), shlex.quote(rec), who, *more])
 
 
 def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None):

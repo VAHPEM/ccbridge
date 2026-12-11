@@ -154,7 +154,12 @@ class TestLogfilter(FeatureBase):
         logs = str(self.chome / "logs" / t.id)
         line = f"sh -c 'FAKEHOOK logfilter hook-command --log-dir {logs} --settings-file {path} \"$@\"; exit 0' sh"
         self.assertEqual(got["hooks"], {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command",
-                                                                                         "command": line}]}]})
+                                                                                         "command": line}]},
+                                                       {"matcher": "Bash", "hooks": [{"type": "command", "command":
+                                                        worker_sandbox.launchlog_hook("job")}]}],
+                                         **{ev: [{"matcher": "Bash", "hooks": [{"type": "command", "command":
+                                                  worker_sandbox.launchlog_hook("job")}]}]
+                                            for ev in ("PostToolUse", "PostToolUseFailure")}})   # T3: both run
         self.assertEqual(self.calls(), [f"logfilter hook-command --log-dir {logs} --settings-file {path}"])
         self.assertIn("A/B feature logfilter", out)
         self.assertIn(logs, self.show(t))

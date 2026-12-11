@@ -498,6 +498,25 @@ class ControlPage(unittest.TestCase):
         self.assertEqual(out["posts"], [{"action": "stop", "mode": "now"}])
         self.assertEqual(out["left"], ["Close"])
 
+    def test_stopall_launchlog_find_dialog_and_header_list_not_by_record(self):
+        out = page("""
+          const nr = [{ kind: "launchd", label: "com.vahpem.ve-own", what: "launchd job com.vahpem.ve-own (/bin/zsh)",
+            why: "found, not started by ccbridge by record: not stopped" }];
+          const st = clone(ST); st.notrec = nr;
+          const t = await start("#/", st);
+          const title = t.btn("Stop all").getAttribute("title");
+          t.S.pv = { stopped: { jobs: [], panes: [], merge: [], vms: [], bg: [] }, errors: [], grace_min: 5, busy: [], notrec: nr };
+          t.btn("Stop all").click(); await H.settle();
+          return { title, body: txt(t.dlg().byClass("ctlbody")[0]), none: C.notrecLines({}) };
+        """)
+        self.assertIn("Found, not started by ccbridge by record: not stopped", out["body"])
+        self.assertIn("a launchctl submit made inside a script is not recorded", out["body"])
+        self.assertIn("launchd job com.vahpem.ve-own (/bin/zsh)", out["body"])
+        self.assertIn("Nothing runs now.", out["body"])                     # it is not counted as stopped
+        self.assertIn("not stopped (a launchctl submit made inside a script", out["title"])
+        self.assertIn("launchd job com.vahpem.ve-own (/bin/zsh)", out["title"])
+        self.assertEqual(out["none"], [])
+
     def test_control_dialog_safe_header_countdown_and_running(self):
         out = page("""
           const st = clone(ST); st.state = "stopping"; st.since = "2026-12-11T09:00:00+00:00"; st.waiting = [];

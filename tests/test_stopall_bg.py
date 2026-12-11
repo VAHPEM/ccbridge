@@ -10,7 +10,7 @@ import signal
 
 import pytest
 
-from ccbridge import cli, proctree, stopall, stopall_bg as bg, stopall_parts as sp
+from ccbridge import cli, launchlog, proctree, stopall, stopall_bg as bg, stopall_parts as sp
 from test_stopall import env  # noqa: F401  (the fixture)
 
 T0, T1 = "Fri Dec 11 21:00:00 2026", "Fri Dec 11 21:01:00 2026"
@@ -122,6 +122,8 @@ def fos(env, monkeypatch):  # noqa: F811
     monkeypatch.setattr(bg, "_now", lambda: clock[0])
     monkeypatch.setattr(bg, "_sleep", lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(bg, "roots", lambda: {home})
+    launchlog.append(os.path.join(home, launchlog.NAME), [{"at": 1000.0, "how": "submit", "who": "pane",   # T3: by
+                                                           "label": "com.vahpem.req43-pipeline"}])       # record
     return f
 
 

@@ -98,6 +98,8 @@
     } else if (state === "stopping" || state === "restarting") {
       Object.assign(view, { label: state === "stopping" ? "Stopping…" : "Restarting…", cls: "ctl busy", stop: false, restart: false });
     }
+    const nr = notrecLines(st);
+    if (nr.length) view.stopTitle += "\n" + NOTREC_HELP + "\n" + nr.slice(0, SHOW_MAX).join("\n") + (nr.length > SHOW_MAX ? "\n…" : "");
     if (err) view.label = (view.label ? view.label + " · " : "") + (err === "locked" ? "login needed" : "state not read");
     return view;
   }
@@ -128,6 +130,11 @@
     for (const v of arr(s.vms)) out.push("VM " + cut(String(v), 80));
     for (const b of arr(s.bg)) if (typeof b === "object") out.push(cut(b.what, 200) || (b.label ? "launchd job " + cut(b.label, 120) : "background process " + cut(String(b.pid), 20)));
     return out;
+  }
+  /** launchd jobs found under a ccbridge path that no pane or job started by the launch log: listed, never stopped. */
+  const NOTREC_HELP = "Found, not started by ccbridge by record: not stopped (a launchctl submit made inside a script is not recorded either):";
+  function notrecLines(x) {
+    return arr(x && x.notrec).filter((b) => typeof b === "object").map((b) => cut(b.what, 200) || "launchd job " + cut(b.label, 120));
   }
   /** An orphan plan's line: title, repo, owner, last seen. */
   function orphanLine(o) {
@@ -288,6 +295,8 @@
       if (items.length) d.body.append(list(items));
       const busy = runningLines(pre.busy);
       if (busy.length) d.body.append(el("p", "ctlmu", "A safe stop waits for:"), list(busy, "ctllist ctlmu"));
+      const nr = notrecLines(pre);
+      if (nr.length) d.body.append(el("p", "ctlmu", NOTREC_HELP), list(nr, "ctllist ctlmu"));
       errLines(pre.errors, d.body);
       warnLines(pre.warnings, d.body);
     }
@@ -369,6 +378,6 @@
     return { tick, key, paint, open: openDialog, close: closeDlg, state: S, host };
   }
 
-  const mod = { createControl, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, runningLines, CONTROL_MS, URL };
+  const mod = { createControl, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, runningLines, notrecLines, NOTREC_HELP, CONTROL_MS, URL };
   if (node) module.exports = mod; else window.ccbControl = mod;
 })();

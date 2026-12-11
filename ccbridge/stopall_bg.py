@@ -4,9 +4,9 @@ which neither a pane's nor a job's stop reaches (the REQ-43 fine-tune: `launchct
 -- /bin/zsh ~/.ccbridge/scratch/...`, kept alive by launchd). REQ-44 measures the best finder: `find` is the one
 function to swap. An item (`kind` "bg" in `stopall`) is one of:
 
-- **launchd** {"kind": "launchd", "label", "program", "args", "cwd", "out", "err", "plist", "pid", "tree"}: a job of
-  the user's launchd domain (`launchctl list`, `launchctl print gui/<uid>/<label>`) whose program, an argument or the
-  working directory lies under a ccbridge repo (`termrepos.known_paths`) or `~/.ccbridge`. Stopped by `launchctl
+- **launchd** {"kind": "launchd", "label", "program", "args", "cwd", "out", "err", "plist", "pid", "tree"}: a loaded
+  job of the user's launchd domain whose label (or plist) a pane or worker started, by the launch log (`launchlog`, T3);
+  one only under a ccbridge repo or `~/.ccbridge` is listed "not by record", never touched. Stopped by `launchctl
   remove <label>` (launchd sends SIGTERM, then SIGKILL after its exit timeout; killing the process alone would only
   make launchd start it again); started again by `launchctl submit -l <label> -- <args>` (a job from a plist:
   `launchctl bootstrap gui/<uid> <plist>`).
@@ -19,8 +19,8 @@ function to swap. An item (`kind` "bg" in `stopall`) is one of:
 `tree` [[pid, start]] is what was seen at the look: a signal goes only to a pid whose start time is still the one
 seen (a reused pid is never signalled). Never touched: ccbridge's own processes (any chain through `-m ccbridge...`
 or the `ccbridge` command: PTY hosts, job runners, the board, merge runners, this driver), its LaunchAgents
-`com.vahpem.ccbridge.*`, Apple's jobs, and anything without a tag that lies outside those paths (Ve's own processes,
-Ollama, apps). The OS layer is `osl` (tests inject a fake: no real kill or launchctl call). Standard library only."""
+`com.vahpem.ccbridge.*`, Apple's jobs, a launchd job not in the launch log, a process without a tag (Ve's own, Ollama,
+apps). The OS layer is `osl` (tests inject a fake: no real kill or launchctl call). Standard library only."""
 import os
 import re
 import signal
@@ -235,28 +235,47 @@ def _tree(table, top):
 
 
 def find_launchd(table, rts):
+    """launchd jobs to stop: label (or plist) in the launch log (`launchlog`, the panes' / workers' Bash hook), still
+    loaded, and submitted or with plist / program / cwd / args under a ccbridge path. Others found (by path or record)
+    are never touched: saved as "not by record" (`launchlog.notrec`) for the dry run, the Stop dialog, the status."""
+    from . import launchlog
     rc, text, err = osl.launchctl(["list"])
     if rc != 0:
         raise RuntimeError(f"launchctl list: {(err or 'failed').strip()[:200]}")
-    out = []
-    for ln in text.splitlines()[1:]:
-        f = ln.split("\t")
-        if len(f) != 3 or f[2].startswith((OWN_LABEL,) + SKIP_LABELS):
+    loaded = [f[2] for f in (ln.split("\t") for ln in text.splitlines()[1:]) if len(f) == 3]
+    rec = str(config.home() / launchlog.NAME)
+    try:
+        launchlog.prune(rec, loaded)
+    except OSError:
+        pass
+    labels, plists = launchlog.recorded(launchlog.read(rec))
+    out, notrec = [], []
+    for label in loaded:
+        if label.startswith((OWN_LABEL,) + SKIP_LABELS):
             continue
-        label = f[2]
         rc, info, _ = osl.launchctl(["print", f"gui/{osl.uid()}/{label}"])
         if rc != 0:
             continue
         i = parse_print(info)
-        if not any(under(p, rts) for p in [i.get("program"), i.get("cwd")] + list(i.get("args") or [])):
+        plist = i.get("path") if str(i.get("path") or "").endswith(".plist") else None
+        rec = label in labels or bool(plist and os.path.realpath(plist) in plists)
+        on = any(under(p, rts) for p in [plist, i.get("program"), i.get("cwd")] + list(i.get("args") or []))
+        mine = rec and (on or not plist)    # loaded from a plist: Ve's agent re-loaded by a pane stays Ve's (P7)
+        if not (rec or on) or CCB_CMD.search(" ".join(i.get("args") or [])):   # ccbridge's own, whatever its label
             continue
-        if CCB_CMD.search(" ".join(i.get("args") or [])):     # ccbridge's own, whatever its label
+        if not mine:
+            what = (i.get("program") or " ".join(i.get("args") or []))[:120]
+            notrec.append({"kind": "launchd", "label": label, "what": f"launchd job {label} ({what})",
+                           "why": launchlog.WHY_PLIST if rec else launchlog.WHY})
             continue
         pid = i.get("pid") if isinstance(i.get("pid"), int) else None
-        plist = i.get("path") if str(i.get("path") or "").endswith(".plist") else None
         out.append({"kind": "launchd", "label": label, "program": i.get("program"), "args": i.get("args") or [],
                     "cwd": i.get("cwd"), "out": i.get("out"), "err": i.get("err"), "plist": plist, "pid": pid,
                     "tree": _tree(table, pid) if pid and table else []})
+    try:
+        launchlog.save_notrec(config.home(), notrec)
+    except OSError:
+        pass
     return out
 
 
@@ -394,6 +413,8 @@ def start(x, cfg, by, when):
         else:
             return "failed", "no program arguments recorded"
         rc, _, err = osl.launchctl(args)
+        if rc == 0:                       # still ccbridge's by record: the next Stop all stops it again
+            _rerecord(x, args[0])
         return ("started", f"launchctl {args[0]}") if rc == 0 else \
             ("failed", f"launchctl {args[0]}: {(err or f'exit {rc}').strip()[:200]}")
     if not x.get("argv"):
@@ -405,6 +426,15 @@ def start(x, cfg, by, when):
     except (OSError, ValueError, subprocess.SubprocessError) as e:
         return "failed", f"{type(e).__name__}: {e}"[:200]
     return "started", f"pid {pid}"
+
+
+def _rerecord(x, how):
+    from . import launchlog
+    try:
+        launchlog.append(str(config.home() / launchlog.NAME), [{"at": _now(), "how": how, "label": x["label"],
+                                                                "plist": x.get("plist"), "who": "restart-all"}])
+    except OSError:
+        pass
 
 
 def public(x, keep=False):

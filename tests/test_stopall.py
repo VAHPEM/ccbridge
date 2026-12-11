@@ -103,7 +103,7 @@ def test_stop_all_locks_first_stops_everything_records(env, monkeypatch):
     assert stopall.stopped() and stopall.line().startswith("ccbridge is stopped since ")
     assert "(Stop all by cli); `ccbridge restart-all` resumes" in stopall.line()
     s = stopall.status()
-    assert s["state"] == "stopped" and set(s) == {"state", "since", "by", "stopped", "waiting"}
+    assert s["state"] == "stopped" and set(s) == {"state", "since", "by", "stopped", "waiting", "notrec"}
     stopall.stop_all("board")                                       # a second Stop all: listed once, since kept
     d2 = stopall.read()
     assert len(d2["stopped"]["jobs"]) == 1 and d2["since"] == d["since"] and d2["by"] == "cli"

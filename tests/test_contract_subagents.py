@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import contract, runner  # noqa: E402
+from ccbridge import contract, runner, worker_sandbox  # noqa: E402
 
 
 def norm(text):
@@ -77,7 +77,10 @@ class ContractSubagentsRunnerArgs(unittest.TestCase):
         # the one --settings ccbridge passes holds deny rules only (the Terminal secrets dir): no allow, no mode
         self.assertEqual(cmd.count("--settings"), 1)
         st = json.loads(cmd[cmd.index("--settings") + 1])
-        self.assertEqual(list(st), ["permissions"])
+        self.assertEqual([k for k in st if k != "hooks"], ["permissions"])    # T3: + the launch log's Bash hook
+        self.assertEqual(st["hooks"], {ev: [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": worker_sandbox.launchlog_hook("job")}]}]
+            for ev in ("PreToolUse", "PostToolUse", "PostToolUseFailure")})
         self.assertEqual(list(st["permissions"]), ["deny"])
 
     def test_contract_subagents_runner_adds_no_permission_rule(self):

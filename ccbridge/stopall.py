@@ -32,7 +32,7 @@ import os
 import sys
 import time
 
-from . import config
+from . import config, launchlog
 
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
 STATES = ("running", "stopping", "stopped", "restarting")
@@ -167,6 +167,7 @@ def status():
     out = {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "waiting": wait,
            "stopped": {k: [stopall_bg.public(x) if k == "bg" and isinstance(x, dict) else x for x in v]
                        for k, v in d["stopped"].items()}}          # bg: never its env / argv record (board GET)
+    out["notrec"] = launchlog.notrec(config.home())          # found, not in the launch log: never stopped
     if d["state"] == "stopping":
         out["stopping"] = stopall_safe.info(d)
     return out
@@ -227,9 +228,9 @@ def _kinds(got):
     return {k: list((got or {}).get(k) or []) for k in KINDS}
 
 
-def _out(p, got, errors, warns, **more):
+def _out(p, got, errors, warns, **more):          # notrec: launchd jobs found, not in the launch log: never stopped
     return dict({"stopped": {k: [p.public(k, x) for x in got[k]] for k in KINDS}, "errors": errors,
-                 "warnings": warns}, **more)
+                 "warnings": warns, "notrec": launchlog.notrec(config.home())}, **more)
 
 
 def stop_all(by, *, dry_run=False, mode="safe"):

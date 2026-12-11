@@ -54,6 +54,7 @@ def cmd_stop_all(args):
         lines.append(f"stopping: {len(s.get('running') or [])} still running, each stopped at the end of its turn; "
                      f"forced at {(s.get('deadline') or '?')[11:16]} (`ccbridge stop-all --yes --now` cuts the wait)")
     lines += [f"  {r['what']}: {r['why']}" for r in (res.get("busy") if args.dry_run else s.get("running")) or []]
+    lines += [f"{x.get('what')}: {x.get('why')}" for x in res.get("notrec") or []]     # never stopped (launchlog)
     lines += [f"error: {e}" for e in res["errors"]] + [f"warning: {w}" for w in res.get("warnings") or []]
     if not args.dry_run:
         lines.append(stopall.line() or "")

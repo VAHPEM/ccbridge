@@ -14,20 +14,18 @@
   const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
   /** The split layout's grid class for n cards (Terminal included): n1 | n2 | n3 | n4. */
   function layoutClass(n) { return "n" + Math.max(1, Math.min(MAX_SHOWN + 1, n | 0)); }
-  const EUREKA_PANE = 7;                 // the repo's Eureka orchestrator: opened / closed by ccbridge, never by the page
+  const EUREKA_PANE = 7;                 // the shared Eureka's pid: opened / closed by ccbridge, shown in the Eureka tab only
   function paneDef(n) {
     return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" }
       : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
   }
-  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..3 + [7]
-   *  (the Eureka pane), each when open, while that is at most 4 cards; with 3 Claude panes and the Eureka pane the shell is
-   *  left out ([1, 2, 3, 7]). Leaving it out is page-only: its pane keeps running and returns when pane 7 goes. */
+  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..3, each
+   *  when open. Eureka panes (7, `e:<owner>`) never get a card here: they live in the Eureka tab (eureka_tab.js). */
   function cards(panes) {
     const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
     const claude = [];
     for (let n = 1; n <= MAX_SHOWN; n++) if (nums.has(n)) claude.push(n);
-    const out = (nums.has(0) ? [0] : []).concat(claude, nums.has(EUREKA_PANE) ? [EUREKA_PANE] : []);
-    return out.length <= MAX_SHOWN + 1 ? out : out.slice(1);
+    return (nums.has(0) ? [0] : []).concat(claude);
   }
   /** Why "+" cannot add a pane of `kind` ("claude" | "shell") to the open panes (numbers), or "" when it can. */
   function plusLimit(kind, nums) {
@@ -218,11 +216,12 @@
     return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
       : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
   }
-  /** The server's pane list -> entries for pane 1 and every other listed pane (0, 2..6, and 7: Eureka), in pane order. */
+  /** The server's pane list -> entries for pane 1 and every other listed pane (0, 2..6; never 7: the Eureka tab's), in
+   *  pane order. */
   function normalizePanes(j) {
     const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
     for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
-      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || (x.pane > MAX_CLAUDE && x.pane !== EUREKA_PANE)) continue;
+      if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > MAX_CLAUDE) continue;
       const e = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
         exit_code: Number.isInteger(x.exit_code) ? x.exit_code : null,
         model: MODELS.includes(x.model) && x.model !== "default" ? x.model : null,
@@ -247,9 +246,10 @@
     const v = Math.floor(Number(n));
     return Number.isFinite(v) && v > 0 ? Math.min(1000, Math.max(2, v)) : null;
   }
+  /** pane: a pane number, or an Eureka pid `e:<owner>` (the Eureka tab). */
   function wsUrl(loc, key, pane) {
     const proto = loc && loc.protocol === "https:" ? "wss:" : "ws:";
-    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + pane;
+    return proto + "//" + str(loc && loc.host) + "/api/term/ws?repo=" + encodeURIComponent(key) + "&pane=" + encodeURIComponent(String(pane));
   }
   /** A server text frame -> {type: "exit", code} or null (anything else is ignored). */
   function parseServerText(data) {

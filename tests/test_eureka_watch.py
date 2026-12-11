@@ -111,7 +111,11 @@ class FactoryEvents(WatchBase):
         self.new("--req", rid, "--set", "x=1")
         t = self.newest()
         self.wait_ended(t)                       # review: an item with a state signal
-        lines = watch_lines()
+        from ccbridge import orch_board
+        live = mock.patch.object(orch_board, "_live_eurekas",          # G-13: hidden only while its Eureka lives
+                                 return_value={("eureka", os.path.realpath(store.read_req(rid)["repo"]), None)})
+        with live:
+            lines = watch_lines()
         self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
         self.assertFalse(any("req_nopane" in ln for ln in lines), lines)
         old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 400))   # jobs.now_iso format
@@ -125,7 +129,7 @@ class FactoryEvents(WatchBase):
         self.assertEqual(len(nopane), 1, lines)
         self.assertIn(f"`ccbridge eureka open --repo {doc['repo']}`", nopane[0])
         self.assertTrue(any(ln.startswith(t.id) for ln in lines), lines)       # no pane: the Factory handles it
-        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
+        with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), live:
             self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(t.id)], [])
 
 
@@ -241,6 +245,13 @@ class EurekaPaneWaitsForWiring(WatchBase):
 
 class ReqTaskTick(WatchBase):
     """`tick` and a `--req` task's attention items: Eureka's while the REQ's repo has a pane, like `watch`."""
+
+    def setUp(self):
+        super().setUp()
+        from ccbridge import orch_board                     # G-13: the shared REQs' Eureka (pane 7) lives
+        p = mock.patch.object(orch_board, "_live_eurekas", return_value={("eureka", os.path.realpath(self.repo), None)})
+        p.start()
+        self.addCleanup(p.stop)
 
     def reviewed_req_task(self):
         rid = self.experiment()

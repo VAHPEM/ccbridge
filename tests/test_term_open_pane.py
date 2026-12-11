@@ -9,7 +9,7 @@ import unittest
 
 from term_helpers import ROOT, TermBase, wait_until
 
-from ccbridge import termauth, termlaunch, termsess
+from ccbridge import termauth, termlaunch, termsess, webterm
 
 CAP = 120   # seconds; the wait ends on the host's exit event, this only bounds a hang
 
@@ -50,10 +50,11 @@ class TestTermOpenRealPane(TermBase):
 
         def cmd(repo_path, pane, *, fresh=False):
             return {"argv": [sys.executable, "-c", PROBE, str(ROOT)], "cwd": real["cwd"], "env": penv}
-        termsess.start("probe", str(self.repo), 0, command=cmd)
-        d = termsess.pane_dir("probe", 0)
+        key = webterm.repo_key(str(self.repo))   # its repo's own key: a dir no repo names is `eureka?` (G-13)
+        termsess.start(key, str(self.repo), 0, command=cmd)
+        d = termsess.pane_dir(key, 0)
         ended = wait_until(lambda: termsess.read_state(d).get("state") not in (None, "running"), timeout=CAP)
-        text = (wait_until(lambda: termsess.replay("probe", 0), timeout=5) or b"").decode(errors="replace")
+        text = (wait_until(lambda: termsess.replay(key, 0), timeout=5) or b"").decode(errors="replace")
         self.assertTrue(ended, f"probe host did not end in {CAP} s: {termsess.read_state(d)} {text!r}")
         self.assertIn("PROBE_END", text)
         self.assertIn("CLAUDECODE False", text)

@@ -188,17 +188,20 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
     seen, finished, req_ids = state["seen"], state["finished"], state["reqs"]
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
-    role, repo = state.get("role") or ("factory", None)
+    who = state.get("role") or ("factory", None)
+    (role, repo), owner = who, getattr(who, "owner", None)       # `eureka_role.Owned`: the caller Eureka's owner
     merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
-    if role == "eureka":
-        only = orchestrator.req_task_filter(repo)
+    if role != "factory":       # a Eureka: its owner's REQs and --req tasks only; "eureka?" (owner unknown): none
+        repo = repo if role == "eureka" else None
+        only = orchestrator.req_task_filter(repo, owner)
         _, items = orchestrator.tick_items(cfg, window=window, only=only)
     else:
         _, items = orchestrator.tick_items(cfg, window=window)
     all_t = {t.id: t for t in tasks.all_tasks()}
-    if role == "eureka":
+    if role != "factory":
         items = [i for i in items if i["id"] in all_t and only(all_t[i["id"]])]
-        items += orchestrator.eureka_items(cfg, "eureka", repo)
+        mine = {r["id"] for r in store.all_reqs() if (r.get("owner") or None) == owner} if repo else set()
+        items += [i for i in orchestrator.eureka_items(cfg, "eureka", repo) if i["id"] in mine] if repo else []
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")
 

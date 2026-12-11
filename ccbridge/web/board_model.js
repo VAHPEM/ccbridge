@@ -173,9 +173,10 @@
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>]  (the Terminal tab: term.js, no query)
+  //              #/eureka[/<repo key>]  (the Eureka tab: eureka_tab.js, no query)
   //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null, logStream: null, logKey: null };
+    side: "all", q: "", page: 1, term: null, eureka: null, logStream: null, logKey: null };
   const LOG_STREAM_RE = /^(?:claude|mast|orch)$/;
   const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone|all|app)$/;
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
@@ -207,6 +208,11 @@
     if (parts[0] === "terminal" && parts.length <= 2) {
       r.view = "terminal";
       r.term = validProject(parts[1]) ? parts[1] : null;
+      return r;
+    }
+    if (parts[0] === "eureka" && parts.length <= 2) {
+      r.view = "eureka";
+      r.eureka = validProject(parts[1]) ? parts[1] : null;
       return r;
     }
     if (parts[0] === "logs" && parts.length <= 3) {
@@ -252,6 +258,7 @@
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
+    if (r.view === "eureka") return "#/eureka" + (validProject(r.eureka) ? "/" + e(r.eureka) : "");
     if (r.view === "logs") {
       const st = LOG_STREAM_RE.test(str(r.logStream)) ? r.logStream : "";
       return "#/logs" + (st ? "/" + st + (LOG_KEY_RE.test(str(r.logKey)) ? "/" + r.logKey : "") : "");

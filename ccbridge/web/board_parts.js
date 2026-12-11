@@ -212,14 +212,18 @@
       const nav = el("div");
       const term = r.view === "terminal";
       const logs = r.view === "logs";
-      // a count on Repositories only (its rows; the Terminal tab lists the same repos, less the missing-folder ones)
-      const repoTab = add(anchor("#/", term || logs ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const eur = r.view === "eureka";
+      // a count on Repositories (its rows; the Terminal tab lists the same repos, less the missing-folder ones) and on
+      // Eureka (live Eurekas across repos, from the Eureka tab's own poll: S.eurekaLive; none before its first visit)
+      const repoTab = add(anchor("#/", term || logs || eur ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
         el("span", null, "Terminal"));
+      const eurTab = add(anchor(routeHash({ view: "eureka", eureka: eur ? r.eureka : S.lastEureka }), eur ? "on" : ""), icon("i-eureka"),
+        el("span", null, "Eureka"), S.eurekaLive > 0 ? el("span", "c", String(S.eurekaLive)) : null);
       const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
         logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
-      (term ? termTab : logs ? logTab : repoTab).setAttribute("aria-current", "page");
-      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(logTab, "tab:logs"));
+      (term ? termTab : logs ? logTab : eur ? eurTab : repoTab).setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(eurTab, "tab:eureka"), keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
@@ -257,7 +261,7 @@
       const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, new Date(t).toDateString(),
         ...projects.map((p) => (usageRepo(p) || {}).repo),
         ...(r.view === "home" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t))];
-      if (r.view === "logs" && !S.dlg) return out;
+      if ((r.view === "logs" || r.view === "eureka") && !S.dlg) return out;   // no runs.json read (own polls)
       const items = S.needs.concat(S.handling);
       if (r.view === "home" && !S.dlg) {
         out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);

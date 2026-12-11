@@ -327,7 +327,9 @@ class Endpoint(FakeMixin, ServerBase):
 
     def test_eureka_owner_refused_until_role_gate_knows_owners(self):
         """Until eureka_role knows `e:` dirs, an owner's Eureka neither opens nor restarts (409, no dir: a process in
-        it would count as Factory); the shared pane 7 opens and an owner pane still closes."""
+        it would count as Factory); the shared pane 7 opens and an owner pane still closes. G-13 W2-T4 set the flag
+        (`eureka_role.KNOWS_OWNERS = True`), so the refusal is checked with it patched off."""
+        self.gate(False)
         self.assertEqual(self.owner_post("open", "app:bob")[0], 409)
         self.assertEqual(self.owner_post("restart", "app:bob")[0], 409)
         self.assertFalse(termsess.pane_path(self.key, "e:app:bob").exists())

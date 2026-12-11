@@ -114,7 +114,7 @@ class EurekaIntegration(ServerBase):
         self.assertEqual(eureka_role.caller_role(), ("factory", None))            # this process is under no pane
 
         if NODE is not None:
-            self.assertEqual(self.cards(self.panes()), [1, 2, 3, 7])              # the shell card steps aside
+            self.assertEqual(self.cards(self.panes()), [0, 1, 2, 3])              # no Eureka card in the Terminal tab (G-13: Eureka tab)
         self.assertEqual(termsess.read_state(termsess.pane_path(self.key, 0))["host_pid"], shell)   # still running
 
         self.ccbridge("req", "cancel", "REQ-1", "--why", "end of the check")

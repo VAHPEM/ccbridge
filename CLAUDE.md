@@ -46,7 +46,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `bootinfo.py` / `health.py` | boot facts / loop, memory, hold checks |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
-| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, stopped pane's last frame |
+| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` / `termrestore.py` | panes to run / boot restore |
 | `webterm.py` `webterm_restore.py` | `/api/term/*`, restore |
@@ -61,8 +61,8 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, REQ owner |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
-| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `eureka_ids.py` | open/reap, guard, argv, API |
-| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, token text |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` | open/reap, guard, argv, API |
+| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, tokens |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos and their pane data |
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
@@ -78,7 +78,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start code |
+| `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start |
 
 **Group modules.** New command: `cmd_*` in its `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
 orchestrator function: in `orch_*`, re-exported by, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).

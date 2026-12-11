@@ -255,6 +255,21 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertEqual(ws.status, 101)
         ws.close_sock()
 
+    def test_websocket_attaches_to_an_owner_eureka_and_the_tab_lists_it_running(self):
+        """G-13 Eureka tab: a running `e:<owner>` Eureka attaches like pane 7 and is a "running" row of
+        /api/term/eurekas; once closed (forgotten) the WebSocket refuses it."""
+        self.gate()
+        self.assertEqual(self.owner_post("open", "app:bob")[0], 200)
+        ws = self.ws(f"/api/term/ws?repo={self.key}&pane=e:app:bob")
+        self.assertEqual(ws.status, 101)
+        ws.close_sock()
+        st, _, b = self.req(f"/api/term/eurekas?repo={self.key}", headers=self.auth())
+        self.assertEqual([(r["pid"], r["state"]) for r in json.loads(b)["eurekas"]], [("e:app:bob", "running")], b)
+        self.assertEqual(self.owner_post("close", "app:bob")[0], 200)
+        ws = self.ws(f"/api/term/ws?repo={self.key}&pane=e:app:bob")
+        self.assertEqual(ws.status, 400)
+        ws.close_sock()
+
     # ------------------------------------------------------------------ the page's Restart
     def role_of(self, pid):
         """`eureka_role.caller_role()` as a process `pid` of this machine would get it (real hosts, a real `ps`)."""

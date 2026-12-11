@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_resources import R, ResBase  # noqa: E402
 
 from ccbridge import config, jobs, resources, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 
 WORDS = "Ve: this plan goes first, it blocks the release"
 
@@ -34,7 +35,7 @@ class ArbiterBase(ResBase):
         return t
 
     def row(self, board, t):
-        return [ln for ln in board.splitlines() if ln.strip().startswith(t.id + " ")][0]
+        return [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(t.id) + " ")][0]
 
 
 class TestArbiterSlots(ArbiterBase):

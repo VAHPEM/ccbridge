@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_resources import ResBase, no_mast, status_read_late  # noqa: E402
 
 from ccbridge import jobs, orch_base, resources, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 
 MAC = "mac-desktop"
 MCP = ".mcp" + ".json"
@@ -205,9 +206,9 @@ class TestAllowMacShow(MacBase):
         self.wait_job(t)
         self.wait_job(lab)
         board = self.cc("board").stdout
-        [line] = [ln for ln in board.splitlines() if ln.split()[:1] == [t.id]]
+        [line] = [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(t.id) + " ")]
         self.assertIn(" · mac · holds mac-desktop", line)
-        [line] = [ln for ln in board.splitlines() if ln.split()[:1] == [lab.id]]
+        [line] = [ln for ln in board.splitlines() if ln.strip().startswith(orch_board.named(lab.id) + " ")]
         self.assertNotIn(" · mac", line)
         show = self.cc("task", "show", t.id).stdout
         self.assertIn("access mac: labhand-mac (this Mac's mouse, keyboard, screen)", show)

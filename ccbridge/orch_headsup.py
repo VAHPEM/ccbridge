@@ -1,42 +1,50 @@
 # -*- coding: utf-8 -*-
 """Heads-ups between orchestrators (README "Orchestrators talk"): ccbridge tells the orchestrators concerned, by a
-system message (`orch_comm.post`), when their work collides. Information, never instructions: the arbiter
-(`resources.arbiter_order`) still decides every order.
+system message (`orch_comm.post`), when their work collides, in plain English with the tasks' names. The arbiter
+(`resources.arbiter_order`) still decides every order unless the owners agree otherwise.
 
-- hold waits: a queued task of owner A waits for a hold R a live job of owner B (B != A) holds -> one message to A
-  (R, B's task and job, since when, B's status line, A's place among R's waiters, when aging lifts it); one to B when
-  A's task is first of R's waiters and its level is above the holder task's. Once per (waiting task, R, holder job).
+- One thread per collision (`st["threads"]`, key `<kind>|<task>|<task>`): its first heads-up is the root, with a
+  `subject` and `needs_reply` (both owners: they must answer in the thread and agree an order, `orch_aware.replies`
+  tracks the answers and posts the reminders); a later change posts ONE reply in it only when something new joins (new
+  shared files, a new hold), naming only what is new; never the same text twice.
+- hold waits (kind `hold`): a queued task of owner A waits for a hold R a live job of owner B (B != A) holds -> a root
+  to both (R, the holder's task, since when, B's status line, the waiter's place among R's waiters, aging).
 - job slots: a task waiting for a free slot longer than `heads_up_slot_wait_min` -> one message to A (who runs the
-  slots: owner, count, status line); one to each other owner running >= HEAVY slots (at most once per HEAVY_EVERY).
-- file overlap: open tasks of different owners on one repo whose changed files intersect -> one message to both
-  (the tasks, the shared files, which one the merge queue's arbiter would take first); again only when the shared
-  set grows. Computed at most every `heads_up_overlap_min` minutes, `git diff --name-only` + untracked per task.
+  slots); one to each other owner running >= HEAVY slots (at most once per HEAVY_EVERY). Information only, no reply
+  needed; threaded per owner (`st["slot_root"]`).
+- file overlap (kind `overlap`): open tasks of different owners on one repo whose own changes (`changed_files`: vs
+  current main, never main's files) intersect -> a root to both. Never plans, review copies (`review_of`), closed
+  tasks, tasks without a changed file, or two tasks of one owner. Computed at most every `heads_up_overlap_min`.
 
 Runs from the tick step (`orch_board._tick_items`, so `tick` and `watch`) after the queued starts, outside the start
-lock; never raises (one Log line instead). Dedupe state: `<orch dir>/headsup.json` (`write_json` under
-`headsup.lock`, taken non-blocking: a second process skips the round); ended waits and closed tasks are pruned.
-Tasks without an `owner` cannot be addressed: skipped as recipients, named `?` as the other side."""
+lock; never raises (one Log line instead). State: `<orch dir>/headsup.json` (`write_json` under `headsup.lock`, taken
+non-blocking: a second process skips the round); a thread is dropped once one of its tasks is closed. Tasks without
+an `owner` cannot be addressed: skipped as recipients, named `no owner` as the other side."""
 import fcntl
 import os
 import subprocess
 import time
 
-from . import config, harness, jobs, mergeq, orch_comm, orch_ident, resources, review_need, tasks
+from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, resources, review_need, tasks
 
 STATE = "headsup.json"
 HEAVY = 3                       # an owner running this many slots hears about a long slot wait
 HEAVY_EVERY = 3600.0            # ... at most once per this many seconds
-FILES_MAX = 10                  # shared files named in an overlap message, then "+N"
+FILES_MAX = 5                   # files named in an overlap message, then "and N more files"
 GIT_TIMEOUT = 20
 CLOSED = tasks.FINAL + ("lost", "failed_to_start")
-NOTE = "Information only: the arbiter decides the order."
+AGREE = {"overlap": "Both of you: reply in this thread and agree who merges first and who waits or brings main in "
+                    "after.",
+         "hold": "Both of you: reply in this thread and agree who goes first: when the holder frees it, or who "
+                 "waits."}
+INFO = "Information only, no reply needed."
 
 
 def check_config(cfg):
-    """config.validate: `heads_up` true / false, the two `heads_up_*_min` whole minutes >= 1."""
+    """config.validate: `heads_up` true / false, the `heads_up_*_min` keys whole minutes >= 1."""
     if not isinstance(cfg.get("heads_up"), bool):
         raise SystemExit("ccbridge: heads_up must be true or false")
-    for key in ("heads_up_slot_wait_min", "heads_up_overlap_min"):
+    for key in ("heads_up_slot_wait_min", "heads_up_overlap_min", "heads_up_reply_min", "heads_up_reply_repeat_min"):
         v = cfg.get(key)
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
             raise SystemExit(f"ccbridge: {key} must be a whole number of minutes >= 1")
@@ -81,9 +89,11 @@ def _locked_round(cfg, now):
 def load():
     st = jobs.read_json(config.orch_dir() / STATE, {})
     st = st if isinstance(st, dict) else {}
-    for k in ("hold", "slot", "heavy", "pairs"):
+    for k in ("slot", "heavy", "threads", "slot_root"):
         if not isinstance(st.get(k), dict):
             st[k] = {}
+    for k in ("hold", "pairs"):         # the state before threads: dropped (an open collision starts its thread)
+        st.pop(k, None)
     return st
 
 
@@ -96,6 +106,26 @@ def hhmm(ts):
         return time.strftime("%H:%M", time.localtime(float(ts))) if ts else "?"
     except (TypeError, ValueError, OverflowError):
         return "?"
+
+
+def plural(n, word):
+    return f"{n} {word}" + ("" if n == 1 else "s")
+
+
+def files_phrase(names):
+    """`a`, `a and b`, `a, b, c, d, e and 3 more files`."""
+    names = sorted(names)
+    shown, more = names[:FILES_MAX], len(names) - FILES_MAX
+    if more > 0:
+        return ", ".join(shown) + f" and {plural(more, 'more file')}"
+    return shown[0] if len(shown) == 1 else ", ".join(shown[:-1]) + " and " + shown[-1]
+
+
+def who(owner):
+    """An owner in plain words: `app ai-engineering`, `pane "P5: eureka tab"` (names.owner_label)."""
+    if not addressable(owner):
+        return "no owner"
+    return f"app {owner[4:]}" if owner.startswith("app:") else f'pane "{names.owner_label(owner)}"'
 
 
 class Round:
@@ -111,6 +141,11 @@ class Round:
         self._statuses = None
 
     def run(self):
+        threads = self.st["threads"]
+        for k in [k for k, t in threads.items() if not isinstance(t, dict)
+                  or any(self.status.get(x, "lost") in CLOSED for x in t.get("tasks") or ("?",))]:
+            del threads[k]              # one of its tasks closed: the collision is over, no reply needed any more
+        orch_aware.replies(self.st, self.now, self.cfg, self.post)     # answers seen, reminders due
         self.holds()
         self.slots()
         self.overlap()
@@ -121,11 +156,22 @@ class Round:
         """The task's owner, `?` when it has none that can be addressed (none, `unknown`)."""
         return addressable((self.data.get(tid) or {}).get("owner")) or "?"
 
+    def ref(self, tid):
+        """A task's short name, `P5 · T3` (its id while not numbered)."""
+        return names.label(tid, title=False) if tid else "?"
+
+    def label(self, tid):
+        """A task's name and title, `P5 · T3: eureka tab UI` (`<id>: <title>` while not numbered)."""
+        return names.label(tid) if tid else "?"
+
+    def repo_of(self, tid):
+        return mergeq.name_of(os.path.realpath((self.data.get(tid) or {}).get("repo") or "")) or "?"
+
     def status_line(self, owner):
         if self._statuses is None:
             self._statuses = orch_comm.statuses()
         text = (self._statuses.get(owner) or {}).get("text") if owner != "?" else None
-        return f'status "{text}"' if text else "no status line"
+        return f'status "{text}"' if text else "no status set"
 
     def level(self, tid):
         """Effective level name: the arbiter's (with aging) for a queued task, else its plan priority."""
@@ -134,22 +180,41 @@ class Round:
 
     def aging(self, tid):
         lf = resources.lift(self.info[tid], self.now, self.cfg) if tid in self.info else None
-        return f"; aging lifts it {lf[0]} -> {lf[1]} in {lf[2]} min" if lf else ""
+        return f"; it moves up from {lf[0]} to {lf[1]} in {lf[2]} min" if lf else ""
 
-    def post(self, to, text):
+    def post(self, to, text, re=None, subject=None, needs=False):
+        """-> the stored message, or None (nobody addressable). `needs`: every recipient must answer."""
         to = [o for o in dict.fromkeys(to) if addressable(o)]
         if not to:
-            return False
+            return None
         if len(text) > orch_comm.TEXT_MAX:
             text = text[:orch_comm.TEXT_MAX - 3] + "..."
-        orch_comm.post(to, text)
+        m = orch_comm.post(to, text, re=re, subject=subject, needs_reply=to if needs else None)
         self.sent += 1
-        return True
+        return m
+
+    def collide(self, kind, x, y, owners, subject, text, new, more):
+        """The thread of (kind, x, y): its root when new, else one reply naming only what is new (`more(new)`)."""
+        key = f"{kind}|" + "|".join(sorted((x, y)))
+        th = self.st["threads"].get(key)
+        if th is None:
+            m = self.post(owners, f"{text} {AGREE[kind]}", subject=subject, needs=True)
+            if m:
+                self.st["threads"][key] = {"root": m["id"], "ids": [m["id"]], "kind": kind, "tasks": [x, y],
+                                           "owners": m["to"], "answered": [], "subject": m.get("subject"),
+                                           "ts": self.now, "items": sorted(new), "reminders": 0}
+            return
+        add = set(new) - set(th.get("items") or ())
+        if add:
+            m = self.post(th.get("owners") or owners, more(add), re=th["root"])
+            if m:
+                th["ids"].append(m["id"])
+                th["items"] = sorted(set(th.get("items") or ()) | add)
 
     # --- 1. hold waits ---
     def holds(self):
         want = any(resources.task_holds(t) for t in self.queued)
-        held, seen, sent = resources.holders() if want else {}, set(), self.st["hold"]
+        held = resources.holders() if want else {}
         for t in self.queued:
             mine = resources.task_holds(t)
             a = self.owner(t.id)
@@ -157,35 +222,22 @@ class Round:
                 waiters = [q.id for q in self.queued if r in resources.task_holds(q)]
                 place = waiters.index(t.id) + 1
                 for j, htid in held.get(r, []):
-                    if htid == t.id:
-                        continue
                     b = self.owner(htid)
-                    if b == a and a != "?":
-                        continue            # never about an owner's own tasks
-                    key = f"{t.id}|{r}|{j.id}"
-                    seen.update((f"w|{key}", f"h|{key}"))
-                    self._hold_pair(t.id, a, r, j, htid, b, key, place, len(waiters), sent)
-        for k in [k for k in sent if k not in seen]:
-            del sent[k]
+                    if (htid == t.id or not htid or self.status.get(htid, "lost") in CLOSED
+                            or (b == a and a != "?") or not (addressable(a) or addressable(b))):
+                        continue            # never about an owner's own tasks, nor a closed holder task
+                    self._hold(t.id, a, r, j, htid, b, place, len(waiters))
 
-    def _hold_pair(self, tid, a, r, j, htid, b, key, place, n, sent):
+    def _hold(self, w, a, r, j, h, b, place, n):
         m = j.meta
         since = hhmm(m.get("started_ts") or m.get("created_ts"))
-        lv = self.level(tid)
-        if f"w|{key}" not in sent and addressable(a):
-            talk = f" To talk: ccbridge orch msg {b} \"...\"" if addressable(b) else ""
-            text = (f"heads-up: your task {tid} waits for {r}, held by {b}'s task {htid or '?'} (job {j.id}) since "
-                    f"{since}; {b}: {self.status_line(b)}. Your place: {place} of {n} waiting for {r}, level {lv}"
-                    f"{self.aging(tid)}. {NOTE}{talk}")
-            if self.post([a], text):
-                sent[f"w|{key}"] = self.now
-        hl = resources.task_priority(self.data.get(htid) or {}, self.cache)
-        if (f"h|{key}" not in sent and place == 1 and addressable(b)
-                and resources.LEVELS.index(lv) > resources.LEVELS.index(hl)):
-            text = (f"heads-up: {a}'s {lv} task {tid} waits for {r} you hold since {since} (your {hl} task "
-                    f"{htid}, job {j.id}); it is first in line for {r}. {NOTE}")
-            if self.post([b], text):
-                sent[f"h|{key}"] = self.now
+        subject = f"{self.repo_of(w)} {self.ref(w)} waits for {self.ref(h)}: hold {r}"
+        text = (f"{self.label(w)} ({who(a)}) waits for the hold {r}, which {self.label(h)} ({who(b)}) has held "
+                f"since {since} ({self.status_line(b)}). {self.ref(w)} is {place} of {n} in line for {r}, level "
+                f"{self.level(w)}{self.aging(w)}.")
+        self.collide("hold", w, h, [a, b], subject, text, [r],
+                     lambda add: f"{self.ref(w)} now also waits for the hold {', '.join(sorted(add))} that "
+                                 f"{self.ref(h)} holds.")
 
     # --- 2. job slots ---
     def slots(self):
@@ -211,21 +263,30 @@ class Round:
         for j in running:
             o = self.owner(j.meta.get("task"))
             runs[o] = runs.get(o, 0) + 1
-        who = ", ".join(f"{o}: {c} ({self.status_line(o)})" for o, c in sorted(runs.items(), key=lambda x: -x[1]))
+        busy = ", ".join(f"{who(o)} runs {c} ({self.status_line(o)})"
+                         for o, c in sorted(runs.items(), key=lambda x: -x[1]))
         order = [t.id for t in self.queued]
         for t in due:
-            a, lv = self.owner(t.id), self.level(t.id)
+            a = self.owner(t.id)
             mins = int((self.now - float(self.data[t.id].get("queued_ts"))) // 60)
             if addressable(a):
-                self.post([a], f"heads-up: your task {t.id} ({lv}) has waited {mins} min for a job slot; all "
-                               f"{len(running)} run: {who}. Your place: {order.index(t.id) + 1} of {len(order)} "
-                               f"queued{self.aging(t.id)}. {NOTE}")
+                self._slot(a, f"{self.label(t.id)} has waited {mins} min for a free job slot; all {len(running)} "
+                              f"run: {busy}. It is {order.index(t.id) + 1} of {len(order)} in the queue, level "
+                              f"{self.level(t.id)}{self.aging(t.id)}. {INFO}")
             sent[f"{t.id}|{self.data[t.id].get('queued_ts')}"] = self.now
             for o, c in runs.items():
                 if c >= HEAVY and o != a and addressable(o) and o not in heavy:
-                    if self.post([o], f"heads-up: {a}'s {lv} task {t.id} has waited {mins} min for a job slot; you "
-                                      f"run {c} of the {len(running)} slots. {NOTE}"):
+                    if self._slot(o, f"{self.label(t.id)} ({who(a)}) has waited {mins} min for a free job slot; "
+                                     f"you run {c} of the {len(running)} slots. {INFO}"):
                         heavy[o] = self.now
+
+    def _slot(self, o, text):
+        """A slot-wait message to `o`: in `o`'s slot thread (its first one is the root)."""
+        root = self.st["slot_root"].get(o)
+        m = self.post([o], text, re=root, subject=None if root else "job slot waits")
+        if m and not root:
+            self.st["slot_root"][o] = m["id"]
+        return m
 
     # --- 3. file overlap ---
     def overlap(self):
@@ -235,11 +296,7 @@ class Round:
             return
         self.st["overlap_at"] = self.now
         open_ = [t for t in self.ts if self.data[t.id].get("mode") != "plan" and self.status[t.id] not in CLOSED
-                 and os.path.isdir(self.data[t.id].get("workdir") or "")]
-        ids = {t.id for t in open_}
-        pairs = self.st["pairs"]
-        for k in [k for k in pairs if not set(k.split("|")) <= ids]:
-            del pairs[k]
+                 and not self.data[t.id].get("review_of") and os.path.isdir(self.data[t.id].get("workdir") or "")]
         by_repo = {}
         for t in open_:
             by_repo.setdefault(os.path.realpath(self.data[t.id].get("repo") or ""), []).append(t.id)
@@ -256,15 +313,20 @@ class Round:
                         if z not in files:
                             files[z] = changed_files(self.data[z], self.cfg)
                     shared = files[x] & files[y]
-                    key = "|".join(sorted((x, y)))
-                    old = set(pairs.get(key) or ())
-                    if not shared or shared <= old:
+                    if not shared:
                         continue
                     if last is None:
                         last = resources.owner_last_starts(self.data)
                     first = self.merge_first(repo, x, y, last)
-                    if self.post([ox, oy], overlap_text(repo, x, ox, y, oy, shared, first)):
-                        pairs[key] = sorted(old | shared)
+                    self._overlap(repo, x, ox, y, oy, shared, first)
+
+    def _overlap(self, repo, x, ox, y, oy, shared, first):
+        n = len(shared)
+        subject = f"{mergeq.name_of(repo)} {self.ref(x)} and {self.ref(y)} both change {plural(n, 'file')}"
+        text = (f"{self.label(x)} ({who(ox)}) and {self.label(y)} ({who(oy)}) both change {files_phrase(shared)}. "
+                f"The merge queue would take {self.ref(first)} first.")
+        self.collide("overlap", x, y, [ox, oy], subject, text, shared,
+                     lambda add: f"{self.ref(x)} and {self.ref(y)} now also both change {files_phrase(add)}.")
 
     def merge_first(self, repo, x, y, last):
         """The task of x, y the merge queue's arbiter would take first (since: its enqueue time, else now)."""
@@ -275,13 +337,6 @@ class Round:
         enq = {e.get("task"): e.get("enqueued_ts") for e in q if isinstance(e, dict)}
         ws = [dict(resources.waiter(self.data[z], enq.get(z) or self.now, self.cache, last), task=z) for z in (x, y)]
         return resources.arbiter_order(ws, self.now, self.cfg)[0]["task"]
-
-
-def overlap_text(repo, x, ox, y, oy, shared, first):
-    names = sorted(shared)
-    shown = ", ".join(names[:FILES_MAX]) + (f" +{len(names) - FILES_MAX}" if len(names) > FILES_MAX else "")
-    return (f"heads-up: on repo {mergeq.name_of(repo)}, task {x} ({ox}) and task {y} ({oy}) both change "
-            f"{len(names)} file(s): {shown}. The merge queue would take {first} first. {NOTE}")
 
 
 def _git(wd, args):
@@ -316,20 +371,32 @@ def _rules_only(wd, base):
     return old is not None and harness.BLOCK.sub(b"", new) == harness.BLOCK.sub(b"", old)
 
 
+def _names(wd, rev):
+    """Paths whose working tree (staged and unstaged) differs from `rev`; None on a git failure."""
+    out = _git(wd, ["-c", "core.quotepath=off", "diff", "--name-only", "-z", rev, "--"])
+    return None if out is None else {p.decode("utf-8", "surrogateescape") for p in out.split(b"\0") if p}
+
+
 def changed_files(d, cfg):
-    """The task's changed paths: its worktree vs its base commit (a checkout-mode task: vs HEAD) plus untracked
-    files, the harness's wiring and `finish_exclude` left out. A git failure: none (never a whole-tree scan)."""
+    """The task's own changed paths: what it changed since it forked from main (`git merge-base HEAD <main>`, main =
+    its `base_branch`) that still differs from current main, plus untracked files; the harness's wiring and
+    `finish_exclude` left out. So main's own files never count (a staged `git merge main`, or main moving on). A
+    checkout-mode task on main: its uncommitted changes. A git failure: none (never a whole-tree scan)."""
     wd = d.get("workdir") or ""
-    base = (d.get("base_commit") if d.get("worktree") else None) or "HEAD"
-    diff = _git(wd, ["-c", "core.quotepath=off", "diff", "--name-only", "-z", base, "--"])
-    if diff is None:
+    main = d.get("base_branch") or d.get("base_commit") or "HEAD"
+    fork = _git(wd, ["merge-base", "HEAD", main])
+    fork = fork.decode("ascii", "replace").strip() if fork else (d.get("base_commit") or "HEAD")
+    own = _names(wd, fork)
+    if own is None:
         return set()
+    vs_main = _names(wd, main) if main != fork else own
+    if vs_main is not None:
+        own &= vs_main
     extra = _git(wd, ["ls-files", "--others", "--exclude-standard", "-z"]) or b""
-    out = set()
-    for raw in (diff + b"\0" + extra).split(b"\0"):
-        p = raw.decode("utf-8", "surrogateescape")
-        if p and not _wiring(p, cfg):
-            out.add(p)
-    if harness.RULES_FILE in out and _rules_only(wd, base):
+    for raw in extra.split(b"\0"):
+        if raw:
+            own.add(raw.decode("utf-8", "surrogateescape"))
+    out = {p for p in own if not _wiring(p, cfg)}
+    if harness.RULES_FILE in out and (_rules_only(wd, fork) or _rules_only(wd, main)):
         out.discard(harness.RULES_FILE)
     return out

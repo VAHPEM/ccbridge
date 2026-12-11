@@ -24,7 +24,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
 | `cli_board.py` | `resources`, `board`, `tick` |
-| `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
+| `cli_admin.py` | `config`, `doctor`, `cleanup`, `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
 | `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
@@ -44,8 +44,8 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's tree |
-| `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs resume |
-| `stopall.py` `stopall_parts.py` `cli_stopall.py` | Stop/Restart all, lock |
+| `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs |
+| `stopall.py` `stopall_parts.py` `stopall_vms.py` `cli_stopall.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |

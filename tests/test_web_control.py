@@ -205,7 +205,7 @@ const txt = (e) => (e ? e.textContent : null);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 let clock = Date.UTC(2026, 11, 11, 9, 0, 0);
 function serve(srv, st) {
-  const S = { st, posts: [], gets: [], tokenStatus: 200, fail: null };
+  const S = { st, posts: [], gets: [], tokenStatus: 200, fail: null, pv: null };
   srv.handlers["/api/term/token"] = () => ({ status: S.tokenStatus, body: { token: "tk" } });
   srv.handlers["/api/term/control"] = (opts, p) => {
     if (opts.headers["X-CCB-Token"] !== "tk") return { status: 403, body: { error: "bad token" } };
@@ -224,6 +224,7 @@ function serve(srv, st) {
       panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }, { repo: "/Users/ve/mast", pane: 7 }], merge: [{ repo: "/Users/ve/ccbridge", batch: "b1" }], vms: ["kali"] }, errors: [] };
     if (p.endsWith("preview=restart")) out.preview = { started: { jobs: [{ job: "j9", task: "t9" }], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }],
       merge: [{ repo: "/Users/ve/ccbridge" }], vms: ["kali"] }, skipped: [{ what: "mast pane 2", why: "folder gone" }], errors: [] };
+    if (S.pv) out.preview = S.pv;
     return { status: 200, body: out };
   };
   return S;
@@ -346,6 +347,39 @@ class ControlPage(unittest.TestCase):
         self.assertTrue(out["close"])
         self.assertEqual((out["label"], out["stopDisabled"]), ("Stopped since 09:30", True))
 
+    def _names(self, panes, waiting, key="stopped", act="Stop all"):
+        return page("""
+          const t = await start("#/", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
+          t.S.pv = { %s: { jobs: [], panes: %s, merge: [], vms: [] }, errors: [] };
+          t.btn(%s).click(); await H.settle();
+          return { body: txt(t.dlg().byClass("ctlbody")[0]), tip: t.btn("Restart").getAttribute("title") };
+        """ % (json.dumps(waiting), key, json.dumps(panes), json.dumps(act)))
+
+    def test_control_dialog_pane_names_each_kind(self):
+        panes = [{"repo": "/Users/ve/ccbridge", "pane": 2}, {"repo": "/Users/ve/mast", "pane": 7},
+                 {"repo": "/Users/ve/work-ai-guard", "pane": "e:work-ai-guard/p1"}]
+        out = self._names(panes, [{"repo": "/Users/ve/work-ai-guard", "pane": "e:work-ai-guard/p1", "why": "limit"}])
+        for want in ("ccbridge pane 2", "mast Eureka pane 7", "work-ai-guard Eureka pane 1"):
+            self.assertIn(want, out["body"])
+        self.assertNotIn("?", out["body"])
+        self.assertEqual(out["tip"], "Waiting for a restore:\nwork-ai-guard Eureka pane 1: limit")
+
+    def test_control_dialog_pane_names_restart_panel_and_result(self):
+        panes = [{"repo": "/Users/ve/work-ai-guard", "pane": "e:work-ai-guard/p1"}]
+        out = self._names(panes, [{"repo": "/Users/ve/work-ai-guard", "pane": "e:work-ai-guard/p1", "why": "limit"}],
+                          key="started", act="Restart")
+        self.assertIn("work-ai-guard Eureka pane 1: did not come back (limit)", out["body"])
+        self.assertNotIn("?", out["body"])
+
+    def test_control_dialog_pane_names_repoless_waiting_shows_only_why(self):
+        out = self._names([], [{"repo": None, "pane": None, "why": "could not look: ps failed"}])
+        self.assertEqual(out["tip"], "Waiting for a restore:\ncould not look: ps failed")
+
+    def test_control_dialog_pane_names_unknown_shape_raw_key(self):
+        out = self._names([{"repo": "/Users/ve/x", "pane": "<b>odd</b>"}], [])
+        self.assertIn("x <b>odd</b>", out["body"])
+        self.assertNotIn("?", out["body"])
+
     def test_control_dialog_restart_orphans_checkboxes(self):
         out = page("""
           const t = await start("#/");
@@ -398,6 +432,31 @@ class ControlPage(unittest.TestCase):
         """)
         self.assertIn("Could not read what it would stop: stop / restart all: OSError", out["body"])
         self.assertTrue(out["ok"] and out["close"])
+
+    def test_control_dialog_warnings_shown(self):
+        # a VM look macOS refused (Automation, -1743) is a warning, not an error: the dialog and the result still say it
+        out = page("""
+          const W = "lab VMs: macOS refused Automation (-1743) to the process running this; allow it in System Settings";
+          const t = await start("#/");
+          const pre = { stopped: { jobs: [], panes: [], merge: [], vms: [] }, errors: [], warnings: [W] };
+          t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: pre }) };
+          t.btn("Stop all").click(); await H.settle();
+          const stopPre = txt(t.dlg().byClass("ctlbody")[0]);
+          t.S.fail = { status: 200, body: Object.assign({}, pre) };
+          t.dbtn("Stop all").click(); await H.settle();
+          const stopRes = txt(t.dlg().byClass("ctlbody")[0]);
+          t.dbtn("Close").click(); await H.settle();
+          t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: { started: {}, skipped: [], errors: [], warnings: [W] } }) };
+          t.btn("Restart all").click(); await H.settle();
+          const rsPre = txt(t.dlg().byClass("ctlbody")[0]);
+          t.S.fail = { status: 200, body: { started: {}, skipped: [], errors: [], warnings: [W], handoffs: [] } };
+          t.dbtn("Restart all").click(); await H.settle();
+          return { stopPre, stopRes, rsPre, rsRes: txt(t.dlg().byClass("ctlbody")[0]) };
+        """)
+        for k in ("stopPre", "stopRes", "rsPre", "rsRes"):
+            self.assertIn("Note:", out[k] or "", k)
+            self.assertIn("macOS refused Automation", out[k] or "", k)
+            self.assertNotIn("Error", out[k] or "", k)
 
     def test_control_dialog_no_native_dialogs_in_web(self):
         for name in os.listdir(WEB):

@@ -136,8 +136,9 @@ def first_message(plan, title, owner, last_seen, by, again=False):
 
 
 # --- handoff ------------------------------------------------------------------------------------------------------
-def handoff(plan, by, *, dry_run=False, now=None):
-    """-> {"plan", "repo", "pane", "ok", "why"}. Refusals and failures: ok False, nothing written."""
+def handoff(plan, by, *, dry_run=False, now=None, after_restart=False):
+    """-> {"plan", "repo", "pane", "ok", "why"}. Refusals and failures: ok False, nothing written. `after_restart`
+    (dry run only): previews the handoff `restart-all --adopt` makes once its restart cleared Stop all's lock."""
     refuse_inside_worker()
     res = {"plan": plan, "repo": None, "pane": None, "ok": False, "why": ""}
     if not isinstance(by, str) or not _BY.match(by):
@@ -150,10 +151,10 @@ def handoff(plan, by, *, dry_run=False, now=None):
     if p.data.get("mode") != "plan":
         return dict(res, why=f"refused: {p.id} is a task, not a plan")
     with jobs.locked(orch_comm._dir() / "handoff.lock"):
-        return _handoff(p, by, dry_run, res, time.time() if now is None else now)
+        return _handoff(p, by, dry_run, res, time.time() if now is None else now, dry_run and after_restart)
 
 
-def _handoff(p, by, dry_run, res, now):
+def _handoff(p, by, dry_run, res, now, lock_ends=False):
     from . import orch_owner
     p = tasks.Task(p.dir)                               # read again under the lock
     d, cfg = p.data, config.load()
@@ -171,7 +172,7 @@ def _handoff(p, by, dry_run, res, now):
     yes, how = orch_owner.orphaned(p, now, orch_owner.boot_ts(), cfg)
     if not yes:
         return dict(res, why=f"refused: plan {p.id} is not orphaned ({how})")
-    stop = stopped_why()
+    stop = None if lock_ends else stopped_why()
     if stop:
         return dict(res, why=stop)
     try:

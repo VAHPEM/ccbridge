@@ -38,12 +38,19 @@
   }
   /** A repo path -> its folder name. */
   const repoName = (p) => { const s = cut(p, 400).replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1) || s || "?"; };
-  const paneName = (x) => repoName(x && x.repo) + " pane " + (x && Number.isInteger(x.pane) ? x.pane : "?");
+  /** A pane item -> its name: "repo pane N" (Claude Code), "repo Eureka pane N" (7, or `e:<owner>/pN`); no repo and pane: "" ; else the raw key. */
+  function paneName(x) {
+    x = x && typeof x === "object" ? x : {};
+    const p = x.pane, m = isStr(p) ? /^e:.*\/p(\d+)$/.exec(p) : null, has = isStr(x.repo) && x.repo !== "";
+    const num = Number.isInteger(p) ? p : m ? m[1] : null, eu = m !== null || p === 7;
+    if (num === null) return isStr(p) && p ? (has ? repoName(x.repo) + " " : "") + cut(p, 80) : has ? repoName(x.repo) : "";
+    return (has ? repoName(x.repo) + " " : "") + (eu ? "Eureka pane " : "pane ") + num;
+  }
   const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
   /** status()["waiting"] -> ["repo pane N: why"]. */
   function waitingLines(st) {
-    return arr(st && st.waiting).filter((x) => typeof x === "object").map((x) => paneName(x) + (cut(x.why, 200) ? ": " + cut(x.why, 200) : ""));
+    return arr(st && st.waiting).filter((x) => typeof x === "object").map((x) => [paneName(x), cut(x.why, 200)].filter(Boolean).join(": "));
   }
 
   /** The header's look from the last status read (null: none yet) and its error ("locked": no Terminal login). */
@@ -88,7 +95,9 @@
     const out = [];
     for (const j of arr(s.jobs)) out.push("job " + cut(j.job, 80) + (cut(j.task, 120) ? " (task " + cut(j.task, 120) + ")" : ""));
     for (const p of arr(s.panes)) { const k = paneName(p); out.push(k + (why.has(k) ? ": did not come back (" + (why.get(k) || "waiting") + ")" : "")); }
-    for (const m of arr(s.merge)) out.push("merge " + repoName(m.repo) + (cut(m.batch, 80) ? " batch " + cut(m.batch, 80) : ""));
+    for (const m of arr(s.merge)) out.push(Number.isInteger(m.queued)    // a runner Restart all starts: queue, how much waits
+      ? "merge runner " + repoName(m.repo) + (cut(m.queue, 80) ? " (queue " + cut(m.queue, 80) + ", " : " (") + m.queued + " queued)"
+      : "merge " + repoName(m.repo) + (cut(m.batch, 80) ? " batch " + cut(m.batch, 80) : ""));
     for (const v of arr(s.vms)) out.push("VM " + cut(String(v), 80));
     return out;
   }
@@ -182,6 +191,10 @@
       const e = arr(errs).map((x) => cut(String(x), 300));
       if (e.length) into.append(el("p", "ctlerr", e.length === 1 ? "Error:" : "Errors:"), list(e, "ctllist ctlerr"));
     }
+    function warnLines(warns, into) {                    // non-fatal (e.g. macOS refused Automation: VMs not looked at)
+      const w = arr(warns).map((x) => cut(String(x), 400));
+      if (w.length) into.append(el("p", "ctlwarn", w.length === 1 ? "Note:" : "Notes:"), list(w, "ctllist ctlwarn"));
+    }
     async function openDialog(kind, opener) {
       if (S.dlg) closeDlg();
       const stop = kind === "stop";
@@ -229,6 +242,7 @@
       const items = itemLines(pre.stopped, null);
       if (items.length) d.body.append(list(items));
       errLines(pre.errors, d.body);
+      warnLines(pre.warnings, d.body);
     }
     function fillRestart(d, pre, st) {
       const c = countLines(pre.started, true);
@@ -238,6 +252,7 @@
       const sk = arr(pre.skipped).filter((x) => typeof x === "object").map((x) => cut(x.what, 160) + ": " + cut(x.why, 200));
       if (sk.length) d.body.append(el("p", "ctlmu", "Not started:"), list(sk, "ctllist ctlmu"));
       errLines(pre.errors, d.body);
+      warnLines(pre.warnings, d.body);
       const orph = orphansOf(st);
       if (!orph.length) { d.body.append(el("p", "ctlmu", "No orphan plans.")); return; }
       d.body.append(el("p", null, "Orphan plans (their orchestrator is gone): each checked one is handed to an orchestrator."));
@@ -285,6 +300,7 @@
       const sk = arr(r.skipped).filter((x) => typeof x === "object").map((x) => cut(x.what, 160) + ": " + cut(x.why, 200));
       if (sk.length) out.append(el("p", "ctlmu", "Not started:"), list(sk, "ctllist ctlmu"));
       errLines(r.errors, out);
+      warnLines(r.warnings, out);
       const title = new Map(checks.map((x) => [x.plan, x.title]));
       const hs = arr(r.handoffs).filter((x) => typeof x === "object").map((h) => (title.get(h.plan) || cut(h.plan, 80)) + ": " +
         (h.ok === true ? "handed to " + repoName(h.repo) + (Number.isInteger(h.pane) ? " pane " + h.pane : "") : "not handed") +

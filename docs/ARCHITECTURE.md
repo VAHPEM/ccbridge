@@ -676,6 +676,19 @@ status --repo`), else refused "say which repo"); anything else `tasks.resolve` (
 `S<n>` (the command is `plan` or the target is a plan) or `C<n>` (a task) become `P<n>` (`S4.1` <-> `P4.S1`); the
 wrong letter is refused (exit 2). `plan new` / `task new` print `name <ref> · <label>`; `plan decisions` shows `S<n>`.
 
+**Board** (P49 · T4). runs.json (and so runs-delta) carries per run `ref` (`names.ref`; not numbered yet: the run id),
+`label` (`names.label`: `P3: <title>`, `P3 · T2: <title>`, `P3 · T2 review`, `REQ-38 · T1: <title>`, `T12 (no plan):
+<title>`; not numbered: `<id>: <title>`), `label_repo` (`label(repo=True)`, for views mixing repos) and `steps`
+(`{ledger id: short}` of its checklist problems and a plan's linked steps: `S<n>` for a plan, `C<n>` for a task); each
+repo row `plan_order` (its plans' run ids in `names.plans_order`, then plans not numbered yet). A NEED's `text` names
+its node `S<n>` / `C<n>`; its `node` stays the ledger id (deep links). Made by `webparts.Names`, kept per board while
+`names.index()` returns the same object (an unnumbered run's again when its title changed; a plan order again when a
+plan of that repo opened or closed): an unchanged poll reads no dossier and no store for a name
+(`tests/test_board_names.py`, `board_names_speed`). The page (`board_base.js` `runName` / `nodeName`) shows `label`
+(older server: the title), the id as hover text (title attribute) and in the URL; `board_model.js` `refRoute` takes
+`#/r/<repo>/plan/P3`, `#/r/<repo>/run/P3.T2` (any case) and replaces the address with the id's route (no new history
+entry); `plansOf` orders a repo's plans by `plan_order` (`tests/test_web_board_names.py`, `board_names_ui`).
+
 ## Invariants in full
 
 CLAUDE.md states each invariant in short; this is the full text, with names, seams and tests.

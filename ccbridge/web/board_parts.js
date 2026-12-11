@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { runIcon, statusWord, stripTitle, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
+  const { runIcon, statusWord, runName, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
     tasksOfPlan, needsByRun, needSentence, handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, tabTitle,
     routeHash, runRoute, fmtAgo, isRunning } = B;
 
@@ -58,7 +58,7 @@
       }
       const word = r.kind === "review" ? "Review" : "Task";
       if (plan) {
-        add(sub, el("span", null, word + " in "), el("b", null, stripTitle(plan.title)));
+        add(sub, el("span", null, word + " in "), idTip(el("b", null, runName(plan)), plan));
         parts.push("");
       } else sub.append(el("span", null, word));
       const prog = progressText(r, "problems");
@@ -86,13 +86,15 @@
       return c;
     }
     function adoptHint(r) { return "ccbridge plan adopt " + r.id + ' --why "..."'; }
-    function runRow(r, nb, hb) {
+    /** `e` with the run's full id as its hover text (the short name is what the page shows). */
+    function idTip(e, r) { if (r && r.id) e.setAttribute("title", r.id); return e; }
+    function runRow(r, nb, hb, mixed) {
       const a = anchor(runRoute(r), "row");
       const mid = el("div", "mid");
       const hk = (hb && hb.get(r.id)) || [];
       const chip = !nb.get(r.id) && hk.length ? el("span", "chip", handlingChip(hk)) : null;
       const wait = r.status === "waiting_req" ? el("span", "chip wait", statusWord(r)) : null;
-      const tt = add(el("div", "tt"), el("span", "tx", stripTitle(r.title)), needBadge(nb.get(r.id) || 0), wait, chip, orphanChip(r));
+      const tt = add(el("div", "tt"), idTip(el("span", "tx", runName(r, mixed)), r), needBadge(nb.get(r.id) || 0), wait, chip, orphanChip(r));
       add(mid, tt, runSub(r));
       add(a, icon(runIcon(r)), mid, labelsOf(r), meta(r));
       return a;
@@ -125,7 +127,7 @@
       const mid = el("div", "mid");
       const sub = [n.project];
       if (n.text && !isCliHint(n.text)) sub.push(n.text);
-      add(mid, el("div", "tt", needSentence(n, r ? r.title : "")), el("div", "sub", sub.join(" · ")));
+      add(mid, el("div", "tt", needSentence(n, "", r || null)), el("div", "sub", sub.join(" · ")));
       add(a, icon("i-need"), mid);
       return a;
     }
@@ -134,8 +136,8 @@
       const r = S.byId.get(n.run);
       const a = anchor(r ? runRoute(r, n.node) : routeHash({ view: "run", project: n.project, id: n.run, p: n.node }), "row hrow");
       if (n.text) a.setAttribute("title", n.text);
-      add(a, icon("i-todo"), add(el("div", "mid"), el("div", "tt", handlingSentence(n)),
-        el("div", "sub", [stripTitle(r ? r.title : "") || n.run, n.project].join(" · "))));
+      add(a, icon("i-todo"), add(el("div", "mid"), el("div", "tt", handlingSentence(n, r || null)),
+        el("div", "sub", [r ? runName(r) : n.run, n.project].join(" · "))));
       return a;
     }
     /** `‹ Previous 1 2 3 … 9 Next ›` under a paged list; null for a single page. */
@@ -188,8 +190,8 @@
       const bc = el("nav", "bc");
       bc.setAttribute("aria-label", "breadcrumb");
       bc.append(anchor(routeHash({ view: "repo", project }), null, project));
-      if (plan) add(bc, el("span", "s", "/"), run ? anchor(runRoute(plan), null, stripTitle(plan.title)) : el("span", "here", stripTitle(plan.title)));
-      if (run) add(bc, el("span", "s", "/"), el("span", "here", stripTitle(run.title)));
+      if (plan) add(bc, el("span", "s", "/"), idTip(run ? anchor(runRoute(plan), null, runName(plan)) : el("span", "here", runName(plan)), plan));
+      if (run) add(bc, el("span", "s", "/"), idTip(el("span", "here", runName(run)), run));
       return bc;
     }
 
@@ -283,7 +285,7 @@
       return out;
     }
 
-    Object.assign(A, { shownNow, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+    Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
       needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
   });
 })();

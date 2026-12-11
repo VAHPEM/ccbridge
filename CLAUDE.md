@@ -27,7 +27,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
-| `cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
+| `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
 | `cli_autostart.py` | `serve`, `autostart` (login LaunchAgent) |
 | `orchestrator.py` | facade: re-exports every `orch_*` name |
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
@@ -43,8 +43,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `tasks.py` | task dossier (`task.json`, spec, checklist), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
-| `proctree.py` | kill a helper's process tree |
+| `proctree.py` | kill a helper's tree |
 | `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs resume |
+| `stopall.py` `stopall_parts.py` `cli_stopall.py` | Stop/Restart all, lock |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
@@ -55,20 +56,20 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | detached runner: `claude -p` / `beacon watch` child, `result.json` |
-| `stream.py` | stream-json parsing |
-| `digest.py` / `view.py` | status line, digest / live viewer + its Terminal window |
+| `stream.py` | stream-json parse |
+| `digest.py` / `view.py` | status line, digest / live viewer + window |
 | `windows.py` | closes ccbridge's Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, REQ owner |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, limits, API |
-| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, tokens |
+| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES` |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos and their pane data |
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
-| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
+| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own docs, tests |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
@@ -76,7 +77,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
 | `harness.py` | wired files; repo-test snapshot filter |
 | `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages, reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
 | `docs/LESSONS.md` | past traps: read before tests, verifies, PTY work |
@@ -145,3 +146,10 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.
+| `cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
+| `proctree.py` | kill a helper's process tree |
+| `stream.py` | stream-json parsing |
+| `digest.py` / `view.py` | status line, digest / live viewer + its Terminal window |
+| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, tokens |
+| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |

@@ -209,5 +209,41 @@ class TestRestoreYieldConfig(unittest.TestCase):
         self.assertEqual(mergeq_yield.cap_min(cfg), 45.0)
 
 
+class TestStoppedRefusesRestoreWait(YieldBase):
+    """Stop all holds: the queue's restore wait starts nothing and stops waiting for the panes Stop all stopped."""
+
+    def setUp(self):
+        super().setUp()
+        from ccbridge import stopall
+        self.stop = False
+        p = mock.patch.object(stopall, "stopped", lambda: self.stop)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_stopped_refuses_merge_restore_wait_stops_waiting(self):
+        a = self.task("a", {"a.txt": "a\n"})
+        self.enqueue(a)
+        self.status = lambda: st(2)                     # panes stay pending (Stop all stopped them)
+        real = self.sleep
+
+        def sleep(s):
+            real(s)
+            self.stop = True                            # Stop all comes in during the wait
+        mergeq_yield._sleep = sleep
+        self.run_queue()
+        self.assertEqual(len(self.sleeps), 1)           # no further wait for the stopped panes
+        self.assertEqual(self.runs(), [])               # no batch, no suite
+        self.assertIsNone(self.merged(a))
+        self.assertEqual([e["task"] for e in mergeq.read("proj")["queue"]], [a.id])     # still queued
+
+    def test_stopped_refuses_merge_restore_wait_no_batch(self):
+        a = self.task("a", {"a.txt": "a\n"})
+        self.enqueue(a)
+        self.status = lambda: st(2)
+        self.stop = True
+        self.assertEqual(mergeq_yield.wait("proj", self.cfg), ([], None))
+        self.assertEqual(self.sleeps, [])
+
+
 if __name__ == "__main__":
     unittest.main()

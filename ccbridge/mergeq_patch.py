@@ -3,15 +3,18 @@
 commit merged in order, exactly as `task finish` merges (fast-forward when possible, else a merge commit with
 finish's message; a conflict is aborted), and one serial suite run. What is tested is that merge result itself:
 main is later fast-forwarded to it, so main never holds a tree the suite did not run on."""
+import json
 import os
 import re
 import shlex
 import shutil
 import signal
 import subprocess
+from pathlib import Path
 
 from . import worktree
 
+SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
 
 
@@ -84,12 +87,52 @@ def rerun_argv(argv, wt, ids):
     return argv + list(ids)
 
 
+def suite_record(wt):
+    """The running suite's record (pid, start time) next to the batch's worktree: Stop all kills only that group."""
+    return Path(wt).parent / SUITE_REC
+
+
+def kill_suite(wt):
+    """Stop all: kill the suite group `suite_record(wt)` names, identity-checked (same start time, a group leader),
+    and the groups its own descendants lead (setsid helpers); nothing else of the runner (board server, ledger helpers, finish steps) is touched. -> killed."""
+    from . import jobs
+    try:
+        rec = json.loads(suite_record(wt).read_text())
+        pid, start = int(rec["pid"]), rec.get("start")
+    except (OSError, ValueError, KeyError, TypeError):
+        return False                        # no suite runs now
+    if not start or jobs.proc_start(pid) != start:
+        return False                        # gone, or its pid reused / start unknown: never kill a stranger
+    try:
+        if os.getpgid(pid) != pid:
+            return False
+    except (ProcessLookupError, PermissionError):
+        return False
+    leaders = []                            # the suite's own descendants leading their own group (setsid helpers):
+    for c in jobs.descendants(pid):         # collected first, as a killed parent hands its children to launchd
+        try:
+            if os.getpgid(c) == c:
+                leaders.append(c)
+        except (ProcessLookupError, PermissionError):
+            pass
+    killed = False
+    for g in [pid] + leaders:
+        try:
+            os.killpg(g, signal.SIGKILL)
+            killed = killed or g == pid
+        except (ProcessLookupError, PermissionError):
+            pass
+    return killed
+
+
 def run_suite(cmd, wt, out_path, timeout, ids=None):
-    """One serial suite run in `wt` (its own process group, killed whole at `timeout`), output to `out_path`.
-    -> (passed, failing test ids)."""
+    """One serial suite run in `wt` (its own process group, killed whole at `timeout`), output to `out_path`; while it
+    runs, `suite_record(wt)` names it. -> (passed, failing test ids)."""
+    from . import jobs
     argv = shlex.split(cmd)
     if ids:
         argv = rerun_argv(argv, wt, ids)
+    rec = suite_record(wt)
     with open(out_path, "wb") as fh:
         try:
             p = subprocess.Popen(argv, cwd=str(wt), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
@@ -98,12 +141,18 @@ def run_suite(cmd, wt, out_path, timeout, ids=None):
             fh.write(f"suite did not start: {e}\n".encode())
             return False, []
         try:
+            jobs.write_json(rec, {"pid": p.pid, "start": jobs.proc_start(p.pid)})
             rc = p.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)        # its own group (start_new_session): never by pattern
             p.wait()
             fh.write(f"\nmerge queue: suite killed after {timeout} s\n".encode())
             rc = -1
+        finally:
+            try:
+                rec.unlink()
+            except OSError:
+                pass
     with open(out_path, encoding="utf-8", errors="replace") as fh:
         ids_out = list(dict.fromkeys(FAIL_RE.findall(fh.read())))
     return rc == 0, ids_out

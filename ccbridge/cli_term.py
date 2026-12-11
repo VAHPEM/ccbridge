@@ -71,7 +71,7 @@ def term_logout():
 
 
 def restore_dry_run():
-    """-> one line per recorded pane: what a restore would do now, and why. Writes nothing."""
+    """-> one line per recorded pane not running: what a restore would do now, and why. Writes nothing."""
     from . import termctx, termrecord, termrestore as tr, termsess
     bi = tr._bi()
     bt = bi.boot_ts()
@@ -81,6 +81,8 @@ def restore_dry_run():
              f"{'this boot was seen at ' + tr._iso(p['first_seen']) if p.get('first_seen') else 'not seen yet'}"]
     for e in sorted(termrecord.read_record().values(), key=lambda e: (e["repo"], e["pane"])):
         state, why = tr.classify(e, bt)
+        if state == "skipped" and why == "already running":
+            continue                         # a running pane is no news (it showed as pending: Ve, 11 Dec 2026)
         if state == "pending":
             kind = termsess.kind(e["pane"])
             if kind == "claude":

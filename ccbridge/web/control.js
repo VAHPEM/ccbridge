@@ -38,12 +38,19 @@
   }
   /** A repo path -> its folder name. */
   const repoName = (p) => { const s = cut(p, 400).replace(/\/+$/, ""); return s.slice(s.lastIndexOf("/") + 1) || s || "?"; };
-  const paneName = (x) => repoName(x && x.repo) + " pane " + (x && Number.isInteger(x.pane) ? x.pane : "?");
+  /** A pane item -> its name: "repo pane N" (Claude Code), "repo Eureka pane N" (7, or `e:<owner>/pN`); no repo and pane: "" ; else the raw key. */
+  function paneName(x) {
+    x = x && typeof x === "object" ? x : {};
+    const p = x.pane, m = isStr(p) ? /^e:.*\/p(\d+)$/.exec(p) : null, has = isStr(x.repo) && x.repo !== "";
+    const num = Number.isInteger(p) ? p : m ? m[1] : null, eu = m !== null || p === 7;
+    if (num === null) return isStr(p) && p ? (has ? repoName(x.repo) + " " : "") + cut(p, 80) : has ? repoName(x.repo) : "";
+    return (has ? repoName(x.repo) + " " : "") + (eu ? "Eureka pane " : "pane ") + num;
+  }
   const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
   /** status()["waiting"] -> ["repo pane N: why"]. */
   function waitingLines(st) {
-    return arr(st && st.waiting).filter((x) => typeof x === "object").map((x) => paneName(x) + (cut(x.why, 200) ? ": " + cut(x.why, 200) : ""));
+    return arr(st && st.waiting).filter((x) => typeof x === "object").map((x) => [paneName(x), cut(x.why, 200)].filter(Boolean).join(": "));
   }
 
   /** The header's look from the last status read (null: none yet) and its error ("locked": no Terminal login). */

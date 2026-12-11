@@ -159,3 +159,18 @@ def save_watch():
                     flags[k] = bool(got["watch"])
     if any(rec[k].get("watch") != f for k, f in flags.items()):
         _edit(lambda r: [r[k].__setitem__("watch", f) for k, f in flags.items() if k in r])
+
+
+def owns_open(d):
+    """Does the orchestrator identity of pane dir `d` (`<repo>/p<N>`, `orch_ident.pane_of_dir`) own an open task or
+    plan, by the owner `ccbridge orch list` lists it under (`orch_aware.owner_of`)? False when it cannot tell."""
+    try:
+        from . import jobs, orch_aware, orch_ident, tasks
+        hit = orch_ident.pane_of_dir(d)
+        if not hit or hit[0] == orch_ident.UNKNOWN:
+            return False
+        with jobs.ps_snapshot():
+            return any(t.status() not in tasks.FINAL and orch_aware.owner_of(t) == hit[0] for t in tasks.all_tasks())
+    except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the restore goes on
+        _warn("owners", e)
+        return False

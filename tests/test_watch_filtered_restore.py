@@ -1,0 +1,159 @@
+# -*- coding: utf-8 -*-
+"""A watch filtered the way the orchestrator skill prescribes (`| grep --line-buffered ...`, `; echo ...`) is the
+pane's own watch (`termscan.only_watch`), and a restored idle pane whose orchestrator identity owns open work gets a
+wake-up first message (`termrecord.owns_open`, `termrestore.first_message`). In-process, fakes only: no real pane,
+no real `~/.ccbridge` (the `env` fixture of `test_pane_restore`: scratch CCBRIDGE_HOME, fake starts)."""
+import os
+import shlex
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from ccbridge import ptyhost, tasks, termrecord, termrestore, termscan  # noqa: E402
+from test_pane_restore import BOOT, env, pane, repo, run  # noqa: E402,F401 - `env` is a fixture
+
+# Pane 3's Monitor command on 11 Dec 2026, verbatim.
+PANE3 = ('cd ~; ~/ccbridge/bin/ccbridge watch --task t1211-062645-g-13-w2-t5-eureka-schedu --task '
+         't1211-073959-g-13-w3-t7-eureka-tab-ui 2>&1 | grep --line-buffered -vE "REQ-[0-9]+|goal_locked|job ended '
+         '\\(running\\)|heads-up|gate_awaiting_human"; echo "watch ended"')
+
+
+def line(cmd):
+    """The `ps` line of Claude Code's Bash shell running `cmd` (see `termscan._EVAL`)."""
+    return ("/bin/zsh -c source /Users/v/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true && "
+            "{ \\builtin unalias -- 'which'; } >/dev/null 2>&1 || true && "
+            f"eval {shlex.quote(cmd)} < /dev/null && pwd -P >| /tmp/claude-1111-cwd")
+
+
+def test_filtered_watch_verbatim_pane3_counts():
+    assert "'" not in PANE3 and "\\(running\\)" in PANE3
+    assert termscan.only_watch(line(PANE3))
+
+
+def test_filtered_watch_skill_forms_count():
+    for ok in ('ccbridge watch | grep --line-buffered -v heads-up',
+               'cd ~ && ccbridge watch 2>&1 | command grep --line-buffered -vE "a|b \\(c\\)"',
+               'ccbridge watch --plan p-1 2>&1; echo "watch ended"',
+               'ccbridge watch; echo ended',
+               '~/ccbridge/bin/ccbridge watch 2>&1 | grep --line-buffered -E "x y"; echo "watch ended"'):
+        assert termscan.only_watch(line(ok)), ok
+
+
+def test_filtered_watch_plain_forms_still_count():
+    for ok in ("/Users/v/ccbridge/bin/ccbridge watch 2>&1", "ccbridge watch",
+               "~/ccbridge/bin/ccbridge watch --plan p-1 --task t-2 2>&1",
+               "cd /Users/v/ccbridge && bin/ccbridge watch --no-window 2>&1", "$HOME/ccbridge/bin/ccbridge watch",
+               'cd "/Users/v/my repo" && ~/ccbridge/bin/ccbridge watch', "cd ~; ccbridge watch"):
+        assert termscan.only_watch(line(ok)), ok
+
+
+def test_filtered_watch_lookalikes_stay_background_work():
+    g = 'grep --line-buffered -v x'
+    for bad in (f"ccbridge watch 2>&1 | {g} > out.txt",                 # redirect to a file
+                f"ccbridge watch 2>&1 | {g} >> out.txt",
+                "ccbridge watch > out.txt",
+                "ccbridge watch 2>&1 | tee out.txt",                     # | tee
+                f"ccbridge watch | {g} | tee out.txt",
+                f"ccbridge watch | {g}; rm -rf /tmp/x",                  # ; rm
+                "ccbridge watch; rm -rf /tmp/x",
+                f"ccbridge watch | {g} && make",                         # && other
+                'ccbridge watch && echo "watch ended"',
+                f"ccbridge watch | {g}; echo done && make",
+                'ccbridge watch | grep --line-buffered -v "$(make)"',    # command substitution in the pattern
+                'ccbridge watch | grep --line-buffered -v $(make)',
+                'ccbridge watch | grep --line-buffered -v "`make`"',     # backticks
+                'ccbridge watch | grep --line-buffered -v "${HOME}"',
+                'ccbridge watch; echo "$(make)"',
+                f"ccbridge watch | {g} | sed s/a/b/",                    # a second pipe stage
+                f"ccbridge watch | {g} | {g}",
+                f"ccbridge watch | {g} &",                               # background
+                f"ccbridge watch & {g}",
+                "ccbridge watch | grep -v x",                            # not line-buffered: not the skill's form
+                "ccbridge watch | grep --line-buffered -v a b",          # two patterns / a file operand
+                'ccbridge watch | grep --line-buffered -v "x\\" ; make; echo "',   # escaped closing quote
+                "ccbridge watch | grep --line-buffered -f /etc/x y",
+                "ccbridge watch 2>&1 | grep --line-buffered --file=pats",    # the "pattern" is an option
+                "ccbridge watch 2>&1 | grep --line-buffered -fpats",
+                "ccbridge watch 2>&1 | grep --line-buffered -vE --file=pats; echo done",
+                "ccbridge watch 2>&1 | grep --line-buffered -rex",
+                'ccbridge watch 2>&1 | grep --line-buffered "--file=pats"',
+                "cd ~; make; ccbridge watch",
+                "make; ccbridge watch"):
+        assert not termscan.only_watch(line(bad)), bad
+
+
+class _T:
+    def __init__(self, tid, owner, status="running", mode="task"):
+        self.id, self.data, self._st = tid, {"owner": owner, "mode": mode}, status
+
+    def status(self):
+        return self._st
+
+
+def _owners(monkeypatch, ts):
+    monkeypatch.setattr(tasks, "all_tasks", lambda *a, **k: list(ts))
+
+
+def _ident(rp, n):
+    return f"{os.path.basename(rp)}/p{n}"
+
+
+def test_restore_owner_wake_idle_owner_gets_message(env, monkeypatch):
+    rp = repo(env)
+    for n in (1, 2, 3):
+        pane(env, rp, n)                                                     # all idle, no watch recorded
+    _owners(monkeypatch, [_T("t-1", _ident(rp, 1)),                          # pane 1 owns an open task
+                          _T("p-1", _ident(rp, 2), "open", "plan"),          # pane 2 owns an open plan
+                          _T("t-2", _ident(rp, 3), "done")])                 # pane 3 owns only finished work
+    run(env)
+    by = {c["pane"]: c["restart"] for c in env.calls}
+    msg = by[1].get("message", "")
+    assert msg == (f"[ccbridge] The Mac restarted at {termrestore._iso(BOOT)}; ccbridge started this pane again with "
+                   "the same conversation. Your open tasks' jobs may have been cut: read your notes, re-arm your "
+                   "watch and continue.")
+    assert by[2].get("message") == msg
+    assert "message" not in by[3]
+    assert "t-1" not in msg and "p-1" not in msg
+
+
+def test_restore_owner_wake_owning_nothing_unchanged(env, monkeypatch):
+    rp = repo(env)
+    pane(env, rp, 1)
+    _owners(monkeypatch, [_T("t-1", "otherrepo/p1"), _T("t-2", _ident(rp, 4))])
+    run(env)
+    assert "message" not in env.calls[0]["restart"]
+
+
+def test_restore_owner_wake_owner_read_failure_no_message(env, monkeypatch):
+    rp = repo(env)
+    pane(env, rp, 1)
+
+    def boom(*a, **k):
+        raise RuntimeError("tasks dir unreadable")
+    monkeypatch.setattr(tasks, "all_tasks", boom)
+    run(env)
+    assert [c["pane"] for c in env.calls] == [1]
+    assert "message" not in env.calls[0]["restart"]
+
+
+def test_restore_owner_wake_mid_turn_and_armed_keep_their_text(env, monkeypatch):
+    rp = repo(env)
+    k, d = pane(env, rp, 1)
+    ptyhost.write_json(str(d / "activity.json"), {"state": "busy", "at": BOOT - 30})     # mid-turn
+    pane(env, rp, 2)
+    termrecord._edit(lambda r: r[f"{k}#2"].__setitem__("watch", True))                  # armed
+    _owners(monkeypatch, [_T("t-1", _ident(rp, 1)), _T("t-2", _ident(rp, 2))])
+    run(env)
+    by = {c["pane"]: c["restart"]["message"] for c in env.calls}
+    assert "middle of a turn" in by[1] and "open tasks" not in by[1]
+    assert "ccbridge watch" in by[2] and "open tasks" not in by[2]
+
+
+def test_restore_owner_wake_owns_open_reads_identity(env, monkeypatch):
+    rp = repo(env)
+    k, d = pane(env, rp, 5)
+    _owners(monkeypatch, [_T("t-1", _ident(rp, 5))])
+    assert termrecord.owns_open(d) is True
+    _owners(monkeypatch, [_T("t-1", _ident(rp, 5), "abandoned")])
+    assert termrecord.owns_open(d) is False
+    assert termrecord.owns_open(env.tmp / "no-such-pane") is False

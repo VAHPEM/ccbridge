@@ -234,7 +234,8 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
     session). -> the log entry, or why not when the pane is no longer idle (a prompt sent since the round's check)."""
     key, repo, pane = rec["key"], rec["repo"], rec["pane"]
     termscan.renew()
-    ok, why = idle(d, now)                     # again, right before the stop: the round's check may be stale
+    from . import stopall                      # Stop all: no stop that its start would leave stopped
+    ok, why = (False, stopall.line() or "Stop all") if stopall.stopped() else idle(d, now)   # idle again: may be stale
     if not ok:
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))

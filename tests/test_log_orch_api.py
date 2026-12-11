@@ -3,7 +3,7 @@
 `<ccbridge home>/orch/messages.jsonl` + rotated `messages-<yyyymmdd>.jsonl` read newest first, repos from identities
 and `repo:` recipients, `app:` senders under one key, today's counts, filters q / by / level=urgent, system messages
 marked, malformed and v != 1 lines skipped and counted, a missing store = an empty stream, a parent's first words on
-a reply, and the HTTP side: same auth, ETag / 304, GET only, fixed key patterns. A page from a 10 000-line store
+a reply (now: one row per conversation, test_log_orch_threads), and the HTTP side: same auth, ETag / 304, GET only, fixed key patterns. A page from a 10 000-line store
 answers in under 50 ms."""
 import datetime
 import json
@@ -94,8 +94,9 @@ def test_log_orch_api_page_newest_first_filters_and_keys(home):
     p = logread.query("orch", "all")
     assert ids(p) == [4, 3, 2, 1]
     r4 = p["lines"][0]
-    assert set(r4) == {"id", "at", "from", "to", "more_to", "re", "urgent", "kind", "text"}
-    assert (r4["from"], r4["to"], r4["kind"]) == ("app:shop", ["repo:gamma"], "msg")
+    assert set(r4) == {"id", "at", "first_at", "count", "kind", "urgent", "subject", "participants", "more_people",
+                       "waiting"}                                 # one row per conversation (test_log_orch_threads)
+    assert (r4["participants"], r4["subject"], r4["kind"]) == (["app:shop", "repo:gamma"], "price feed ready", "msg")
     assert p["lines"][1]["kind"] == "system"
     assert ids(logread.query("orch", "all", level="urgent")) == [2]
     assert ids(logread.query("orch", "all", by="BETA")) == [2]
@@ -160,37 +161,30 @@ def test_log_orch_api_reads_a_days_numbered_rotations_in_order(home):
     assert ids(logread.query("orch", "all")) == list(range(104, 99, -1)) + list(range(39, -1, -1))
 
 
-def test_log_orch_api_older_cursor_survives_a_rotation(home):
-    """F2: an older cursor into messages.jsonl continues in the same file after the store renames it; a cursor into
-    a file gone altogether is a bad cursor, never another file's lines."""
-    n = logread.WINDOW + 50
-    store(home, [msg(i) for i in range(n)])
-    first = logread.query("orch", "all")
-    assert ids(first) == list(range(n - 1, n - 1 - logread.PAGE, -1)) and first["older"]
-    d = home / "orch"
-    (d / "messages.jsonl").rename(d / "messages-20261210.jsonl")
-    store(home, [msg(i) for i in range(n, n + 5)])
-    second = logread.query("orch", "all", first["older"])
-    assert ids(second) == list(range(n - 1 - logread.WINDOW, -1, -1))
-    (d / "messages-20261210.jsonl").unlink()
-    with pytest.raises(logread.BadRequest):
-        logread.query("orch", "all", first["older"])
+def test_log_orch_api_thread_spans_a_rotation(home):
+    """A conversation whose root the store rotated away into `messages-<day>.jsonl` is still one row; a cursor is
+    refused (conversations page by number, never by a file cursor)."""
+    store(home, [msg(1, text="root before the rotation"), msg(2)], "messages-20261210.jsonl")
+    store(home, [msg(3, re="m-20261210T000000-000001", text="reply after it"), msg(4)])
+    p = logread.query("orch", "all")
+    assert [(r["id"][-1], r["count"]) for r in p["lines"]] == [("4", 1), ("1", 2), ("2", 1)]
+    t = logread.query("orch", "all", thread="m-20261210T000000-000001")["thread"]
+    assert [m["text"] for m in t["messages"]] == ["root before the rotation", "reply after it"]
+    with pytest.raises(logread.BadRequest, match="cursor"):
+        logread.query("orch", "all", "messages-20261210|10|0")
 
 
-def test_log_orch_api_reply_shows_parent_first_words(home):
-    long = "please hold the mac-desktop resource until the merge queue has run the whole suite once more " * 3
-    lines = [msg(1, text=long)] + [msg(i, frm="gamma/p1", to=["delta/p1"]) for i in range(2, 1000)]
+def test_log_orch_api_thread_reply_names_its_parent(home):
+    lines = [msg(1, text="please hold the mac-desktop resource")] + [msg(i, frm="gamma/p1", to=["delta/p1"])
+                                                                      for i in range(2, 1000)]
     lines += [msg(5000, frm="beta/p2", re="m-20261210T000000-000001", text="ok"),
-              msg(5001, re="m-20261210T000000-0003de", text="re a near one"),
               msg(5002, re="m-nowhere", text="orphan")]
     store(home, lines)
-    p = logread.query("orch", "all")
-    r = {x["text"]: x for x in p["lines"][:3]}
-    assert r["ok"]["re_from"] == "alpha/p1"
-    assert r["ok"]["re_text"].startswith("please hold the mac-desktop") and r["ok"]["re_text"].endswith("…")
-    assert len(r["ok"]["re_text"]) <= logorch.FIRST_WORDS + 1
-    assert r["re a near one"]["re_text"] == "hello 990"
-    assert "re_text" not in r["orphan"] and r["orphan"]["re"] == "m-nowhere"
+    t = logread.query("orch", "all", thread="m-20261210T000000-000001")["thread"]
+    ok = t["messages"][1]
+    assert (ok["text"], ok["re_from"], ok["from_name"], ok["to_names"]) == ("ok", "alpha/p1", "beta/p2", ["beta/p2"])
+    o = logread.query("orch", "all", thread="m-20261210T000000-00138a")["thread"]["messages"][0]
+    assert "re_from" not in o and o["re"] == "m-nowhere"
 
 
 def test_log_orch_api_page_of_10000_under_50ms(home):

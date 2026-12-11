@@ -23,7 +23,8 @@
       if (p.bNew) setDisabled(p.bNew, p.busy);
       if (p.selModel) { setDisabled(p.selModel, p.busy); setDisabled(p.selEffort, p.busy); }   // no change mid-start
       if (p.bClose) setDisabled(p.bClose, p.busy);
-      if (p.bRules) setDisabled(p.bRules, p.busy || p.checking);
+      // an Eureka card restarts a running or exited Eureka only (never one waiting for its open, or closing)
+      if (p.bRules) setDisabled(p.bRules, p.busy || p.checking || (p.def.kind === "eureka" && !run && p.state !== "exited"));
       paintStarted(p);
       A.paintRules(p);
     }
@@ -40,7 +41,7 @@
         : "Model" + (s.effort ? " and effort" : "") + " this session was started with" + (diff ? "; the menu's choice differs and applies at the next start" : ""));
     }
     function refreshStarted(p) {
-      if (p.def.kind === "shell") return;
+      if (p.def.kind !== "claude") return;
       const seq = ++p.startSeq;
       api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)).then((j) => {
         if (!alive(p) || seq !== p.startSeq) return;
@@ -223,19 +224,20 @@
         p.bRules = button("tb", "Restart", "restart " + def.title + " with the current rules", () => { A.onRulesRestart(p); });
         p.waitEl = el("span", "twait hidden");                 // bRules is in the header only while the pane is stale
         hd.append(p.waitEl, p.runEl, p.selModel, p.selEffort, p.ctxEl, p.rulesEl, p.bCompact, p.bStart, p.bStop, p.bNew);
-      } else if (def.kind === "eureka") {        // opened and closed by ccbridge: no Start / Stop / model / close, only Restart
-        p.bStart = p.bStop = p.bNew = null;
-        p.ctxEl = el("span", "tctx hidden");
-        p.rulesEl = el("span", "tctx amber hidden");   // after the meter: the meter stays the first .tctx
-        p.waitEl = el("span", "twait hidden");
-        p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onRulesRestart(p); });
-        hd.append(p.waitEl, p.ctxEl, p.rulesEl, p.bRules);
+      } else if (def.kind === "eureka") {        // the Eureka tab's card (def.pane: 7 or `e:<owner>`): opened and closed
+        p.bStart = p.bStop = p.bNew = null;      // by ccbridge, no Start / Stop / model / close / Maximize, only Restart
+        p.bRules = button("tb", "Restart", "restart " + def.title, () => { A.onEurekaRestart(p); });
+        p.bRules.setAttribute("title", "Stops this Eureka and starts it again with the same conversation (asks first)");
+        hd.append(p.bRules);
       } else {
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
       }
-      p.bMax = button("tb", "Maximize", null, () => onMax(p));
-      hd.append(p.bMax);
+      if (def.kind !== "eureka") {
+        p.bMax = button("tb", "Maximize", null, () => onMax(p));
+        hd.append(p.bMax);
+      }
+      p.hd = hd;
       if (def.pane !== 1 && def.kind !== "eureka") {   // the extra panes close (1 always stays; Eureka: ccbridge)
         p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
         p.bClose.setAttribute("title", "Close " + def.title);
@@ -266,13 +268,20 @@
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
-    function dispose(p) {
-      p.dead = true;
+    /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
+     *  collapsed; `mount` puts one back. An attach still waiting for its token gives up (`seq`). */
+    function unmount(p) {
+      p.seq++;
       closeWs(p);
       clearTimers(p);
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
+      p.retries = 0;
+    }
+    function dispose(p) {
+      p.dead = true;
+      unmount(p);
     }
     function removePane(p) {
       dispose(p);
@@ -295,6 +304,8 @@
       A.paintWait(p);
     }
 
-    Object.assign(A, { paint, removePane, refreshStarted, buildPane, addPane, mount, apply, dispose, paintGrid });
+    // the Eureka tab (eureka_tab.js) replaces this; the Terminal tab has no Eureka card
+    const onEurekaRestart = () => {};
+    Object.assign(A, { onEurekaRestart, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintGrid });
   });
 })();

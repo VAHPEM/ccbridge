@@ -34,7 +34,7 @@ import os
 import sys
 import time
 
-from . import config, eureka_store as store, jobtokens, orchestrator, tasks, termsess
+from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -204,6 +204,10 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         items += [i for i in orchestrator.eureka_items(cfg, "eureka", repo) if i["id"] in mine] if repo else []
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")
+    halt = stopall.line()                       # Stop all: one line, once per Stop all (tick_items started nothing)
+    if halt and ("stopall", halt) not in seen:
+        seen.add(("stopall", halt))
+        out(_cut(halt))
 
     def plan_of(tid):
         t = all_t.get(tid)

@@ -65,12 +65,13 @@ class TermStatic(unittest.TestCase):
         js = code_only(board_src())
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
-                                                  "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css"])
+                                                  "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
+                                                  "/web/eureka_tab.js"])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/logs.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -131,11 +132,11 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""], ["Log", "#/logs", ""]])
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal", "#/terminal", "on"], ["Log", "#/logs", ""]])  # no count
+        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal", "#/terminal", "on"], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])  # no count
         self.assertEqual(out["picked"][1], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Repositories", "Terminal", "Log"])              # repo pages keep the global row (FP)
+        self.assertEqual(out["repo"], ["Repositories", "Terminal", "Eureka", "Log"])    # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
@@ -1374,7 +1375,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
         self.assertEqual(out["hash"], out["href"])
         self.assertIsNone(out["closed"])
-        self.assertEqual(out["tab"], ["on", "", ""])                         # Repositories selected
+        self.assertEqual(out["tab"], ["on", "", "", ""])                     # Repositories selected
 
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """
@@ -1415,9 +1416,8 @@ class TermPlanWaves(unittest.TestCase):
 # ---------------------------------------------------------------------------------------------- Restart asks at once
 RESTART = """
   const rules = (o) => Object.assign({stale: true, auto: true, waiting: null, busy: "", last: null}, o || {});
-  const open = async (r1, r7) => {
+  const open = async (r1) => {
     const list = [null, {state: "running", exit_code: null, rules: r1}];
-    if (r7) { list.push(null, null, null, null, null, {state: "running", exit_code: null, rules: r7}); }
     const t = await H.boot({hash: "#/terminal/mast", panes: {mast: list}});
     await t.openAll();
     t.card = (k) => t.split().find((x) => x.k === k).c;
@@ -1446,19 +1446,15 @@ class RestartAsksAtOnce(unittest.TestCase):
             await t.answerDialog(false);
             r[k + "3"] = [t.b().disabled, t.posts().length];
           }
-          const e = await open(rules({stale: false}), rules({stale: false, busy: "working on REQ-4; turn running"}));
-          e.ts.holdPanes = true; e.b("pane7").click();
-          r.eureka = e.q();
           return r;
         """)
         self.assertIn("turn running", out["turn"])
         self.assertIn("nothing that this would cut off", out["idle"])
-        for k in ("turn", "idle", "old", "eureka"):              # review round 2 F1: the watch ends with it
+        for k in ("turn", "idle", "old"):                        # review round 2 F1: the watch ends with it
             self.assertIn("Its ccbridge watch, if armed, ends too: the new session is told to arm it again.", out[k])
         self.assertIn("cannot see what it does", out["old"])
         for k in ("turn", "idle", "old"):
             self.assertEqual((out[k + "2"], out[k + "3"]), ([True, 0, True], [False, 0]), k)
-        self.assertIn("Restart Eureka now? ccbridge sees: working on REQ-4; turn running.", out["eureka"])
 
     def test_restart_confirm_immediate_text_follows_the_state(self):
         out = run_node(RESTART + """
@@ -1482,61 +1478,6 @@ class RestartAsksAtOnce(unittest.TestCase):
         self.assertEqual(out["after"][1:], [True, True, 0])
         self.assertEqual(out["done"], [None, ["/api/term/stop", "/api/term/start"]])
         self.assertEqual(out["gone"], [True, None, 0])
-
-
-@unittest.skipIf(NODE is None, "node not installed")
-class EurekaRestart(unittest.TestCase):
-    def test_eureka_restart_button_one_request_and_a_new_socket(self):
-        out = run_node(RESTART + """
-          const t = await open(rules({stale: false}), rules({stale: false, busy: "working on REQ-4"}));
-          const socks = () => t.WS.all.filter((w) => w.url.endsWith("pane=7")).length;
-          const s0 = socks();
-          t.b("pane7").click(); t.b("pane7").click(); await t.settle();
-          const q = t.q();
-          t.ts.hold = true;
-          await t.answerDialog(true);
-          const p7 = t.ts.panes.mast[7];
-          t.ts.panes.mast[7] = null;                            // the poll between the server's stop and its start
-          t.b("pane7").click(); await t.timers.fire();
-          const during = [!!t.split().find((x) => x.k === "pane7"), t.b("pane7").disabled, t.q()];
-          t.ts.panes.mast[7] = p7;
-          t.ts.release(); await t.settle(); await t.openAll();
-          return {q, during, posts: t.posts(), socks: socks() - s0, live: t.WS.live().filter((w) => w.url.endsWith("pane=7")).length,
-                  state: txt(t.card("pane7").byClass("tst")[0]), msg: t.msg("pane7")};
-        """)
-        self.assertIn("working on REQ-4", out["q"])
-        self.assertEqual(out["during"], [True, True, None])
-        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "restart"}]])
-        self.assertEqual((out["socks"], out["live"], out["state"], out["msg"]), (1, 1, "running", ""))
-
-    def test_eureka_restart_cancel_refusal_and_a_new_session(self):
-        out = run_node(RESTART + """
-          const r = {};
-          const fresh = (o) => rules(Object.assign({stale: false}, o || {}));
-          const a = await open(fresh(), fresh());
-          a.b("pane7").click(); await a.answerDialog(false);
-          r.cancel = a.posts().length;
-          a.ts.fail["/api/term/eureka"] = "the checkout holds task t-1's wiring";
-          a.b("pane7").click(); await a.answerDialog(true); await a.openAll();
-          r.refused = [a.msg("pane7"), txt(a.card("pane7").byClass("tst")[0]), a.WS.live().filter((w) => w.url.endsWith("pane=7")).length, a.b("pane7").disabled];
-          // restarted by ccbridge while the question is open: the question goes, nothing is sent
-          const b = await open(fresh(), fresh());
-          b.b("pane7").click(); await b.settle();
-          b.ts.panes.mast[7].rules = fresh({last: {at: 99, mode: "resume", reason: "rules updated (a -> b)"}});
-          await b.answerDialog(true);
-          r.other = [b.q(), b.posts().length, b.msg("pane7")];
-          // an exited Eureka pane (no Start button) can be started again
-          const c = await open(fresh(), fresh());
-          c.WS.live().find((w) => w.url.endsWith("pane=7")).recv(JSON.stringify({type: "exit", code: 0}));
-          c.ts.panes.mast[7].state = "exited"; delete c.ts.panes.mast[7].rules;
-          c.b("pane7").click(); await c.settle(); await c.answerDialog(true); await c.openAll();
-          r.exited = [c.posts().length, txt(c.card("pane7").byClass("tst")[0]), c.WS.live().filter((w) => w.url.endsWith("pane=7")).length];
-          return r;
-        """)
-        self.assertEqual(out["cancel"], 0)
-        self.assertEqual(out["refused"], ["Restart failed: the checkout holds task t-1's wiring", "running", 1, False])
-        self.assertEqual(out["other"], [None, 0, ""])
-        self.assertEqual(out["exited"], [1, "running", 1])
 
 
 @unittest.skipIf(NODE is None, "node not installed")

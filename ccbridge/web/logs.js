@@ -27,9 +27,12 @@
    Terminal tab's cadence) while the tab is shown, the page visible and the newest page (page 1 of the newest window)
    open; nothing while hidden (the timer is cleared), and a Refresh button. Every value from the server is rendered as
    text (textContent): no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from
-   validated ids. A message's text and a Mast content field show SHOW_MAX characters, the rest behind "expand". A
-   message row: time, urgent mark, from -> to, a thread mark ("re <parent's sender>: <its first words>"), the text;
-   system messages (from ccbridge) styled apart. A refresh sends the last ETag of each URL (If-None-Match): an
+   validated ids. A message's text and a Mast content field show SHOW_MAX characters, the rest behind "expand".
+   Orchestrators: a "who is doing what" table (the page's "who"), then one row per conversation (time of its last
+   message, heads-up / message, participants, subject, count, "waiting for a reply from"); a click opens the thread
+   under it (?thread=<root id>, oldest first; a message: time, urgent mark, from -> to, "re <parent's sender>", the
+   text; heads-ups styled apart). Every name comes from the server (its display seam). The address keeps the page
+   (`#/logs/<stream>/<key>?page=N`, history.replaceState: no new entry; the router reads only the path). A refresh sends the last ETag of each URL (If-None-Match): an
    unchanged answer is a 304 without a body and shows the kept one. */
 (function () {
   "use strict";
@@ -67,6 +70,7 @@
     add("page", n);
     add("long", f && f.long === true ? "1" : "");
     add("all", stream === "claude" && f && f.all === true ? "1" : "");
+    add("thread", stream === "orch" && f && typeof f.thread === "string" ? f.thread.slice(0, 200) : "");
     return "/api/term/logs/" + stream + "/" + key + (q.length ? "?" + q.join("&") : "");
   }
   function shortTime(at) {
@@ -118,6 +122,19 @@
   function kindTag(kind) {
     return typeof kind === "string" && Object.prototype.hasOwnProperty.call(KIND_TAGS, kind) ? KIND_TAGS[kind] : null;
   }
+  /** The page kept in the address: `#/logs/<stream>/<key>?page=N` -> N (1 when absent or bad). The router
+   *  (board_model.parseRoute) reads only the path of a #/logs hash, so the query is this tab's own. */
+  function hashPage(hash) {
+    const m = /[?&]page=([1-9][0-9]?)(?:&|$)/.exec(str(hash));
+    const n = m ? parseInt(m[1], 10) : 1;
+    return n <= PAGES_MAX ? n : 1;
+  }
+  /** `hash` with its page set: `?page=N` for N > 1, none for page 1 (other query parts dropped: the tab has none). */
+  function withPage(hash, n) {
+    const h = str(hash);
+    const base = h.indexOf("?") >= 0 ? h.slice(0, h.indexOf("?")) : h;
+    return Number.isInteger(n) && n > 1 && n <= PAGES_MAX ? base + "?page=" + n : base;
+  }
   /** `‹ Previous 1 2 3 … 9 Next ›` numbers (as board_model.pagerItems). */
   function pagerItems(cur, pages) {
     if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
@@ -139,14 +156,24 @@
     const cmd = body && typeof body.open === "string" && OPEN_RE.test(body.open) ? body.open : OPEN_CMD;
     return "Locked: log in on the Terminal tab first (" + cmd + ").";
   }
-  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, whoText, kindTag, pagerItems, lockText,
+  const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, whoText, kindTag, pagerItems, lockText, hashPage, withPage,
     POLL_MS, SHOW_MAX, STREAMS, levelsOf };
 
   function createLogs(env) {
     const doc = env.document;
     const S = { stream: null, key: null, shown: false, timer: null, seq: 0, index: null, page: null, error: "",
       cursor: null, anchor: null, back: [], pageNo: 1, long: false, all: false, filters: { level: "", by: "", q: "" }, expanded: new Set(),
-      fetches: 0, etags: new Map(), menu: null, pinned: false };
+      fetches: 0, etags: new Map(), menu: null, pinned: false, openThread: null, thread: null };
+    const win = env.window || doc.defaultView || null;      // the address bar: the page number (hashPage / withPage)
+    function urlPage() { return win && win.location ? hashPage(win.location.hash) : 1; }
+    function keepPage() {
+      if (!win || !win.location || !win.history || typeof win.history.replaceState !== "function") return;
+      const h = str(win.location.hash);
+      const base = logsHash(S.stream, S.key);
+      if (!S.stream || !S.key || (h !== base && !h.startsWith(base + "?"))) return;   // the router moved on: not its hash
+      const want = withPage(h, S.cursor === null ? S.pageNo : 1);
+      if (want !== h) win.history.replaceState(win.history.state, "", want);  // no new entry, no hashchange
+    }
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -363,13 +390,16 @@
     async function refresh() {
       clearTimer();
       if (!S.shown || doc.hidden) return;                  // hidden: read once the page is visible (visibilitychange)
+      keepPage();                                          // the address keeps the page shown (filters reset it to 1)
       const seq = ++S.seq;
       // pages 2..N go by the window's own start (page 1's "start"): lines logged meanwhile do not shift them
       const first = S.pageNo === 1;
       const url = pageUrl(S.stream, S.key, !first && S.anchor ? S.anchor : S.cursor, filtersNow());
       status.textContent = "loading…";
       try {
-        const [ix, pg] = await Promise.all([getJson("/api/term/logs"), url ? getJson(url) : Promise.resolve(null)]);
+        const turl = S.stream === "orch" && S.openThread ? pageUrl(S.stream, S.key, null, { thread: S.openThread }) : null;
+        const [ix, pg, th] = await Promise.all([getJson("/api/term/logs"), url ? getJson(url) : Promise.resolve(null),
+          turl ? getJson(turl) : Promise.resolve(null)]);
         if (seq !== S.seq) return;                         // a newer refresh (another repo, filter, page) won
         S.error = "";
         if (ix.status === 200 && ix.body && Array.isArray(ix.body.streams)) S.index = ix.body;
@@ -380,6 +410,8 @@
             if (first) S.anchor = typeof pg.body.start === "string" && pg.body.start ? pg.body.start : null;
           } else { S.page = null; S.error = failText(pg.status, pg.body); }
         } else S.page = null;
+        if (th && th.status === 200 && th.body && th.body.thread && Array.isArray(th.body.thread.messages)) S.thread = th.body.thread;
+        else if (th) { S.thread = null; if (th.status === 404) S.openThread = null; }
       } catch (e) {
         if (seq !== S.seq) return;
         S.error = "Could not reach the board server.";
@@ -398,6 +430,13 @@
     function goPage(n, cursor) {
       S.pageNo = n;
       if (cursor !== undefined) { S.cursor = cursor; S.anchor = null; }
+      S.openThread = null; S.thread = null;                // its row is not on the new page
+      refresh();
+    }
+    function flipThread(id) {
+      if (S.openThread === id) { S.openThread = null; S.thread = null; drawList(); return; }
+      S.openThread = id; S.thread = null;
+      drawList();
       refresh();
     }
 
@@ -467,15 +506,17 @@
       const row = el("div", "lgrow lgo" + (sys ? " lgsys" : "") + (r.urgent === true ? " lgurg" : ""));
       const t = el("span", "lgt", shortTime(r.at));
       t.setAttribute("title", str(r.at));
-      const to = Array.isArray(r.to) ? r.to.map(str).join(", ") + (r.more_to > 0 ? " +" + Number(r.more_to) : "") : "";
+      const tos = Array.isArray(r.to_names) ? r.to_names : r.to;          // names from the server's display seam
+      const to = Array.isArray(tos) ? tos.map(str).join(", ") + (r.more_to > 0 ? " +" + Number(r.more_to) : "") : "";
       const body = el("span", "lgmsg");
       const hd = el("span", "lgwho");
       add(hd, r.urgent === true ? el("span", "lgmark", "URGENT") : null, sys ? el("span", "lgmark", "system") : null,
-        el("span", "lgfrom", str(r.from)), el("span", "lgarrow", " → "), el("span", "lgto", to));
+        el("span", "lgfrom", str(typeof r.from_name === "string" ? r.from_name : r.from)), el("span", "lgarrow", " → "),
+        el("span", "lgto", to));
       body.append(hd);
       if (typeof r.re === "string" && r.re) {
         const re = el("span", "lgre", "↳ re " + (typeof r.re_text === "string"
-          ? str(r.re_from) + ": " + r.re_text : r.re));
+          ? str(r.re_from) + ": " + r.re_text : typeof r.re_from === "string" ? r.re_from : r.re));
         re.setAttribute("title", r.re);
         body.append(re);
       }
@@ -491,6 +532,67 @@
       }
       add(row, t, body);
       return row;
+    }
+    /** One conversation: last activity, heads-up / message, participants, subject, count, who it waits for; a click
+     *  (Enter / Space) opens the whole thread under it, oldest first, read-only. */
+    function threadRow(r) {
+      const open = S.openThread === r.id;
+      const sys = r.kind === "system";
+      const row = el("div", "lgrow lgth" + (sys ? " lgsys" : "") + (r.urgent === true ? " lgurg" : "") + (open ? " open" : ""));
+      row.setAttribute("tabindex", "0");
+      row.setAttribute("role", "button");
+      row.setAttribute("aria-expanded", open ? "true" : "false");
+      const t = el("span", "lgt", shortTime(r.at));
+      t.setAttribute("title", str(r.at));
+      const body = el("span", "lgmsg");
+      const hd = el("span", "lgwho");
+      const people = Array.isArray(r.participants) ? r.participants.map(str).join(", ")
+        + (r.more_people > 0 ? " +" + Number(r.more_people) : "") : "";
+      const n = Number.isInteger(r.count) ? r.count : 1;
+      add(hd, el("span", "lgmark", sys ? "heads-up" : "message"), r.urgent === true ? el("span", "lgmark", "URGENT") : null,
+        el("span", "lgfrom", people), el("span", "lgcount", " · " + n + (n === 1 ? " message" : " messages")));
+      add(body, hd, el("span", "lgsubj", str(r.subject)));
+      if (Array.isArray(r.waiting) && r.waiting.length) {
+        body.append(el("span", "lgwait", "waiting for a reply from: " + r.waiting.map(str).join(", ")));
+      }
+      add(row, t, body);
+      const id = str(r.id);
+      row.addEventListener("click", () => flipThread(id));
+      row.addEventListener("keydown", (e) => {
+        if (e && e.target === row && (e.key === "Enter" || e.key === " ")) { if (e.preventDefault) e.preventDefault(); flipThread(id); }
+      });
+      if (!open) return [row];
+      const box = el("div", "lgthread");
+      box.setAttribute("aria-label", "conversation");
+      const th = S.thread && S.thread.id === r.id ? S.thread : null;
+      if (!th) box.append(el("div", "small lgempty", "loading…"));
+      else {
+        if (th.more > 0) box.append(el("div", "small", Number(th.more) + " older message" + (th.more === 1 ? "" : "s") + " not shown"));
+        th.messages.forEach((m, i) => { if (m && typeof m === "object") box.append(orchRow(m, i)); });
+      }
+      return [row, box];
+    }
+    /** "Who is doing what": one row per orchestrator `ccbridge orch list` shows (names from the server's seam). */
+    function whoTable(rows) {
+      const tb = el("table", "lgwhotab");
+      tb.setAttribute("aria-label", "who is doing what");
+      const hr = el("tr");
+      for (const h of ["Orchestrator", "Repo", "Open plans", "Status", "Waits for", "Last seen", "Alive"]) hr.append(el("th", null, h));
+      add(tb, add(el("thead"), hr));
+      const bodyEl = el("tbody");
+      for (const w of rows) {
+        if (!w || typeof w !== "object") continue;
+        const tr = el("tr", w.alive === true ? "alive" : "gone");
+        const list = (v) => (Array.isArray(v) && v.length ? v.map(str).join("; ") : "-");
+        const name = el("td", "lgfrom", str(w.name));
+        name.setAttribute("title", str(w.identity));
+        add(tr, name, el("td", null, str(w.repo) || "-"), el("td", null, list(w.plans)), el("td", null, str(w.status) || "-"),
+          el("td", null, list(w.waits)), el("td", null, str(w.seen) || "never"), el("td", null, w.alive === true ? "alive" : "not alive"));
+        bodyEl.append(tr);
+      }
+      if (!bodyEl.childNodes.length) bodyEl.append(add(el("tr"), el("td", "small", "no orchestrator seen in the last 24 h")));
+      tb.append(bodyEl);
+      return tb;
     }
     function drawNotice() {
       const n = S.page && Number.isFinite(S.page.hidden) ? S.page.hidden : 0;
@@ -512,6 +614,10 @@
       if (S.error) rows.push(el("div", "lgerr", S.error));
       if (!S.stream || !S.key) {
         rows.push(el("div", "small lgempty", "Choose a repository from " + (S.stream ? "the " + STREAM_NAMES[S.stream] + " menu" : "a menu") + " above."));
+      } else if (S.page && S.stream === "orch" && S.page.view === "threads") {
+        if (Array.isArray(S.page.who)) rows.push(whoTable(S.page.who));
+        S.page.lines.forEach((r) => { if (r && typeof r === "object") rows.push(...threadRow(r)); });
+        if (!S.page.lines.length) rows.push(el("div", "small lgempty", "No conversations" + (S.pageNo > 1 ? " here." : " yet.")));
       } else if (S.page) {
         let day = null;
         S.page.lines.forEach((r, i) => {
@@ -566,7 +672,8 @@
       const skipped = p && Number.isFinite(p.skipped) && p.skipped > 0 ? ", " + p.skipped + " unreadable skipped" : "";
       const total = p ? (Number.isFinite(p.total) ? p.total : p.lines.length) : 0;
       const pages = p && Number.isInteger(p.pages) ? p.pages : 1;
-      status.textContent = p ? total + (p.older ? "+" : "") + " lines" + skipped + (pages > 1 ? ", page " + S.pageNo + " of " + pages : "")
+      const unit = p && p.view === "threads" ? " conversation" + (total === 1 ? "" : "s") : " lines";
+      status.textContent = p ? total + (p.older || p.more === true ? "+" : "") + unit + skipped + (pages > 1 ? ", page " + S.pageNo + " of " + pages : "")
         + (S.cursor ? " (older lines)" : "") : "";
       drawNotice();
       drawList();
@@ -582,10 +689,11 @@
       if (changed && s !== S.stream) {               // another stream: its own level choices, filters reset
         levelOptions(s); level.value = ""; S.filters = Object.assign({}, S.filters, { level: "" });
       }
+      const n = urlPage();                           // the page the address keeps (back / forward, a reload)
       if (changed) {
-        S.stream = s; S.key = k; S.cursor = null; S.anchor = null; S.back = []; S.pageNo = 1; S.page = null; S.expanded.clear();
-        S.menu = null; S.pinned = false; draw();
-      }
+        S.stream = s; S.key = k; S.cursor = null; S.anchor = null; S.back = []; S.pageNo = n; S.page = null; S.expanded.clear();
+        S.openThread = null; S.thread = null; S.menu = null; S.pinned = false; draw();
+      } else if (S.cursor === null && n !== S.pageNo) { S.pageNo = n; refresh(); return; }
       if (changed || !wasShown) refresh();
     }
     function hide() { S.shown = false; S.seq++; clearTimer(); S.menu = null; S.pinned = false; paintMenus(); }

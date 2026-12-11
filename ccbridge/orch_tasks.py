@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, config, ext, jobs, ledgerio, resources, tasks, untrusted, view, worktree
+from . import ab_experiment, config, ext, jobs, ledgerio, resources, stopall, tasks, untrusted, view, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, chrome_fields, display_command
 from .orch_base import (
@@ -48,6 +48,8 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
     `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiment` / `ab_experiments`, off by default)."""
     refuse_inside_worker()
+    if start:
+        stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
     allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
     why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
@@ -190,6 +192,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
 def start_task(t, cfg, window=True):
     """Start (or restart) the task's beacon job: init and setup-project the first time, then beacon watch.
     -> (job, lines), or (None, lines) when it was queued because another task's live job holds a resource."""
+    stopall.refuse()             # Stop all: before anything (`tick`, `task new`, `continue`)
     _mast(t)                     # FAIL CLOSED: before any job exists
     bhome, bpy = beacon_paths(cfg)
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
@@ -323,6 +326,7 @@ def _delivered(note):
 def continue_task(t, cfg, note=None, window=True, accept_policy=False):
     """`accept_policy`: the orchestrator re-approves a changed source policy of a --mast task (pol-rev5 F3)."""
     refuse_inside_worker()
+    stopall.refuse()             # before any note or queueing
     st = t.status()
     if st == "running":
         raise OrchestratorError(f"task {t.id} is running")

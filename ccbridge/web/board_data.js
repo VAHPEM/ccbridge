@@ -73,7 +73,17 @@
       owner: kind === "plan" ? str(r.owner).slice(0, 80) : "",
       next: kind === "plan" ? str(r.next).replace(/\s+/g, " ").trim().slice(0, 300) : "",
       orphan: kind === "plan" && r.orphan === true,
+      // short names (`names`, P49 · T4): ref "P3.T2" (routes accept it), label "P3 · T2: <title>", the same with its
+      // repo for views mixing repos, the S<n> / C<n> of its steps; an older server: none (the title, ids)
+      ref: shortText(r.ref, 64), label: shortText(r.label, 200), label_repo: shortText(r.label_repo, 240),
+      steps: shortNames(r.steps),
     };
+  }
+  function shortText(v, n) { return isStr(v) && v && v.length <= n ? v : null; }
+  function shortNames(m) {
+    const out = {};
+    if (isObj(m)) for (const k of Object.keys(m).slice(0, 2000)) if (validProblemId(k) && isStr(m[k]) && /^[A-Z][0-9]+(\.[A-Za-z]?[0-9]+)*$/.test(m[k])) out[k] = m[k];
+    return out;
   }
   function normalizeRepo(x) {
     if (!isObj(x) || !validProject(x.project)) return null;
@@ -88,6 +98,7 @@
       listable: typeof x.listable === "boolean" ? x.listable : null, unlisted,     // null: an older server, no control
       term_key: x.listable === true && isStr(x.term_key) && /^[0-9a-f]{12}$/.test(x.term_key) ? x.term_key : null, running: count(x.running) || 0,
       needs: count(x.needs) || 0, waiting_on_orchestrator: count(x.waiting_on_orchestrator) || 0, updated: str(x.updated), active_plans: plans, last_run: lr, activity: act,
+      plan_order: (Array.isArray(x.plan_order) ? x.plan_order : []).filter(validRunId),   // `names.plans_order`
       tokens: normTokens(x.tokens), tokens_7d: normTokens(x.tokens_7d), tokens_24h: normTokens(x.tokens_24h),
       tokens_1h: normTokens(x.tokens_1h),
       panes: normTokens(x.panes), panes_7d: normTokens(x.panes_7d),
@@ -134,7 +145,7 @@
       if (!x) {
         x = { project: r.project, repo: r.repo, runs: 0, running: 0, needs: 0, waiting_on_orchestrator: 0, updated: "", active_plans: [],
           last_run: { id: r.id, title: r.title, status: r.status }, activity: new Array(14).fill(0),
-          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [], audit: null };
+          tokens: null, tokens_7d: null, tokens_24h: null, tokens_1h: null, panes: null, panes_7d: null, alerts: [], audit: null, plan_order: [] };
         m.set(r.project, x);
       }
       x.runs++;

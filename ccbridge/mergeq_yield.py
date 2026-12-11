@@ -5,7 +5,8 @@ hours after a restart. Before the runner STARTS a batch (a new one, or one found
 `termrestore.status()`: panes `pending` / `starting` for this boot, not `held` -> the queue waits, re-checking every
 POLL_S, at most `mergeq_restore_wait_max_min` (default 20) counted from the first wait of this boot; past it the batch
 starts anyway, logged, and this boot never waits again. A running batch is never paused (it is only called before
-`take`). Status unreadable, restore off, or any error -> no wait: the queue is never blocked on an error.
+`take`). Status unreadable, restore off, or any error -> no wait: the queue is never blocked on an error. Stop all
+(`stopall.stopped()`): no wait and nothing taken; the runner's loop sees the lock and exits.
 The state's `restore_wait` {boot_ts, since, over, text}: `text` is shown by `merge status` while it waits."""
 import time
 
@@ -36,6 +37,14 @@ def pending(cfg):
         return 0, None
 
 
+def _stopped():
+    from . import stopall                   # lazy: stopall imports the merge queue
+    try:
+        return stopall.stopped()
+    except Exception:  # noqa: BLE001 - unreadable lock: the runner's own check decides
+        return False
+
+
 def _put(name, w):
     mergeq.update(name, lambda st: st.update({KEY: w}))
 
@@ -45,6 +54,8 @@ def wait(name, cfg):
     take the batch now; ([], None) after a wait (`take`'s "nothing taken"): the runner goes round its loop again, so a
     code change during the wait is seen (`mergeq.code_changed`) before any batch starts."""
     try:
+        if _stopped():
+            return [], None                 # Stop all: start nothing, do not wait for panes it stopped
         st = mergeq.read(name)
         if not (st.get("queue") or st.get("running")):
             return None                     # nothing to start
@@ -60,6 +71,8 @@ def _loop(name, cfg, w):
     cap, said = cap_min(cfg), None
     try:
         while cap > 0:
+            if _stopped():
+                return True                 # Stop all came in while waiting: the runner exits
             n, bt = pending(cfg)
             if not n:
                 return said is not None

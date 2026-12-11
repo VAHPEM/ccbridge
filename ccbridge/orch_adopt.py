@@ -16,7 +16,7 @@ HIST_MAX = 5
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
 _TOP = ("answer", "verify", "accept", "reject", "pick", "reopen", "lead")
 _TASK = ("continue", "finish", "abandon", "hold", "note", "ask-ve")
-_PLAN_FREE = ("new", "show", "decisions", "adopt", "next")    # read-only, or checked by their own code
+_PLAN_FREE = ("new", "show", "decisions", "adopt", "next", "orphans", "handoff")  # read-only / own checks
 
 
 def _own():

@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { isStr, isObj, str, runIcon, words, stripTitle, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
+  const { isStr, isObj, str, runIcon, words, runName, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
     cacheHit, tokenParts, ALERT_CHIP, ALERT_ADVICE, auditLines, termProject, repoPlans, routeHash } = B;
 
   B.parts.push(function (A) {
@@ -94,7 +94,7 @@
       let x = null;
       if (src.kind === "run") {
         const r = S.byId.get(src.key);
-        title = r ? stripTitle(r.title) : src.key;
+        title = r ? runName(r) : src.key;
         sub = r ? "Run in " + r.project : "Run";
         t = r ? r.tokens : null;
       } else {
@@ -181,8 +181,8 @@
     function planRow(p) {
       const b = keyed(el("button", "dplan"), "pl:" + p.id);
       b.setAttribute("type", "button");
-      b.setAttribute("title", stripTitle(p.title));
-      add(b, icon(runIcon(p)), el("span", "dpt", stripTitle(p.title)),
+      b.setAttribute("title", runName(p) + " (" + p.id + ")");
+      add(b, icon(runIcon(p)), el("span", "dpt", runName(p)),
         el("span", "dps", p.total !== null ? (p.done || 0) + " of " + p.total + " steps" : "—"),
         el("span", "dpw", fmtWhen(p.created, now()) || "—"), el("span", "dpd", liveDur(p.duration_s, p.open) || "—"));
       onClick(b, () => plansView(p.id));
@@ -193,7 +193,7 @@
       const out = el("div");
       if (src.plan) {
         const plan = S.byId.get(src.plan) || null;
-        const title = plan ? stripTitle(plan.title) : src.plan;
+        const title = plan ? runName(plan) : src.plan;
         const back = el("button", "dback", "‹ Plans");
         back.setAttribute("type", "button");
         back.setAttribute("aria-label", "Back to the plans of " + src.name);
@@ -215,7 +215,7 @@
       D.panel.setAttribute("aria-label", src.name + " · Plans");
       add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans"),
         el("div", "dmu", "Plans in " + src.key)), closeButton()));
-      const pl = repoPlans(S.runs, src.key);
+      const pl = repoPlans(S.runs, src.key, S.repos);
       if (!S.loaded) { out.append(el("div", "dsec dmu", "Loading…")); return out; }
       if (!pl.open.length && !pl.done.length) { out.append(keyed(el("div", "dsec dempty", "No plans for this repo yet"), "dempty")); return out; }
       const section = (label, list, k) => {

@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               orch_headsup, resources, review_need, stream, tasks)
+               orch_headsup, resources, review_need, stopall, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -363,19 +363,19 @@ def tick(cfg, window=True):
 
 
 def tick_items(cfg, window=True, only=None):
-    """Start queued tasks while slots are free (in `resources.arbiter_order`, fifo: queued first first; a task whose resource another task's
-    live job holds, or a task ahead waits for, stays queued and the next one gets its chance), then return (board text, board items). A task
-    started after waiting for a resource is an item of its own (signal `started:<job>`): its start needs the
-    orchestrator, its wait did not. One `ps` snapshot serves the round (a pid it lacks gets its own `ps`).
-    `only(task) -> bool`: start only those queued tasks; None: decided by the caller's role (an Eureka pane starts only
-    its repo's `--req` tasks; the Factory also releases `waiting_req` tasks, reaps idle Eureka panes and gets no
-    item of a `--req` task that is Eureka's: `board_items(factory=True)`)."""
+    """Start queued tasks while slots are free (`resources.arbiter_order`; a task whose resource a live job holds, or a
+    task ahead waits for, stays queued, the next gets its chance), then return (board text, board items). A task started
+    after waiting for a resource is an item (signal `started:<job>`). One `ps` per round. `only(task) -> bool`: start
+    only those; None: by role (Eureka: its repo's `--req` tasks; Factory: + `waiting_req`, reaps idle Eureka panes)."""
     with jobs.ps_snapshot():
         factory = only is None
         if factory:
             role, repo, owner = orch_reqtasks.caller_owner()
             if role != "factory":       # a Eureka: its owner's --req tasks; "eureka?": none
                 factory, only = False, orch_reqtasks.req_task_filter(repo if role == "eureka" else None, owner)
+        if halt := stopall.line():      # Stop all: nothing starts (no recover, merge, auto round): the board as is
+            text, items = board_items(cfg, factory=factory)
+            return halt + "\n\n" + text, items
         return _tick_items(cfg, window, only, factory)
 
 

@@ -4,9 +4,9 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { PAGE_ROWS, COL_MAX, hasOwn, iconClass, runIcon, words, statusWord, nodeWord, stripTitle, isRunning, planOf,
+  const { PAGE_ROWS, COL_MAX, hasOwn, iconClass, runIcon, words, statusWord, nodeWord, stripTitle, runName, nodeName, isRunning, planOf,
     fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx, progressText, shortHome, tasksOfPlan, problemsOf, childrenOf,
-    planLayout, chunk, unlinkedTasks, needsByRun, pageOf, routeHash, runRoute, splitLines, nodeLog, fmtTs,
+    planLayout, chunk, unlinkedTasks, needsByRun, pageOf, refMatches, routeHash, runRoute, splitLines, nodeLog, fmtTs,
     nodeDecisions, timelineItems, decisionBadge, decisionWarn } = B;
 
   B.parts.push(function (A) {
@@ -50,7 +50,9 @@
       st.setAttribute("aria-expanded", opened ? "true" : "false");
       keyed(st, n.id);
       const kind = n.kind === "problem" ? "" : (n.kind ? n.kind[0].toUpperCase() + n.kind.slice(1) + ": " : "");
-      add(st, el("span", "chev", opened ? "▾" : "▸"), icon(iconClass(n.status)), el("span", "id", n.id),
+      const sid = el("span", "id", nodeName(S.byId.get(runId), n.id));     // S<n> / C<n>; the ledger id on hover
+      sid.setAttribute("title", n.id);
+      add(st, el("span", "chev", opened ? "▾" : "▸"), icon(iconClass(n.status)), sid,
         add(el("span", "stt"), kind ? el("span", "mu", kind) : null, el("span", null, stripTitle(n.title))),
         el("span", "r", nodeWord(n)));
       onClick(st, () => { toggle(key); });
@@ -148,25 +150,26 @@
     }
     /** A wave step: the linked task's title first, the step text muted under it (and as the tooltip), then its
      *  decision marker and warning (`dec`: the graph's normalised decisions, or null). */
-    function stepBox(step, project, dec) {
+    function stepBox(step, project, dec, plan) {
       const t = step.task;
       const dl = decisionLine(dec, step.pid);
-      const label = step.pid + " · " + step.title;
+      const label = nodeName(plan, step.pid) + " · " + step.title;      // S<n>; the ids in the tooltip
+      const tip = label + " (" + [step.pid, t ? t.id : step.taskId].filter(Boolean).join(", ") + ")";
       if (!step.taskId) {
         const done = step.status === "done";
         const d = keyed(el("div", "job" + (done ? "" : " ghost")), "s:" + step.pid);
         const settled = step.status === "inconclusive";
         add(d, icon(done ? "i-ok" : iconClass(settled || step.status === "in_progress" ? step.status : "todo")),
           add(el("span", "jt"), el("span", "jn", label), dl), el("span", "d", done ? "done" : (settled ? "inconclusive" : "waits")));
-        d.setAttribute("title", label);
+        d.setAttribute("title", tip);
         return d;
       }
       const a = anchor(t ? runRoute(t) : routeHash({ view: "run", project: project || S.route.project, id: step.taskId }),
         "job" + (t && isRunning(t) ? " on" : ""));
       add(a, icon(t ? runIcon(t) : "i-todo"),
-        add(el("span", "jt"), el("span", "jn", t ? stripTitle(t.title) : step.taskId), el("span", "js", label), dl),
+        add(el("span", "jt"), el("span", "jn", t ? runName(t) : step.taskId), el("span", "js", label), dl),
         el("span", "d", t ? taskDur(t) : "unknown task"));
-      a.setAttribute("title", label);
+      a.setAttribute("title", tip);
       return a;
     }
     function waveGraph(plan, g) {
@@ -174,13 +177,13 @@
       const dec = g ? g.decisions : null;
       if (lay.grid) {                     // no wave labels: a wrapping grid in plan order, no columns
         const grid = el("div", "graph sgrid");
-        for (const s of lay.grid) grid.append(stepBox(s, plan.project, dec));
+        for (const s of lay.grid) grid.append(stepBox(s, plan.project, dec, plan));
         return [grid];
       }
       const graph = el("div", "graph");
       lay.cols.forEach((c, i) => {
         if (i) graph.append(el("div", "link"));
-        const boxes = c.steps.map((s) => stepBox(s, plan.project, dec)).concat(c.tasks.map(taskBox));
+        const boxes = c.steps.map((s) => stepBox(s, plan.project, dec, plan)).concat(c.tasks.map(taskBox));
         const col = add(keyed(el("div", "col"), "col:" + c.label), el("h5", null, c.label));
         const subs = keyed(el("div", "wcols"), "wcols");
         chunk(boxes, COL_MAX).forEach((part, k) => {
@@ -194,14 +197,14 @@
       if (!lay.loose.length) return [graph];
       const row = add(keyed(el("div", "nowave"), "nowave"), el("h5", null, "Steps without a wave"));
       const grid = el("div", "sgrid");
-      for (const s of lay.loose) grid.append(stepBox(s, plan.project, dec));
+      for (const s of lay.loose) grid.append(stepBox(s, plan.project, dec, plan));
       return [graph, add(row, grid)];
     }
     /** A task of the plan as a graph box (the "Tasks" column of a plan without graph.json). */
     function taskBox(t) {
       const a = anchor(runRoute(t), "job" + (isRunning(t) ? " on" : ""));
-      add(a, icon(runIcon(t)), add(el("span", "jt"), el("span", "jn", stripTitle(t.title))), el("span", "d", taskDur(t)));
-      a.setAttribute("title", stripTitle(t.title));
+      add(a, icon(runIcon(t)), add(el("span", "jt"), el("span", "jn", runName(t))), el("span", "d", taskDur(t)));
+      a.setAttribute("title", runName(t) + " (" + t.id + ")");
       return a;
     }
     function planTabs(plan, id, project, r, g) {
@@ -272,16 +275,39 @@
       b.append(dl);
       return b;
     }
+    /** A route by a short ref no run (or more than one) of the repo has, once runs are loaded: a clear note on the
+     *  page (ambiguous: the candidates as links to their id routes), true; else false (the id's page renders). */
+    function refPage(page, r) {
+      const m = S.loaded && !S.byId.has(r.id) ? refMatches(r, S.runs, S.byId) : null;
+      if (!m || m.length === 1) return false;
+      const main = el("main");
+      main.append(breadcrumb(r.project, null, { title: r.id }));
+      main.append(titleRow(null, r.id, m.length ? "ambiguous short name" : "unknown short name"));
+      const b = box(m.length ? r.id + " is ambiguous in " + r.project : "Not found");
+      const p = el("div", "note");
+      p.append(el("span", null, m.length ? "More than one run of " + r.project + " is named " + r.id
+        + " (one per folder); which one?" : "No plan or task named " + r.id + " in " + r.project + "."));
+      b.append(p);
+      for (const x of m) {
+        const row = el("div", "note");
+        add(row, A.idTip(anchor(runRoute(x), null, runName(x)), x), el("span", "small", " " + shortHome(x.repo) + " · " + x.id));
+        b.append(row);
+      }
+      main.append(b);
+      add(page, repoSide(r.project, r), main);
+      return true;
+    }
     function renderPlan(page) {
       const r = S.route;
       page.className = "page";
+      if (refPage(page, r)) return;
       const plan = S.byId.get(r.id) || null;
       const gs = S.graphs.get(r.id);
       const g = gs && gs.status === "ok" ? gs.g : null;
       const project = plan ? plan.project : r.project;
       const main = el("main");
       main.append(breadcrumb(project, plan || { kind: "plan", project, id: r.id, title: g ? g.title : r.id }, null));
-      main.append(titleRow(plan ? runIcon(plan) : null, plan ? stripTitle(plan.title) : (g ? g.title : r.id), "plan"));
+      main.append(A.idTip(titleRow(plan ? runIcon(plan) : null, plan ? runName(plan) : (g ? g.title : r.id), "plan"), { id: r.id }));
       main.append(planTabs(plan, r.id, project, r, g));
       if (!plan && !S.loaded) main.append(empty("Loading…"));
       else if (r.tab === "timeline") main.append(g ? renderTimeline(g) : missingNote(plan, r.id, gs));
@@ -304,6 +330,7 @@
     function renderRun(page) {
       const r = S.route;
       page.className = "page";
+      if (refPage(page, r)) return;
       const run = S.byId.get(r.id) || null;
       const gs = S.graphs.get(r.id);
       const g = gs && gs.status === "ok" ? gs.g : null;
@@ -311,10 +338,10 @@
       const project = run ? run.project : r.project;
       const base = { view: "run", project, id: r.id };
       const main = el("main");
-      const title = run ? stripTitle(run.title) : (g ? g.title : r.id);
+      const title = run ? runName(run) : (g ? g.title : r.id);
       const kind = run && run.kind === "review" ? "review" : "task";
       main.append(breadcrumb(project, plan, run || { title }));
-      main.append(titleRow(run ? runIcon(run) : null, title, plan ? kind + " in " + stripTitle(plan.title) : kind));
+      main.append(A.idTip(titleRow(run ? runIcon(run) : null, title, plan ? kind + " in " + runName(plan) : kind), { id: r.id }));
       main.append(tabBar([
         [routeHash(base), "Steps", r.tab === "steps", g ? problemsOf(g).length : null],
         [routeHash(Object.assign({}, base, { tab: "timeline" })), "Timeline", r.tab === "timeline", g ? timelineItems(g).length : null],

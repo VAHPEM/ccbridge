@@ -4,8 +4,8 @@
    row) adds panes. The shell's card shows only while its pane runs (or ended by itself with the page open): Stop or x
    removes it. An extra pane's header x closes it after an in-page confirm and the layout shrinks; Maximize works per
    pane; every layout change refits the terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor
-   started. Pane 7 (EUREKA_PANE) has a card titled "Eureka" while it is listed: with 3 Claude panes and Eureka the
-   Terminal card is only hidden (its pane keeps running, nothing is POSTed for it) and shows again when pane 7 is gone.
+   started. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka tab (eureka_tab.js) shows
+   them, with these parts (L.parts) as its card chrome and connection.
    The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal
    route and hands it a persistent host element that its DOM patcher never touches. Without xterm.js every pane says so
    and the rest keeps working. Every text from the server goes into the DOM with textContent / setAttribute on fixed
@@ -25,7 +25,7 @@
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
-    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, EUREKA_PANE, MAX_CLAUDE, paneState, AUTOSTART,
+    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, MAX_CLAUDE, paneState, AUTOSTART,
       AUTO_STOP_HIDDEN, OPEN_CMD, LOCKED, validKey } = L;
     const A = { env };
     for (const part of L.parts) part(A);
@@ -73,8 +73,7 @@
           // panes 4-6 (the 6-pane era) are neither shown nor started; the shell only while it runs
           if (st.some((s) => s.pane === 0 && s.state === "running")) addPane(buildPane(paneDef(0), repo.key, gen));
           for (const s of st) if (s.pane >= 2 && s.pane <= MAX_SHOWN && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
-          if (st.some((s) => s.pane === EUREKA_PANE)) addPane(buildPane(paneDef(EUREKA_PANE), repo.key, gen));
-          // never the shell nor the Eureka pane: only the 6-pane era's 4..6
+          // never the shell: only the 6-pane era's 4..6 (an Eureka pane is not in the list: normalizePanes)
           hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.pane <= MAX_CLAUDE && s.state === "running").map((s) => s.pane));
         }
         const panes = S.panes.slice();

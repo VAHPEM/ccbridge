@@ -208,7 +208,7 @@ class TestWatchReq(Base):
         put_req("REQ-5", repo="/other/repo", created=old)           # untaken: its pane runs, nothing worked there
         merge = {"id": "t9", "kind": "merge", "signals": ["merge:1"], "lines": {"merge:1": "t9: merge_done"}}
         others = [item("t1", ["q:Q1"]), merge, item("audit-followup:k", ["audit:x"], "audit follow-up")]
-        with mock.patch.object(orch_reqtasks, "pane_alive", side_effect=lambda repo: repo == "/other/repo"):
+        with mock.patch.object(orch_reqtasks, "pane_alive", side_effect=lambda repo, owner=None, ran=False: repo == "/other/repo"):
             rc, out, calls = self.run_watch([others, []], req_ids={"REQ-1", "REQ-2", "REQ-4", "REQ-5"})
         self.assertEqual((rc, len(calls)), (0, 2))                  # still open: the rounds ran out
         self.assertEqual([x.split(": ")[:2] for x in out],

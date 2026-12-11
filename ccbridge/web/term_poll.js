@@ -1,21 +1,16 @@
 /* ccbridge Terminal tab, what the 15 s poll brings: waiting markers, the rules marker and its Restart, the repo list's
-   version, the Eureka card (pane 7: opened and closed by ccbridge, the page only attaches to it).
+   version. Eureka panes have no card in this tab (the Eureka tab, eureka_tab.js, polls its own list).
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr,
-    EUREKA_PANE, paneDef } = L;
+  const { paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, paint, api, S, setMsg, ask, doStop, doStart, restartEureka, reattach, renderList, doc, apply, loadRepos, win,
-      paneBy, removePane, buildPane, addPane, ensureAdapter, mount, attach, view } = A;
+    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win } = A;
 
-    /** The last restart the page knows of (null: not read yet): another one = another session. */
-    const lastAt = (p) => (p.state !== "running" || !p.rules ? null : p.rules.last ? p.rules.last.at : 0);
-    const differs = (was, at) => was !== null && at !== null && was !== at;
     /** What a restart of `p` would cut off, from what the page knows now. */
     function cutsOf(p) {
       const w = (S.waiting.get(p.key) || []).find((x) => x.pane === p.def.pane);
@@ -30,7 +25,6 @@
     /** The pane's state read again (its `rules`, `started`, the waiting markers). -> true: still the session asked
      *  about (`same`), and one to restart; false: ended, or restarted meanwhile. Throws when it cannot be read. */
     async function reread(p, same) {
-      const at = lastAt(p);
       const j = await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key));
       if (!same()) return false;
       gotWaiting(j);
@@ -40,16 +34,15 @@
       p.rules = s.rules;
       p.started = s.started;
       paint(p);
-      return p.def.kind === "eureka" ? !differs(at, lastAt(p)) : s.rules.stale;   // else restarted since the last read
+      return s.rules.stale;                                 // else restarted since the last read
     }
     /** A pane's "Restart": the question shows at once, from the state the page has, and no request is waited for; the
      *  state is read again behind it and the question's text follows. An answer counts only for what was asked: the
      *  state is read once more, another reason is asked about again, and a pane ccbridge restarted meanwhile is left
-     *  alone. Then what Ve would do by hand: stop, and start resuming the same conversation (the Eureka pane: one
-     *  request, the server does both). */
+     *  alone. Then what Ve would do by hand: stop, and start resuming the same conversation (an Eureka card's Restart
+     *  is the Eureka tab's own: eureka_tab.js). */
     async function onRulesRestart(p) {
-      const eureka = p.def.kind === "eureka";
-      if (p.busy || p.checking || (p.state !== "running" && !eureka)) return;
+      if (p.busy || p.checking || p.state !== "running") return;
       const seq = p.startSeq, state = p.state;
       const same = () => alive(p) && !p.busy && p.state === state && p.startSeq === seq;       // not restarted meanwhile
       p.checking = true;                                    // one question per pane
@@ -61,8 +54,6 @@
           const d = S.dlg;
           d.owner = p;
           d.rules = true;                                   // dropped once the session it is about is gone (paintRules)
-          d.state = state;
-          d.at = lastAt(p);
           if (first) {
             reread(p, () => same() && S.dlg === d).then((ok) => {
               if (S.dlg !== d) return;
@@ -88,7 +79,6 @@
         p.checking = false;
         if (alive(p)) paint(p);
       }
-      if (eureka) { if (await restartEureka(p)) reattach(p); return; }
       if (!(await doStop(p)) || !alive(p) || p.busy) return;
       if (await doStart(p, false)) reattach(p);
     }
@@ -116,8 +106,7 @@
       if (S.shown) renderList();
       if (asks) for (const p of S.panes) paintWait(p);
     }
-    /** The rules marker: a stale pane (with its "Restart" button; the Eureka pane's is always there: it has no Stop /
-     *  Start), else its last restart for 10 minutes. */
+    /** The rules marker: a stale pane (with its "Restart" button), else its last restart for 10 minutes. */
     function paintRules(p) {
       if (!p.rulesEl) return;
       const r = p.state === "running" ? p.rules : null;
@@ -132,11 +121,9 @@
       p.rulesEl.className = "tctx amber" + (text ? "" : " hidden");
       p.rulesEl.setAttribute("title", tip);
       if (!p.bRules) return;
-      const eureka = p.def.kind === "eureka";
-      const show = eureka || !!(r && r.stale);
-      if (S.dlg && S.dlg.rules && S.dlg.owner === p && (!show || (eureka && (S.dlg.state !== p.state || differs(S.dlg.at, lastAt(p)))))) S.dlg.done(false);   // its question is about a session that is gone
-      if (eureka) p.bRules.setAttribute("title", "Stops the Eureka pane and starts it again with the same conversation (asks first)");
-      else if (show) {
+      const show = !!(r && r.stale);
+      if (S.dlg && S.dlg.rules && S.dlg.owner === p && !show) S.dlg.done(false);   // its question is about a session that is gone
+      if (show) {
         p.bRules.setAttribute("title", (!r.auto || r.busy === null ? "Asks first, then stops the pane even in the middle of a turn (no signal from its hooks: ccbridge cannot see what it does)"
           : "Asks first, then stops the pane") + " and starts it again with the same conversation");
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
@@ -163,7 +150,6 @@
         reposVersion(j && j.repos_version);
         gotWaiting(j);
         const st = normalizePanes(j);
-        syncEureka(st, gen);
         for (const p of S.panes) {
           if (p.def.kind === "shell") continue;
           const was = seen.get(p) || [];
@@ -214,31 +200,6 @@
     }
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
-    /** The poll's pane list: the Eureka card appears when ccbridge opened pane 7 and goes when it was closed (the
-     *  shell's card then shows again: paintGrid). */
-    function syncEureka(st, gen) {
-      const s = st.find((x) => x.pane === EUREKA_PANE);
-      const p = paneBy(EUREKA_PANE);
-      if (!s && p) { if (!p.busy) removePane(p); return; }      // busy: its own Restart (not listed between stop and start)
-      if (!s || p) {
-        if (!p || p.busy) return;
-        if (s.state === "running" && p.state !== "running") {        // ccbridge started it again: a new socket
-          p.state = "running"; p.exitCode = null; setMsg(p, ""); paint(p); reattach(p);
-        } else if (s.state !== p.state && !p.ws) { p.state = s.state; p.exitCode = s.exit_code; paint(p); }
-        return;
-      }
-      const q = buildPane(paneDef(EUREKA_PANE), S.open, gen);
-      q.state = s.state;
-      q.exitCode = s.exit_code;
-      addPane(q);
-      ensureAdapter().then((ad) => {
-        if (!alive(q)) return;
-        mount(q, ad);
-        q.busy = false;
-        paint(q);
-        if (q.state === "running") attach(q); else view(q);
-      });
-    }
 
     Object.assign(A, { paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, pollMarkers });
   });

@@ -10,8 +10,8 @@ restart-recovery-1210 `## Panes at boot`, `### Guards`). Prior art: tmux-resurre
   GIVE_UP_S until `go`; ended by itself, exit >= 0, ENDED_SELF_S before the shutdown: was not running). Most
   recently active first. Claude panes 1-6 resume their conversation and prefs (summary at `pane_resume_max_tokens`,
   resume when the handoff fails); Eureka through its open path (wiring guard, `server_open`); the shell fresh.
-  First message (fixed text + ISO time, positional argv): the re-arm text when its watch was armed, one line when it
-  was mid-turn; none for an idle pane.
+  First message (fixed text + ISO time, positional argv): the re-arm text when its watch was armed, one line when
+  mid-turn or idle owning open work (`termrecord.owns_open`); none for an idle pane owning nothing.
 - **Guards** (design G1-G3, G5's mode rule; top-level boot.json `hold_until`, `held` {by, ts, why} and `go` {by,
   ts} are shared with recover's): nothing before `hold_until` (first sight + `boot_hold_min`), announced once (one
   notification, one Log-tab line); `held` -> nothing; a boot loop (`bootinfo.loop_guard`) -> no pane until `go`;
@@ -128,17 +128,16 @@ def _hold_until(d, bt):
 
 
 # --- starting one pane --------------------------------------------------------------------------------------------
-def first_message(pane, bt, armed, mid, asked=None):
-    """Fixed text + the boot's ISO time only. None: an idle pane without a watch just resumes."""
+def first_message(pane, bt, armed, mid, asked=None, owns=False):
+    """Fixed text + the boot's ISO time only. None: an idle pane without a watch, owning no open work, just resumes."""
     from . import termrestart
     when = _iso(bt)
     extra = " It was in the middle of a turn when the Mac went down." if mid else ""
     if armed:
         return termrestart.rearm(pane, f"the Mac restarted at {when}", asked) + extra
-    if mid:
-        return (f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same "
-                f"conversation.{extra} Continue where you were.")
-    return None
+    head = f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same conversation."
+    return (f"{head}{extra} Continue where you were." if mid else f"{head} Your open tasks' jobs may have been cut: "
+            "read your notes, re-arm your watch and continue." if owns else None)
 
 
 def _handoff(d, repo, sid):
@@ -165,8 +164,8 @@ def _claude(cfg, item, bt):
     d = termsess.pane_path(key, pane)
     act = termrestart._json(d / "activity.json")
     asked = termrestart._asked(d)
-    note_ = first_message(pane, bt, item.get("watch") or (d / termrestart.REARM).exists(),
-                          bool(act) and bool(termrestart._turn(act)), asked)
+    armed, mid = item.get("watch") or (d / termrestart.REARM).exists(), bool(act) and bool(termrestart._turn(act))
+    note_ = first_message(pane, bt, armed, mid, asked, not (armed or mid) and termrecord.owns_open(d))
     tokens = termctx.usage(repo, pane).get("context_tokens")
     spec, how = {"mode": "resume"}, "resume"
     if isinstance(tokens, int) and tokens >= int(cfg.get("pane_resume_max_tokens", 150000)):

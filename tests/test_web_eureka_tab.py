@@ -2,9 +2,13 @@
 """The Eureka tab's server half (G-13 design "Eureka tab"): `GET /api/term/eurekas[?repo=K]` rows (shared, owners, a
 waiting owner with its reason; every repo without `repo`), its auth (like /api/term/panes), no side effect, and the
 WebSocket accepting a live `e:<owner>` Eureka only while the Terminal endpoints keep refusing `e:` pids. A board
-server on a thread, temp home; "live" Eurekas are pane dirs with role.json + state.json (no host, never claude)."""
+server on a thread, temp home; "live" Eurekas are pane dirs with role.json + state.json (no host, never claude).
+Its page half (ccbridge/web/eureka_tab.js, `EurekaTabUI`): the tab and route, cards, collapse, Restart, the poll; node
+with the Terminal tab's fake DOM / server / WebSocket / xterm (tests/fixtures/webterm/harness.js), the board's loader
+for the tab injected here and /api/term/eurekas + /api/term/eureka answered by a fake of their own."""
 import json
 import os
+import re
 import types
 import unittest
 from unittest import mock
@@ -12,6 +16,8 @@ from unittest import mock
 from term_helpers import ServerBase
 
 from ccbridge import bootinfo, eureka_ids, eureka_pane, termsess, webterm, webterm_eurekas
+from test_web_board import NODE
+from test_web_terminal import run_node
 
 
 class EurekaTab(ServerBase):
@@ -170,6 +176,273 @@ class EurekaTab(ServerBase):
         st, _, b = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
         self.assertEqual(st, 200)
         self.assertFalse([p for p in json.loads(b)["panes"] if isinstance(p.get("pane"), str)], b)
+
+
+# ---------------------------------------------------------------------------------------------- the page (node)
+EJS = """
+  const E = require(%s);
+  if (!B.createApp.eureka) {                      // the board's loader for the tab (index.html's boot gives it)
+    const made = B.createApp;
+    B.createApp = (env) => made(Object.assign({}, env, {loadEureka: async () => E}));
+    B.createApp.eureka = true;
+  }
+  const row = (o) => Object.assign({repo: "mast", pid: 7, owner: null, label: "shared", state: "running", waiting: null,
+    launched: 1765447200, turn: null, reqs: [], current: null}, o);
+  const q = (id, state, question, created) => ({id, state, question: question || "q " + id, created: created || "2026-12-11T10:00:00+0100"});
+  const ROWS = {
+    shared: row({reqs: [q("REQ-1", "working", "is B faster than A?")], current: "REQ-1", turn: 1765447500}),
+    p2: row({pid: "e:mast/p2", owner: "mast/p2", label: "pane 2", reqs: [q("REQ-2", "submitted"), q("REQ-3", "input_required")], current: "REQ-3"}),
+    bob: row({pid: "e:app:bob", owner: "app:bob", label: "app: bob", state: "exited"}),
+    carol: row({pid: "e:app:carol", owner: "app:carol", label: "app: carol", state: "waiting", waiting: "memory low: swap free 900 MB < 2048 MB",
+      launched: null, reqs: [q("REQ-4", "submitted")]}),
+  };
+  /** The Terminal harness's board, plus /api/term/eurekas (t.eu.rows, version t.eu.v) and the restart POST. */
+  async function boot(rows, opts) {
+    const t = await H.boot(Object.assign({hash: "#/"}, opts || {}));
+    t.eu = {rows, v: "0000000000000001", memory: {ok: true, why: "swap free 9000 MB"}};
+    const inner = t.ts.handle;
+    t.ts.handle = async (p, o) => {
+      const u = new URL("http://x" + p);
+      if (u.pathname !== "/api/term/eurekas" && u.pathname !== "/api/term/eureka") return inner(p, o);
+      const method = (o && o.method) || "GET", headers = (o && o.headers) || {}, body = o && o.body ? JSON.parse(o.body) : null;
+      t.ts.log.push({method, path: p, token: headers["X-CCB-Token"] || null, body});
+      const answer = (status, b) => ({status, headers: {get: () => null}, text: async () => JSON.stringify(b)});
+      if (!t.ts.cookie) return answer(401, {error: "locked"});
+      if (headers["X-CCB-Token"] !== t.ts.token) return answer(403, {error: "bad token"});
+      if (u.pathname === "/api/term/eurekas") {
+        const key = u.searchParams.get("repo");
+        return answer(200, {repo: key, max: 6, memory: t.eu.memory, v: t.eu.v,
+          eurekas: t.eu.rows.filter((r) => !key || r.repo === key)});
+      }
+      const r = t.eu.rows.find((x) => x.repo === body.repo && x.owner === (body.owner === undefined ? null : body.owner));
+      if (method !== "POST" || body.op !== "restart" || !r) return answer(409, {error: "not open"});
+      if (t.eu.fail) return answer(409, {error: t.eu.fail});
+      return answer(200, {pane: r.pid, state: "running"});
+    };
+    t.ecards = () => t.page().byClass("ecard");
+    t.ecard = (label) => t.ecards().find((c) => txt(c.byClass("tt")[0]) === label);
+    t.gets = () => t.ts.log.filter((l) => l.path.startsWith("/api/term/eurekas")).length;
+    t.posts = () => t.ts.log.filter((l) => l.method === "POST").map((l) => [l.path, l.body, l.token]);
+    t.socks = (pid) => t.WS.live().filter((w) => w.url.endsWith("pane=" + encodeURIComponent(String(pid))));
+    t.tabs = () => t.$("nav").childNodes.map((a) => [txt(a), a.getAttribute("href"), a.className, a.getAttribute("aria-current")]);
+    return t;
+  }
+""" % json.dumps(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "ccbridge", "web", "eureka_tab.js"))
+
+
+class EurekaTabStatic(unittest.TestCase):
+    def test_sinks_none_in_eureka_tab_js(self):
+        from test_web_board import code_only, read
+        js = code_only(read("eureka_tab.js"))
+        for pat in [r"\binnerHTML\b", r"\bouterHTML\b", r"\binsertAdjacentHTML\b", r"\bdocument\s*\.\s*write", r"\beval\s*\(",
+                    r"\bnew\s+Function\b", r"\bsetInterval\b", r"\.style\s*[.=\[]", r"\bimport\s*\(", r"\bon[a-z]+\s*=\s*",
+                    r"\bhttps?://", r"\b(alert|confirm|prompt)\s*\(", r"\bfetch\s*\(", r"\blocalStorage\b", r"\bdocument\.cookie\b"]:
+            self.assertIsNone(re.search(pat, js), "forbidden in eureka_tab.js: " + pat)
+        for arg in re.findall(r"setAttribute\(\s*([^,]+),", js):
+            self.assertRegex(arg.strip(), r'^"(data-k|aria-label|value|title)"$')
+        self.assertEqual(sorted(set(re.findall(r'api\("(GET|POST)", "([^"?]+)', js))),
+                         [("GET", "/api/term/eurekas"), ("GET", "/api/term/repos")])   # the restart POST: term_conn's
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class EurekaTabUI(unittest.TestCase):
+    def test_eureka_tab_next_to_terminal_route_and_badge(self):
+        out = run_node(EJS + """
+          const t = await boot([ROWS.shared, ROWS.p2, ROWS.bob, ROWS.carol]);
+          const home = t.tabs();
+          await t.go("#/eureka");
+          const on = t.tabs();
+          await t.go("#/eureka/mast");
+          const picked = [t.tabs()[2], t.page().byClass("esel")[0].value];
+          await t.go("#/r/ccbridge");
+          const back = t.tabs()[2];
+          const routes = ["#/eureka", "#/eureka/mast", "#/eureka/a/b"].map((h) => { const r = B.parseRoute(h); return [r.view, r.eureka, B.routeHash(r)]; });
+          return {home, on, picked, back, routes, gets: t.gets()};
+        """)
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on", "page"], ["Terminal", "#/terminal", "", None],
+                                       ["Eureka", "#/eureka", "", None], ["Log", "#/logs", "", None]])
+        self.assertEqual(out["on"][2], ["Eureka3", "#/eureka", "on", "page"])      # 3 live: carol waits for her open
+        self.assertEqual(out["on"][0][2:], ["", None])
+        self.assertEqual(out["picked"], [["Eureka3", "#/eureka/mast", "on", "page"], "mast"])
+        self.assertEqual(out["back"], ["Eureka3", "#/eureka/mast", "", None])       # the tab keeps the last repo
+        self.assertEqual(out["routes"], [["eureka", None, "#/eureka"], ["eureka", "mast", "#/eureka/mast"], ["home", None, "#/"]])
+
+    def test_cards_show_owner_reqs_state_and_wait_reason(self):
+        out = run_node(EJS + """
+          const t = await boot([ROWS.shared, ROWS.p2, ROWS.bob, ROWS.carol]);
+          await t.go("#/eureka/mast");
+          const card = (c) => ({title: txt(c.byClass("tt")[0]), chip: txt(c.byClass("echip")[0]),
+            wait: c.byClass("ewait").map(txt), cur: txt(c.byClass("ecur")[0]), queue: c.byClass("equeue").map((o) => o.childNodes.map(txt)),
+            when: c.byClass("ewhen").map(txt), restart: t.btn(c, "Restart").disabled,
+            toggle: c.byClass("etoggle")[0].className, buttons: c.findAll((e) => e.tagName === "BUTTON").map(txt)});
+          return {head: txt(t.page().byClass("elive")[0]), cards: t.ecards().map(card), ws: t.WS.all.length};
+        """)
+        self.assertEqual(out["head"], "3/6 live · memory ok")
+        c = {x["title"]: x for x in out["cards"]}
+        self.assertEqual(list(c), ["shared", "pane 2", "app: bob", "app: carol"])
+        self.assertEqual([x["chip"] for x in out["cards"]], ["running", "running", "exited", "waiting"])
+        self.assertEqual(c["app: carol"]["wait"], ["waiting: memory low: swap free 900 MB < 2048 MB"])
+        self.assertEqual([c[k]["wait"] for k in ("shared", "pane 2", "app: bob")], [[], [], []])
+        self.assertEqual(c["shared"]["cur"], "Current: REQ-1 · working · is B faster than A?")
+        self.assertEqual(c["shared"]["when"], ["launched 2025-12-11 10:00 · last turn 2025-12-11 10:05"])
+        self.assertEqual(c["pane 2"]["cur"], "Current: REQ-3 · input_required · q REQ-3")
+        self.assertEqual(c["pane 2"]["queue"], [["REQ-2 · submitted · q REQ-2"]])
+        self.assertEqual(c["app: carol"]["queue"], [["REQ-4 · submitted · q REQ-4"]])
+        self.assertEqual(c["app: carol"]["when"], [])
+        self.assertEqual([c[k]["restart"] for k in c], [False, False, False, True])   # never while waiting
+        self.assertIn("hidden", c["app: carol"]["toggle"])                           # no pane yet: no terminal
+        self.assertEqual(c["shared"]["buttons"], ["Restart", "Show terminal"])       # no Start / Stop / close / model
+        self.assertEqual(out["ws"], 0)                                               # 4 cards: all collapsed
+
+    def test_owner_with_space_or_accent_kept(self):
+        # the server's owner rule (eureka_ids.OWNER_RE) allows any repo name without "/", "#" or control characters
+        out = run_node(EJS + """
+          const sp = row({pid: "e:My App/p1", owner: "My App/p1", label: "My App <b>pane 1</b>"});
+          const vi = row({pid: "e:d\u1ef1-\u00e1n/p2", owner: "d\u1ef1-\u00e1n/p2", label: "d\u1ef1-\u00e1n pane 2"});
+          const bad = [row({pid: "e:a#b/p1", owner: "a#b/p1", label: "hash"}), row({pid: "e:x/p7", owner: "x/p7", label: "p7"}),
+            row({pid: "e: lead/p1", owner: " lead/p1", label: "lead space"})];
+          const t = await boot([ROWS.shared, sp, vi].concat(bad));
+          await t.go("#/eureka/mast");
+          const c = t.ecard("My App <b>pane 1</b>");
+          return {head: txt(t.page().byClass("elive")[0]), titles: t.ecards().map((c) => txt(c.byClass("tt")[0])),
+            tags: c.byClass("tt")[0].findAll((e) => e.tagName === "B").length};
+        """)
+        self.assertEqual(out["titles"], ["shared", "My App <b>pane 1</b>", "d\u1ef1-\u00e1n pane 2"])
+        self.assertEqual(out["tags"], 0)                                             # rendered as text
+        self.assertEqual(out["head"], "3/6 live · memory ok")
+
+    def test_collapse_over_two_cards_one_socket_per_expanded_card(self):
+        out = run_node(EJS + """
+          const r = {};
+          const t = await boot([ROWS.shared, ROWS.p2]);
+          await t.go("#/eureka"); await t.openAll();
+          r.two = [t.socks(7).length, t.socks("e:mast/p2").length, t.page().byClass("tbody").map((b) => b.className)];
+          t.eu.rows = [ROWS.shared, ROWS.p2, ROWS.bob]; t.eu.v = "0000000000000002";
+          await t.timers.fire(); await t.openAll();
+          r.three = [t.WS.live().length, t.page().byClass("tbody").map((b) => b.className)];
+          t.btn(t.ecard("app: bob"), "Show terminal").click(); await t.settle(); await t.openAll();
+          r.shown = [t.WS.live().map((w) => w.url.split("pane=")[1]), txt(t.ecard("app: bob").byClass("etoggle")[0])];
+          const bob = t.WS.live()[0];
+          t.btn(t.ecard("app: bob"), "Hide terminal").click(); await t.settle();
+          r.hidden = [bob.closedByClient, t.WS.live().length];
+          t.btn(t.ecard("shared"), "Show terminal").click(); await t.settle(); await t.openAll();
+          const live = t.WS.live().slice();
+          await t.go("#/terminal");
+          r.left = [live.length, live.every((w) => w.closedByClient), t.page().byClass("ecard").length];
+          return r;
+        """)
+        self.assertEqual(out["two"], [1, 1, ["tbody", "tbody"]])                   # 2 cards: both open, one socket each
+        self.assertEqual(out["three"], [0, ["tbody hidden"] * 3])                   # a third: collapsed, sockets closed
+        self.assertEqual(out["shown"], [["e%3Aapp%3Abob"], "Hide terminal"])        # the exited one's last screen
+        self.assertEqual(out["hidden"], [True, 0])
+        self.assertEqual(out["left"], [1, True, 0])                                  # leaving the tab closes it
+
+    def test_restart_sends_one_post_with_token_and_a_new_socket(self):
+        out = run_node(EJS + """
+          const r = {};
+          const t = await boot([ROWS.shared, ROWS.p2]);
+          await t.go("#/eureka"); await t.openAll();
+          const ask = () => (t.dialog() ? txt(t.dialog().findAll((e) => e.tagName === "P")[0]) : null);
+          t.btn(t.ecard("pane 2"), "Restart").click(); await t.settle();
+          r.q = ask();
+          await t.answerDialog(false);
+          r.cancel = t.posts().length;
+          const old = t.socks("e:mast/p2")[0];
+          t.btn(t.ecard("pane 2"), "Restart").click(); t.btn(t.ecard("pane 2"), "Restart").click(); await t.settle();
+          await t.answerDialog(true); await t.openAll();
+          r.posts = t.posts();
+          r.sock = [old.closedByClient, t.socks("e:mast/p2").length, t.socks(7).length];
+          t.btn(t.ecard("shared"), "Restart").click(); await t.settle(); await t.answerDialog(true);
+          r.shared = t.posts().slice(1);
+          t.eu.fail = "the checkout holds task t-1's wiring";
+          t.btn(t.ecard("shared"), "Restart").click(); await t.settle(); await t.answerDialog(true);
+          r.refused = txt(t.ecard("shared").byClass("tmsg")[0]);
+          r.alerts = [typeof t.win.alert, t.confirms.length];
+          return r;
+        """)
+        self.assertEqual(out["q"], "Restart pane 2 now? ccbridge sees: working on REQ-3 (input_required). The restart cuts "
+                                   "that off; the conversation continues.")
+        self.assertEqual(out["cancel"], 0)
+        self.assertEqual(out["posts"], [["/api/term/eureka", {"repo": "mast", "op": "restart", "owner": "mast/p2"},
+                                         "ab" * 32]])
+        self.assertEqual(out["sock"], [True, 1, 1])
+        self.assertEqual(out["shared"], [["/api/term/eureka", {"repo": "mast", "op": "restart"}, "ab" * 32]])
+        self.assertEqual(out["refused"], "Restart failed: the checkout holds task t-1's wiring")
+        self.assertEqual(out["alerts"], ["undefined", 0])                            # in-page question, no JS dialog
+
+    def test_restart_exited_eureka_and_never_while_waiting(self):
+        out = run_node(EJS + """
+          const t = await boot([ROWS.bob, ROWS.carol]);
+          await t.go("#/eureka"); await t.openAll();
+          t.btn(t.ecard("app: carol"), "Restart").click(); await t.settle();
+          const waiting = [!!t.dialog(), t.posts().length];
+          t.btn(t.ecard("app: bob"), "Restart").click(); await t.settle();
+          const said = txt(t.dialog().findAll((e) => e.tagName === "P")[0]);
+          await t.answerDialog(true); await t.openAll();
+          return {waiting, q: said, posts: t.posts().map((x) => x[1]), state: txt(t.ecard("app: bob").byClass("echip")[0]),
+                  live: t.socks("e:app:bob").length};
+        """)
+        self.assertEqual(out["waiting"], [False, 0])
+        self.assertEqual(out["q"], "Restart app: bob now? It has exited: it starts again with the same conversation.")
+        self.assertEqual(out["posts"], [{"repo": "mast", "op": "restart", "owner": "app:bob"}])
+        self.assertEqual((out["state"], out["live"]), ("running", 1))
+
+    def test_poll_every_3s_stops_when_hidden_and_on_leave(self):
+        out = run_node(EJS + """
+          const r = {};
+          const t = await boot([ROWS.shared]);
+          await t.go("#/eureka");
+          r.first = [t.gets(), t.timers.delays().includes(3000)];
+          await t.timers.fire();
+          r.again = t.gets();
+          t.doc.hidden = true; t.doc.dispatch("visibilitychange"); await t.settle();
+          r.hiddenTimer = t.timers.delays().includes(3000);
+          await t.timers.fire(); await t.timers.fire();
+          r.hidden = t.gets();
+          t.doc.hidden = false; t.doc.dispatch("visibilitychange"); await t.settle();
+          r.back = t.gets();
+          await t.go("#/logs");
+          const n = t.gets();
+          await t.timers.fire(); await t.timers.fire();
+          r.left = [t.gets() - n, t.timers.delays().includes(3000)];
+          return r;
+        """)
+        self.assertEqual(out["first"], [1, True])
+        self.assertEqual(out["again"], 2)
+        self.assertFalse(out["hiddenTimer"])
+        self.assertEqual(out["hidden"], 2)                                           # nothing read while hidden
+        self.assertEqual(out["back"], 3)
+        self.assertEqual(out["left"], [0, False])
+
+    def test_no_rerender_when_v_unchanged(self):
+        out = run_node(EJS + """
+          const t = await boot([ROWS.shared, ROWS.p2]);
+          await t.go("#/eureka"); await t.openAll();
+          const info = t.ecard("pane 2").byClass("einfo")[0].childNodes.slice();
+          const m0 = t.doc.mutations;
+          t.eu.rows = [ROWS.shared, Object.assign({}, ROWS.p2, {current: "REQ-2"})];   // changed rows, same version
+          await t.timers.fire();
+          const same = [t.doc.mutations === m0, t.ecard("pane 2").byClass("einfo")[0].childNodes.every((n, i) => n === info[i]),
+                        txt(t.ecard("pane 2").byClass("ecur")[0])];
+          t.eu.v = "00000000000000ff";
+          await t.timers.fire();
+          return {same, after: txt(t.ecard("pane 2").byClass("ecur")[0]), gets: t.gets()};
+        """)
+        self.assertEqual(out["same"], [True, True, "Current: REQ-3 · input_required · q REQ-3"])
+        self.assertEqual(out["after"], "Current: REQ-2 · submitted · q REQ-2")
+        self.assertEqual(out["gets"], 3)
+
+    def test_no_runs_json_read_and_terminal_tab_has_no_eureka_card(self):
+        out = run_node(EJS + """
+          const t = await boot([ROWS.shared, ROWS.p2], {panes: {mast: [null, {state: "running"}, null, null, null, null, null, {state: "running"}]}});
+          await t.go("#/logs"); const logs = t.app.shownNow().length;
+          await t.go("#/eureka"); const eur = t.app.shownNow().length;
+          await t.go("#/terminal/mast"); await t.openAll(); await t.timers.fire();
+          return {logs, eur, term: [t.page().byClass("teureka").length, t.page().byClass("ecard").length,
+                  t.WS.all.filter((w) => /pane=(7|e%3A)/.test(w.url) && w.readyState !== 3).length]};
+        """)
+        self.assertEqual(out["logs"], out["eur"])                                   # the same early return as the Log tab
+        self.assertEqual(out["term"], [0, 0, 0])
 
 
 if __name__ == "__main__":

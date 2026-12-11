@@ -17,7 +17,7 @@ class LogOrchDocs(unittest.TestCase):
     def test_log_orch_docs_architecture_and_claude_md(self):
         rows = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `ccbridge/logorch.py` |")]
         self.assertEqual(len(rows), 1)
-        for want in ("Orchestrators", "messages.jsonl", "skipped", "`all`", "`app`", "logread.page"):
+        for want in ("Orchestrators", "messages.jsonl", "skipped", "`all`", "`app`", "_group", "needs_reply"):
             self.assertIn(want, rows[0])
         mp = section(read("CLAUDE.md"), "\n## Map")
         row = next(ln for ln in mp.splitlines() if "`logread.py`" in ln)

@@ -189,7 +189,7 @@ def test_req_new_pane_warning_still_creates(env, capsys, monkeypatch):
     class PaneError(Exception):
         pass
 
-    def ensure_open(cfg, repo):
+    def ensure_open(cfg, repo, pid=7):
         raise PaneError("board server not reachable")
     fake.PaneError, fake.ensure_open = PaneError, ensure_open
     monkeypatch.setitem(sys.modules, "ccbridge.eureka_pane", fake)
@@ -462,16 +462,16 @@ def pane(monkeypatch):
         pass
     fake.PaneError, fake.calls, fake.fail = PaneError, [], None
 
-    def ensure_open(cfg, repo):
+    def ensure_open(cfg, repo, pid=7):
         fake.calls.append(("open", repo))
         if fake.fail:
             raise PaneError(fake.fail)
         return "running"
 
-    def close(cfg, repo):
+    def close(cfg, repo, pid=7):
         fake.calls.append(("close", repo))
         return "closed"
-    fake.ensure_open, fake.close = ensure_open, close
+    fake.ensure_open, fake.close, fake.mine = ensure_open, close, lambda r, pid=None: True
     monkeypatch.setitem(sys.modules, "ccbridge.eureka_pane", fake)
     monkeypatch.setattr(ccbridge, "eureka_pane", fake, raising=False)
     return fake

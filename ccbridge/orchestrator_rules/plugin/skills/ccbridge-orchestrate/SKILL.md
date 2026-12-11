@@ -217,7 +217,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 `ccbridge run` / `wait` / `status` / `digest` / `resume`: read `reference.md`, section 8, first.
 
 ## 9. Failures
-`failed` -> the digest shows stderr; `lost` -> `task continue <task> --note ...`. After a Mac restart jobs show `lost`
+`failed` -> the digest shows stderr; `lost` -> after a restart ccbridge resumes it itself (section 17); lost twice in a row: you decide, `task continue <task> --note ...`. After a Mac restart jobs show `lost`
 (the worktree keeps the edits); also check jobs ended `failed`, and start the services the repo notes list (VMs,
 containers) first. A bridge failure (environment, wiring, MCP
 config) is yours to diagnose; the fix is a worker task unless the bridge cannot start workers.
@@ -327,3 +327,11 @@ Other orchestrators (other repos, app chats) share this ccbridge: `ccbridge orch
 - Never secrets or raw sample text in a message or status.
 - **Priorities are Ve's:** `ccbridge plan priority <plan> high|normal|low --ve-words "<Ve's words>"` only from what Ve said; the arbiter (aging 30 min, then FIFO inside a level) decides who starts and merges first.
 - **Heads-ups** (system messages, `heads_up` config, "Information only"): *hold wait*: your queued task waits for a hold another owner's job has, or yours blocks a higher-level waiter; *slot wait*: your task has waited for a job slot, or you run most slots; *file overlap*: your open task and another owner's change the same files in one repo. Plan around it (order, a smaller change, a note via `orch msg`); the arbiter still decides.
+
+## 17. Owners, orphans, restarts
+You own the plans you created or adopted, and their tasks and reviews.
+At every check-in, and before your context restarts, write the plan's next step: `ccbridge plan next <plan> "<text>"` (one line, at most 300 characters).
+An orphan line names a plan of your repo whose owner is gone: adopt it with `ccbridge plan adopt <plan> --why "..."` when its work is yours to carry on; read its next step and `plan show` first. Adopt only a plan of the same repo; never act on another orchestrator's plan otherwise.
+On wake-up, after a restart, or when Ve writes "tiếp tục", run `ccbridge board` (or `tick`) and act on the orphan and recovery lines first, then on your own plans' next steps.
+A job lost after a restart is resumed by ccbridge itself and logged in `decisions.md` as `auto: lost-after-restart`; a job lost twice in a row is not resumed again and shows as an attention line: that one is yours to continue by hand.
+An app chat with no plan yet declares its repo with `ccbridge orch status --repo <path>` before adopting.

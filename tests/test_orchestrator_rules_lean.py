@@ -20,7 +20,7 @@ from ccbridge import termlaunch  # noqa: E402
 RULES = termlaunch.RULES_DIR / "rules.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 LEAN_MAX = 8192
-SKILL_MAX = 29000       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections
+SKILL_MAX = 29900       # the on-demand skill (loaded when needed, not every turn): 20000 before the Eureka sections; +760 for section 17 (owners, orphans, restarts, 11 Dec)
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
 EUREKA_MAX = 8192       # the Eureka pane's appended system prompt (its facts are added on top)
 
@@ -172,6 +172,12 @@ class TestRenameRule(Base):
         ap = cli_parser.build_parser()
         ns = ap.parse_args(["repo", "rename", "new-repository", "my-app"])
         self.assertEqual((ns.op, ns.repo, ns.new_name), ("rename", "new-repository", "my-app"))
+
+    def test_skill_orphan_section_names_adopt_next_and_restart(self):
+        text = SKILL.read_text(encoding="utf-8")
+        for needle in ("plan adopt", "plan next", "orch status --repo", "auto: lost-after-restart", "same repo"):
+            self.assertIn(needle, text)
+        self.assertNotIn("`lost` -> `task continue", text)
 
     def test_rename_rule_always_loaded_under_15kb(self):
         size = len(termlaunch.build_prompt(self.repo("new-repository"), 1).encode())

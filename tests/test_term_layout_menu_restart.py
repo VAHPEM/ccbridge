@@ -37,7 +37,7 @@ class LayoutPage(unittest.TestCase):
         """ % POSTS)
         for st in ("stopped", "exited"):
             self.assertEqual(out[st], ["tgrid n1", ["pane1"], [["start", 1]], ["pane=1"]], st)
-        self.assertEqual(out["eureka"], ["tgrid n2", ["pane1", "pane7"]])
+        self.assertEqual(out["eureka"], ["tgrid n1", ["pane1"]])         # no Eureka card in the Terminal tab (G-13: Eureka tab)
 
     def test_term_layout_no_shell_running_one_stays_until_stopped(self):
         out = run_node("""
@@ -184,7 +184,7 @@ class PlusMenu(unittest.TestCase):
         self.assertEqual(out["shell"][:3], [None, [["Claude Code", False, ""], ["Terminal", True, "already open"]], "Claude Code"])
         self.assertEqual(out["full"][:2], ["", []])
         self.assertIn("close one first", out["full"][3])
-        self.assertEqual(out["eureka"][:2], ["", []])          # a fifth card would not be seen: no hidden shell is started
+        self.assertEqual(out["eureka"], out["three"])         # pane 7 takes no Terminal-tab slot (G-13: Eureka tab)
         self.assertEqual(out["fast"][0], ["pane0", "pane1", "pane2", "pane3"])
         self.assertEqual(sorted(p for _, p in out["fast"][1]), [0, 1, 2, 3])
 
@@ -282,14 +282,14 @@ class RestartButton(unittest.TestCase):
           r.stop = [s.calls().filter((c) => c[0] === "POST"), txt(s.cards()[0].byClass("tst")[0]), !!s.b()];
           const e = await H.boot({hash: "#/terminal/mast", panes: {mast: [null, {state: "running", exit_code: null}, null, null, null, null, null,
             {state: "running", exit_code: null, rules: rules()}]}});
-          r.eureka = [txt(e.cards()[1].byClass("tctx")[1]), !!e.btn(e.cards()[1], "Restart")];
+          r.eureka = [e.cards().length, e.page().byClass("teureka").length];
           return r;
         """)
         self.assertIn("Not restarted", out["down"][0])
         self.assertEqual(out["down"][1:], [0, False])
         self.assertEqual(out["fresh"], [[self.GET], ["", "tctx amber hidden"], True])
         self.assertEqual(out["stop"], [[self.STOP], "running", True])
-        self.assertEqual(out["eureka"], ["rules updated: Restart to apply (keeps the conversation)", True])
+        self.assertEqual(out["eureka"], [1, 0])         # no Eureka card in the Terminal tab; its Restart lives on the Eureka tab
 
     def test_term_restart_stale_answer_never_stops_a_fresh_pane(self):
         """The question is open when ccbridge's own idle restart replaces the session (review F01)."""

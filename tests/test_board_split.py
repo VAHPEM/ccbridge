@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import unittest
 
-from test_web_board import BOARD_JS, NODE, PAGE_URL, PLAN_URL, WEB, app, read
+from test_web_board import ADDON_JS, BOARD_JS, NODE, PAGE_URL, PLAN_URL, WEB, app, read
 from test_webapi import WebBase
 
 from ccbridge import webapi
@@ -39,7 +39,10 @@ class BoardSplitFiles(WebBase):
 
     def test_board_split_files_small_and_all_listed(self):
         on_disk = sorted(n for n in os.listdir(WEB) if re.fullmatch(r"board.*\.js", n))
-        self.assertEqual(sorted(BOARD_JS), on_disk)
+        self.assertEqual(sorted(n for n in BOARD_JS if n not in ADDON_JS), on_disk)
+        for name in ADDON_JS:                         # an add-on: on disk, listed, small, but no board_* file
+            self.assertIn(name, BOARD_JS)
+            self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)
         self.assertEqual(listed(), ["logs.js"] + BOARD_JS)
         for name in BOARD_JS:
             self.assertLessEqual(len(read(name).splitlines()), MAX_LINES, name)
@@ -100,8 +103,20 @@ class BoardSplitBoot(unittest.TestCase):
     def test_board_split_boot_needs_every_file(self):
         """The check above is no accident: without any one of the board's files the page does not come up."""
         for name in BOARD_JS[:-1]:
+            if name in ADDON_JS:
+                continue                              # an add-on beside the board: see the test below
             with self.assertRaises(AssertionError, msg=name):
                 self.boot([n for n in listed() if n != name], ["#/", "#/r/ccbridge", PLAN_URL])
+
+    def test_board_split_boot_without_addons(self):
+        """An add-on (ADDON_JS) is loaded beside the board, not part of it: without it the board still comes up whole,
+        only the add-on's part is missing (control.js: the header's Stop all / Restart all buttons)."""
+        self.assertTrue(ADDON_JS)
+        for name in ADDON_JS:
+            home, repo, plan = self.boot([n for n in listed() if n != name], ["#/", "#/r/ccbridge", PLAN_URL])
+            self.assertIn("Token usage", home[1], name)
+            self.assertIn("All runs", repo[1], name)
+            self.assertIn("Wave 1", plan[1], name)
 
     def test_board_split_boot_hooks_keep_their_names(self):
         self.assertEqual(app("return %r.filter((n) => B[n] === undefined);" % HOOKS), [])

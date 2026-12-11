@@ -1163,3 +1163,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   separator) is left as is.
 - **A pane test socket path must fit macOS's 103 bytes.** Long pytest tmp paths broke `tests/test_pane_restore.py`;
   it makes a short home (`tempfile.mkdtemp(prefix="ccbpr-", dir="/tmp")`).
+- **A filtered watch is still the pane's own watch.** After the 11 Dec 2026 restart pane 3 sat idle 40 min with its
+  plan's job cut: its Monitor ran the skill's form `cd ~; ccbridge watch ... | grep --line-buffered -vE "..."; echo
+  "watch ended"`, which `termscan.only_watch` called background work, so `intended.json` said `watch: false` and the
+  restore sent no first message. **Rule:** `only_watch` accepts `cd DIR` with `&&` or `;`, one `[command ]grep
+  --line-buffered` stage (one bare or double-quoted pattern, no `$`/backtick) and a trailing `; echo TEXT`, nothing
+  else; an idle restored pane owning open tasks / plans (`termrecord.owns_open`) gets a wake-up message.
+  `tests/test_watch_filtered_restore.py` (`filtered_watch`, `restore_owner_wake`).

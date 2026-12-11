@@ -146,22 +146,36 @@ function makeWS() {
   return FakeWS;
 }
 
-/** A fake xterm.js: window.Terminal and window.FitAddon (UMD globals), the documented calls only. */
-function makeXterm(win) {
+/** The vendored xterm.js itself, headless (never opened: no DOM), for tests that need its real screen. */
+function realXterm() {
+  const g = global, had = "window" in g;
+  if (!had) g.window = g;
+  try { const m = require(path.join(__dirname, "..", "..", "..", "ccbridge", "web", "vendor", "xterm", "xterm.js")); return m.Terminal || g.Terminal; }
+  finally { if (!had) delete g.window; }
+}
+
+/** A fake xterm.js: window.Terminal and window.FitAddon (UMD globals), the documented calls only. `real` (boot's
+ *  opts.realXterm): each fake also drives a real headless xterm (`screen()`: its visible rows), same size. */
+function makeXterm(win, real) {
   const made = [];
+  const RealT = real ? realXterm() : null;
   class Terminal {
-    constructor(o) { this.o = o; this.options = { theme: o.theme }; this.cols = 80; this.rows = 24; this.out = []; this.resets = 0; this.data = []; this.disposed = false; made.push(this); }
+    constructor(o) { this.o = o; this.options = { theme: o.theme }; this.cols = 80; this.rows = 24; this.out = []; this.resets = 0; this.data = []; this.disposed = false; this.resizes = []; made.push(this);
+      this.real = RealT ? new RealT({ cols: 80, rows: 24, scrollback: 5000, allowProposedApi: true }) : null; }
     loadAddon(a) { a.t = this; }
     open(e) { this.el = e; e._xterm = this; }
-    write(b) { if (!(b instanceof Uint8Array)) throw new Error("write expects bytes"); this.out.push(Buffer.from(b).toString("utf8")); }
+    write(b, done) { if (!(b instanceof Uint8Array)) throw new Error("write expects bytes"); this.out.push(Buffer.from(b).toString("utf8"));
+      if (this.real) this.real.write(b, done); else if (done) done(); }
+    resize(c, r) { this.cols = c; this.rows = r; this.resizes.push([c, r]); if (this.real) this.real.resize(c, r); }
+    screen() { const b = this.real.buffer.active, out = []; for (let i = 0; i < this.rows; i++) { const l = b.getLine(b.viewportY + i); out.push(l ? l.translateToString(true, 0, this.real.cols) : ""); } return out; }
     onData(fn) { this.data.push(fn); return { dispose: () => { this.data = this.data.filter((f) => f !== fn); } }; }
-    reset() { this.resets++; this.out = []; }
+    reset() { this.resets++; this.out = []; if (this.real) this.real.reset(); }
     focus() { this.focused = true; }
     dispose() { this.disposed = true; }
     type(s) { for (const fn of this.data) fn(s); }
     text() { return this.out.join(""); }
   }
-  class FitAddon { fit() { this.t.fits = (this.t.fits || 0) + 1; const s = this.t.el && this.t.el._size; if (s) { this.t.cols = s[0]; this.t.rows = s[1]; } } }
+  class FitAddon { fit() { this.t.fits = (this.t.fits || 0) + 1; const s = this.t.el && this.t.el._size; if (s) { this.t.cols = s[0]; this.t.rows = s[1]; if (this.t.real) this.t.real.resize(s[0], s[1]); } } }
   win.Terminal = Terminal;
   win.FitAddon = { FitAddon };
   return made;
@@ -211,7 +225,7 @@ async function boot(opts) {
   const loadAsset = async (url) => {
     assets.push(url);
     if (opts.xterm === false) throw new Error("404 " + url);
-    if (url.endsWith("addon-fit.js") && !made) made = makeXterm(win);
+    if (url.endsWith("addon-fit.js") && !made) made = makeXterm(win, opts.realXterm);
   };
   const app = W.board.createApp({ document: doc, window: win, fetch, setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout, now: () => Date.UTC(2026, 10, 27, 12, 0, 0), logs: opts.logs,

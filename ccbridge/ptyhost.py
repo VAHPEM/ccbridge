@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
 """The PTY host of one Terminal-tab pane (`python -m ccbridge.ptyhost PANE_DIR`, started by `termsess.start`).
 
-Detached for real: started with `start_new_session`, no inherited pipes, then forks once more and the first process
-exits at once (the host is re-parented to launchd, never a zombie of the board server). It reads PANE_DIR/spec.json
-(argv, cwd, env: the child's COMPLETE environment, cols, rows, sock) and deletes it, spawns the child in a new PTY
-(own session, the PTY its controlling terminal, the window size set before exec, the kill tag `proctree.TAG_VAR` in
-its environment), holds the master side and serves clients on the Unix socket `sock` (mode 0600, the pane dir 0700).
+Detached for real: `start_new_session`, no inherited pipes, forks once more and the first process exits at once
+(re-parented to launchd, never a zombie of the board server). It reads PANE_DIR/spec.json (argv, cwd, env: the
+child's COMPLETE environment, cols, rows, sock), deletes it, spawns the child in a new PTY (own session, its
+controlling terminal, size set before exec, kill tag `proctree.TAG_VAR` in its env), holds the master side and
+serves clients on the Unix socket `sock` (mode 0600, the pane dir 0700).
 
 Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_msg` / `MsgReader`).
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
   b"x" JSON {"code": int|null, "state": "exited"|"stopped"} when the child is gone, then the host closes.
-- client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge
-  itself never writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the
-  foreground group); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
+- client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge itself never
+  writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the foreground group, kept
+  in `sizes`); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
 
 state.json (atomic, 0600): {"state": "running"|"exited"|"stopped", "exit_code", "host_pid", "child_pid", "tag",
-"started", "ended"}. "exited" = the child ended by itself (whatever it left behind in its tree is killed too);
-"stopped" = killed by b"k" or SIGTERM to the host. At the end the host writes replay.bin (the ring) and state.json,
-sends b"x" to every client, then removes the socket and exits: a client that cannot connect reads state.json.
-spec.json's "prelude" (base64: an earlier session's output, `termsess.start(prelude=)`) seeds the ring.
-Standard library only."""
+"started", "ended", at the end "sizes": the PTY size over the ring, `termframe.Sizes`}. "exited" = the child ended
+by itself (its tree's leftovers killed too); "stopped" = killed by b"k" or SIGTERM to the host. At the end the host
+writes replay.bin (the ring) and state.json, sends b"x" to every client, removes the socket and exits: a client that
+cannot connect reads state.json. spec.json's "prelude" (base64: an earlier session's output) seeds the ring, at
+its "prelude_sizes" (the old state's "sizes"; `Sizes.prelude`). Standard library only."""
 import base64
 import errno
 import fcntl
@@ -34,7 +34,7 @@ import sys
 import termios
 import time
 
-from . import proctree, ptymodes, termhook
+from . import proctree, ptymodes, termframe, termhook
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -73,20 +73,16 @@ class MsgReader:
         return out
 
 
-def write_json(path, doc):
-    tmp = f"{path}.{os.getpid()}.tmp"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as fh:
-        json.dump(doc, fh)
-    os.replace(tmp, path)
-
-
 def write_bytes(path, data):
     tmp = f"{path}.{os.getpid()}.tmp"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as fh:
         fh.write(data)
     os.replace(tmp, path)
+
+
+def write_json(path, doc):
+    write_bytes(path, json.dumps(doc).encode())
 
 
 def winsize(cols, rows):
@@ -148,6 +144,7 @@ class Host:
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
         self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
         self.modes = ptymodes.Modes()      # DEC modes the output turned on: sent before the ring on connect
+        self.sizes = termframe.Sizes(spec.get("cols", 80), spec.get("rows", 24))   # the PTY's size over the ring
         self.sel = selectors.DefaultSelector()
 
     def p(self, name):
@@ -162,7 +159,8 @@ class Host:
                                       s.get("rows", 24))
         self.child = Shim(self.pid)
         os.set_blocking(self.master, False)
-        self.ring += self.modes.feed(base64.b64decode(s.get("prelude") or "")[-RING:])   # earlier output, again
+        self.ring += self.modes.feed(self.sizes.prelude(base64.b64decode(s.get("prelude") or ""), RING,
+                                                        s.get("prelude_sizes")))   # earlier output, at its sizes
         # state.json before the socket: a client that connects can read it
         table = proctree.ps_table() or {}                  # the child's identity: a dead host's leftovers
         me = proc_info(os.getpid())
@@ -295,6 +293,7 @@ class Host:
             fcntl.ioctl(self.master, termios.TIOCSWINSZ, ws)
         except OSError:
             return
+        self.sizes.resize(self.modes.total, len(self.ring), d["cols"], d["rows"])
         try:
             pg = os.tcgetpgrp(self.master)
         except OSError:
@@ -362,7 +361,8 @@ class Host:
         except Exception:  # noqa: BLE001 - the end must still be recorded
             pass
         write_bytes(self.p("replay.bin"), bytes(self.ring))
-        self.state.update(state=state, exit_code=self.child.returncode, ended=time.time())
+        self.state.update(state=state, exit_code=self.child.returncode, ended=time.time(),
+                          sizes=self.sizes.window(self.modes.total, len(self.ring)))
         write_json(self.p("state.json"), self.state)
         msg = frame(b"x", json.dumps({"code": self.child.returncode, "state": state}).encode())
         try:

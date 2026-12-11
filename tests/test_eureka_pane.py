@@ -28,8 +28,10 @@ def _cookie_ok(header, port):
 REAL_PANE_COMMAND = termsess.pane_command          # the real launcher (termlaunch), captured before any patch
 FAKE = """#!%s
 import json, os, sys
-with open(os.environ["FAKE_ARGV_OUT"] + ".%%d" %% os.getpid(), "w") as f:
+out = os.environ["FAKE_ARGV_OUT"]
+with open(out + "-tmp.%%d" %% os.getpid(), "w") as f:      # written aside, then renamed: a reader never sees it half
     json.dump({"argv": sys.argv[1:], "env": dict(os.environ)}, f)
+os.replace(out + "-tmp.%%d" %% os.getpid(), out + ".%%d" %% os.getpid())
 os.execv("/bin/cat", ["/bin/cat"])
 """ % sys.executable
 

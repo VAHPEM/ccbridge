@@ -17,7 +17,7 @@
   const node = typeof module !== "undefined" && module.exports;
   const POLL_MS = 3000;
   const COLLAPSE_OVER = 2;                          // more cards than this: terminals collapsed by default
-  const STATES = ["running", "exited", "waiting", "closing"];
+  const STATES = ["running", "exited", "waiting", "stopped"];
   // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control chars) or `app:<name>`
   const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39})$/;
   const isStr = (x) => typeof x === "string";
@@ -45,7 +45,7 @@
     return { repo: isStr(j && j.repo) ? j.repo : null, max: Number.isInteger(j && j.max) && j.max > 0 ? j.max : 6,
       memory: { ok: typeof m.ok === "boolean" ? m.ok : null, why: str(m.why, 400) }, v: isStr(j && j.v) ? j.v : null, rows };
   }
-  /** A live Eureka: a pane that exists (running, exited or closing); "waiting" is an owner with no pane yet. */
+  /** A live Eureka: a pane that exists (running, exited or stopped); "waiting" is an owner with no pane yet. */
   function isLive(row) { return row.state !== "waiting"; }
   /** The header line: `N/6 live · memory ok` or `· memory low: <why>`. */
   function headLine(rows, max, memory) {

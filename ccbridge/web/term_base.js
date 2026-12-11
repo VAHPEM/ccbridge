@@ -268,6 +268,10 @@
     let j = null;
     try { j = JSON.parse(data); } catch (e) { return null; }
     if (j && j.type === "exit") return { type: "exit", code: Number.isInteger(j.code) ? j.code : null };
+    if (j && j.type === "size") {                  // a stopped pane's replay: the size it was drawn at (termframe)
+      const cols = clampSize(j.cols), rows = clampSize(j.rows);
+      return cols !== null && rows !== null ? { type: "size", cols, rows } : null;
+    }
     return null;
   }
   /** get(name) -> a CSS variable's value; the xterm theme from the board's variables (fallbacks for bad values). */
@@ -296,7 +300,8 @@
         t.loadAddon(fit);
         t.open(elem);
         return {
-          write(b) { t.write(b); },
+          write(b, done) { t.write(b, done); },     // done: once xterm parsed it (a resize must wait for that)
+          resize(cols, rows) { t.resize(cols, rows); },
           onData(fn) { const d = t.onData(fn); return () => { if (d && d.dispose) d.dispose(); }; },
           fit() { try { fit.fit(); } catch (e) { /* not laid out yet */ } return { cols: t.cols, rows: t.rows }; },
           reset() { t.reset(); },

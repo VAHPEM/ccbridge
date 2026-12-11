@@ -5,7 +5,7 @@ or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Termina
 {"repo": K, "max", "memory": {"ok": bool|null, "why"}, "eurekas": [row], "v"}; without: the same rows for every
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |
-closing | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
+stopped | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
 (60 chars), "created"}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
 input_required, or null, "name": the card's title (`eureka_names.name`), "current_label": "REQ-<n>: <title>" of
 `current`, or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
@@ -117,7 +117,8 @@ def _req_row(r):
 
 
 def _state(d):
-    """running / exited / closing of a live pane dir `d`, without creating or writing anything."""
+    """running / exited / stopped of a live pane dir `d`, without creating or writing anything. "stopped": its host
+    is gone after a stop (Stop all, a stop); a close forgets the dir in the same call, so no row waits "closing"."""
     s = termsess.connect(d)
     if s is not None:
         s.close()
@@ -125,7 +126,7 @@ def _state(d):
     st = termsess.read_state(d)
     if termsess._lives(termsess._host(st), d) is not False:
         return "running"
-    return "closing" if st.get("state") == "stopped" else "exited"   # stopped: a close under way (stop, then forget)
+    return "stopped" if st.get("state") == "stopped" else "exited"
 
 
 def rows(cfg, key, rp, reqs):

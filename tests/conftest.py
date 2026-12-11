@@ -89,6 +89,17 @@ def _no_host_bridges(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_memory(request, monkeypatch):
+    """The Mac's memory (`bootinfo.memory_ok`: real sysctl) is the host's: the Eureka scheduler's and boot restore's
+    memory guard says "enough" by default, so no result depends on this machine's free memory (a test of the guard
+    patches it to False / None itself; `tests/test_bootinfo.py` tests the real function)."""
+    if request.module.__name__.rpartition(".")[2] == "test_bootinfo":
+        return
+    from ccbridge import bootinfo
+    monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg=None: (True, "test: the Mac's memory is not read"))
+
+
+@pytest.fixture(autouse=True)
 def _no_runs_writer(monkeypatch):
     """The board's runs writer (`webwriter`) serves a snapshot up to `EVERY` s old: tests that change a file and ask
     at once expect the change, so every request builds unless a test turns it on (`tests/test_runs_writer.py`)."""

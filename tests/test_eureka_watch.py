@@ -34,6 +34,13 @@ def eureka(repo):
 
 
 class WatchBase(EurekaBase):
+    def setUp(self):
+        super().setUp()
+        from ccbridge import bootinfo           # the scheduler's memory guard: never this Mac's real memory
+        p = mock.patch.object(bootinfo, "memory_ok", lambda cfg: (True, "swap free 9000 MB, memory free 50%"))
+        p.start()
+        self.addCleanup(p.stop)
+
     def queued(self, *more, repo=None, req=None):
         """A task created while no slot is free (queued, no job)."""
         cfg = dict(config.load(), max_parallel=0)
@@ -150,6 +157,7 @@ class UntakenBusy(WatchBase):
         d.mkdir(parents=True, exist_ok=True)
         started = time.time() - 600
         jobs.write_json(d / "state.json", {"repo": os.path.realpath(self.repo), "started": started})
+        jobs.write_json(d / "role.json", {"role": "eureka", "repo": os.path.realpath(self.repo)})   # listed
         jobs.write_json(d / "activity.json", {} if turn is None else {"turn": started + turn})
         return mock.patch.object(orch_base, "_known_pane_hosts", return_value={4242: (d, "tag", "start")})
 
@@ -216,6 +224,10 @@ def open_req(repo, rid="REQ-90"):
 class EurekaPaneWaitsForWiring(WatchBase):
     """`req new` / `eureka_pane.ensure_open` while a checkout-mode task is open on the repo: the pane is not opened;
     the Factory gets ONE `req_wiring` line (watch) and tick's NEEDS YOU line; tick opens the pane once the task ended."""
+
+    def setUp(self):
+        super().setUp()
+        self.ensure_open.stop()                          # the real one: its wiring check is under test
 
     def test_eureka_pane_waits_for_wiring_watch_line_tick_and_open_after_end(self):
         from ccbridge import eureka_pane

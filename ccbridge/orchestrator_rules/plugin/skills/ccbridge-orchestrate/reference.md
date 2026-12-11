@@ -123,3 +123,7 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
 - zsh: keep a test list in an array, `F=(a b); pytest "${F[@]}"`; a plain variable is not word-split (pytest ran nothing).
 - `auto_round` (`orch_auto`) in another pane's tick may apply a review task of yours: expected, not a foreign orchestrator.
+- A task's CLAUDE.md change is one byte-neutral map-row edit (detail in docs/); bring main in right before `merge enqueue`.
+- Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
+- A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
+- An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.

@@ -1170,3 +1170,45 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   --line-buffered` stage (one bare or double-quoted pattern, no `$`/backtick) and a trailing `; echo TEXT`, nothing
   else; an idle restored pane owning open tasks / plans (`termrecord.owns_open`) gets a wake-up message.
   `tests/test_watch_filtered_restore.py` (`filtered_watch`, `restore_owner_wake`).
+
+## Restart recovery run (10-11 Dec 2026)
+- **A task that edits CLAUDE.md conflicts with every concurrent merge that touches it.** W2-T2 (t1211-001841) needed two
+  extra merge rounds (main 0e6b88c, then 8ce993c). **Rule:** a CLAUDE.md change is one map-row edit, byte-neutral at the
+  12288-byte cap; detail goes to `docs/ARCHITECTURE.md`; bring main in right before `merge enqueue`.
+- **Check scripts count the wrong bytes.** `wc -c CLAUDE.md` in a wired worktree includes beacon's worker-rules block
+  (16 KB) and fails. **Rule:** use `tests/test_claude_md.py` (size without the beacon block). Globbing every test that
+  mentions CLAUDE.md (12 files) takes minutes and passes `verify_timeout` (100 s); the files that read CLAUDE.md are
+  `test_claude_md`, `test_log_docs`, `test_log_orch_docs`, `test_orchestrator_rules_lean`.
+- **A hook added to `tick` must not spawn a process.** W3-T5's recover hook read the boot time with `sysctl`; that broke
+  `tests/test_board_subprocess_count.py` (11 > 10 calls), and only the merge queue's whole suite caught it.
+  **Rule:** `bootinfo.boot_ts` reads `kern.boottime` with ctypes `sysctlbyname` (`bootinfo._ctypes_boottime`), the
+  `sysctl` command only as a fallback; cached 60 s.
+- **Recovery facts** (checked on main):
+  - Lost jobs resume once per boot (`recover.py`, `recover_jobs.py`), trigger `auto: lost-after-restart`, capped by
+    `recover_max_in_row`.
+  - Recover and pane restore (`termrestore`) share one boot hold: boot.json `hold_until` / `held` / `go`.
+  - The orphan rule (`orch_owner.orphaned`): app owner silent 60 min (`orphan_app_silence_min`); pane owner: host gone
+    and slot silent 120 min (`orphan_pane_silence_min`); an owner last seen before this boot gets a grace of 45 min
+    (`orphan_boot_grace_min`). These are REQ-35's interim values; re-measure planned ~18 Dec (idea I-7).
+  - `plan adopt` works only inside the same repo, and the old owner's writes are then refused (`orch_adopt.py`).
+    `plan next` sets the plan's next action.
+- **An app-chat orchestrator needs an identity on every command.** One that ran ccbridge commands without
+  `CCBRIDGE_ORCH` for 90 min saw its own plan listed as orphaned in boot.json's recover record (app 60 min, boot
+  grace 45). **Rule:** `CCBRIDGE_ORCH=app:<name>` on EVERY command, and refresh `plan next` and `orch status --repo` at
+  every check-in.
+- **Observed on the real restart of 11 Dec 08:22:**
+  - The merge queue re-ran the interrupted batch b172 from the start as b173 (the runner was gone after boot). The
+    W2-T3 ff-gap path was not needed: the batch had not fast-forwarded.
+  - Pane restore brought panes back one at a time and held the rest while the queue's whole suite ran ("a whole test
+    suite runs"). The queue ran batch after batch, so at 09:31 (over an hour after the 08:22 restart) 7 of 9 panes
+    were still pending. W5-T8 (merged, 2f98bf5, 11 Dec) makes the queue wait up to `mergeq_restore_wait_max_min` (20) before a
+    new batch while a restore is pending. Eureka REQ-40 adopted the same rule (a 40 min cap gave the same numbers).
+    Open: whether a fallback is needed (restore ignores the suite guard once the cap runs out), measured at the next
+    real boots; and `term restore --go` does not lift the suite guard (handed to the stop-all / restart-all plan).
+  - The interrupted job of t1211-062645 was continued by its restored owner pane at 09:12, before the recover pass was
+    on main (merged 09:28). `ccbridge recover --dry-run` on main then said "nothing lost by the restart".
+  - A real orphan showed on the board at once: plan t1206-162318 (mast G-10, owner `legacy-unknown`, silent 3 days).
+- **A spec-overriding answer goes into spec.md too.** An independent reviewer sees only the spec and the diff, not the
+  orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
+  DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
+  refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.

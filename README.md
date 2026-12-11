@@ -833,6 +833,12 @@ Eureka answers the questions that evidence can settle. Each repo gets its own Eu
 usual orchestrator) asks it through **requests** (REQs) and acts on the answers. Data lives in `~/.ccbridge/eureka/`.
 The design and the exact contract are in [docs/design/EUREKA.md](docs/design/EUREKA.md).
 
+**Per owner.** Each orchestrator (a pane, an app chat) has its own Eureka, and one shared Eureka keeps the REQs
+without a known owner. `req new --owner NAME` (or `--as app:NAME`) sets the owner; `req list --mine` lists yours;
+`ccbridge eureka open --repo R --owner NAME` opens one by hand. At most `eureka_max` (default 6) Eurekas run per
+repo; when the limit or low memory holds one back, the Factory sees `req_eureka_wait` and it opens by itself. Ve
+sees them all in the board's **Eureka tab** (next to Terminal), not in the Terminal tab.
+
 **Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
 rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
 (functional scope, data, interaction and UX, non-functional, integration, success measurement) is Missing. Each answer

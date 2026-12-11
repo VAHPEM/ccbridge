@@ -43,6 +43,12 @@ class EurekaBase(TaskBase):
                                lambda cfg, r, owner=None: self.panes.append(r) or "Eureka pane of repo: running")
         p2.start()
         self.addCleanup(p2.stop)
+        from ccbridge import eureka_pane          # tick's scheduler round opens through it: no real hosts either
+        self.opened = []
+        self.ensure_open = mock.patch.object(eureka_pane, "ensure_open",
+                                             lambda cfg, r, pid=7: self.opened.append((r, pid)) or "running")
+        self.ensure_open.start()
+        self.addCleanup(self.ensure_open.stop)
         self.files = self.tmp / "files"
         self.files.mkdir()
 
@@ -131,7 +137,8 @@ class AfterTests(EurekaBase):
         from ccbridge import cli_watch
         lines = []
         cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
-        self.assertFalse(any(t.id in ln for ln in lines), lines)
+        started = [ln for ln in lines if t.id in ln and "req_eureka_wait" not in ln]   # its wiring holds the Eureka
+        self.assertFalse(started, lines)
         code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
         self.assertEqual(code, 2, err)
         self.assertIn(f"waits for {rid}", err)

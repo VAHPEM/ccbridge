@@ -112,12 +112,15 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
 
 
 def _open_pane(cfg, repo, owner=None) -> str:
-    """`owner` is ignored until W2-T5 (the scheduler opens per-owner Eurekas): the shared pane 7 opens."""
-    from . import eureka_pane
+    """The scheduler's round for the repo (`eureka_sched.round`, after the REQ is written, outside `reqs_lock`); its
+    last line is the owner's: `Eureka of owner X: running | waiting: <why>` (the shared one: `Eureka pane of R: ..`)."""
+    from . import eureka_sched
     try:
-        return f"Eureka pane of {os.path.basename(repo)}: {eureka_pane.ensure_open(cfg, repo)}"
-    except eureka_pane.PaneError as e:
-        return f"WARNING: no Eureka pane: {e} (`ccbridge eureka open --repo {repo}` once fixed)"
+        lines = eureka_sched.round(cfg, repo, owner=owner)
+    except Exception as e:  # noqa: BLE001 - the REQ is written: a warning, never a failed `req new`
+        more = f" --owner {owner}" if owner else ""
+        lines = [f"WARNING: no Eureka pane: {e} (`ccbridge eureka open --repo {repo}{more}` once fixed)"]
+    return "\n".join(lines) or f"Eureka pane of {os.path.basename(repo)}: no open REQ"
 
 
 # --- transitions --------------------------------------------------------------------------------
@@ -131,6 +134,7 @@ def _from(rid, want, what):
 
 def req_take(req_id) -> dict:
     rid = store.resolve_req(req_id)
+    eureka_role.own(rid, "req take")        # a Eureka: its owner's REQ, oldest first, one at a time
     return store.transition(rid, "working", "eureka", "req take", _check=_from(rid, "submitted", "take"))
 
 
@@ -170,8 +174,8 @@ def req_cancel(req_id, why, actor) -> dict:
 def req_rule(req_id, rule_text) -> str:
     """Lock the decision rule of an open REQ (once; an experiment needs one, a discovery may lock one for the tests it
     runs, C2); submitted -> working. -> sha256 of rule.json."""
-    eureka_role.require("eureka", "req rule")
     rid = store.resolve_req(req_id)
+    eureka_role.require("eureka", "req rule", rid)
     try:
         rule = json.loads(rule_text or "")
     except ValueError as e:
@@ -242,8 +246,8 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
     `continue` (stopping early, on budget, may always be inconclusive); adopt / reject while it says `continue` (an
     intermediate look that did not decide) need the override too. Method judgment: no analysis; `evidence` (what was
     shown, who judged, the choice) is copied to evidence/judgment.md and the verdict is free."""
-    eureka_role.require("eureka", "req result")
     rid = store.resolve_req(req_id)
+    eureka_role.require("eureka", "req result", rid)
     if verdict not in VERDICTS:
         raise OrchestratorError(f"--verdict must be one of {', '.join(VERDICTS)}")
     _text(result_md, "result.md")
@@ -385,37 +389,49 @@ def req_show(req_id) -> dict:
 
 
 # --- the pane -----------------------------------------------------------------------------------
-def eureka_open(cfg, repo, owner=None) -> str:
-    # open / close / restart: `owner` (--owner X, None = --shared) is parsed and passed, ignored until W2-T5 / W1-T2
+def _pane_of(repo, owner):
+    """(real repo, pid, line label, noun) of the Eureka of `owner` (--owner X; None = --shared, pane 7):
+    `eureka_ids.of_owner`; an `e:` pane opens only once the role gate knows owners, else the board refuses it."""
+    from . import eureka_ids, eureka_sched
     real = _repo(repo)
-    from . import eureka_pane
     try:
-        return f"Eureka pane of {os.path.basename(real)}: {eureka_pane.ensure_open(cfg, real)}"
+        pid = eureka_ids.of_owner(owner)
+    except ValueError as e:
+        raise OrchestratorError(f"refused: {e} (owners: <repo>/p<1-6> or app:<name>)")
+    noun = "Eureka pane" if owner is None else f"Eureka of owner {owner}"
+    return real, pid, eureka_sched.label(real, owner), noun
+
+
+def eureka_open(cfg, repo, owner=None) -> str:
+    real, pid, name, noun = _pane_of(repo, owner)
+    from . import eureka_pane, eureka_sched     # the limit and memory guard hold for a manual open too
+    try:
+        return f"{name}: {eureka_sched.open_one(cfg, real, owner)}"
     except eureka_pane.PaneError as e:
-        raise OperationFailed(f"no Eureka pane for {real}: {e}")
+        raise OperationFailed(f"no {noun} for {real}: {e}")
 
 
 def eureka_restart(cfg, repo, owner=None) -> str:
-    real = _repo(repo)            # the page's Restart, from the CLI (resume); a board refusal: OrchestratorError
+    real, pid, name, noun = _pane_of(repo, owner)     # the page's Restart from the CLI (resume)
     from . import eureka_pane
     try:
-        return f"Eureka pane of {os.path.basename(real)}: restarted ({eureka_pane.restart(cfg, real)})"
+        return f"{name}: restarted ({eureka_pane.restart(cfg, real, pid)})"
     except eureka_pane.Refused as e:
         raise OrchestratorError(f"refused: {e}")
     except eureka_pane.PaneError as e:
-        raise OperationFailed(f"could not restart the Eureka pane of {real}: {e}")
+        raise OperationFailed(f"could not restart the {noun} of {real}: {e}")
 
 
 def eureka_close(cfg, repo, force=False, owner=None) -> str:
-    real = _repo(repo)
-    still = [r["id"] for r in req_list(real, open_only=True)]
+    real, pid, name, noun = _pane_of(repo, owner)
+    from . import eureka_pane                   # REQs this Eureka works (`mine`)
+    still = [r["id"] for r in req_list(real, open_only=True) if eureka_pane.mine(r, pid)]
     if still and not force:
         raise OrchestratorError(f"refused: open REQs on {real}: {', '.join(still)} (--force closes the pane anyway)")
-    from . import eureka_pane
     try:
-        return f"Eureka pane of {os.path.basename(real)}: {eureka_pane.close(cfg, real)}"
+        return f"{name}: {eureka_pane.close(cfg, real, pid)}"
     except eureka_pane.PaneError as e:
-        raise OperationFailed(f"could not close the Eureka pane of {real}: {e}")
+        raise OperationFailed(f"could not close the {noun} of {real}: {e}")
 
 
 def link_task(req_id, task_id, waits=False) -> None:

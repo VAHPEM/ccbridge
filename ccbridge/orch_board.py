@@ -203,8 +203,20 @@ def _req_states():
 
 def _eurekas(states):
     """The REQs whose `--req` tasks' items are Eureka's, not the Factory's: open and not req:nopane. A terminal REQ
-    is never one: `nopane_reqs` holds open REQs only, so nobody else would show its task's items."""
-    return {rid for rid, state in states.items() if state in eureka_store.OPEN} - orch_reqtasks.nopane_reqs()
+    is never one: `nopane_reqs` holds open REQs only, so nobody else would show its task's items. A REQ is Eureka's
+    only while its owner's Eureka pane host lives (owner null: the shared pane 7; another owner's never counts)."""
+    out = {rid for rid, state in states.items() if state in eureka_store.OPEN} - orch_reqtasks.nopane_reqs()
+    if out:
+        live = _live_eurekas()
+        out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out
+                and ("eureka", os.path.realpath(r.get("repo") or ""), r.get("owner") or None) not in live}
+    return out
+
+
+def _live_eurekas():
+    """{("eureka", repo realpath, owner)} of the live Eureka pane hosts (owner None: the shared pane 7)."""
+    from . import eureka_role, orch_base
+    return {eureka_role._pane_role_owner(d) for d, _t, _s in orch_base._known_pane_hosts().values()}
 
 
 def token_audit_step(cfg):
@@ -225,7 +237,7 @@ def board_items(cfg, include_done=3, factory=None):
     being Eureka's during a `--wait` is new. `board` passes False: it lists every item."""
     with jobs.ps_snapshot():
         if factory is None:
-            factory = orch_reqtasks.caller()[0] != "eureka"
+            factory = orch_reqtasks.caller()[0] == "factory"
         return _board_items(cfg, include_done, factory)
 
 
@@ -359,9 +371,9 @@ def tick_items(cfg, window=True, only=None):
     with jobs.ps_snapshot():
         factory = only is None
         if factory:
-            role, repo = orch_reqtasks.caller()
-            if role == "eureka":
-                factory, only = False, orch_reqtasks.req_task_filter(repo)
+            role, repo, owner = orch_reqtasks.caller_owner()
+            if role != "factory":       # a Eureka: its owner's --req tasks; "eureka?": none
+                factory, only = False, orch_reqtasks.req_task_filter(repo if role == "eureka" else None, owner)
         return _tick_items(cfg, window, only, factory)
 
 
@@ -432,6 +444,6 @@ def eureka_attention(cfg) -> list:
     """The Factory's REQ / goal items of tick: every one `watch` delivers (`orch_reqtasks.eureka_items`, `req_done`
     until acked); none for an Eureka caller. Their `lines` stay watch's own (`watch` reads these items first).
     `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
-    if orch_reqtasks.caller()[0] == "eureka":
+    if orch_reqtasks.caller()[0] != "factory":
         return []
     return orch_reqtasks.eureka_items(cfg, "factory")

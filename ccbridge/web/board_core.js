@@ -5,7 +5,7 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { MORPH_ATTRS, POLL_MS, LIVE_QUIET, isStr, validRunId, runApi, safeHref, nextDelay, isRunning, normalizeEureka, normalizeRuns, normalizeGraph,
-    applyDelta, parseRoute, takeSecret, routeHash } = B;
+    applyDelta, parseRoute, takeSecret, refRoute, routeHash } = B;
 
   B.parts.push(function (A) {
     const { env } = A;
@@ -219,6 +219,7 @@
       S.usage = n.usage;
       S.termWaiting = n.termWaiting;
       S.termQuiet = n.termQuiet;
+      if (refRoute(S.route, S.runs, S.byId)) applyRoute();    // a short ref the page could not name before the runs came
     }
     async function pollEureka() {
       const r = await fetchJSON("/api/eureka.json");
@@ -285,6 +286,7 @@
       }
       S.errors = ok ? 0 : S.errors + 1;
       banner();
+      if (A.controlTick) A.controlTick();               // the header's Stop / Restart all: at most once per 5 s (control.js)
       if (!S.dirty && S.shown) {                          // else it is rendered anyway
         const shown = A.shownNow();
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);
@@ -381,7 +383,9 @@
     function applyRoute() {
       grabSecret();
       const prev = S.route;
-      const r = parseRoute(win.location.hash);
+      let r = parseRoute(win.location.hash);
+      const byRef = refRoute(r, S.runs, S.byId);          // `#/r/<repo>/plan/P3`: the page of its id, whose URL shows it
+      if (byRef) { win.history.replaceState({ k: entryKey }, "", routeHash(byRef)); r = parseRoute(routeHash(byRef)); }
       S.route = r;
       if (S.rdlg && A.pageOfRoute(prev) !== A.pageOfRoute(r)) S.rdlg.done();
       if (S.dlg && S.dlg.from !== A.pageOfRoute(r)) { S.dlg = null; A.dropDlg(); }

@@ -110,7 +110,7 @@ def test_orchlog_ui_who_table_and_conversation_rows(data):
     assert {e for _c, e in out["rows"]} == {"false"}
     assert out["subj"] == ["please hold the mac-desktop resource", LONG.strip()[:119] + "…",
                            "<b>collide</b> on shop/a.py"]
-    assert out["people"][:3] == ["alpha/p1, beta/p2, repo:gamma", "app:shop, alpha/eureka", "ccbridge, all"]
+    assert out["people"][:3] == ["alpha · pane 1, beta · pane 2, repo:gamma", "app shop, alpha · Eureka", "ccbridge, all"]
     assert out["marks"] == ["message", "URGENT", "message", "heads-up"]
     assert out["count"] == [" · 3 messages", " · 1 message", " · 1 message"]
     assert out["wait"] == []                                             # beta/p2 replied in the thread
@@ -141,9 +141,9 @@ def test_orchlog_ui_open_a_thread_escaped_and_close(data):
     """, data)
     o = out["opened"]
     assert o["path"] == "/api/term/logs/orch/all?thread=" + _enc(mid(1)) and o["box"] == 1 and o["exp"] == "true"
-    assert o["from"] == ["alpha/p1", "beta/p2", "alpha/p1"]                 # oldest first
-    assert o["to"] == ["beta/p2", "alpha/p1, repo:gamma", "beta/p2"]
-    assert o["re"] == ["↳ re alpha/p1", "↳ re beta/p2"]
+    assert o["from"] == ["alpha · pane 1", "beta · pane 2", "alpha · pane 1"]                 # oldest first
+    assert o["to"] == ["beta · pane 2", "alpha · pane 1, repo:gamma", "beta · pane 2"]
+    assert o["re"] == ["↳ re alpha · pane 1", "↳ re beta · pane 2"]
     assert o["texts"] == ["please hold the mac-desktop resource\nuntil the merge queue ran", XSS, "ok, after you"]
     assert o["tags"] == []
     assert out["kept"] == 1 and out["closed"] == 0

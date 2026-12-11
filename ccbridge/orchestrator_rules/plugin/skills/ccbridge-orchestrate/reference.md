@@ -90,6 +90,18 @@ A brief (Goal / Context / Scope / Targets / Done when / Hints) and
 ## 11. What a rename does from the repo's own pane
 A detached helper stops the repo's panes, moves the folder and migrates pane state and conversations.
 
+## 16. Heads-ups between orchestrators
+- One thread per collision: the first heads-up for two tasks (per kind) is its root; a later one in the same thread
+  names only what is new (new shared files, a new hold). The root's `needs_reply` lists both owners; any message of
+  yours in the thread (`orch msg <other> "..." --re <any message of it>`; the options go anywhere) answers it. Until
+  then `tick`, `watch` and `orch inbox` show `reply needed: <subject>`; after `heads_up_reply_min` (15) minutes one
+  reminder, then one every `heads_up_reply_repeat_min` (60), until both answered or one task closed.
+- An agreement is between orchestrators; the merge queue and the start arbiter (plan priority, aging 30 min, FIFO
+  inside a level) still run in their own order: the one that waits does not `task continue` or
+  `merge enqueue` before its turn, and brings main in after, as agreed.
+- *Slot wait* (your task waited `heads_up_slot_wait_min` for a job slot, or you run most slots): information only,
+  one thread per owner. Never about two tasks of one owner, plans, review copies or closed tasks.
+
 ## 14. Eureka pane trouble
 `req_nopane`: `ccbridge eureka open --repo R`. `req_untaken` (quiet if it ran a turn and works another REQ): a trust
 or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart
@@ -133,3 +145,8 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
 - A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
 - An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.
+- App-chat: run `orch inbox` alone, never chained after `tick` in one shell call (the unread count is consumed, no text shows).
+- `task continue` when all remaining problems are `blocked` starts a job that ends in 0 s: `ccbridge reopen <task> P<n> --why ...` first.
+- A small low-severity fix on a risk path after two reviews: `review skip <task> --why "..."`, not a third review; a pinned demo that now prints DEFECT after a legitimate later fix: note it, rely on the replacing test.
+- A merged-main verify includes `tests/test_claude_md.py`; a task needing no CLAUDE.md change keeps main's file exactly. Two same-plan tasks sharing a file: expect a queue conflict for the second, or give the file to one task.
+- Names: `ccbridge names backfill` once after a store change; never put "T5:" in a title; `ccbridge rename` a plan once settled. Machine-read line phrases stay as they are, names are added around them.

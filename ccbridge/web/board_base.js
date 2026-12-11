@@ -84,6 +84,19 @@
     const s = str(t).replace(STEP_PREFIX_RE, "").replace(WAVE_PREFIX_RE, "");
     return s || str(t);
   }
+  /** A run's name as the board shows it: `names.label` from runs.json ("P3 · T2: <title>"; `repo`: a view mixing
+   *  repos, "ccbridge P3 · T2: <title>"), never made here; an older server without labels: its title. */
+  function runName(r, repo) {
+    if (!r) return "";
+    const l = repo ? r.label_repo : r.label;
+    return isStr(l) && l ? l : stripTitle(r.title) || str(r.id);
+  }
+  /** A ledger node's short name in run `r` (a plan's step S<n>, a task's checklist problem C<n>: runs.json `steps`),
+   *  else its id. */
+  function nodeName(r, id) {
+    const s = r && r.steps && hasOwn(r.steps, id) ? r.steps[id] : null;
+    return isStr(s) && s ? s : str(id);
+  }
   function runApi(id) { return validRunId(id) ? "/api/run/" + encodeURIComponent(id) + ".json" : null; }
   function safeHref(h) { return isStr(h) && HREF_RE.test(h); }
   /** The pause before the next poll: the backoff after failures, else LIVE_POLL_MS while a run runs (`live`), else POLL_MS. */
@@ -238,7 +251,7 @@
   Object.assign(B, { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, PAGE_ROWS, HOME_ROWS,
     COL_MAX, CLI_HINT_RE, MORPH_ATTRS, KINDS, SIDES, NEED_KINDS, CLOSED_RUN, hasOwn, isStr, isObj, str, count, num,
     byPid, validRunId, validProblemId, validProject, iconClass, runIcon, words, statusWord, nodeWord, parseWave,
-    POLL_MS, LIVE_QUIET, stripTitle, runApi, safeHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
+    POLL_MS, LIVE_QUIET, stripTitle, runName, nodeName, runApi, safeHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
     fmtTokens, normTokens, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE, usageRows,
     sparkLevels, progressText, shortHome });
 })();

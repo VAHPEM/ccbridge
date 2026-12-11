@@ -21,6 +21,7 @@ from test_tasks import TaskBase, git  # noqa: E402
 from ccbridge import (  # noqa: E402
     cli, config, eureka_store as store, jobs, orch_base, orch_reqs, orch_reqtasks, orchestrator, resources, tasks
 )
+from ccbridge import orch_board  # noqa: E402
 
 RULE = {"primary": {"metric": "wall_s", "direction": "lower", "min_effect": "10%"},
         "guardrails": [{"metric": "fail_rate", "direction": "lower", "max_regression": 0.05}],
@@ -202,7 +203,7 @@ class AfterTests(EurekaBase):
         from ccbridge import cli_watch
         lines = []
         cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
-        self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
+        self.assertFalse(any(ln.startswith(orch_board.named(t.id)) for ln in lines), lines)
         self.assertTrue(any("req_done" in ln and "waiting tasks start after `req ack`" in ln for ln in lines), lines)
         code, _o, err = self.run_cli("task", "continue", t.id, "--no-window")
         self.assertEqual(code, 2, err)

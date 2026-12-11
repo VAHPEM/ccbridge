@@ -70,7 +70,7 @@ def event_line(item, sig):
         what = next((jobtokens.watch_text(tid, p.strip(), LINE_MAX) for p in att.split(";")
                      if p.strip().startswith("token alert") and key in p), f"token alert: `ccbridge task show {tid}`")
     elif kind in ("audit", "auto"):      # token audit (`tokaudit_tick`) / the automatic round (`orch_auto`)
-        return _cut(att if kind == "audit" else f"{tid}: {att}")
+        return _cut(att if kind == "audit" else f"{orchestrator.orch_named(tid)}: {att}")
     elif kind == "state":
         st = rest.split(":", 1)[0]
         if st in ("queued", "waiting_req"):
@@ -86,7 +86,7 @@ def event_line(item, sig):
             what = f"{st}: {_state_part(att) or 'needs the orchestrator'}"
     else:
         what = f"{sig}: {att}"
-    return _cut(f"{tid}: {what}")
+    return _cut(f"{orchestrator.orch_named(tid)}: {what}")
 
 
 def _state_part(att):
@@ -141,7 +141,8 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     task_ids, plan_ids = set(task_ids), set(plan_ids)
     state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller(),
-             "reqs": set(req_ids), "me": orchestrator.orch_identity(), "msg_mark": None, "msg_seen": set()}
+             "reqs": set(req_ids), "me": orchestrator.orch_identity(), "msg_mark": None, "msg_seen": set(),
+             "reply_seen": set()}
     n = 0
     while True:
         n += 1
@@ -171,7 +172,8 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
 
 def _messages(state, out):
     """One line per message to the watching orchestrator (`orch_comm`): the unread ones in the first round, then each
-    new one, never twice in this process. Reads from a byte offset; marks nothing read (`orch inbox` does)."""
+    new one, never twice in this process. Reads from a byte offset; marks nothing read (`orch inbox` does). Then a
+    `reply needed:` line per collision thread waiting for its answer: once per thread, again after each reminder."""
     me = state.get("me")
     if not me or me == "unknown":
         return
@@ -182,6 +184,10 @@ def _messages(state, out):
         if m["id"] not in state["msg_seen"]:
             state["msg_seen"].add(m["id"])
             out(_cut(orchestrator.orch_msg_line(m)))
+    for p in orchestrator.orch_pending(me):     # a collision thread waiting for my answer: once, again per reminder
+        if (p["root"], p["reminders"]) not in state["reply_seen"]:
+            state["reply_seen"].add((p["root"], p["reminders"]))
+            out(_cut(orchestrator.orch_reply_line(p)))
 
 
 def _round(cfg, task_ids, plan_ids, state, window, out):
@@ -247,7 +253,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
             st = t.status()
             if st in tasks.FINAL and t.id not in finished and t.id not in merging:
                 finished.add(t.id)
-                out(_cut(f"{t.id}: task {st}"))
+                out(_cut(f"{orchestrator.orch_named(t.id)}: task {st}"))
         if not (mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids)):
             return False
         over.append("every watched task is finished")

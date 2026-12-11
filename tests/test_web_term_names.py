@@ -87,10 +87,11 @@ class PlansPanel(unittest.TestCase):
           d.byClass("dplan")[0].click(); await t.settle();
           return {secs, tags, one: txt(t.dlg().byClass("dtitle")[0])};
         """ % (self.LABELS % '"%s"' % PLAN))
-        self.assertEqual(out["secs"], [[["pl:" + PLAN, "P4: Run board <b>x</b>", "P4: Run board <b>x</b>"]],
-                                       [["pl:t1126-100002-plan-old-2", "P3: Old plan 2", "P3: Old plan 2"],
-                                        ["pl:t1126-100000-plan-old-0", "P1: Old plan 0", "P1: Old plan 0"],
-                                        ["pl:t1126-100001-plan-old-1", "P2: Old plan 1", "P2: Old plan 1"]]])
+        row = lambda i, lab: ["pl:" + i, lab, lab + " (" + i + ")"]        # the hover adds the full id (P49 · T4)
+        self.assertEqual(out["secs"], [[row(PLAN, "P4: Run board <b>x</b>")],
+                                       [row("t1126-100002-plan-old-2", "P3: Old plan 2"),
+                                        row("t1126-100000-plan-old-0", "P1: Old plan 0"),
+                                        row("t1126-100001-plan-old-1", "P2: Old plan 1")]])
         self.assertEqual(out["tags"], [0, 0, 0, 0])                      # text only, never markup
         self.assertEqual(out["one"], "P4: Run board <b>x</b>")          # one plan's board: its label as title
 

@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_eureka_tasks import EurekaBase  # noqa: E402
 
 from ccbridge import cli_watch, config, eureka_role, eureka_store as store, jobs, orch_decisions, tasks  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 
 PLAIN = "# Plan\n- [ ] P1 add the endpoint\n  verify: true\n- [ ] P2 pick the cache size\n  note: some note\n"
 
@@ -191,12 +192,12 @@ class TestAlerts(DecisionsBase):
         t, *_ = self.plan("- [ ] P1 decide the threshold\n- [ ] P2 pick the cache\n- [ ] P3 add docs\n")
         self.set_status(t, "P2", "done")
         out = self.tick_out()
-        self.assertIn(f"{t.id}: 1 decision warning(s): `ccbridge plan decisions {t.id}`", out)
+        self.assertIn(f"{orch_board.named(t.id)}: 1 decision warning(s): `ccbridge plan decisions {t.id}`", out)
         self.assertIn(f"decision {t.id}: P1 looks like a decision (decide, threshold)", out)
         self.assertNotIn(": P2 looks", out)
         board = self.ok("board")
         self.assertIn("NEEDS YOU", board)
-        self.assertIn(f"{t.id}: 1 decision warning(s)", board)
+        self.assertIn(f"{orch_board.named(t.id)}: 1 decision warning(s)", board)
         lines = []
         cli_watch.watch(config.load(), rounds=2, window=False, out=lines.append, sleep=lambda s: None)
         mine = [ln for ln in lines if ln.startswith("decision ")]
@@ -232,8 +233,8 @@ class TestAlerts(DecisionsBase):
             return real(t)
         with mock.patch.object(orch_decisions, "read", side_effect=boom):       # any error: that plan only
             board = self.ok("board")
-            self.assertIn(f"{good.id}: 1 decision warning(s)", board)
-            self.assertNotIn(f"{bad.id}: 1 decision warning(s)", board)
+            self.assertIn(f"{orch_board.named(good.id)}: 1 decision warning(s)", board)
+            self.assertNotIn(f"{orch_board.named(bad.id)}: 1 decision warning(s)", board)
 
     def test_tick_no_subprocess_per_plan(self):
         """The warnings read decisions.json and the REQ store only: no ledger call of their own."""

@@ -1127,6 +1127,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** conflicts at merge; every task was inside its own budget but not the sum.
 - **Rule:** each spec gets its byte / line budget; expect a merge-main round (a staged `git merge --no-commit --no-ff main`
   checked by a verify).
+- **Showed up (G-13, 11 Dec):** W3-T5's merge took `ccbridge/orch_board.py` to 453 lines (cap 450); the waiting W2-T5
+  then failed its own line checks on main and needed a catch-up round. **Rule:** a task waiting in the queue re-checks
+  the caps after main moves, before it merges.
 
 ## A Mac restart in the middle of a merge batch
 - **Showed up:** the Mac restarted mid-batch; the next `tick` re-ran the batch, and interrupted review jobs were lost.
@@ -1171,6 +1174,29 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   else; an idle restored pane owning open tasks / plans (`termrecord.owns_open`) gets a wake-up message.
   `tests/test_watch_filtered_restore.py` (`filtered_watch`, `restore_owner_wake`).
 
+## A task that edits `orchestrator_rules/` runs every test that reads those texts (G-13, 11 Dec)
+- **Trap:** trimming `eureka.md` to its 8192-byte cap dropped text that tests pin word for word: the shared token rule
+  (`tokens.md`, "or weaken review"; `tests/test_tokens_rule.py`, 2 tests) and "plain English for a reader who knows no
+  internal ids" (`tests/test_log_rule_plain.py`).
+- **Showed up:** W3-T8's verify ran only 3 rules test files; the orchestrator's own check caught the break.
+- **Rule:** such a task runs every test that reads the texts:
+  `grep -l 'eureka.md\|reference.md\|SKILL.md\|orchestrator_rules\|tokens.md' tests/*.py`; a trim keeps the token rule
+  and the plain-log rule verbatim. Same rule as for CLAUDE.md: every test that reads its text.
+
+## A tab or pane change breaks tests that pin the old layout (G-13, 11 Dec)
+- **Trap:** W3-T7 added a board tab "Eureka" and removed Eureka from the Terminal tab.
+- **Showed up:** merge batch b175 failed on two tab-order pins
+  (`test_board_home_render.py::HomeRender::test_registry_only_repo_row_renders`,
+  `test_log_tab_ui.py::test_log_tab_ui_board_tab_streams_and_text_only`); round 1 had broken pane-7 pins in
+  `test_eureka_integration.py` and `test_term_layout_menu_restart.py`.
+- **Rule:** a task that adds, moves or removes a tab or pane `rg`s `tests/` for the old tab list and pane strings and
+  puts those tests in its write set and its verify.
+
+## Check a limit live without changing the shared config (G-13, 11 Dec)
+- **Trap:** lowering the global `eureka_max` to see the Eureka limit wait also holds back other orchestrators' Eurekas.
+- **Rule:** call the read-only `eureka_sched.why(cfg, repo, owner)` in-process with a changed `cfg` and a fake owner;
+  live pids stay as they are. With `eureka_max=2` it returned "limit (2/2 Eurekas of ccbridge)".
+
 ## Restart recovery run (10-11 Dec 2026)
 - **A task that edits CLAUDE.md conflicts with every concurrent merge that touches it.** W2-T2 (t1211-001841) needed two
   extra merge rounds (main 0e6b88c, then 8ce993c). **Rule:** a CLAUDE.md change is one map-row edit, byte-neutral at the
@@ -1212,3 +1238,33 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   orchestrator's answer to a worker question. 11 Dec, W5-T8: the review flagged the `mergeq_restore_wait_max_min`
   DEFAULTS entry the orchestrator had asked for, an automatic round reverted it, and without it `config._load_user`
   refuses the key (every command exits). **Rule:** add a Round note to spec.md whenever an answer overrides the spec.
+
+## Short names, Log tab Orchestrators, heads-ups (plan P49, 11 Dec 2026)
+- **Heads-up false positives seen live.** A worktree holding a staged `git merge main` was reported as changing main's
+  files (20 files, 3 real); a merged task kept being announced (55 files); two review copies "both change 423 files".
+  **Rule:** a task's files are its own change against current main; closed tasks and review copies never collide.
+- **`orch inbox` after `tick` in one shell call printed nothing useful** (the unread count was consumed with no visible
+  text). **Rule:** run `orch inbox` alone (orchestrator skill, reference.md).
+- **`task continue` on a task whose remaining problems are all `blocked`** starts a job that ends in 0 s.
+  **Rule:** `ccbridge reopen <task> P<n> --why ...` first.
+- **The merge queue reported a CLAUDE.md content conflict twice for one task** while parallel tasks added map rows
+  (CLAUDE.md near its 12288-byte cap). **Rule:** new detail goes to `docs/ARCHITECTURE.md`; resolve by merging main.
+- **A worker's merge of main kept a stale CLAUDE.md map row and appended duplicates** (12912 > 12288 bytes): the
+  orchestrator's merged-main check passed, the merge queue failed. **Rule:** every merged-main verify includes
+  `tests/test_claude_md.py`; a task that needs no CLAUDE.md change keeps main's file exactly.
+- **Two tasks of one plan in one merge batch edited `web/board_dialog.js`:** the queue merged the first, reported a
+  conflict for the second, which then merged main again keeping both. **Rule:** expect it, or give the file to one task.
+- **Names.** Run `ccbridge names backfill` once after a store change (951 dossiers numbered in 0.27 s; a second run
+  numbers 0). Never type "T5:" or "P3:" into a title (labels add the number). Settle a short plan title with
+  `ccbridge rename` once the plan is settled (the pane is named after it).
+- **A worker rewrote a machine-read line** (`<id>: all problems settled` became `T1 (no plan) [<id>] ...`) to lead with
+  the short name: 10 tests broke, and orchestrators grep that phrase. **Rule:** machine-read phrases stay as they are;
+  add names around them (a line prefix, or in parentheses after the phrase).
+- **A table of free text in the Log tab broke short columns letter by letter** on a wide screen. **Rule:** short
+  columns `nowrap`, long ones clamped with the full text on hover. A fake DOM cannot measure layout: a UI layout change
+  gets a live look in Chrome.
+- **Review rounds.** A later fix can legitimately change output a previous review demo pinned (the demo then prints
+  DEFECT though the behaviour is right): note it and rely on the test that replaced it. A small low-severity fix on a
+  risk path after two reviews: `ccbridge review skip <task> --why "..."`, not a third review.
+- **Orchestrators negotiated for real once the rule asked for replies:** another pane answered a collision heads-up
+  first, proposed an order and messaged when its task merged.

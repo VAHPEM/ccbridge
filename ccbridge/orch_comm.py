@@ -5,8 +5,8 @@ Contract (the Log tab reads it; change it only with the orchestrator's consent):
 - `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
   rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
   "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",
-  "text": at most 1000 chars}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read
-  every `messages*.jsonl`).
+  "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...]}. Past `ROTATE_BYTES` it is
+  renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read every `messages*.jsonl`).
 - `status.json`: {identity: {"text", "ts", "last_seen", "repo"}}, `write_json` under `status.lock`.
 - `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to),
   `write_json` under `reads.lock`. Everything addressed to the identity before the mark counts as read.
@@ -24,6 +24,7 @@ from .orch_base import OrchestratorError
 
 TEXT_MAX = 1000
 STATUS_MAX = 200
+SUBJECT_MAX = 120
 ROTATE_BYTES = 5 * 1024 * 1024
 SEEN_EVERY = 60.0               # seconds between two `last_seen` writes of one identity
 MSG = "messages.jsonl"
@@ -89,10 +90,14 @@ def _rotate(d):
             return
 
 
-def append(sender, to, text, *, re=None, urgent=False, kind="msg"):
-    """Append one message under the flock. -> the stored message (dict)."""
+def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None, needs_reply=None):
+    """Append one message under the flock. -> the stored message (dict). `subject` / `needs_reply`: additive."""
     msg = {"v": 1, "id": new_id(), "ts": now_iso(), "from": sender, "to": check_to(to),
            "re": re or None, "urgent": bool(urgent), "kind": kind, "text": check_text(text)}
+    if subject:
+        msg["subject"] = " ".join(str(subject).split())[:SUBJECT_MAX]
+    if needs_reply:
+        msg["needs_reply"] = list(dict.fromkeys(needs_reply))
     d = _dir()
     line = (_dumps(msg) + "\n").encode("utf-8")
     with jobs.locked(d / "messages.lock"):
@@ -105,9 +110,11 @@ def append(sender, to, text, *, re=None, urgent=False, kind="msg"):
     return msg
 
 
-def post(to, text, *, kind="system", urgent=False, re=None):
-    """A message from ccbridge itself (other modules: heads-ups). -> the stored message."""
-    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind)
+def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_reply=None):
+    """A message from ccbridge itself (other modules: heads-ups; a collision's root: `subject`, `needs_reply`, the
+    identities that must answer in its thread). -> the stored message."""
+    return append(orch_ident.SYSTEM, to, text, re=re, urgent=urgent, kind=kind, subject=subject,
+                  needs_reply=needs_reply)
 
 
 def send(to, text, *, re=None, urgent=False):

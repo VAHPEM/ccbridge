@@ -9,9 +9,12 @@ under its derived owner (`orch_owner.derived_owner` / `effective_owner`); each p
 whether it is orphaned (`orch_owner.orphans`, computed once per call), each identity its `orphaned` plan ids, and the
 text starts with an `orphan plans` block. Read-only."""
 import os
+import re
 import time
 
-from . import config, jobs, mergeq, orch_comm, orch_ident, orch_owner, resources, tasks
+from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, resources, tasks
+
+ID_IN_TEXT = re.compile(r"(?<![\w\[-])(?<!· )t\d{4}-\d{6}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 
 SEEN_WINDOW = 24 * 3600
 APP_ALIVE = 30 * 60
@@ -184,6 +187,19 @@ def orphan_block(entries, now):
     return out
 
 
+def named(tid, tail=False):
+    """`orch_board.named` (`P5 · T3 · <id>`): imported late: orch_board -> orch_headsup -> this module."""
+    from .orch_board import named as board_named
+    return board_named(tid, tail)
+
+
+def named_text(text):
+    """A message's text for `orch inbox` / `orch thread`: each numbered task / plan id outside `code` gets its name
+    in front (`P5 · T3 · t1211-...`), so a command quoted in backticks stays copyable."""
+    parts = str(text or "").split("`")
+    return "`".join(p if i % 2 else ID_IN_TEXT.sub(lambda m: named(m.group(0)), p) for i, p in enumerate(parts))
+
+
 def text(entries, me=None, now=None):
     now = time.time() if now is None else now
     if not entries:
@@ -198,20 +214,20 @@ def text(entries, me=None, now=None):
             lines.append(f"  status: {e['status']}" + (f" ({e['status_ts']})" if e["status_ts"] else ""))
         for key in ("plans", "tasks"):
             if e[key]:
-                lines.append(f"  {key}: " + ", ".join(f"{t['id']} {t['state']}" for t in e[key]))
+                lines.append(f"  {key}: " + ", ".join(f"{named(t['id'])} {t['state']}" for t in e[key]))
         if e.get("orphaned"):
-            lines.append("  orphaned: " + ", ".join(e["orphaned"]))
+            lines.append("  orphaned: " + ", ".join(named(o) for o in e["orphaned"]))
         for p in e["plans"]:
             if p.get("next"):
-                lines.append(f'  next ({p["id"]}): "{p["next"]}"')
+                lines.append(f'  next ({named(p["id"])}): "{p["next"]}"')
         if e["jobs"]:
-            lines.append("  jobs: " + ", ".join(f"{j['id']} ({j['task']})" for j in e["jobs"]))
+            lines.append("  jobs: " + ", ".join(f"{j['id']} ({named(j['task'])})" for j in e["jobs"]))
         if e["holds"] or e["waits_for"]:
             lines.append(f"  holds: {', '.join(e['holds']) or '-'}; waits for: {', '.join(e['waits_for']) or '-'}")
         if e["queued"]:
-            lines.append("  queued: " + ", ".join(e["queued"]))
+            lines.append("  queued: " + ", ".join(named(q) for q in e["queued"]))
         if e["merge"]:
-            lines.append("  merge queue: " + ", ".join(f"{m['task']} {m['state']}" for m in e["merge"]))
+            lines.append("  merge queue: " + ", ".join(f"{named(m['task'])} {m['state']}" for m in e["merge"]))
     return "\n".join(lines)
 
 
@@ -228,3 +244,97 @@ def summary(me=None, now=None):
     else:
         line += "; you: unknown (`ccbridge orch --help`)"
     return line
+
+
+# --- collision threads: replies required (README "Orchestrators talk") ------------------------------------------
+# `orch_headsup` keeps one record per collision thread in headsup.json (`threads`: root, ids, owners, answered, tasks,
+# subject, ts, reminders, reminded); `replies` runs inside its locked round (the file's only writer), `pending` reads.
+class _Answers(orch_comm.Reader):
+    """Every message that answers another (`re` set), whoever it is from or to."""
+
+    def __init__(self):
+        super().__init__("", None)
+        self.tags = [b'"re": "']
+
+    def mine(self, m):
+        return isinstance(m.get("re"), str)
+
+
+def _mark_now():
+    """The active message file's end: where the answers' scan starts (nothing before a first thread answers it)."""
+    try:
+        s = os.stat(orch_comm.root() / orch_comm.MSG)
+        return {"ino": s.st_ino, "off": s.st_size}
+    except OSError:
+        return {"ino": None, "off": 0}
+
+
+def _apply(threads, msgs):
+    """Answers into their threads (in place): each joins its thread's ids; its sender, if an owner, has answered."""
+    idx = {mid: k for k, t in threads.items() for mid in t.get("ids") or ()}
+    for m in msgs:
+        k = idx.get(m.get("re"))
+        if k is None or m["id"] in idx:
+            continue
+        t = threads[k]
+        t["ids"] = list(t.get("ids") or ()) + [m["id"]]
+        idx[m["id"]] = k
+        if m.get("from") in (t.get("owners") or ()) and m["from"] not in (t.get("answered") or ()):
+            t["answered"] = list(t.get("answered") or ()) + [m["from"]]
+
+
+def missing(t):
+    return [o for o in t.get("owners") or () if o not in (t.get("answered") or ())]
+
+
+def replies(st, now, cfg, post):
+    """Inside `orch_headsup`'s locked round: answers since the last scan, then the reminders due: the first after
+    `heads_up_reply_min` without an owner's answer, then at most one every `heads_up_reply_repeat_min`."""
+    threads = st["threads"]
+    if not isinstance(st.get("scan"), dict) or not threads:
+        st["scan"] = _mark_now()        # no thread yet: nothing earlier can answer one
+        return
+    msgs, st["scan"] = _Answers().since(st["scan"])
+    _apply(threads, msgs)
+    first, again = cfg.get("heads_up_reply_min", 15) * 60, cfg.get("heads_up_reply_repeat_min", 60) * 60
+    for t in threads.values():
+        miss, last = missing(t), t.get("reminded")
+        if not miss or (now - float(t.get("ts") or now) < first if last is None else now - float(last) < again):
+            continue
+        others = [o for o in t.get("owners") or () if o not in miss] or ["<the other owner>"]
+        n = int(t.get("reminders") or 0) + 1
+        m = post(miss, f"Reminder {n}: {t.get('subject') or 'a collision'}. You have not replied in this thread yet. "
+                       f"Reply now and agree the order: ccbridge orch msg --re {t['root']} {' '.join(others)} "
+                       '"..."', re=t["root"])
+        if m:
+            t["ids"] = list(t.get("ids") or ()) + [m["id"]]
+            t["reminded"], t["reminders"] = now, n
+
+
+def pending(me):
+    """Collision threads still waiting for `me`'s answer (read-only): headsup.json's threads, plus the answers
+    written since its last scan, minus threads one of whose tasks is closed. -> [{"root", "subject", "reminders"}]."""
+    if not me or me == orch_ident.UNKNOWN:
+        return []
+    from . import orch_headsup
+    st = jobs.read_json(config.orch_dir() / orch_headsup.STATE, {})
+    threads = st.get("threads") if isinstance(st, dict) else None
+    mine = {k: dict(t) for k, t in (threads if isinstance(threads, dict) else {}).items()
+            if isinstance(t, dict) and isinstance(t.get("root"), str) and me in missing(t)}
+    if mine and isinstance(st.get("scan"), dict):
+        _apply(mine, _Answers().since(st["scan"])[0])
+    out = []
+    for t in mine.values():
+        if me in missing(t) and not any(
+                tasks.Task(config.tasks_dir() / x).data.get("status") in orch_headsup.CLOSED
+                for x in t.get("tasks") or () if isinstance(x, str) and x and "/" not in x):
+            out.append({"root": t["root"], "subject": t.get("subject") or t["root"],
+                        "reminders": int(t.get("reminders") or 0)})
+    return out
+
+
+def reply_line(p):
+    """`reply needed: <subject> (reminded N times) - ccbridge orch thread <root>`."""
+    r = p.get("reminders") or 0
+    return (f"reply needed: {p['subject']}" + (f" (reminded {r} time{'s' if r > 1 else ''})" if r else "")
+            + f" - ccbridge orch thread {p['root']}")

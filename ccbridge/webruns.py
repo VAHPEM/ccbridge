@@ -245,14 +245,15 @@ def needs_of(run, g, t):
         if isinstance(q, dict):
             out.append(dict(base, kind="question", node=_str(q.get("node")) or None,
                             text=_cut(f"question #{q.get('id')}: {_str(q.get('question'))}")))
-    probs = problems(g)
+    probs, short = problems(g), run.get("steps") or {}       # the node's short name S<n> / C<n> in the text
     for n in probs:
         if n.get("status") == "pending_verification":
             out.append(dict(base, kind="verify", node=_str(n.get("id")) or None,
-                            text=_cut(f"{_str(n.get('id'))} waits for verification: {_str(n.get('title'))}")))
+                            text=_cut(f"{short.get(_str(n.get('id'))) or _str(n.get('id'))} waits for verification: "
+                                      f"{_str(n.get('title'))}")))
         elif n.get("status") == "proposed":
             out.append(dict(base, kind="proposal", node=_str(n.get("id")) or None,
-                            text=_cut(f"{_str(n.get('id'))} proposed, waits for accept / reject: "
+                            text=_cut(f"{short.get(_str(n.get('id'))) or _str(n.get('id'))} proposed, waits for accept / reject: "
                                       f"{_str(n.get('title'))}")))
     st = run["status"]
     if st == "held":            # `tasks.HELD`: a token-audit follow-up nobody has started; board.js words this kind
@@ -402,11 +403,14 @@ def _runs_doc(root, board, now):
                 member.setdefault(tid, run["id"])
     runs, helpers, needs = [], {}, []
     views = plan_views() if any(run["kind"] == "plan" for run, _, _ in rows) else None
+    board.names.start()
     for run, g, t in rows:
         h = t["h"]
         if run["kind"] == "plan":
             run.update(plan_fields(t["id"], t["d"], views))
         run.update(board.counts.get(run["id"], (g,), lambda: graph_counts(g)))
+        run.update(board.names.run(t["id"], run["id"], run["title"]), steps=dict(board.steps.get(
+            run["id"], (g, run["kind"], "\n".join(run["links"])), lambda: webparts.step_names(run["kind"], g, run["links"]))))
         if run["kind"] != "plan":
             run["plan"] = run["plan"] or member.get(run["id"]) or member.get(h["tid"])
             if run["plan"] is None:
@@ -420,10 +424,20 @@ def _runs_doc(root, board, now):
         helpers[run["id"]] = h
         needs += needs_of(run, g, t)
     repos = repos_of(runs, helpers, needs, now, registry())
+    ps = {}                               # a project's plans in `names.plans_order`, per folder newest first
+    for r in runs:
+        if r["kind"] == "plan":
+            ps.setdefault(r["project"], {}).setdefault(r["repo"], []).append((helpers[r["id"]]["tid"], r["id"], r["open"]))
+    for x in repos:                       # several folders of one project: running plans of every folder first
+        fs = ps.get(x["project"], {})
+        order = [i for path, p in fs.items() for i in board.names.plan_order(path, p)]
+        live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
+        x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
     usage = webusage.annotate(root, runs, repos, now, reals)
     from . import termidle                # it imports this module
     used, names = slots(jobs, states)
     board.counts.end()
+    board.steps.end()
     board.forget_gone({f"{jobs}/{n}" for n in names} | {f"{root}/{r['id']}" for r in runs})
     return {"schema": "ccbridge.runs/2", "slots": used, "repos": repos, "runs": runs, "needs": needs,
             "usage": usage, "terminal_waiting": termwait.repo_count(), "terminal_quiet": termidle.quiet_count()}

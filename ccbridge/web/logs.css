@@ -46,5 +46,10 @@ padding:6px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;bo
 .lgsys{color:var(--lgmu);font-style:italic}.lgtext{white-space:pre-wrap;overflow-wrap:anywhere}
 .lgrow.lgth{grid-template-columns:88px minmax(0,1fr);cursor:pointer}.lgsubj,.lgwait{display:block}.lgsubj{overflow-wrap:anywhere}
 .lgwait{color:var(--run)}.lgcount{color:var(--lgmu)}.lgthread{margin:0 0 8px 24px;border-left:2px solid var(--lgmu);padding-left:8px}
-.lgwhotab{border-collapse:collapse;margin:0 0 12px;width:100%}.lgwhotab th,.lgwhotab td{text-align:left;padding:2px 8px;vertical-align:top;overflow-wrap:anywhere}
+.lgwhowrap{overflow-x:auto;margin:0 0 12px;max-width:100%}
+.lgwhotab{border-collapse:collapse;width:100%;min-width:900px}.lgwhotab th,.lgwhotab td{text-align:left;padding:2px 8px;vertical-align:top;word-break:normal}
+.lgwhotab .lgwho-s{white-space:nowrap;width:1%}
+.lgwhotab .lgwho-l{width:30%;max-width:40%;min-width:14em;overflow-wrap:break-word}
+.lgwhotab th.lgwho-l{white-space:nowrap}
+.lgwhotab .lgwho-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:break-word;word-break:normal}
 .lgwhotab tr.gone{color:var(--lgmu)}

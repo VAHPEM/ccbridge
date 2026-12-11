@@ -44,8 +44,8 @@ def test_orchlog_threads_grouping_one_row_per_thread(home):
     assert rows(p) == [(mid(1), 3), (mid(3), 1)] and p["total"] == 2 and p["view"] == "threads"
     a, b = p["lines"]
     assert a["at"] == json.loads(msg(4, ts=now_ts(20)))["ts"] and a["first_at"] == json.loads(msg(1, ts=now_ts(50)))["ts"]
-    assert a["participants"] == ["alpha/p1", "beta/p2", "repo:gamma"] and a["kind"] == "msg"
-    assert b["kind"] == "system" and b["participants"] == ["ccbridge", "alpha/p1", "delta/p1"]
+    assert a["participants"] == ["alpha · pane 1", "beta · pane 2", "repo:gamma"] and a["kind"] == "msg"
+    assert b["kind"] == "system" and b["participants"] == ["ccbridge", "alpha · pane 1", "delta · pane 1"]
     assert not any(k.startswith("_") for r in p["lines"] for k in r)
     gamma = logorch.key_of("gamma")
     assert rows(logread.query("orch", gamma)) == [(mid(1), 3)]             # a thread shows under each repo it touches
@@ -59,7 +59,7 @@ def test_orchlog_threads_nested_replies_one_root(home):
     assert rows(p) == [(mid(6), 2), (mid(5), 1), (mid(1), 4)]
     t = logread.query("orch", "all", thread=mid(1))["thread"]
     assert [m["id"] for m in t["messages"]] == [mid(1), mid(2), mid(3), mid(4)]   # oldest first
-    assert t["messages"][3]["re_from"] == "alpha/p1" and t["more"] == 0 and t["count"] == 4
+    assert t["messages"][3]["re_from"] == "alpha · pane 1" and t["more"] == 0 and t["count"] == 4
 
 
 def test_orchlog_threads_missing_root_becomes_a_root(home):
@@ -90,8 +90,8 @@ def test_orchlog_threads_needs_reply_answered_and_not(home):
                  msg(3, frm="web/p2", to=["shop/p1"], needs_reply=["shop/p1"], text="unrelated"),
                  msg(4, frm="app:x", to=["web/p2"], needs_reply="web/p2", text="not a list: ignored")])
     by = {r["id"]: r for r in logread.query("orch", "all")["lines"]}
-    assert by[mid(1)]["waiting"] == ["web/p2"]                               # shop/p1 replied, web/p2 not yet
-    assert by[mid(3)]["waiting"] == ["shop/p1"] and by[mid(4)]["waiting"] == []
+    assert by[mid(1)]["waiting"] == ["web · pane 2"]                               # shop/p1 replied, web/p2 not yet
+    assert by[mid(3)]["waiting"] == ["shop · pane 1"] and by[mid(4)]["waiting"] == []
     with open(home / "orch" / "messages.jsonl", "a") as f:
         f.write(msg(5, frm="web/p2", to=["shop/p1"], re=mid(2), text="ok, after you") + "\n")
     by = {r["id"]: r for r in logread.query("orch", "all")["lines"]}

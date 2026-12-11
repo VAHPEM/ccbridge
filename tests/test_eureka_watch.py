@@ -20,6 +20,7 @@ from test_tasks import git  # noqa: E402
 
 from ccbridge import cli_board, cli_watch, config, eureka_store as store, jobs, orch_reqtasks, orchestrator  # noqa: E402
 from ccbridge import orch_base, tasks, termsess, webterm  # noqa: E402
+from ccbridge import orch_board  # noqa: E402
 from test_eureka_store import BRIEF  # noqa: E402
 
 
@@ -109,7 +110,7 @@ class FactoryEvents(WatchBase):
         self.new("--after", rid)
         t = self.newest()
         lines = watch_lines()
-        self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
+        self.assertFalse(any(ln.startswith(orch_board.named(t.id)) for ln in lines), lines)
         self.assertIsNone(cli_watch.event_line({"id": t.id, "attention": f"chờ {rid}"},
                                                f"state:waiting_req:None:"))
 
@@ -123,7 +124,7 @@ class FactoryEvents(WatchBase):
                                  return_value={("eureka", os.path.realpath(store.read_req(rid)["repo"]), None)})
         with live:
             lines = watch_lines()
-        self.assertFalse(any(ln.startswith(t.id) for ln in lines), lines)
+        self.assertFalse(any(ln.startswith(orch_board.named(t.id)) for ln in lines), lines)
         self.assertFalse(any("req_nopane" in ln for ln in lines), lines)
         old = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 400))   # jobs.now_iso format
         store.update_req(rid, lambda d: None)
@@ -135,9 +136,9 @@ class FactoryEvents(WatchBase):
         nopane = [ln for ln in lines if "req_nopane" in ln]
         self.assertEqual(len(nopane), 1, lines)
         self.assertIn(f"`ccbridge eureka open --repo {doc['repo']}`", nopane[0])
-        self.assertTrue(any(ln.startswith(t.id) for ln in lines), lines)       # no pane: the Factory handles it
+        self.assertTrue(any(ln.startswith(orch_board.named(t.id)) for ln in lines), lines)       # no pane: the Factory handles it
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), live:
-            self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(t.id)], [])
+            self.assertEqual([ln for ln in watch_lines() if "req_nopane" in ln or ln.startswith(orch_board.named(t.id))], [])
 
 
 class UntakenBusy(WatchBase):
@@ -297,7 +298,7 @@ class ReqTaskTick(WatchBase):
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=False):
             board, needs, ids = self.tick()
         self.assertIn(f"req_nopane", needs)
-        self.assertIn(f"{t.id}: all problems settled", needs)
+        self.assertIn(f"{orch_board.named(t.id)}: all problems settled", needs)
         self.assertIn(t.id, ids)
         self.assertIn(f" · Eureka {rid}", board)
 
@@ -335,7 +336,7 @@ class ReqTaskTick(WatchBase):
             code, out, err = self.run_cli("tick", "--no-window", "--wait", "5", "--interval", "0.2")
         self.assertEqual(code, 0, out + err)
         self.assertEqual(len(rounds), 2, out)
-        self.assertIn(f"{t.id}: all problems settled", out)
+        self.assertIn(f"{orch_board.named(t.id)}: all problems settled", out)
 
     def test_req_task_visible_to_eureka_in_its_tick_wait_baseline(self):
         _rid, t = self.reviewed_req_task()
@@ -345,7 +346,7 @@ class ReqTaskTick(WatchBase):
                 mock.patch.object(orch_reqtasks, "caller", return_value=me):
             code, out, err = self.run_cli("tick", "--no-window", "--wait", "1", "--interval", "0.2")
         self.assertEqual(code, 3, out + err)
-        self.assertIn(f"{t.id}: all problems settled", out)
+        self.assertIn(f"{orch_board.named(t.id)}: all problems settled", out)
 
     def test_req_task_hidden_in_tick_start_after_a_resource_wait(self):
         rid = self.experiment()
@@ -363,7 +364,7 @@ class ReqTaskTick(WatchBase):
         for alive in (False, True):             # a terminal REQ is nobody's to handle, pane or not
             with mock.patch.object(orch_reqtasks, "pane_alive", return_value=alive):
                 board, needs, ids = self.tick()
-            self.assertIn(f"{t.id}: all problems settled", needs)
+            self.assertIn(f"{orch_board.named(t.id)}: all problems settled", needs)
             self.assertIn(t.id, ids)
             self.assertIn(f" · {rid} failed", board)
             self.assertNotIn(f"Eureka {rid}", board)
@@ -396,7 +397,7 @@ class ReqTaskTick(WatchBase):
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True), \
                 mock.patch.object(orch_reqtasks, "caller", return_value=me):
             board, needs, ids = self.tick()
-        self.assertIn(f"{t.id}: all problems settled", needs)
+        self.assertIn(f"{orch_board.named(t.id)}: all problems settled", needs)
         self.assertIn(t.id, ids)
         self.assertIn(f" · Eureka {rid}", board)
 
@@ -458,7 +459,7 @@ class EurekaEvents(WatchBase):
         self.assertEqual(plain.status(), "queued")
         self.assertEqual(foreign.status(), "queued")
         self.assertEqual(len(mine.jobs), 1)
-        self.assertFalse(any(ln.startswith(plain.id) or ln.startswith(foreign.id) for ln in lines), lines)
+        self.assertFalse(any(ln.startswith(orch_board.named(plain.id)) or ln.startswith(orch_board.named(foreign.id)) for ln in lines), lines)
         # its tick (cli `tick`, role from orch_reqtasks.caller) starts only those too, and reaps / releases nothing
         reaped = []
         fake = types.ModuleType("ccbridge.eureka_pane")

@@ -37,6 +37,7 @@ from .cli_plans import (  # noqa: F401
     stream_one_line, cmd_graph, cmd_plan_link, cmd_plan_decide, cmd_plan_decisions
 )
 from .cli_plans import cmd_plan_priority, cmd_plan_show, cmd_plan_adopt, cmd_plan_next  # noqa: F401
+from .cli_plans import cmd_plan_orphans, cmd_plan_handoff  # noqa: F401
 from .cli_board import (  # noqa: F401
     cmd_resources, cmd_board, cmd_tick, _tick_baseline, cmd_recover
 )

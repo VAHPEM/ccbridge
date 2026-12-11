@@ -4,7 +4,7 @@
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { isStr, isObj, str, runIcon, words, stripTitle, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
+  const { isStr, isObj, str, runIcon, words, runName, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
     cacheHit, tokenParts, ALERT_CHIP, ALERT_ADVICE, auditLines, termProject, repoPlans, routeHash } = B;
 
   B.parts.push(function (A) {
@@ -94,7 +94,7 @@
       let x = null;
       if (src.kind === "run") {
         const r = S.byId.get(src.key);
-        title = r ? stripTitle(r.title) : src.key;
+        title = r ? runName(r) : src.key;
         sub = r ? "Run in " + r.project : "Run";
         t = r ? r.tokens : null;
       } else {
@@ -159,10 +159,12 @@
       }
       return planCounts.m.get(pj) || 0;
     }
-    function openPlans(repo) {
+    /** `extra.labels` (the Terminal's, names.plans_order): [{id, label}]: the rows' "P<n>: title" and their order. */
+    function openPlans(repo, extra) {
       const project = termProject(repo);
       if (!project || !isObj(repo) || !isStr(repo.key)) return;
-      openDlg({ kind: "plans", key: project, name: str(repo.name) || project, plan: null }, "tplans:" + repo.key);
+      const labels = extra && Array.isArray(extra.labels) ? new Map(extra.labels.map((x, i) => [x.id, { label: x.label, at: i }])) : null;
+      openDlg({ kind: "plans", key: project, name: str(repo.name) || project, plan: null, labels }, "tplans:" + repo.key);
     }
     /** The list <-> one plan's board, in the same dialog; the focus moves to the view's first control. */
     function plansView(id) {
@@ -178,11 +180,14 @@
       if (f) f.focus();
       if (id) pollSoon();                             // its graph.json (graphIds)
     }
+    /** A plan's shown title: its "P<n>: title" when the Terminal gave labels, else the board's label (runName). */
+    function planName(src, p) { const x = src.labels && src.labels.get(p.id); return x ? x.label : runName(p); }
     function planRow(p) {
       const b = keyed(el("button", "dplan"), "pl:" + p.id);
+      const name = planName(S.dlg.src, p);
       b.setAttribute("type", "button");
-      b.setAttribute("title", stripTitle(p.title));
-      add(b, icon(runIcon(p)), el("span", "dpt", stripTitle(p.title)),
+      b.setAttribute("title", name + " (" + p.id + ")");
+      add(b, icon(runIcon(p)), el("span", "dpt", name),
         el("span", "dps", p.total !== null ? (p.done || 0) + " of " + p.total + " steps" : "—"),
         el("span", "dpw", fmtWhen(p.created, now()) || "—"), el("span", "dpd", liveDur(p.duration_s, p.open) || "—"));
       onClick(b, () => plansView(p.id));
@@ -193,7 +198,7 @@
       const out = el("div");
       if (src.plan) {
         const plan = S.byId.get(src.plan) || null;
-        const title = plan ? stripTitle(plan.title) : src.plan;
+        const title = plan ? planName(src, plan) : src.plan;
         const back = el("button", "dback", "‹ Plans");
         back.setAttribute("type", "button");
         back.setAttribute("aria-label", "Back to the plans of " + src.name);
@@ -215,14 +220,15 @@
       D.panel.setAttribute("aria-label", src.name + " · Plans");
       add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", src.name + " · Plans"),
         el("div", "dmu", "Plans in " + src.key)), closeButton()));
-      const pl = repoPlans(S.runs, src.key);
+      const pl = repoPlans(S.runs, src.key, S.repos);
       if (!S.loaded) { out.append(el("div", "dsec dmu", "Loading…")); return out; }
       if (!pl.open.length && !pl.done.length) { out.append(keyed(el("div", "dsec dempty", "No plans for this repo yet"), "dempty")); return out; }
       const section = (label, list, k) => {
         if (!list.length) return;
         const sec = keyed(el("div", "dpsec"), k);
         add(sec, add(el("div", "dsh"), el("span", null, label), el("span", "c", String(list.length))));
-        for (const p of list) sec.append(planRow(p));
+        const at = (p) => { const x = src.labels && src.labels.get(p.id); return x ? x.at : Infinity; };   // unknown ids last, in the board's order
+        for (const p of src.labels ? list.slice().sort((a, b) => (at(a) - at(b)) || 0) : list) sec.append(planRow(p));
         out.append(sec);
       };
       section("Running / open", pl.open, "ds:open");

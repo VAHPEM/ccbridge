@@ -7,16 +7,12 @@ batch {"repo", "batch", "name"}; a VM its UTM name. Plan entries are dicts; `_c`
 `boot` (a recorded pane, not Stop all's) never reach the state file or a caller (`public`). Standard library only."""
 import json
 import os
-import shutil
-import signal
-import subprocess
 import threading
 import time
 
 from . import config
 
-UTMCTL_APP = "/Applications/UTM.app/Contents/MacOS/utmctl"
-VM_WAIT_S, VM_POLL_S, UTM_TIMEOUT, RUNNER_WAIT_S = 60.0, 2.0, 30.0, 20.0
+RUNNER_WAIT_S = 20.0
 NOTE = "Restart all: resumed after Stop all"
 TRIGGER = "Restart all"
 BARE_PROMPT = "ccbridge's Stop all stopped this job and Restart all started it again; go on where you stopped."
@@ -38,7 +34,10 @@ def public(kind, x, keep=False):
         return x if isinstance(x, str) else x["name"]
     fields = {"jobs": ("job", "task"), "panes": ("repo", "pane") + (("key", "mid", "armed") if keep else ()),
               "merge": ("repo", "batch") + (("name",) if keep else ())}[kind]
-    return {k: x.get(k) for k in fields}
+    out = {k: x.get(k) for k in fields}
+    if kind == "merge" and "queued" in x:              # a runner Restart all would start: its queue, how much waits
+        out.update(queue=x.get("name"), queued=x["queued"])
+    return out
 
 
 def label(kind, x):
@@ -48,6 +47,8 @@ def label(kind, x):
         return f"job {x['job']}" + (f" (task {x['task']})" if x.get("task") else "")
     if kind == "panes":
         return f"{x['repo']} pane {x['pane']}"
+    if "queued" in x:
+        return f"the merge runner of queue {x.get('name')} ({x['queued']} queued)"
     return f"merge queue {x.get('name')}" + (f" batch {x['batch']}" if x.get("batch") else "")
 
 
@@ -303,7 +304,9 @@ def merge_plan(d):
     from . import mergeq
     repos = {m.get("name"): m.get("repo") for m in d["stopped"]["merge"]}
     names = list(repos) + [n for n in mergeq.names() if mergeq.needs_runner(mergeq.read(n))]
-    return [{"name": n, "repo": repos.get(n), "batch": None} for n in dict.fromkeys(x for x in names if x)]
+    sts = {n: mergeq.read(n) for n in dict.fromkeys(x for x in names if x)}
+    return [{"name": n, "repo": repos.get(n) or st.get("repo"), "batch": None, "queued": len(st.get("queue") or [])}
+            for n, st in sts.items()]
 
 
 def start_merge(x, cfg, by, when):
@@ -314,63 +317,8 @@ def start_merge(x, cfg, by, when):
     return ("started", "; ".join(lines)) if lines else ("skipped", "a runner runs already")
 
 
-# --- UTM VMs ------------------------------------------------------------------------------------------------------
-def utmctl(cfg):
-    return cfg.get("utmctl") or shutil.which("utmctl") or (UTMCTL_APP if os.path.exists(UTMCTL_APP) else None)
-
-
-def _utm(cfg, *args):
-    """-> (exit code, output); (None, why) when it did not run."""
-    exe = utmctl(cfg)
-    if not exe:
-        return None, "utmctl not found"
-    try:
-        p = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=UTM_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return None, f"{type(e).__name__}: {e}"
-    return p.returncode, " ".join((p.stdout + " " + p.stderr).split())
-
-
-def live_vms(cfg):
-    """Names of the VMs `utmctl list` shows started; [] without UTM. OSError when the list failed."""
-    if not cfg.get("stop_all_vms", True) or not utmctl(cfg):
-        return []
-    exe = utmctl(cfg)
-    try:
-        p = subprocess.run([exe, "list"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=UTM_TIMEOUT)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        raise OSError(f"utmctl list: {type(e).__name__}: {e}")
-    if p.returncode != 0 or "Error" in p.stderr:
-        raise OSError(f"utmctl list failed (exit {p.returncode}): {' '.join(p.stderr.split())[:200]}")
-    out = []
-    for ln in p.stdout.splitlines():
-        cols = ln.split(None, 2)
-        if len(cols) == 3 and cols[1] == "started":
-            out.append(cols[2].strip())
-    return out
-
-
-def stop_vm(name, cfg):
-    """A clean shutdown request, up to VM_WAIT_S for it, then a forced stop."""
-    rc, out = _utm(cfg, "stop", name, "--request")
-    if rc == 0:
-        end = _now() + VM_WAIT_S
-        while _now() < end:
-            if _utm(cfg, "status", name)[1].strip() == "stopped":
-                return name
-            _sleep(VM_POLL_S)
-    rc, out2 = _utm(cfg, "stop", name, "--force")
-    if rc != 0:
-        raise OSError(f"shutdown request: {out}; forced stop failed: {out2}"[:300])
-    return name
-
-
-def start_vm(x, cfg, by, when):
-    name = public("vms", x)
-    if _utm(cfg, "status", name)[1].strip() == "started":
-        return "skipped", "already started"
-    rc, out = _utm(cfg, "start", name)
-    return ("started", out) if rc == 0 else ("failed", f"utmctl start: {out}"[:300])
+from .stopall_vms import (AUTOMATION, Automation, UTMCTL_APP, automation_refused, live_vms,  # noqa: F401,E402
+                           start_vm, stop_vm, utmctl)
 
 
 # --- the contract `stopall` uses ----------------------------------------------------------------------------------
@@ -383,6 +331,8 @@ def find(cfg, only=None):
             continue
         try:
             found[kind] = fn()
+        except Automation as e:
+            errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - one kind failing to look never keeps the others running
             errors.append(f"{kind}: could not look: {type(e).__name__}: {e}"[:300])
     return found, errors
@@ -403,6 +353,8 @@ def stop_everything(cfg, only=None):
             r = stops[kind](x)
             if r is not None:
                 got[kind].append(r)
+        except Automation as e:
+            errors.append(str(e))
         except Exception as e:  # noqa: BLE001 - recorded, never aborts the others
             errors.append(f"{label(kind, x)}: {type(e).__name__}: {e}"[:300])
     ths = [threading.Thread(target=one, args=(k, x), daemon=True) for k in found for x in found[k]]

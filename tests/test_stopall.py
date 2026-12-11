@@ -368,8 +368,9 @@ def test_stop_all_vms_clean_shutdown_per_vm_errors(env, monkeypatch):
     assert sp.live_vms(cfg) == ["kali", "mac vm"]
     assert sp.stop_vm("kali", cfg) == "kali"
     assert "stop kali --request" in log.read_text() and "--force" not in log.read_text()
-    monkeypatch.setattr(sp, "_utm", lambda cfg, *a: (1, "no") if a[0] == "stop" else (0, "started"))
-    monkeypatch.setattr(sp, "VM_WAIT_S", 0.0)
+    from ccbridge import stopall_vms                              # the VM part lives there (T4)
+    monkeypatch.setattr(stopall_vms, "_utm", lambda cfg, *a: (1, "no") if a[0] == "stop" else (0, "started"))
+    monkeypatch.setattr(stopall_vms, "VM_WAIT_S", 0.0)
     with pytest.raises(OSError):
         sp.stop_vm("bad", cfg)
     monkeypatch.setattr(sp, "live_vms", lambda cfg: ["bad", "good"])

@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
 """A task's own part of runs.json, from its task.json alone (`webruns` makes the document of them): ids, kind, project,
 labels, dates, where its repo is now. `records` gives every task's part, derived again only when its task.json, the
-renames (`termalias`) or the time zone changed. Nothing here depends on the time, a process or another run."""
+renames (`termalias`) or the time zone changed. Nothing here depends on the time, a process or another run. `Names`:
+the runs' short names (`names`), kept while the names index is the same."""
 import datetime
 import math
 import os
@@ -9,7 +10,7 @@ import re
 import threading
 import time
 
-from . import config, termalias, webcache, webread
+from . import config, names, termalias, webcache, webread
 from .webread import _list, _str, read_json
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -151,6 +152,8 @@ class Board:
         self.lock = threading.Lock()                # of both: held while the tasks are read, not for a whole build
         self.building = threading.Lock()            # a whole `webruns.runs_doc`; of what follows
         self.counts = webcache.Parts()              # run id -> its graph's counts
+        self.steps = webcache.Parts()               # run id -> its steps' / checks' short names (`step_names`)
+        self.names = Names()                        # short names of the runs and the plans' order
         self.dirs = set()                           # the job and run folders the last build read (`forget_gone`)
 
     def forget_gone(self, dirs):
@@ -233,3 +236,56 @@ def newest(recs, reals):
             seen.add(r["run"]["id"])
             out.append(r)
     return out
+
+
+# --- short names (`names`: the single source; nothing here makes a name) -------------------------------------------
+class Names:
+    """The runs' short names (`ref`, `label`, `label_repo`) and the plans' order per repo, kept while the names index
+    is the same object (`names.index` builds it again only when its store or the rename files changed): a build that
+    finds it unchanged reads no file and no dossier for a name. A run not numbered yet: its id (`names.label`)."""
+    def __init__(self):
+        self.ix, self.runs, self.order = None, {}, {}
+
+    def start(self):
+        """Once per build: the index now (four stats); another one -> everything made of the old one forgotten."""
+        try:
+            ix = names.index()
+        except Exception:  # noqa: BLE001 - a broken names store must not break the board: ids, as before numbering
+            ix = None
+        if ix is not self.ix:
+            self.ix, self.runs, self.order = ix, {}, {}
+
+    def run(self, tid, rid, title):
+        """{ref, label, label_repo} of task `tid` (run `rid`); an unnumbered one's again when its title changed."""
+        hit = self.runs.get(tid)
+        if hit is None or (hit[0] is not None and hit[0] != title):
+            numbered = bool(self.ix) and tid in self.ix["info"]
+            try:
+                f = {"ref": names.ref(tid) if numbered else rid, "label": names.label(tid),
+                     "label_repo": names.label(tid, repo=True)}
+            except Exception:  # noqa: BLE001 - as `start`
+                f = {"ref": rid, "label": None, "label_repo": None}
+            hit = self.runs[tid] = (None if numbered else title, f)
+        return dict(hit[1])
+
+    def plan_order(self, repo, plans):
+        """Run ids of `repo`'s plans in `names.plans_order` (running first, then the newest P first), then the ones
+        not numbered yet as given; `plans`: [(task id, run id, open)] of that repo, made again only when one changed."""
+        key = (repo, tuple(plans))
+        hit = self.order.get(repo)
+        if hit is None or hit[0] != key:
+            rid = {tid: r for tid, r, _o in plans}
+            try:
+                ids = [rid[t] for t in names.plans_order(repo) if t in rid] if self.ix else []
+            except Exception:  # noqa: BLE001 - as `start`
+                ids = []
+            hit = self.order[repo] = (key, ids + [r for _t, r, _o in plans if r not in ids])
+        return list(hit[1])
+
+
+def step_names(kind, g, links):
+    """{ledger node id: short name} of a run's checklist problems (and a plan's linked steps): a plan's steps `S<n>`
+    (`names.step_label`), a task's checklist problems `C<n>` (`names.check_label`)."""
+    short = names.step_label if kind == "plan" else names.check_label
+    ids = [n.get("id") for n in webread.problems(g)] + list(links)
+    return {i: short(i) for i in ids if isinstance(i, str) and i}

@@ -24,7 +24,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
 | `cli_board.py` | `resources`, `board`, `tick` |
-| `cli_admin.py` | `config`, `doctor`, `cleanup`, hidden `_window` |
+| `cli_admin.py` | `config`, `doctor`, `cleanup`, `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
 | `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
@@ -33,7 +33,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
-| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` | plans, run config, decision markers; owners, orphans, `plan adopt/next` |
+| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` | plans, config, decisions; orphans, adopt/next/handoff |
 | `names.py` `names_store.py` `cli_names.py` | short names P3 · T2, S/C; store; `rename`, `names` |
 | `orch_board.py` | board, attention, signals, tick (starts queued) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
@@ -44,14 +44,14 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
 | `proctree.py` | kill a helper's tree |
-| `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs resume |
-| `stopall.py` `stopall_parts.py` `cli_stopall.py` | Stop/Restart all, lock |
+| `bootinfo.py` / `health.py` / `recover.py` `recover_jobs.py` | boot facts / loop, memory, hold checks / lost jobs |
+| `stopall.py` `stopall_parts.py` `stopall_vms.py` `cli_stopall.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` / `termrestore.py` | panes to run / boot restore |
-| `webterm.py` `webterm_restore.py` | `/api/term/*`, restore |
+| `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `termauth.py` | Terminal login secret, cookies |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` / `jobtokens.py` / `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |

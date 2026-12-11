@@ -20,7 +20,7 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
  *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet / running: termidle's. cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, reposVersion: "v1", waiting: {}, quiet: {}, running: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+    secret: SECRET, reposVersion: "v1", planLabels: {}, waiting: {}, quiet: {}, running: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -64,9 +64,13 @@ function makeTermServer(opts) {
           context_tokens: x.context_tokens === undefined ? null : x.context_tokens, tokens_today: x.tokens_today || 0 });
         if (i && x.state === "running" && x.started !== undefined) e.started = x.started;
         if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
+        if (x.name !== undefined) e.name = x.name;                         // termpoll.pane_name
+        if (x.plans !== undefined) e.plans = x.plans;
         out.push(e);
       });
-      return answer(200, { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running });
+      const doc = { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running };
+      if (ts.planLabels[key] !== undefined) doc.plan_labels = ts.planLabels[key];         // termpoll.plan_labels
+      return answer(200, doc);
     }
     if (u.pathname === "/api/term/repos/new") {
       if (method !== "POST") return answer(405, { error: "method not allowed" });
@@ -97,14 +101,6 @@ function makeTermServer(opts) {
       const x = ts.panes[body.repo][body.pane] || (ts.panes[body.repo][body.pane] = { state: "stopped", exit_code: null });
       x.model = body.model; x.effort = body.effort;
       return answer(200, { pane: body.pane, model: body.model, effort: body.effort });
-    }
-    if (u.pathname === "/api/term/restore") {                // webterm_restore: ts.restore (termrestore.status()); unset: 404
-      if (!ts.restore) return answer(404, { error: "no such path" });
-      if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
-      if (method === "POST" && body && body.action === "hold") ts.restore = Object.assign({}, ts.restore, { held: { by: "board", ts: 1, why: "held by board" } });
-      else if (method === "POST" && body && body.action === "go") ts.restore = Object.assign({}, ts.restore, { held: null, waiting: null });
-      else if (method === "POST") return answer(400, { error: "action: hold | go" });
-      return answer(200, ts.restore);
     }
     if (u.pathname === "/api/term/eureka") {                 // webterm_eureka: the page only restarts an open pane 7
       const x = body && ts.panes[body.repo] && ts.panes[body.repo][7];

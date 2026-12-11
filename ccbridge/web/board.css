@@ -21,6 +21,16 @@ a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}
 white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .filter{width:260px;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;font:14px var(--f)}
 .nav{display:flex;gap:4px;margin-top:10px}
+/* header: Stop all / Restart all (control.js) at the right of the tabs' line, and their dialog */
+.navline{display:flex;align-items:flex-end;gap:16px}.navline .nav{flex:1;min-width:0}
+.ctl{display:flex;align-items:center;gap:8px;padding-bottom:6px;font-size:12px}.ctlstate{color:var(--mu)}
+.ctl.stopped .ctlstate{color:var(--bad);font-weight:600}
+.ctlb{background:var(--sub);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
+.ctlb:hover:not(:disabled){background:var(--hover)}.ctlb:disabled{opacity:.5;cursor:default}
+.ctldlg{padding:16px 20px}.ctlt{font-size:16px;margin:0 0 10px}.ctlbody{font-size:13px;max-height:60vh;overflow:auto}
+.ctllist{margin:4px 0 8px;padding-left:20px}.ctlmu{color:var(--mu)}.ctlerr{color:var(--bad)}.ctlwarn{color:var(--bad);opacity:.85}
+.ctlorph{list-style:none;padding-left:0}.ctlorphl{display:flex;gap:8px;align-items:baseline;cursor:pointer}
+.ctlrow{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}.ctldanger{background:var(--bad);color:#fff}
 .nav a,.subnav a{display:flex;gap:8px;align-items:center;padding:8px 12px;color:var(--fg);border-bottom:2px solid transparent}
 .nav a:hover,.subnav a:hover{text-decoration:none;background:var(--hover);border-radius:6px 6px 0 0}
 .nav a.on,.subnav a.on{border-bottom-color:#f78166;font-weight:600}
@@ -224,11 +234,6 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .trepo .tn,.trepo .tp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trepo .tp{color:var(--mu);font:12px var(--m)}
 .tempty{padding:12px 8px;color:var(--mu)}.tempty.terr{color:var(--bad)}.tempty.tbig{padding:48px 16px;text-align:center}
-/* Terminal tab: this boot's pane restore (term_restore.js): a row above the repo list and the panes while it has news */
-.term.trs{grid-template-rows:auto minmax(0,1fr)}
-.trestore{grid-column:1/-1;border:1px solid var(--need);border-radius:6px;padding:6px 10px;font-size:12px;display:flex;flex-direction:column;gap:3px}
-.trhead{display:flex;align-items:center;gap:8px}.trtitle{font-weight:600;color:var(--needfg)}.trpanes,.trwhy{color:var(--mu)}
-.trestore .tbad:empty,.trwhy:empty{display:none}
 .tmain{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
 .ttitle{display:flex;align-items:center;gap:12px;margin-bottom:12px;min-width:0}
 .ttitle .pill{font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);white-space:nowrap;

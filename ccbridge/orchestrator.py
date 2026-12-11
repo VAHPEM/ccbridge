@@ -26,7 +26,7 @@ from .orch_finish import (  # noqa: F401
 from .orch_plans import (  # noqa: F401
     PLAN_SETS, create_plan, _pairs, adopt_config, run_config, SLOT, board_url, plan_of, link_plan
 )
-from .orch_plans import PRIORITIES, plan_priority  # noqa: F401
+from .orch_plans import PRIORITIES, plan_priority, PLAN_TITLE_MAX, rename_dossier  # noqa: F401
 from .orch_board import (  # noqa: F401
     STALL_WHYS, _ctx, task_view, attention, waits_for_finish, signals, board, board_items, tick, tick_items,
     usage_warning, usage_waits
@@ -76,3 +76,4 @@ from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,
     effective_owner, derived_owner
 )
+from .recover import run as recover, board_items as recover_items  # noqa: F401,E402

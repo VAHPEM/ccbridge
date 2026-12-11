@@ -33,7 +33,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
-| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` | plans, run config, decision markers; owners, orphans, `plan adopt/next` |
+| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` | plans, config, decisions; orphans, adopt/next/handoff |
 | `names.py` `names_store.py` `cli_names.py` | short names P3 · T2, S/C; store; `rename`, `names` |
 | `orch_board.py` | board, attention, signals, tick (starts queued) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
@@ -146,10 +146,3 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.
-| `cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
-| `proctree.py` | kill a helper's process tree |
-| `stream.py` | stream-json parsing |
-| `digest.py` / `view.py` | status line, digest / live viewer + its Terminal window |
-| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, tokens |
-| `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |

@@ -14,7 +14,7 @@ from .orch_base import (
 )
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, orch_problems, orch_reqtasks, orch_trigger
+from . import eureka_pane, names_store, orch_problems, orch_reqtasks, orch_trigger
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -123,6 +123,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
                   **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
     t.update(**fields)
+    names_store.allocate(t)     # T<n> of its plan / REQ / repo, a review's R<n> (display only)
     untrusted.repo_test_fill(t)
     d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
     t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"

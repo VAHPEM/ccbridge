@@ -297,7 +297,8 @@ def table(cfg, plan_ref, md=False):
     """The rows as text (`--md`: a Markdown table for the orchestrator's final report)."""
     p, rs = rows(cfg, plan_ref)
     head = ("step", "title", "status", "marker", "REQ state", "verdict", "reason", "warnings")
-    body = [(r["id"], _cut(r["title"]), r["status"] or "", r["marker"], r["req_state"], r["verdict"],
+    from . import names
+    body = [(names.step_label(r["id"]), _cut(r["title"]), r["status"] or "", r["marker"], r["req_state"], r["verdict"],
              _cut(r["reason"], 80), "; ".join(r["warnings"])) for r in rs]
     if md:
         esc = lambda c: str(c).replace("|", "\\|") or " "      # noqa: E731

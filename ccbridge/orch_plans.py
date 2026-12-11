@@ -5,7 +5,7 @@ import os
 import re
 import subprocess
 
-from . import config, jobs, ledgerio, orch_decisions, tasks
+from . import config, jobs, ledgerio, names_store, orch_decisions, tasks
 from .runner import beacon_env
 from .orch_base import (OperationFailed, OrchestratorError, beacon_paths, init_steps, ledger_op, refuse_inside_worker,
                         board_url, write_graph)
@@ -35,6 +35,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []))
     run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
     t.update(beacon_run=run, status="active")
+    names_store.allocate(t)        # P<n> of its repo, under the names lock (display only)
     lines = [f"plan {t.id} created"]
     if existing:
         lines.append(f"adopted the beacon run {run}")
@@ -193,6 +194,7 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
             if not other:
                 jobs.write_json(t.p("task.json"), dict(td, plan=p.id, updated=now))
         released = _release(p, links, before) if before and before != t.id else ""
+    names_store.allocate(t, want=("tp", p.id))     # the plan's next T<n> (its old ref keeps resolving)
     note = f" (replaces {before}{released})" if before and before != t.id else ""
     p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
     return f"plan {p.id}: {slot} -> {t.id}{note}"
@@ -230,3 +232,25 @@ def plan_priority(plan_ref, level, ve_words):
     except Exception as e:  # noqa: BLE001 - the Log tab is a view; the dossier and decisions.md hold the record
         return f"plan {p.id}: priority {level} (was {before}); Log line not written: {e}"
     return f"plan {p.id}: priority {level} (was {before}); its tasks take it when they are scheduled"
+
+
+# --- display titles (`ccbridge rename`) ---------------------------------------------------------------------------
+PLAN_TITLE_MAX = 48     # a longer plan title is warned about, never refused (Terminal panes show it)
+
+
+def rename_dossier(t, title, why=""):
+    """`ccbridge rename <task-or-plan> "<title>"`: task.json `title` under its flock, the short-name store's copy,
+    a decisions.md entry. -> lines to print (a warning when a plan title is longer than PLAN_TITLE_MAX)."""
+    refuse_inside_worker()
+    title = " ".join((title or "").split())
+    if not title:
+        raise OrchestratorError("give the new title (one line, not empty)")
+    old = {}
+    t.update(lambda d: old.update(title=d.get("title")), title=title)
+    names_store.retitle(t.id, title)
+    t.log_decision("rename", t.id, f"title {old.get('title')!r} -> {title!r}", why)
+    from . import names
+    lines = [f"{t.id}: {names.label(t.id)}"]
+    if t.data.get("mode") == "plan" and len(title) > PLAN_TITLE_MAX:
+        lines.append(f"warning: the plan title is {len(title)} characters; panes show it best within {PLAN_TITLE_MAX}")
+    return lines

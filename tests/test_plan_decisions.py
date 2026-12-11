@@ -222,7 +222,7 @@ class TestAlerts(DecisionsBase):
                 cli_watch.watch(config.load(), rounds=1, window=False, out=lines.append, sleep=lambda s: None)
                 self.assertFalse([ln for ln in lines if "error" in ln], lines)
         bad.p("decisions.json").write_text(json.dumps({"v": 1, "steps": {"P1": {"kind": "req"}}}))
-        self.assertIn("| P1 |", self.ok("plan", "decisions", bad.id, "--md"))   # a req entry without its id
+        self.assertIn("| S1 |", self.ok("plan", "decisions", bad.id, "--md"))   # a req entry without its id
         self.ok("plan", "decide", bad.id, "P1", "--build", "--why", "replaces a req entry without its id")
         real = orch_decisions.read
 
@@ -264,7 +264,7 @@ class TestTable(DecisionsBase):
         self.assertEqual(md[0], "| step | title | status | marker | REQ state | verdict | reason | warnings |")
         self.assertEqual(len(md), 2 + 3)
         self.assertIn("p99 \\| tail", md[2])
-        self.assertTrue(md[4].startswith("| P3 |") and "| build |" in md[4])     # done steps listed too
+        self.assertTrue(md[4].startswith("| S3 |") and "| build |" in md[4])     # done steps listed too (S<n>)
 
 
 if __name__ == "__main__":

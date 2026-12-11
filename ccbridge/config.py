@@ -87,8 +87,8 @@ DEFAULTS = {
     "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600,              # seconds per suite run (its process group is killed after)
-    # REQ-16's automatic round (`orch_auto`, run by every tick / watch), per repo name: off unless true here
-    "auto_round": {},
+    "mergeq_restore_wait_max_min": 20,  # mergeq_yield: minutes per boot a new batch waits for a pending pane restore
+    "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "auto_round_grace": 120,            # seconds since the last decision before an automatic `task continue`
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when

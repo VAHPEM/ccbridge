@@ -15,7 +15,7 @@ import sys
 import time
 import traceback
 
-from . import config, jobs, mergeq, orchestrator, resources, stopall, tasks, worktree
+from . import config, jobs, mergeq, mergeq_yield, orchestrator, resources, stopall, tasks, worktree
 from . import mergeq_patch as mp
 from .orch_base import identity
 
@@ -385,7 +385,7 @@ def _work(name, start=None):
         except Exception as ex:  # noqa: BLE001 - `take` re-queues it: re-tested, as before the fast-forward
             traceback.print_exc()
             mergeq.log_event(name, f"recovery of a fast-forwarded batch failed ({ex}): re-test")
-        entries, bid = take(name, int(cfg.get("merge_batch") or 3))
+        entries, bid = mergeq_yield.wait(name, cfg) or take(name, int(cfg.get("merge_batch") or 3))  # W5-T8
         if not entries:
             return
         since, run, keep = time.time(), None, False

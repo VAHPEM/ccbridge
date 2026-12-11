@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `plan new/start/add/evidence/close/propose`, and `graph`."""
-from . import config, orchestrator, tasks
+from . import cli_names, config, orchestrator, tasks
 from .cli_base import read_text_arg, title_of
 
 
@@ -12,6 +12,7 @@ def cmd_plan_new(args):
     t, lines = orchestrator.create_plan(cfg, title, text, workdir=args.workdir, run=args.run, sets=args.set or [])
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
+    print(cli_names.line(t))
     if text and t.p("checklist.md").exists():       # a new run: the warnings of its steps (never a refusal)
         for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
             print(line)

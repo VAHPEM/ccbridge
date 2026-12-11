@@ -244,7 +244,7 @@ class Sidebar(unittest.TestCase):
         # nothing started without a repo (the list's markers are only read); the token is asked once (a 401 would show
         # the locked note at once)
         self.assertEqual(out["calls"][:2], ["/api/term/repos", "/api/term/token"])
-        self.assertEqual(set(out["calls"][2:]), {"/api/term/panes?markers=1", "/api/term/restore"})   # + the restore banner's read
+        self.assertEqual(set(out["calls"][2:]), {"/api/term/panes?markers=1"})
 
     def test_sidebar_escapes_repo_names(self):
         out = run_node("""
@@ -817,7 +817,7 @@ class Protocol(unittest.TestCase):
           await t.go("#/terminal/mast");
           const log = t.ts.log;
           return {tokens: log.filter((l) => l.path === "/api/term/token").length,
-                  first: log.filter((l) => l.path !== "/api/term/restore").slice(0, 4).map((l) => l.method + " " + l.path),
+                  first: log.slice(0, 4).map((l) => l.method + " " + l.path),
                   headers: log.filter((l) => !/token|repos/.test(l.path)).every((l) => l.token === H.TOKEN),
                   ws: t.WS.all[0].url, bin: t.WS.all[0].binaryType, hash: t.win.location.hash,
                   pushes: t.win.pushes.concat(t.win.replaces).some((u) => u.includes(H.TOKEN))};
@@ -1213,7 +1213,7 @@ class TermPlansList(unittest.TestCase):
                                        ["BUTTON", "button", "Plans of mast", ["1"], 1],
                                        ["BUTTON", "button", "Plans of labhand", [], 1]])     # no badge at 0
         self.assertEqual(out["hash"], "#/terminal")                   # never selects the repo
-        self.assertEqual(out["panes"], [])                            # never starts panes
+        self.assertEqual(out["panes"], ["/api/term/panes?repo=ccbridge"])   # one read (its plan labels), never a start
         self.assertEqual(out["cards"], 0)
         self.assertTrue(out["open"])
         self.assertEqual(out["focusIn"], 1)

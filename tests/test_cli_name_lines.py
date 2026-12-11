@@ -103,9 +103,10 @@ def named_world(home, monkeypatch):
 def test_cli_names_lines_named_helper(named_world):
     from ccbridge import orch_aware
     plan, t, old = named_world
-    assert orch_aware.named(t.id) == f"P1 · T1 [{t.id}]" and orch_aware.named(plan.id) == f"P1 [{plan.id}]"
+    assert orch_aware.named(t.id) == f"P1 · T1 · {t.id}" and orch_aware.named(plan.id) == f"P1 · {plan.id}"
     assert orch_aware.named(old.id) == old.id and orch_aware.named(None) is None
-    assert orch_aware.named_text(f"[{t.id}] `{t.id}`") == f"[{t.id}] `{t.id}`"     # never doubled, code kept
+    assert orch_aware.named_text(f"P1 · T1 · {t.id} `{t.id}`") == f"P1 · T1 · {t.id} `{t.id}`"   # never doubled
+    assert orch_aware.named(t.id, True) == " (P1 · T1)" and orch_aware.named(old.id, True) == ""
 
 
 def test_cli_names_lines_board_and_tick_rows(named_world, capsys):
@@ -113,17 +114,18 @@ def test_cli_names_lines_board_and_tick_rows(named_world, capsys):
     plan, t, old = named_world
     text, _items = orchestrator.board_items(config.load())
     row = next(ln for ln in text.splitlines() if t.id in ln)
-    assert row.strip().startswith(f"P1 · T1 [{t.id}]"), row
+    assert row.strip().startswith(f"P1 · T1 · {t.id}"), row
     assert any(ln.strip().startswith(old.id) for ln in text.splitlines())     # not numbered: the id as before
     code, out, _ = run(capsys, "--as", A, "tick", "--no-window")
-    assert code == 0 and f"P1 · T1 [{t.id}]" in out
+    assert code == 0 and f"P1 · T1 · {t.id}" in out
 
 
 def test_cli_names_lines_watch_event_line(named_world):
     from ccbridge import cli_watch
     _plan, t, old = named_world
     line = cli_watch.event_line({"id": t.id, "attention": "1 open question"}, "q:Q1")
-    assert line.startswith(f"P1 · T1 [{t.id}]: open question Q1: `ccbridge questions {t.id}`"), line
+    assert line.startswith(f"P1 · T1 · {t.id}: open question Q1: `ccbridge questions {t.id}`"), line
+    assert f"{t.id}: open question Q1" in line          # the old phrase stays whole (orchestrators grep it)
     assert cli_watch.event_line({"id": old.id, "attention": "x"}, "q:Q1").startswith(f"{old.id}: open question")
 
 
@@ -131,7 +133,7 @@ def test_cli_names_lines_orch_list(named_world, capsys):
     plan, t, _old = named_world
     code, out, _ = run(capsys, "--as", A, "orch", "list")
     assert code == 0
-    assert f"  plans: P1 [{plan.id}] " in out and f"P1 · T1 [{t.id}] " in out, out
+    assert f"  plans: P1 · {plan.id} " in out and f"P1 · T1 · {t.id} " in out, out
 
 
 def test_cli_names_lines_orch_inbox_and_thread(named_world, capsys):
@@ -140,10 +142,10 @@ def test_cli_names_lines_orch_inbox_and_thread(named_world, capsys):
                        subject=f"shop {t.id} waits", needs_reply=[A, B])
     code, out, _ = run(capsys, "--as", A, "orch", "inbox")
     assert code == 0
-    assert f"subject: shop P1 · T1 [{t.id}] waits" in out
-    assert f"P1 · T1 [{t.id}] and {old.id} collide; run `ccbridge task show {t.id}`" in out, out
+    assert f"subject: shop P1 · T1 · {t.id} waits" in out
+    assert f"P1 · T1 · {t.id} and {old.id} collide; run `ccbridge task show {t.id}`" in out, out
     code, out2, _ = run(capsys, "--as", A, "orch", "thread", m["id"])
-    assert code == 0 and f"P1 · T1 [{t.id}] and {old.id} collide" in out2
+    assert code == 0 and f"P1 · T1 · {t.id} and {old.id} collide" in out2
 
 
 def test_cli_names_lines_named_text_never_doubles_or_breaks_code():

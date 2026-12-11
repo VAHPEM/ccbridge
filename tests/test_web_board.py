@@ -38,11 +38,14 @@ def node_bin():
 
 NODE = node_bin()
 # the board's scripts in load order: index.html lists exactly these after logs.js
-BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "board_repo.js",
+BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js", "board_parts.js", "board_repo_dialog.js", "control.js", "board_repo.js",
             "board_plan.js", "board_dialog.js", "board.js"]
 # the Terminal tab's parts in load order: board.js loads term.js on the tab's first visit, which loads these
+# add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
+# window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
+ADDON_JS = ["control.js"]
 TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_conn.js", "term_card.js",
-              "term_poll.js", "term_restore.js"]
+              "term_poll.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
 
@@ -567,8 +570,8 @@ class App(unittest.TestCase):
         w1 = out["jobs"][0]
         # a linked step shows the TASK title, the step text muted under it and as the tooltip (wave_box)
         self.assertEqual(w1[0][:3], ["ccbridge — the run board API (read-only JSON for the page)", "2h 56m", "job on"])
-        self.assertEqual(w1[0][3:], ["#/r/ccbridge/run/" + API, "P1 · run board API (read-only JSON, ETag, CSP)",
-                                     "P1 · run board API (read-only JSON, ETag, CSP)"])
+        self.assertEqual(w1[0][3:], ["#/r/ccbridge/run/" + API, "P1 · run board API (read-only JSON, ETag, CSP)",   # the ids on hover
+                                     "P1 · run board API (read-only JSON, ETag, CSP) (P1, " + API + ")"])
         self.assertEqual(w1[2][1:5], ["1h 10m", "job", "#/r/labhand/run/" + BEACON, "P3 · beacon writes graph.json"])
         self.assertEqual(out["jobs"][1][1][:4], ["P5 · merge API + page, live check on 8765", "waits", "job ghost", None])
         self.assertEqual(out["jobs"][2][1][:4], ["P7 · Ve approves the screenshots", "done", "job", None])
@@ -1135,7 +1138,7 @@ class Round3(unittest.TestCase):
         """, PLAN_URL=PLAN_URL, PAGE_URL=PAGE_URL))
         self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
         self.assertEqual(out["w2"][0], "ccbridge — the run board page (one tab for a whole run: plan + all its tasks)")
-        self.assertEqual(out["w2"][1], out["w2"][2])
+        self.assertEqual(out["w2"][1] + " (P2, t1127-090533-ccbridge-run-board-page)", out["w2"][2])    # the ids on hover
         self.assertTrue(out["w2"][1].startswith("P2 · "))
         self.assertEqual(out["ghost"][1], None)
 

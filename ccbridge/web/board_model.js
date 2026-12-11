@@ -3,7 +3,7 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { PAGE_ROWS, CLI_HINT_RE, KINDS, SIDES, hasOwn, isStr, str, byPid, validRunId, validProblemId, validProject,
-    parseWave, stripTitle, timeOf, isRunning, planOf, fmtWhen, words } = B;
+    parseWave, stripTitle, runName, nodeName, timeOf, isRunning, planOf, fmtWhen, words } = B;
 
   // ---- relations
   /** A plan's tasks: linked from a step, or naming it as plan / inferred_plan; newest first. */
@@ -66,9 +66,17 @@
   }
   /** A repo's plans for the Terminal tab's plans dialog: open / running ones, then the DONE_PLANS most recent
    *  finished ones (`more`: how many finished ones are left out); each list most recent first. */
-  function repoPlans(runs, project) {
-    const all = runs.filter((r) => r.kind === "plan" && r.project === project)
-      .sort((a, b) => timeOf(b.created) - timeOf(a.created));
+  /** The plans of `project` in the server's order (repo row `plan_order`, `names.plans_order`: running first, then the
+   *  newest P first); plans it does not list (an older server) after them, newest created first. */
+  function plansOf(runs, project, repos) {
+    const row = (repos || []).find((x) => x.project === project);
+    const order = new Map(((row && row.plan_order) || []).map((id, i) => [id, i]));
+    const at = (r) => (order.has(r.id) ? order.get(r.id) : order.size);
+    return runs.filter((r) => r.kind === "plan" && r.project === project)
+      .sort((a, b) => at(a) - at(b) || (at(a) === order.size ? timeOf(b.created) - timeOf(a.created) : 0));
+  }
+  function repoPlans(runs, project, repos) {
+    const all = plansOf(runs, project, repos);
     const done = all.filter((r) => !r.open && !isRunning(r));
     return { open: all.filter((r) => r.open || isRunning(r)), done: done.slice(0, DONE_PLANS), more: Math.max(0, done.length - DONE_PLANS) };
   }
@@ -109,9 +117,9 @@
       needItems: needs.filter((n) => n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
   }
   /** A NEED as a plain sentence from its kind and the run's title; the raw `text` (often a CLI hint) is the tooltip. */
-  function needSentence(n, title) {
-    const t = stripTitle(title) || n.run;
-    const node = n.node ? " " + n.node : "";
+  function needSentence(n, title, r) {
+    const t = r ? runName(r) : stripTitle(title) || n.run;      // `r`: its run, named as `names` says (runName)
+    const node = n.node ? " " + nodeName(r, n.node) : "";
     switch (n.kind) {
       case "question": return "Question waiting" + (node ? " on" + node : "") + ": " + t;
       case "verify": return "Verify" + node + ": " + t;
@@ -123,8 +131,8 @@
     }
   }
   /** An item of Claude's queue as a quiet plain sentence (the run's title goes on the line under it). */
-  function handlingSentence(n) {
-    const node = n.node ? " " + n.node : "";
+  function handlingSentence(n, r) {
+    const node = n.node ? " " + nodeName(r, n.node) : "";
     switch (n.kind) {
       case "finish": return "Ready to merge — Claude is checking it";
       case "question": return "Claude answers a worker question";
@@ -255,6 +263,26 @@
     if (secret === null) return null;
     return { secret, hash: s.slice(0, qi) + (keep.length ? "?" + keep.join("&") : "") };
   }
+  /** Shaped like a `names` short ref (P3, P3.T2, REQ-38.T1, P3.T1.R1; any case), not a run id. */
+  const REF_RE = /^(?:p\d+|req-\d+)(?:\.t\d+(?:\.r\d+)?)?$/i;
+  /** The runs of the route's repo whose runs.json `ref` is the route's id when that id is not a run id but is shaped
+   *  like a short ref (`#/r/ccbridge/plan/P3`, any case), else null: [] none has it, 2+ it is ambiguous (two folders
+   *  of one project are numbered apart, like `names.resolve` says). */
+  function refMatches(r, runs, byId) {
+    if ((r.view !== "plan" && r.view !== "run") || !isStr(r.id) || !r.project || byId.has(r.id) || !REF_RE.test(r.id)) return null;
+    const want = r.id.toLowerCase();
+    return runs.filter((x) => x.project === r.project && isStr(x.ref) && x.ref.toLowerCase() === want);
+  }
+  /** A route naming a run by its short ref (`#/r/ccbridge/plan/P3`, `#/r/ccbridge/run/P3.T2`, any case: runs.json
+   *  `ref`) -> the route of that run by its id (a plan: its plan page), else null (an id, no run of the repo has it, or
+   *  more than one: the page says so, `refMatches`). */
+  function refRoute(r, runs, byId) {
+    const m = refMatches(r, runs, byId);
+    if (!m || m.length !== 1) return null;
+    const run = m[0];
+    const view = run.kind === "plan" ? "plan" : "run";
+    return Object.assign({}, r, { view, id: run.id, tab: view === r.view ? r.tab : (view === "plan" ? PLAN_TABS : RUN_TABS)[0] });
+  }
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
@@ -351,7 +379,7 @@
   }
 
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
-    termProject, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, routeHash, runRoute, splitLines,
+    termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
+    handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

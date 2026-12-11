@@ -226,7 +226,8 @@ class TermSplitChrome(ServerBase):
         m = re.search(r'<pre id="out">([^<]*)</pre>', p.stdout)
         self.assertIsNotNone(m, p.stderr[-1500:])
         self.assertEqual(json.loads(html.unescape(m.group(1))),
-                         {"errs": [], "repos": 1, "cards": ["Claude Code 1"], "menu": ["Claude Code", "Terminal"]})
+                         {"errs": [], "repos": 1, "cards": ["repo · pane 1"],     # names.owner_label: no plan yet (P49 · T5)
+                          "menu": ["Claude Code", "Terminal"]})
 
 
 if __name__ == "__main__":

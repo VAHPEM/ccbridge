@@ -156,7 +156,7 @@ class AfterTests(EurekaBase):
         self.assertEqual(t.status(), "waiting_req")
         self.ok("req", "ack", rid, "--none", "--why", "the waiting task goes on unchanged")
         out = self.tick_out()
-        self.assertIn(f"started queued task {orch_board.named(t.id)}", out)
+        self.assertIn(f"started queued task {t.id}", out)
         self.assertEqual(len(t.jobs), 1)
 
     def test_release_on_ack_after_terminal_unacked_req_waits(self):
@@ -199,7 +199,7 @@ class AfterTests(EurekaBase):
         rid, t = self.finished_waiting()
         out = self.tick_out()
         self.assertNotIn(f"released task {t.id}", out)
-        self.assertNotIn(f"started queued task {orch_board.named(t.id)}", out)
+        self.assertNotIn(f"started queued task {t.id}", out)
         from ccbridge import cli_watch
         lines = []
         cli_watch.watch(config.load(), rounds=2, interval=0, window=False, out=lines.append, sleep=lambda s: None)
@@ -223,7 +223,7 @@ class AfterTests(EurekaBase):
         self.assertEqual(t.status(), "queued")
         self.assertEqual(store.read_req(rid)["ack"]["task"], t.id)
         out = self.tick_out()
-        self.assertIn(f"started queued task {orch_board.named(t.id)}", out)
+        self.assertIn(f"started queued task {t.id}", out)
         self.assertEqual(len(t.jobs), 1)
 
     def test_release_on_ack_by_none(self):
@@ -231,7 +231,7 @@ class AfterTests(EurekaBase):
         d = orchestrator.req_ack(rid, why="the waiting task continues on the old approach")
         self.assertEqual(d["released"], [f"released task {t.id}: {rid} canceled, acked (queued)"])
         self.assertEqual(t.status(), "queued")
-        self.assertIn(f"started queued task {orch_board.named(t.id)}", self.tick_out())
+        self.assertIn(f"started queued task {t.id}", self.tick_out())
 
     def test_release_on_ack_exactly_once(self):
         rid, t = self.finished_waiting()
@@ -243,7 +243,7 @@ class AfterTests(EurekaBase):
         self.assertIn("already acked", err)
         out = self.tick_out()
         self.assertNotIn("released task", out)
-        self.assertEqual(out.count(f"started queued task {orch_board.named(t.id)}"), 1)
+        self.assertEqual(out.count(f"started queued task {t.id}"), 1)
         self.wait_ended(t)
         self.assertEqual(orch_reqtasks.release_waiting(config.load()), [])
         self.assertEqual(len(t.jobs), 1)

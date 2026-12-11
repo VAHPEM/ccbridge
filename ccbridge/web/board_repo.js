@@ -6,9 +6,9 @@
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { open: dialogOpen, makeApi: makeRepoApi } = RD;       // read at load: the page does not come up without the script
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
-  const { HOME_ROWS, KINDS, hasOwn, runIcon, words, statusWord, stripTitle, isRunning, planOf, liveDur, fmtAgo,
+  const { HOME_ROWS, KINDS, hasOwn, runIcon, words, statusWord, runName, isRunning, planOf, liveDur, fmtAgo,
     fmtTokens, ALERT_CHIP, usageRows, sparkLevels, eurekaFor, budgetText, eurekaCount, tasksOfPlan, matchText,
-    repoRuns, sideCounts, pageOf, routeHash, runRoute } = B;
+    repoRuns, sideCounts, pageOf, routeHash, runRoute, plansOf } = B;
 
   B.parts.push(function (A) {
     const { env } = A;
@@ -72,8 +72,8 @@
       left.append(h3);
       const plan = x.active_plans[0];
       let line = "";
-      if (plan) line = "Plan in progress: " + stripTitle(plan.title) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
-      else if (x.last_run) line = "Last run: " + stripTitle(x.last_run.title) + " (" + statusWord(S.byId.get(x.last_run.id) || x.last_run) + ")";
+      if (plan) line = "Plan in progress: " + runName(S.byId.get(plan.id) || plan) + (plan.total !== null ? " · " + (plan.done || 0) + " of " + plan.total + " steps" : "");
+      else if (x.last_run) line = "Last run: " + runName(S.byId.get(x.last_run.id) || x.last_run) + " (" + statusWord(S.byId.get(x.last_run.id) || x.last_run) + ")";
       left.append(el("p", null, line));
       const m = el("div", "m");
       const eu = eurekaCount(x.project, S.eureka);
@@ -153,7 +153,7 @@
       for (const r of live) {
         rb.append(reuse("home:live:" + r.id, [r], () => {
           const a = anchor(runRoute(r), "row lrow");
-          return add(a, icon(runIcon(r)), add(el("div", "mid"), el("div", "tt", stripTitle(r.title)), el("div", "sub", r.project)),
+          return add(a, icon(runIcon(r)), add(el("div", "mid"), A.idTip(el("div", "tt", runName(r, true)), r), el("div", "sub", r.project)),
             el("span", "sub", r.job && isRunning(r) ? liveDur(r.job.elapsed_s, true) : statusWord(r)));
         }));
       }
@@ -175,11 +175,11 @@
         sideLink(routeHash(Object.assign({}, base, { side: "running" })), "Running", c.running, on("running")),
         sideLink(routeHash(Object.assign({}, base, { side: "needs" })), "Needs you", c.needs, on("needs")),
         sideLink(routeHash(Object.assign({}, base, { side: "claude" })), "Waiting on Claude", c.claude, on("claude")));
-      const plans = S.runs.filter((x) => x.project === project && x.kind === "plan");
+      const plans = plansOf(S.runs, project, S.repos);
       if (plans.length) side.append(el("h4", null, "Plans"));
       for (const p of plans) {
-        side.append(sideLink(routeHash({ view: "plan", project, id: p.id }), stripTitle(p.title), tasksOfPlan(S.runs, p).length,
-          (r.view === "plan" && r.id === p.id) || (r.view === "repo" && r.plan === p.id) || (!!runPlan && runPlan === p.id), runIcon(p)));
+        side.append(A.idTip(sideLink(routeHash({ view: "plan", project, id: p.id }), runName(p), tasksOfPlan(S.runs, p).length,
+          (r.view === "plan" && r.id === p.id) || (r.view === "repo" && r.plan === p.id) || (!!runPlan && runPlan === p.id), runIcon(p)), p));
       }
       add(side, el("h4", null, "Other"),
         sideLink(routeHash(Object.assign({}, base, { side: "noplan" })), "Tasks without a plan", c.noplan,
@@ -279,7 +279,7 @@
         main.append(b);
       } else if (r.tab === "plans") {
         main.append(titleRow(null, "Plans"));
-        const plans = S.runs.filter((x) => x.project === r.project && x.kind === "plan");
+        const plans = plansOf(S.runs, r.project, S.repos);
         main.append(runList(box(null), plans, r, "No plans in " + r.project + "."));
       } else {
         const label = { all: "All runs", running: "Running", needs: "Needs you", claude: "Waiting on Claude",
@@ -290,12 +290,12 @@
         const mine = S.runs.filter((x) => x.project === r.project);
         const list = repoRuns(S.runs, S.needs, r, S.handling);
         const statuses = [...new Set(mine.map((x) => x.status))].sort();
-        const plans = mine.filter((x) => x.kind === "plan");
+        const plans = plansOf(mine, r.project, S.repos);
         const set = (k) => (v) => navigate(Object.assign({}, r, { [k]: v, p: null, page: 1 }), true);   // filters: page 1
         const b = box(list.length + (list.length === 1 ? " run" : " runs"), [
           select("Status", r.status, [["", "Status: all"]].concat(statuses.map((s) => [s, statusWord({ status: s })])), set("status")),
           select("Kind", r.kind, [["", "Kind: all"]].concat(KINDS.map((k) => [k, k])), set("kind")),
-          select("Plan", r.plan, [["", "Plan: all"], ["none", "no plan"]].concat(plans.map((p) => [p.id, stripTitle(p.title)])), set("plan")),
+          select("Plan", r.plan, [["", "Plan: all"], ["none", "no plan"]].concat(plans.map((p) => [p.id, runName(p)])), set("plan")),
         ]);
         main.append(runList(b, list, r, S.loaded ? (mine.length ? "No runs match." : "No runs for " + r.project + ".") : "Loading…"));
       }

@@ -114,7 +114,7 @@ class TestAllowMacFlag(MacBase):
         self.assertEqual(len(self.setups()), 1)
         self.release("a")
         self.wait_job(a)
-        self.assertIn(f"started queued task {orch_board.named(b.id)}", self.tick().stdout)
+        self.assertIn(f"started queued task {b.id}", self.tick().stdout)
         self.assertIn("--allow-mac", self.setups()[1])
         self.assertIn(os.path.realpath(b.data["workdir"]), [os.path.realpath(x[1]) for x in self.setups()])
         self.wait_job(b)

@@ -14,7 +14,7 @@ import time
 
 from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, resources, tasks
 
-ID_IN_TEXT = re.compile(r"(?<![\w\[-])t\d{4}-\d{6}-[a-z0-9][a-z0-9-]*[a-z0-9]")
+ID_IN_TEXT = re.compile(r"(?<![\w\[-])(?<!· )t\d{4}-\d{6}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 
 SEEN_WINDOW = 24 * 3600
 APP_ALIVE = 30 * 60
@@ -187,15 +187,15 @@ def orphan_block(entries, now):
     return out
 
 
-def named(tid):
-    """`orch_board.named` (`P5 · T3 [<id>]`): imported late: orch_board -> orch_headsup -> this module."""
+def named(tid, tail=False):
+    """`orch_board.named` (`P5 · T3 · <id>`): imported late: orch_board -> orch_headsup -> this module."""
     from .orch_board import named as board_named
-    return board_named(tid)
+    return board_named(tid, tail)
 
 
 def named_text(text):
     """A message's text for `orch inbox` / `orch thread`: each numbered task / plan id outside `code` gets its name
-    in front (`P5 · T3 [t1211-...]`), so a command quoted in backticks stays copyable."""
+    in front (`P5 · T3 · t1211-...`), so a command quoted in backticks stays copyable."""
     parts = str(text or "").split("`")
     return "`".join(p if i % 2 else ID_IN_TEXT.sub(lambda m: named(m.group(0)), p) for i, p in enumerate(parts))
 

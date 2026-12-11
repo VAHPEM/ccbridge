@@ -576,23 +576,38 @@
     function whoTable(rows) {
       const tb = el("table", "lgwhotab");
       tb.setAttribute("aria-label", "who is doing what");
+      const COLS = [["Orchestrator", "s"], ["Repo", "s"], ["Open plans", "l"], ["Status", "l"], ["Waits for", "l"], ["Last seen", "s"], ["Alive", "s"]];
+      const cg = el("colgroup");
+      for (const [, k] of COLS) cg.append(el("col", k === "s" ? "lgwho-cs" : "lgwho-cl"));
+      tb.append(cg);
       const hr = el("tr");
-      for (const h of ["Orchestrator", "Repo", "Open plans", "Status", "Waits for", "Last seen", "Alive"]) hr.append(el("th", null, h));
+      for (const [h, k] of COLS) hr.append(el("th", k === "s" ? "lgwho-s" : "lgwho-l", h));
       add(tb, add(el("thead"), hr));
       const bodyEl = el("tbody");
+      const short = (t, cls) => el("td", cls ? "lgwho-s " + cls : "lgwho-s", t);
+      /** A long cell: the text in a 3-line clamp, the full text in its hover. */
+      const long = (t) => {
+        const td = el("td", "lgwho-l");
+        const d = el("div", "lgwho-clamp", t);
+        if (t !== "-") d.setAttribute("title", t);
+        td.append(d);
+        return td;
+      };
       for (const w of rows) {
         if (!w || typeof w !== "object") continue;
         const tr = el("tr", w.alive === true ? "alive" : "gone");
         const list = (v) => (Array.isArray(v) && v.length ? v.map(str).join("; ") : "-");
-        const name = el("td", "lgfrom", str(w.name));
+        const name = short(str(w.name), "lgfrom");
         name.setAttribute("title", str(w.identity));
-        add(tr, name, el("td", null, str(w.repo) || "-"), el("td", null, list(w.plans)), el("td", null, str(w.status) || "-"),
-          el("td", null, list(w.waits)), el("td", null, str(w.seen) || "never"), el("td", null, w.alive === true ? "alive" : "not alive"));
+        add(tr, name, short(str(w.repo) || "-"), long(list(w.plans)), long(str(w.status) || "-"),
+          long(list(w.waits)), short(str(w.seen) || "never"), short(w.alive === true ? "alive" : "not alive"));
         bodyEl.append(tr);
       }
       if (!bodyEl.childNodes.length) bodyEl.append(add(el("tr"), el("td", "small", "no orchestrator seen in the last 24 h")));
       tb.append(bodyEl);
-      return tb;
+      const wrap = el("div", "lgwhowrap");
+      wrap.append(tb);
+      return wrap;
     }
     function drawNotice() {
       const n = S.page && Number.isFinite(S.page.hidden) ? S.page.hidden : 0;

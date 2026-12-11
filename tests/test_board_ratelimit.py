@@ -192,7 +192,7 @@ class TestBoardRateLimit(RateLimitBase):
         self.assertEqual(q.returncode, 3, q.stdout + q.stderr)       # no signal: nothing started
         self.assertEqual(tasks.resolve(b.id).status(), "queued")
         self.assertIsNone(tasks.resolve(b.id).last_job)
-        self.assertIn(f"still queued {orch_board.named(b.id)}: waiting for the usage limit, resets {hm(until)}", q.stdout)
+        self.assertIn(f"still queued {b.id}: waiting for the usage limit, resets {hm(until)}", q.stdout)
         self.assertNotIn("started queued task", q.stdout)
         self.log(a, event="session", n=2, result={"subtype": "success"}, gate={"action": "allow", "why": "x"})
         b_go = self.tmp / "b-may-end"                                # b, once started, runs until released

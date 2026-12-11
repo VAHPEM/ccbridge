@@ -354,7 +354,7 @@ class ReqTaskTick(WatchBase):
         t.update(waiting_for=["gpu"], queued_reason="gpu is held")     # as a start refused for a resource leaves it
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
             text, items = orchestrator.tick_items(config.load(), window=False)
-        self.assertIn(f"started queued task {orch_board.named(t.id)}", text)
+        self.assertIn(f"started queued task {t.id}", text)
         self.assertEqual([i for i in items if i["id"] == t.id], [])
         self.wait_ended(tasks.resolve(t.id))
 

@@ -12,14 +12,14 @@ from .orch_tasks import start_task
 STALL_WHYS = ("lighthouse_exhausted", "lighthouse_dry", "soft_budget", "hard_budget", "max_sessions")  # = stalled
 
 
-def named(tid):     # a task / plan in CLI lines: `P5 · T3 [<id>]` (the id kept), the id alone while not numbered
-    return f"{names.label(tid, title=False)} [{tid}]" if isinstance(tid, str) and names.number_of(tid) else tid
+def named(tid, tail=False):  # CLI lines: `P5 · T3 · <id>` keeps `<id>: ...` phrases whole; tail: ` (P5 · T3)`; unnumbered: id
+    s = names.label(tid, title=False) if isinstance(tid, str) and names.number_of(tid) else ""
+    return (f" ({s})" if s else "") if tail else (f"{s} · {tid}" if s else tid)
 
 
 # --- board / tick --------------------------------------------------------------------------------
 def verifying(s, now=None):
-    """Pending candidates beacon's own verify may still check (a verify command, proposed < verify_timeout + margin
-    ago): not the orchestrator's move yet; reported once still pending after that, or at once without a verify."""
+    """Candidates beacon's verify may still check (a verify, proposed < verify_timeout + margin ago): not ours yet."""
     try:
         window = float(s.get("verify_timeout")) + ledgerio.verify_margin()
     except (TypeError, ValueError):
@@ -395,7 +395,7 @@ def _tick_items(cfg, window, only=None, factory=True):
         if t.status() != "queued" or (only is not None and not only(t)):
             continue
         if wall:
-            started.append(f"still queued {named(t.id)}: {wall}")
+            started.append(f"still queued {t.id}: {wall}{named(t.id, True)}")
             continue
         if len(jobs.active_jobs()) >= cfg["max_parallel"]:
             break
@@ -403,14 +403,14 @@ def _tick_items(cfg, window, only=None, factory=True):
         try:
             job, lines = start_task(t, cfg, window=window)
         except OrchestratorError as e:
-            started.append(f"could not start {named(t.id)}: {e}")
+            started.append(f"could not start {t.id}: {e}{named(t.id, True)}")
             continue
         if job is None:
             if not t.data.get("waiting_for"):    # no free slot after all (another process started one meanwhile)
                 break
-            started.append(f"still queued {named(t.id)}: {t.data.get('queued_reason')}")
+            started.append(f"still queued {t.id}: {t.data.get('queued_reason')}{named(t.id, True)}")
             continue
-        started.append(f"started queued task {named(t.id)} (job {job.id})" + (f"; it was {waited}" if waited else ""))
+        started.append(f"started queued task {t.id}{named(t.id, True)} (job {job.id})" + (f"; it was {waited}" if waited else ""))
         if waited:
             extra.append({"id": t.id, "status": "running", "waits_for_finish": False,
                           "attention": f"started job {job.id} (it was {waited})", "signals": [f"started:{job.id}"]})

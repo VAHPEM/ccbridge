@@ -610,8 +610,10 @@ def test_pane_restore_wired_serve_starts_once(env, monkeypatch):
     monkeypatch.setattr(termrestart, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termnotify, "start_loop", lambda *a, **k: None)
     monkeypatch.setattr(termrestore, "start_once", lambda *a, **k: started.append(1))
+    from ccbridge import recover
+    monkeypatch.setattr(recover, "spawn_boot", lambda *a, **k: started.append("recover"))    # never a real process
     graphserver.serve(0, str(env.tmp))
-    assert started == [1]
+    assert started == [1, "recover"]
 
 
 def test_pane_restore_wired_switch(env, monkeypatch):

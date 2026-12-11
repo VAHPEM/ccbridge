@@ -136,6 +136,24 @@ class TestBoardSubprocessCount(ResBase):
         c2, _ = self.count(self.tick)
         self.assertEqual(len(c2.calls), len(c.calls), c2.calls)
 
+    def test_board_subprocess_count_tick_recover_spawns_nothing(self):
+        """The restart-recovery hook in tick reads boot.json and the boot time in-process: not one subprocess more
+        than a tick without it, even with its 60 s gate and boot-time cache cleared (each tick is a new process)."""
+        from ccbridge import bootinfo, recover
+
+        def fresh():
+            recover._last.clear()
+            bootinfo._cache.update(ts=None, at=None)
+        fresh()
+        self.count(self.tick)                                  # first sight of this boot settled
+        fresh()
+        c, _ = self.count(self.tick)
+        fresh()
+        with mock.patch.object(recover, "tick_run", lambda cfg, source="tick": []):
+            c0, _ = self.count(self.tick)
+        self.assertEqual(len(c.calls), len(c0.calls), c.calls)
+        self.assertFalse([x for x in c.calls if "sysctl" in str(x)], c.calls)
+
     def test_board_subprocess_count_resources_one_ps(self):
         with mock.patch.dict(os.environ, self.env, clear=True), Counter() as c:
             resources.report()

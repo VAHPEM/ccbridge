@@ -10,6 +10,7 @@ silently ignored, so an orchestrator never believes it filed a REQ for someone e
 import re
 
 from . import orch_ident
+from .eureka_ids import valid_owner, of_owner  # noqa: F401 - one definition: an owner -> its Eureka pane id (7 or e:<owner>)
 from .orch_base import OrchestratorError
 
 BARE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -29,20 +30,15 @@ def owner_of(r):
 def owner_for_new(claimed=None):
     """The owner `req new` writes: the caller's pane (`<repo>/p<N>`) or app (`app:<name>`) identity, else None.
     `claimed`: the `--owner` / `--as` value given on the command line; under a pane it is refused (exit 2). A Eureka
-    pane (`<repo>/eureka`) owns nothing (`eureka_role.gate` refuses its `req new` anyway)."""
+    pane (`<repo>/eureka`) owns nothing (`eureka_role.gate` refuses its `req new` anyway). An identity `of_owner`
+    cannot map (a repo folder with '#' or a control character) also gets None: the shared Eureka takes the REQ."""
     me, _repo, src = orch_ident.whoami()
     if src == "pane" and claimed:
         raise OrchestratorError(f"refused: --owner / --as {claimed!r} under a pane: a pane's owner comes from the "
                                 f"pane ({me}); run `req new` without it")
-    if not orch_ident.valid(me) or me.endswith("/eureka"):
+    if not orch_ident.valid(me) or not valid_owner(me):
         return None
     return me
-
-
-def of_owner(owner):
-    """The Eureka pane id of an owner: 7 (the shared pane) for None, else `"e:" + owner`. The contract W1-T2's
-    `eureka_ids` will own; kept here until then (replace by an import at that merge)."""
-    return 7 if owner is None else "e:" + owner
 
 
 def mine(reqs):

@@ -7,6 +7,7 @@ measured on Ve's Mac on 10 Dec 2026, read in its time zone (Asia/Ho_Chi_Minh).""
 import os
 import socket
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -50,6 +51,7 @@ class Base(unittest.TestCase):
         self.names = []
         self.now_wall = ts("2026-12-10 11:00:00")
         p = [mock.patch.object(bootinfo, "_run", self.fake_run),
+             mock.patch.object(bootinfo, "_sysctl_boottime", lambda: None),     # drive the `sysctl` fallback
              mock.patch.object(bootinfo, "_listdir", lambda d: list(self.names)),
              mock.patch.object(bootinfo, "_now", lambda: self.now_wall)]
         for x in p:
@@ -99,11 +101,45 @@ class TestBootTs(Base):
         self.assertEqual(len(self.calls), 2)
 
 
+class TestBootTsInProcess(unittest.TestCase):
+    """`kern.boottime` via sysctlbyname (ctypes): read-only, no subprocess, the fallback not run."""
+    def setUp(self):
+        bootinfo._cache.update(ts=None, at=None)
+        self.addCleanup(bootinfo._cache.update, ts=None, at=None)
+
+    def test_bootinfo_boot_ts_in_process_no_subprocess(self):
+        calls = []
+        real = subprocess.Popen._execute_child
+
+        def counted(popen, args, *a, **k):
+            calls.append(args)
+            return real(popen, args, *a, **k)
+        with mock.patch.object(subprocess.Popen, "_execute_child", counted), \
+                mock.patch.object(bootinfo, "_run", lambda *a, **k: calls.append(a) or None):
+            ts = bootinfo.boot_ts()
+        self.assertEqual(calls, [])
+        self.assertIsInstance(ts, float)
+        self.assertLess(ts, time.time())
+        self.assertGreater(ts, time.time() - 400 * 86400)
+
+    def test_bootinfo_boot_ts_ctypes_failure_falls_back_to_sysctl(self):
+        with mock.patch.object(bootinfo, "_sysctl_boottime", lambda: None), \
+                mock.patch.object(bootinfo, "_run", lambda argv, timeout=None: BOOTTIME):
+            self.assertAlmostEqual(bootinfo.boot_ts(), 1796740710.858686, places=5)
+
+    def test_bootinfo_ctypes_reader_never_raises(self):
+        with mock.patch("ctypes.CDLL", side_effect=OSError("no libc")):
+            self.assertIsNone(bootinfo._ctypes_boottime())
+
+
 class TestRunReal(unittest.TestCase):
     """The real `_run` with a fake sysctl by path (never the real one)."""
     def setUp(self):
         bootinfo._cache.update(ts=None, at=None)
         self.addCleanup(bootinfo._cache.update, ts=None, at=None)
+        p = mock.patch.object(bootinfo, "_sysctl_boottime", lambda: None)     # the fallback by path
+        p.start()
+        self.addCleanup(p.stop)
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
 

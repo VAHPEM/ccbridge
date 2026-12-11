@@ -173,8 +173,11 @@ def _wait_dir():
     return config.home() / "eureka" / "pane_wait"
 
 
-def _marker(real):
-    return _wait_dir() / (hashlib.sha256(os.path.realpath(real).encode()).hexdigest()[:16] + ".json")
+def _marker(real, pid=7):
+    """The waiting marker of the Eureka `pid` of `real` (pane 7: the name it always had)."""
+    from . import eureka_ids
+    seed = os.path.realpath(real) + ("" if pid == eureka_ids.SHARED else "\0" + eureka_ids.norm(pid))
+    return _wait_dir() / (hashlib.sha256(seed.encode()).hexdigest()[:16] + ".json")
 
 
 def wait_text(real, tid) -> str:
@@ -188,22 +191,29 @@ def wait_text(real, tid) -> str:
             "a worktree")
 
 
-def mark_waiting(real, tid) -> str:
-    """Record that the pane of `real` waits for task `tid` ("" = leftover wiring). -> "waiting: <why>"."""
+def mark_waiting(real, tid, pid=7) -> str:
+    """Record that the Eureka `pid` of `real` waits for task `tid` ("" = leftover wiring). -> "waiting: <why>"."""
     _wait_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
-    jobs.write_json(_marker(real), {"repo": os.path.realpath(real), "task": tid or "", "since": time.time()})
+    jobs.write_json(_marker(real, pid), {"repo": os.path.realpath(real), "task": tid or "", "since": time.time(),
+                                         **({"pid": pid} if pid != 7 else {})})
     return "waiting: " + wait_text(real, tid)
 
 
-def clear_waiting(real) -> None:
+def clear_waiting(real, pid=7) -> None:
     try:
-        os.unlink(_marker(real))
+        os.unlink(_marker(real, pid))
     except OSError:
         pass
 
 
 def waiting_panes() -> list:
     """[(real repo, task id or "")] of every pane that waits (malformed markers skipped)."""
+    return [(real, tid) for real, tid, _pid in waiting_pids()]
+
+
+def waiting_pids() -> list:
+    """[(real repo, task id or "", pid)] of every Eureka that waits (malformed markers skipped)."""
+    from . import eureka_ids
     out, base = [], _wait_dir()
     try:
         names = sorted(os.listdir(base))
@@ -217,8 +227,11 @@ def waiting_panes() -> list:
                 doc = json.load(f)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
-        if isinstance(doc, dict) and isinstance(doc.get("repo"), str) and isinstance(doc.get("task"), str):
-            out.append((doc["repo"], doc["task"]))
+        if not (isinstance(doc, dict) and isinstance(doc.get("repo"), str) and isinstance(doc.get("task"), str)):
+            continue
+        pid = doc.get("pid", 7)          # an owner's marker counts only under its own name (no pid swapped in)
+        if pid == 7 or (eureka_ids.is_owned(pid) and _marker(doc["repo"], pid).name == name):
+            out.append((doc["repo"], doc["task"], pid))
     return out
 
 
@@ -233,18 +246,18 @@ def retry_waiting(cfg) -> list:
     """Open every waiting pane whose checkout neither holds an open checkout-mode task nor is wired (tick). -> lines."""
     from . import eureka_pane
     lines = []
-    for real, tid in waiting_panes():
-        name = os.path.basename(real) or real
+    for real, tid, pid in waiting_pids():
+        name = (os.path.basename(real) or real) + ("" if pid == 7 else f" ({pid})")
         gone = _stale(real)
         if gone:
-            clear_waiting(real)
+            clear_waiting(real, pid)
             lines.append(f"Eureka pane of {name}: no longer waits ({gone})")
             continue
         if wait_reason(real) is not None:
             continue
         was = f"task {tid} ended or moved" if tid else "the leftover wiring is gone"
         try:
-            lines.append(f"Eureka pane of {name}: {eureka_pane.ensure_open(cfg, real)} ({was})")
+            lines.append(f"Eureka pane of {name}: {eureka_pane.ensure_open(cfg, real, pid)} ({was})")
         except eureka_pane.PaneError as e:
             lines.append(f"Eureka pane of {name}: not opened: {e}")
     return lines
@@ -252,11 +265,14 @@ def retry_waiting(cfg) -> list:
 
 def wiring_items() -> list:
     """The Factory's `req:wiring` items, one per waiting pane whose repo has an open REQ (the reason read fresh)."""
-    out = []
-    for real, tid in waiting_panes():
+    out, seen = [], set()
+    for real, tid, pid in waiting_pids():
         if _stale(real):
-            clear_waiting(real)
+            clear_waiting(real, pid)
             continue
+        if real in seen:                 # several Eurekas of one checkout wait for the same wiring: one item
+            continue
+        seen.add(real)
         now = wait_reason(real)
         tid = now if now is not None else tid
         line = f"{os.path.basename(real) or real}: req_wiring: {wait_text(real, tid)}"

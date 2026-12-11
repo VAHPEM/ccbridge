@@ -13,9 +13,10 @@ op "close" (nothing to do when the pane is not listed); `restart(cfg, repo)` wit
 Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ `updated` of that repo, or the
 pane's launch when later) is older than IDLE_CLOSE: idle time comes from req.json files and the pane's own state,
 so no extra state file and no writer in the board server outside `/api/term/*`. Failures: `PaneError`.
-Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp)` =
-`termsess.start(key, rp, 7, fresh=True)`, `server_close(key)` = `termsess.forget(key, 7)`,
-`server_restart(key, rp)` = stop + start of a listed pane with `--resume` (the card's Restart button).
+Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp, pid)` =
+`termsess.start(key, rp, pid, fresh=True)`, `server_close(key, .., pid)` = `termsess.forget(key, pid)`,
+`server_restart(key, rp, by, pid)` = stop + start of a listed pane with `--resume` (the card's Restart button).
+`pid`: 7 (the shared Eureka, the default everywhere) or `e:<owner>` (`eureka_ids`): the CLI side sends `"owner"`.
 REQ state is read (never written) from `~/.ccbridge/eureka/reqs/*/req.json` (EUREKA.md "Contracts"); a malformed
 file is skipped. Standard library only.
 
@@ -31,7 +32,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import config, jobs, tasks, termsess
+from . import config, eureka_ids, jobs, tasks, termsess
 
 IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
 OPEN_STATES = ("submitted", "working", "input_required")
@@ -39,7 +40,7 @@ LOGIN_TTL = 120.0                        # s the CLI's one-shot login lives at m
 HTTP_TIMEOUT = 60.0                      # s per request (opening waits for the host: termsess.START_WAIT)
 
 
-_restarting, _restart_guard = set(), threading.Lock()     # repo keys whose Restart runs (a second click is refused)
+_restarting, _restart_guard = set(), threading.Lock()     # key (pane 7) / (key, pid) whose Restart runs: refused again
 
 
 class PaneError(Exception):
@@ -83,9 +84,17 @@ def _same(path, real):
     return isinstance(path, str) and bool(path) and os.path.realpath(path) == os.path.realpath(real)
 
 
-def open_reqs(real=None):
-    """The open REQs (state submitted | working | input_required), of the repo at `real` when given."""
-    return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or _same(r["repo"], real))]
+def mine(r, pid=None):
+    """REQ `r` is for the Eureka `pid`: any REQ for None and for the shared pane 7 (it works every REQ of its repo
+    until the role gate narrows it, G-13 wave 2), only its owner's for an `e:<owner>` pid."""
+    return pid is None or pid == eureka_ids.SHARED or r.get("owner") == eureka_ids.owner_of_pid(pid)
+
+
+def open_reqs(real=None, pid=None):
+    """The open REQs (state submitted | working | input_required), of the repo at `real` when given (of the Eureka
+    `pid`'s owner when given: `mine`)."""
+    return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or _same(r["repo"], real))
+            and mine(r, pid)]
 
 
 def _ts(iso):
@@ -101,30 +110,41 @@ def _ts(iso):
     return None
 
 
-def last_activity(real, docs=None):
-    """The newest `updated` (else `created`) of the repo's REQs as epoch seconds, or None."""
+def last_activity(real, docs=None, pid=None):
+    """The newest `updated` (else `created`) of the repo's REQs (`mine` of `pid`) as epoch seconds, or None."""
     times = [_ts(r.get("updated")) or _ts(r.get("created")) for r in (reqs() if docs is None else docs)
-             if _same(r.get("repo"), real)]
+             if _same(r.get("repo"), real) and mine(r, pid)]
     times = [t for t in times if t is not None]
     return max(times) if times else None
 
 
 # --- board side ----------------------------------------------------------------------------------
-def server_open(key, rp):
+def _pid(pid, start=False):
+    if eureka_ids.kind(pid) != "eureka" or not eureka_ids.valid(pid):
+        raise ValueError(f"not a Eureka pane id: {pid!r}")
+    if start and pid != eureka_ids.SHARED and not eureka_ids.gate_ready():   # close stays allowed
+        raise PaneError("an owner's Eureka starts once the role gate knows it (G-13 wave 2): use the shared one")
+    return pid
+
+
+def server_open(key, rp, pid=eureka_ids.SHARED):
     """-> "running" | "already running" | "exited" (the child ended at once). TermError when the host fails."""
-    before = termsess.status(key, termsess.EUREKA_PANE)["state"]
-    state = termsess.start(key, rp, termsess.EUREKA_PANE, fresh=True)
+    pid = _pid(pid, True)
+    before = termsess.status(key, pid)["state"]
+    state = termsess.start(key, rp, pid, fresh=True)
     return "already running" if before == "running" and state == "running" else state
 
 
-def server_close(key, rp=None, if_idle=False):
-    """Stop + forget pane 7 -> "forgotten"; with `if_idle` (reap) "kept" when the repo at `rp` has an open REQ,
-    checked under the pane's lock right before the stop (a REQ that arrived after reap's scan keeps its pane)."""
-    keep = (lambda: bool(open_reqs(rp))) if if_idle and rp else None
-    return termsess.forget(key, termsess.EUREKA_PANE, keep=keep)
+def server_close(key, rp=None, if_idle=False, pid=eureka_ids.SHARED):
+    """Stop + forget the Eureka `pid` -> "forgotten"; with `if_idle` (reap) "kept" when the repo at `rp` has an open
+    REQ (of its owner), checked under the pane's lock right before the stop (a REQ that arrived after reap's scan
+    keeps its pane)."""
+    pid = _pid(pid)
+    keep = (lambda: bool(open_reqs(rp, pid))) if if_idle and rp else None
+    return termsess.forget(key, pid, keep=keep)
 
 
-def server_restart(key, rp, by="page"):
+def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):
     """The page's Restart (Ve; `by` "cli": `ccbridge eureka restart`, an orchestrator, see BY): stop pane 7 and start
     it again with the same conversation and its old output first ->
     "running" | "exited". Only a pane ccbridge opened (listed) and whose checkout holds no worker wiring; a refusal
@@ -133,15 +153,16 @@ def server_restart(key, rp, by="page"):
     Locks: `guard_lock()` (no task wires the checkout meanwhile), the rules rounds' (no automatic restart in between),
     the pane's (no close / open in between)."""
     from . import termrepos, termrestart
-    pane, real = termsess.EUREKA_PANE, os.path.realpath(str(rp))
+    pane, real = _pid(pid, True), os.path.realpath(str(rp))
     d, (note_why, log_why) = termsess.pane_path(key, pane), BY[by]
+    rk = key if pane == eureka_ids.SHARED else (key, pane)
     with _restart_guard:
-        if key in _restarting:
+        if rk in _restarting:
             raise PaneError("the Eureka pane is being restarted already")
-        _restarting.add(key)
+        _restarting.add(rk)
     try:
         with guard_lock(), termrestart._round, termsess._lock(key, pane):
-            if pane not in termsess.listed(key):
+            if not (d / "state.json").exists():                    # listed: started once, not forgotten
                 raise PaneError("the Eureka pane is not open: ccbridge opens it (`ccbridge eureka open`)")
             if termsess.read_state(d).get("repo") not in (None, real):
                 raise PaneError("the Eureka pane runs for another path: close it first")
@@ -161,7 +182,7 @@ def server_restart(key, rp, by="page"):
             return state
     finally:
         with _restart_guard:
-            _restarting.discard(key)
+            _restarting.discard(rk)
 
 
 # --- CLI side ------------------------------------------------------------------------------------
@@ -199,7 +220,7 @@ def _http(port, method, path, headers, body=None):
     return r.status, doc if isinstance(doc, dict) else {}
 
 
-def _post(cfg, real, op, keep=None, by=None):
+def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
     """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
     (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
     from . import boardserver, termauth
@@ -219,7 +240,8 @@ def _post(cfg, real, op, keep=None, by=None):
                             f"{what or 'running'})".rstrip())
         st, doc = _http(port, "POST", "/api/term/eureka", dict(auth, **{"X-CCB-Token": doc["token"]}),
                         dict({"repo": _key(real), "op": op}, **({"if_idle": True} if keep is not None else {}),
-                             **({"by": by} if by else {})))
+                             **({"by": by} if by else {}),
+                             **({"owner": eureka_ids.owner_of_pid(pid)} if pid != eureka_ids.SHARED else {})))
         if st == 409:
             raise Refused(f"board server refused {op} ({st}): {doc.get('error', '')}".rstrip(": "))
         if st != 200:
@@ -229,7 +251,12 @@ def _post(cfg, real, op, keep=None, by=None):
         termauth.revoke(value)
 
 
-def ensure_open(cfg, repo):
+def _owned(pid):
+    """`_post`'s pid argument: none for the shared pane 7 (its request is exactly as before)."""
+    return {} if pid == eureka_ids.SHARED else {"pid": pid}
+
+
+def ensure_open(cfg, repo, pid=eureka_ids.SHARED):
     """Open the repo's Eureka pane (idempotent). -> "running" | "already running" | "waiting: <why>" (an open
     checkout-mode task's wiring is, or will be, in the checkout, or leftover wiring is: `eureka_guard`; tick opens it
     later); PaneError otherwise. The check and the open hold `guard_lock()`, as `create_task`'s decision does."""
@@ -239,65 +266,53 @@ def ensure_open(cfg, repo):
     with guard_lock():
         why = wait_reason(real)  # a checkout-mode task, or leftover wiring (also a listed, exited pane: a restart)
         if why is not None:
-            return mark_waiting(real, why)
-        state = _post(cfg, real, "open")
-        clear_waiting(real)
+            return mark_waiting(real, why, pid)
+        state = _post(cfg, real, "open", **_owned(pid))
+        clear_waiting(real, pid)
     if state not in ("running", "already running"):
         raise PaneError(f"the Eureka pane's host did not stay up (state {state or 'unknown'}): see its pane")
     return state
 
 
-def restart(cfg, repo):
+def restart(cfg, repo, pid=eureka_ids.SHARED):
     """`ccbridge eureka restart`: the page's Restart of the repo's open Eureka pane (same conversation, resume), through
     the board server, said to come from the CLI (BY["cli"]). -> "running" | "exited"; Refused: not open, wiring, ..."""
     real = _real(repo)
-    if not is_open(real):
+    if not is_open(real, pid):
         raise Refused("the Eureka pane is not open: ccbridge opens it (`ccbridge eureka open`)")
-    return _post(cfg, real, "restart", by="cli")
+    return _post(cfg, real, "restart", by="cli", **_owned(pid))
 
 
-def is_open(real):
-    """Pane 7 of the repo is listed (has a state.json: running or exited, not forgotten)."""
-    return termsess.EUREKA_PANE in termsess.listed(_key(real))
+def is_open(real, pid=eureka_ids.SHARED):
+    """The Eureka `pid` (pane 7: the shared one) of the repo is listed (a state.json: running or exited, not
+    forgotten)."""
+    pid = _pid(pid)
+    if pid == eureka_ids.SHARED:
+        return pid in termsess.listed(_key(real))
+    return (termsess.pane_path(_key(real), pid) / "state.json").exists()
 
 
-def close(cfg, repo):
+def close(cfg, repo, pid=eureka_ids.SHARED):
     """Close (forget) the repo's Eureka pane through the board server. -> "closed" | "not open". A pane that waits
     for a checkout-mode task waits no more: tick will not open it."""
     real = _real(repo)
-    clear_waiting(real)
-    if not is_open(real):
+    clear_waiting(real, pid)
+    if not is_open(real, pid):
         return "not open"
-    _post(cfg, real, "close")
+    _post(cfg, real, "close", **_owned(pid))
     return "closed"
 
 
 def open_panes():
-    """[(real repo path, launch time)] of every listed Eureka pane: a pane dir whose role.json (written by
-    `termsess.start` with spec.json, which the host unlinks) says role eureka and whose name is pane_path(key of its
-    repo, 7) (the dir-name identity `eureka_role.caller_role` checks); launch time = role.json's mtime."""
-    out, base = [], termsess.term_dir()
-    for name in sorted(os.listdir(base)):
-        d = base / name
-        try:
-            with open(d / "role.json", encoding="utf-8") as f:
-                spec = json.load(f)
-            launched = os.stat(d / "role.json").st_mtime
-        except (OSError, ValueError, UnicodeDecodeError):
-            continue
-        if not isinstance(spec, dict) or spec.get("role") != "eureka":
-            continue
-        rp = spec.get("repo")
-        if not isinstance(rp, str) or termsess.pane_path(_key(rp), termsess.EUREKA_PANE).name != name:
-            continue
-        if (d / "state.json").exists():
-            out.append((rp, launched))
-    return out
+    """[(real repo path, launch time)] of every listed Eureka pane, any owner (`eureka_ids.open_pids`: role.json
+    written by `termsess.start`, trusted only in the dir named by its repo's key and owner; launch = its mtime)."""
+    return [(rp, launched) for rp, _pid, launched in eureka_ids.open_pids()]
 
 
-def _busy(rp, launched, now):
-    """The repo at `rp` has an open REQ, or REQ activity (or the pane's launch) younger than IDLE_CLOSE (fresh scan)."""
-    docs = [r for r in reqs() if _same(r.get("repo"), rp)]
+def _busy(rp, launched, now, pid=None):
+    """The repo at `rp` has an open REQ (`mine` of `pid`), or such REQ activity (or the pane's launch) younger than
+    IDLE_CLOSE (fresh scan)."""
+    docs = [r for r in reqs() if _same(r.get("repo"), rp) and mine(r, pid)]
     if any(r.get("state") in OPEN_STATES for r in docs):
         return True
     return now - max(t for t in (last_activity(rp, docs), launched) if t is not None) < IDLE_CLOSE
@@ -308,13 +323,14 @@ def reap(cfg, now=None):
     launch when later, older than that). -> one line per pane closed or failed."""
     now = time.time() if now is None else now
     lines = retry_waiting(cfg)      # panes that waited for a checkout-mode task's end (tick)
-    for rp, launched in open_panes():
-        if _busy(rp, launched, now):
+    for rp, pid, launched in eureka_ids.open_pids():
+        if _busy(rp, launched, now, pid):
             continue
-        name = os.path.basename(rp) or rp
-        last = max(t for t in (last_activity(rp), launched) if t is not None)
+        name = (os.path.basename(rp) or rp) + ("" if pid == eureka_ids.SHARED else f" ({pid})")
+        last = max(t for t in (last_activity(rp, pid=pid), launched) if t is not None)
         try:
-            if _post(cfg, rp, "close", keep=lambda rp=rp, ln=launched: _busy(rp, ln, now)) == "kept":
+            if _post(cfg, rp, "close", keep=lambda rp=rp, ln=launched, p=pid: _busy(rp, ln, now, p),
+                     **_owned(pid)) == "kept":
                 lines.append(f"kept the Eureka pane of {name}: a REQ arrived while closing")
                 continue
             lines.append(f"closed the idle Eureka pane of {name} (no open REQ for {int((now - last) // 60)} min)")

@@ -220,20 +220,20 @@ class EurekaRestartCli(StuckBase):
             self.assertEqual(cli.main(["eureka", "restart", "--repo", str(self.repo)]), 2)       # not open
         post.assert_not_called()
         self.assertIn("not open", err.getvalue())
-        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real: True), \
+        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real, pid=7: True), \
                 mock.patch.object(eureka_pane, "_post", side_effect=eureka_pane.Refused(
                     "board server refused restart: wiring of t-b")), \
                 mock.patch("sys.stderr", new_callable=io.StringIO) as err:
             self.assertEqual(cli.main(["eureka", "restart", "--repo", str(self.repo)]), 2)
         self.assertIn("wiring of t-b", err.getvalue())
-        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real: True), \
+        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real, pid=7: True), \
                 mock.patch.object(eureka_pane, "_post", side_effect=eureka_pane.PaneError("board server not "
                                                                                           "reachable")):
             self.assertEqual(cli.main(["eureka", "restart", "--repo", str(self.repo)]), 1)  # a failure, not a refusal
 
     def test_eureka_restart_cli_posts_restart_by_cli(self):
         seen = []
-        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real: True), \
+        with _clean_env(), mock.patch.object(eureka_pane, "is_open", lambda real, pid=7: True), \
                 mock.patch.object(eureka_pane, "_post", lambda cfg, real, op, keep=None, by=None:
                                   seen.append((real, op, by)) or "running"), \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:

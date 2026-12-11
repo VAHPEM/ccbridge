@@ -301,13 +301,12 @@ def test_pane_restore_candidate_after_boot_running_and_exited_skipped(env):
 def test_pane_restore_candidate_kinds(env):
     rp = repo(env)
     pane(env, rp, 0, mtime=T0 - 10)
-    pane(env, rp, 7, mtime=T0 - 20)
+    pane(env, rp, 7, mtime=T0 - 20)                                     # an old record's Eureka: ignored (G-13)
     pane(env, rp, 4, mtime=T0 - 5)
     run(env)
-    assert [c["pane"] for c in env.calls] == [4, 0, 7]                  # most recently active first
+    assert [c["pane"] for c in env.calls] == [4, 0]                     # most recently active first
     shell = env.calls[1]
     assert "restart" not in shell and shell.get("fresh") in (None, False)
-    assert env.calls[2].get("eureka")
     assert env.calls[0]["restart"] == {"mode": "resume"}                # idle, no watch: just resumes
 
 
@@ -627,15 +626,27 @@ def test_pane_restore_wired_switch(env, monkeypatch):
     assert len(ran) == 1
 
 
-def test_pane_restore_candidate_eureka_waits_for_wiring(env, monkeypatch):
+def test_pane_restore_termrecord_skips_eureka(env, monkeypatch):
+    """G-13: a reboot never restores a Eureka (7 or `e:<owner>`) past the memory guard: not recorded by a start
+    (`note`), not by the board start's `seed`, an old record's pane 7 is ignored, and the pass opens none."""
     rp = repo(env)
-    pane(env, rp, 7)
-    monkeypatch.setattr(eureka_pane, "wait_reason", lambda real: "t1210-x")
-    monkeypatch.setattr(eureka_pane, "mark_waiting", lambda real, why: f"waiting: {why}")
+    k = key_of(rp)
+    for pid in (7, "e:app:bob", "e:r1/p2"):
+        assert termrecord.note("add", k, rp, pid, "running") == "running"
+        assert termrecord.note("drop", k, None, pid, "forgotten") == "forgotten"
+    pane(env, rp, 1)                                                     # a Claude pane: recorded
+    assert rec_ids() == [f"{k}#1"]
+    _, d7 = pane(env, rp, 7, state="running", ended=None, record=False)
+    env.alive[str(d7)] = True
+    monkeypatch.setattr(termrepos, "known_paths", lambda: {rp})
+    assert termrecord.seed() == [] and rec_ids() == [f"{k}#1"]
+    raw = json.loads(termrecord.record_path().read_text())               # a record written before this change
+    raw[f"{k}#7"] = dict(raw[f"{k}#1"], pane=7)
+    termrecord.record_path().write_text(json.dumps(raw))
+    assert rec_ids() == [f"{k}#1"]
+    env.alive.clear()
     run(env)
-    assert env.calls == []                               # never opened into a wired checkout
-    q = termrestore.status()["queue"][0]
-    assert q["state"] == "skipped" and "t1210-x" in q["why"]
+    assert [c["pane"] for c in env.calls] == [1] and not any(c.get("eureka") for c in env.calls)
 
 
 def test_pane_restore_candidate_handoff_then_started_meanwhile(env, monkeypatch):

@@ -4,8 +4,8 @@ be running, read by `termrestore` after a Mac restart. `<home>/term/intended.jso
 "pane", "at", "watch"}}, written under `intended.lock` (atomic `jobs.write_json`).
 
 - Added by every `termsess.start` that leaves a host running (`note("add")`): the page's Start / Restart, the
-  auto-start when a repo is opened, a rules / context restart, `repo rename`'s restart, Eureka's open / restart, a
-  restore.
+  auto-start when a repo is opened, a rules / context restart, `repo rename`'s restart, a restore; never a Eureka
+  (7, `e:<owner>`: G-13, not restored past the memory guard).
 - Dropped only by a deliberate stop (`note("drop")`): Ve's Stop (`termrestart.page_stop`), a close
   (`termsess.forget`: the page's Close, Eureka's close and idle reap; "kept" drops nothing), `repo delete`
   (`drop_repo`, once the folder moved) and `repo forget`. `repo rename` moves its entries (`move`).
@@ -33,7 +33,7 @@ def record_path():
 
 def _ok(e):
     return (isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("repo"), str)
-            and type(e.get("pane")) is int and 0 <= e["pane"] <= 7)
+            and type(e.get("pane")) is int and 0 <= e["pane"] <= 6)       # 7: a Eureka, never restored (G-13)
 
 
 def read_record():
@@ -71,8 +71,12 @@ def _put(rec, key, repo, pane):
 
 def note(op, key, repo, pane, result=None):
     """A start ("add": only when `result` is "running") or a deliberate stop ("drop": unless "kept"). Never raises.
-    -> `result`, so a caller wraps its own return value."""
+    -> `result`, so a caller wraps its own return value. A Eureka (7, `e:<owner>`) is never recorded: a reboot never
+    restores Eurekas past the memory guard (G-13); Ve or tick reopens them."""
+    from . import eureka_ids
     try:
+        if eureka_ids.kind(pane) == "eureka":
+            return result
         if op == "add" and result == "running":
             _edit(lambda r: _put(r, key, repo, pane), adds=True)
         elif op == "drop" and result != "kept":
@@ -124,6 +128,8 @@ def seed():
     for p in sorted(paths):
         for key in termrepos.pane_keys(p):
             for pane in termsess.PANES:
+                if termsess.kind(pane) == "eureka":
+                    continue                    # never restored (see `note`)
                 d = termsess.pane_path(key, pane)
                 st = termsess.read_state(d)
                 if st.get("state") == "running" and termsess._lives(termsess._host(st), d) is True:

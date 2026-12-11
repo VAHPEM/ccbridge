@@ -1127,6 +1127,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** conflicts at merge; every task was inside its own budget but not the sum.
 - **Rule:** each spec gets its byte / line budget; expect a merge-main round (a staged `git merge --no-commit --no-ff main`
   checked by a verify).
+- **Showed up (G-13, 11 Dec):** W3-T5's merge took `ccbridge/orch_board.py` to 453 lines (cap 450); the waiting W2-T5
+  then failed its own line checks on main and needed a catch-up round. **Rule:** a task waiting in the queue re-checks
+  the caps after main moves, before it merges.
 
 ## A Mac restart in the middle of a merge batch
 - **Showed up:** the Mac restarted mid-batch; the next `tick` re-ran the batch, and interrupted review jobs were lost.
@@ -1170,3 +1173,26 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   --line-buffered` stage (one bare or double-quoted pattern, no `$`/backtick) and a trailing `; echo TEXT`, nothing
   else; an idle restored pane owning open tasks / plans (`termrecord.owns_open`) gets a wake-up message.
   `tests/test_watch_filtered_restore.py` (`filtered_watch`, `restore_owner_wake`).
+
+## A task that edits `orchestrator_rules/` runs every test that reads those texts (G-13, 11 Dec)
+- **Trap:** trimming `eureka.md` to its 8192-byte cap dropped text that tests pin word for word: the shared token rule
+  (`tokens.md`, "or weaken review"; `tests/test_tokens_rule.py`, 2 tests) and "plain English for a reader who knows no
+  internal ids" (`tests/test_log_rule_plain.py`).
+- **Showed up:** W3-T8's verify ran only 3 rules test files; the orchestrator's own check caught the break.
+- **Rule:** such a task runs every test that reads the texts:
+  `grep -l 'eureka.md\|reference.md\|SKILL.md\|orchestrator_rules\|tokens.md' tests/*.py`; a trim keeps the token rule
+  and the plain-log rule verbatim. Same rule as for CLAUDE.md: every test that reads its text.
+
+## A tab or pane change breaks tests that pin the old layout (G-13, 11 Dec)
+- **Trap:** W3-T7 added a board tab "Eureka" and removed Eureka from the Terminal tab.
+- **Showed up:** merge batch b175 failed on two tab-order pins
+  (`test_board_home_render.py::HomeRender::test_registry_only_repo_row_renders`,
+  `test_log_tab_ui.py::test_log_tab_ui_board_tab_streams_and_text_only`); round 1 had broken pane-7 pins in
+  `test_eureka_integration.py` and `test_term_layout_menu_restart.py`.
+- **Rule:** a task that adds, moves or removes a tab or pane `rg`s `tests/` for the old tab list and pane strings and
+  puts those tests in its write set and its verify.
+
+## Check a limit live without changing the shared config (G-13, 11 Dec)
+- **Trap:** lowering the global `eureka_max` to see the Eureka limit wait also holds back other orchestrators' Eurekas.
+- **Rule:** call the read-only `eureka_sched.why(cfg, repo, owner)` in-process with a changed `cfg` and a fake owner;
+  live pids stay as they are. With `eureka_max=2` it returned "limit (2/2 Eurekas of ccbridge)".

@@ -229,9 +229,19 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
+      if (x.pane > 0 && isStr(x.name) && x.name.trim()) {     // names.owner_label (termpoll.pane_name); the shell keeps "Terminal"
+        e.name = str200(x.name);
+        e.plans = (Array.isArray(x.plans) ? x.plans : []).filter((l) => isStr(l) && l).slice(0, 8).map(str200);
+      }
       by.set(x.pane, e);
     }
     return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
+  }
+  /** The panes answer's `plan_labels` (termpoll.plan_labels, names.plans_order): [{id, label}], at most 200, or null. */
+  function planLabels(j) {
+    if (!j || !Array.isArray(j.plan_labels)) return null;
+    return j.plan_labels.filter((x) => x && isStr(x.id) && x.id && x.id.length <= 128 && isStr(x.label) && x.label)
+      .slice(0, 200).map((x) => ({ id: x.id, label: str200(x.label) }));
   }
   function paneState(list, n) { return list.find((x) => x.pane === n) || blankPane(n); }
   function fmtTokens(n) {
@@ -300,6 +310,6 @@
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
-  Object.assign(L, LOGIC, { LOGIC, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+  Object.assign(L, LOGIC, { LOGIC, planLabels, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, AUTO_STOP_HIDDEN });
 })();

@@ -6,7 +6,7 @@
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const RD = typeof module !== "undefined" && module.exports ? require("./board_repo_dialog.js") : window.ccbRepoDialog;
   const { REPOS_RETRY_MS, orderRepos, normalizeRepos, GONE_TRIES, validKey, isStr, str, filterRepos, termHash,
-    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText } = L;
+    shortPath, renameSeenKey, renameLine, waitText, quietText, runningText, planLabels } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -156,7 +156,7 @@
      *  badge with its open / running plans. Beside the link: its click never selects the repo nor starts panes. */
     function plansButton(r) {
       const n = plansCount(r);
-      const b = button("tplans", "", "Plans of " + r.name, () => { env.plans.open(r); });
+      const b = button("tplans", "", "Plans of " + r.name, () => { openPlans(r); });
       b.setAttribute("data-k", "tplans:" + r.key);
       b.setAttribute("title", n ? n + (n === 1 ? " open plan" : " open plans") : "Plans");
       b.setAttribute("aria-haspopup", "dialog");
@@ -165,6 +165,16 @@
       b.append(ic);
       if (n) b.append(el("span", "tpc", String(n)));
       return b;
+    }
+    /** The dialog with the repo's plans named "P<n>: title" in names.plans_order (the panes read's `plan_labels`);
+     *  a failed read opens it with the board's titles. One read at a time. */
+    async function openPlans(r) {
+      if (S.plansBusy) return;
+      S.plansBusy = true;
+      let labels = null;
+      try { labels = planLabels(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(r.key))); } catch (e) { labels = null; }
+      S.plansBusy = false;
+      if (S.shown) env.plans.open(r, labels ? { labels } : undefined);
     }
     function plansCount(r) {
       let n = 0;

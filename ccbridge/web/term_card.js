@@ -8,7 +8,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED } = L;
+    NOT_INSTALLED, isStr } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -208,7 +208,8 @@
       p.dot = el("span", "tdot s-stopped");
       p.dot.setAttribute("aria-hidden", "true");
       p.word = el("span", "tst", "");
-      hd.append(p.dot, el("b", "tt", def.title), p.word, el("span", "sp"));
+      p.tt = el("b", "tt", def.title);
+      hd.append(p.dot, p.tt, p.word, el("span", "sp"));
       p.bStart = def.kind === "eureka" ? null : button("tb", "Start", "start " + def.title, () => onStart(p));
       p.bStop = def.kind === "eureka" ? null : button("tb", "Stop", "stop " + def.title, () => onStop(p));
       if (def.kind === "claude") {
@@ -290,9 +291,29 @@
       if (S.max === p.def.pane) S.max = null;
       paintGrid();
     }
+    /** The pane's name from the poll (`name`: "P1: title", "P3 + P4", "✓ P1: title", "<repo> · pane 2"), shown as its
+     *  title everywhere `def.title` is used; the hover lists each open plan's full label ("P3 + P4"), else the name. */
+    function paintName(p, s) {
+      if (!s.name || p.def.kind === "shell") return;
+      if (s.name !== p.def.title) {
+        const old = p.def.title;                             // the buttons' labels named the pane: they follow it
+        for (const b of [p.bStart, p.bStop, p.selModel, p.selEffort, p.bCompact, p.bNew, p.bRules, p.bMax, p.bClose]) {
+          const v = b && b.getAttribute ? b.getAttribute("aria-label") : null;
+          if (isStr(v) && v.includes(old)) b.setAttribute("aria-label", v.split(old).join(s.name));
+          const h = b && b.getAttribute ? b.getAttribute("title") : null;
+          if (isStr(h) && h.includes(old)) b.setAttribute("title", h.split(old).join(s.name));
+        }
+        p.def = Object.assign({}, p.def, { title: s.name });
+      }
+      if (p.tt) {
+        p.tt.textContent = s.name;
+        p.tt.setAttribute("title", s.plans && s.plans.length ? s.plans.join("\n") : s.name);
+      }
+    }
     /** The server's entry onto a pane; `keep` / `keepRun`: the choice / start changed while it was read (its rules
      *  marker then is the old session's too). */
     function apply(p, s, keep, keepRun) {
+      paintName(p, s);
       if (!keep) { p.model = s.model; p.effort = s.effort; }
       if (!keepRun) { p.started = s.started; p.rules = s.rules || null; }
       p.ctx = s.context_tokens;
@@ -306,6 +327,6 @@
 
     // the Eureka tab (eureka_tab.js) replaces this; the Terminal tab has no Eureka card
     const onEurekaRestart = () => {};
-    Object.assign(A, { onEurekaRestart, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintGrid });
+    Object.assign(A, { onEurekaRestart, paintName, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintGrid });
   });
 })();

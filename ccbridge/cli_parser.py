@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_ab, cli_log, cli_merge, cli_orch, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, cli_ab, cli_log, cli_merge, cli_names, cli_orch, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -446,5 +446,5 @@ def build_parser():
     cli_ab.add_parser(sub)
     cli_ab.add_advise_parser(sub)     # `advise`: the coach's `pretask split` for the orchestrator
     cli_log.add_parser(sub)     # `log`: the board's Log tab (stream Claude); workers may run it
-    cli_merge.add_parser(sub)   # `merge enqueue|status`: the merge queue
+    cli_merge.add_parser(sub), cli_names.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

@@ -7,8 +7,9 @@ import datetime
 import os
 import time
 
-from . import config, eureka_pane, eureka_store as store, orch_reqchain as chain, tasks
+from . import config, eureka_guard, eureka_pane, eureka_store as store, orch_reqchain as chain, tasks
 
+LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
 NOPANE_AFTER = 300                   # s without an Eureka pane while a REQ is open -> req:nopane (Factory)
 UNTAKEN_AFTER = 300                  # s submitted, its Eureka pane running (and not busy with a REQ) -> req:untaken
 GOAL_FRESH = 86400                   # s: a locked goal is announced (goal:locked) for a day at most
@@ -31,28 +32,72 @@ def _q(text, n=60):
     return text if len(text) <= n else text[:n - 3] + "..."
 
 
-def pane_alive(repo, ran=False) -> bool:
-    """A live Eureka pane host of `repo` (pane states + host identity; no process snapshot). `ran`: one with a turn
-    since its host started (a pane at a startup prompt has none; a missing time: none)."""
-    from . import eureka_role, orch_base, termwait as w
+def pane_alive(repo, owner=None, ran=False) -> bool:
+    """A live host of the Eureka of `owner` (None: the shared pane 7) for `repo` (pane states + host identity; no
+    process snapshot). `ran`: one with a turn since its host started (a pane at a startup prompt has none; a missing
+    time: none). An owner's Eureka is known by its dir's name, the hash of (repo key, `e:<owner>`)."""
+    from . import eureka_ids, eureka_role, orch_base, termsess, termwait as w, webterm
     real = os.path.realpath(repo or "")
-    return any(eureka_role._pane_role(d) == ("eureka", real) and (not ran or (w._time(w._json(d / "activity.json").get(
-        "turn")) or 0) >= (w._time(w._json(d / "state.json").get("started")) or float("inf")))
+    if owner is None:
+        def match(d):
+            return eureka_role._pane_role(d) == ("eureka", real)
+    else:
+        try:
+            name = termsess.pane_path(webterm.repo_key(real), eureka_ids.of_owner(owner)).name
+        except (ValueError, OSError):
+            return False
+
+        def match(d):
+            return d.name == name
+    return any(match(d) and (not ran or (w._time(w._json(d / "activity.json").get("turn")) or 0) >= (
+        w._time(w._json(d / "state.json").get("started")) or float("inf")))
         for d, _t, _s in orch_base._known_pane_hosts().values())
 
 
+def _key(r):
+    """(real repo, owner whose Eureka works `r`: `eureka_sched.owner_of`, None = shared)."""
+    from . import eureka_sched
+    return os.path.realpath(r.get("repo") or ""), eureka_sched.owner_of(r)
+
+
 def nopane_reqs() -> set:
-    """Ids of open REQs whose repo has had no Eureka pane for `NOPANE_AFTER` s (since the REQ's last change)."""
+    """Ids of open REQs whose owner's Eureka (of their repo) has had no live host for `NOPANE_AFTER` s (since the
+    REQ's last change). Whether the scheduler knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
     alive, out = {}, set()
     for r in (store.all_reqs() if (config.home() / "eureka").is_dir() else []):
         if r.get("state") not in store.OPEN or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
             continue
-        repo = r.get("repo") or ""
-        if repo not in alive:
-            alive[repo] = _rt().pane_alive(repo)
-        if not alive[repo]:
+        k = _key(r)
+        if k not in alive:
+            alive[k] = _rt().pane_alive(k[0], k[1])
+        if not alive[k]:
             out.add(r["id"])
     return out
+
+
+def _waits(cfg, reqs):
+    """{(real repo, owner): the scheduler's wait reason} of each owner with open REQs whose Eureka has no live host,
+    wiring too (`eureka_items` drops it where a marker's `req:wiring` says it); memory read once."""
+    from . import eureka_sched
+    live, mem, out = eureka_sched._live(), [], {}
+
+    def memory(c):
+        if not mem:
+            mem.append(eureka_sched._memory(c))
+        return mem[0]
+    for r in reqs:
+        k = _key(r)
+        if r.get("state") not in store.OPEN or k in out or _rt().pane_alive(k[0], k[1]):
+            continue
+        why = eureka_sched.why(cfg, k[0], k[1], docs=reqs, live=live, memory=memory)
+        out[k] = why
+    return out
+
+
+def _oldest(reqs):
+    """{(real repo, owner): id of the owner's oldest open REQ} (the scheduler's FIFO key)."""
+    from . import eureka_sched
+    return {(rp, o): rid for rp, order in eureka_sched._want(reqs).items() for o, rid in order}
 
 
 def _next_step(rid, r):
@@ -85,15 +130,17 @@ def _waiting(rid, all_t):
 def eureka_items(cfg, role="factory", repo=None) -> list:
     """Watch / board items of REQs (and, for the Factory, freshly locked goals): {"id", "status", "attention",
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
-    <verdict> (until acked), req:budget, req:nopane, req:untaken, goal:locked, req:wiring, req:follow_up. Eureka
-    (its repo only): req:new, req:reply:<k>, req:budget."""
+    <verdict> (until acked), req:budget, req:nopane, req:eureka_wait, req:untaken, goal:locked, req:wiring,
+    req:follow_up. Eureka (its repo only): req:new, req:reply:<k>, req:budget."""
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
     real = os.path.realpath(repo) if repo else None
     nopane = nopane_reqs() if role == "factory" else set()
-    reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its repo is at no prompt: no req:untaken
-    busy = {os.path.realpath(r.get("repo") or "") for r in reqs if r.get("state") in ("working", "input_required")}
+    reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its owner is at no prompt: no req:untaken
+    busy = {_key(r) for r in reqs if r.get("state") in ("working", "input_required")}
+    waits, oldest = (_waits(cfg, reqs), _oldest(reqs)) if role == "factory" else ({}, {})
+    marked = {os.path.realpath(x[0]) for x in eureka_guard.waiting_pids()} if waits else set()
     for r in reqs:
         rid, st = r["id"], r.get("state")
         if role == "eureka" and os.path.realpath(r.get("repo") or "") != real:
@@ -118,13 +165,19 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             if st in store.TERMINAL and not r.get("ack"):
                 all_t = tasks.all_tasks() if all_t is None else all_t
                 lines[f"req:done:{st}:{r.get('verdict')}"] = _done_line(rid, r, _waiting(rid, all_t))
-            if (st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and _rt().pane_alive(r.get("repo")) and not (
-                    os.path.realpath(r.get("repo") or "") in busy and _rt().pane_alive(r.get("repo"), ran=True))):
+            k = _key(r)
+            if (st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and _rt().pane_alive(k[0], k[1]) and not (
+                    k in busy and _rt().pane_alive(k[0], k[1], ran=True))):
                 lines["req:untaken"] = (f"{rid}: req_untaken: not taken by Eureka for 5 min; the pane may wait on a "
                                         "prompt (folder trust): ask Ve to answer it in the board's Terminal tab")
-            if rid in nopane:
+            why = waits.get(k)
+            if why and not (why.startswith("wiring") and k[0] in marked) and oldest.get(k) == rid:  # req:wiring
+                lines["req:eureka_wait"] = (f"{rid}: req_eureka_wait: owner {k[1] or 'shared'} waits for a Eureka of "
+                                            f"{name}: {why}")[:LINE_MAX]
+            if rid in nopane and why is None:
+                more = f" --owner {k[1]}" if k[1] else ""
                 lines["req:nopane"] = (f"{rid}: req_nopane: no Eureka pane for {name} for 5 min: "
-                                       f"`ccbridge eureka open --repo {r.get('repo')}`")
+                                       f"`ccbridge eureka open --repo {r.get('repo')}{more}`")
         if lines:
             items.append({"id": rid, "status": st, "attention": "; ".join(lines.values()), "signals": sorted(lines),
                           "waits_for_finish": False, "lines": lines, "kind": "req", "repo": r.get("repo"),

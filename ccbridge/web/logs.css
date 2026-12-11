@@ -44,3 +44,7 @@ padding:6px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;bo
 .lgfrom{color:var(--lgfrom)}.lgarrow{color:var(--lgmu)}.lgto{color:var(--needfg)}.lgre{color:var(--lgmu)}
 .lgmark{font-weight:bold;margin-right:8px;color:var(--lgmu)}.lgurg .lgmark{color:var(--bad)}
 .lgsys{color:var(--lgmu);font-style:italic}.lgtext{white-space:pre-wrap;overflow-wrap:anywhere}
+.lgrow.lgth{grid-template-columns:88px minmax(0,1fr);cursor:pointer}.lgsubj,.lgwait{display:block}.lgsubj{overflow-wrap:anywhere}
+.lgwait{color:var(--run)}.lgcount{color:var(--lgmu)}.lgthread{margin:0 0 8px 24px;border-left:2px solid var(--lgmu);padding-left:8px}
+.lgwhotab{border-collapse:collapse;margin:0 0 12px;width:100%}.lgwhotab th,.lgwhotab td{text-align:left;padding:2px 8px;vertical-align:top;overflow-wrap:anywhere}
+.lgwhotab tr.gone{color:var(--lgmu)}

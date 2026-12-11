@@ -69,7 +69,7 @@ class HomeRender(unittest.TestCase):
         self.assertIn(["repo:mast@bbbbbbbbbbbb", 1, True], out["all"])
         self.assertEqual(len([k for k, _, _ in out["all"] if k.startswith("repo:mast")]), 2)
         self.assertEqual(len(out["all"]), out["n"])
-        self.assertEqual(out["nav"], ["Repositories%d" % out["n"], "Terminal", "Log"])
+        self.assertEqual(out["nav"], ["Repositories%d" % out["n"], "Terminal", "Eureka", "Log"])
         self.assertTrue(out["same"])
 
     def test_home_render_removed_and_added_run_and_repo(self):

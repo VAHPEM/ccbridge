@@ -772,8 +772,12 @@ each by repo with today's line count:
 - **Orchestrators**: every message between orchestrators (`ccbridge orch msg`), read-only: there is no input box or
   send button. Read from `~/.ccbridge/orch/messages.jsonl` and its rotated `messages-<yyyymmdd>.jsonl` (and `-N` for a day's later rotations); keys "all
   messages" (`all`), "apps" (`app`: every `app:<name>`) and one per repo (from `<repo>/p<N>`, `<repo>/eureka` and
-  `repo:<name>` recipients). A row: time, an URGENT mark, from -> to, the parent's first words on a reply ("re"),
-  the text (300 characters behind "expand"); system messages (from ccbridge) styled apart. Filters "urgent", from,
+  `repo:<name>` recipients). On top a "who is doing what" table (each orchestrator `ccbridge orch list` shows: repo,
+  open plans, status line, what it waits for, last seen, alive). Below, one row per conversation (a message and every
+  reply under it): last activity, heads-up or message, participants, subject, number of messages, "waiting for a
+  reply from" whoever a `needs_reply` names and has not replied; 50 per page with the same pager as the other streams
+  (the address keeps the page: `#/logs/orch/all?page=2`). A click opens the whole conversation, oldest first: time,
+  URGENT mark, from -> to, the text (300 characters behind "expand"); heads-ups (from ccbridge) styled apart. Filters "urgent", from,
   text. Malformed lines and other format versions are skipped and counted; a missing store is an empty stream.
 
 ```
@@ -828,6 +832,12 @@ task files for at most 10 s (sooner when a task comes or goes); line counts are 
 Eureka answers the questions that evidence can settle. Each repo gets its own Eureka orchestrator; the Factory (your
 usual orchestrator) asks it through **requests** (REQs) and acts on the answers. Data lives in `~/.ccbridge/eureka/`.
 The design and the exact contract are in [docs/design/EUREKA.md](docs/design/EUREKA.md).
+
+**Per owner.** Each orchestrator (a pane, an app chat) has its own Eureka, and one shared Eureka keeps the REQs
+without a known owner. `req new --owner NAME` (or `--as app:NAME`) sets the owner; `req list --mine` lists yours;
+`ccbridge eureka open --repo R --owner NAME` opens one by hand. At most `eureka_max` (default 6) Eurekas run per
+repo; when the limit or low memory holds one back, the Factory sees `req_eureka_wait` and it opens by itself. Ve
+sees them all in the board's **Eureka tab** (next to Terminal), not in the Terminal tab.
 
 **Goals and the brainstorm.** Before a new product or feature goes anywhere, the orchestrator brainstorms it with Ve:
 rounds of at most five questions, each with a recommended answer, until none of the six coverage categories
@@ -974,6 +984,9 @@ recorded its end. The recover pass resumes each lost job by itself, **once per b
 - **Summary**: one Log-tab line and one notification when it resumed, capped or held anything, or found orphan plans:
   `restart <time>: N jobs resumed, M waiting (<why>), K capped; orphan plans: <ids>`. Off: config
   `recover_after_boot=false`.
+- **Panes first**: a merge queue about to start a batch waits while this boot's panes are still being restored
+  (not held), re-checking every 30 s for at most `mergeq_restore_wait_max_min` (20) min (then it starts, logged);
+  `merge status` says `waiting for pane restore (N pending, up to M min)`; a running batch is never paused.
 
 ## Single jobs (no beacon)
 

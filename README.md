@@ -772,8 +772,12 @@ each by repo with today's line count:
 - **Orchestrators**: every message between orchestrators (`ccbridge orch msg`), read-only: there is no input box or
   send button. Read from `~/.ccbridge/orch/messages.jsonl` and its rotated `messages-<yyyymmdd>.jsonl` (and `-N` for a day's later rotations); keys "all
   messages" (`all`), "apps" (`app`: every `app:<name>`) and one per repo (from `<repo>/p<N>`, `<repo>/eureka` and
-  `repo:<name>` recipients). A row: time, an URGENT mark, from -> to, the parent's first words on a reply ("re"),
-  the text (300 characters behind "expand"); system messages (from ccbridge) styled apart. Filters "urgent", from,
+  `repo:<name>` recipients). On top a "who is doing what" table (each orchestrator `ccbridge orch list` shows: repo,
+  open plans, status line, what it waits for, last seen, alive). Below, one row per conversation (a message and every
+  reply under it): last activity, heads-up or message, participants, subject, number of messages, "waiting for a
+  reply from" whoever a `needs_reply` names and has not replied; 50 per page with the same pager as the other streams
+  (the address keeps the page: `#/logs/orch/all?page=2`). A click opens the whole conversation, oldest first: time,
+  URGENT mark, from -> to, the text (300 characters behind "expand"); heads-ups (from ccbridge) styled apart. Filters "urgent", from,
   text. Malformed lines and other format versions are skipped and counted; a missing store is an empty stream.
 
 ```
@@ -949,6 +953,31 @@ none). `--json` carries the same: per identity `orphaned`, per plan `owner`, `ow
 `orphan` (`{last_seen, why}` or false). The run board shows on each plan's row and on its Summary page its owner, its
 next action (one line, as text, clipped on the row) and an **orphan** badge with the hint `ccbridge plan adopt <id>
 --why "..."` as text: no button, adopting is an orchestrator's act.
+
+## After a restart
+
+A job that was running when the Mac restarted (or shut down) is **lost**: it started before this boot and never
+recorded its end. The recover pass resumes each lost job by itself, **once per boot**, so nobody has to say
+"continue":
+
+- **When**: once at board start after a boot (a detached `ccbridge recover --source boot`, next to the pane restore),
+  from `tick` / `watch` (cheap when nothing is left: one `boot.json` read; at most once a minute in `watch`), and by
+  hand: `ccbridge recover` (`--dry-run`: print what it would do, change nothing). A second run at the same time prints
+  `recover: running` and exits 3.
+- **How**: claimed under the task's lock (`task.json` `recover`), logged in `decisions.md` with trigger
+  `auto: lost-after-restart`, then `task continue` with a note (it queues when `max_parallel` is full, in the arbiter's
+  order); a bare `claude` job resumes its own Claude Code session (`--resume <sid>`). `--req` tasks too, unless their
+  REQ is closed or out of budget. Skipped: tasks waiting for Ve, held tasks, plans, FINAL tasks.
+- **Lost again**: a job the pass resumed that is lost again (same or next boot) is **not** resumed again
+  (`recover_max_in_row` 1): one attention line for its orchestrator; `ccbridge task continue` by hand.
+- **Waits** (never fails a task): the boot's hold, shared with the pane restore (`boot_hold_min`; `ccbridge recover
+  --hold` / `--go` = `ccbridge term restore --hold` / `--go`); a crash or boot loop (at most `boot_crash_resume_max`
+  job, the rest listed); low memory (`boot_swap_free_min_mb`, `boot_mem_free_min_pct`: re-measured, one start at a
+  time, `boot_start_spacing_s` apart); a `--hold` resource whose health check (`hold_health`) fails. `ccbridge doctor`
+  lists holds without a health check.
+- **Summary**: one Log-tab line and one notification when it resumed, capped or held anything, or found orphan plans:
+  `restart <time>: N jobs resumed, M waiting (<why>), K capped; orphan plans: <ids>`. Off: config
+  `recover_after_boot=false`.
 
 ## Single jobs (no beacon)
 

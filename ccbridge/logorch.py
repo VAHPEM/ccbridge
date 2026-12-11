@@ -7,10 +7,16 @@ not 1, is skipped and counted (`skipped`), never shown.
 
 Keys: `all` (every message), `app` (messages from or to an `app:<name>`), and per repo a 12-hex key of its name
 (the repo part of `<repo>/p<N>` / `<repo>/eureka`, or a `repo:<name>` recipient). Pages reuse logread's bounded
-reader (`logread.page`: READ_MAX bytes, FILES_MAX files, file ids from the listing only). A missing folder or file
-is an empty stream. Filters: `level=urgent` (only urgent), `by` (sender, substring), `q` (sender, recipients, text).
-A reply carries its parent's first words (`re_text`) when the parent lies in what the page read or PARENT_MAX
-bytes older."""
+reader (`logread.read_back`, bounded bytes; files from the listing only, never a path from a request). A missing folder or file
+is an empty stream. Two optional fields (additive, `v` stays 1): `subject` (a string) and `needs_reply` (identities).
+
+The page lists conversations, not messages (`query`): a thread is a root message (`re` null, or a parent not read)
+and every reply under it however deep; a row: last activity, participants, subject (`subject`, else the root's first
+line cut to SUBJECT_MAX), count, heads-up (`system`) or message, and "waiting for" (the root's `needs_reply` minus
+whoever replied in the thread); newest activity first, PAGE rows per page. `?thread=<root id>` sends one thread's
+messages, oldest first. The threads come from the newest STORE_MAX bytes and are kept until a store file's size,
+mtime or inode changes (`_store`): a poll of an unchanged store reads no message. Every shown name goes through
+`logwho.orch_display` (the display seam); the page also carries the "who is doing what" table (`logwho.who_table`)."""
 import datetime
 import hashlib
 import json
@@ -18,7 +24,7 @@ import os
 import re
 import threading
 
-from . import config, logread
+from . import config, logread, logwho
 
 NAME = "Orchestrators"
 CURRENT = "messages.jsonl"
@@ -29,12 +35,17 @@ LIST_MAX = 2000           # entries of the folder looked at
 TEXT_MAX = 1000           # the store's own limit; a longer text is cut with its mark
 FIELD_MAX = 200           # an id / identity
 TO_MAX = 64               # recipients kept per message
-FIRST_WORDS = 60          # characters of a parent's text shown on its reply
+SUBJECT_MAX = 120         # a thread's subject without its own `subject`: its root's first line, cut
+PEOPLE_MAX = 20           # participants listed per thread
+THREAD_SHOW_MAX = 500     # messages of one thread sent (its newest)
+DEPTH_MAX = 10000         # reply links followed up to a root
 INDEX_MAX = 2 * 1024 * 1024        # bytes read per index answer (counts and repos), newest first
-PARENT_MAX = 256 * 1024            # bytes read past a page's end looking for its replies' parents
+STORE_MAX = 4 * 1024 * 1024        # bytes read for the conversations, newest first (kept until a file changes)
 REPO_RE = re.compile(r"[^\x00-\x1f\x7f/]{1,128}")
 _index_lock = threading.Lock()
 _index = {}               # "v" -> (signature, today, answer)
+_threads = {}             # "v" -> (signature, (threads, skipped, more, rows)): `_store`; "a" -> anchored threads
+ANCHOR_RE = re.compile(r"orch:[0-9a-f]{16}")      # page 1's "start": its newest message (`_anchor`)
 
 
 def orch_dir():
@@ -60,21 +71,6 @@ def files():
     except OSError:
         return []
     return ([current] if current else []) + [f for _k, f in sorted(rotated, reverse=True)]
-
-
-def resolve(fl, cursor):
-    """A cursor into a `messages@<inode>` no longer listed (the store rotated it) -> the same cursor into the listed
-    file with that inode; else unchanged (an unknown file id stays a bad cursor, never another file)."""
-    fid, sep, rest = (cursor or "").partition("|")
-    if not sep or not fid.startswith("messages@") or any(f == fid for f, _p in fl):
-        return cursor
-    for f, p in fl:
-        try:
-            if str(os.lstat(p).st_ino) == fid[9:]:
-                return f"{f}|{rest}"
-        except OSError:
-            pass
-    return cursor
 
 
 def repo_of(ident):
@@ -108,6 +104,7 @@ def row(raw):
     if not isinstance(rec, dict) or rec.get("v") != 1 or type(rec.get("v")) is not int:
         return {"skip": True}
     to, re_, kind, text = rec.get("to"), rec.get("re"), rec.get("kind", "msg"), rec.get("text")
+    sub, need = rec.get("subject"), rec.get("needs_reply")
     if not (_str(rec.get("id")) and _str(rec.get("ts"), 64) and _str(rec.get("from")) and isinstance(to, list)
             and all(_str(x) for x in to) and (re_ is None or _str(re_)) and kind in ("msg", "system")
             and isinstance(text, str) and isinstance(rec.get("urgent", False), bool)):
@@ -116,7 +113,21 @@ def row(raw):
     keys = {key_of(n) for n in names} | ({APP} if any(x.startswith("app:") for x in [rec["from"]] + to) else set())
     return {"id": rec["id"], "at": rec["ts"], "from": rec["from"], "to": to[:TO_MAX], "more_to": max(0, len(to) - TO_MAX),
             "re": re_, "urgent": rec.get("urgent", False), "kind": kind, "text": logread.text(text, TEXT_MAX),
+            "subject": " ".join(sub.split())[:SUBJECT_MAX] if isinstance(sub, str) and sub.strip() else None,
+            "needs_reply": [x for x in need if _str(x)][:TO_MAX] if isinstance(need, list) else [],
             "_keys": keys, "_names": names}
+
+
+def _sig(fl):
+    """The store files' (path, size, mtime, inode): a cache key that changes with every write or rotation."""
+    sig = []
+    for _fid, p in fl:
+        try:
+            st = os.stat(p)
+            sig.append((p, st.st_size, st.st_mtime_ns, st.st_ino))
+        except OSError:
+            pass
+    return sig
 
 
 def _day(ts):
@@ -132,13 +143,7 @@ def index_entry():
     repos by name; reads at most INDEX_MAX bytes, newest first (a repo seen only further back is not listed; a count
     that did not fit says "more"). Kept while no store file changed and the day is the same."""
     fl = files()
-    sig = []
-    for _fid, p in fl:
-        try:
-            st = os.stat(p)
-            sig.append((p, st.st_size, st.st_mtime_ns, st.st_ino))
-        except OSError:
-            pass
+    sig = _sig(fl)
     today = datetime.date.today()
     with _index_lock:
         hit = _index.get("v")
@@ -175,74 +180,190 @@ def index_entry():
     return out
 
 
-def query(key, cursor=None, level="", by="", q="", number=1):
-    """One page of messages of `key`, newest first: logread.page's {"lines", "older", "read"} plus "skipped" (lines
-    skipped: malformed or another `v`), "stream", "key", "name". BadRequest for an unknown key, level or cursor."""
+def _store():
+    """-> (threads newest activity first, skipped, more, rows oldest first) of the store's newest STORE_MAX bytes; built again only when
+    a store file's size, mtime or inode changed (a poll of an unchanged store reads no message)."""
+    fl = files()
+    sig = _sig(fl)
+    with _index_lock:
+        hit = _threads.get("v")
+        if hit and hit[0] == sig:
+            return hit[1]
+    rows, skipped, more, budget = [], 0, False, STORE_MAX
+    for _fid, p in fl:
+        if budget <= 0:                                   # read_back with no budget left: one empty "too long" item
+            more = True
+            break
+        items, used, rest = logread.read_back(p, None, budget)
+        budget -= used
+        for _r, raw in items:
+            r = row(raw) if raw is not None else {"skip": True}
+            if r.get("skip"):
+                skipped += 1
+            else:
+                rows.append(r)
+        if rest is not None:
+            more = True
+            break
+    rows.reverse()                                        # oldest first: a thread's messages in the order written
+    value = (_group(rows), skipped, more, rows)
+    with _index_lock:
+        _threads["v"] = (sig, value)
+        _threads.pop("a", None)
+    return value
+
+
+def _anchor(r):
+    """A message's anchor ("orch:" + 16 hex of its ts and id): page 1's "start", sent back for pages 2..N."""
+    return "orch:" + hashlib.sha256(f"{r['at']}\0{r['id']}".encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _anchored(threads, rows, start):
+    """The threads as of the message `start` names (the newest of page 1): only messages up to it (the last one so
+    named), so pages 2..N keep page 1's order whatever arrived meanwhile. An anchor not read (rotated away, or
+    from before a restart that lost nothing): the live order."""
+    if not rows or _anchor(rows[-1]) == start:
+        return threads
+    with _index_lock:
+        hit = _threads.get("a")
+        if hit and hit[0] is rows and hit[1] == start:
+            return hit[2]
+    i = next((i for i in range(len(rows) - 1, -1, -1) if _anchor(rows[i]) == start), None)
+    out = threads if i is None else _group(rows[:i + 1])
+    with _index_lock:
+        _threads["a"] = (rows, start, out)
+    return out
+
+
+def _group(rows):
+    """Messages (oldest first) -> threads: a root (`re` null, or its parent not in what was read) and every reply
+    under it, however deep (a cycle of replies: its oldest member is the root). Newest activity first."""
+    byid, root_of, pos = {}, {}, {}
+    for n, r in enumerate(rows):
+        byid.setdefault(r["id"], r)
+        pos[id(r)] = n
+
+    def root(r):
+        path, on, cur = [], set(), r
+        while cur["id"] not in root_of and id(cur) not in on and cur["re"] in byid and len(path) < DEPTH_MAX:
+            path.append(cur)
+            on.add(id(cur))
+            cur = byid[cur["re"]]
+        if cur["id"] in root_of:
+            top = root_of[cur["id"]]
+        elif id(cur) in on:                               # a cycle of replies: its oldest member roots it
+            top = min(path[next(i for i, x in enumerate(path) if x is cur):], key=lambda x: pos[id(x)])
+        else:
+            top = cur
+        for x in path + [cur]:
+            root_of.setdefault(x["id"], top)
+        return top
+    threads = {}
+    for n, r in enumerate(rows):
+        top = root(r)
+        threads.setdefault(id(top), (top, []))[1].append((n, r))
+    out = [_summary(top, msgs) for top, msgs in threads.values()]
+    out.sort(key=lambda t: t["_last"], reverse=True)
+    return out
+
+
+def _summary(top, msgs):
+    """One thread's row: id (its root's), at (its last message's time), count, participants, subject, kind, urgent,
+    waiting (who `needs_reply` names and has not replied yet); plus its messages and keys (`_` fields, not sent)."""
+    ms = [r for _n, r in msgs]
+    who = list(dict.fromkeys(x for r in ms for x in [r["from"]] + r["to"]))      # in order of appearance, once
+    replied = {r["from"] for r in ms if r is not top}
+    subject = top["subject"] or _first_line(top["text"])
+    return {"id": top["id"], "at": ms[-1]["at"], "first_at": top["at"], "count": len(ms), "kind": top["kind"],
+            "urgent": any(r["urgent"] for r in ms), "subject": subject,
+            "participants": [logwho.orch_display(x) for x in who[:PEOPLE_MAX]], "more_people": max(0, len(who) - PEOPLE_MAX),
+            "waiting": [logwho.orch_display(x) for x in dict.fromkeys(top["needs_reply"]) if x not in replied],
+            "_last": msgs[-1][0], "_msgs": ms, "_keys": set().union(*(r["_keys"] for r in ms)),
+            "_names": set().union(*(r["_names"] for r in ms))}
+
+
+def _first_line(text):
+    line = next((x.strip() for x in (text or "").splitlines() if x.strip()), "")
+    return line if len(line) <= SUBJECT_MAX else line[:SUBJECT_MAX - 1].rstrip() + "…"
+
+
+def _public(t):
+    return {k: v for k, v in t.items() if not k.startswith("_")}
+
+
+def _message(r, byid):
+    """A thread's message as sent: its fields, display names (`from_name`, `to_names`) and its parent's sender."""
+    out = {k: r[k] for k in ("id", "at", "from", "to", "more_to", "re", "urgent", "kind", "text")}
+    out["from_name"], out["to_names"] = logwho.orch_display(r["from"]), [logwho.orch_display(x) for x in r["to"]]
+    parent = byid.get(r["re"]) if r["re"] else None
+    if parent is not None:
+        out["re_from"] = logwho.orch_display(parent["from"])
+    return out
+
+
+def query(key, cursor=None, level="", by="", q="", number=1, thread=""):
+    """One page of conversations of `key` (PAGE per page, at most WINDOW // PAGE pages), newest activity first:
+    {"lines": thread rows, "page", "pages", "total", "per_page", "older": None, "start" (page 1's newest message:
+    `cursor` for pages 2..N, which then group only messages up to it: nothing shifts, repeats or is skipped), "hidden": 0,
+    "hidden_progress": 0, "skipped", "more" (the store holds older messages than were read), "stream", "key", "name",
+    "view": "threads", "who" (`logwho.who_table`)}. With `thread` (a root id): {"thread": its row plus "messages",
+    oldest first (its newest THREAD_SHOW_MAX), "more" (older ones left out)} instead. Filters: `level=urgent` (a
+    thread with an urgent message), `by` (a sender, substring), `q` (subject, senders, recipients, texts). BadRequest
+    for an unknown key, level, cursor (only a "start" this answers is one), page or thread."""
     level, by, q = (level or "").lower(), (by or "").lower(), (q or "").lower()
     if level not in ("", "urgent"):
         raise logread.BadRequest("bad level")
     if not KEY_RE.fullmatch(key or ""):
         raise logread.BadRequest("unknown repo")
+    if cursor and not ANCHOR_RE.fullmatch(cursor):
+        raise logread.BadRequest("bad cursor")
+    threads, skipped, more, rows = _store()
+    with _index_lock:                       # a page 2..N asked by number alone: as of the last page 1 answered
+        if not thread and not cursor and number > 1:
+            cursor = _threads.get("last")
+        start = cursor or (_anchor(rows[-1]) if rows else None)  # pages 2..N: the anchor they came with
+        if not thread and number == 1 and start:
+            _threads["last"] = start
+    if cursor and not thread:
+        threads = _anchored(threads, rows, cursor)
+    mine = threads if key == ALL else [t for t in threads if key in t["_keys"]]
     name = {ALL: "all messages", APP: "apps"}.get(key)
-    fl = files()
-    cursor = resolve(fl, cursor)
-    seen, skipped = {}, [0]
-
-    def parse(raw):
-        r = row(raw)
-        if not r.get("skip"):
-            seen.setdefault(r["id"], r)
-            if name is None and key in r["_keys"]:
-                name_box[0] = next(n for n in r["_names"] if key_of(n) == key)
-        return r
-    name_box = [name]
-    keep = None if key == ALL else (lambda r: r is not None and (bool(r.get("skip")) or key in r["_keys"]))
-
-    def match(r, _raw):
-        if r.get("skip"):
-            skipped[0] += 1
-            return False
-        if level and not r["urgent"]:
-            return False
-        if by and by not in r["from"].lower():
-            return False
-        return not q or q in f"{r['from']} {' '.join(r['to'])} {r['text']}".lower()
-    out = logread.page([(f, p, keep) for f, p in fl], cursor, parse, match, show_markers=not (level or by or q),
-                       number=number)
-    if key not in (ALL, APP) and name_box[0] is None:
-        name_box[0] = _find_name(key)
-        if name_box[0] is None:
+    if name is None:
+        name = next((n for t in mine for n in t["_names"] if key_of(n) == key), None) or _find_name(key)
+        if name is None:
             raise logread.BadRequest("unknown repo")
-    want = {r["re"] for r in out["lines"] if r.get("re") and r["re"] not in seen}
-    if want and out["older"]:
-        _more_parents(fl, out["older"], want, seen)
-    for r in out["lines"]:
-        r.pop("_keys", None), r.pop("_names", None)
-        parent = seen.get(r.get("re")) if r.get("re") else None
-        if parent is not None:
-            r["re_from"], r["re_text"] = parent["from"], first_words(parent["text"])
-    out.update(stream="orch", key=key, name=name_box[0], skipped=skipped[0])
+    out = {"stream": "orch", "key": key, "name": name, "skipped": skipped, "more": more}
+    if thread:
+        t = next((t for t in mine if t["id"] == thread), None)
+        if t is None:
+            raise logread.BadRequest("unknown thread")
+        byid = {}
+        for r in t["_msgs"]:
+            byid.setdefault(r["id"], r)
+        ms = t["_msgs"][-THREAD_SHOW_MAX:]
+        out["thread"] = dict(_public(t), messages=[_message(r, byid) for r in ms], more=len(t["_msgs"]) - len(ms))
+        return out
+
+    def match(t):
+        if level and not t["urgent"]:
+            return False
+        if by and not any(by in r["from"].lower() for r in t["_msgs"]):
+            return False
+        return not q or q in (t["subject"] or "").lower() or any(
+            q in f"{r['from']} {' '.join(r['to'])} {r['text']}".lower() for r in t["_msgs"])
+    hits = [t for t in mine if match(t)] if (level or by or q) else mine
+    per, cap = logread.PAGE, logread.WINDOW // logread.PAGE
+    pages = max(1, min(cap, -(-len(hits) // per)))
+    lo = (number - 1) * per
+    out.update(lines=[_public(t) for t in hits[lo:lo + per]], page=number, pages=pages, total=min(len(hits), cap * per),
+               per_page=per, older=None, start=start, read=0, hidden=0, hidden_progress=0, view="threads",
+               who=logwho.who_table())
+    out["more"] = more or len(hits) > cap * per
     return out
 
 
-def first_words(text):
-    s = " ".join(text.split())
-    return s if len(s) <= FIRST_WORDS else s[:FIRST_WORDS].rsplit(" ", 1)[0] + "…"
-
-
-def _more_parents(fl, cursor, want, seen):
-    """Read up to PARENT_MAX bytes older than `cursor` for the ids in `want` (into `seen`)."""
-    def parse(raw):
-        r = row(raw)
-        if not r.get("skip") and r["id"] in want:
-            seen.setdefault(r["id"], r)
-        return r
-    logread.page([(f, p, None) for f, p in fl], cursor, parse, lambda r, raw: False, show_markers=False,
-                 budget=PARENT_MAX)
-
-
 def _find_name(key):
-    """A repo key not on the page read: its name from the index (its newest INDEX_MAX bytes), else None."""
+    """A repo key in no thread read: its name from the index (its newest INDEX_MAX bytes), else None."""
     for r in index_entry()["repos"]:
         if r["key"] == key:
             return r["name"]

@@ -228,9 +228,10 @@ def make_server(port, root, bind="127.0.0.1", web_dir=None):
 
 def serve(port, root, bind="127.0.0.1", web_dir=None):
     with make_server(port, root, bind, web_dir) as srv:
-        from . import termnotify, termrestart, termrestore
+        from . import recover, termnotify, termrestart, termrestore
         termrestart.start_loop()              # stale Claude panes restart once idle (its round every EVERY s)
         termrestore.start_once()              # after a Mac restart: the panes that ran come back (restore_panes)
+        recover.spawn_boot()                  # ... and the jobs it lost resume, once (a detached `recover` process)
         termnotify.start_loop()               # a macOS notification when a pane waits for Ve (term_notify)
         srv.serve_forever()
 

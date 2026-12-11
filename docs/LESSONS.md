@@ -1283,3 +1283,22 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   - Orphan handoff suggests only pane owners whose host is gone: an app chat survives a Mac restart
     (app:restart-recovery was listed orphaned at 09:28 while working), so app-chat and legacy owners are never
     suggested (`orch_handoff.py`, `tests/test_plan_handoff.py`).
+- **Eureka pane names and short REQ titles (12 Dec 2026): five traps.**
+  - Text derived from stored free text must be sanitized like the stored field. A REQ's title derives from its
+    question (`req_titles.req_title`): a lone surrogate broke `/api/eureka.json`, a non-string question raised (500 in
+    the panes API). **Rule:** a derived value accepts only a `str` and is made UTF-8 safe where it is built
+    (`test_webeureka.py::TestDoc::test_garbled_fields_stay_valid_json`,
+    `test_req_titles.py::test_req_title_old_non_string_question`).
+  - `rename REQ-0` / `REQ-007` matched the REQ-id pattern in `cli_names.cmd_rename` but reached `update_req(None)`.
+    **Rule:** a pattern that routes a command must be followed by the same validity check as the lookup
+    (`req_titles.find_req` refuses "not a REQ id"; `test_req_title_old_rename_bad_number_refused`).
+  - A new field on API objects (REQ `title`) broke tests that pin exact field sets
+    (`test_webeureka.py` `assertEqual(set(r), {...})`, `test_web_eureka_tab.py`). **Rule:** before adding a field,
+    `rg -n 'set\(' tests/test_webeureka.py tests/test_web_eureka_tab.py` and put the pinned sets in the write set.
+  - Two parallel tasks with a fixed contract (here `derive_title`, `req_title`, `req_label`): the later task used a
+    try-import of the first's module with a local fallback of the same shape; after the first merged, a round merged
+    main (staged), dropped the fallback, and its verify checked: MERGE_HEAD contains the merged commit, no conflict
+    markers, no fallback left. A fix round touching a risk path triggers a `--since-review` review.
+  - An app chat named like its repo got the same Eureka name as the repo's shared Eureka
+    (`eureka_names.owner_part`). **Rule:** two Eureka panes of one repo never share a name; a colliding app chat gets
+    " (app)". Test every owner kind against the shared one.

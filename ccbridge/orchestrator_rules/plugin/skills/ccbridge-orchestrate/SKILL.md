@@ -118,7 +118,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   replays pending and finished-task done lines: check your notes before acting.
   Stop it before the final report. A filter on it: `command grep --line-buffered` or none.
 - `ccbridge log --kind merge|decision|problem|milestone|needs-ve MSG` (progress hidden): plain English
-  for a reader who knows no internal ids: what happened, why it matters
+  for a reader who knows no internal ids: what happened, why it matters; outside a repo `ccbridge log --repo PATH`
 - **Automatic round** (config `auto_round` per repo, default off): `tick`/`watch` apply a finished `review new`
   review and continue a task whose only next step is `continue`, `auto_round_grace` (120 s) after your logged decision
   (`reference.md`, section 4). Lines `<task>: auto: ...`; a failed one is not retried: do what it says. It never
@@ -191,7 +191,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   the scheduler starts a holder only when no live job holds R and no older queued task waits for it.
 - **Independent review** at >= `review_min_lines` changed lines (`*.md` not counted) or a `review_risk_paths`
   glob; `tick`/`watch`/`board`/finish/enqueue warn, never block (`reference.md` 6). `ccbridge review new
-  <impl> --focus-file F --tests "..."`: fresh-context reviewer; `--base <commit>`: a wave's joined change; a fix
+  <impl> --focus-file F (text file) --tests "..."`: fresh-context reviewer; `--base <commit>`: a wave's joined change; a fix
   round meeting it warns `--since-review <rev>`. No review: `review skip <impl> --why "..."`. Then `review apply
   <impl> --review <rev> [--skip F<n> --why "..."]` (or `auto_round`) runs each demo on a tree copy; a reproduced
   finding is a problem (verify: demo FIXED + its tests), `## Round N`, implementer continued, review closed

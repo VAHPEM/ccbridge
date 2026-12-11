@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_store as store, jobs, orch_reqchain, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_store as store, jobs, orch_reqchain, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -55,16 +55,16 @@ def _number(value, what, kind):
 
 
 def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None,
-            budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None, claimed=None):
+            budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None, claimed=None,
+            title=None):
     """-> (req.json, created, lines). An existing REQ with the same key (not canceled) is returned instead.
-    `follow_up`: the inconclusive REQ this one follows (`orch_reqchain`: the chain limit; `follow_up_of`).
+    `follow_up`: the inconclusive REQ followed (`orch_reqchain`); then `title` may be None (`req_titles.new_title`).
     `claimed`: `--owner` / `--as` (refused under a pane); the owner is the caller's identity, not in the key."""
     owner = eureka_owner.owner_for_new(claimed)
     real = _repo(repo)
     if kind not in KINDS:
         raise OrchestratorError(f"--kind must be one of {', '.join(KINDS)}")
-    _text(question, "--question")
-    _text(decision, "--decision")
+    _text(question, "--question"), _text(decision, "--decision")
     gid = store.resolve_goal(goal) if goal else None
     if gid:
         g = store.read_goal(gid)
@@ -75,10 +75,9 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     tid = tasks.resolve(from_task).id if from_task else None
     if kind == "discovery" and not (gid and store.read_goal(gid).get("state") == "locked"):
         raise OrchestratorError("refused: a discovery REQ needs a locked goal (--goal G; `ccbridge goal lock G`)")
-    if kind == "discovery" and store.read_goal(gid).get("exit") != "research":
-        raise OrchestratorError(f"refused: {gid} was locked with exit {store.read_goal(gid).get('exit')}: a discovery "
-                                "REQ needs a goal locked with --exit research (a build goal goes straight to the "
-                                "Factory)")
+    if kind == "discovery" and (ex := store.read_goal(gid).get("exit")) != "research":
+        raise OrchestratorError(f"refused: {gid} was locked with exit {ex}: a discovery REQ needs a goal locked with "
+                                "--exit research (a build goal goes straight to the Factory)")
     if kind == "experiment" and not ((tid or gid) and (default or "").strip()):
         raise OrchestratorError("refused: an experiment REQ needs --from-task T or --goal G, and --default D (what "
                                 "the Factory does when the answer is inconclusive)")
@@ -86,6 +85,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                        "--budget-sessions", int)
     usd = _number(cfg.get("eureka_budget_usd", 20.0) if budget_usd is None else budget_usd, "--budget-usd", float)
     prev, need, words = orch_reqchain.follow_up(follow_up, real, sessions, usd, cfg, approved_by, words, _number)
+    title = req_titles.new_title(title, prev)
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
     key = req_key(kind, real, (tid or gid or "") + (f"+follow-up:{prev}" if prev else ""), question, sha)
@@ -95,7 +95,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
             approval = orch_reqchain.approve(cfg, prev, need, words)
             now = jobs.now_iso()
             doc = {"id": store.next_id("req"), "key": key, "kind": kind, "repo": real, "question": question,
-                   "decision": decision, "goal": gid, "from_task": tid, "base": sha,
+                   "title": title, "decision": decision, "goal": gid, "from_task": tid, "base": sha,
                    "budget": {"sessions": sessions, "usd": usd}, "default": default or None, "blocks": blocked,
                    "state": "submitted", "created": now, "created_ts": time.time(), "updated": now,
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",

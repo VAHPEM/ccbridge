@@ -28,7 +28,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .ctlb{background:var(--sub);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .ctlb:hover:not(:disabled){background:var(--hover)}.ctlb:disabled{opacity:.5;cursor:default}
 .ctldlg{padding:16px 20px}.ctlt{font-size:16px;margin:0 0 10px}.ctlbody{font-size:13px;max-height:60vh;overflow:auto}
-.ctllist{margin:4px 0 8px;padding-left:20px}.ctlmu{color:var(--mu)}.ctlerr{color:var(--bad)}.ctlwarn{color:var(--bad);opacity:.85}
+.ctllist{margin:4px 0 8px;padding-left:20px}.ctllist li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ctllist.ctlerr li,.ctllist.ctlwarn li{white-space:normal}.ctlmu{color:var(--mu)}.ctlerr{color:var(--bad)}.ctlwarn{color:var(--bad);opacity:.85}
 .ctlorph{list-style:none;padding-left:0}.ctlorphl{display:flex;gap:8px;align-items:baseline;cursor:pointer}
 .ctlrow{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}.ctldanger{background:var(--bad);color:#fff}
 .nav a,.subnav a{display:flex;gap:8px;align-items:center;padding:8px 12px;color:var(--fg);border-bottom:2px solid transparent}

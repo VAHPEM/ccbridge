@@ -19,3 +19,4 @@
 .ewhen{color:var(--mu);font:12px var(--m)}
 .tdot.s-waiting{background:var(--run)}.tdot.s-closing{background:var(--need)}
 .echip{border:1px solid var(--bd);border-radius:10px;padding:0 6px;font-size:12px}
+.ecard .tch .tt{overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%;flex:0 1 auto}

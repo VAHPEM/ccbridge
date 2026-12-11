@@ -121,7 +121,7 @@
           const wt = waitText(S.waiting.get(r.key));
           const qt = quietText(S.quiet.get(r.key));
           const rt = runningText(S.running.get(r.key));
-          if (wt) a.append(el("span", "twait", wt));           // an open question first; what runs shows beside it
+          if (wt) { const w = el("span", "twait", wt); w.setAttribute("title", wt); a.append(w); }   // first; cut: whole on hover
           if (rt) {
             const run = el("span", "trunning", rt);
             run.setAttribute("title", rt);                     // the column may cut it

@@ -110,7 +110,7 @@ def test_orchlog_ui_who_table_and_conversation_rows(data):
     assert {e for _c, e in out["rows"]} == {"false"}
     assert out["subj"] == ["please hold the mac-desktop resource", LONG.strip()[:119] + "…",
                            "<b>collide</b> on shop/a.py"]
-    assert out["people"][:3] == ["alpha · pane 1, beta · pane 2, repo:gamma", "app shop, alpha · Eureka", "ccbridge, all"]
+    assert out["people"][:3] == ["alpha · pane 1, beta · pane 2, repo:gamma", "app shop, Eureka alpha", "ccbridge, all"]   # eureka_names
     assert out["marks"] == ["message", "URGENT", "message", "heads-up"]
     assert out["count"] == [" · 3 messages", " · 1 message", " · 1 message"]
     assert out["wait"] == []                                             # beta/p2 replied in the thread

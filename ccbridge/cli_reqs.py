@@ -4,7 +4,7 @@
 import json
 import os
 
-from . import config, orch_ident, orchestrator
+from . import config, orch_ident, orchestrator, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -14,11 +14,12 @@ def _print_req(d):
 
 def cmd_req_new(args):
     orchestrator.refuse_inside_worker()
+    title = req_titles.check_title(getattr(args, "title", None))     # a person always gives one (exit 2 otherwise)
     _req, _created, lines = orchestrator.req_new(
         config.load(), args.repo, args.kind, args.question, args.decision, goal=args.goal, from_task=args.from_task,
         base=args.base, budget_sessions=args.budget_sessions, budget_usd=args.budget_usd, default=args.default,
         blocks=args.blocks or (), follow_up=args.follow_up, approved_by=args.approved_by, words=args.words,
-        claimed=getattr(args, "as_name", None))   # `--owner` / `--as`: refused under a pane
+        claimed=getattr(args, "as_name", None), title=title)   # `--owner` / `--as`: refused under a pane
     print("\n".join(x for x in lines if x))
 
 
@@ -98,12 +99,13 @@ def cmd_req_observe(args):
 def cmd_req_list(args):
     rs = orchestrator.req_list(args.repo, open_only=args.open, mine=args.mine)
     if args.json:
+        rs = [dict(r, title=req_titles.req_title(r)) for r in rs]
         print(json.dumps(rs, indent=2, ensure_ascii=False))
         return
     for r in rs:
         q = " ".join(str(r.get("question") or "").split())
         print(f"{r['id']} {r.get('state')} {r.get('kind')} {os.path.basename(r.get('repo') or '')} "
-              f"\"{q[:80]}\"" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
+              f"\"{q[:80]}\" · {req_titles.req_label(r)}" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
               + (f" owner {r['owner']}" if r.get("owner") else "")
               + (" (ack pending)" if r.get("state") in orchestrator.REQ_TERMINAL and not r.get("ack") else ""))
     if not rs:
@@ -112,11 +114,13 @@ def cmd_req_list(args):
 
 def cmd_req_show(args):
     d = orchestrator.req_show(args.req)
+    d["title"] = req_titles.req_title(d)
     if args.json:
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
     b = d.get("budget") or {}
     print(f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}")
+    print(req_titles.req_label(d))
     print(f"question: {d['question']}")
     print(f"decision: {d['decision']}")
     for k in ("owner", "goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):

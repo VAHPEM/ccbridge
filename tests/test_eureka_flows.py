@@ -87,7 +87,7 @@ class Flows(FlowBase):
         self.ok("goal", "brief", "G-1", "--file", self.file("brief.md", BRIEF))
         self.ok("goal", "lock", "G-1", "--approved-by", "ve", "--words", "ok, go", "--exit", "research")
         self.assertEqual([ln for ln in watch_lines() if "goal_locked" in ln][0][:16], "G-1: goal_locked")
-        out = self.ok("req", "new", "--repo", self.repo, "--kind", "discovery", "--question", "What blocks a new hire?",
+        out = self.ok("req", "new", "--repo", self.repo, "--title", "t", "--kind", "discovery", "--question", "What blocks a new hire?",
                       "--decision", "what to build first", "--goal", "G-1")
         rid = out.split()[0]
         self.assertEqual(self.panes, [self.real])                     # the pane hook
@@ -113,7 +113,7 @@ class Flows(FlowBase):
 
     def test_flow_b_experiment(self):
         t0 = self.anchor()
-        out = self.ok("req", "new", "--repo", self.repo, "--kind", "experiment", "--question", "Is new faster?",
+        out = self.ok("req", "new", "--repo", self.repo, "--title", "t", "--kind", "experiment", "--question", "Is new faster?",
                       "--decision", "switch the build to new?", "--from-task", t0, "--default", "keep current")
         rid = out.split()[0]
         _c, out, _e = self.new("--after", rid)
@@ -146,7 +146,7 @@ class Flows(FlowBase):
 
     def test_duplicate_req(self):
         t0 = self.anchor()
-        argv = ["req", "new", "--repo", self.repo, "--kind", "experiment", "--decision", "d", "--from-task", t0,
+        argv = ["req", "new", "--repo", self.repo, "--title", "t", "--kind", "experiment", "--decision", "d", "--from-task", t0,
                 "--default", "keep"]
         rid = self.ok(*argv, "--question", "Is new  faster?").split()[0]
         out = self.ok(*argv, "--question", "is NEW faster? ")
@@ -234,7 +234,7 @@ class Flows(FlowBase):
         build = BUILD.replace("Fewer stalls.\n", "Setup SHALL take < 5 min.\n")
         self.ok("goal", "brief", "G-1", "--file", self.file("brief.md", build))
         self.ok("goal", "lock", "G-1", "--approved-by", "ve", "--words", "build it", "--exit", "build")
-        err = self.refused("req", "new", "--repo", self.repo, "--kind", "discovery", "--question", "what?",
+        err = self.refused("req", "new", "--repo", self.repo, "--title", "t", "--kind", "discovery", "--question", "what?",
                            "--decision", "d", "--goal", "G-1")
         self.assertIn("exit build", err)
         self.assertFalse((store.root() / "reqs").is_dir() and list((store.root() / "reqs").iterdir()))

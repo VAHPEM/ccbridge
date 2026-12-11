@@ -68,7 +68,7 @@ class TestApi(Base):
         got = self.poll()
         self.assertEqual(got[1]["name"], "ccbridge · pane 1")
         self.assertEqual(got[3]["name"], "ccbridge · pane 3")
-        self.assertEqual(got[7]["name"], "ccbridge · Eureka")
+        self.assertEqual(got[7]["name"], "Eureka ccbridge")                 # eureka_names (no REQ yet)
         self.assertEqual(got[1]["plans"], [])
         self.assertNotIn("name", got[0])                         # the shell keeps "Terminal" (the page's own)
         self.assertNotIn("plans", got[0])

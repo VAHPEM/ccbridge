@@ -17,7 +17,7 @@ import hashlib
 import os
 import re
 
-from . import names, termctx, termidle, termscan, termsess, termwait
+from . import eureka_ids, eureka_names, names, termctx, termidle, termscan, termsess, termwait
 
 
 def repos_version():
@@ -39,7 +39,8 @@ def repos_version():
 
 def markers_answer(listing):
     """(status, doc) of `GET /api/term/panes?markers=1`; `listing`: the repo list ([{"key", "path"}])."""
-    return 200, {"repos_version": repos_version(), "waiting": termwait.all_waiting(), "quiet": termidle.states(),
+    return 200, {"repos_version": repos_version(), "waiting": eureka_waiting(termwait.all_waiting(), listing),
+                 "quiet": termidle.states(),
                  "running": termidle.running(listing)}
 
 
@@ -59,9 +60,27 @@ def panes_answer(key, repo_path, listing=()):
     for e in panes:
         e.update(pane_name(rp, e.get("pane")))
     return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
-                 "waiting": termwait.all_waiting(),
+                 "waiting": eureka_waiting(termwait.all_waiting(), listing, {key: rp}),
                  "quiet": dict({key: None}, **termidle.states()),
                  "running": termidle.running(listing)}
+
+
+def eureka_waiting(waiting, listing, more=None):
+    """`waiting` with "label" = the Eureka's name (`eureka_names.name`) on each waiting pane 7 of a repo whose path
+    `listing` ([{"key", "path"}]) or `more` ({key: path}) gives (the repo list's marker names it); nothing else read."""
+    paths = dict(more or {})
+    for key, ws in waiting.items() if isinstance(waiting, dict) else ():
+        for w in ws if isinstance(ws, list) else ():
+            if not (isinstance(w, dict) and w.get("pane") == 7):
+                continue
+            if key not in paths:
+                paths.update((r.get("key"), r.get("path")) for r in listing if isinstance(r, dict))
+            try:
+                if isinstance(paths.get(key), str) and paths[key]:
+                    w["label"] = eureka_names.name(paths[key], None)
+            except Exception:  # noqa: BLE001 - the marker then says "pane 7"
+                pass
+    return waiting
 
 
 _JOINED = re.compile(r"^P[0-9]+(?: \+ P[0-9]+)+$")
@@ -79,7 +98,13 @@ def pane_name(rp, pane):
     """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
     gives it), all from `names` (index + the plans' task.json, each cached by its stat): `name` = `owner_label`,
     `plans` = the full labels of its open plans when the name joins two or more ("P3 + P4"), else []. The shell (0)
-    and anything unknown: {} (the page keeps its own title). Never raises (a names failure: no name)."""
+    and anything unknown: {} (the page keeps its own title). An Eureka pane (7, `e:<owner>`): `eureka_names.pane_name`,
+    plans []. Never raises (a names failure: no name)."""
+    if pane == 7 or eureka_ids.is_owned(pane):
+        try:
+            return {"name": eureka_names.pane_name(rp, pane), "plans": []}
+        except Exception:  # noqa: BLE001 - as below: the page keeps its title
+            return {}
     if not isinstance(pane, int) or not 1 <= pane <= 7:
         return {}
     repo = _repo_name(rp)

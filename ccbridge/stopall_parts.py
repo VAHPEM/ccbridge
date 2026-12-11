@@ -35,9 +35,26 @@ def public(kind, x, keep=False):
     fields = {"jobs": ("job", "task"), "panes": ("repo", "pane") + (("key", "mid", "armed") if keep else ()),
               "merge": ("repo", "batch") + (("name",) if keep else ())}[kind]
     out = {k: x.get(k) for k in fields}
+    if kind == "panes" and not keep:                   # an Eureka pane's name for the dialogs (never in the state file)
+        out.update(display(x))
     if kind == "merge" and "queued" in x:              # a runner Restart all would start: its queue, how much waits
         out.update(queue=x.get("name"), queued=x["queued"])
     return out
+
+
+def display(x):
+    """{"display": the Eureka pane's name} (`eureka_names.pane_name`) of an Eureka pane item, else {}; never raises.
+    Not "name": `stopall._ident` reads that one (a merge queue's)."""
+    from . import eureka_ids
+    pane, repo = x.get("pane"), x.get("repo")
+    if not isinstance(repo, str) or not repo or not (pane == 7 or eureka_ids.is_owned(pane)):
+        return {}
+    try:
+        from . import eureka_names
+        got = eureka_names.pane_name(repo, pane)
+    except Exception:  # noqa: BLE001 - the dialog then words it itself
+        return {}
+    return {"display": got} if got else {}
 
 
 def label(kind, x):
@@ -46,7 +63,7 @@ def label(kind, x):
     if kind == "jobs":
         return f"job {x['job']}" + (f" (task {x['task']})" if x.get("task") else "")
     if kind == "panes":
-        return f"{x['repo']} pane {x['pane']}"
+        return display(x).get("display") or f"{x['repo']} pane {x['pane']}"
     if "queued" in x:
         return f"the merge runner of queue {x.get('name')} ({x['queued']} queued)"
     return f"merge queue {x.get('name')}" + (f" batch {x['batch']}" if x.get("batch") else "")

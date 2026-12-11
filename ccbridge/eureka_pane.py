@@ -9,10 +9,10 @@ here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser lo
 renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
 op "close" (nothing to do when the pane is not listed); `restart(cfg, repo)` with op "restart", `"by": "cli"`.
-`reap(cfg, now=None)` closes, through that endpoint, every
-Eureka pane whose repo has no open REQ and whose newest activity (the newest REQ `updated` of that repo, or the
-pane's launch when later) is older than IDLE_CLOSE: idle time comes from req.json files and the pane's own state,
-so no extra state file and no writer in the board server outside `/api/term/*`. Failures: `PaneError`.
+`reap(cfg, now=None)` is tick's
+`eureka_sched.round`: it closes, through that endpoint, a Eureka whose owner has no open REQ (at once when another
+owner waits for a slot, else once its newest activity, REQ `updated` or the pane's launch, is older than
+IDLE_CLOSE) and opens one per owner with open REQs (limit, memory guard: `eureka_sched`). Failures: `PaneError`.
 Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp, pid)` =
 `termsess.start(key, rp, pid, fresh=True)`, `server_close(key, .., pid)` = `termsess.forget(key, pid)`,
 `server_restart(key, rp, by, pid)` = stop + start of a listed pane with `--resume` (the card's Restart button).
@@ -85,9 +85,13 @@ def _same(path, real):
 
 
 def mine(r, pid=None):
-    """REQ `r` is for the Eureka `pid`: any REQ for None and for the shared pane 7 (it works every REQ of its repo
-    until the role gate narrows it, G-13 wave 2), only its owner's for an `e:<owner>` pid."""
-    return pid is None or pid == eureka_ids.SHARED or r.get("owner") == eureka_ids.owner_of_pid(pid)
+    """REQ `r` is for the Eureka `pid`: any REQ for None; for the shared pane 7 every REQ of its repo until the role
+    gate knows owners (`eureka_ids.gate_ready`), then those without a (valid) owner; for `e:<owner>` its owner's."""
+    if pid is None:
+        return True
+    if pid == eureka_ids.SHARED:
+        return not eureka_ids.gate_ready() or not eureka_ids.valid_owner(r.get("owner") or None)
+    return r.get("owner") == eureka_ids.owner_of_pid(pid)
 
 
 def open_reqs(real=None, pid=None):
@@ -168,6 +172,9 @@ def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):
                 raise PaneError("the Eureka pane runs for another path: close it first")
             if termrepos.renaming(real):
                 raise PaneError(f"{real} is being renamed or deleted")
+            from . import stopall
+            if stopall.stopped():                                  # Stop all: its stop would stay a stop
+                raise PaneError(stopall.line() or "Stop all")
             why = wait_reason(real)
             if why is not None:
                 raise PaneError(wait_text(real, why))
@@ -319,24 +326,10 @@ def _busy(rp, launched, now, pid=None):
 
 
 def reap(cfg, now=None):
-    """Close every Eureka pane idle for IDLE_CLOSE s (no open REQ of its repo; newest REQ activity, or the pane's
-    launch when later, older than that). -> one line per pane closed or failed."""
-    now = time.time() if now is None else now
-    lines = retry_waiting(cfg)      # panes that waited for a checkout-mode task's end (tick)
-    for rp, pid, launched in eureka_ids.open_pids():
-        if _busy(rp, launched, now, pid):
-            continue
-        name = (os.path.basename(rp) or rp) + ("" if pid == eureka_ids.SHARED else f" ({pid})")
-        last = max(t for t in (last_activity(rp, pid=pid), launched) if t is not None)
-        try:
-            if _post(cfg, rp, "close", keep=lambda rp=rp, ln=launched, p=pid: _busy(rp, ln, now, p),
-                     **_owned(pid)) == "kept":
-                lines.append(f"kept the Eureka pane of {name}: a REQ arrived while closing")
-                continue
-            lines.append(f"closed the idle Eureka pane of {name} (no open REQ for {int((now - last) // 60)} min)")
-        except PaneError as e:
-            lines.append(f"Eureka pane of {name}: not closed: {e}")
-    return lines
+    """tick's Eureka round: `eureka_sched.round` (the wiring retries, idle / pressed closes, opens per owner within
+    `eureka_max` and the memory guard). -> its lines."""
+    from . import eureka_sched
+    return eureka_sched.round(cfg, now=now)
 
 
 # --- worker wiring: never in the pane's checkout (eureka_guard) ---------------------------------------

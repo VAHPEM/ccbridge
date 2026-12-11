@@ -95,6 +95,12 @@ A detached helper stops the repo's panes, moves the folder and migrates pane sta
 or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API error": pane 7 `ccbridge eureka restart
 --repo R`; panes 1-6: Ve.
 
+Per owner (G-13): each owner has its own Eureka (`req new --owner X` or `--as app:NAME`; a pane's own REQs carry the
+pane as owner; no owner: the shared one). `req list --mine`: your REQs. At most `eureka_max` (default 6, the shared
+one included) Eurekas per repo; they open and close by themselves. `req_eureka_wait` (limit / memory): do nothing, it
+opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By hand: `ccbridge eureka open --repo R
+--owner X` (same limits). Ve sees them in the Eureka tab (route `#/eureka`), not in the Terminal tab.
+
 ## 15. Lessons
 - Never `pkill -f` a suite: find its pid with `lsof`.
 - After `merge_failed` catch up with `git merge --no-commit --no-ff main` (staged), not `--ff-only`; grep `tests/` for a launch string you change.
@@ -123,3 +129,7 @@ or "New MCP server" prompt waits; only Ve answers it. "last turn cut by an API e
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.
 - zsh: keep a test list in an array, `F=(a b); pytest "${F[@]}"`; a plain variable is not word-split (pytest ran nothing).
 - `auto_round` (`orch_auto`) in another pane's tick may apply a review task of yours: expected, not a foreign orchestrator.
+- A task's CLAUDE.md change is one byte-neutral map-row edit (detail in docs/); bring main in right before `merge enqueue`.
+- Check scripts: size via `tests/test_claude_md.py`, not `wc -c CLAUDE.md` (counts beacon's block); never glob the 12 CLAUDE.md tests.
+- A tick hook must not spawn a process (`tests/test_board_subprocess_count.py`): read in-process (ctypes), not `sysctl`.
+- An answer to a worker that overrides the spec goes into spec.md too (a Round note): a reviewer sees only the spec and the diff.

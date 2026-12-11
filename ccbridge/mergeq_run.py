@@ -4,18 +4,18 @@ detached process, one per repo (`runner.lock`), no model. It takes up to `merge_
 through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit: finish's own code), merges
 those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full suite there once, and only
 then moves main, once, by fast-forwarding it to that tested commit; `finish_close` ends each task. Main is never moved
-for part of a batch: any refusal or error leaves main as it was, that task leaves the batch with its reason and the rest
-are re-tested. A red batch: the failing tests alone first, then (they pass) together with the batch's changed test files
-in one session (pass, or no changed test file: a flake, counted, the batch re-run once; fail: order-dependent, red).
-Red: one task fails, several are bisected; innocent tasks merge after a passing run of exactly what is merged. Main
-moved by anything else, or a task changed since its test: re-test first. A prepared task not merged stays in review,
-finishable (worktree and branch kept)."""
+for part of a batch: a refusal or error leaves main as it was, that task leaves the batch, the rest are re-tested. Red:
+the failing tests alone, then (passing) with the batch's changed test files in one session (pass / no changed test
+file: a flake, counted, re-run once; fail: order-dependent, red); one task fails, several are bisected; innocent ones
+merge after a passing run of exactly what is merged. Main moved, or a task changed since its test: re-test first. A
+prepared task not merged stays in review (worktree and branch kept). Stop all (`stopall`): no batch starts; one whose
+suite it killed goes back to the queue's front (`stopall.halting`) and the runner exits."""
 import os
 import sys
 import time
 import traceback
 
-from . import config, jobs, mergeq, orchestrator, resources, tasks, worktree
+from . import config, jobs, mergeq, mergeq_yield, orchestrator, resources, stopall, tasks, worktree
 from . import mergeq_patch as mp
 from .orch_base import identity
 
@@ -50,12 +50,13 @@ class Run:
             return None, None, [], conflicts
         tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
         cmd, limit = mergeq.suite_command(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
-        ok, ids = mp.run_suite(cmd, self.wt, out, limit)
+        ok, ids = stopall.halting(mp.run_suite, cmd, self.wt, out, limit)     # Stop all: Halt, the batch goes back
         if check_flake:
             self.order_dep = None
         if not ok and check_flake and ids:
             alone = self.dir / "runs" / f"{self.id}-{self.n}-alone.out"
-            if mp.run_suite(cmd, self.wt, alone, limit, ids)[0] and self._together(cmd, limit, ids, base, head):
+            passed = stopall.halting(mp.run_suite, cmd, self.wt, alone, limit, ids)[0]      # Stop all: Halt too
+            if passed and self._together(cmd, limit, ids, base, head):
                 self.note(f"flake: {len(ids)} failing test(s) passed alone ({', '.join(ids[:5])}); batch re-run once")
                 mergeq.update(self.name, lambda st: st.update(flakes=int(st.get("flakes") or 0) + 1))
                 return self.test(base, entries)
@@ -73,8 +74,7 @@ class Run:
         if not files:
             return True
         out = self.dir / "runs" / f"{self.id}-{self.n}-together.out"
-        ok, failing = mp.run_suite(cmd, self.wt, out, limit, mp.together_ids(ids, files))
-        failing = set(failing)
+        ok, failing = stopall.halting(mp.run_suite, cmd, self.wt, out, limit, mp.together_ids(ids, files))
         again = [i for i in ids if i in failing]        # only the ids that failed: another failure says nothing
         if ok or not again:
             return True                                 # (the batch re-run still gates the merge)
@@ -93,9 +93,8 @@ def _result(name, e, state, detail, **extra):
 
 
 def take(name, n):
-    """The running batch whose runner is gone goes back to the queue's front; then up to `n` entries (in
-    `resources.arbiter_order`, `_arbiter`; arbiter fifo: FIFO; one base branch) become the running batch.
-    -> its entries ([] = nothing to do)."""
+    """A running batch whose runner is gone goes back to the front; then up to `n` entries (`_arbiter`; fifo: FIFO;
+    one base branch) become the running batch. -> its entries ([] = nothing to do)."""
     cfg = config.load()
 
     def fn(st):
@@ -133,8 +132,7 @@ def take(name, n):
 
 
 def _arbiter(live, datas, front, cfg):
-    """`live` queue entries in `resources.arbiter_order` (the task's plan priority, aging from its enqueue time);
-    a lost batch's entries (`front`) stay first: no batch is preempted. Arbiter fifo: unchanged (enqueue order)."""
+    """`live` in `resources.arbiter_order` (plan priority, aging); a lost batch (`front`) first; fifo: as is."""
     rest = [e for e in live if e["task"] not in front]
     if resources.is_fifo(cfg) or len(rest) < 2:
         return live
@@ -370,7 +368,7 @@ def main(name):
         finally:
             mergeq.update(name, lambda st: st.update(runner=None))
             os.close(fd)
-        if not mergeq.needs_runner(mergeq.read(name)):
+        if stopall.stopped() or not mergeq.needs_runner(mergeq.read(name)):
             return 0
         start = mergeq.exec_runner(name, stale, start)  # stale: a fresh process; back: not, or exec failed
 
@@ -378,7 +376,7 @@ def main(name):
 def _work(name, start=None):
     mergeq.claim_runner(name)
     run = None
-    while True:
+    while not stopall.stopped():            # Stop all: no batch starts until Restart all
         if mergeq.own_code(getattr(run, "ff", None)) or mergeq.code_changed(start):
             return True                     # its batch moved its code, or ccbridge / a plugin changed since start
         cfg = config.load()
@@ -387,7 +385,7 @@ def _work(name, start=None):
         except Exception as ex:  # noqa: BLE001 - `take` re-queues it: re-tested, as before the fast-forward
             traceback.print_exc()
             mergeq.log_event(name, f"recovery of a fast-forwarded batch failed ({ex}): re-test")
-        entries, bid = take(name, int(cfg.get("merge_batch") or 3))
+        entries, bid = mergeq_yield.wait(name, cfg) or take(name, int(cfg.get("merge_batch") or 3))  # W5-T8
         if not entries:
             return
         since, run, keep = time.time(), None, False
@@ -395,6 +393,10 @@ def _work(name, start=None):
             run = Run(cfg, name, bid, entries[0]["repo"], entries[0]["base_branch"])
             run.note(f"started: {', '.join(e['task'] for e in entries)}")
             run_batch(run, entries)
+        except stopall.Halt:                # Stop all killed its suite: back to the queue's front, main unchanged
+            requeue_front(name, mergeq.in_batch(mergeq.read(name)))
+            run.note("Stop all: back to the queue's front")
+            return
         except Exception as ex:  # noqa: BLE001 - a broken batch must not loop the runner forever
             traceback.print_exc()
             mergeq.log_quiet(name, f"{bid}: runner error: {ex}")
@@ -410,9 +412,8 @@ def _work(name, start=None):
 
 
 def _after_ff_error(name, cfg, bid, entries, since, ff, ex):
-    """A runner error AFTER main was fast-forwarded to the tested tree: its tasks are merged, never `failed`. The
-    batch keeps `running.ff`, so the next loop's `recover_ff` finishes it (True); if even that record cannot be
-    written, the batch's untold tasks are closed here. -> True when `running` must be kept."""
+    """A runner error AFTER main was fast-forwarded to the tested tree: its tasks are merged, never `failed`; the batch
+    keeps `running.ff` for the next loop's `recover_ff` (-> True: keep `running`), or (not writable) is closed here."""
     try:
         mergeq.update(name, lambda st: st["running"] and st["running"].update(ff=ff))
         mergeq.log_quiet(name, f"{bid}: error after the fast-forward ({ex}): finished by the recovery, not re-tested")
@@ -430,8 +431,7 @@ def _after_ff_error(name, cfg, bid, entries, since, ff, ex):
 
 
 def _fail_pending(name, entries, since, why):
-    """After a runner error: `failed` for each batch task with no result since `since`, not queued again, not
-    finished (a deleted dossier counts as finished)."""
+    """After a runner error: `failed` for each batch task with no result since `since`, not queued, not finished."""
     st = mergeq.read(name)
     told = mergeq.told_since(st, since)
     queued = {e["task"] for e in st["queue"]}

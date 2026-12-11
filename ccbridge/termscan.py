@@ -13,8 +13,11 @@ from . import proctree, termsess
 # Claude Code runs a Bash / Monitor command as `zsh -c source .../shell-snapshots/X && ... && eval 'CMD' < /dev/null && pwd ...`
 _EVAL = re.compile(r"\S+ -c .*/shell-snapshots/.* && eval '([^'\n]*)' (?:\\?< /dev/null )?&& pwd -P >\| \S+\s*")
 _PATH = r"(?:~|\$HOME)?[\w./+@-]*"
-_WATCH = re.compile(rf'(?:cd (?:{_PATH}|"(?:\$HOME)?[\w ./+@-]+") && )?(?:{_PATH}/)?ccbridge watch'
-                    r"(?: [\w./:=@+-]+)*(?: 2>&1)? *")
+_QUOTED = r'"(?:[^"`$\\\n]|\\[^"`$\\\n])*"'      # double-quoted, no expansion, no escaped closing quote
+_WATCH = re.compile(rf'(?:cd (?:{_PATH}|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?(?:{_PATH}/)?ccbridge watch'
+                    r"(?: [\w./:=@+-]+)*(?: 2>&1)?"
+                    rf"(?: \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* (?!\"?-)(?:{_QUOTED}|[\w.:=@+,^-]+))?"  # pattern: never an option
+                    rf"(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *")
 _RUNNER = re.compile(r" -m ccbridge _runner /")
 _shared = threading.local()                  # .depth, .table (None: not read yet)
 
@@ -60,8 +63,9 @@ def _processes():
 
 def only_watch(command):
     """Is `command` (the `ps` line of a Bash shell of Claude Code) nothing but ccbridge's own watch, as the rules tell
-    a pane to keep it armed with Monitor: `[cd DIR &&] [PATH/]ccbridge watch [plain arguments] [2>&1]`? Anything
-    chained, piped, redirected or quoted otherwise is not: it counts as background work."""
+    a pane to keep it armed with Monitor: `[cd DIR &&|;] [PATH/]ccbridge watch [plain arguments] [2>&1]
+    [| [command ]grep --line-buffered [-opts] PATTERN] [; echo TEXT]` (PATTERN, TEXT: a bare word or double-quoted with
+    no `$`, backtick or escape)? Anything else chained, piped, redirected or quoted is not: it counts as background work."""
     m = _EVAL.fullmatch(command)
     return bool(m and command.count("eval ") == 1 and _WATCH.fullmatch(m.group(1)))
 

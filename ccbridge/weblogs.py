@@ -5,6 +5,8 @@ is set with `Path=/api/term` (termauth): a browser sends it nowhere else.
 
 - `GET /api/term/logs`: the three streams ("claude", "mast", "orch": messages between orchestrators, logorch.py),
   each with its repos and today's line counts;
+- `GET /api/term/logs/orch/<key>?level=&by=&q=&page=` pages conversations (50 per page, with the "who is doing
+  what" table) and `?thread=<root id>` sends one conversation whole (logorch.query);
 - `GET /api/term/logs/<stream>/<repo key>?cursor=&level=&by=&q=&page=&long=&all=`: page `page` (1..20, 50 lines) of
   the window at `cursor`, newest first, with "page", "pages", "total", "hidden" (Claude lines over 200 characters, left
   out unless `long=1`), "hidden_progress" (Claude progress lines, out unless `all=1`; rows carry `who`), "older"
@@ -32,7 +34,7 @@ from . import logread, termauth, webcache, webterm
 
 PREFIX = "/api/term/logs"
 PAGE_RE = re.compile(r"/api/term/logs/(claude|mast|orch)/([0-9a-f]{12}|standalone|all|app)")
-PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200, "page": 2, "long": 1, "all": 1}
+PARAMS = {"cursor": 400, "level": 16, "by": 120, "q": 200, "page": 2, "long": 1, "all": 1, "thread": 200}
 PAGE_NO = re.compile(r"[1-9][0-9]?")
 
 
@@ -73,9 +75,9 @@ def route(h, head=False):
                 return True
             doc = logread.query(m.group(1), m.group(2), args["cursor"] or None, args["level"], args["by"], args["q"],
                                 number=int(args["page"] or 1), long=args["long"] == "1",
-                                all_rows=args["all"] == "1")
+                                all_rows=args["all"] == "1", thread=args["thread"])
     except logread.BadRequest as e:
-        webterm.send_json(h, 400 if str(e) in ("bad cursor", "bad level", "bad page") else 404, {"error": str(e)}, head, store=True)
+        webterm.send_json(h, 400 if str(e) in ("bad cursor", "bad level", "bad page", "bad thread") else 404, {"error": str(e)}, head, store=True)
         return True
     except Exception as e:  # noqa: BLE001 - never a traceback page
         webterm.send_json(h, 500, {"error": f"log read failed: {type(e).__name__}"}, head, store=True)

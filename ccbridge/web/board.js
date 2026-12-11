@@ -3,7 +3,7 @@
    external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
-   This file is the entry, loaded last: Terminal and Log pages, render(), keys, start, boot. The rest is in board_*.js
+   This file is the entry, loaded last: Terminal, Eureka and Log pages, render(), keys, start, boot. The rest is in board_*.js
    (classic scripts sharing `B`, in index.html's order: base, data, model, then the app's parts core, parts, repo,
    plan, dialog). */
 (function () {
@@ -58,6 +58,34 @@
       return true;
     }
 
+    // ---- #/eureka[/<key>]: eureka_tab.js (loaded on the first visit, after term.js: it reuses its parts) owns E.host
+    let E = null;
+    let Efail = false;
+    let Eloading = false;
+    S.eurekaLive = 0;                    // live Eurekas across repos (the tab's badge), from the Eureka tab's own poll
+    S.lastEureka = null;
+    function loadEureka() {
+      if (E || Efail || Eloading) return;
+      if (!env.loadEureka) { Efail = true; return; }
+      Eloading = true;
+      Promise.resolve().then(env.loadEureka).then((mod) => {
+        if (!mod || typeof mod.createEureka !== "function") throw new Error("no createEureka");
+        E = mod.createEureka(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
+          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout,
+          onLive: (n) => { if (S.eurekaLive !== n) { S.eurekaLive = n; S.dirty = true; render(); } },
+          go: (key) => navigate({ view: "eureka", eureka: key }, true) }));
+      }).catch(() => { Efail = true; }).then(() => { Eloading = false; S.dirty = true; render(); });
+    }
+    /** true when the Eureka view is on the page (else the caller renders the loading / failure note). */
+    function eurekaPage(page) {
+      loadEureka();
+      if (!E) return false;
+      setClass(page, "tpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== E.host) page.replaceChildren(E.host);
+      E.show(S.route.eureka);
+      return true;
+    }
+
     // ---- #/logs[/<stream>[/<key>]]: logs.js (env.logs, its own script tag) owns L.host, like T.host above
     let L = null;
     function logsPage(page) {
@@ -82,11 +110,14 @@
         return;
       }
       if (r.view === "terminal" && r.term) S.lastTerm = r.term;
+      if (r.view === "eureka") S.lastEureka = r.eureka;
       renderTop();
       const page = $("page");
       if (L && r.view !== "logs") L.hide();             // before the Terminal branch returns: no log poll behind it
+      if (E && r.view !== "eureka") E.hide();          // the same: its poll and sockets stop with the tab
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
+      if (r.view === "eureka" && eurekaPage(page)) { renderDlg(); return; }
       if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
       if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
       A.reuseBegin();
@@ -96,7 +127,10 @@
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
       else if (r.view === "logs") { next.className = "tpage"; next.append(keyed(empty("The log view could not be loaded (/web/logs.js)."), "lload")); }
-      else if (r.view === "terminal") {
+      else if (r.view === "eureka") {
+        next.className = "tpage";
+        next.append(keyed(empty(Efail ? "The Eureka view could not be loaded (/web/eureka_tab.js)." : "Loading Eureka…"), "eload"));
+      } else if (r.view === "terminal") {
         next.className = "tpage";
         next.append(keyed(empty(Tfail ? "The terminal view could not be loaded (/web/term.js)." : "Loading terminal…"), "tload"));
       } else renderHome(next);
@@ -133,7 +167,7 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (S.route.view === "terminal" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
+      if (S.route.view === "terminal" || S.route.view === "eureka" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
@@ -167,8 +201,8 @@
     module.exports = B;
     return;
   }
-  // the Terminal tab's files, loaded on its first visit (fixed same-origin paths only; a missing one rejects)
-  const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css"];
+  // the Terminal and Eureka tabs' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects)
+  const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/eureka_tab.js"];
   const assets = new Map();
   function loadAsset(url) {
     if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));
@@ -188,6 +222,7 @@
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
+    loadEureka: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/eureka_tab.js")).then(() => window.ccbEureka),
     logs: window.ccbLogs, control: window.ccbControl,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),

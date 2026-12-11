@@ -22,6 +22,11 @@
       startHistory, applyRoute, toggle, empty, renderTop, renderHome, renderRepo, renderPlan, renderRun, closeDlg,
       trapTab, openPlanCount, openPlans, renderDlg } = A;
 
+    // ---- the header's Stop all / Restart all (control.js), read on the board's poll (board_core's tick)
+    const C = env.control && typeof env.control.createControl === "function" && $("ctl")
+      ? env.control.createControl({ document: doc, fetch: env.fetch, host: $("ctl"), now: env.now }) : null;
+    A.controlTick = C ? C.tick : null;
+
     // ---- #/terminal[/<key>]: term.js (loaded on the first visit) owns T.host; the patcher never looks inside it
     let T = null;
     let Tfail = false;
@@ -107,6 +112,7 @@
 
     // ---- wiring
     function onKey(e) {
+      if (C && C.key(e)) return;                     // the header's Stop / Restart all dialog (control.js) is modal
       const t = e.target;
       const f = $("filter");
       if (S.rdlg) {                                  // the Repositories tab's repo dialog: the same keys as the Terminal tab's
@@ -182,9 +188,9 @@
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
-    logs: window.ccbLogs,
+    logs: window.ccbLogs, control: window.ccbControl,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
-      confirm: (t) => window.confirm(t), getComputedStyle: (e) => window.getComputedStyle(e),
+      getComputedStyle: (e) => window.getComputedStyle(e),
     },
   }).start();
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();

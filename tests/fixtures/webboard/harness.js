@@ -4,7 +4,7 @@
 const fs = require("fs");
 const path = require("path");
 
-const IDS = ["crumb", "nav", "filter", "banner", "page"];
+const IDS = ["crumb", "nav", "ctl", "filter", "banner", "page"];
 const ATTR_OK = /^(class|id|role|title|href|type|value|data-k|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled)$/;
 
 /** Like the browser's NodeList: indexable, length, forEach, iterable; no map / filter. */
@@ -166,7 +166,7 @@ function makeServer(routes) {
     srv.log.push({ path: p, inm: inm || null, opts });
     if (srv.down) throw new TypeError("Failed to fetch");
     if (srv.handlers[p.split("?")[0]]) {                            // a route computed from the request (Terminal API)
-      const h = await srv.handlers[p.split("?")[0]](opts || {});
+      const h = await srv.handlers[p.split("?")[0]](opts || {}, p);
       return { status: h.status, headers: { get: () => null }, text: async () => JSON.stringify(h.body) };
     }
     const r = routes[p] || (p.split("?")[0] === DELTA ? delta(p, routes["/api/runs.json"]) : null) ||
@@ -246,7 +246,7 @@ async function boot(opts) {
   const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
   if (opts.setup) opts.setup(srv, runs);
   const app = board.createApp({ document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: () => NOW, logs: opts.logs });
+    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), logs: opts.logs, control: opts.control });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);

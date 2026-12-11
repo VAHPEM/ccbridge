@@ -98,14 +98,6 @@ function makeTermServer(opts) {
       x.model = body.model; x.effort = body.effort;
       return answer(200, { pane: body.pane, model: body.model, effort: body.effort });
     }
-    if (u.pathname === "/api/term/restore") {                // webterm_restore: ts.restore (termrestore.status()); unset: 404
-      if (!ts.restore) return answer(404, { error: "no such path" });
-      if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
-      if (method === "POST" && body && body.action === "hold") ts.restore = Object.assign({}, ts.restore, { held: { by: "board", ts: 1, why: "held by board" } });
-      else if (method === "POST" && body && body.action === "go") ts.restore = Object.assign({}, ts.restore, { held: null, waiting: null });
-      else if (method === "POST") return answer(400, { error: "action: hold | go" });
-      return answer(200, ts.restore);
-    }
     if (u.pathname === "/api/term/eureka") {                 // webterm_eureka: the page only restarts an open pane 7
       const x = body && ts.panes[body.repo] && ts.panes[body.repo][7];
       if (ts.hold) await new Promise((r) => ts.waiters.push(r));

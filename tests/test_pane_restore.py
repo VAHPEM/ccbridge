@@ -295,7 +295,7 @@ def test_pane_restore_candidate_after_boot_running_and_exited_skipped(env):
     run(env)
     assert env.calls == []
     whys = {q["pane"]: q["why"] for q in termrestore.status()["queue"]}
-    assert "after this boot" in whys[1] and whys[2] == "already running" and "by itself" in whys[3]
+    assert "after this boot" in whys[1] and 2 not in whys and "by itself" in whys[3]   # running: not listed
 
 
 def test_pane_restore_candidate_kinds(env):
@@ -461,31 +461,47 @@ def test_pane_restore_guard_ps_give_up_holds(env, monkeypatch):
     assert termrestore.status()["queue"][0]["state"] == "started"
 
 
-def test_pane_restore_guard_suite_waits(env):
+def test_boot_restore_v2_no_suite_wait(env):
+    """Ve, 11 Dec 2026: a whole test suite running (or ps unable to tell) no longer holds the boot restore back."""
     rp = repo(env)
     pane(env, rp, 1)
     for running in (True, None):
         env.boot.suite = running
-        env.clock.update(sleeps=0, max=20)
-        with pytest.raises(Stop):
-            run(env)
-        assert env.calls == []
-    env.boot.suite = False
-    env.clock["max"] = 10_000
-    run(env)
-    assert len(env.calls) == 1
+        env.calls.clear()
+        termrestore._bi().update(lambda d: d.pop("panes", None))
+        run(env)
+        assert len(env.calls) == 1
+        assert termrestore.status()["held"] is None
 
 
-def test_pane_restore_guard_suite_holds_after_30_min(env):
+def test_boot_restore_v2_hold_window_and_memory_stay(env):
     rp = repo(env)
     pane(env, rp, 1)
     env.boot.suite = True
-    env.clock["max"] = 60
+    env.boot.mem = (False, "swap free 900 MB")
+    env.clock["max"] = 20
     with pytest.raises(Stop):
         run(env)
-    held = termrestore.status()["held"]
-    assert held and "test suite" in held["why"]
-    assert len(env.notes) == 2 and "held" in env.notes[1]
+    assert env.calls == [] and "memory" in termrestore.status()["waiting"]
+    assert termrestore.status()["hold_until"] == T0 + 3 * 60
+
+
+def test_boot_restore_v2_waiting_list_hides_running_panes(env, capsys):
+    rp = repo(env)
+    k1, d1 = pane(env, rp, 1)
+    k2, d2 = pane(env, rp, 2)
+    env.boot.mem = (False, "low")
+    env.clock["max"] = 20
+    with pytest.raises(Stop):
+        run(env)
+    assert sorted(x["pane"] for x in termrestore.status()["queue"]) == [1, 2]
+    env.alive[str(d2)] = True                    # Ve started pane 2 from the page meanwhile
+    assert [x["pane"] for x in termrestore.status()["queue"]] == [1]
+    assert cli.main(["term", "restore", "--dry-run"]) == 0
+    out = capsys.readouterr().out
+    assert f"{rp} pane 1: restore" in out and f"{rp} pane 2" not in out
+    from ccbridge import stopall
+    assert [w["pane"] for w in stopall.status()["waiting"]] == [1]
 
 
 def test_pane_restore_guard_loop(env):
@@ -554,7 +570,7 @@ def test_pane_restore_cli_dry_run_writes_nothing(env, capsys):
     assert cli.main(["term", "restore", "--dry-run"]) == 0
     assert _snapshot(env.home) == before
     out = capsys.readouterr().out
-    assert f"{rp} pane 1: restore (resume)" in out and f"{rp} pane 2: skip: already running" in out
+    assert f"{rp} pane 1: restore (resume)" in out and f"{rp} pane 2" not in out     # running: not listed
 
 
 def test_pane_restore_cli_hold_go_refused_in_worker(env, monkeypatch):
@@ -662,8 +678,8 @@ def test_pane_restore_candidate_handoff_then_started_meanwhile(env, monkeypatch)
         return "HANDOFF TEXT"
     monkeypatch.setattr(termhandoff, "read", read)
     run(env)
-    assert env.calls == []
-    assert "started meanwhile" in termrestore.status()["queue"][0]["why"]
+    assert env.calls == [] and termrestore.status()["queue"] == []           # running now: not listed
+    assert "started meanwhile" in termrestore._bi().read()["panes"]["queue"][0]["why"]
 
 
 def test_pane_restore_cli_without_bootinfo_fails_clean(env, monkeypatch, capsys):

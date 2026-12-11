@@ -40,7 +40,8 @@ def _settled(problems):
 
 def auto_round(cfg, window=True):
     """One automatic round. -> (tick lines, watch items)."""
-    if not any(v is True for v in (cfg.get("auto_round") or {}).values()):
+    from . import stopall
+    if not any(v is True for v in (cfg.get("auto_round") or {}).values()) or stopall.stopped():   # Stop all: none
         return [], []
     from . import orch_board        # late, looked up at call time (tests patch orch_board.usage_waits)
     if orch_board.usage_waits(cfg):     # a live job waits for the usage limit: start none, as tick's queue

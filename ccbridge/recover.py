@@ -27,7 +27,7 @@ import subprocess
 import sys
 import time
 
-from . import bootinfo, config, tasks
+from . import bootinfo, config, stopall, tasks
 from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
@@ -117,6 +117,8 @@ def run(cfg=None, source="cli", dry_run=False):
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("recover_after_boot", True):
         return ["recover: off (config recover_after_boot)"] if source == "cli" else []
+    if not dry_run and stopall.stopped():         # Stop all: nothing resumes until Restart all
+        return [f"recover: {stopall.line()}"] if source == "cli" else []
     bt = bootinfo.boot_ts()
     if bt is None:
         return ["recover: boot time unknown (sysctl failed): nothing done"] if source == "cli" else []

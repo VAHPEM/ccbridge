@@ -339,6 +339,9 @@ def round(cfg, repo=None, now=None, owner=_ANY):    # noqa: A001 - the design's 
     real = os.path.realpath(os.path.expanduser(str(repo))) if repo else None
     if owner is not _ANY and owner is not None and not eureka_ids.gate_ready():
         owner = None
+    from . import stopall
+    if halt := stopall.line():                             # Stop all: no Eureka opens (or closes) until Restart all
+        return [] if owner is _ANY else [f"{label(real, owner)}: waiting: {halt}"]
     if not _reqs() and not eureka_ids.open_pids() and not eureka_guard.waiting_pids():
         return []                                          # nothing to do: a round creates nothing
     lines, waits, budget, status = [], {}, [OPEN_PER_ROUND], {}
@@ -367,7 +370,8 @@ def open_one(cfg, repo, owner):
     """`ccbridge eureka open`: the Eureka of `owner` (None = shared) for `repo`, through the round's checks under
     `lock()` (the limit, memory read now, wiring via `ensure_open`); no open REQ needed (a manual open). -> the
     state ("running", "already running", "waiting: <why>"); raises `eureka_pane.PaneError`."""
-    from . import eureka_pane as ep
+    from . import eureka_pane as ep, stopall
+    stopall.refuse()                                       # Stop all: a manual open waits for Restart all too
     real = os.path.realpath(os.path.expanduser(str(repo)))
     pid = eureka_ids.of_owner(owner)
     with lock():

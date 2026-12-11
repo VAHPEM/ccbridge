@@ -95,7 +95,7 @@ def test_stop_all_locks_first_stops_everything_records(env, monkeypatch):
     res = stopall.stop_all("cli")
     assert p.seen_state == ["stopping", "stopping"]                # the lock before anything stops
     assert res["stopped"] == {"jobs": [{"job": "j1", "task": "t1"}], "panes": [{"repo": "/r", "pane": 1}],
-                              "merge": [{"repo": "/r", "batch": "b1"}], "vms": ["kali"]}
+                              "merge": [{"repo": "/r", "batch": "b1"}], "vms": ["kali"], "bg": []}
     assert res["errors"] == ["vms: kali-2: forced stop failed"]   # recorded, the rest stopped all the same
     d = json.loads((Path(os.environ["CCBRIDGE_HOME"]) / "stopall.json").read_text())
     assert d["state"] == "stopped" and d["by"] == "cli"
@@ -546,7 +546,7 @@ def test_restart_all_stop_all_meanwhile_keeps_restopped(env, monkeypatch):
     p.starts = []
     stopall.restart_all("cli")
     d = stopall.read()
-    assert d["state"] == "running" and d["stopped"] == {"jobs": [], "panes": [], "merge": [], "vms": []}
+    assert d["state"] == "running" and d["stopped"] == {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}
     assert sorted(str(s[1]) for s in p.starts) == ["kali", "mac", str({"repo": "/r", "pane": 1})]
 
 

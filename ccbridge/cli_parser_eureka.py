@@ -59,6 +59,7 @@ def _req(rsub):
                                     "and a default)")
     p.add_argument("--repo", required=True)
     p.add_argument("--kind", required=True, choices=("discovery", "experiment"))
+    p.add_argument("--title", metavar="TEXT", help="REQUIRED: a short name, 1-60 characters (panes and lists show it)")
     p.add_argument("--question", required=True)
     p.add_argument("--decision", required=True, help="the decision the answer feeds")
     p.add_argument("--goal", metavar="G")

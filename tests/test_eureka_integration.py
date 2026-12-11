@@ -95,7 +95,7 @@ class EurekaIntegration(ServerBase):
         shell = termsess.read_state(termsess.pane_path(self.key, 0))["host_pid"]
 
         self.ccbridge("goal", "new", "--repo", repo, "--title", "faster start")
-        out = self.ccbridge("req", "new", "--repo", repo, "--kind", "experiment", "--goal", "G-1",
+        out = self.ccbridge("req", "new", "--repo", repo, "--title", "t", "--kind", "experiment", "--goal", "G-1",
                             "--question", "is B faster than A?", "--decision", "which to ship", "--default", "keep A")
         self.assertIn("REQ-1 created (submitted)", out)
         self.assertIn("Eureka pane of repo: running", out)       # the real _open_pane, no WARNING

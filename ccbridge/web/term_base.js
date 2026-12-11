@@ -123,18 +123,20 @@
     for (const key of Object.keys(w)) {
       if (!validKey(key) || !Array.isArray(w[key])) continue;
       const list = w[key].filter((x) => x && Number.isInteger(x.pane) && x.pane >= 0 && x.pane <= 99 && Object.prototype.hasOwnProperty.call(WAIT_KINDS, x.kind))
-        .map((x) => ({ pane: x.pane, kind: x.kind })).sort((a, b) => a.pane - b.pane);
+        .map((x) => Object.assign({ pane: x.pane, kind: x.kind }, x.pane === EUREKA_PANE && isStr(x.label) && x.label.trim()
+          ? { label: x.label.slice(0, 300) } : {})).sort((a, b) => a.pane - b.pane);   // the Eureka's name (termpoll)
       if (list.length) out.set(key, list);
     }
     return out;
   }
-  /** The marker text of a repo's waiting panes ("waiting for you: pane 1 question, pane 3 permission"), or "". */
+  /** The marker text of a repo's waiting panes ("waiting for you: pane 1 question, pane 3 permission"; the Eureka by its
+   *  name: "Eureka ccbridge · REQ-30: … question"), or "". */
   function waitText(list) {
     if (!list || !list.length) return "";
-    return "waiting for you: " + list.map((x) => "pane " + x.pane + " " + WAIT_KINDS[x.kind]).join(", ");
+    return "waiting for you: " + list.map((x) => (x.label || "pane " + x.pane) + " " + WAIT_KINDS[x.kind]).join(", ");
   }
   /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
-  function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind).join(",")).join("|"); }
+  function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind + (x.label || "")).join(",")).join("|"); }
   /** The panes poll's `quiet` (termidle: the repos where nothing has run for 2 minutes) -> Map repo key -> {kind,
    *  tasks}; null (not quiet) and anything malformed is dropped. */
   function normalizeQuiet(q) {

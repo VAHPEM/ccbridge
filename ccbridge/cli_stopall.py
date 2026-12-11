@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `stop-all --yes [--dry-run]` and `restart-all [--dry-run] [--adopt PLAN ...]` (`stopall`, `orch_handoff`).
+"""CLI: `stop-all --yes [--now] [--dry-run]` (safe by default: `stopall_safe`) and `restart-all [--dry-run] [--adopt PLAN ...]` (`stopall`, `orch_handoff`).
 Both are the orchestrator's (refused inside a worker); `stop-all` without `--yes` refuses, nothing stopped. Exit 0,
 1 when something failed (each error listed), 2 when an `--adopt` plan was refused (not an orphan). A VM look macOS
 refused (Automation) is a `warning:` line, never a failure."""
@@ -8,9 +8,12 @@ from .cli_base import UsageError
 
 
 def add_parsers(sub):
-    p = sub.add_parser("stop-all", help="stop every job, Claude Code / Eureka pane, merge batch and started UTM VM at "
-                       "once (files and sessions kept; shells run on); nothing starts until `restart-all`")
+    p = sub.add_parser("stop-all", help="stop every job, Claude Code / Eureka pane, merge batch, started UTM VM and "
+                       "detached background work (files and sessions kept; shells run on); safe: new starts locked at "
+                       "once, each stops at the end of its turn, forced after `stopall_grace_min` (5); nothing starts "
+                       "until `restart-all`")
     p.add_argument("--yes", action="store_true", help="required: yes, stop all")
+    p.add_argument("--now", action="store_true", help="stop everything at once (also cuts a safe stop's wait)")
     p.add_argument("--dry-run", action="store_true", help="print what it would stop; change nothing")
     p.set_defaults(fn=cmd_stop_all)
     p = sub.add_parser("restart-all", help="clear Stop all's lock, start what it stopped, then recorded panes not "
@@ -30,6 +33,9 @@ def _lines(head, got):
                 out.append(f"{head} the merge runner of queue {x.get('queue')}: {x.get('repo') or '?'}, "
                            f"{x['queued']} queued")
                 continue
+            if kind == "bg":                               # detached background work: what it runs
+                out.append(f"{head} {x.get('what') or x}")
+                continue
             out.append(f"{head} {kind[:-1] if kind != 'merge' else 'merge batch'}: "
                        + (x if isinstance(x, str) else ", ".join(f"{k} {v}" for k, v in x.items() if v is not None)))
     return out
@@ -39,8 +45,15 @@ def cmd_stop_all(args):
     orchestrator.refuse_inside_worker()
     if not args.yes:
         raise UsageError("stop-all stops every job, Claude Code / Eureka pane, merge batch and lab VM: add --yes")
-    res = stopall.stop_all("cli", dry_run=args.dry_run)
+    res = stopall.stop_all("cli", dry_run=args.dry_run, mode="now" if args.now else "safe")
     lines = _lines("would stop" if args.dry_run else "stopped", res["stopped"]) or ["nothing runs"]
+    if args.dry_run and res.get("busy"):
+        lines.append(f"a safe stop waits up to {res.get('grace_min', 5):g} min for:")
+    s = res.get("stopping") or {}
+    if s:
+        lines.append(f"stopping: {len(s.get('running') or [])} still running, each stopped at the end of its turn; "
+                     f"forced at {(s.get('deadline') or '?')[11:16]} (`ccbridge stop-all --yes --now` cuts the wait)")
+    lines += [f"  {r['what']}: {r['why']}" for r in (res.get("busy") if args.dry_run else s.get("running")) or []]
     lines += [f"error: {e}" for e in res["errors"]] + [f"warning: {w}" for w in res.get("warnings") or []]
     if not args.dry_run:
         lines.append(stopall.line() or "")
@@ -52,6 +65,8 @@ def cmd_restart_all(args):
     orchestrator.refuse_inside_worker()
     res = stopall.restart_all("cli", dry_run=args.dry_run)
     lines = _lines("would start" if args.dry_run else "started", res["started"]) or ["nothing to start"]
+    if res.get("cancelled"):
+        lines.insert(0, "the safe Stop all under way was cancelled: what it had not stopped yet runs on")
     lines += [f"skipped {s['what']}: {s['why']}" for s in res["skipped"]]
     lines += [f"error: {e}" for e in res["errors"]] + [f"warning: {w}" for w in res.get("warnings") or []]
     failed, refused = bool(res["errors"]), False

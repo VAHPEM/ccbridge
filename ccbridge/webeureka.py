@@ -16,7 +16,7 @@ import os
 import re
 import threading
 
-from . import config, jobs, termalias, webruns
+from . import config, jobs, req_titles, termalias, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -209,7 +209,7 @@ def _req(rid, d, own, waiting):
     tasks = own.get(rid, [])
     question = _cut(_text(d.get("question")) or "")
     return {"id": rid, "repo": repo, "project": webruns.project_of({"repo": repo}), "kind": kind,
-            "question": question, "state": state, "verdict": _text(d.get("verdict")),
+            "question": question, "title": req_titles.req_title(d), "state": state, "verdict": _text(d.get("verdict")),
             "created": _text(d.get("created")), "updated": _text(d.get("updated")),
             "budget": {"sessions": _number(budget.get("sessions")), "usd": _number(budget.get("usd"))},
             "usage": _usage(tasks), "tasks": [tid for tid, _ in tasks], "waiting_tasks": waiting.get(rid, []),

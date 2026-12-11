@@ -370,7 +370,7 @@ def tick_items(cfg, window=True, only=None):
             role, repo, owner = orch_reqtasks.caller_owner()
             if role != "factory":       # a Eureka: its owner's --req tasks; "eureka?": none
                 factory, only = False, orch_reqtasks.req_task_filter(repo if role == "eureka" else None, owner)
-        if halt := stopall.line():      # Stop all: nothing starts (no recover, merge, auto round): the board as is
+        if halt := stopall.line(expire=True):   # Stop all: nothing starts (no recover, merge, round); deadline acted on
             text, items = board_items(cfg, factory=factory)
             return halt + "\n\n" + text, items
         return _tick_items(cfg, window, only, factory)

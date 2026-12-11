@@ -3,8 +3,9 @@
 
 Items: a job {"job", "task"}; a pane {"repo", "pane", "key", "mid", "armed"} (Claude Code 1-6 and Eureka 7 /
 `e:<owner>`: found by their pane dir's started.json, trusted only when `pane_path(key, pane)` is that dir); a merge
-batch {"repo", "batch", "name"}; a VM its UTM name. Plan entries are dicts; `_c` (a lost job's recover candidate) and
-`boot` (a recorded pane, not Stop all's) never reach the state file or a caller (`public`). Standard library only."""
+batch {"repo", "batch", "name"}; a VM its UTM name; background work a `stopall_bg` item. Plan entries are dicts;
+`_c` (a lost job's recover candidate) and `boot` (a recorded pane, not Stop all's) never reach the state file or a
+caller (`public`). Standard library only."""
 import json
 import os
 import threading
@@ -32,21 +33,44 @@ def public(kind, x, keep=False):
     """The contract's shape of an item (`keep`: the state file's, with what Restart all needs)."""
     if kind == "vms":
         return x if isinstance(x, str) else x["name"]
+    if kind == "bg":
+        from . import stopall_bg
+        return stopall_bg.public(x, keep)
     fields = {"jobs": ("job", "task"), "panes": ("repo", "pane") + (("key", "mid", "armed") if keep else ()),
               "merge": ("repo", "batch") + (("name",) if keep else ())}[kind]
     out = {k: x.get(k) for k in fields}
+    if kind == "panes" and not keep:                   # an Eureka pane's name for the dialogs (never in the state file)
+        out.update(display(x))
     if kind == "merge" and "queued" in x:              # a runner Restart all would start: its queue, how much waits
         out.update(queue=x.get("name"), queued=x["queued"])
     return out
 
 
+def display(x):
+    """{"display": the Eureka pane's name} (`eureka_names.pane_name`) of an Eureka pane item, else {}; never raises.
+    Not "name": `stopall._ident` reads that one (a merge queue's)."""
+    from . import eureka_ids
+    pane, repo = x.get("pane"), x.get("repo")
+    if not isinstance(repo, str) or not repo or not (pane == 7 or eureka_ids.is_owned(pane)):
+        return {}
+    try:
+        from . import eureka_names
+        got = eureka_names.pane_name(repo, pane)
+    except Exception:  # noqa: BLE001 - the dialog then words it itself
+        return {}
+    return {"display": got} if got else {}
+
+
 def label(kind, x):
     if kind == "vms":
         return f"VM {public(kind, x)}"
+    if kind == "bg":
+        from . import stopall_bg
+        return stopall_bg.label(x)
     if kind == "jobs":
         return f"job {x['job']}" + (f" (task {x['task']})" if x.get("task") else "")
     if kind == "panes":
-        return f"{x['repo']} pane {x['pane']}"
+        return display(x).get("display") or f"{x['repo']} pane {x['pane']}"
     if "queued" in x:
         return f"the merge runner of queue {x.get('name')} ({x['queued']} queued)"
     return f"merge queue {x.get('name')}" + (f" batch {x['batch']}" if x.get("batch") else "")
@@ -324,8 +348,10 @@ from .stopall_vms import (AUTOMATION, Automation, UTMCTL_APP, automation_refused
 # --- the contract `stopall` uses ----------------------------------------------------------------------------------
 def find(cfg, only=None):
     """-> ({kind: [items running now]}, errors)."""
-    found, errors = {"jobs": [], "panes": [], "merge": [], "vms": []}, []
-    looks = {"jobs": live_jobs, "panes": live_panes, "merge": live_merge, "vms": lambda: live_vms(cfg)}
+    from . import stopall_bg
+    found, errors = {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}, []
+    looks = {"jobs": live_jobs, "panes": live_panes, "merge": live_merge, "vms": lambda: live_vms(cfg),
+             "bg": lambda: stopall_bg.find(cfg)}
     for kind, fn in looks.items():
         if only and kind != only:
             continue
@@ -338,15 +364,18 @@ def find(cfg, only=None):
     return found, errors
 
 
-def stop_everything(cfg, only=None):
-    """Stop what `find` lists, every item in a thread of its own. -> ({kind: [items stopped]}, errors)."""
-    found, errors = find(cfg, only)
+def stop_everything(cfg, only=None, found=None, soft=False):
+    """Stop what `find` lists (or `found`), every item in a thread of its own; `soft`: background work gets SIGTERM
+    only (`stopall_bg.stop`). -> ({kind: [items stopped]}, errors)."""
+    from . import stopall_bg
+    found, errors = find(cfg, only) if found is None else (dict(found), [])
     got = {k: [] for k in found}
     try:
-        own = own_pane_dir() if found["panes"] else None
+        own = own_pane_dir() if found.get("panes") else None
     except Exception:  # noqa: BLE001 - not known: every pane stops at once, as before
         own = None
-    stops = {"jobs": stop_job, "panes": lambda x: stop_pane(x, own), "merge": stop_merge, "vms": lambda n: stop_vm(n, cfg)}
+    stops = {"jobs": stop_job, "panes": lambda x: stop_pane(x, own), "merge": stop_merge,
+             "vms": lambda n: stop_vm(n, cfg), "bg": lambda x: stopall_bg.stop(x, soft)}
 
     def one(kind, x):
         try:
@@ -355,6 +384,9 @@ def stop_everything(cfg, only=None):
                 got[kind].append(r)
         except Automation as e:
             errors.append(str(e))
+        except stopall_bg.Unsure as e:        # stopped, but whether it is gone could not be looked at
+            got[kind].append(e.item)
+            errors.append(f"{label(kind, x)}: {e}"[:300])
         except Exception as e:  # noqa: BLE001 - recorded, never aborts the others
             errors.append(f"{label(kind, x)}: {type(e).__name__}: {e}"[:300])
     ths = [threading.Thread(target=one, args=(k, x), daemon=True) for k in found for x in found[k]]
@@ -372,6 +404,7 @@ def plan(d, cfg):
     out += [("vms", {"name": public("vms", v)}) for v in d["stopped"]["vms"]]
     out += [("panes", dict(p)) for p in d["stopped"]["panes"]]
     out += [("jobs", dict(j)) for j in d["stopped"]["jobs"]]
+    out += [("bg", dict(x)) for x in d["stopped"].get("bg") or [] if isinstance(x, dict)]
     for kind, fn in (("merge", lambda: merge_plan(d)), ("panes", lambda: [w for w in waiting(d) if w["boot"]]),
                      ("jobs", lost_jobs)):
         try:
@@ -383,4 +416,12 @@ def plan(d, cfg):
 
 def start(kind, x, cfg, by, when):
     """-> ("started" | "skipped" | "failed", why)."""
-    return {"jobs": start_job, "panes": start_pane, "merge": start_merge, "vms": start_vm}[kind](x, cfg, by, when)
+    from . import stopall_bg
+    return {"jobs": start_job, "panes": start_pane, "merge": start_merge, "vms": start_vm,
+            "bg": stopall_bg.start}[kind](x, cfg, by, when)
+
+
+def busy(cfg, found):
+    """What a safe Stop all waits for (`stopall_safe.busy`)."""
+    from . import stopall_safe
+    return stopall_safe.busy(cfg, found)

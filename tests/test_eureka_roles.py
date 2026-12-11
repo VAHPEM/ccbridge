@@ -33,7 +33,7 @@ def world(env, capsys, monkeypatch, tmp_path):
     closed = _experiment(env, capsys, "Another question?")
     assert run(capsys, "req", "cancel", closed, "--why", "not needed any more")[0] == 0
     t0 = tasks.new_task("other factory task", repo=os.path.realpath(other)).id
-    code, out, err = run(capsys, "req", "new", "--repo", other, "--kind", "experiment", "--question", "Other?",
+    code, out, err = run(capsys, "req", "new", "--repo", other, "--title", "t", "--kind", "experiment", "--question", "Other?",
                          "--decision", "d?", "--from-task", t0, "--default", "keep")
     assert code == 0, err
     other_req = out.split()[0]
@@ -85,7 +85,7 @@ def test_gate_factory_allowed(world, monkeypatch):
     for argv in (("goal", "new", "--repo", world.repo, "--title", "x"), ("goal", "note", "G-1", "--q", "q", "--a", "a"),
                  ("goal", "brief", "G-1", "--file", "f"), ("goal", "lock", "G-1", "--approved-by", "ve", "--words", "w", "--exit", "build"),
                  ("goal", "show", "G-1"), ("goal", "list"),
-                 ("req", "new", "--repo", world.repo, "--kind", "discovery", "--question", "q", "--decision", "d",
+                 ("req", "new", "--repo", world.repo, "--title", "t", "--kind", "discovery", "--question", "q", "--decision", "d",
                   "--goal", "G-1"),
                  ("req", "reply", r, "--answer", "a"), ("req", "cancel", r, "--why", "w"),
                  ("req", "ack", r, "--none", "--why", "w"), ("req", "observe", r, "--metric", "m", "--value", "1"),
@@ -128,7 +128,7 @@ def test_gate_eureka_allowed_on_own_repo(world, monkeypatch):
 def test_gate_eureka_refused_factory_commands(world, monkeypatch):
     _as(monkeypatch, "eureka", world.real)
     r = world.own_req
-    for argv in (("req", "new", "--repo", world.repo, "--kind", "discovery", "--question", "q", "--decision", "d",
+    for argv in (("req", "new", "--repo", world.repo, "--title", "t", "--kind", "discovery", "--question", "q", "--decision", "d",
                   "--goal", "G-1"),
                  ("req", "reply", r, "--answer", "a"), ("req", "ack", r, "--none", "--why", "w"),
                  ("req", "observe", r, "--metric", "m", "--value", "1"),
@@ -197,7 +197,7 @@ def test_gate_through_cli_main_changes_nothing(world, monkeypatch, capsys):
     assert store.read_req(world.own_req) == before
     _as(monkeypatch, "eureka", world.real)
     n = len(list((store.root() / "reqs").glob("REQ-*")))
-    code, _, err = run(capsys, "req", "new", "--repo", world.repo, "--kind", "experiment", "--question", "New?",
+    code, _, err = run(capsys, "req", "new", "--repo", world.repo, "--title", "t", "--kind", "experiment", "--question", "New?",
                        "--decision", "d", "--from-task", world.plain, "--default", "keep")
     assert code == 2 and "not for the Eureka pane" in err
     assert len(list((store.root() / "reqs").glob("REQ-*"))) == n
@@ -373,7 +373,7 @@ ALICE, BOB = "app:alice", "app:bob"
 def _owned(env, capsys, question, owner):
     """A submitted REQ of the env repo whose owner is `owner` (None = shared), written as `req new` writes it."""
     t = tasks.new_task("from", repo=env.real).id
-    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--kind", "experiment", "--question", question,
+    code, out, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "experiment", "--question", question,
                          "--decision", "d?", "--from-task", t, "--default", "keep")
     assert code == 0, err
     rid = out.split()[0] if out.startswith("REQ-") else out.split()[1]
@@ -512,7 +512,7 @@ def test_eureka_cannot_ack_or_reply_for_its_owner(owners, monkeypatch, capsys):
     a = owners.a
     for argv in (("req", "ack", a, "--none", "--why", "nothing to do here"), ("req", "reply", a, "--answer", "x"),
                  ("req", "observe", a, "--metric", "m", "--value", "1"),
-                 ("req", "new", "--repo", owners.repo, "--kind", "discovery", "--question", "q", "--decision", "d",
+                 ("req", "new", "--repo", owners.repo, "--title", "t", "--kind", "discovery", "--question", "q", "--decision", "d",
                   "--goal", "G-1")):
         with pytest.raises(OrchestratorError, match="not for the Eureka pane"):
             eureka_role.gate(_args(*argv))

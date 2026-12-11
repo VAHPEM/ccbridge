@@ -16,8 +16,10 @@ from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
 from .cli_base import (  # noqa: F401
-    EXIT_RUNNING, UsageError, find_claude, _executable, read_text_arg, read_brief, title_of, check_mode, wait_for
+    EXIT_RUNNING, UsageError, find_claude, _executable, read_text_arg, read_brief, title_of, check_mode, wait_for,
+    resolve_refs
 )
+from .cli_names import cmd_rename, cmd_names  # noqa: F401
 from .cli_jobs import (  # noqa: F401
     launch, cmd_run, cmd_resume, cmd_beacon, cmd_status, cmd_wait, cmd_digest, cmd_result, cmd_tail, cmd_view,
     cmd_window, cmd_stop, cmd_list
@@ -88,6 +90,7 @@ def main(argv=None):
     try:
         name = getattr(args, "as_name", None)
         orch_ident.set_as(name if isinstance(name, str) else None)   # `--as app:NAME`: an address, no privilege
+        resolve_refs(args)              # short names (P3.T2, S<n>, C<n>) -> ids, before any gate or handler
         eureka_role.gate(args)          # the role table (Ve's shell / Cowork: one glob): before any handler
         orch_owner.guard(args)          # an adopted plan: its old owner's write ops refused (nothing written)
         code = args.fn(args) or 0

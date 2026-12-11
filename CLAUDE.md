@@ -28,12 +28,13 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
 | `cli_term.py` | `term open` (login URL) / `logout` / `prompt` / `argv` |
-| `cli_autostart.py` | `serve`, `autostart install\|uninstall\|status` (login LaunchAgent) |
+| `cli_autostart.py` | `serve`, `autostart` (login LaunchAgent) |
 | `orchestrator.py` | facade: re-exports every `orch_*` name |
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` | plans, run config, decision markers; owners, orphans, `plan adopt/next` |
+| `names.py` `names_store.py` `cli_names.py` | short names P3 · T2, S/C; store; `rename`, `names` |
 | `orch_board.py` | board, attention, signals, tick (starts queued) |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
@@ -57,9 +58,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `stream.py` | stream-json parsing |
 | `digest.py` / `view.py` | status line, digest / live viewer + its Terminal window |
 | `windows.py` | closes ccbridge's Terminal windows |
-| `winstart.py` / `winprofile.py` | opens them / profile check (shared `.terminal`, launcher, spool: nothing typed, `open -g`), spots failed starts |
-| `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, owner |
-| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal/req/idea, REQ tasks, cancel |
+| `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
+| `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` | role gate, REQ owner |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, limits, API |
 | `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES`, tokens |
@@ -69,7 +70,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff wrapper + sha256 call |
 | `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
-| `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own CLAUDE.md, README, tests |
+| `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py`; own docs, tests |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
@@ -78,7 +79,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages (Mast: `ext`), file reads, rows, who, orch msgs, API |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fake claude / beacon, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests / verifies, safety, PTY / board-start |
+| `docs/LESSONS.md` | past traps: read before tests, verifies, PTY work |
 
 **Group modules.** New command: `cmd_*` in `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
 orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).

@@ -27,6 +27,9 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_finish.py` | ending a task: `finish_task` = `finish_prepare` (every refusal check `finish_checks`, then teardown, links unlinked, the finish commit) + `worktree.merge_into` (`merge_message`) + `finish_close` (worktree / branch removed unless a backup is left, status done, `restart_board`, note); the merge queue runs the same two halves around its own one fast-forward (merge precheck unless `--no-commit`, teardown, `_kept_worktree` for `--no-commit` (keeps or removes a clean worktree + branch), `worktree_backups` (every backup a worktree removal would destroy, ignored ones included; `backup_files` / `redundant_backup` / `is_wired`), `commit_exclude` (what a finish commit leaves unstaged = `backup_files` + `worktree.untracked_backups` + `kept_backups` + the `finish_exclude` droppings, `droppings_in`) / `_commit` (the finish commit; names the droppings; a git / timeout failure becomes `finish_error` + a clean `OperationFailed`, nothing committed or merged), `checkout_refusal` / `work_end` / `_changed_at` (checkout mode, before teardown: wrong branch, or a change whose mtime or ctime is after the last job's end → refused, files named), `dedupe_trailers` / `with_trailers` (into the message's trailer block; in `orch_trailers`, re-exported), commit, merge, then after a merge (fast forward or merge commit) or a checkout-mode finish commit `restart_board`: only when the task's repo is the checkout this ccbridge runs from (`graphserver.PKG.parent`, same file) and the board answering on `graph_port` is ccbridge's with an `X-Ccbridge-Code` other than `graphserver.fingerprint()`: `ledgerio.ensure_server` (which replaces it from the main checkout only), its outcome one finish line `run board URL: ...`; no board answering: none started; any exception is a line naming it and `ccbridge serve`, never a failed finish; `graphserver` is imported with the module, so the pre-merge process does not import post-merge code; pane hosts are detached and survive; tests `tests/test_finish_board.py`, `finish_restarts_board`), `abandon_task` (teardown; a finished task is refused), `teardown` |
 | `ccbridge/orch_trailers.py` | a finish commit's message: `TRAILER_RE`, `dedupe_trailers`, `with_trailers` (appended to the message's trailer block), `_default_message` (title + the ledger's problems); re-exported by `orch_finish` and `orchestrator`; tests `tests/test_review.py` |
 | `ccbridge/orch_plans.py` | `create_plan` (`PLAN_SETS` + `config.beacon_default_sets(cfg)`: `verify_timeout=600` unless the user sets it; an adopted run (`--run`): `adopt_config` applies the user's `--set` and the default only when the run has no `verify_timeout`), `run_config` (`ccbridge config TASK [K=V]`: beacon's `set_config` as orchestrator, logged in `decisions.md`); plan links: `board_url` (re-exported from `orch_base`), `plan_of(ref)` (exists and `mode` plan, else `OrchestratorError`: `task new --plan` turns it into a usage error before anything is created; `create_task(plan=)` stores `plan`), `link_plan(plan, slot, task, clear, why)` (`SLOT` `P1`..; `refuse_inside_worker`; a link holds the plan's `task.lock` then the task's (fixed order; one task's lock at a time) and writes `links[slot]` + the task's `plan` when unset, a task in another plan or a plan as the task refused; `--clear` under the plan's lock, refused without a link; the task losing the step (cleared or re-pointed) gets its `plan` removed by `_release` (under the plan's lock, then its own) when no other step of the plan links it and its `plan` is this plan; each logged in the plan's `decisions.md`) |
+| `ccbridge/names.py` | short names, the single source every view calls (section "Short names"): `number_of`, `ref`, `label`, `step_label` / `check_label` / `step_id` / `check_id`, `resolve` (`RefError`: NameError + LookupError, the candidates in its message), `owner_label`, `plans_order`; pure reads, an index cached by the store's and the rename record's stat. Tests `tests/test_names.py` |
+| `ccbridge/names_store.py` | the short-name store `~/.ccbridge/names.json` (single writer, `names.lock`): `allocate` (called by `create_plan`, `create_task` (reviews, `--req` tasks too) and `link_plan`; never raises), `retitle` (`rename`), `backfill`, `repo_root`, `Repos` (rename aliases), `Alloc` (the counters). Tests `tests/test_names_backfill.py` |
+| `ccbridge/cli_names.py` | `rename <task-or-plan> "<title>" [--why]` (`orchestrator.rename_dossier`: task.json title under its flock, the store's copy, decisions.md; a plan title over 48 characters warned), `names show <ref-or-id>`, `names backfill [--dry-run]`; `line(t)` (the name line of `plan new` / `task new`); `add_parser(sub)`. Tests `tests/test_names_cli.py` |
 | `ccbridge/orch_decisions.py` | decision markers on plan steps. `split_checklist` (beacon's own checklist rules, copied: numbering, notes; drops each indented `decision:` line from the copy beacon gets, since beacon would append it to the step's note; `parse_marker`: `REQ-<n>` / `no-req: <reason>` (>= `orch_problems.MIN_REASON`) / `build`, two per step refused), `check_req`; the store `decisions.json` in the plan's dossier (`{"v": 1, "steps": {"P<n>": {kind, req, reason, by, at, why}}}`: `write_markers` holds `decisions.lock` around read-modify-write, `write_json` atomic), `checklist_markers` (`plan new`), `decide` (`plan decide`: `refuse_inside_worker`, the step must be a ledger problem, logged in `decisions.md`); warnings: `decision_words` (`DECISION_WORDS`, whole words, title + note), `step_warnings` (`unmarked`, `req_canceled` / `req_failed` with the REQ history's reason), `plan_warnings` (`orch_board._board_items` for each open plan with the ledger rows the board already read: decisions.json + the REQ store, once per board, only when a step names a REQ; item key `decisions` {signal: line}, signal `decision:<plan>:<step>:<warning>`, read by `cli_watch.event_line`), `new_step_lines` (`plan new`, `problem add`), `req_cancel_lines` (`req cancel`), `rows` / `table` (`plan decisions [--md]`). Tests `tests/test_plan_decisions.py` |
 | `ccbridge/orch_board.py` | `board` / `board_items` / `task_view` (`mac`: the line's `· mac` marker of an `--allow-mac` task) / `attention` (`STALL_WHYS`, proposed problems) / `waits_for_finish` / `signals` / `tick` / `tick_items` (starts queued tasks in `resources.arbiter_order`; none while `usage_waits` finds a live job waiting for the usage limit); `board` / `board_items` / `tick_items` run under one `jobs.ps_snapshot()` (one `ps` per board / tick round) and compute each task's status once per board (`task_view(st=)`, `resources.queued_view(ts, statuses, cfg)`; queued rows: who is ahead, its level, when aging lifts it; `prio high|low`); `tick_items` stops starting when `start_task` queued a task for want of a slot (no `waiting_for`); `board_items` stays read-only (tick's baseline); `tick_items(cfg, window, only=None)`: an Eureka caller starts only its repo's `--req` tasks; the Factory also releases `waiting_req` tasks and reaps idle Eureka panes. |
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
@@ -620,6 +623,56 @@ REQ-19 could not decide on existing data whether restarting long panes saves mon
   nothing), `merge enqueue <id>` (`queue=<name>; position=<n>`), `task abandon <id>` (`was=<status>`, `Why:`). REQ
   history rows written by `eureka_store.transition` and `req new` carry `"pane": "<repo>:<n>" | "-"`; `req ack`
   records it in the REQ's `ack`. Tests `tests/test_g11f.py` (`g11f and ctx_restart|no_loop|pane_attr`).
+
+## Short names (P3 · T2, S<n>, C<n>)
+
+Ve (11 Dec 2026): plans `P1, P2, ...` per repo, tasks `T1, T2, ...` per plan, plan steps `S<n>`, a task's checklist
+problems `C<n>`; display only: dossiers, folders, branches, history and beacon's ledger (`P<n>`) keep their ids. Prior
+art: Jira issue keys / Linear identifiers (a counter per project in creation order, never reused, a stable internal id
+behind the key, parsers taking either).
+
+**Store.** One file, `~/.ccbridge/names.json` (`CCBRIDGE_HOME`), written only by `names_store` under the flock
+`names.lock` (innermost: taken after a dossier's flock is released), atomically (`jobs.write_json`):
+`{"v": 1, "items": {<dossier id>: ITEM}}` with ITEM one of
+- plan `{"kind": "plan", "path", "created", "title", "n"}` -> `P<n>`;
+- task `{"kind": "task", "path", "created", "title", "nums": [NUM, ...]}`, NUM `{"plan": <plan id>, "n"}` |
+  `{"req": "REQ-38", "n"}` | `{"p0": 1, "n"}`; the last NUM is the current name, earlier ones (a task linked to another
+  plan later) keep resolving; back in a plan it had a number in: that number again;
+- review `{"kind": "review", "path", "created", "of": <impl id>, "r"}` -> `<impl ref>.R<r>`, label `T2 review`,
+  `T2 review 2`.
+
+`path` is the repo root at numbering time (`repo_root`: the nearest `.git`; a linked worktree's `.git` file names its
+main repo); the repo's identity (`Repos.key`) is where that path is now, through `termalias.current` (rename aliases),
+realpath'd, so a renamed repo keeps its numbers and counts on, and two repos whose folders share a name (`a/foo`,
+`b/foo`) never share a counter or a ref (review R2 F1); its basename is display only. Counters (`Alloc`) are the
+highest number ever given + 1: plans per repo, tasks per plan / REQ / repo
+(no plan: `P0.T<n>`), reviews per implementation; entries are never removed, so nothing is reused (an abandoned plan
+or a dossier moved to the Trash keeps its number). It survives a board restart, a Mac restart and a repo rename (a file
+under the home, names by path + alias record).
+
+**Writers.** `allocate(t, want=None)` at creation: `create_plan` (after the dossier exists), `create_task` (after
+task.json's fields; a review (`review_of`) or a `--req` task too, through it), `link_plan` (`want=("tp", plan)`: the
+plan's next T). It never raises (a failure leaves the dossier unnumbered: its full id shows). `retitle` (`ccbridge
+rename`, after task.json's `title` changed under its flock). `backfill` (`ccbridge names backfill [--dry-run]`): every
+dossier not in the store, oldest first (`created_ts`, else `created`, else the id's timestamp; then the id), after the
+existing numbers; a second run writes nothing; dry run: no write, no lock file.
+
+**Readers.** `names.index()` builds `{id: info}`, `{"<repo path>:<KEY>" | "REQ-n.Tm": ids}` and `{name: repo paths}` from the store once and keeps
+it while the (mtime, size, inode) of the store and of what `termalias.renames()` reads (`term/renames.json`,
+`rename_status.json`, `rename.log`) stay the same: a call costs four stats, no open
+(`names_perf`). `plans_order` / `owner_label` read the plans' task.json (status, owner, `finished`), each cached by its
+own stat. `resolve(text, repo=None)`: an existing dossier id; a short ref (`P3`, `P3.T2`, `P3·T2`, `P3 · T2`, `P3 T2`,
+`ccbridge:P3.T2`, `ccbridge P3`, `P3.T2 review [N]`, `P3.T2.R1`, `REQ-38.T1`, `P0.T12`, any case; the repo: the text,
+the argument (a name or a path; the CLI passes a command's own `--repo`, review R2 F2), the repo of the current
+directory, the caller's (`orch_ident.whoami`: a pane's repo, an app's `orch
+status --repo`), else refused "say which repo"); anything else `tasks.resolve` (prefixes). Unknown / ambiguous:
+`RefError` naming the candidates (`repo:KEY (label)`; `repo (path):KEY` where two repos share the name, so
+`foo:P1` is ambiguous between them).
+
+**CLI.** `cli_base.resolve_refs(args)` runs in `cli.main` before any gate or handler: argparse dests `task`, `plan`,
+`review`, `since_review` holding a short ref become ids; dests `node`, `parent`, `problem`, `slot`, `step` holding
+`S<n>` (the command is `plan` or the target is a plan) or `C<n>` (a task) become `P<n>` (`S4.1` <-> `P4.S1`); the
+wrong letter is refused (exit 2). `plan new` / `task new` print `name <ref> · <label>`; `plan decisions` shows `S<n>`.
 
 ## Invariants in full
 

@@ -6,7 +6,7 @@ from . import __version__, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
-from .cli_board import add_recover_parser, cmd_board, cmd_resources, cmd_tick
+from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
@@ -284,14 +284,7 @@ def build_parser():
     p = sub.add_parser("resources", help="exclusive lab resources: who holds each (task, job, since), who waits")
     p.set_defaults(fn=cmd_resources)
     add_eureka_parsers(sub)
-    p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
-    p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks")
-    p.set_defaults(fn=cmd_board)
-    p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
-    p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
-    p.add_argument("--interval", type=float, default=15)
-    p.add_argument("--no-window", action="store_true")
-    p.set_defaults(fn=cmd_tick)
+    add_board_parsers(sub)                  # `board`, `tick`
     add_recover_parser(sub)
     _add_audit_parser(sub)
     for name, fn, hlp in (("status", cmd_status, "one status line (default: the newest job)"),

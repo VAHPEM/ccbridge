@@ -52,7 +52,7 @@ class TaskBase(Base):
         """`tick --wait`; in a scenario whose session ends by itself (no hold seam), then also until no beacon job
         still runs: the tick wakes on the question / candidate / proposed problem, which beacon writes before its
         session ends, and the next command (`continue`, `finish`, `run` in the same checkout) needs the job ended."""
-        p = self.cc("tick", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
+        p = self.cc("tick", "--rows", "--wait", str(wait), "--interval", "0.3", check=False, extra_env=extra_env)
         env = dict(self.env, **(extra_env or {}))
         if env.get("FAKE_BEACON_SCENARIO") in self.SETTLING and not any(env.get(k) for k in self.HOLDS):
             self.settle_all()

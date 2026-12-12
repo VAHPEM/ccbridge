@@ -1331,3 +1331,17 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
     pane-restart logic, so it blocks the restart and is not re-armed: arm it unfiltered (skill section 4). An Eureka
     REQ chain that stays inconclusive twice, with next arms that need Ve's manual setup, may adopt the arm that settles
     the safety guardrail deterministically (0 false hits on Ve's own work), saying why in `req ack` (skill section 14).
+- **Eureka panes after a Mac restart (P55, 12 Dec 2026): two traps.**
+  - **A listed pane is not a live pane.** After the Mac restarts of 12 Dec (09:08, 09:21) ccbridge's shared Eureka
+    (pane 7) stayed down about 3 h: the scheduler counted any Eureka with role.json and state.json
+    (`eureka_ids.open_pids`) as live and never checked its host, and pane restore (`termrestore`, `intended.json`)
+    covers panes 1-6 only. **Rule:** `eureka_sched._panes` asks `termsess.host_alive`; a dead one takes no slot and is
+    reopened, but only after this boot's pane restore gates (`_restore_hold`: held, the hold window, or waiting, such as
+    a boot loop until `term restore --go`); `ps` unsure (None) counts as running. Tests `*eureka_dead_host*`,
+    `*eureka_boot_hold*` in `tests/test_eureka_sched.py`.
+  - **`host_alive` is False for a recorded end too.** The first fix reopened any pane whose `host_alive` was False,
+    which includes state `exited` / `stopped` (the agent exited at once, `/exit`, Stop all): a Eureka that exits at
+    start was reopened every tick, a fresh session each time (review finding F1). **Rule:** only `state ==
+    "running"` with the host gone (an unrecorded death: reboot, crash) is dead; a recorded end keeps its slot and is
+    never retried. Test `test_eureka_exited_not_reopened_every_round`. Any new code that restarts panes from
+    state.json must make the same split.

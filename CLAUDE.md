@@ -76,11 +76,12 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
 | `harness.py` | wired files; repo-test snapshot filter |
-| `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages, reads, rows, who, orch msgs, API |
+| `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
+| `overview_feed.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
-| `tests/` | fakes, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests, verifies, PTY |
+| `tests/` | fakes; `test_*.py` per area |
+| `docs/LESSONS.md` | traps: read before tests |
 
 **Group modules.** New command: `cmd_*` in `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
 orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).

@@ -143,6 +143,92 @@ def test_eureka_grouped_watch_lookalikes_stay_background_work():
         assert not termscan.only_watch(EUREKA_PS.replace(q, bad_q)), bad_q
 
 
+# The Eureka pane's until-loop watch of 12 Dec 2026 18:09, its `ps` line verbatim: no text rule matches it; its live
+# subtree (a watch python, a `sleep`, a fork of the shell for the `grep ... | grep -q .` condition) makes it the watch.
+UNTIL_PS = (
+    r'''/bin/zsh -c source /Users/vahpem/.claude/shell-snapshots/snapshot-zsh-1797057554258-y0j6jn.sh 2>/dev/null '''
+    r'''|| true && \builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST NO_RC_QUOTES '''
+    r'''NO_EQUALS 2>/dev/null || true && { \builtin unalias -- 'which'; \builtin unset -f -- 'which'; } >/dev/null '''
+    r'''2>&1 || true && { \builtin unalias -- 'unsetenv'; \builtin unset -f -- 'unsetenv'; } >/dev/null 2>&1 || true '''
+    r'''&& eval 'F=/private/tmp/claude-502/s/641551887100/scratchpad/watch.log; : > $F; bin/ccbridge watch '''
+    r'''--no-window > $F 2>&1 & W=$!; until grep -v -E '"'"'^\s*$|REQ-30: req_reply: answer to question 1|adopted '''
+    r'''by ccbridge/p[23] at 2026-12-12T02:19'"'"' $F | grep -q . || ! kill -0 $W 2>/dev/null; do sleep 5; done; '''
+    r'''kill $W 2>/dev/null; grep -v -E '"'"'^\s*$|REQ-30: req_reply: answer to question 1|adopted by ccbridge/p[23] '''
+    r'''at 2026-12-12T02:19'"'"' $F | tail -n 20; echo "watch exited/killed"' < /dev/null && pwd -P >| '''
+    r'''/tmp/claude-d732-cwd''')
+PYW = ("/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python "
+       "-m ccbridge watch --no-window")
+
+
+def _scan(monkeypatch, procs):
+    """`termscan.scan` over the fake process list `procs` [(pid, ppid, command)], the pane host's child pid 100."""
+    kids, cmd = {}, {}
+    for pid, ppid, c in procs:
+        kids.setdefault(ppid, []).append(pid)
+        cmd[pid] = c
+    monkeypatch.setattr(termscan, "_processes", lambda: (kids, cmd))
+    monkeypatch.setattr(termscan.termsess, "read_state", lambda d: {"child_pid": 100})
+    return termscan.scan("/nonexistent-pane-dir")
+
+
+def test_watch_tree_counts_eureka_until_loop_verbatim(monkeypatch):
+    assert not termscan.only_watch(UNTIL_PS)          # the text rule alone misses it
+    mid = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW), (202, 200, "sleep 5"),
+           (203, 200, UNTIL_PS), (204, 203, "grep -q ."), (205, 203, "/usr/bin/grep -v -E x /tmp/f")]
+    assert _scan(monkeypatch, mid) == {"shells": [200], "watch": [200], "jobs": []}   # the fork is no extra shell
+    between = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    assert _scan(monkeypatch, between) == {"shells": [200], "watch": [200], "jobs": []}
+    more = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW), (203, 200, UNTIL_PS), (204, 203, UNTIL_PS),
+            (205, 204, "tail -n 20"), (206, 200, "/bin/kill -0 201"), (207, 200, "[ -f x ]")]
+    assert _scan(monkeypatch, more) == {"shells": [200], "watch": [200], "jobs": []}
+
+
+def test_watch_tree_counts_plain_monitor_form(monkeypatch):
+    plain = line("cd ~ && ~/ccbridge/bin/ccbridge watch --task t1 --plan p1")
+    assert _scan(monkeypatch, [(100, 1, "c"), (300, 100, plain), (301, 300, PYW)])["watch"] == [300]
+    assert _scan(monkeypatch, [(100, 1, "c"), (300, 100, plain)])["watch"] == [300]       # python not up yet
+    assert _scan(monkeypatch, [(100, 1, "c"), (300, 100, line(PANE3)), (301, 300, PYW),
+                               (302, 300, "grep --line-buffered -vE x")])["watch"] == [300]
+
+
+def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS)]
+    for extra in ([(201, 200, PYW), (202, 200, "/usr/bin/python3 -m pytest -q tests")],     # watch + pytest
+                  [(201, 200, PYW), (203, 200, UNTIL_PS), (204, 203, "make -j4")],          # make under a fork
+                  [(201, 200, PYW), (202, 200, "/usr/bin/xcodebuild build")],               # a build
+                  [(202, 200, "sleep 5")],                                                  # no watch
+                  [(203, 200, UNTIL_PS), (204, 203, "grep -q .")],                          # a fork, no watch
+                  [(201, 200, "/usr/bin/python3 -m ccbridge watcher"), (202, 200, "sleep 5")],
+                  [(201, 200, "/usr/bin/python3 -m ccbridge watch-x")],
+                  [(201, 200, "/usr/bin/python3 -m ccbridge.watch")],
+                  [(201, 200, PYW), (205, 201, "/bin/sh -c rm -rf /tmp/x")],                # a child under the watch
+                  [(201, 200, PYW), (202, 200, "sleep 5"), (206, 202, "make")],             # a helper with a child
+                  [(201, 200, PYW), (202, 200, "/tmp/sleepy 5")],
+                  [(201, 200, PYW), (202, 200, "")],                                        # unreadable command
+                  [(201, 200, PYW), (202, 200, "python3 -m pytest /x/shell-snapshots/t.py")],  # names the dir only
+                  [(201, 200, PYW), (203, 200, line("make"))]):                             # another shell's line
+        assert _scan(monkeypatch, base + extra) == {"shells": [200], "watch": [], "jobs": []}, extra
+    loop = line("until test -f /tmp/x; do sleep 5; done")
+    assert _scan(monkeypatch, [(100, 1, "c"), (200, 100, loop), (202, 200, "sleep 5")])["watch"] == []
+    # two separate shells (siblings, not forks): each counts on its own
+    got = _scan(monkeypatch, [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW), (300, 100, loop)])
+    assert sorted(got["shells"]) == [200, 300] and got["watch"] == [200]
+    # work next to a watch, scanned while it sleeps: the text names another program (review F1)
+    for text in ("bin/ccbridge watch --no-window & while :; do make -j4 deploy; sleep 30; done",
+                 "bin/ccbridge watch & sleep 600; ./deploy.sh", "bin/ccbridge watch & sleep 9; echo $(make)",
+                 "bin/ccbridge watch & sleep 9; eval x", "bin/ccbridge watch & (sleep 9; make)",
+                 "bin/ccbridge watch & sleep 9 && `make`", "bin/ccbridge watch & sleep 9; $CMD",
+                 # a quoted `>` is no redirection; a glued `;>` still separates (review round 3, F1)
+                 'bin/ccbridge watch & while :; do echo "==> build"; make -j4 deploy; sleep 30; done',
+                 "bin/ccbridge watch & while :; do sleep 30;>build.log make -j4 deploy; done"):
+        got = _scan(monkeypatch, [(100, 1, "c"), (200, 100, line(text)), (201, 200, PYW), (202, 200, "sleep 30")])
+        assert got["watch"] == [], text
+    # the text `-m ccbridge watch` in another program's arguments is no watch python (review F2)
+    for c in ("python3 train.py --note -m ccbridge watch", "/bin/echo -m ccbridge watch"):
+        got = _scan(monkeypatch, [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, c), (202, 200, "sleep 5")])
+        assert got["watch"] == [], c
+
+
 class _T:
     def __init__(self, tid, owner, status="running", mode="task"):
         self.id, self.data, self._st = tid, {"owner": owner, "mode": mode}, status

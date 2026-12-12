@@ -2,9 +2,12 @@
 """What runs under a Terminal pane (`termrestart`: is it idle, what would a restart cut off). `scan(d)` reads the process
 list once (`ps`); within `one_table()` (a rules round, one read of a repo's panes) every scan of the thread shares that
 list until `renew()`. The kill tags of job runners outside the pane's tree are read per process
-(`proctree.env_tags`: a system call each, no further `ps`). Standard library only."""
+(`proctree.env_tags`: a system call each, no further `ps`). A shell is the pane's watch by its text (`only_watch`) or
+by its live subtree (`_tree_watch`: a python `-m ccbridge watch` plus only short helpers and forks of the shell) when
+its text names no other program (`_runs_only_helpers`: a loop that sleeps between `make`s is work). Standard library only."""
 import contextlib
 import re
+import shlex
 import subprocess
 import threading
 
@@ -26,6 +29,12 @@ _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]
                     # grouped `{ WATCH; echo TEXT; }`: TEXT has no backtick, escape or `$` but the exact `$?`
                     rf'|{_CD}\{{ {_CORE}; echo (?:"(?:[^"`$\\\n]|\$\?)*"|[\w.,:-]+); \}}(?:{_GREP})? *')
 _RUNNER = re.compile(r" -m ccbridge _runner /")
+# the watch's python (a python program, flags, then `-m ccbridge watch`), never `watcher` or text in another's arguments
+_WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge watch(?: |$)")
+_SHORT = frozenset("sleep grep egrep fgrep tail head cat tee wc cut tr sort uniq date echo printf kill true test ["
+                   .split())
+_KEYWORDS = frozenset("until while do done if then elif else fi ! { }".split())   # a command word follows
+_BUILTIN = frozenset(": cd wait break continue exit".split())
 _shared = threading.local()                  # .depth, .table (None: not read yet)
 
 
@@ -73,18 +82,79 @@ def only_watch(command):
     a pane to keep it armed with Monitor: `[cd DIR &&|;] [PATH/]ccbridge watch [plain arguments] [2>&1]
     [| [command ]grep --line-buffered [-opts] PATTERN | -e PAT [-e PAT ...]] [; echo TEXT]`, or the grouped
     `[cd DIR &&|;] { WATCH; echo TEXT; } [| grep ...]` (PATTERN, TEXT: a bare word or double-quoted with no `$`,
-    backtick or escape; a grouped TEXT may hold `$?`; PAT may also be single-quoted)? Anything else chained, piped, redirected or quoted is not: it counts as background work."""
+    backtick or escape; a grouped TEXT may hold `$?`; PAT may also be single-quoted)? Anything else chained, piped, redirected or quoted is not: it counts as background work.
+    `scan` also counts a shell by its live subtree (`_tree_watch`) if its text runs only helpers; this text rule keeps a
+    just-started watch, whose python is not up yet, counted."""
+    body = _body(command)
+    return body is not None and bool(_WATCH.fullmatch(body))
+
+
+def _body(command):
+    """The command a Claude Code Bash shell evals (its single-quoted word decoded), or None when it is not one."""
     m = _EVAL.fullmatch(command)
     if not m or command.count("eval ") != 1:
+        return None
+    return "".join("'" if p.group(1) is None else p.group(1) for p in _PART.finditer(m.group(1)))
+
+
+def _runs_only_helpers(command):
+    """Does the shell's text name no program but `ccbridge watch`, `_SHORT` helpers and harmless shell words (`until`,
+    `:`, `cd`, `NAME=...`, ...)? A loop that runs `make` between sleeps looks like a watch while it sleeps: not this."""
+    body = _body(command)
+    if body is None or any(t in body for t in ("`", "$(", "\n")):     # newline: shlex would read it as a space
         return False
-    body = "".join("'" if p.group(1) is None else p.group(1) for p in _PART.finditer(m.group(1)))
-    return bool(_WATCH.fullmatch(body))
+    try:
+        lex = shlex.shlex(body, posix=False, punctuation_chars=True)    # quotes kept: "==> x" is no operator
+        lex.whitespace_split = True
+        words = list(lex)
+    except ValueError:
+        return False
+    start, skip = True, False
+    for i, w in enumerate(words):
+        if skip:
+            skip = False
+        elif "(" in w or ")" in w:
+            return False                     # subshells, process substitution: not judged, background work
+        elif ("<" in w or ">" in w) and not w[:1] in "'\"":
+            if not set(w) <= set("<>&"):
+                return False                 # a glued separator (`;>`, `|&>`): not judged, background work
+            skip = True                      # a redirection: its target follows
+        elif not w.strip(";&|"):
+            start = True
+        elif start and not (w in _KEYWORDS or re.match(r"\w+=", w)):
+            name = w.rsplit("/", 1)[-1]
+            if not (name in _SHORT or name in _BUILTIN or name == "ccbridge" and words[i + 1:i + 2] == ["watch"]):
+                return False
+            start = False
+    return True
+
+
+def _tree_watch(pid, kids, cmd):
+    """Is the live subtree of shell `pid` at least one `-m ccbridge watch` process with no child of its own, every
+    other process a short helper (`_SHORT`, by the program's basename) with no child, or a fork of the shell (a
+    `/shell-snapshots/` process with the shell's very command line) whose own subtree obeys the same rule?"""
+    found, todo, own = False, list(kids.get(pid, [])), cmd.get(pid)
+    while todo:
+        p = todo.pop()
+        c = cmd.get(p, "")
+        if c == own:
+            todo += kids.get(p, [])
+            continue
+        if kids.get(p):
+            return False                     # a watch or a helper with a child: background work
+        if _WATCHER.match(c):
+            found = True
+        elif (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1] not in _SHORT:
+            return False
+    return found
 
 
 def scan(d):
-    """What runs under the pane in dir `d`: {"shells": [pids of Claude Code's Bash commands], "watch": [those that are
-    `only_watch`], "jobs": [runners of ccbridge jobs that the pane's stop would kill: in its tree, or with its host's
-    kill tag: none that `jobs.spawn_runner` has fully detached]}; None = the process list could not be read."""
+    """What runs under the pane in dir `d`: {"shells": [pids of Claude Code's Bash commands; a fork of one (a
+    `/shell-snapshots/` process under another) is part of it, never an entry], "watch": [those that are
+    `only_watch` or whose text runs only helpers and live subtree is its watch (`_tree_watch`)], "jobs": [runners of ccbridge jobs that the
+    pane's stop would kill: in its tree, or with its host's kill tag: none that `jobs.spawn_runner` has fully
+    detached]}; None = the process list could not be read."""
     st = termsess.read_state(d)
     pid, table = st.get("child_pid"), _processes()
     if not isinstance(pid, int) or table is None:
@@ -98,5 +168,8 @@ def scan(d):
             todo += kids.get(p, [])
     tag = st.get("tag")
     runs = [p for p, c in cmd.items() if _RUNNER.search(c) and (p in seen or (tag and tag in proctree.env_tags(p)))]
-    shells = [p for p in seen if "/shell-snapshots/" in cmd.get(p, "")]
-    return {"shells": shells, "watch": [p for p in shells if only_watch(cmd[p])], "jobs": sorted(runs)}
+    snap = {p for p in seen if "/shell-snapshots/" in cmd.get(p, "")}
+    forks = {k for p in snap for k in kids.get(p, []) if k in snap}
+    shells = [p for p in snap if p not in forks]
+    watch = [p for p in shells if only_watch(cmd[p]) or _runs_only_helpers(cmd[p]) and _tree_watch(p, kids, cmd)]
+    return {"shells": shells, "watch": watch, "jobs": sorted(runs)}

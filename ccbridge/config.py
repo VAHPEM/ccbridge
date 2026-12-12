@@ -93,7 +93,7 @@ DEFAULTS = {
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
-    "review_min_lines": 100,
+    "review_min_lines": 100, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",

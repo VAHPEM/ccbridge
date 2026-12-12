@@ -8,9 +8,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Big output: a file. Only `-k`; suite: orchestrator.
 - Never park on long jobs: checkpoint.
-- Subagents: read-only. Past 1/3 context: end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |

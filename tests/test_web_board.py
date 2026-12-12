@@ -140,7 +140,7 @@ class CspStatic(unittest.TestCase):
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))
@@ -156,7 +156,8 @@ class CspStatic(unittest.TestCase):
     def test_csp_fetch_only_api(self):
         js = code_only(board_src())
         sites = re.findall(r"\bfetch\s*\(([^,)]*)", js)
-        self.assertEqual(sites, ["path"], "the only fetch call is fetchJSON's env.fetch(path, ...)")
+        self.assertEqual(sites, ["path", '"/api/overview.json"'],
+                         "fetchJSON's env.fetch(path, ...) and board.js's feed poll for the Overview tab, a fixed path")
         self.assertIn('if (!isStr(path) || !path.startsWith("/api/")) throw', js)
         self.assertIn("window.fetch.bind(window)", js)
         for arg in re.findall(r"\bfetchJSON\(([^)]*)\)", js):
@@ -460,7 +461,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["cls"], "dash")
         self.assertEqual(out["crumb"], "ccbridge")
-        self.assertEqual(out["nav"], "Repositories7TerminalEurekaLog")   # the Terminal tab (T3) next to Repositories
+        self.assertEqual(out["nav"], "Repositories7Overview2TerminalEurekaLog")   # the Terminal tab (T3) next to Repositories
         self.assertEqual(out["tab"], "(2) ccbridge")
         self.assertEqual(out["names"], ["ccbridge2 need youburning fast", "mast", "labhandlow cache reuse", "trafficforge",
                                         "wb-tmp", "scratch-probe", "other"])   # API order, one page
@@ -525,7 +526,7 @@ class App(unittest.TestCase):
         """)
         self.assertEqual(out["hash"], "#/r/ccbridge?page=4")
         self.assertEqual(out["crumb"], "ccbridge/ccbridge~/ccbridge")
-        self.assertEqual(out["nav"], "Repositories7TerminalEurekaLog")
+        self.assertEqual(out["nav"], "Repositories7Overview2TerminalEurekaLog")
         self.assertEqual(out["side"], ["All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Run board: one page for a whole run5",
                                        "Tasks without a plan58"])
         self.assertEqual(out["title"], "All runs")
@@ -1608,7 +1609,7 @@ class NeedsSplit(unittest.TestCase):
         self.assertEqual(out["home"]["orch"], ["Ready to merge — Claude is checking it"] * 2)
         self.assertEqual(out["home"]["badges"], ["0"])                    # the Needs you header count only
         self.assertIn("Nothing needs your decision.", out["tabPage"]["text"])
-        self.assertEqual(out["tabPage"]["nav"], "Repositories7TerminalEurekaLog")
+        self.assertEqual(out["tabPage"]["nav"], "Repositories7Overview2TerminalEurekaLog")
         self.assertIn("Needs you0", out["side"])
         self.assertIn("Waiting on Claude2", out["side"])
         self.assertEqual(out["title"], "Waiting on Claude")
@@ -2050,7 +2051,7 @@ class RepoPageNav(unittest.TestCase):
           return res;
         """ % (json.dumps(PLAN_URL), json.dumps(PLAN_URL), json.dumps(PAGE_URL), json.dumps(PAGE_URL)))
         home = out.pop("home")
-        self.assertEqual(home, [["Repositories7", "#/", "on", "page"], ["Terminal", "#/terminal", "", None], ["Eureka", "#/eureka", "", None], ["Log", "#/logs", "", None]])
+        self.assertEqual(home, [["Repositories7", "#/", "on", "page"], ["Overview2", "#/overview", "hot", None], ["Terminal", "#/terminal", "", None], ["Eureka", "#/eureka", "", None], ["Log", "#/logs", "", None]])
         for h, v in out.items():
             self.assertEqual(v["nav"], home, h)                   # exactly the home page's row, Repositories selected
             self.assertEqual(v["sub"], 0, h)                      # no Runs / Plans / Needs you row
@@ -2062,7 +2063,7 @@ class RepoPageNav(unittest.TestCase):
           await t.timers.fire();
           return {nav: txt(t.$("nav")), side: cls(t.$("page"), "side")[0].findAll((e) => e.tagName === "A").map(txt)};
         """)
-        self.assertEqual(out["nav"], "Repositories7TerminalEurekaLog")
+        self.assertEqual(out["nav"], "Repositories7Overview2TerminalEurekaLog")
         for item in ("All runs63", "Running3", "Needs you2", "Waiting on Claude2", "Tasks without a plan58"):
             self.assertIn(item, out["side"])                      # the views stay reachable from the left column
         self.assertIn("Run board: one page for a whole run5", out["side"])   # every plan listed (no cap)
@@ -2082,10 +2083,10 @@ class RepoPageNav(unittest.TestCase):
         """)
         self.assertEqual(out["plans"]["title"], "Plans")
         self.assertEqual(out["plans"]["rows"], [PLAN_URL])
-        self.assertEqual(out["plans"]["nav"], "Repositories7TerminalEurekaLog")
+        self.assertEqual(out["plans"]["nav"], "Repositories7Overview2TerminalEurekaLog")
         self.assertEqual(out["needs"]["title"], "Needs you")
         self.assertEqual(out["needs"]["nrow"], 2)
-        self.assertEqual(out["needs"]["nav"], "Repositories7TerminalEurekaLog")
+        self.assertEqual(out["needs"]["nav"], "Repositories7Overview2TerminalEurekaLog")
         self.assertEqual(out["needs"]["on"], ["Needs you2"])     # lands on the matching left-column entry
         self.assertEqual(out["rt"], ["#/r/ccbridge/plans", "#/r/ccbridge/needs"])
 
@@ -2106,7 +2107,7 @@ class TerminalTabNoCount(unittest.TestCase):
           return {repo, home, plan: nav()};
         """ % json.dumps(PLAN_URL))
         for page, nav in out.items():
-            self.assertEqual(nav, ["Repositories7", "Terminal", "Eureka", "Log"], page)
+            self.assertEqual(nav, ["Repositories7", "Overview2", "Terminal", "Eureka", "Log"], page)
 
     def test_terminal_tab_no_count_once_terminal_loaded(self):
         out = run_node("""
@@ -2122,7 +2123,68 @@ class TerminalTabNoCount(unittest.TestCase):
           return {before, term, repo, home: nav()};
         """ % json.dumps(os.path.join(ROOT, "tests", "fixtures", "webterm", "harness.js")))
         for page, nav in out.items():
-            self.assertEqual(nav, ["Repositories7", "Terminal", "Eureka", "Log"], page)   # /api/term/repos has 3: not shown
+            self.assertEqual(nav, ["Repositories7", "Overview2", "Terminal", "Eureka", "Log"], page)   # /api/term/repos has 3: not shown
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class OverviewTabOrder(unittest.TestCase):
+    """T1 (docs/overview.md "Contract: web tab"): Repositories, Overview, Terminal, Eureka, Log; the Overview label always
+    shows the running plans (open plans with steps left, no orphan unless a task of it runs; the feed's `running` once
+    board.js read /api/overview.json); class `hot` from 2 running plans on, not at 1."""
+
+    def tabs(self, setup="", feed=None, hash_="#/"):
+        inject = ""
+        if feed is not None:      # the browser's boot: the tab's loader present, so board.js reads the feed
+            inject = """
+              const made = B.createApp;
+              B.createApp = (env) => made(Object.assign({}, env, {loadOverview: async () => ({createOverview: () => ({
+                host: H.makeDoc().createElement("div"), show() {}, hide() {}, feed() {}})})}));
+            """
+        out = app(inject + """
+          const t = await H.boot({hash: %s, setup: (srv, runs) => {
+            const plans = runs.runs.filter((r) => r.kind === "plan");
+            %s
+            if (%s !== null) srv.routes["/api/overview.json"] = {status: 200, body: %s};
+          }});
+          await t.timers.fire();
+          const tabs = () => t.$("nav").childNodes.map((a) => [txt(a), a.getAttribute("href"), a.className,
+            a.getAttribute("data-k"), a.getAttribute("aria-current")]);
+          const home = tabs();
+          await t.go("#/overview");
+          return {home, on: tabs(), feeds: t.srv.log.filter((l) => l.path === "/api/overview.json").length};
+        """ % (json.dumps(hash_), setup, json.dumps(feed), json.dumps(feed)))
+        return out
+
+    def test_order_keys_and_count_hot_at_two(self):
+        out = self.tabs()
+        self.assertEqual([x[0] for x in out["home"]], ["Repositories7", "Overview2", "Terminal", "Eureka", "Log"])
+        self.assertEqual([x[3] for x in out["home"]], ["tab:repos", "tab:overview", "tab:term", "tab:eureka", "tab:logs"])
+        self.assertEqual(out["home"][1][1:3], ["#/overview", "hot"])
+        self.assertEqual(out["on"][1][1:], ["#/overview", "on hot", "tab:overview", "page"])
+        self.assertEqual(out["on"][0][2], "")                                   # Repositories no longer selected
+        self.assertEqual(out["feeds"], 0)                                       # no loader: runs.json's count
+
+    def test_one_running_not_hot_zero_still_shown(self):
+        one = self.tabs("plans[1].done = plans[1].total;")                      # all steps closed: not running
+        self.assertEqual(one["home"][1][:3], ["Overview1", "#/overview", ""])
+        zero = self.tabs("plans.forEach((p) => { p.open = false; });")
+        self.assertEqual(zero["home"][1][:3], ["Overview0", "#/overview", ""])
+        nosteps = self.tabs("plans[1].done = 0; plans[1].total = 0;")            # no steps yet: counts
+        self.assertEqual(nosteps["home"][1][0], "Overview2")
+
+    def test_orphan_counts_only_while_a_task_of_it_runs(self):
+        out = self.tabs("plans[1].orphan = true; runs.runs.filter((r) => r.plan === plans[1].id)"
+                        ".forEach((r) => { r.status = 'done'; r.job = null; });")   # owner gone, no task of it runs
+        self.assertEqual(out["home"][1][:3], ["Overview1", "#/overview", ""])
+        busy = self.tabs("plans[0].orphan = true;")                              # owner gone, its tasks still run
+        self.assertEqual(busy["home"][1][0], "Overview2")
+
+    def test_feed_running_wins_when_read(self):
+        one = self.tabs(feed={"schema": "ccbridge.overview/1", "running": 1, "cards": [], "events": []})
+        self.assertEqual(one["home"][1][:3], ["Overview1", "#/overview", ""])   # the feed's active count, not runs.json's 2
+        self.assertGreaterEqual(one["feeds"], 2)                                # read at start, again on entering the tab
+        three = self.tabs(feed={"schema": "ccbridge.overview/1", "running": 3, "cards": [], "events": []})
+        self.assertEqual(three["on"][1][:3], ["Overview3", "#/overview", "on hot"])
 
 
 if __name__ == "__main__":

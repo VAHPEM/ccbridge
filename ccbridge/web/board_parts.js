@@ -198,6 +198,8 @@
     // ---- top bar
     /** A repo with runs, or one only the Token usage box knows (usage, no runs). */
     function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
+    /** Running plans (the Overview tab's label): the feed's `running` once board.js read it, else from runs.json. */
+    function overviewCount() { return Number.isInteger(S.overviewRunning) ? S.overviewRunning : B.runningPlans(S.runs); }
     function renderTop() {
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
@@ -215,17 +217,24 @@
       const term = r.view === "terminal";
       const logs = r.view === "logs";
       const eur = r.view === "eureka";
-      // a count on Repositories (its rows; the Terminal tab lists the same repos, less the missing-folder ones) and on
-      // Eureka (live Eurekas across repos, from the Eureka tab's own poll: S.eurekaLive; none before its first visit)
-      const repoTab = add(anchor("#/", term || logs || eur ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const ov = r.view === "overview";
+      // a count on Repositories (its rows; the Terminal tab lists the same repos, less the missing-folder ones), on
+      // Overview (running plans across repos, always shown; `hot` from 2 on) and on Eureka (live Eurekas across repos,
+      // from the Eureka tab's own poll: S.eurekaLive; none before its first visit)
+      const repoTab = add(anchor("#/", term || logs || eur || ov ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
+      const nRun = overviewCount();
+      const ovTab = add(anchor("#/overview", (ov ? "on" : "") + (nRun >= 2 ? (ov ? " hot" : "hot") : "")), icon("i-overview"),
+        el("span", null, "Overview"), el("span", "c", String(nRun)));
+      ovTab.setAttribute("title", nRun + (nRun === 1 ? " plan runs" : " plans run") + " across repositories");
       const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
         el("span", null, "Terminal"));
       const eurTab = add(anchor(routeHash({ view: "eureka", eureka: eur ? r.eureka : S.lastEureka }), eur ? "on" : ""), icon("i-eureka"),
         el("span", null, "Eureka"), S.eurekaLive > 0 ? el("span", "c", String(S.eurekaLive)) : null);
       const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
         logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
-      (term ? termTab : logs ? logTab : eur ? eurTab : repoTab).setAttribute("aria-current", "page");
-      add(nav, keyed(repoTab, "tab:repos"), keyed(termTab, "tab:term"), keyed(eurTab, "tab:eureka"), keyed(logTab, "tab:logs"));
+      (term ? termTab : logs ? logTab : eur ? eurTab : ov ? ovTab : repoTab).setAttribute("aria-current", "page");
+      add(nav, keyed(repoTab, "tab:repos"), keyed(ovTab, "tab:overview"), keyed(termTab, "tab:term"), keyed(eurTab, "tab:eureka"),
+        keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
@@ -262,8 +271,8 @@
       const projects = [r.project, run ? run.project : null].filter(Boolean);
       const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, new Date(t).toDateString(),
         ...projects.map((p) => (usageRepo(p) || {}).repo),
-        ...(r.view === "home" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t))];
-      if ((r.view === "logs" || r.view === "eureka") && !S.dlg) return out;   // no runs.json read (own polls)
+        ...(r.view === "home" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t)), overviewCount()];
+      if ((r.view === "logs" || r.view === "eureka" || r.view === "overview") && !S.dlg) return out;   // no runs.json read (own polls)
       const items = S.needs.concat(S.handling);
       if (r.view === "home" && !S.dlg) {
         out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);

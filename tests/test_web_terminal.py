@@ -66,12 +66,12 @@ class TermStatic(unittest.TestCase):
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
-                                                  "/web/eureka_tab.js"])
+                                                  "/web/eureka_tab.js", "/web/overview_tab.js"])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -132,11 +132,11 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Terminal", "#/terminal", ""], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", ""], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Terminal", "#/terminal", "on"], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])  # no count
-        self.assertEqual(out["picked"][1], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Repositories", "Terminal", "Eureka", "Log"])    # repo pages keep the global row (FP)
+        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", "on"], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])  # no count
+        self.assertEqual(out["picked"][2], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
+        self.assertEqual(out["repo"], ["Repositories", "Overview", "Terminal", "Eureka", "Log"])    # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
@@ -1375,7 +1375,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
         self.assertEqual(out["hash"], out["href"])
         self.assertIsNone(out["closed"])
-        self.assertEqual(out["tab"], ["on", "", "", ""])                     # Repositories selected
+        self.assertEqual(out["tab"], ["on", "hot", "", "", ""])                     # Repositories selected
 
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """

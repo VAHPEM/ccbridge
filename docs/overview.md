@@ -1,6 +1,6 @@
 # Overview tab: design and contracts (G-15)
 
-Status: feed implemented; pane, relay, web tab in progress. Wave 2 builds three parts in parallel: **feed**, **pane**, **relay**. Wave 3 builds the
+Status: implemented (feed, pane, relay, web tab). Wave 2 built three parts in parallel: **feed**, **pane**, **relay**. Wave 3 built the
 **web tab**. Each contract section below stands alone; read it with `## Write sets` and `## Tests per task`.
 Authority: the locked brief `~/.ccbridge/eureka/goals/G-15/brief.md` (criteria T1-T6). Line numbers are those on the
 branch this file was written on (main at 2519a3d).
@@ -106,8 +106,8 @@ the same titles). Shape:
 
 ```json
 {"schema": "ccbridge.overview/1", "generated": 1797080186.9, "running": 2,
- "cards": [{"repo": "ccbridge", "repo_key": "<webterm.repo_key>", "plan": "t1212-...", "short": "P3",
-   "title": "...", "owner": "ccbridge/p2", "owner_pane": {"repo_key": "...", "pane": 2},
+ "cards": [{"repo": "ccbridge", "repo_key": "<webterm.repo_key>", "plan": "t1212-...", "run": "t1212-...",
+   "short": "P3", "title": "...", "owner": "ccbridge/p2", "owner_pane": {"repo_key": "...", "pane": 2},
    "steps": {"done": 3, "total": 7}, "current": {"id": "P4", "title": "..."},
    "next": "plan next text", "waiting": "verify P4", "updated": 1797080100.0}],
  "events": [{"id": "merge_done:ccbridge:41", "ts": 1797080186.9, "repo": "ccbridge", "plan": "P3",
@@ -115,7 +115,8 @@ the same titles). Shape:
  "kinds": ["plan_started", "..."]}
 ```
 
-- `cards`: one per running plan across all repos (`tasks.all_tasks`), sorted by repo then short name. `owner`: task
+- `cards`: one per running plan across all repos (`tasks.all_tasks`), sorted by repo then short name. `run`: the plan's runs.json id, the plan page the card links to
+  (`webparts.run_name`: an adopted run's folder name under `beacon_runs`, else the task id). `owner`: task
   `owner` else `orch_owner.derived_owner`; `owner_pane` null for `app:` owners. `steps`: `webread.graph_counts`
   (done, total of problems). `current`: first problem `in_progress`, else first `todo`, in graph order; null when
   none. `next`: `orch_owner.next_text`. `waiting`: the plan's open need from `webruns.needs_of` (question / verify /
@@ -249,6 +250,10 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
 - **Label count** = running plans across repos, always shown (also 0), computed in `web/board_model.js`
   `runningPlans(S.runs)` from runs.json plan runs (open, steps done < total), the same rule as `overview_feed`; class
   `hot` on the tab when count >= 2 (`board.css`).
+- **Label count, as built**: `runs.json` carries no owner liveness, so `runningPlans(S.runs)` (open, steps left, an orphan
+  only while a task of it runs) cannot always match the feed's `active`. `board.js` therefore reads `running` from
+  `GET /api/overview.json` (ETag / 304; every 5 s on the tab, 15 s elsewhere, only while the page is visible) and
+  `runningPlans` is the label only until the feed has answered.
 - **Layout**: new `web/overview_tab.js` (+ `web/overview_tab.css`, linked in `index.html`), loaded lazily after
   `term.js` like `eureka_tab.js` (`board.js` `loadOverview`, `overviewPage`). Left: the Overview pane, built with the
   Terminal parts (`buildPane`, `ensureAdapter`, `attach` / `view` / `reattach` from `window.ccbTermParts`, as

@@ -240,12 +240,35 @@ def stop_requested(job):
     return job.p("stop.requested").exists()
 
 
+TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
+
+
+def is_review_task(task_id):
+    """REQ-51: a review task = its task.json has `review_of`, or its title starts with "review" / "independent review"."""
+    try:
+        with open(config.tasks_dir() / str(task_id) / "task.json", encoding="utf-8") as f:
+            d = json.load(f)
+        title = str(d.get("title") or "").strip().lower()
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(d.get("review_of")) or title.startswith(("review", "independent review"))
+
+
+def review_ttl_env(meta, env, cfg=None):
+    """REQ-51: `{TTL_VAR: <review_prompt_cache_ttl>}` for a review task's job, else {}; Ve's own value stays; "" = off."""
+    ttl, task = (config.load() if cfg is None else cfg).get("review_prompt_cache_ttl"), meta.get("task")
+    if not isinstance(ttl, str) or not ttl.strip() or env.get(TTL_VAR) or not isinstance(task, str) or not task:
+        return {}
+    return {TTL_VAR: ttl.strip()} if is_review_task(task) else {}
+
+
 def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
     writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
+    env.update(review_ttl_env(job.meta, env))
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child

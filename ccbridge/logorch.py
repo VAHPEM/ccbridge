@@ -95,6 +95,17 @@ def _str(v, cap=FIELD_MAX):
     return isinstance(v, str) and 0 < len(v) <= cap
 
 
+def _ve(rec):
+    """`Ve via Overview: ` for Ve's words relayed by the Overview pane and still proven (`overview_relay.marked`)."""
+    if "ve_relay" not in rec:
+        return ""
+    try:
+        from . import overview_relay
+        return overview_relay.PREFIX if overview_relay.marked(rec) else ""
+    except Exception:  # noqa: BLE001 - any doubt: plain information
+        return ""
+
+
 def row(raw):
     """One store line -> the shown fields plus `_keys` (the index keys it belongs to), or {"skip": True}."""
     try:
@@ -110,6 +121,7 @@ def row(raw):
             and isinstance(text, str) and isinstance(rec.get("urgent", False), bool)):
         return {"skip": True}
     names = {repo_of(x) for x in [rec["from"]] + to} - {None}
+    text = _ve(rec) + text
     keys = {key_of(n) for n in names} | ({APP} if any(x.startswith("app:") for x in [rec["from"]] + to) else set())
     return {"id": rec["id"], "at": rec["ts"], "from": rec["from"], "to": to[:TO_MAX], "more_to": max(0, len(to) - TO_MAX),
             "re": re_, "urgent": rec.get("urgent", False), "kind": kind, "text": logread.text(text, TEXT_MAX),

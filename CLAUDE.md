@@ -66,7 +66,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `contract.py` | worker text |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, their pane data |
-| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
+| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |

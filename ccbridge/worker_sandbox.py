@@ -94,6 +94,33 @@ def term_secret_rules():
     return list(dict.fromkeys(out))
 
 
+def relay_rules():
+    """Deny rules against a forged "Ve via Overview:" relay by same-uid writes (`overview_relay`): no worker edits
+    the orchestrator messages (<home>/orch), the relay once-store (<home>/overview) or a Claude Code transcript
+    (<config dir>/projects/**/*.jsonl; the memory folders there stay writable). Bash, best effort (command text can
+    never be complete: --mast is the OS boundary), writes only, reads stay allowed: a write op (`WRITE_OPS`) before a
+    dir of theirs (any spelling) or, after `.ccbridge`, `orch/messages.jsonl` / `overview/relayed.json` (a repo's own
+    messages.jsonl stays writable), or a dir, then `&&` / `;`, then a write op (`cd <dir> && printf >> file`)."""
+    from . import termlaunch
+    out, names = [], [".ccbridge/orch", ".ccbridge/overview", ".claude/projects"]   # store names only with a path
+    for d in both(str(config.home() / "orch")) + both(str(config.home() / "overview")):
+        out += [f"{t}({r}{s})" for r in _rule_paths(d) for t in ("Edit", "Write") for s in ("", "/**")]
+        names += [d] + [q for q in [_home_form(d)] if q]
+    for root in both(str(termlaunch._claude_config_dir() / "projects")):
+        out += [f"{t}({r}/**/*.jsonl)" for r in _rule_paths(root) for t in ("Edit", "Write")]
+        names += [root] + [q for q in [_home_form(root)] if q]
+    for n in dict.fromkeys(names):
+        out += [f"Bash(*{w}*{n}*)" for w in WRITE_OPS]
+        out += [f"Bash(*{n}*{s}*{w}*)" for s in ("&&", ";") for w in WRITE_OPS[:5]]
+    for n in ("orch/messages.jsonl", "overview/relayed.json"):       # `cd ~/.ccbridge && printf >> orch/...`
+        out += [f"Bash(*.ccbridge*{w}*{n}*)" for w in WRITE_OPS]
+    return list(dict.fromkeys(out))
+
+
+WRITE_OPS = (">", "tee ", "cp ", "mv ", "rm ", "dd ", "ln ", "install ", "truncate ", "sed -i", "rsync ", "touch ",
+             "unlink ")
+
+
 def bash_max_chars(repo, cfg=None):
     """Config `worker_bash_max_output` (repo name -> chars) for `repo` -> the `bashOutputMaxChars` cap; 0 = off
     (repo not listed, or a value not an int in 4000..128000)."""
@@ -113,7 +140,7 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, 
     Code runs it, not the Bash tool, whose Keychain reads are denied: best effort, Mast is the only OS boundary)."""
     deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + \
         [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
-        ["Bash(*launchlog.jsonl*)"] + \
+        ["Bash(*launchlog.jsonl*)"] + relay_rules() + \
         [f"Bash(*{p}*)" for p in (billing.SERVICE, "find-generic-password", "dump-keychain")]   # best effort, as above
     if own_path:
         home = _home_form(own_path)

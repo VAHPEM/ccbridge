@@ -311,7 +311,7 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
 
 ## 15. Lessons
 More (`dontAsk`, `--mast`, `plan link`...): `reference.md`, section 15.
-- Tests pinning counts, keys, paths, launch strings: in the task's write set; run readers of changed text.
+- Tests pinning counts, keys, paths, launch strings, tab / nav order: in the task's write set; run readers.
 - Check files: not `/tmp`; `task finish` from `~`.
 - Live checks (Terminal windows) wait until `ccbridge merge status` shows no running batch and no whole suite runs.
 

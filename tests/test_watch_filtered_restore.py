@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ccbridge import ptyhost, tasks, termrecord, termrestore, termscan  # noqa: E402
+from ccbridge import ptyhost, tasks, termrecord, termrestart, termrestore, termscan  # noqa: E402
 from test_pane_restore import BOOT, env, pane, repo, run  # noqa: E402,F401 - `env` is a fixture
 
 # Pane 3's Monitor command on 11 Dec 2026, verbatim.
@@ -201,7 +201,6 @@ def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
                   [(201, 200, "/usr/bin/python3 -m ccbridge watcher"), (202, 200, "sleep 5")],
                   [(201, 200, "/usr/bin/python3 -m ccbridge watch-x")],
                   [(201, 200, "/usr/bin/python3 -m ccbridge.watch")],
-                  [(201, 200, PYW), (205, 201, "/bin/sh -c rm -rf /tmp/x")],                # a child under the watch
                   [(201, 200, PYW), (202, 200, "sleep 5"), (206, 202, "make")],             # a helper with a child
                   [(201, 200, PYW), (202, 200, "/tmp/sleepy 5")],
                   [(201, 200, PYW), (202, 200, "")],                                        # unreadable command
@@ -227,6 +226,58 @@ def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
     for c in ("python3 train.py --note -m ccbridge watch", "/bin/echo -m ccbridge watch"):
         got = _scan(monkeypatch, [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, c), (202, 200, "sleep 5")])
         assert got["watch"] == [], c
+
+
+LEDGER_HELPER = ("/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -P -c "
+                 "import json, sys; sys.path.insert(0, '/x/beacon'); from beacon.ledger import Ledger")
+LAUNCH = "/bin/sh bin/ccbridge watch --no-window"
+LAUNCH_ABS = "/bin/sh /Users/x/ccbridge/bin/ccbridge watch --no-window"
+
+
+def _bg(monkeypatch, procs):
+    """`termrestart._background` of the pane over the fake process list `procs`."""
+    _scan(monkeypatch, procs)
+    return termrestart._background("/nonexistent-pane-dir")
+
+
+def test_watch_tree_counts_watch_children(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS)]
+    for extra in ([(201, 200, PYW), (202, 201, LEDGER_HELPER)],                          # its ledger reader
+                  [(201, 200, PYW), (202, 201, "(Python)")],                             # a fork before exec
+                  [(201, 200, PYW), (202, 201, LEDGER_HELPER), (203, 202, "/bin/ps -axww")],   # a reader's child
+                  [(201, 200, PYW), (202, 201, "/bin/ps -axww -o pid="), (203, 201, "git status")],
+                  [(201, 200, PYW), (202, 201, LEDGER_HELPER), (204, 200, "sleep 5")],
+                  [(201, 200, LAUNCH), (202, 201, LAUNCH), (203, 202, "dirname bin/ccbridge")],     # the launcher
+                  [(201, 200, LAUNCH_ABS), (202, 201, LAUNCH_ABS), (203, 202, "/usr/bin/dirname x")],
+                  [(201, 200, LAUNCH)], [(201, 200, "/bin/bash ~/ccbridge/bin/ccbridge watch")]):
+        assert _bg(monkeypatch, base + extra) == "", extra
+        assert _scan(monkeypatch, base + extra)["watch"] == [200], extra
+    # the plain Monitor form too, and a job under the watch still counts (jobs come first)
+    plain = [(100, 1, "c"), (300, 100, line("bin/ccbridge watch")), (301, 300, PYW), (302, 301, LEDGER_HELPER)]
+    assert _bg(monkeypatch, plain) == ""
+    job = plain + [(303, 301, "/usr/bin/python3 -m ccbridge _runner /tmp/j")]
+    assert _bg(monkeypatch, job) == "ccbridge job running (started from this pane)"
+
+
+def test_watch_tree_not_launcher_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS)]
+    for extra in ([(201, 200, PYW), (202, 200, "/usr/bin/python3 -m pytest -q tests")],     # beside the watch
+                  [(201, 200, PYW), (203, 200, UNTIL_PS), (204, 203, "make -j4")],          # under a fork
+                  [(202, 200, "sleep 5")],                                                  # sleep loop, no watch
+                  [(201, 200, "/usr/bin/python3 -m ccbridge watcher"), (202, 201, "sleep 5")],
+                  [(201, 200, "/bin/sh bin/ccbridge watcher"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/sh -c 'make; ccbridge watch'"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh -c bin/ccbridge watch"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh bin/notccbridge watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/sh bin/ccbridge.sh watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/fish bin/ccbridge watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/usr/bin/python3 bin/ccbridge watch"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh bin/ccbridge watch-x"), (202, 201, "make")]):
+        assert _bg(monkeypatch, base + extra) == "background command running", extra
+    # a work-loop text beside a real launcher: `_runs_only_helpers` still says work
+    loop = line("bin/ccbridge watch & while :; do make -j4; sleep 30; done")
+    got = [(100, 1, "c"), (200, 100, loop), (201, 200, LAUNCH), (202, 201, "dirname x"), (203, 200, "sleep 30")]
+    assert _bg(monkeypatch, got) == "background command running"
 
 
 class _T:

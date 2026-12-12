@@ -3,7 +3,7 @@
 list once (`ps`); within `one_table()` (a rules round, one read of a repo's panes) every scan of the thread shares that
 list until `renew()`. The kill tags of job runners outside the pane's tree are read per process
 (`proctree.env_tags`: a system call each, no further `ps`). A shell is the pane's watch by its text (`only_watch`) or
-by its live subtree (`_tree_watch`: a python `-m ccbridge watch` plus only short helpers and forks of the shell) when
+by its live subtree (`_tree_watch`: a python `-m ccbridge watch` or its launcher, whose own subtree is the watch's, plus only short helpers and forks of the shell) when
 its text names no other program (`_runs_only_helpers`: a loop that sleeps between `make`s is work). Standard library only."""
 import contextlib
 import re
@@ -31,6 +31,8 @@ _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]
 _RUNNER = re.compile(r" -m ccbridge _runner /")
 # the watch's python (a python program, flags, then `-m ccbridge watch`), never `watcher` or text in another's arguments
 _WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge watch(?: |$)")
+# its launcher before exec (`bin/ccbridge` is `#!/bin/sh`): a shell, then a path named exactly `ccbridge`, then `watch`
+_LAUNCHER = re.compile(r"(?:\S*/)?(?:sh|bash|dash|zsh) (?:\S*/)?ccbridge watch(?: |$)")
 _SHORT = frozenset("sleep grep egrep fgrep tail head cat tee wc cut tr sort uniq date echo printf kill true test ["
                    .split())
 _KEYWORDS = frozenset("until while do done if then elif else fi ! { }".split())   # a command word follows
@@ -130,8 +132,9 @@ def _runs_only_helpers(command):
 
 
 def _tree_watch(pid, kids, cmd):
-    """Is the live subtree of shell `pid` at least one `-m ccbridge watch` process with no child of its own, every
-    other process a short helper (`_SHORT`, by the program's basename) with no child, or a fork of the shell (a
+    """Is the live subtree of shell `pid` at least one watch (a `-m ccbridge watch` python, or its `sh .../ccbridge
+    watch` launcher before exec) whose own whole subtree is the watch's (its ledger reader, forks, `ps`: not judged),
+    every other process a short helper (`_SHORT`, by the program's basename) with no child, or a fork of the shell (a
     `/shell-snapshots/` process with the shell's very command line) whose own subtree obeys the same rule?"""
     found, todo, own = False, list(kids.get(pid, [])), cmd.get(pid)
     while todo:
@@ -140,10 +143,10 @@ def _tree_watch(pid, kids, cmd):
         if c == own:
             todo += kids.get(p, [])
             continue
-        if kids.get(p):
-            return False                     # a watch or a helper with a child: background work
-        if _WATCHER.match(c):
-            found = True
+        if _WATCHER.match(c) or _LAUNCHER.match(c):
+            found = True                     # the watch and its own subtree: skipped, never judged
+        elif kids.get(p):
+            return False                     # a helper with a child: background work
         elif (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1] not in _SHORT:
             return False
     return found
@@ -152,7 +155,8 @@ def _tree_watch(pid, kids, cmd):
 def scan(d):
     """What runs under the pane in dir `d`: {"shells": [pids of Claude Code's Bash commands; a fork of one (a
     `/shell-snapshots/` process under another) is part of it, never an entry], "watch": [those that are
-    `only_watch` or whose text runs only helpers and live subtree is its watch (`_tree_watch`)], "jobs": [runners of ccbridge jobs that the
+    `only_watch` or whose text runs only helpers and live subtree is its watch (`_tree_watch`; the
+    watch's own subtree is the watch's)], "jobs": [runners of ccbridge jobs that the
     pane's stop would kill: in its tree, or with its host's kill tag: none that `jobs.spawn_runner` has fully
     detached]}; None = the process list could not be read."""
     st = termsess.read_state(d)

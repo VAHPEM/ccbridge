@@ -122,10 +122,15 @@ def files_phrase(names):
 
 
 def who(owner):
-    """An owner in plain words: `app ai-engineering`, `pane "P5: eureka tab"` (names.owner_label)."""
+    """An owner as a fixed label: `alpha · pane 3`, `app chat · name`, `Eureka · alpha` (never a plan title)."""
     if not addressable(owner):
         return "no owner"
-    return f"app {owner[4:]}" if owner.startswith("app:") else f'pane "{names.owner_label(owner)}"'
+    if owner.startswith("app:"):
+        return f"app chat · {owner[4:]}"
+    if owner.endswith("/eureka") and len(owner) > 7:
+        return f"Eureka · {owner[:-7]}"
+    m = names.PANE.match(owner)
+    return f"{m.group('repo')} · pane {m.group('n')}" if m else owner
 
 
 class Round:
@@ -162,7 +167,18 @@ class Round:
 
     def label(self, tid):
         """A task's name and title, `P5 · T3: eureka tab UI` (`<id>: <title>` while not numbered)."""
-        return names.label(tid) if tid else "?"
+        if not tid:
+            return "?"
+        full, short = names.label(tid), names.label(tid, title=False)
+        if full == short or not full.startswith(short + ": "):
+            return full
+        i = names.index()["info"].get(tid)
+        raw = (i or {}).get("title") if i else names._title_of(tid)
+        t = " ".join(str(raw or "").split()) or full[len(short) + 2:]
+        if len(t) > 60:
+            head = t[:61]
+            t = (head.rsplit(" ", 1)[0] if " " in head else t[:59]).rstrip(" ,;:-…") + "…"
+        return f"{short}: {t}"
 
     def repo_of(self, tid):
         return mergeq.name_of(os.path.realpath((self.data.get(tid) or {}).get("repo") or "")) or "?"

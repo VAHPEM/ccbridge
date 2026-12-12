@@ -82,6 +82,67 @@ def test_filtered_watch_lookalikes_stay_background_work():
         assert not termscan.only_watch(line(bad)), bad
 
 
+# The Eureka pane's Monitor command on 12 Dec 2026 (its eval body), verbatim.
+EUREKA = ('cd /Users/vahpem/ccbridge && { bin/ccbridge watch --no-window 2>&1; echo "watch exited rc=$?"; } | '
+          "grep --line-buffered -v -e 'REQ-30: req_reply: answer to question 1' -e 'was adopted by ccbridge/p[0-9] at "
+          "2026-12-12T02:19'")
+EUREKA_PS = ("/bin/zsh -c source /Users/vahpem/.claude/shell-snapshots/snapshot-zsh-1797016722581-e6c8sy.sh 2>/dev/null "
+             "|| true && \\builtin setopt NO_EXTENDED_GLOB NO_BARE_GLOB_QUAL NO_BRACE_CCL NO_MAGIC_EQUAL_SUBST "
+             "NO_RC_QUOTES NO_EQUALS 2>/dev/null || true && { \\builtin unalias -- 'which'; \\builtin unset -f -- "
+             "'which'; } >/dev/null 2>&1 || true && { \\builtin unalias -- 'unsetenv'; \\builtin unset -f -- "
+             "'unsetenv'; } >/dev/null 2>&1 || true && eval " + shlex.quote(EUREKA) +
+             " < /dev/null && pwd -P >| /tmp/claude-b42f-cwd")
+
+
+def test_eureka_grouped_watch_verbatim_counts():
+    assert "'\"'\"'" in EUREKA_PS                           # the body's single quotes, shell-quoted
+    assert termscan.only_watch(EUREKA_PS)
+    assert termscan.only_watch(line(EUREKA))
+
+
+def test_eureka_grouped_watch_forms_count():
+    for ok in ('{ ccbridge watch; echo "watch exited rc=$?"; }',
+               '{ ccbridge watch 2>&1; echo ended; } | grep --line-buffered -v x',
+               "ccbridge watch 2>&1 | grep --line-buffered -v -e 'a b' -e \"c\" -e d",
+               "cd ~; { ~/ccbridge/bin/ccbridge watch --plan p-1 2>&1; echo \"ended $? rc\"; } | "
+               "command grep --line-buffered -vE -e 'x|y'"):
+        assert termscan.only_watch(line(ok)), ok
+
+
+def test_eureka_grouped_watch_lookalikes_stay_background_work():
+    w = "ccbridge watch 2>&1"
+    g = "grep --line-buffered -v -e 'x'"
+    for bad in (EUREKA.replace('echo "watch exited rc=$?"', 'echo "x $(id)"'),   # $(...) in the echo text
+                EUREKA.replace('rc=$?"', 'rc=`id`"'),                            # backtick
+                EUREKA.replace('rc=$?"', 'rc=$HOME"'),                           # another $
+                EUREKA.replace('rc=$?"', 'rc=${?}"'),
+                EUREKA.replace('rc=$?"', 'rc=\\$?"'),                            # an escape
+                EUREKA.replace("} | grep", "; rm -rf /tmp/x; } | grep"),        # another command in the group
+                f"{{ make; {w}; echo done; }}",
+                f"{{ {w}; echo done; make; }}",
+                f"{{ {w}; echo done; }} > out.txt",                              # redirect after the group
+                f"{{ {w}; echo done; }} | {g} > out.txt",
+                f"{{ {w}; echo done; }} | tee out.txt",                          # | tee
+                f"{{ {w}; echo done; }} | {g} | sed s/a/b/",                     # a second pipe after grep
+                f"{w} | {g} | tee out.txt",
+                f"{{ {w}; echo done; }} | grep --line-buffered -f pats",         # -f FILE
+                f"{{ {w}; echo done; }} | grep --line-buffered -v -e x -f pats",
+                f"{w} | grep --line-buffered -v -e '-f' -e x",                   # option-looking pattern
+                f"{w} | grep --line-buffered -v -e -x",
+                f"{w} | grep --line-buffered -v -e \"$(id)\"",
+                f"{w} | grep --line-buffered -v -e x y",                         # a file operand
+                f"{{ {w}; echo done; }} &",
+                f"{{ {w} | {g}; echo done; }}",                                  # a pipe inside the group
+                f"{{ {w}; echo done; }}; make",
+                f"{{ {w}; echo done; }} && make",
+                f"{{ {w}; echo done }}"):
+        assert not termscan.only_watch(line(bad)), bad
+    # the shell quoting itself: a body that leaves the single-quoted word is never decoded as one
+    q = shlex.quote(EUREKA)
+    for bad_q in (q + "' ; make'", q.replace("'\"'\"'", "'\"$(id)\"'", 1), q.replace("'\"'\"'", "'\\''", 1)):
+        assert not termscan.only_watch(EUREKA_PS.replace(q, bad_q)), bad_q
+
+
 class _T:
     def __init__(self, tid, owner, status="running", mode="task"):
         self.id, self.data, self._st = tid, {"owner": owner, "mode": mode}, status

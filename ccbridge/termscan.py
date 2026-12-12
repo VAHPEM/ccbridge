@@ -11,13 +11,20 @@ import threading
 from . import proctree, termsess
 
 # Claude Code runs a Bash / Monitor command as `zsh -c source .../shell-snapshots/X && ... && eval 'CMD' < /dev/null && pwd ...`
-_EVAL = re.compile(r"\S+ -c .*/shell-snapshots/.* && eval '([^'\n]*)' (?:\\?< /dev/null )?&& pwd -P >\| \S+\s*")
+# CMD is one shell word: single-quoted parts, a single quote inside written `'"'"'` (as `shlex.quote` writes it).
+_EVAL = re.compile(r"\S+ -c .*/shell-snapshots/.* && eval ((?:'[^'\n]*'|\"'\")+) (?:\\?< /dev/null )?&& pwd -P >\| \S+\s*")
+_PART = re.compile(r"'([^'\n]*)'|\"'\"")
 _PATH = r"(?:~|\$HOME)?[\w./+@-]*"
 _QUOTED = r'"(?:[^"`$\\\n]|\\[^"`$\\\n])*"'      # double-quoted, no expansion, no escaped closing quote
-_WATCH = re.compile(rf'(?:cd (?:{_PATH}|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?(?:{_PATH}/)?ccbridge watch'
-                    r"(?: [\w./:=@+-]+)*(?: 2>&1)?"
-                    rf"(?: \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* (?!\"?-)(?:{_QUOTED}|[\w.:=@+,^-]+))?"  # pattern: never an option
-                    rf"(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *")
+_BARE = r"[\w.:=@+,^-]+"
+_PAT = rf"(?![\"']?-)(?:{_QUOTED}|'[^'\n]*'|{_BARE})"   # a `-e` pattern, never option-looking; '...': no expansion
+_CD = r'(?:cd (?:' + _PATH + r'|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?'
+_CORE = rf"(?:{_PATH}/)?ccbridge watch(?: [\w./:=@+-]+)*(?: 2>&1)?"
+_GREP = (r" \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* "
+         rf"(?:(?!\"?-)(?:{_QUOTED}|{_BARE})|-e {_PAT}(?: -e {_PAT})*)")       # pattern: never an option
+_WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *"
+                    # grouped `{ WATCH; echo TEXT; }`: TEXT has no backtick, escape or `$` but the exact `$?`
+                    rf'|{_CD}\{{ {_CORE}; echo (?:"(?:[^"`$\\\n]|\$\?)*"|[\w.,:-]+); \}}(?:{_GREP})? *')
 _RUNNER = re.compile(r" -m ccbridge _runner /")
 _shared = threading.local()                  # .depth, .table (None: not read yet)
 
@@ -64,10 +71,14 @@ def _processes():
 def only_watch(command):
     """Is `command` (the `ps` line of a Bash shell of Claude Code) nothing but ccbridge's own watch, as the rules tell
     a pane to keep it armed with Monitor: `[cd DIR &&|;] [PATH/]ccbridge watch [plain arguments] [2>&1]
-    [| [command ]grep --line-buffered [-opts] PATTERN] [; echo TEXT]` (PATTERN, TEXT: a bare word or double-quoted with
-    no `$`, backtick or escape)? Anything else chained, piped, redirected or quoted is not: it counts as background work."""
+    [| [command ]grep --line-buffered [-opts] PATTERN | -e PAT [-e PAT ...]] [; echo TEXT]`, or the grouped
+    `[cd DIR &&|;] { WATCH; echo TEXT; } [| grep ...]` (PATTERN, TEXT: a bare word or double-quoted with no `$`,
+    backtick or escape; a grouped TEXT may hold `$?`; PAT may also be single-quoted)? Anything else chained, piped, redirected or quoted is not: it counts as background work."""
     m = _EVAL.fullmatch(command)
-    return bool(m and command.count("eval ") == 1 and _WATCH.fullmatch(m.group(1)))
+    if not m or command.count("eval ") != 1:
+        return False
+    body = "".join("'" if p.group(1) is None else p.group(1) for p in _PART.finditer(m.group(1)))
+    return bool(_WATCH.fullmatch(body))
 
 
 def scan(d):

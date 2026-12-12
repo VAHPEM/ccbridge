@@ -157,3 +157,4 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - `merge enqueue` is refused while the task is inside a running batch that is bisecting: wait for its merge_failed, enqueue again.
 - A worker that marked problems blocked: `reopen` them before `task continue`, else the job ends in 0 s.
 - A CLAUDE.md near its byte cap conflicts at every main move: each catch-up round re-runs `tests/test_claude_md.py` in its verify.
+- Wait for a merge with `watch` / `tick` (`merge_done`), never by grepping `git log` for the task id: the queue may fast-forward main to a commit titled with the task title only (two such loops waited 5-6 h).

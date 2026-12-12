@@ -11,8 +11,17 @@ from pathlib import Path
 # Keep TOKEN_RULES under ~1 KB.
 TOKEN_RULE_FILE = Path(__file__).resolve().parent / "orchestrator_rules" / "tokens.md"
 TOKEN_RULE = TOKEN_RULE_FILE.read_text(encoding="utf-8")
-TOKEN_RULES = ("- Token discipline (every turn re-reads the whole context, so keep it small):\n"
-               + "".join("  " + line + "\n" for line in TOKEN_RULE.strip("\n").splitlines()) + """\
+# Orchestrator-only parts of that text (a worker never picks a model nor finishes a token-audit task): not in a worker's.
+ORCH_ONLY_TOKEN_RULE = ("Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;\n  ",
+                        "\n  A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.")
+WORKER_TOKEN_RULE = TOKEN_RULE
+for _part in ORCH_ONLY_TOKEN_RULE:
+    WORKER_TOKEN_RULE = WORKER_TOKEN_RULE.replace(_part, "")
+# beacon's wired "Tokens:" block and CLAUDE.md "Token discipline" carry the extra lines of TOKEN_RULES (CONTRACT only) for a beacon task.
+_TOKEN_HEAD = "- Token discipline (every turn re-reads the whole context, so keep it small):\n"
+_TOKEN_BODY = "".join("  " + line + "\n" for line in WORKER_TOKEN_RULE.strip("\n").splitlines())
+BEACON_TOKEN_RULES = _TOKEN_HEAD + _TOKEN_BODY
+TOKEN_RULES = (BEACON_TOKEN_RULES + """\
   - Read the project's CLAUDE.md map first; never whole large files; iterate with pytest -k <keyword>.
   - Big output to a file; do not paste long outputs, diffs or files into messages or evidence: summarise
     and give the path. Subagents start cold: only for wide read-only fan-out, never small lookups.
@@ -34,8 +43,9 @@ LOG_RULE = """\
   for a reader who knows no internal ids: no P<n>/F<n>, task ids, commit hashes (refused) or function names unless
   they are the point; say what happened and why it matters: one sentence, at most 200 characters (longer is
   refused); no status essays or numbers dumps (task notes / reports); never secrets or raw sample text.
-  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).
 """
+# Only a --mast task meets that refusal: beacon_prompt adds it when `mast` is set.
+MAST_LOG_LINE = "  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).\n"
 
 # Tests (3 Dec: whole suites in every worker and reviewer ran the Mac hot). Always loaded, beside the token rule.
 TEST_RULE = """\
@@ -68,7 +78,7 @@ VERIFICATION: commands run and their results; targets tested; what was NOT teste
 DECISIONS: choices you made without asking, and why (or "none")
 OPEN: what is unfinished or needs Ve (or "none")
 NEXT: suggested next steps
-""".replace("{browser}", BROWSER_RULES).replace("{log}", LOG_RULE).replace("{tokens}", TOKEN_RULES).replace(
+""".replace("{browser}", BROWSER_RULES).replace("{log}", LOG_RULE + MAST_LOG_LINE).replace("{tokens}", TOKEN_RULES).replace(
     "{tests}", TEST_RULE)
 
 # Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task.
@@ -77,12 +87,8 @@ This beacon run was started by ccbridge for Ve (task {task_id}). Ve is not watch
 (a Claude session acting for Ve, holding Ve's answers to its upfront questions and the task's decision
 log) answers the run's questions and verifies candidates that have no verify command.
 
-- Decide whatever you can decide yourself; record options with add_node and branch choices with
-  ask(kind="approach_choice"). Use ask(kind="need_info") only for something you cannot find or
-  derive yourself. The orchestrator answers it, usually within minutes: carry on with other open
-  nodes meanwhile instead of stopping.
-  When you state a default in a question, act on that stated default (or wait) until the answer comes, never on a
-  third option.
+- Decide what you can (beacon rules: options, ask). The orchestrator answers need_info within minutes; act on a
+  default you stated until then, never on a third option.
 - The task specification below is authoritative for scope and for what "done" means. Stay inside it.
 - Follow the project's CLAUDE.md. Do not commit and do not push: the orchestrator reviews, commits
   and merges your work.
@@ -90,15 +96,8 @@ log) answers the run's questions and verifies candidates that have no verify com
   proposing a problem as done.
 - propose_done's candidate is the absolute path of your working tree (this session's working
   directory), nothing else: a summary goes into evidence (attach_evidence).
-- You may add problems to the checklist yourself, and you should: when you find a done criterion the
-  checklist lacks (a bug you found, a requirement the spec implies, a target nobody tests), propose it
-  with beacon's propose_problem (title, rationale: why it is a problem of its own and how you found
-  it, evidence_ids: what shows it). The proposal waits for the orchestrator to accept or reject it, so
-  do not work on it yet: keep working on the other problems meanwhile. A sub-step of an existing
-  problem is a solution or an approach (add_node), never a new problem.
-  Do not propose a problem that is another task's work, already done or decided by the orchestrator, a
-  reviewer's fix (the review loop adds those), a follow-up for later, or a duplicate of one in the ledger:
-  those are rejected. A missing done criterion of THIS task is still yours to propose.
+- propose_problem: only a missing done criterion of THIS task; never another task's work, one already done or
+  decided, a follow-up, a reviewer fix or a duplicate (rejected).
 {browser}{log}{subagents}{tests}{tokens}
 # Task specification
 {spec}
@@ -179,8 +178,9 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
     if len(spec) > limit:
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
-                                 tokens=TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+                                 tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
     if (mast or "").strip():
+        out = out.replace(LOG_RULE, LOG_RULE + MAST_LOG_LINE, 1)
         out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"

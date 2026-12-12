@@ -169,13 +169,8 @@ class TestContractPropose(unittest.TestCase):
     def test_contract_propose_tells_workers_how_and_that_it_waits(self):
         from ccbridge.contract import beacon_prompt
         text = beacon_prompt("t1", "spec")
-        self.assertIn("You may add problems to the checklist yourself", text)
-        self.assertIn("propose_problem", text)
-        self.assertIn("rationale", text)
-        self.assertIn("evidence_ids", text)
-        self.assertIn("waits for the orchestrator", text)
-        self.assertIn("keep working on the other problems meanwhile", text)
-        self.assertIn("(add_node), never a new problem", text)
+        # how to propose, that it waits, and "a sub-step is add_node" are beacon's own wired worker rules
+        self.assertIn("propose_problem: only a missing done criterion of THIS task", text)
         self.assertLess(text.index("propose_problem"), text.index("# Task specification"))
 
 

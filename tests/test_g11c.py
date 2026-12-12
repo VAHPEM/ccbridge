@@ -449,9 +449,8 @@ class TestVerifyLint(G11CBase):
 class TestContract(G11CBase):
     def test_g11c_contract_names_needless_proposals_and_keeps_missing_criteria(self):
         text = " ".join(contract.beacon_prompt("t1", "the spec").split())
-        for phrase in ("another task's work", "already done or decided by the orchestrator", "a reviewer's fix",
-                       "a follow-up", "a duplicate", "A missing done criterion of THIS task is still yours to propose",
-                       "You may add problems to the checklist yourself, and you should"):
+        for phrase in ("another task's work", "already done or decided", "a reviewer fix",
+                       "a follow-up", "a duplicate", "only a missing done criterion of THIS task"):
             self.assertIn(phrase, text)
         self.assertLess(text.index("propose_problem"), text.index("another task's work"))
 

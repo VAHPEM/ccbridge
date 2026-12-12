@@ -1,0 +1,20 @@
+# -*- coding: utf-8 -*-
+"""The argparse parsers of `overview` and `overview watch` (docs/overview.md "Contract: feed");
+`cli_parser.build_parser` calls `add_overview_parsers`."""
+import argparse
+
+from .cli_overview import cmd_overview, cmd_overview_watch
+
+
+def add_overview_parsers(sub):
+    p = sub.add_parser("overview", help="every running plan (cards) and the notable events of all repos, read-only")
+    p.add_argument("--json", action="store_true", help="the feed as JSON (= /api/overview.json)")
+    p.add_argument("--hours", type=float, default=None, metavar="H",
+                   help="events of the last H hours (default: config overview_event_hours)")
+    p.set_defaults(fn=cmd_overview)
+    osub = p.add_subparsers(dest="overview_cmd")
+    w = osub.add_parser("watch", help="for Monitor: one line when something notable happened (severe at once, "
+                        "the rest at most once per overview_batch_min), silent otherwise; one per Mac")
+    w.add_argument("--interval", type=float, default=30, metavar="SECONDS")
+    w.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
+    w.set_defaults(fn=cmd_overview_watch)

@@ -1387,3 +1387,21 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
     ugrep runs other programs with `--filter=EXT:CMD` (one per file, so between two runs it has no child), `-Q` /
     `--query`, `--view`, `--pager`: such a grep is background work in both the tree rule and the text rule
     (`_RUNS_PROG` in `termscan.py`). Tests `-k watch_tree_fork`.
+
+## Token cost (P58, Dec 2026)
+- **Where the money is** (API-equivalent, 28 Nov-12 Dec, 3,478 USD): implementation workers 50% (88% of it on opus; 73%
+  of tasks were created without `--model`), orchestrator panes 28% (an average turn re-reads ~183k tokens; 38% of turns
+  are above 200k), reviews 9%, 1-hour cache writes 33% of all USD. Always-loaded text is paid mostly at the cache-read
+  price (~0.20 USD per million on opus): cutting it saves little. **Levers: model choice and pane context size.**
+  Reports: `~/.ccbridge/reports/ccbridge/token-waste-1212/`.
+- **Idle pane wakes** are spread over every `watch` line kind (907 notifications measured): filtering lines does not cut
+  them, context size does (REQ-30). 23% were mechanics noise: "watch end" (114), usage text from bad `watch` arguments
+  (53), "monitor expired" (44). Arm `watch` with valid arguments.
+- **Prompt-cache TTL:** Claude Code on the subscription writes 1-hour cache; 5 minutes pays only for review jobs (REQ-50
+  inconclusive for workers; REQ-51 adopted for reviews as config `review_prompt_cache_ttl`).
+- **`review_need` counts the untracked outputs** of a read-only task (a 39 MB cache dir read as 126,564 changed lines):
+  a read-only measurement task gets `review skip --why` and finishes `--no-commit`.
+- **Repo notes longer than `termlaunch.OVERRIDE_MAX` are cut silently** at pane start (the end of the notes, the newest
+  part, was never seen by panes). `ccbridge doctor` has a "repo notes" row: keep notes short.
+- **No module-level `assert` in `ccbridge/contract.py`:** an edit of `orchestrator_rules/tokens.md` would make every
+  ccbridge command fail at import. Pin text with tests instead.

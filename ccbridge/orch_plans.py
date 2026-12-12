@@ -216,6 +216,11 @@ def plan_priority(plan_ref, level, ve_words):
     if len(words) < MIN_VE_WORDS:
         raise OrchestratorError(f"refused: a plan's priority is Ve's: --ve-words \"<Ve's words, at least "
                                 f"{MIN_VE_WORDS} characters>\" is required; nothing was changed")
+    from . import overview_relay                     # from the Overview pane: words Ve typed there, verbatim
+    why = overview_relay.priority_words(ve_words)
+    if why:
+        raise OrchestratorError(f"refused: from the Overview pane a priority needs Ve's typed words verbatim: {why}; "
+                                "nothing was changed")
     p = plan_of(plan_ref)
     with jobs.locked(p.p("task.lock")):
         pd = p.data

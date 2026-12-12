@@ -13,7 +13,7 @@ GUIDE = ("Orchestrators of different repos know each other and talk. Who you are
          "raw sample text. Workers cannot send.")
 
 
-MSG_OPTS = {"--re": 1, "--as": 1, "--urgent": 0}       # `orch msg`'s options and how many values each takes
+MSG_OPTS = {"--re": 1, "--as": 1, "--urgent": 0, "--from-ve": 0}     # `orch msg`'s options: values each takes
 
 
 def msg_argv(tail):
@@ -50,7 +50,8 @@ def _when(m):
 
 def _show(m):
     to = ", ".join(t for t in m.get("to") or () if isinstance(t, str))
-    head = (f"{m['id']} {_when(m)} {m.get('from')} -> {to}" + (" URGENT" if m.get("urgent") else "")
+    ve = "Ve via Overview: " if orchestrator.orch_ve_marked(m) else ""     # recomputed: a stored flag is never trusted
+    head = (f"{ve}{m['id']} {_when(m)} {m.get('from')} -> {to}" + (" URGENT" if m.get("urgent") else "")
             + (f" re {m['re']}" if m.get("re") else "") + (" [system]" if m.get("kind") == "system" else ""))
     subj = [f"subject: {orchestrator.orch_named_text(m['subject'])}"] if m.get("subject") else []
     return head + "\n  " + "\n  ".join(subj + (orchestrator.orch_named_text(m.get("text", "")).splitlines() or [""]))
@@ -81,8 +82,14 @@ def cmd_orch_msg(args):
     if not to:
         from .cli_base import UsageError
         raise UsageError("give at least one recipient and the text: orch msg <to>... \"<text>\"")
-    m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent)
-    print(f"{m['id']} sent to {', '.join(m['to'])}")
+    if not getattr(args, "from_ve", False):
+        m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent)
+        print(f"{m['id']} sent to {', '.join(m['to'])}")
+        return 0
+    why = {}
+    m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent, from_ve=True, why=why)
+    print(f"{m['id']} sent to {', '.join(m['to'])}" + ("; marked as Ve's words" if m.get("ve_relay") else
+                                                        f"; not marked as Ve's: {why.get('why') or 'guard failed'}"))
     return 0
 
 
@@ -146,6 +153,8 @@ def add_parser(sub, ap):
     q.add_argument("--re", metavar="MSGID", help="answer this message (same thread; any message of the thread: "
                    "a heads-up that needs your reply is answered so)")
     q.add_argument("--urgent", action="store_true", help="shown in full by tick and marked by watch")
+    q.add_argument("--from-ve", action="store_true", help="the Overview pane: the text is Ve's own words, verbatim; "
+                   "marked as Ve's only when proven by a turn Ve typed there (else sent as information)")
     q.set_defaults(fn=cmd_orch_msg)
     _intermixed(q)
     q = osub.add_parser("inbox", help="your unread messages (marks them read unless --peek)", description=GUIDE)

@@ -3,7 +3,7 @@
    external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
-   This file is the entry, loaded last: Terminal, Eureka and Log pages, render(), keys, start, boot. The rest is in board_*.js
+   This file is the entry, loaded last: Terminal, Overview, Eureka and Log pages, render(), keys, start, boot. The rest is in board_*.js
    (classic scripts sharing `B`, in index.html's order: base, data, model, then the app's parts core, parts, repo,
    plan, dialog). */
 (function () {
@@ -86,6 +86,63 @@
       return true;
     }
 
+    // ---- #/overview: overview_tab.js (loaded on the first visit, after term.js: it reuses its parts) owns O.host.
+    // The feed (GET /api/overview.json, ETag / 304) is read here while the board is open, every OV_MS on the tab and
+    // OV_IDLE_MS elsewhere: its `running` is the tab's count (S.overviewRunning, else runs.json's B.runningPlans), its
+    // document goes to the tab (a 304 or the same text: nothing redrawn). Only with the tab's loader (index.html's boot).
+    const OV_MS = 5000;
+    const OV_IDLE_MS = 15000;
+    let O = null;
+    let Ofail = false;
+    let Oloading = false;
+    S.overviewRunning = null;
+    const OV = { timer: null, busy: false, etag: null, text: null, doc: null, on: false };
+    function loadOverview() {
+      if (O || Ofail || Oloading) return;
+      if (!env.loadOverview) { Ofail = true; return; }
+      Oloading = true;
+      Promise.resolve().then(env.loadOverview).then((mod) => {
+        if (!mod || typeof mod.createOverview !== "function") throw new Error("no createOverview");
+        O = mod.createOverview(Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch,
+          setTimeout: env.setTimeout, clearTimeout: env.clearTimeout, now: env.now }));
+        if (OV.doc) O.feed(OV.doc);
+      }).catch(() => { Ofail = true; }).then(() => { Oloading = false; S.dirty = true; render(); });
+    }
+    function overviewStop() { if (OV.timer !== null) { env.clearTimeout(OV.timer); OV.timer = null; } }
+    function overviewPoll() {
+      overviewStop();
+      if (!env.loadOverview || S.stopped || doc.hidden || OV.busy) return;
+      OV.busy = true;
+      env.fetch("/api/overview.json", { headers: OV.etag ? { "If-None-Match": OV.etag } : {}, cache: "no-store",
+        credentials: "same-origin", redirect: "error" }).then(async (res) => {
+        if (res.status === 304) return;
+        if (res.status !== 200) throw new Error("HTTP " + res.status);
+        const text = await res.text();
+        OV.etag = res.headers && res.headers.get ? res.headers.get("ETag") : null;
+        if (text === OV.text) return;
+        const j = JSON.parse(text);
+        if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("not a feed");
+        OV.text = text;
+        OV.doc = j;
+        const n = Number.isInteger(j.running) && j.running >= 0 ? j.running : null;
+        if (n !== S.overviewRunning) { S.overviewRunning = n; S.dirty = true; }
+        if (O) O.feed(j);
+      }).catch(() => {}).then(() => {                // an error keeps what the tab and the label had
+        OV.busy = false;
+        render();
+        if (!S.stopped && !doc.hidden) OV.timer = env.setTimeout(overviewPoll, S.route.view === "overview" ? OV_MS : OV_IDLE_MS);
+      });
+    }
+    /** true when the Overview view is on the page (else the caller renders the loading / failure note). */
+    function overviewPage(page) {
+      loadOverview();
+      if (!O) return false;
+      setClass(page, "tpage");
+      if (page.childNodes.length !== 1 || page.childNodes[0] !== O.host) page.replaceChildren(O.host);
+      O.show();
+      return true;
+    }
+
     // ---- #/logs[/<stream>[/<key>]]: logs.js (env.logs, its own script tag) owns L.host, like T.host above
     let L = null;
     function logsPage(page) {
@@ -111,13 +168,19 @@
       }
       if (r.view === "terminal" && r.term) S.lastTerm = r.term;
       if (r.view === "eureka") S.lastEureka = r.eureka;
+      if ((r.view === "overview") !== OV.on) {         // entering the tab: the feed read at once, then at its pace
+        OV.on = r.view === "overview";
+        if (OV.on && !OV.busy) overviewPoll();
+      }
       renderTop();
       const page = $("page");
       if (L && r.view !== "logs") L.hide();             // before the Terminal branch returns: no log poll behind it
       if (E && r.view !== "eureka") E.hide();          // the same: its poll and sockets stop with the tab
+      if (O && r.view !== "overview") O.hide();        // its pane socket and pane-state poll too (the feed poll stays)
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
       if (r.view === "eureka" && eurekaPage(page)) { renderDlg(); return; }
+      if (r.view === "overview" && overviewPage(page)) { renderDlg(); return; }
       if (r.view === "logs") S.lastLog = { stream: r.logStream, key: r.logKey };
       if (r.view === "logs" && logsPage(page)) { renderDlg(); return; }
       A.reuseBegin();
@@ -127,7 +190,10 @@
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
       else if (r.view === "logs") { next.className = "tpage"; next.append(keyed(empty("The log view could not be loaded (/web/logs.js)."), "lload")); }
-      else if (r.view === "eureka") {
+      else if (r.view === "overview") {
+        next.className = "tpage";
+        next.append(keyed(empty(Ofail ? "The Overview view could not be loaded (/web/overview_tab.js)." : "Loading Overview…"), "oload"));
+      } else if (r.view === "eureka") {
         next.className = "tpage";
         next.append(keyed(empty(Efail ? "The Eureka view could not be loaded (/web/eureka_tab.js)." : "Loading Eureka…"), "eload"));
       } else if (r.view === "terminal") {
@@ -167,7 +233,7 @@
       }
       const tag = t && t.tagName ? String(t.tagName).toUpperCase() : "";
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (S.route.view === "terminal" || S.route.view === "eureka" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
+      if (S.route.view === "terminal" || S.route.view === "eureka" || S.route.view === "overview" || S.route.view === "logs") return;   // keys there belong to the panes / the Log tab
       if (e.key === "/") { e.preventDefault(); f.focus(); return; }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
@@ -184,14 +250,16 @@
       doc.addEventListener("click", onDocClick);
       startHistory();
       doc.addEventListener("visibilitychange", () => {
-        if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; } else pollSoon();
+        if (doc.hidden) { if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; overviewStop(); }
+        else { pollSoon(); overviewPoll(); }
       });
       win.addEventListener("hashchange", applyRoute);
       win.addEventListener("popstate", onPopState);
       applyRoute();
       tick();
+      overviewPoll();
     }
-    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; }
+    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; overviewStop(); }
     Object.assign(A, { giveSecret, render });
     return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, shownNow: A.shownNow, state: S };
   }
@@ -202,7 +270,8 @@
     return;
   }
   // the Terminal and Eureka tabs' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects)
-  const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/eureka_tab.js"];
+  const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/eureka_tab.js",
+    "/web/overview_tab.js"];
   const assets = new Map();
   function loadAsset(url) {
     if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));
@@ -223,6 +292,7 @@
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
     loadEureka: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/eureka_tab.js")).then(() => window.ccbEureka),
+    loadOverview: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/overview_tab.js")).then(() => window.ccbOverview),
     logs: window.ccbLogs, control: window.ccbControl,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),

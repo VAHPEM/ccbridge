@@ -34,6 +34,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .nav a,.subnav a{display:flex;gap:8px;align-items:center;padding:8px 12px;color:var(--fg);border-bottom:2px solid transparent}
 .nav a:hover,.subnav a:hover{text-decoration:none;background:var(--hover);border-radius:6px 6px 0 0}
 .nav a.on,.subnav a.on{border-bottom-color:#f78166;font-weight:600}
+.nav a.hot .c{background:var(--run);color:var(--bg);font-weight:700}
 .nav .c,.subnav .c,.bh .c{background:var(--bd);border-radius:2em;padding:0 7px;font-size:12px;font-weight:500}
 .subnav{display:flex;gap:4px;border-bottom:1px solid var(--bd);margin-bottom:16px}
 .banner{background:#f851491a;border-bottom:1px solid var(--bad);color:var(--bad);padding:6px 32px;font-size:13px}

@@ -118,9 +118,18 @@ class OverviewFeedCards(Base):
         self.assertIsNone(b["owner_pane"])                                  # an app: owner
         self.assertEqual((b["next"], b["waiting"]), ("", ""))
         for c in d["cards"]:
-            self.assertEqual(set(c), {"repo", "repo_key", "plan", "short", "title", "owner", "owner_pane", "steps",
+            self.assertEqual(set(c), {"repo", "repo_key", "plan", "run", "short", "title", "owner", "owner_pane", "steps",
                                       "current", "next", "waiting", "updated", "active", "idle_reason"})
             self.assertEqual((c["active"], c["idle_reason"]), (True, ""))
+
+    def test_card_run_is_the_runs_json_id_of_an_adopted_run(self):
+        """`run` = the board's plan page id (webparts: the run folder's name under beacon_runs, else the task id)."""
+        self.cfg["beacon_runs"] = str(self.runs)
+        self.plan("t1-a", "repoA", owner="app:cowork", **{"beacon_" + "run": str(self.runs / "adopted-run")})
+        self.plan("t2-b", "repoB", problems=["todo"], owner="app:cowork")              # made by `plan new`: same name
+        self.plan("t3-c", "repoB", owner="app:cowork", **{"beacon_" + "run": str(self.tmp / "elsewhere" / "r")})
+        self.assertEqual([(c["plan"], c["run"]) for c in self.build()["cards"]],
+                         [("t1-a", "adopted-run"), ("t2-b", "t2-b"), ("t3-c", "t3-c")])
 
     def test_active_orphaned_plan_no_job_not_counted(self):
         """Real home: a plan orphaned for days (owner legacy-unknown, no job) is paused, not running; listed last."""

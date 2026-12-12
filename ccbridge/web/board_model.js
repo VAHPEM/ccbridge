@@ -218,6 +218,7 @@
       r.term = validProject(parts[1]) ? parts[1] : null;
       return r;
     }
+    if (parts[0] === "overview" && parts.length === 1) { r.view = "overview"; return r; }
     if (parts[0] === "eureka" && parts.length <= 2) {
       r.view = "eureka";
       r.eureka = validProject(parts[1]) ? parts[1] : null;
@@ -286,6 +287,7 @@
   function routeHash(r) {
     const e = encodeURIComponent;
     if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
+    if (r.view === "overview") return "#/overview";
     if (r.view === "eureka") return "#/eureka" + (validProject(r.eureka) ? "/" + e(r.eureka) : "");
     if (r.view === "logs") {
       const st = LOG_STREAM_RE.test(str(r.logStream)) ? r.logStream : "";
@@ -378,8 +380,18 @@
       title: ws.map((w) => w.text || w.code).join("\n") };
   }
 
+  /** The Overview tab's count from runs.json (the label until the feed answers, docs/overview.md "Contract: web tab"):
+   *  open plans whose steps are not all closed (none yet counts, as overview_feed.running), less the orphaned ones
+   *  (owner gone) unless a task of theirs runs, as the feed's `active`. The feed's own `running` wins once read. */
+  function runningPlans(runs) {
+    const busy = new Set();
+    for (const r of runs) if (r.kind !== "plan" && isRunning(r) && planOf(r)) busy.add(planOf(r));
+    return runs.filter((r) => r.kind === "plan" && r.open && !(r.total > 0 && r.done >= r.total) &&
+      (!r.orphan || busy.has(r.id))).length;
+  }
+
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
+    handlingChip, isCliHint, runningPlans, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

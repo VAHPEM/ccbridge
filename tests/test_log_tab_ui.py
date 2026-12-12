@@ -162,16 +162,16 @@ def test_log_tab_ui_board_tab_streams_and_text_only(data):
       await t.timers.fire(); await t.timers.fire();
       const away = logFetch() - n;
       await t.go("#/r/ccbridge");
-      const back = tabs()[3];                            // the tab link remembers the last log
+      const back = tabs()[4];                            // the tab link remembers the last log
       t.win.location.hash = back[1]; t.win.fire("hashchange"); await t.settle();   // no timer fired: the open's own reads
       const again = logFetch() - n;
       return {home, onLogs, side, heads, first: rows[0], last: rows[rows.length - 1], count: rows.length, xss, bad, away, back, again,
               filterCls: t.$("filter").className};
     """, data)
     k, mk = data["key"], data["mkey"]
-    assert out["home"][2] == ["Eureka", "#/eureka", "", None]   # Repositories / Terminal / Eureka / Log
-    assert out["home"][3] == ["Log", "#/logs", "", None]
-    assert out["onLogs"][3] == ["Log", f"#/logs/claude/{k}", "on", "page"]
+    assert out["home"][3] == ["Eureka", "#/eureka", "", None]   # Repositories / Overview / Terminal / Eureka / Log
+    assert out["home"][4] == ["Log", "#/logs", "", None]
+    assert out["onLogs"][4] == ["Log", f"#/logs/claude/{k}", "on", "page"]
     assert out["onLogs"][0][2] == "" and out["onLogs"][0][3] is None
     assert out["heads"] == ["Claude · myrepo ▾", "Mast ▾", "Orchestrators ▾"]     # dropdowns on top (no left column)
     assert out["side"] == [["myrepo250", f"#/logs/claude/{k}"], ["mastrepo3", f"#/logs/mast/{mk}"],

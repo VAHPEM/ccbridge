@@ -253,15 +253,16 @@ class EurekaTabUI(unittest.TestCase):
           await t.go("#/eureka");
           const on = t.tabs();
           await t.go("#/eureka/mast");
-          const picked = [t.tabs()[2], t.page().byClass("esel")[0].value];
+          const picked = [t.tabs()[3], t.page().byClass("esel")[0].value];
           await t.go("#/r/ccbridge");
-          const back = t.tabs()[2];
+          const back = t.tabs()[3];
           const routes = ["#/eureka", "#/eureka/mast", "#/eureka/a/b"].map((h) => { const r = B.parseRoute(h); return [r.view, r.eureka, B.routeHash(r)]; });
           return {home, on, picked, back, routes, gets: t.gets()};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on", "page"], ["Terminal", "#/terminal", "", None],
+        self.assertEqual(out["home"], [["Repositories7", "#/", "on", "page"], ["Overview2", "#/overview", "hot", None],
+                                       ["Terminal", "#/terminal", "", None],
                                        ["Eureka", "#/eureka", "", None], ["Log", "#/logs", "", None]])
-        self.assertEqual(out["on"][2], ["Eureka3", "#/eureka", "on", "page"])      # 3 live: carol waits for her open
+        self.assertEqual(out["on"][3], ["Eureka3", "#/eureka", "on", "page"])      # 3 live: carol waits for her open
         self.assertEqual(out["on"][0][2:], ["", None])
         self.assertEqual(out["picked"], [["Eureka3", "#/eureka/mast", "on", "page"], "mast"])
         self.assertEqual(out["back"], ["Eureka3", "#/eureka/mast", "", None])       # the tab keeps the last repo

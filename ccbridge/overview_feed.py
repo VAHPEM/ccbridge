@@ -256,6 +256,7 @@ def plans(now, since, reqs, busy=frozenset(), cfg=None):
     alive, or a task of it (`busy`: a live job, a merge queued / running)."""
     from . import orch_owner
     cards, events, kids, owned = [], [], {}, []
+    root = os.path.normpath(config.expand((cfg or {}).get("beacon_runs") or config.DEFAULTS["beacon_runs"]))  # runs.json
     for t in tasks.all_tasks():
         d = webread.read_json(str(t.p("task.json")))
         if isinstance(d, dict) and isinstance(d.get("plan"), str):
@@ -283,7 +284,7 @@ def plans(now, since, reqs, busy=frozenset(), cfg=None):
         own = _owner(t, d)
         counts = webread.graph_counts(g)
         upd = max([x for x in (_mtime(t.p("task.json")), _mtime(gpath) if gpath else None, made) if x], default=0.0)
-        cards.append({"repo": repo, "repo_key": key, "plan": tid, "short": plan or tid,
+        cards.append({"repo": repo, "repo_key": key, "plan": tid, "run": webparts.run_name(d, root) or tid, "short": plan or tid,
                       "title": text(d.get("title")), "owner": text(own), "owner_pane": owner_pane(own, repo, key),
                       "steps": {"done": counts["done"] or 0, "total": counts["total"] or 0}, "current": current(g),
                       "next": orch_owner.next_text(d), "waiting": waiting(tid, d, g, reqs), "updated": upd})

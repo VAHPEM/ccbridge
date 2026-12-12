@@ -113,7 +113,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   (only your own ids; REQ events only: `watch --req REQ-<n>`). It prints ONE line per event that needs you (open
   question, candidate to verify, proposed problem, job ended / needs orchestrator, stall, task done), never the same
   event twice in one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
-  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops. Monitor is session-scoped: re-arm it after a resume or restart (your notes say which ids); a new watch
+  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops. Monitor is session-scoped: re-arm it after a resume or restart; a new watch
   replays pending and done lines: check your notes first.
   Stop it before the final report. Arm it unfiltered (no `| grep`): a filtered one is not seen as armed on restart.
 - `ccbridge log --kind merge|decision|problem|milestone|needs-ve MSG` (progress hidden): plain English
@@ -144,7 +144,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `ccbridge stop <job>`: a job gone wrong. `ccbridge board`: every task (problems, `q`, `v`, job, context); act on your own rows.
 - **A token-audit follow-up task of your repo is yours** (`held`, item `audit-followup`): read its spec (only
   CLAUDE.md / docs / rules / config text), start it with `task continue`, verify and finish it like any task;
-  Ask-Ve items wait.
+  Ask-Ve items wait for Ve.
 
 ## 5. Review and finish
 - Check it yourself: in the workdir re-run EVERY verify (later edits break done ones;

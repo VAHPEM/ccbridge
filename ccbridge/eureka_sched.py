@@ -7,13 +7,16 @@
 `eureka_guard.guard_lock` -> the pane's):
 1. `want`: per repo the owners (None = shared, pane 7) with >= 1 open REQ, ordered by their oldest open REQ
    (`created_ts`, else `created`; ties by REQ number): FIFO among owners.
-2. `live`: the listed Eureka pids per repo (`eureka_ids.open_pids`: state.json, dir named by (key, owner)).
+2. `live`: the listed Eureka pids per repo (`eureka_ids.open_pids`: state.json, dir named by (key, owner)) whose host
+   runs (`termsess.host_alive` True, or None: `ps` could not look). One whose host is gone while state.json says running (a
+   reboot or crash) takes no slot and is reopened in step 4 (`_panes`); a recorded end (exited, stopped) is not retried.
 3. Close: a live pid whose owner has no open REQ closes at once when another owner of the repo waits for a slot,
    else once idle for `eureka_pane.IDLE_CLOSE` (`eureka_pane._busy`, rechecked right before the POST).
 4. Open, in `want` order, owners without a live pid: waits on `limit (N/M Eurekas of <repo>)` (`max_of`), on
    `memory (<why>)` (`bootinfo.memory_ok` not True; None = could not look = wait; read again before each open) or on
    wiring (`eureka_pane.ensure_open` -> `eureka_guard`); at most `OPEN_PER_ROUND` opens a round. Running Eurekas
-   are never closed for memory. Wiring: the first owner to pass those checks gets the repo's one marker from
+   are never closed for memory. Such a reopen also waits while this boot's pane restore is held or waits
+   (`termrestore.status()`: `pane restore (<why>)`, `_restore_hold`); a first open or `eureka open` does not. Wiring: the first owner to pass those checks gets the repo's one marker from
    `ensure_open` and nobody opens; once it is gone the waiting Eurekas open through the same checks (no retry).
 Each (repo, owner) wait reason that changes is logged once (`logs.write`; state `<home>/eureka/sched.json`).
 Until the role gate knows owners (`eureka_ids.gate_ready`) every REQ is the shared Eureka's, as before.
@@ -104,14 +107,46 @@ def _want(docs, real=None):
     return {rp: [(o, k[2]) for o, k in sorted(d.items(), key=lambda x: x[1])] for rp, d in best.items()}
 
 
-def _live(real=None):
-    """{real repo: {pid: launch time}} of the listed Eurekas."""
-    out = {}
+def _panes(real=None):
+    """({real repo: {pid: launch time}} of the listed Eurekas whose host runs, or `ps` cannot tell; the same of those
+    whose host is gone while state.json still says running (`termsess.host_alive` False: a reboot or crash left it)):
+    the round reopens those, and they take no slot. A recorded end (exited, stopped) counts as live: never retried."""
+    from . import termsess, webterm
+    live, dead = {}, {}
     for rp, pid, launched in eureka_ids.open_pids():
         r = os.path.realpath(rp)
-        if real is None or r == real:
-            out.setdefault(r, {})[pid] = launched
-    return out
+        if real is not None and r != real:
+            continue
+        try:
+            d = termsess.pane_path(webterm.repo_key(rp), pid)
+            st = termsess.read_state(d)                    # a recorded end (exited, stopped) stays: no loop
+            gone = st.get("state") == "running" and termsess.host_alive(st, d) is False
+        except (ValueError, OSError):
+            gone = False                                   # could not look: counts as running
+        (dead if gone else live).setdefault(r, {})[pid] = launched
+    return live, dead
+
+
+def _live(real=None):
+    """{real repo: {pid: launch time}} of the listed Eurekas whose host runs (or `ps` cannot tell)."""
+    return _panes(real)[0]
+
+
+def _restore_hold(now=None):
+    """Why this boot's pane restore keeps panes stopped (`termrestore.status()`: held, its hold window, or what it
+    waits for: boot loop, memory, ...), as `pane restore (<why>)`, or None. A failed read waits too."""
+    from . import termrestore
+    try:
+        s = termrestore.status()
+    except Exception as e:  # noqa: BLE001 - could not look = wait
+        return f"pane restore (could not look: {type(e).__name__}: {e})"
+    held, hu, w = s.get("held"), s.get("hold_until"), s.get("waiting")
+    now = time.time() if now is None else now
+    if isinstance(held, dict):
+        return f"pane restore (held: {held.get('why') or 'by ' + str(held.get('by'))}; {termrestore.CCB} --go)"
+    if isinstance(hu, (int, float)) and now < hu:
+        return f"pane restore (hold window until {time.strftime('%H:%M', time.localtime(hu))})"
+    return f"pane restore ({w})" if w else None
 
 
 def _name(rp, pid=eureka_ids.SHARED):
@@ -145,11 +180,12 @@ def _limit(rp, n, mx):
 
 
 # --- the read-only reason -------------------------------------------------------------------------------------
-def why(cfg, repo, owner, docs=None, live=None, memory=None):
+def why(cfg, repo, owner, docs=None, live=None, memory=None, dead=None):
     """Why the Eureka of `owner` (None = shared) for `repo` does not run now, or None (it runs, has no open REQ, or
     may open): "wiring (<text>)", "limit (N/M Eurekas of <repo>)" (the owners ahead of it in FIFO order take the free
-    slots first), "memory (<why>)". Read-only. `docs` / `live` / `memory` (a callable -> reason or None): a caller
-    asking for many owners reads them once."""
+    slots first), "pane restore (<why>)" (its host is gone and this boot's restore waits: `_restore_hold`),
+    "memory (<why>)". Read-only. `docs` / `live` / `dead` (`_panes`) / `memory` (a callable -> reason or None): a
+    caller asking for many owners reads them once."""
     from . import eureka_guard
     real = os.path.realpath(os.path.expanduser(str(repo or "")))
     if owner is not None and not eureka_ids.gate_ready():
@@ -166,6 +202,9 @@ def why(cfg, repo, owner, docs=None, live=None, memory=None):
     mx = max_of(cfg)
     if len(have) + len(ahead) >= mx:
         return f"limit ({len(have)}/{mx} Eurekas of {_name(real)})"
+    hold = _restore_hold()
+    if hold and eureka_ids.of_owner(owner) in (_panes(real)[1] if dead is None else dead).get(real, {}):
+        return hold
     return (memory or _memory)(cfg)
 
 
@@ -248,9 +287,11 @@ def _wired(rp, waiting, marks, status):
     return True
 
 
-def _repo_round(cfg, rp, order, have, now, marks, budget, lines, waits, status):
+def _repo_round(cfg, rp, order, have, now, marks, budget, lines, waits, status, dead=None):
     """One repo's closes and opens. `marks`: `_markers`' pair. `budget`: [opens left this round]. `waits`: {(rp, owner):
-    (reason, kind)} filled. `status`: {owner: line text after "<label>: "} of this repo."""
+    (reason, kind)} filled. `status`: {owner: line text after "<label>: "} of this repo. `dead`: {pid: launch time}
+    of its listed Eurekas whose host is gone (`_panes`): no slot; reopened, after `_restore_hold`."""
+    dead = {} if dead is None else dead
     from . import eureka_pane as ep
     marks, ended = marks
     for pid in have:
@@ -261,20 +302,25 @@ def _repo_round(cfg, rp, order, have, now, marks, budget, lines, waits, status):
             status[o] = "already running"
     waiting = [o for o, _ in order if eureka_ids.of_owner(o) not in have]
     mx = max_of(cfg)
-    for pid, launched in sorted(have.items(), key=lambda x: str(x[0])):
+    for pid, launched in sorted(list(have.items()) + list(dead.items()), key=lambda x: str(x[0])):
         if pid in wanted:
             continue
         press = bool(waiting) and len(have) >= mx
         if not press and ep._busy(rp, launched, now, pid):
             continue
         if _close(cfg, rp, pid, launched, now, press, lines):
-            del have[pid]
+            have.pop(pid, None), dead.pop(pid, None)
     if _wired(rp, waiting, marks, status):
         return
-    memory = None
+    memory, hold = None, _ANY
     for o in waiting:
         pid = eureka_ids.of_owner(o)
         limit = _limit(rp, len(have), mx)
+        if not limit and pid in dead:                       # a reopen waits for this boot's pane restore
+            hold = _restore_hold(now) if hold is _ANY else hold
+            if hold:
+                waits[(rp, o)], status[o] = (hold, "pane restore"), "waiting: " + hold
+                continue
         reason = (limit, limit) if limit else memory
         if reason is None and budget[0] <= 0:
             status[o] = f"waiting: queue (at most {OPEN_PER_ROUND} opens a round; the next tick opens it)"
@@ -346,11 +392,12 @@ def round(cfg, repo=None, now=None, owner=_ANY):    # noqa: A001 - the design's 
         return []                                          # nothing to do: a round creates nothing
     lines, waits, budget, status = [], {}, [OPEN_PER_ROUND], {}
     with lock():
-        want, live = _want(_reqs(), real), _live(real)
+        want, (live, dead) = _want(_reqs(), real), _panes(real)
         marks = _markers(want, real, lines)
-        for rp in sorted(set(want) | set(live)):
+        for rp in sorted(set(want) | set(live) | set(dead)):
             st = {}
-            _repo_round(cfg, rp, want.get(rp, []), live.get(rp, {}), now, marks, budget, lines, waits, st)
+            _repo_round(cfg, rp, want.get(rp, []), live.get(rp, {}), now, marks, budget, lines, waits, st,
+                        dead.get(rp, {}))
             if rp == real:
                 status = st
         _note_waits(waits, real)

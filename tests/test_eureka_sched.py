@@ -12,9 +12,10 @@ import time
 import pytest
 
 from ccbridge import (bootinfo, eureka_ids, eureka_pane, eureka_sched, eureka_store as store, jobs,
-                      orch_base, orch_reqs, orch_reqtasks, termrecord, termsess, webterm)
+                      orch_base, orch_reqs, orch_reqtasks, termrecord, termrestore, termsess, webterm)
 
 MEM_OK = (True, "swap free 9000 MB, memory free 50%")
+REAL_HOST_ALIVE = termsess.host_alive                       # before the fixture fakes it
 
 
 class Env:
@@ -33,6 +34,10 @@ def env(tmp_path, monkeypatch):
     e.real = os.path.realpath(e.repo)
     e.cfg = {"eureka_max": 6}
     monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg: e.mem[0])
+    e.host = {}                                                   # pane dir name -> host_alive (default: runs)
+    monkeypatch.setattr(termsess, "host_alive", lambda st, d: e.host.get(d.name, True))
+    e.restore = {}                                                # this boot's `termrestore.status()`
+    monkeypatch.setattr(termrestore, "status", lambda: e.restore)
 
     def ensure_open(cfg, repo, pid=eureka_ids.SHARED):        # a fake host: its pane dir becomes listed
         real = os.path.realpath(repo)
@@ -40,6 +45,7 @@ def env(tmp_path, monkeypatch):
         d.mkdir(parents=True, exist_ok=True)
         jobs.write_json(d / "role.json", dict({"role": "eureka", "repo": real}, **eureka_ids.owner_field(pid)))
         jobs.write_json(d / "state.json", {"repo": real, "state": "running"})
+        e.host.pop(d.name, None)                                  # a new host runs
         e.opened.append(pid)
         return "running"
 
@@ -397,3 +403,102 @@ def test_wiring_while_waiting_on_memory_is_signalled(env, monkeypatch):
     env.mem[0] = MEM_OK
     eureka_sched.round(env.cfg)                                                 # memory back: the open marks
     assert len(guard.waiting_pids()) == 1 and sigs() == ["req:wiring"]
+
+
+# ------------------------------------------------------------------------------------------------- a Mac restart
+def _host(env, owner, alive):
+    """The host of the owner's listed Eureka: True runs, False gone (a reboot left its state.json), None `ps` failed."""
+    env.host[termsess.pane_path(webterm.repo_key(env.real), eureka_ids.of_owner(owner)).name] = alive
+
+
+def test_eureka_dead_host_reopened(env):
+    """A listed Eureka whose host died is reopened by the round, takes no slot meanwhile; why() agrees."""
+    cfg = dict(env.cfg, eureka_max=1)
+    req(env, "REQ-1", "app:a")
+    eureka_sched.round(cfg)
+    _host(env, "app:a", False)
+    assert eureka_sched._live(env.real) == {} and eureka_sched.why(cfg, env.real, "app:a") is None
+    assert eureka_sched.round(cfg) == ["Eureka of owner app:a: running"]        # the slot is free: reopened
+    assert env.opened == ["e:app:a", "e:app:a"] and live(env) == pids("app:a")
+    assert eureka_sched.round(cfg) == [] and len(env.opened) == 2               # runs again: nothing more
+
+
+def test_eureka_dead_host_ps_unknown_not_reopened(env):
+    """`ps` cannot tell (None): could not look, so it counts as running (a slot, no reopen); a gone one beside it
+    reopens."""
+    cfg = dict(env.cfg, eureka_max=2)
+    for n, o in enumerate(("app:a", "app:b"), 1):
+        req(env, f"REQ-{n}", o, ts=100.0 + n)
+    eureka_sched.round(cfg)
+    _host(env, "app:a", None)
+    _host(env, "app:b", False)
+    req(env, "REQ-3", "app:c", ts=200.0)
+    assert eureka_sched.why(cfg, env.real, "app:a") is None
+    assert eureka_sched.why(cfg, env.real, "app:c") == "limit (1/2 Eurekas of repo)"   # b reopens first (FIFO)
+    lines = eureka_sched.round(cfg)
+    assert "Eureka of owner app:b: running" in lines and env.opened[2:] == ["e:app:b"]   # a: never reopened
+    assert eureka_sched.why(cfg, env.real, "app:c") == "limit (2/2 Eurekas of repo)"
+
+
+def test_eureka_dead_host_alive_unchanged(env):
+    """A running host is left alone (no second open); only the gone one beside it reopens."""
+    for n, o in enumerate(("app:a", "app:b"), 1):
+        req(env, f"REQ-{n}", o, ts=100.0 + n)
+    eureka_sched.round(env.cfg)
+    _host(env, "app:a", True)
+    _host(env, "app:b", False)
+    assert eureka_sched.round(env.cfg) == ["Eureka of owner app:b: running"]
+    assert env.opened == ["e:app:a", "e:app:b", "e:app:b"]
+    assert orch_reqs._open_pane(env.cfg, env.real, owner="app:a") == "Eureka of owner app:a: already running"
+
+
+def test_eureka_exited_not_reopened_every_round(env, monkeypatch):
+    """Review F1: a recorded end (its Claude Code exited at once, or Stop all: state exited / stopped) is not a
+    reboot's dead host: with the real `host_alive` it is not reopened round after round; it keeps its slot."""
+    monkeypatch.setattr(termsess, "host_alive", REAL_HOST_ALIVE)
+    cfg = dict(env.cfg, eureka_max=1)
+    req(env, "REQ-1", "app:a", ts=100.0)
+    eureka_sched.round(cfg)
+    req(env, "REQ-2", "app:b", ts=200.0)
+    d = termsess.pane_path(webterm.repo_key(env.real), eureka_ids.of_owner("app:a"))
+    for state in ("exited", "stopped"):
+        jobs.write_json(d / "state.json", {"repo": env.real, "state": state, "host_pid": 999999})
+        for _ in range(3):
+            eureka_sched.round(cfg)
+        assert env.opened == ["e:app:a"] and list(eureka_sched._live(env.real)[env.real]) == ["e:app:a"]
+        assert eureka_sched.why(cfg, env.real, "app:b") == "limit (1/1 Eurekas of repo)"
+
+
+def test_eureka_boot_hold_waits_while_held_or_waiting(env, monkeypatch):
+    """This boot's pane restore held / in its hold window / waiting: the reopen waits, why() names it, one Log line
+    per reason; a first open and `eureka open` by hand do not wait."""
+    monkeypatch.setattr(orch_reqs.worktree, "is_repo", lambda p: True)
+    req(env, "REQ-1", "app:a", ts=100.0)
+    eureka_sched.round(env.cfg)
+    _host(env, "app:a", False)
+    held = "pane restore (held: held by ve; ~/ccbridge/bin/ccbridge term restore --go)"
+    for restore, want in (({"held": {"by": "ve", "ts": 1.0, "why": "held by ve"}}, held),
+                          ({"hold_until": time.time() + 600}, "pane restore (hold window until "),
+                          ({"waiting": "boot loop (3 boots); --go starts them"},
+                           "pane restore (boot loop (3 boots); --go starts them)")):
+        env.restore = restore
+        assert eureka_sched.why(env.cfg, env.real, "app:a").startswith(want)
+        assert eureka_sched.round(env.cfg, env.real, owner="app:a")[-1].startswith("Eureka of owner app:a: waiting: " + want)
+        assert env.opened == ["e:app:a"]
+    assert len([m for m in log_lines(env) if "waits: pane restore (" in m]) == 1
+    req(env, "REQ-2", "app:b", ts=200.0)                                         # never opened: not a reopen
+    assert eureka_sched.round(env.cfg) == ["Eureka of owner app:b: running"]
+    assert orch_reqs.eureka_open(env.cfg, str(env.repo), owner="app:a") == "Eureka of owner app:a: running"
+
+
+def test_eureka_boot_hold_opens_once_clear(env):
+    """Once restore is clear (`term restore --go`: held gone, nothing waiting) the reopen goes ahead."""
+    req(env, "REQ-1", "app:a")
+    eureka_sched.round(env.cfg)
+    _host(env, "app:a", False)
+    env.restore = {"held": {"by": "termrestore", "ts": 1.0, "why": "memory low for 30 min"}, "waiting": "x"}
+    eureka_sched.round(env.cfg)
+    assert env.opened == ["e:app:a"]
+    env.restore = {"held": None, "hold_until": None, "waiting": None, "queue": []}
+    assert eureka_sched.why(env.cfg, env.real, "app:a") is None
+    assert eureka_sched.round(env.cfg) == ["Eureka of owner app:a: running"] and len(env.opened) == 2

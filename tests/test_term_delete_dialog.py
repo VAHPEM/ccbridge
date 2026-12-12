@@ -95,7 +95,7 @@ class TestDeleteDialogPage(unittest.TestCase):
         out = run_node("""
           const t = await H.boot({hash: "#/terminal/mast"});
           """ + PICK + """
-          const nav = () => t.$("nav").childNodes.map((a) => a.textContent)[1];
+          const nav = () => t.$("nav").childNodes.map((a) => a.textContent)[2];
           const before = nav();
           row("ccbridge").byClass("tdel")[0].click(); await t.settle();
           okBtn().click(); await t.settle(); await t.settle();

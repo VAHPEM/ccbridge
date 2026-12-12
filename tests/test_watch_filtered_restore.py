@@ -280,6 +280,26 @@ def test_watch_tree_not_launcher_lookalikes_stay_background_work(monkeypatch):
     assert _bg(monkeypatch, got) == "background command running"
 
 
+def test_watch_tree_zombie_helper_beside_the_watch_is_the_watch(monkeypatch):
+    # macOS `ps` shows a finished, not yet reaped `sleep 5` of the until-loop as `(sleep)` (seen live)
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(202, 200, "(sleep)")],
+                  [(203, 200, UNTIL_PS), (204, 203, "(sleep)")],                         # under a fork of the shell
+                  [(202, 200, "(grep)"), (205, 200, "(tail)")]):
+        assert _bg(monkeypatch, base + extra) == "", extra
+        assert _scan(monkeypatch, base + extra)["watch"] == [200], extra
+
+
+def test_watch_tree_zombie_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(202, 200, "(make)")], [(202, 200, "()")], [(202, 200, "(sleep 5)")],
+                  [(202, 200, "((sleep))")], [(202, 200, "(/bin/sleep)")],
+                  [(202, 200, "(sleep)"), (302, 202, "make")]):                           # a helper with a child
+        assert _bg(monkeypatch, base + extra) == "background command running", extra
+    no_watch = [(100, 1, "c"), (200, 100, UNTIL_PS), (202, 200, "(sleep)")]
+    assert _bg(monkeypatch, no_watch) == "background command running"
+
+
 class _T:
     def __init__(self, tid, owner, status="running", mode="task"):
         self.id, self.data, self._st = tid, {"owner": owner, "mode": mode}, status

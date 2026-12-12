@@ -131,10 +131,18 @@ def _runs_only_helpers(command):
     return True
 
 
+def _prog(c):
+    """The program's basename of command line `c`; a bare `(name)` (macOS `ps`: a zombie, or arguments it cannot read)
+    is `name`. Anything else in parentheses (`(sleep 5)`, `((sleep))`, `()`) stays as it is: no `_SHORT` name."""
+    m = re.fullmatch(r"\(([^()/\s]+)\)", c)
+    return m.group(1) if m else (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1]
+
+
 def _tree_watch(pid, kids, cmd):
     """Is the live subtree of shell `pid` at least one watch (a `-m ccbridge watch` python, or its `sh .../ccbridge
     watch` launcher before exec) whose own whole subtree is the watch's (its ledger reader, forks, `ps`: not judged),
-    every other process a short helper (`_SHORT`, by the program's basename) with no child, or a fork of the shell (a
+    every other process a short helper (`_SHORT`, by the program's basename, or an unreaped or unreadable one that `ps`
+    shows as a bare `(name)`, e.g. the loop's finished `(sleep)`) with no child, or a fork of the shell (a
     `/shell-snapshots/` process with the shell's very command line) whose own subtree obeys the same rule?"""
     found, todo, own = False, list(kids.get(pid, [])), cmd.get(pid)
     while todo:
@@ -147,7 +155,7 @@ def _tree_watch(pid, kids, cmd):
             found = True                     # the watch and its own subtree: skipped, never judged
         elif kids.get(p):
             return False                     # a helper with a child: background work
-        elif (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1] not in _SHORT:
+        elif _prog(c) not in _SHORT:
             return False
     return found
 

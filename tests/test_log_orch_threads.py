@@ -40,16 +40,17 @@ def test_orchlog_threads_grouping_one_row_per_thread(home):
                  msg(2, frm="beta/p2", to=["alpha/p1", "repo:gamma"], re=mid(1), ts=now_ts(40)),
                  msg(3, frm="ccbridge", to=["alpha/p1", "delta/p1"], kind="system", text="heads-up", ts=now_ts(30)),
                  msg(4, frm="alpha/p1", to=["beta/p2"], re=mid(1), ts=now_ts(20))])
-    p = logread.query("orch", "all")
+    assert rows(logread.query("orch", "all")) == [(mid(1), 3)]          # the heads-up alone: a notice, hidden
+    p = logread.query("orch", "all", notices=True)
     assert rows(p) == [(mid(1), 3), (mid(3), 1)] and p["total"] == 2 and p["view"] == "threads"
     a, b = p["lines"]
     assert a["at"] == json.loads(msg(4, ts=now_ts(20)))["ts"] and a["first_at"] == json.loads(msg(1, ts=now_ts(50)))["ts"]
-    assert a["participants"] == ["alpha · pane 1", "beta · pane 2", "repo:gamma"] and a["kind"] == "msg"
-    assert b["kind"] == "system" and b["participants"] == ["ccbridge", "alpha · pane 1", "delta · pane 1"]
+    assert a["participants"] == ["alpha · pane 1", "beta · pane 2", "everyone on gamma"] and a["kind"] == "msg"
+    assert b["kind"] == "system" and b["participants"] == ["alpha · pane 1", "delta · pane 1"]    # "System" left out
     assert not any(k.startswith("_") for r in p["lines"] for k in r)
     gamma = logorch.key_of("gamma")
     assert rows(logread.query("orch", gamma)) == [(mid(1), 3)]             # a thread shows under each repo it touches
-    assert rows(logread.query("orch", logorch.key_of("delta"))) == [(mid(3), 1)]
+    assert rows(logread.query("orch", logorch.key_of("delta"), notices=True)) == [(mid(3), 1)]
 
 
 def test_orchlog_threads_nested_replies_one_root(home):
@@ -59,7 +60,8 @@ def test_orchlog_threads_nested_replies_one_root(home):
     assert rows(p) == [(mid(6), 2), (mid(5), 1), (mid(1), 4)]
     t = logread.query("orch", "all", thread=mid(1))["thread"]
     assert [m["id"] for m in t["messages"]] == [mid(1), mid(2), mid(3), mid(4)]   # oldest first
-    assert t["messages"][3]["re_from"] == "alpha · pane 1" and t["more"] == 0 and t["count"] == 4
+    assert [m["reply_to"] for m in t["messages"]] == ["", "", "", ""]             # each answers the one above
+    assert t["more"] == 0 and t["count"] == 4
 
 
 def test_orchlog_threads_missing_root_becomes_a_root(home):

@@ -94,6 +94,7 @@ def test_orchlog_ui_who_table_and_conversation_rows(data):
     out = node("""
       const m = mk();
       m.lg.show("orch", "all"); await H.settle();
+      m.lg.host.byClass("lgwhosum")[0].click(); m.lg.host.byClass("lgwhoall")[0].click();   // collapsed by default
       const tab = m.lg.host.byClass("lgwhotab")[0];
       const cells = tab.findAll((e) => e.tagName === "TR").map((tr) => tr.childNodes.map((c) => c.textContent));
       const rows = m.rows().map((r) => [r.className, r.getAttribute("aria-expanded")]);
@@ -106,15 +107,14 @@ def test_orchlog_ui_who_table_and_conversation_rows(data):
                                "t1211-000001-x · x: waits for a job slot; t1211-000002-y · y: 2 open questions",
                                "2m ago", "alive"]
     assert out["cells"][2] == ["shop/p2", "shop", "-", "-", "-", "never", "not alive"] and out["title"] == "app:alpha"
-    assert [c for c, _e in out["rows"]] == ["lgrow lgth lgurg", "lgrow lgth", "lgrow lgth lgsys"]   # newest activity first
+    assert [c for c, _e in out["rows"]] == ["lgrow lgth lgurg", "lgrow lgth"]   # newest activity first; notices hidden
     assert {e for _c, e in out["rows"]} == {"false"}
-    assert out["subj"] == ["please hold the mac-desktop resource", LONG.strip()[:119] + "…",
-                           "<b>collide</b> on shop/a.py"]
-    assert out["people"][:3] == ["alpha · pane 1, beta · pane 2, repo:gamma", "app shop, Eureka alpha", "ccbridge, all"]   # eureka_names
-    assert out["marks"] == ["message", "URGENT", "message", "heads-up"]
-    assert out["count"] == [" · 3 messages", " · 1 message", " · 1 message"]
+    assert out["subj"] == ["please hold the mac-desktop resource", LONG.strip()[:119] + "…"]
+    assert out["people"][:2] == ["alpha · pane 1, beta · pane 2, everyone on gamma", "app chat · shop, Eureka · alpha"]
+    assert out["marks"] == ["URGENT"]
+    assert out["count"] == [" · 3 messages", " · 1 message"]
     assert out["wait"] == []                                             # beta/p2 replied in the thread
-    assert out["status"][0].startswith("3 conversations, 1 unreadable skipped")
+    assert out["status"][0].startswith("2 conversations, 1 unreadable skipped")
 
 
 @unittest.skipIf(NODE is None, "node not installed")
@@ -142,8 +142,8 @@ def test_orchlog_ui_open_a_thread_escaped_and_close(data):
     o = out["opened"]
     assert o["path"] == "/api/term/logs/orch/all?thread=" + _enc(mid(1)) and o["box"] == 1 and o["exp"] == "true"
     assert o["from"] == ["alpha · pane 1", "beta · pane 2", "alpha · pane 1"]                 # oldest first
-    assert o["to"] == ["beta · pane 2", "alpha · pane 1, repo:gamma", "beta · pane 2"]
-    assert o["re"] == ["↳ re alpha · pane 1", "↳ re beta · pane 2"]
+    assert o["to"] == ["beta · pane 2", "alpha · pane 1, everyone on gamma", "beta · pane 2"]
+    assert o["re"] == []                                                 # each answers the message directly above
     assert o["texts"] == ["please hold the mac-desktop resource\nuntil the merge queue ran", XSS, "ok, after you"]
     assert o["tags"] == []
     assert out["kept"] == 1 and out["closed"] == 0
@@ -166,7 +166,8 @@ def test_orchlog_ui_no_send_control_and_level_filter(data):
       return { inputs, bad, buttons, methods: [...new Set(methods)], urgent: [m.paths().filter((p) => p.includes("level")), m.rows().length] };
     """, data)
     assert out["inputs"] == [["search", "from"], ["search", "search"]] and out["bad"] == 0
-    assert sorted(out["buttons"]) == ["Refresh"] and out["methods"] == ["GET"]
+    assert sorted(out["buttons"]) == ["Refresh", "show automatic notices", "▸ Who is doing what · 1 alive"]
+    assert out["methods"] == ["GET"]
     assert out["urgent"] == [["/api/term/logs/orch/all?level=urgent"], 1]
 
 

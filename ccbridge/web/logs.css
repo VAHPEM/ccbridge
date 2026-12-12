@@ -43,7 +43,7 @@ padding:6px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;bo
 .lgrow.lgo{grid-template-columns:88px minmax(0,1fr)}.lgwho,.lgre,.lgtext{display:block}
 .lgfrom{color:var(--lgfrom)}.lgarrow{color:var(--lgmu)}.lgto{color:var(--needfg)}.lgre{color:var(--lgmu)}
 .lgmark{font-weight:bold;margin-right:8px;color:var(--lgmu)}.lgurg .lgmark{color:var(--bad)}
-.lgsys{color:var(--lgmu);font-style:italic}.lgtext{white-space:pre-wrap;overflow-wrap:anywhere}
+.lgsys{color:var(--lgmu)}.lgtext{white-space:pre-wrap;overflow-wrap:anywhere}
 .lgrow.lgth{grid-template-columns:88px minmax(0,1fr);cursor:pointer}.lgsubj,.lgwait{display:block}.lgsubj{overflow-wrap:anywhere}
 .lgwait{color:var(--run)}.lgcount{color:var(--lgmu)}.lgthread{margin:0 0 8px 24px;border-left:2px solid var(--lgmu);padding-left:8px}
 .lgwhowrap{overflow-x:auto;margin:0 0 12px;max-width:100%}
@@ -53,3 +53,7 @@ padding:6px;background:var(--bg);border:1px solid var(--bd);border-radius:8px;bo
 .lgwhotab th.lgwho-l{white-space:nowrap}
 .lgwhotab .lgwho-clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;line-clamp:3;overflow:hidden;overflow-wrap:break-word;word-break:normal}
 .lgwhotab tr.gone{color:var(--lgmu)}
+.lgplan{color:var(--lgmu);font-weight:normal}.lgprev{display:block;color:var(--lgmu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lgrow.lgnote{font-size:13px;color:var(--lgmu)}.lgnotetext{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lgtday{font-size:13px;padding:4px 8px 2px}
+.lgwhobox{display:flex;flex-direction:column;align-items:flex-start;gap:6px;padding:8px 16px}.lgwhobox .lgwhowrap{align-self:stretch}

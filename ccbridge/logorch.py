@@ -15,8 +15,10 @@ and every reply under it however deep; a row: last activity, participants, subje
 line cut to SUBJECT_MAX), count, heads-up (`system`) or message, and "waiting for" (the root's `needs_reply` minus
 whoever replied in the thread); newest activity first, PAGE rows per page. `?thread=<root id>` sends one thread's
 messages, oldest first. The threads come from the newest STORE_MAX bytes and are kept until a store file's size,
-mtime or inode changes (`_store`): a poll of an unchanged store reads no message. Every shown name goes through
-`logwho.orch_display` (the display seam); the page also carries the "who is doing what" table (`logwho.who_table`)."""
+mtime or inode changes (`_store`): a poll of an unchanged store reads no message. Only conversations an orchestrator
+wrote in are listed unless `notices`. Shown names are fixed labels (`logwho.stable_label`; the sender's plan when it
+sent apart: `from_plan`), raw task ids in texts by short name (`logwho.short_ids`); `waiting` and the "who is doing
+what" table (`logwho.who_table`) name by today's plans (`logwho.orch_display`)."""
 import datetime
 import hashlib
 import json
@@ -283,14 +285,16 @@ def _summary(top, msgs):
     """One thread's row: id (its root's), at (its last message's time), count, participants, subject, kind, urgent,
     waiting (who `needs_reply` names and has not replied yet); plus its messages and keys (`_` fields, not sent)."""
     ms = [r for _n, r in msgs]
-    who = list(dict.fromkeys(x for r in ms for x in [r["from"]] + r["to"]))      # in order of appearance, once
+    people = list(dict.fromkeys(lb for r in ms for lb in [_label(r)] + [logwho.stable_label(x) for x in r["to"]]
+                                if lb != logwho.SYSTEM))
     replied = {r["from"] for r in ms if r is not top}
     subject = top["subject"] or _first_line(top["text"])
     return {"id": top["id"], "at": ms[-1]["at"], "first_at": top["at"], "count": len(ms), "kind": top["kind"],
             "urgent": any(r["urgent"] for r in ms), "subject": subject,
-            "participants": [logwho.orch_display(x) for x in who[:PEOPLE_MAX]], "more_people": max(0, len(who) - PEOPLE_MAX),
+            "participants": people[:PEOPLE_MAX], "more_people": max(0, len(people) - PEOPLE_MAX),
             "waiting": [logwho.orch_display(x) for x in dict.fromkeys(top["needs_reply"]) if x not in replied],
-            "_last": msgs[-1][0], "_msgs": ms, "_keys": set().union(*(r["_keys"] for r in ms)),
+            "_last": msgs[-1][0], "_msgs": ms, "_talk": any(r["kind"] == "msg" for r in ms),
+            "_keys": set().union(*(r["_keys"] for r in ms)),
             "_names": set().union(*(r["_names"] for r in ms))}
 
 
@@ -303,24 +307,46 @@ def _public(t):
     return {k: v for k, v in t.items() if not k.startswith("_")}
 
 
-def _message(r, byid):
-    """A thread's message as sent: its fields, display names (`from_name`, `to_names`) and its parent's sender."""
-    out = {k: r[k] for k in ("id", "at", "from", "to", "more_to", "re", "urgent", "kind", "text")}
-    out["from_name"], out["to_names"] = logwho.orch_display(r["from"]), [logwho.orch_display(x) for x in r["to"]]
+def _label(r):
+    return logwho.stable_label(r["from"], system=r["kind"] == "system")
+
+
+def _message(r, byid, above, cache):
+    """A thread's message as sent: its fields (raw task ids in the text shown by short name), stable labels
+    (`from_label`, `to_labels`), the sender's plan when it sent (`from_plan`), and `reply_to`: its parent's label,
+    "" when the parent is `above` (the message directly above it in the thread) or not read."""
+    out = {k: r[k] for k in ("id", "at", "from", "to", "more_to", "re", "urgent", "kind")}
+    out["text"] = logwho.short_ids(r["text"], cache)
+    out["from_label"], out["to_labels"] = _label(r), [logwho.stable_label(x) for x in r["to"]]
+    out["from_plan"] = "" if r["kind"] == "system" else logwho.plan_at(r["from"], r["at"], cache)
     parent = byid.get(r["re"]) if r["re"] else None
-    if parent is not None:
-        out["re_from"] = logwho.orch_display(parent["from"])
+    out["reply_to"] = "" if parent is None or parent is above else _label(parent)
     return out
 
 
-def query(key, cursor=None, level="", by="", q="", number=1, thread=""):
+def _row(t, cache):
+    """A list row as sent: the thread's fields, its subject by short names, and `preview`: its newest message an
+    orchestrator wrote (as `_message`, the text's first line), or None."""
+    out = dict(_public(t), subject=logwho.short_ids(t["subject"], cache), preview=None)
+    ms = t["_msgs"]
+    n = next((n for n in range(len(ms) - 1, -1, -1) if ms[n]["kind"] == "msg"), None)
+    if n is not None:
+        byid = {r["id"]: r for r in reversed(ms)}
+        out["preview"] = _message(ms[n], byid, ms[n - 1] if n else None, cache)
+        out["preview"]["text"] = _first_line(out["preview"]["text"])
+    return out
+
+
+def query(key, cursor=None, level="", by="", q="", number=1, thread="", notices=False):
     """One page of conversations of `key` (PAGE per page, at most WINDOW // PAGE pages), newest activity first:
     {"lines": thread rows, "page", "pages", "total", "per_page", "older": None, "start" (page 1's newest message:
     `cursor` for pages 2..N, which then group only messages up to it: nothing shifts, repeats or is skipped), "hidden": 0,
     "hidden_progress": 0, "skipped", "more" (the store holds older messages than were read), "stream", "key", "name",
     "view": "threads", "who" (`logwho.who_table`)}. With `thread` (a root id): {"thread": its row plus "messages",
     oldest first (its newest THREAD_SHOW_MAX), "more" (older ones left out)} instead. Filters: `level=urgent` (a
-    thread with an urgent message), `by` (a sender, substring), `q` (subject, senders, recipients, texts). BadRequest
+    thread with an urgent message), `by` (a sender, raw or label, substring), `q` (subject, senders, recipients,
+    texts). Only conversations an orchestrator wrote in (a `msg` at any depth) unless `notices`; `total` and `pages`
+    count what is listed; `?thread=` opens any. Labels: `logwho.stable_label` / `plan_at` / `short_ids`. BadRequest
     for an unknown key, level, cursor (only a "start" this answers is one), page or thread."""
     level, by, q = (level or "").lower(), (by or "").lower(), (q or "").lower()
     if level not in ("", "urgent"):
@@ -352,22 +378,27 @@ def query(key, cursor=None, level="", by="", q="", number=1, thread=""):
         byid = {}
         for r in t["_msgs"]:
             byid.setdefault(r["id"], r)
-        ms = t["_msgs"][-THREAD_SHOW_MAX:]
-        out["thread"] = dict(_public(t), messages=[_message(r, byid) for r in ms], more=len(t["_msgs"]) - len(ms))
+        cache, lo = {}, max(0, len(t["_msgs"]) - THREAD_SHOW_MAX)
+        ms = t["_msgs"][lo:]
+        above = [t["_msgs"][lo - 1] if lo else None] + ms[:-1]
+        out["thread"] = dict(_row(t, cache), messages=[_message(r, byid, a, cache) for r, a in zip(ms, above)],
+                             more=len(t["_msgs"]) - len(ms))
         return out
 
     def match(t):
         if level and not t["urgent"]:
             return False
-        if by and not any(by in r["from"].lower() for r in t["_msgs"]):
+        if by and not any(by in r["from"].lower() or by in _label(r).lower() for r in t["_msgs"]):
             return False
         return not q or q in (t["subject"] or "").lower() or any(
             q in f"{r['from']} {' '.join(r['to'])} {r['text']}".lower() for r in t["_msgs"])
+    mine = mine if notices else [t for t in mine if t["_talk"]]
     hits = [t for t in mine if match(t)] if (level or by or q) else mine
     per, cap = logread.PAGE, logread.WINDOW // logread.PAGE
     pages = max(1, min(cap, -(-len(hits) // per)))
     lo = (number - 1) * per
-    out.update(lines=[_public(t) for t in hits[lo:lo + per]], page=number, pages=pages, total=min(len(hits), cap * per),
+    cache = {}
+    out.update(lines=[_row(t, cache) for t in hits[lo:lo + per]], page=number, pages=pages, total=min(len(hits), cap * per),
                per_page=per, older=None, start=start, read=0, hidden=0, hidden_progress=0, view="threads",
                who=logwho.who_table())
     out["more"] = more or len(hits) > cap * per

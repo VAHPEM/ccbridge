@@ -366,12 +366,13 @@ def matcher(stream, level="", by="", q=""):
     return match
 
 
-def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False, all_rows=False, thread=""):
+def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False, all_rows=False, thread="",
+          notices=False):
     """Page `number` of the window at `cursor` of `stream` / `key` (newest first). `long`: include the "claude" lines
     whose message is over LONG_MAX characters (else counted in "hidden"; the files are only read). `all_rows`:
     include the "claude" progress lines (`logwho.progress`; else counted in "hidden_progress"). BadRequest for an
     unknown stream or key, a bad cursor or a page number out of 1..WINDOW / PAGE. "orch" pages conversations, and
-    `thread` (only there) sends one of them whole (logorch.query)."""
+    `thread` (only there) sends one of them whole, `notices` lists notice-only ones too (logorch.query)."""
     if not isinstance(number, int) or not 1 <= number <= WINDOW // PAGE:
         raise BadRequest("bad page")
     if thread and stream != "orch":
@@ -395,7 +396,7 @@ def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False,
         parse = lambda raw: mast_hook("log_row", raw)[0] or {"bad": True, "text": NO_MAST}  # noqa: E731
     elif stream == "orch":
         from . import logorch                  # here: logorch reads through this module
-        return logorch.query(key, cursor, level, by, q, number=number, thread=thread)
+        return logorch.query(key, cursor, level, by, q, number=number, thread=thread, notices=notices)
     else:
         raise BadRequest("unknown stream")
     hide = None

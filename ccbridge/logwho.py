@@ -10,6 +10,7 @@ default view's importance rule.
 
 `progress(row)`: True for a row hidden in the default ("important only") view: `kind` "progress" at level info.
 Rows without `kind` (written before it existed) and warn / error rows always show."""
+import datetime
 import json
 import os
 import re
@@ -161,3 +162,108 @@ def forget():
     """Drop the kept table (tests)."""
     with _who_lock:
         _who.clear()
+
+
+# ---- the Orchestrators stream's stable labels (a name never changes over time; the plan at the time is apart)
+PANE_ID_RE = re.compile(r"(.+)/p([0-9]{1,2})")
+SHOWN_ID_RE = re.compile(r"t\d{4}-\d{6}-[a-z0-9-]+")
+SYSTEM = "System"
+OVERVIEW = ("overview", "Overview pane")  # `overview_relay.FROM` (= `orch_ident.OVERVIEW`) and its label
+
+
+def stable_label(identity, system=False):
+    """THE fixed label of a message's sender or recipient: `<repo>/p<N>` -> "<repo> · pane <N>", `<repo>/eureka` ->
+    "Eureka · <repo>", `app:<name>` -> "app chat · <name>", a `repo:<name>` recipient -> "everyone on <name>", the
+    Overview pane -> "Overview pane", the sender of an automatic notice (`system`) -> "System"; anything else as it
+    is. Never a plan title."""
+    if system:
+        return SYSTEM
+    if not isinstance(identity, str):
+        return ""
+    m = PANE_ID_RE.fullmatch(identity)
+    if m:
+        return f"{m.group(1)} · pane {int(m.group(2))}"
+    if identity.endswith("/eureka") and len(identity) > 7:
+        return "Eureka · " + identity[:-7]
+    if identity.startswith("app:") and len(identity) > 4:
+        return "app chat · " + identity[4:]
+    if identity.startswith("repo:") and len(identity) > 5:
+        return "everyone on " + identity[5:]
+    return OVERVIEW[1] if identity == OVERVIEW[0] else identity
+
+
+def when(ts):
+    """An ISO time ("Z", "+07:00" or "+0700" as plans write it; naive = local) -> an aware datetime, or None."""
+    if not isinstance(ts, str) or not ts:
+        return None
+    s = ts[:-1] + "+00:00" if ts.endswith("Z") else re.sub(r"([+-]\d\d)(\d\d)$", r"\1:\2", ts)
+    try:
+        t = datetime.datetime.fromisoformat(s)
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.astimezone()
+
+
+def _spans(identity, cache):
+    """-> [(from, until or None while open, "P3")] of the plans `identity` owned: created..finished, split at the last
+    adopt (`adopted`: its `from` until `ts`, the owner after); `cache`: per request."""
+    key = ("plans", identity)
+    if key not in cache:
+        out = []
+        try:
+            for tid, i in names._plans():
+                d = names._dossier(tid)
+                start, end, cut = when(d.get("created")), None, None
+                final = d.get("status") in names.names_store.FINAL
+                if final:
+                    end = when(d.get("finished") or d.get("updated"))
+                a = d.get("adopted")
+                if isinstance(a, dict):           # the last hand-over: `from` held it until `ts`, the owner after
+                    cut = when(a.get("ts"))
+                    if cut is None:
+                        continue                  # adopted at an unknown time: never claimed
+                    prev = a.get("from") or d.get("owner_prev")
+                    if prev == identity:
+                        end, final = cut, True
+                    elif d.get("owner") == identity:
+                        start = cut
+                    else:
+                        continue
+                elif d.get("owner") != identity:
+                    continue
+                if start is None or (final and end is None):
+                    continue                      # created / finished at an unknown time: never claimed
+                out.append((start, end, i["plan"]))
+        except Exception:  # noqa: BLE001 - a broken names store: no plan known
+            out = []
+        cache[key] = out
+    return cache[key]
+
+
+def plan_at(identity, ts, cache):
+    """The short name ("P56"; several: "P3 + P4") of the plan(s) `identity` owned when it sent at `ts`: created at or
+    before `ts` and, once finished, finished at or after it (open: up to now); "" when none is known."""
+    t = when(ts)
+    if t is None or not isinstance(identity, str):
+        return ""
+    hits = {p for start, end, p in _spans(identity, cache) if start <= t and (end is None or t <= end)}
+    return " + ".join(sorted(hits, key=lambda p: (len(p), p)))
+
+
+def short_ids(text, cache):
+    """Shown text with each raw task id the names store knows replaced by its short name ("P45 · T2"); unknown ids
+    stay. Display only: the store is never rewritten. `cache`: per request."""
+    if not isinstance(text, str) or "-" not in text:
+        return text
+
+    def one(m):
+        raw = m.group(0)
+        tid = raw.rstrip("-")
+        if ("id", tid) not in cache:
+            try:
+                cache[("id", tid)] = names.label(tid, title=False) if names.number_of(tid) else None
+            except Exception:  # noqa: BLE001 - a broken names store: the raw id
+                cache[("id", tid)] = None
+        got = cache[("id", tid)]
+        return got + raw[len(tid):] if got else raw
+    return SHOWN_ID_RE.sub(one, text)

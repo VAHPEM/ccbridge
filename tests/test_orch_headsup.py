@@ -72,7 +72,7 @@ def test_hold_wait_tells_waiter_once_with_holder_status_place_and_aging(home, mo
     (m,) = msgs()
     assert m["from"] == "ccbridge" and m["kind"] == "system" and m["to"] == [A, B] and m["needs_reply"] == [A, B]
     t = m["text"]
-    for part in (w.id, "ollama", "app beta", holder.id, "since 10:12", "training run until 15:00", "1 of 1 in line",
+    for part in (w.id, "ollama", "app chat · beta", holder.id, "since 10:12", "training run until 15:00", "1 of 1 in line",
                  "level normal", "from normal to high in", "agree"):
         assert part in t, (part, t)
     assert orch_headsup.step(cfg()) == 0 and len(msgs()) == 1          # never twice
@@ -87,7 +87,7 @@ def test_hold_holder_told_when_waiter_first_and_higher(home, monkeypatch):
     queued("gamma later", C, ["ollama"], ago=10)
     orch_headsup.step(cfg())
     to_ab = [m for m in msgs() if m["to"] == [A, B]]
-    assert len(to_ab) == 1 and f"{w.id}: alpha urgent (app alpha) waits for the hold ollama" in to_ab[0]["text"]
+    assert len(to_ab) == 1 and f"{w.id}: alpha urgent (app chat · alpha) waits for the hold ollama" in to_ab[0]["text"]
     assert "1 of 2 in line for ollama, level high" in to_ab[0]["text"]
     to_cb = [m for m in msgs() if m["to"] == [C, B]]
     assert len(to_cb) == 1 and "2 of 2 in line" in to_cb[0]["text"]     # one thread per (waiter, holder) pair
@@ -166,7 +166,7 @@ def test_slot_wait_after_threshold_lists_who_runs_the_slots(home, monkeypatch):
     orch_headsup.step(cfg())
     (m,) = msgs()
     assert m["to"] == [A]
-    for part in (w.id, "waited 25 min", 'app beta runs 2 (status "big refactor")', "app gamma runs 1 (no status set)",
+    for part in (w.id, "waited 25 min", 'app chat · beta runs 2 (status "big refactor")', "app chat · gamma runs 1 (no status set)",
                  "1 of 1 in the queue", "no reply needed"):
         assert part in m["text"], (part, m["text"])
     orch_headsup.step(cfg())
@@ -179,7 +179,7 @@ def test_slot_heavy_owner_told_at_most_hourly(home, monkeypatch):
     w1 = queued("alpha 1", A, ago=25 * 60)
     orch_headsup.step(cfg())
     to_b = [m for m in msgs() if m["to"] == [B]]
-    assert len(to_b) == 1 and f"{w1.id}: alpha 1 (app alpha) has waited" in to_b[0]["text"] and \
+    assert len(to_b) == 1 and f"{w1.id}: alpha 1 (app chat · alpha) has waited" in to_b[0]["text"] and \
         "you run 3 of the 3" in to_b[0]["text"]
     queued("gamma 1", C, ago=24 * 60)
     orch_headsup.step(cfg())

@@ -88,7 +88,7 @@ def test_headsup_reply_reminder_after_15_min_to_the_missing_owner_only(pair, mon
     orch_headsup.step(cfg(), now=t0 + 15 * MIN)
     (r,) = reminders()
     assert r["to"] == [A] and r["re"] == root["id"] and r["kind"] == "system"
-    assert r["text"].startswith(f"Reminder 1: {root['subject']}.") and f"--re {root['id']} {B}" in r["text"]
+    assert r["text"].startswith(f"Reminder 1: {root['subject']}.") and "--re" not in r["text"] and "ccbridge" not in r["text"]
     (p,) = orch_aware.pending(A)
     assert p["reminders"] == 1 and orchestrator.orch_reply_line(p).startswith(
         f"reply needed: {root['subject']} (reminded 1 time)")
@@ -102,7 +102,7 @@ def test_headsup_reply_repeat_at_most_every_60_min(pair):
         orch_headsup.step(cfg(), now=t0 + m * MIN)
         assert len(reminders()) == n, (m, n)
     assert sorted(reminders()[0]["to"]) == sorted([A, B])               # nobody answered: both reminded
-    assert f"--re {reminders()[0]['re']} <the other owner> " in reminders()[0]["text"]
+    assert "<the other owner>" not in reminders()[0]["text"] and "--re" not in reminders()[0]["text"]
 
 
 def test_headsup_reply_watch_marks_a_reminder(pair, monkeypatch):

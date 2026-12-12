@@ -97,7 +97,7 @@ def test_headsup_v2_overlap_text_and_subject_plain_english(repo):
     (m,) = msgs()
     assert m["subject"] == f"shop {a.id} and {b.id} both change 3 files"
     t = m["text"]
-    assert t.startswith(f"{a.id}: eureka tab UI (app alpha) and {b.id}: names core (app beta) both change f2.py, "
+    assert t.startswith(f"{a.id}: eureka tab UI (app chat · alpha) and {b.id}: names core (app chat · beta) both change f2.py, "
                         "f3.py and f4.py.")
     assert "Both of you: reply in this thread and agree who merges first and who waits or brings main in after." in t
     assert not [j for j in JARGON if j in t], t
@@ -116,7 +116,7 @@ def test_headsup_v2_numbered_tasks_named_by_plan_and_task_no_ids(repo):
     orch_headsup.step(cfg())
     (m,) = msgs()
     assert m["subject"] == "shop P1 · T1 and P2 · T1 both change 1 file"
-    assert m["text"].startswith('P1 · T1: eureka tab UI (pane "P1: eureka tab") and P2 · T1: names core (app beta) '
+    assert m["text"].startswith('P1 · T1: eureka tab UI (shop · pane 5) and P2 · T1: names core (app chat · beta) '
                                 "both change f2.py. The merge queue would take ")
     assert a.id not in m["text"] + m["subject"] and b.id not in m["text"] + m["subject"]
 
@@ -249,8 +249,8 @@ def test_headsup_v2_hold_wait_names_hold_holder_and_waiter_one_thread(home, quie
     orch_headsup.step(c, now=now)
     (m,) = msgs()
     assert m["subject"].endswith(f"{w.id} waits for {holder.id}: hold ollama")
-    assert m["text"].startswith(f"{w.id}: eval sweep (app alpha) waits for the hold ollama, which "
-                                f"{holder.id}: training run (app beta) has held since")
+    assert m["text"].startswith(f"{w.id}: eval sweep (app chat · alpha) waits for the hold ollama, which "
+                                f"{holder.id}: training run (app chat · beta) has held since")
     assert "agree who goes first" in m["text"] and m["needs_reply"] == [A, B]
     assert not [x for x in JARGON if x in m["text"]] and j.id not in m["text"]
     orch_headsup.step(c, now=now + 60)

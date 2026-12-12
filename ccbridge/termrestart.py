@@ -64,13 +64,13 @@ _round = threading.Lock()
 
 def sources(repo, pane):
     """[(label, path)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
-    rules = termlaunch.RULES_DIR / ("eureka.md" if termsess.kind(pane) == "eureka" else "rules.md")
+    rules = termlaunch.RULES_DIR / {"eureka": "eureka.md", "overview": "overview.md"}.get(termsess.kind(pane), "rules.md")
     out = [("rules", rules)]
     for top, dirs, files in os.walk(termlaunch.PLUGIN_DIR):
         dirs.sort()
         out += [("plugin/" + os.path.relpath(os.path.join(top, f), termlaunch.PLUGIN_DIR), Path(top) / f)
                 for f in sorted(files)]
-    if termsess.kind(pane) != "eureka":
+    if termsess.kind(pane) == "claude":
         out.append(("override", termlaunch.override_path(termlaunch.repo_name(repo))))
     return out
 
@@ -121,11 +121,11 @@ def _background(d):
 
 
 def rearm(pane, reason, asked=None):
-    """The first message of a restarted pane whose `ccbridge watch` ended with the old session (a start-up argument,
-    never typed into a pane): catch up, arm it again, go on. `reason` is fixed text of the caller's, never a file's:
-    the pane's own processes can write the files of its dir, and this message speaks as ccbridge."""
+    """First message (never typed) of a restarted pane whose watch ended with it; `reason`: fixed text, never a file's."""
     notes = " Re-read your notes file." if termsess.kind(pane) == "eureka" else ""
     again = " You had asked Ve something that has no answer yet: end this turn by asking it again." if asked else ""
+    if termsess.kind(pane) == "overview":                  # its own watch: `ccbridge overview watch` (overview_pane)
+        return __import__("ccbridge.overview_pane", fromlist=["x"]).rearm(reason) + again
     return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
             "Run `ccbridge tick --wait 0` once to catch up, arm one `ccbridge watch` with Monitor again as your rules "
             f"say, then continue where you were.{again}")
@@ -134,7 +134,7 @@ def rearm(pane, reason, asked=None):
 def note_watch(d, pane):
     """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm)? Then
     REARM says so until a session starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
-    armed = termsess.kind(pane) == "eureka" or bool((_scan(d) or {}).get("watch"))
+    armed = termsess.kind(pane) in ("eureka", "overview") or bool((_scan(d) or {}).get("watch"))
     if armed:
         ptyhost.write_json(str(Path(d) / REARM), {"at": time.time()})
     return armed

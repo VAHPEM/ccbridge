@@ -22,7 +22,7 @@ _QUOTED = r'"(?:[^"`$\\\n]|\\[^"`$\\\n])*"'      # double-quoted, no expansion, 
 _BARE = r"[\w.:=@+,^-]+"
 _PAT = rf"(?![\"']?-)(?:{_QUOTED}|'[^'\n]*'|{_BARE})"   # a `-e` pattern, never option-looking; '...': no expansion
 _CD = r'(?:cd (?:' + _PATH + r'|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?'
-_CORE = rf"(?:{_PATH}/)?ccbridge watch(?: [\w./:=@+-]+)*(?: 2>&1)?"
+_CORE = rf"(?:{_PATH}/)?ccbridge (?:overview )?watch(?: [\w./:=@+-]+)*(?: 2>&1)?"     # the Overview pane's too
 _GREP = (r" \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* "
          rf"(?:(?!\"?-)(?:{_QUOTED}|{_BARE})|-e {_PAT}(?: -e {_PAT})*)")       # pattern: never an option
 _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *"
@@ -30,9 +30,9 @@ _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]
                     rf'|{_CD}\{{ {_CORE}; echo (?:"(?:[^"`$\\\n]|\$\?)*"|[\w.,:-]+); \}}(?:{_GREP})? *')
 _RUNNER = re.compile(r" -m ccbridge _runner /")
 # the watch's python (a python program, flags, then `-m ccbridge watch`), never `watcher` or text in another's arguments
-_WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge watch(?: |$)")
+_WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge (?:overview )?watch(?: |$)")
 # its launcher before exec (`bin/ccbridge` is `#!/bin/sh`): a shell, then a path named exactly `ccbridge`, then `watch`
-_LAUNCHER = re.compile(r"(?:\S*/)?(?:sh|bash|dash|zsh) (?:\S*/)?ccbridge watch(?: |$)")
+_LAUNCHER = re.compile(r"(?:\S*/)?(?:sh|bash|dash|zsh) (?:\S*/)?ccbridge (?:overview )?watch(?: |$)")
 _SHORT = frozenset("sleep grep ugrep egrep fgrep tail head cat tee wc cut tr sort uniq date echo printf kill true test ["
                    .split())
 # Claude Code's binary (`~/.local/share/claude/versions/<x.y.z>`) as `ps` shows it before its arguments are readable:
@@ -133,7 +133,8 @@ def _runs_only_helpers(command):
             start, grep = True, False
         elif start and not (w in _KEYWORDS or re.match(r"\w+=", w)):
             name = w.rsplit("/", 1)[-1]
-            if not (name in _SHORT or name in _BUILTIN or name == "ccbridge" and words[i + 1:i + 2] == ["watch"]):
+            if not (name in _SHORT or name in _BUILTIN or name == "ccbridge" and (words[i + 1:i + 2] == ["watch"] or
+                                                                         words[i + 1:i + 3] == ["overview", "watch"])):
                 return False
             start, grep = False, "grep" in name
     return True

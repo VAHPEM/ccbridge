@@ -24,6 +24,7 @@ PANE_RE = re.compile(r"^[^\s/][^/]{0,199}/(p[1-6]|eureka)$")
 ENV = "CCBRIDGE_ORCH"
 UNKNOWN = "unknown"
 SYSTEM = "ccbridge"
+OVERVIEW = "overview"              # the Overview pane (one per Mac): by its pane dir only (`pane_of_dir`), never env
 HOW = (f"set who you are: `ccbridge --as app:<name> ...` or env {ENV}=app:<name> (lowercase letters, digits, '-'); "
        "a run board pane (1-7) is known by its pane")
 _WORKER_VARS = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
@@ -36,7 +37,7 @@ def valid_app(name) -> bool:
 
 def valid(ident) -> bool:
     """An orchestrator identity a message may be addressed to (not `unknown`, not `ccbridge`)."""
-    return valid_app(ident) or (isinstance(ident, str) and bool(PANE_RE.match(ident)))
+    return valid_app(ident) or ident == OVERVIEW or (isinstance(ident, str) and bool(PANE_RE.match(ident)))
 
 
 def set_as(name):
@@ -88,9 +89,11 @@ def worker_above(host_tag=None):
 
 def pane_of_dir(d):
     """A pane dir -> (identity, repo realpath) when its name is pane 1-7 of a repo it records (role.json, state.json,
-    spec.json, started.json `repo`), else None. The dir name decides (sha of repo key + pane), as `eureka_role`."""
-    from . import jobs, termsess, webterm
+    spec.json, started.json `repo`) or the Overview pane's (`overview`, its home), else None. The dir name decides (sha of repo key + pane), as `eureka_role`."""
+    from . import jobs, overview_ids, termsess, webterm
     ep = getattr(termsess, "EUREKA_PANE", 7)
+    if overview_ids.is_overview_dir(d):                 # the Overview pane: its name is the hash of its fixed key
+        return OVERVIEW, os.path.realpath(overview_ids.home())
     seen = []
     for name in ("role.json", "state.json", "spec.json", "started.json"):
         doc = jobs.read_json(d / name, {})

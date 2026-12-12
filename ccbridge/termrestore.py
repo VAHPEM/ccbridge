@@ -131,7 +131,7 @@ def first_message(pane, bt, armed, mid, asked=None, owns=False):
     from . import termrestart
     when = _iso(bt)
     extra = " It was in the middle of a turn when the Mac went down." if mid else ""
-    if armed:
+    if armed or pane == "ov":        # the Overview pane always re-arms its watch (resumed by `_claude`, as panes 1-6)
         return termrestart.rearm(pane, f"the Mac restarted at {when}", asked) + extra
     head = f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same conversation."
     return (f"{head}{extra} Continue where you were." if mid else f"{head} Your open tasks' jobs may have been cut: "

@@ -116,7 +116,7 @@ def test_cli_names_lines_board_and_tick_rows(named_world, capsys):
     row = next(ln for ln in text.splitlines() if t.id in ln)
     assert row.strip().startswith(f"P1 · T1 · {t.id}"), row
     assert any(ln.strip().startswith(old.id) for ln in text.splitlines())     # not numbered: the id as before
-    code, out, _ = run(capsys, "--as", A, "tick", "--no-window")
+    code, out, _ = run(capsys, "--as", A, "tick", "--rows", "--no-window")
     assert code == 0 and f"P1 · T1 · {t.id}" in out
 
 

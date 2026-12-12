@@ -35,7 +35,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` | plans, config, decisions; orphans, adopt/next/handoff |
 | `names.py` `names_store.py` `cli_names.py` | short names P3 · T2, S/C; store; `rename`, `names` |
-| `orch_board.py` | board, attention, signals, tick (starts queued) |
+| `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |

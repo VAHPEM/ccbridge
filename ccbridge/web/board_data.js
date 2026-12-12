@@ -55,7 +55,7 @@
     if (kind === "plan" && isObj(r.links)) {
       for (const k of Object.keys(r.links)) if (validProblemId(k) && validRunId(r.links[k])) links[k] = r.links[k];
     }
-    const job = isObj(r.job) ? { id: str(r.job.id), state: str(r.job.state), elapsed_s: count(r.job.elapsed_s) } : null;
+    const job = isObj(r.job) ? { id: str(r.job.id), state: str(r.job.state), elapsed_s: count(r.job.elapsed_s), billing: str(r.job.billing) } : null;
     const status = str(r.status, "unknown") || "unknown";
     const plan = validRunId(r.plan) ? r.plan : null;
     return {
@@ -237,7 +237,8 @@
     const u = isObj(doc.usage) ? doc.usage : {};
     const others = repoList("others", u.other_repos);          // known repos without runs
     const slots = remember(old, next, "slots", "", isObj(doc.slots) ? doc.slots : {}, (sl) => ({ running: count(sl.running), max: count(sl.max) }));
-    const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]) }));
+    const totals = remember(old, next, "totals", "", [u.total_7d, u.total_1h, u.api], (t) => ({ total_7d: normTokens(t[0]), total_1h: normTokens(t[1]),
+      api: isObj(t[2]) ? { on: t[2].on === true, today_jobs: count(t[2].today_jobs), today_usd: num(t[2].today_usd) || 0 } : null }));
     return { runs, repos, needs, handling, slots, generated: num(doc.generated), termWaiting: count(doc.terminal_waiting),
       termQuiet: count(doc.terminal_quiet), usage: Object.assign({ others }, totals), memory: next };
   }

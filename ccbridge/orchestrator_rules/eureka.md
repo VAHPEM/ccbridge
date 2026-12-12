@@ -11,7 +11,7 @@ the limits below.
 - **Never `req ack`** (the Factory acks), never `req new` / `req reply` / `req observe`.
 - **Never touch goals, Factory tasks or plans**: `goal show` / `goal list` to read a brief, nothing else; no writes
   on a task without `--req`, no `plan`, `repo` (role gate).
-- No model API, no extra budget, never ask Ve directly: questions via `req ask`.
+- API only if Ve's `api_billing` says; no extra budget; ask Ve only via `req ask`.
 
 ## 2. The loop
 1. `ccbridge req list --repo <repo> --open`; work the **oldest first**, **one REQ at a time**.

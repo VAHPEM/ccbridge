@@ -4,7 +4,7 @@
 import json
 import os
 
-from . import config, orch_ident, orchestrator, req_titles
+from . import billing, config, orch_ident, orchestrator, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -158,7 +158,19 @@ def _owner(args):
 
 def cmd_eureka_open(args):
     orchestrator.refuse_inside_worker()
-    print(orchestrator.eureka_open(config.load(), args.repo, owner=_owner(args)))
+    owner, choice = _owner(args), getattr(args, "billing", None)
+    old = real = pid = None
+    if choice:          # before the open (a pane started now reads it), after its repo / owner checks (F3)
+        from .orch_reqs import _pane_of
+        real, pid = _pane_of(args.repo, owner)[:2]
+        old = billing.eureka_set(real, pid, choice)
+    try:
+        out = orchestrator.eureka_open(config.load(), args.repo, owner=owner)
+    except BaseException:
+        if choice:      # a refused / failed open changes nothing: the pane's earlier choice back
+            billing.eureka_set(real, pid, old or "config")
+        raise
+    print(out + (f" · billing {choice} (from the pane's next start)" if choice else ""))
 
 
 def cmd_eureka_close(args):

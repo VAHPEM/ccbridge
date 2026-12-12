@@ -34,7 +34,7 @@ import sys
 import termios
 import time
 
-from . import proctree, ptymodes, termframe, termhook
+from . import billing, proctree, ptymodes, termframe, termhook
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -154,7 +154,8 @@ class Host:
         s = self.spec
         self.tag = proctree.new_tag()
         env = {str(k): str(v) for k, v in s["env"].items() if k not in (proctree.TAG_VAR, HOST_TAG_VAR)}
-        env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag})   # only its own tag
+        key_env, self.billing = billing.pane_env(s)     # an Eureka pane on the API: the key read now, env only
+        env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag}, **key_env)   # only its own tag
         self.pid, self.master = spawn([str(a) for a in s["argv"]], s["cwd"], env, s.get("cols", 80),
                                       s.get("rows", 24))
         self.child = Shim(self.pid)
@@ -167,7 +168,7 @@ class Host:
         self.state = {"state": "running", "exit_code": None, "host_pid": os.getpid(), "host_start": me and me[0],
                       "repo": s.get("repo"), "child_pid": self.pid,
                       "child_start": proctree._start(table[self.pid]) if self.pid in table else None,
-                      "tag": self.tag, "started": time.time(), "ended": None}
+                      "tag": self.tag, "started": time.time(), "ended": None, **self.billing}
         write_json(self.p("state.json"), self.state)
         try:
             os.unlink(s["sock"])

@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
+from . import __version__, billing, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -207,6 +207,7 @@ def cmd_doctor(args):
         row("FAIL", "claude", f"not found ({claude})")
     if os.environ.get("ANTHROPIC_API_KEY"):
         row("WARN", "ANTHROPIC_API_KEY is set", "Claude Code will bill the API instead of the subscription")
+    row(*billing.doctor_row(cfg))
     row("OK", "permission mode", cfg["permission_mode"] or "Claude Code default")
     row("OK", "parallel jobs", f"at most {cfg['max_parallel']}")
     try:

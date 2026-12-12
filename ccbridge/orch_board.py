@@ -55,7 +55,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
-         "usage": None, "usage_ended": None,
+         "usage": None, "usage_ended": None, "billing": j.meta.get("billing") if j else None,
          "tokens": jobtokens.of_view(t), "token_alerts": []}
     if d.get("mode") != "plan" and st not in tasks.FINAL:
         v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
@@ -177,7 +177,7 @@ def _line(v, indent="  "):
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
             + (f" · model {v['model']}" if v.get("model") else "")    # "" = Claude Code's own default
-            + (" · mac" if v.get("mac") else "")       # --allow-mac: the labhand-mac tools (this Mac's desktop)
+            + (" · mac" if v.get("mac") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
             + (f" · {v['waiting']}" if v["waiting"] else "")

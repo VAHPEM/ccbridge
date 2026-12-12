@@ -121,7 +121,7 @@ def _resume_bare(j):
     import io
     from . import cli_jobs, jobs
     ns = argparse.Namespace(job=j.id, prompt=BARE_PROMPT, brief=None, title=None, permission_mode=None, model=None,
-                            max_budget_usd=None, no_contract=False, no_window=True, wait=None)
+                            max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     with contextlib.redirect_stdout(io.StringIO()):
         cli_jobs.cmd_resume(ns)
     new = [n for n in jobs.all_jobs() if n.meta.get("parent") == j.id]

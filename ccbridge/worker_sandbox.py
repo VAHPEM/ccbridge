@@ -7,7 +7,7 @@ import json
 import os
 import re
 
-from . import config, mergeq
+from . import billing, config, mergeq
 
 CCB_NAMES = ("config.json", "tasks", "jobs", "races", "cleanup", "resources.lock", "graph-server.pid",
              "graph-server.log", "briefs", "reviews", "evidence", "term", "mast-stage")
@@ -129,17 +129,19 @@ def bash_max_chars(repo, cfg=None):
     return n if type(n) is int and 4000 <= n <= 128000 else 0
 
 
-def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None):
+def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None, api_helper=None):
     """The `--settings` JSON every worker session gets (`runner`): deny rules only, never an allow or a mode: the
     Terminal secrets dir (Read / Edit / Bash) and the desktop / file MCP servers (`worker_mcp_rules`,
     R2 N1) unless the job opted in. `bash_hook`: a PreToolUse command hook for Bash (the A/B feature `logfilter`:
     the line the coach's `logfilter hook-command` printed, which never exits 2); then written to a file
     (`write_worker_settings`) that the hook reads for these deny rules, the file `own_path` denied too (Read is
     allowed: the hook and the worker may read it). `repo`: the job's repo (`meta["repo"]`): its config cap
-    (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON."""
+    (`bash_max_chars`), above 0, is `bashOutputMaxChars` in the JSON. `api_helper`: `apiKeyHelper` (`billing`; Claude
+    Code runs it, not the Bash tool, whose Keychain reads are denied: best effort, Mast is the only OS boundary)."""
     deny = term_secret_rules() + term_bash_rules() + worker_mcp_rules(opt_in=mcp_opt_in) + \
         [f"{t}({r})" for r in _rule_paths(str(config.home() / "launchlog.jsonl")) for t in ("Edit", "Write")] + \
-        ["Bash(*launchlog.jsonl*)"] + relay_rules()     # best effort (command text): no forged record line
+        ["Bash(*launchlog.jsonl*)"] + relay_rules() + \
+        [f"Bash(*{p}*)" for p in (billing.SERVICE, "find-generic-password", "dump-keychain")]   # best effort, as above
     if own_path:
         home = _home_form(own_path)
         deny += [f"{tool}({r})" for r in _rule_paths(own_path) for tool in ("Edit", "Write")] + \
@@ -148,6 +150,8 @@ def worker_settings(mcp_opt_in=False, bash_hook=None, own_path=None, repo=None):
     cap = bash_max_chars(repo)
     if cap:
         out["bashOutputMaxChars"] = cap
+    if api_helper:
+        out["apiKeyHelper"] = api_helper
     log = [launchlog_hook("job")]          # launchctl labels for Stop all (`launchlog`); with logfilter: both run
     out["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": h}]}
                                    for h in ([bash_hook] if bash_hook else []) + log]}
@@ -165,7 +169,7 @@ def launchlog_hook(who, *more):
     return " ".join([shlex.quote(sys.executable), "-I", "-S", shlex.quote(script), shlex.quote(rec), who, *more])
 
 
-def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None):
+def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None, api_helper=None):
     """`worker_settings` with the hook into `path` (0600, atomically, never through a link planted at the temp
     name) -> path. Written by `logfilter_file` and again by the runner at each job start: a worker's edit of the
     file never reaches a later session."""
@@ -176,7 +180,7 @@ def write_worker_settings(path, mcp_opt_in, bash_hook, repo=None):
         pass
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path, repo=repo))
+        fh.write(worker_settings(mcp_opt_in, bash_hook, own_path=path, repo=repo, api_helper=api_helper))
     os.replace(tmp, path)
     return path
 

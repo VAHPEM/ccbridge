@@ -69,7 +69,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
-| `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py` |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
@@ -105,10 +105,10 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP). A login renews on use
   (ARCHITECTURE); only `term logout` / `--rotate` end it.
-- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals compare
-  (st_dev, st_ino), not strings; the folder rechecked before the move.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
+  (st_dev, st_ino); the folder rechecked before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
-  the start lock by every start, before the meta is written.
+  the start lock, before the meta is written.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
@@ -119,11 +119,12 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
 - **Never `--bare`**; permission mode `auto`.
-- **No model API from ccbridge**: beacon's model budgets 0 unless the user sets them; no API key in worker env.
+- **Model API only by choice** (`api_billing`, `--billing api`): Keychain key to that job / Eureka only;
+  not panes 0-6, untrusted, beacon's roles.
 - **`task finish --no-commit` creates no commit or merge, discards nothing** (clean worktree removed).
-- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; the plugin absent or
-  broken -> the start is refused (fail closed).
-- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default the plugin repos); a core API
+- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; plugin absent or
+  broken: start refused (fail closed).
+- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default: plugin repos); a core API
   change bumps `API_VERSION`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
@@ -131,7 +132,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 - **A refused finish changes nothing**: refusing checks precede teardown / unlink / commit.
 - **Merge queue on** (`merge_queue`): `task finish` commits only via `merge enqueue` or `--no-queue --why`; one
   runner per repo merges only tested trees.
-- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; needs no permission, never touches a job.
+- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; never touches a job.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s

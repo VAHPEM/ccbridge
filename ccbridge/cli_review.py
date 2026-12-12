@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `review new` / `apply` / `skip`, the independent review loop (`orch_review`, `review_need`)."""
-from . import config, orchestrator, tasks
+from . import billing, config, orchestrator, tasks
 from .cli_base import UsageError, read_text_arg
 
 
@@ -16,8 +16,18 @@ def cmd_review_new(args):
     cfg = config.load()
     impl = tasks.resolve(args.task)
     since = tasks.resolve(args.since_review) if args.since_review else None
+    d = impl.data   # API never for a review of untrusted work, nor when config gives its workers Chrome: nothing exists
+    try:
+        billing.check(getattr(args, "billing", None), mast=bool(d.get("mast")), labhand=bool(d.get("allow_labhand")),
+                      holds=d.get("holds") or (), cfg=cfg, what="review new --billing api")
+    except billing.Refused as e:
+        raise UsageError(f"{e}; nothing was created")
+    choice = getattr(args, "billing", None)
+    if choice is None and billing.untrusted(d):     # round 4 F1: config api_billing never reaches such a review
+        choice = billing.SUB
     t, lines = orchestrator.review_new(cfg, impl, focus=focus, tests=(args.tests or "").split(), model=args.model,
-                                       window=not args.no_window, base=args.base or "", since_review=since)
+                                       window=not args.no_window, base=args.base or "", since_review=since,
+                                       billing=choice)
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}")
@@ -54,6 +64,7 @@ def add_review_parsers(sub):
     p.add_argument("--tests", help="related tests, space separated (\"tests/a.py tests/b.py\")")
     p.add_argument("--model", help="the reviewer's model (default: the configured worker model)")
     p.add_argument("--no-window", action="store_true", help="no viewer window")
+    billing.add_arg(p, "the review's jobs")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--base", metavar="COMMIT", help="review the joined change from COMMIT (an ancestor of IMPL's "
                                                     "HEAD, e.g. the wave's start on main) to IMPL's tree")

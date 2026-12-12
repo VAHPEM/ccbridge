@@ -66,7 +66,7 @@ def test_orchlog_names_thread_rows_and_who_table_use_them(home):
     numbered(home, "tab UI", plan=plan.id, owner=PANE)
     orch_comm.post([PANE, APP], "two tasks both change one file", subject="collision", needs_reply=[PANE, APP])
     (row,) = logorch.query(logorch.ALL, notices=True)["lines"]
-    assert row["waiting"] == ["P1: eureka tab", "app ai-engineering"]
+    assert row["waiting"] == ["ccbridge · pane 3", "app chat · ai-engineering"]
 
 
 # --- the who-is-doing-what table (keyword orchlog_who_names; Ve 11 Dec 12:43: "ids everywhere") --------------------
@@ -101,8 +101,8 @@ def _row(rows, ident):
 
 def test_orchlog_who_names_orchestrator_column_names_the_pane_or_chat(who_world):
     rows = logwho.who_table()
-    assert _row(rows, PANE)["name"] == "P1: eureka tab"
-    assert _row(rows, APP)["name"] == "P2: names"
+    assert _row(rows, PANE)["name"] == "ccbridge · pane 3"
+    assert _row(rows, APP)["name"] == "app chat · ai-engineering"
 
 
 def test_orchlog_who_names_open_plans_and_waits_by_label(who_world):

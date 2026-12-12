@@ -18,7 +18,7 @@ messages, oldest first. The threads come from the newest STORE_MAX bytes and are
 mtime or inode changes (`_store`): a poll of an unchanged store reads no message. Only conversations an orchestrator
 wrote in are listed unless `notices`. Shown names are fixed labels (`logwho.stable_label`; the sender's plan when it
 sent apart: `from_plan`), raw task ids in texts by short name (`logwho.short_ids`); `waiting` and the "who is doing
-what" table (`logwho.who_table`) name by today's plans (`logwho.orch_display`)."""
+what" table (`logwho.who_table`) use the same fixed labels (`logwho.stable_label`), never today's plan."""
 import datetime
 import hashlib
 import json
@@ -292,7 +292,7 @@ def _summary(top, msgs):
     return {"id": top["id"], "at": ms[-1]["at"], "first_at": top["at"], "count": len(ms), "kind": top["kind"],
             "urgent": any(r["urgent"] for r in ms), "subject": subject,
             "participants": people[:PEOPLE_MAX], "more_people": max(0, len(people) - PEOPLE_MAX),
-            "waiting": [logwho.orch_display(x) for x in dict.fromkeys(top["needs_reply"]) if x not in replied],
+            "waiting": [logwho.stable_label(x) for x in dict.fromkeys(top["needs_reply"]) if x not in replied],
             "_last": msgs[-1][0], "_msgs": ms, "_talk": any(r["kind"] == "msg" for r in ms),
             "_keys": set().union(*(r["_keys"] for r in ms)),
             "_names": set().union(*(r["_names"] for r in ms))}

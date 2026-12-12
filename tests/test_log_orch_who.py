@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The Log tab's "who is doing what" table (Orchestrators stream): `orch_aware.who` (the data `orch list` prints,
 as dicts, plus what each orchestrator waits for: holds, a job slot, its merge-queue place, open questions),
-`logwho.who_table` (worded through the display seam `orch_display` / `task_display`, cached) and its place in the
+`logwho.who_table` (names = `stable_label`, plans / waits worded through `task_display`, cached) and its place in the
 orch page answer; `ccbridge orch list` prints byte-identical text to before. Hermetic: scratch CCBRIDGE_HOME."""
 import json
 import os
@@ -125,20 +125,33 @@ def test_orchlog_who_dicts_waits(home, monkeypatch):
 def test_orchlog_who_table_worded_by_the_seam(home, monkeypatch):
     T = world(home, monkeypatch)
     calls = []
-    real_o, real_t = logwho.orch_display, logwho.task_display
-    monkeypatch.setattr(logwho, "orch_display", lambda i, repo=False: calls.append(("o", i)) or real_o(i, repo))
+    real_t = logwho.task_display
     monkeypatch.setattr(logwho, "task_display", lambda t: calls.append(("t", t)) or real_t(t))
     rows = logwho.who_table(now=NOW)
     a = rows[0]
-    assert a["name"] == "app alpha" and a["identity"] == "app:alpha" and a["repo"] == "shop" and a["alive"] is True
+    assert a["name"] == "app chat · alpha" and a["identity"] == "app:alpha" and a["repo"] == "shop" and a["alive"] is True
     assert a["seen"] == "30s ago" and a["status"] == "G-12 wave, needs ollama"
     assert a["plans"] == [f"{T['plan'].id} · the plan"]
     assert a["waits"] == [f"{T['q'].id} · queued task: waits for the hold ollama",
                           f"{T['slot'].id} · slot task: waits for a job slot",
                           f"{T['m'].id} · merging task: merge queue shop, place 2",
                           f"{T['m'].id} · merging task: 2 open questions"]
-    assert ("o", "app:alpha") in calls and ("t", T["plan"].id) in calls and ("t", T["m"].id) in calls
+    assert ("t", T["plan"].id) in calls and ("t", T["m"].id) in calls
     assert logwho.orch_display("shop/p2") == "shop · pane 2" and logwho.task_display("t-nope") == "t-nope"
+
+
+def test_orchlog_who_stable_label_names_even_plan_owners(home, monkeypatch):
+    T = world(home, monkeypatch)
+    tasks.new_task("pane plan", repo=str(home / "shop"), mode="plan", owner="shop/p2")
+    real = orch_aware.who
+    extra = {"identity": "shop/eureka", "repo": str(home / "shop"), "repos": [], "alive": True, "last_seen": NOW,
+             "status": "", "plans": [], "waits": []}
+    monkeypatch.setattr(orch_aware, "who", lambda now=None: real(now) + [extra])
+    rows = {r["identity"]: r for r in logwho.who_table(now=NOW)}
+    assert logwho.orch_display("app:alpha") != "app chat · alpha"            # the plan title would have been used
+    assert rows["app:alpha"]["name"] == "app chat · alpha" and rows["app:alpha"]["plans"]
+    assert rows["shop/p2"]["name"] == "shop · pane 2" and rows["shop/p2"]["plans"]
+    assert rows["shop/eureka"]["name"] == "Eureka · shop"
 
 
 def test_orchlog_who_cached_and_in_the_api(home, monkeypatch):

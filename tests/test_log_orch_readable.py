@@ -178,3 +178,12 @@ def test_readable_short_name_for_known_task_ids(home):
     assert row["subject"] == "about P1 · T1" and row["preview"]["text"].startswith("P1 · T1 and ")
     assert path.read_bytes() == before                                     # display only
     assert logwho.short_ids("no ids here", {}) == "no ids here" and logwho.short_ids(None, {}) is None
+
+
+def test_readable_waiting_stable_label(home):
+    h, repo = home
+    plan(repo, "Owned plan title", "alpha/p1", created=ago(hours=1))      # orch_display would give this title
+    store(h, [msg(1, frm="beta/p2", to=["alpha/p1"], needs_reply=["alpha/p1"], ts=now_ts(60))])
+    (row,) = logread.query("orch", "all")["lines"]
+    assert row["waiting"] == ["alpha · pane 1"]
+    assert "Owned plan title" not in json.dumps(row)

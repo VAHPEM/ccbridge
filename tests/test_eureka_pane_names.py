@@ -293,7 +293,7 @@ class Sites(Base):
         from ccbridge import orch_aware
         with mock.patch.object(orch_aware, "who", lambda now=None: rows):
             table = logwho.who_table(now=100)
-        self.assertEqual(table[0]["name"], "Eureka ccbridge · REQ-1: shared work")
+        self.assertEqual(table[0]["name"], "Eureka · ccbridge")
         from ccbridge import logorch
         self.assertIs(logorch.logwho.orch_display, logwho.orch_display)   # threads name people through this seam
 

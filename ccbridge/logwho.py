@@ -134,9 +134,10 @@ def _wait(w):
 
 
 def who_table(now=None):
-    """-> [row] of `orch_aware.who`, every name through `orch_display` / `task_display`: {"name", "identity", "repo"
-    (folder name), "alive", "seen" ("2m ago" / ""), "last_seen", "status", "plans": [name], "waits": [text]}. Kept
-    WHO_TTL seconds; a failed gather is an empty table (the Log tab never fails for it)."""
+    """-> [row] of `orch_aware.who`: the name is `stable_label(identity)` (the threads' label; the plan is in
+    "plans"), plans and waits through `task_display`: {"name", "identity", "repo" (folder name), "alive", "seen"
+    ("2m ago" / ""), "last_seen", "status", "plans": [name], "waits": [text]}. Kept WHO_TTL seconds; a failed
+    gather is an empty table (the Log tab never fails for it)."""
     from . import orch_aware                       # here: orch_aware pulls in the task machinery
     t0 = time.monotonic()
     with _who_lock:
@@ -145,7 +146,7 @@ def who_table(now=None):
             return hit[1]
     wall = time.time() if now is None else now
     try:
-        rows = [{"name": orch_display(e["identity"]), "identity": e["identity"],
+        rows = [{"name": stable_label(e["identity"]), "identity": e["identity"],
                  "repo": os.path.basename(e["repo"] or "") or ", ".join(os.path.basename(r) for r in e["repos"]),
                  "alive": bool(e["alive"]), "seen": _ago(wall - e["last_seen"]) if e["last_seen"] else "",
                  "last_seen": e["last_seen"], "status": e["status"] if isinstance(e["status"], str) else "",

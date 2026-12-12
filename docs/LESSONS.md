@@ -1327,8 +1327,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
     it. A new test file that reaches `stopall_*` without them is a bug; a test that wants real behaviour patches its
     own fake.
   - **Orchestrator.** A `ccbridge watch` piped through anything but the plain form `only_watch` accepts
-    (`termscan._WATCH`: at most `| [command ]grep --line-buffered PATTERN` and `; echo TEXT`) is background work to the
-    pane-restart logic, so it blocks the restart and is not re-armed: arm it unfiltered (skill section 4). An Eureka
+    (`termscan._WATCH`: at most `| [command ]grep --line-buffered PATTERN` and `; echo TEXT`) counts as the watch to the
+    pane-restart logic only when its text runs only helpers and its live subtree is the watch (`_tree_watch`, see the
+    P56 group below); otherwise it is background work, blocks the restart and is not re-armed. Arm it unfiltered (skill
+    section 4): a just-started watch whose python is not up yet is counted only by the text rule. An Eureka
     REQ chain that stays inconclusive twice, with next arms that need Ve's manual setup, may adopt the arm that settles
     the safety guardrail deterministically (0 false hits on Ve's own work), saying why in `req ack` (skill section 14).
 - **Eureka panes after a Mac restart (P55, 12 Dec 2026): two traps.**
@@ -1345,3 +1347,61 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
     "running"` with the host gone (an unrecorded death: reboot, crash) is dead; a recorded end keeps its slot and is
     never retried. Test `test_eureka_exited_not_reopened_every_round`. Any new code that restarts panes from
     state.json must make the same split.
+- **Running marker: a pane's watch by its process tree (P56, 12 Dec 2026): seven traps.**
+  - **A text grammar for watch forms kept escaping.** The `only_watch` text grammar missed a new form of a pane's watch
+    three times (the filtered Monitor form, the grouped `{ watch; echo; } | grep` form of the Eureka pane, then an
+    until-loop that writes the watch to a file and greps it), each time the repo showed "running: pane in background".
+    **Rule:** `scan` also counts a shell as the watch by its live process subtree (`_tree_watch`); forks of a shell
+    (`/shell-snapshots/` under another) are part of it, never extra shells. Tests `-k watch_tree_counts`.
+  - **The tree alone passed sleep-gapped work.** A loop that runs `make` between sleeps, next to a watch, looked like a
+    watch while it slept (review finding). **Rule:** the shell text must also name no program but `ccbridge watch`, the
+    short helpers and shell words (`_runs_only_helpers`), lexed quote-aware (`shlex`, `posix=False`) so a quoted `>` or
+    a glued `;>` cannot hide the next command word (second review's finding). Tests `-k watch_tree_not`.
+  - **The real watch has children.** The first tree rule called a watch with any child background work; the live watch
+    runs short helpers of its own (beacon ledger reader `python -P -c ...`, a `(Python)` fork; 5 of 150 samples at 0.2 s
+    on 12 Dec), so the marker still blinked after the merge. **Rule:** a watcher (`_WATCHER`, or `_LAUNCHER`: the
+    `sh .../ccbridge watch` launcher before exec) owns its whole subtree, as the text rule always did (CLAUDE.md
+    invariant: a pane's own watch never blocks its restart). Tests `-k watch_tree_counts_watch_children`,
+    `-k watch_tree_not_launcher`.
+  - **One live look is not a live check of a blinking state.** A single `scan` of the live panes passed while 3% of
+    samples failed. **Rule:** check such a verdict live by sampling many times (e.g. 150 samples at 0.2 s) and count the
+    bad ones; a checker run from a pane's Bash tool is itself a shell of that pane: leave its own ancestors out.
+  - **A test stand-in that looks like the launcher races the new rule.** After `_LAUNCHER` counted
+    `sh .../ccbridge watch` as the watch, `tests/test_term_restart.py` `test_auto_restart_watch_with_other_work_waits`
+    failed 1 run in 3: its stand-in `bin/ccbridge` (`#!/bin/sh`, then `exec /bin/sleep 60`) IS that launcher for a few
+    ms before its exec, so a check in that window saw the watch. Found by re-running touched tests three times, not by
+    the review. **Rule:** a test that judges a pane holding a stand-in waits until every stand-in has exec'd
+    (`start_with` waits on `watch.pids` and `ps`); widen such a window on purpose (a pause before the exec) to turn a
+    rare race into a sure failure when checking a fix.
+  - **An unreaped helper shows as `(name)`.** After the watch's children counted, live sampling still saw the Eureka
+    pane's shell as background in 5 of 150 samples: its until-loop's `sleep 5` had exited but was not yet reaped, and
+    macOS `ps` lists such a zombie with its argv replaced by `(sleep)`, which no helper pattern matched. **Rule:**
+    `_tree_watch` judges a `(name)` entry by its bare name against the same helper list; an unknown `(name)` stays
+    background work (fail closed). Tests `-k watch_tree_zombie`.
+  - **Claude Code's own shell tools look like other programs.** After the zombie fix, live sampling still saw the
+    Eureka pane as background in 3 of 300 samples: its until-loop's `grep ... | grep -q .` runs in forks of the shell,
+    and Claude Code's shell snapshot defines `grep` as the Claude Code binary run with `ARGV0=ugrep`
+    (`~/.local/share/claude/versions/<x.y.z>`); caught mid-exec, `ps` showed `(zsh)` -> `(2.1.346)`. **Rule:** a bare
+    `(<the shell's own program>)` is a fork of the shell, its subtree judged by the same rule; a bare `(x.y.z)` with no
+    child and `ugrep` are short helpers; a readable Claude Code command line stays background work. Review finding: that
+    ugrep runs other programs with `--filter=EXT:CMD` (one per file, so between two runs it has no child), `-Q` /
+    `--query`, `--view`, `--pager`: such a grep is background work in both the tree rule and the text rule
+    (`_RUNS_PROG` in `termscan.py`). Tests `-k watch_tree_fork`.
+
+## Token cost (P58, Dec 2026)
+- **Where the money is** (API-equivalent, 28 Nov-12 Dec, 3,478 USD): implementation workers 50% (88% of it on opus; 73%
+  of tasks were created without `--model`), orchestrator panes 28% (an average turn re-reads ~183k tokens; 38% of turns
+  are above 200k), reviews 9%, 1-hour cache writes 33% of all USD. Always-loaded text is paid mostly at the cache-read
+  price (~0.20 USD per million on opus): cutting it saves little. **Levers: model choice and pane context size.**
+  Reports: `~/.ccbridge/reports/ccbridge/token-waste-1212/`.
+- **Idle pane wakes** are spread over every `watch` line kind (907 notifications measured): filtering lines does not cut
+  them, context size does (REQ-30). 23% were mechanics noise: "watch end" (114), usage text from bad `watch` arguments
+  (53), "monitor expired" (44). Arm `watch` with valid arguments.
+- **Prompt-cache TTL:** Claude Code on the subscription writes 1-hour cache; 5 minutes pays only for review jobs (REQ-50
+  inconclusive for workers; REQ-51 adopted for reviews as config `review_prompt_cache_ttl`).
+- **`review_need` counts the untracked outputs** of a read-only task (a 39 MB cache dir read as 126,564 changed lines):
+  a read-only measurement task gets `review skip --why` and finishes `--no-commit`.
+- **Repo notes longer than `termlaunch.OVERRIDE_MAX` are cut silently** at pane start (the end of the notes, the newest
+  part, was never seen by panes). `ccbridge doctor` has a "repo notes" row: keep notes short.
+- **No module-level `assert` in `ccbridge/contract.py`:** an edit of `orchestrator_rules/tokens.md` would make every
+  ccbridge command fail at import. Pin text with tests instead.

@@ -8,9 +8,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Big output: a file. Only `-k`; suite: orchestrator.
 - Never park on long jobs: checkpoint.
-- Subagents: read-only. Past 1/3 context: end.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -35,7 +33,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` | plans, config, decisions; orphans, adopt/next/handoff |
 | `names.py` `names_store.py` `cli_names.py` | short names P3 · T2, S/C; store; `rename`, `names` |
-| `orch_board.py` | board, attention, signals, tick (starts queued) |
+| `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
 | `orch_problems.py` | ledger review, `problem add` / `set-verify` |
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
@@ -61,26 +59,28 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `windows.py` | closes ccbridge's Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` | role gate, owner, names |
-| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goal / req / idea, REQ tasks, cancel |
-| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their commands and argparse |
-| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, limits, API |
-| `contract.py` | worker text: `beacon_prompt()`, `SUBAGENT_RULES` |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goals, REQs, ideas |
+| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their CLI |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, API |
+| `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
+| `contract.py` | worker text |
 | `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, their pane data |
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` | `watch`; `orch`, heads-ups |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
-| `config.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py` |
 | `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
 | `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
 | `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
 | `harness.py` | wired files; repo-test snapshot filter |
-| `jobkill.py` / `jobstray.py` | job tree killed at stop/end; strays listed, acked |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab: writer, `log`, pages, reads, rows, who, orch msgs, API |
+| `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
+| `overview_feed.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
-| `tests/` | fakes, one `test_*.py` per area |
-| `docs/LESSONS.md` | past traps: read before tests, verifies, PTY |
+| `tests/` | fakes; `test_*.py` per area |
+| `docs/LESSONS.md` | traps: read before tests |
 
 **Group modules.** New command: `cmd_*` in `cli_*`, subparser in `build_parser`, re-export from `cli.py`;
 orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).
@@ -105,10 +105,10 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
   POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP). A login renews on use
   (ARCHITECTURE); only `term logout` / `--rotate` end it.
-- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: the task history too); refusals compare
-  (st_dev, st_ino), not strings; the folder rechecked before the move.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
+  (st_dev, st_ino); the folder rechecked before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
-  the start lock by every start, before the meta is written.
+  the start lock, before the meta is written.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
@@ -119,11 +119,12 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
 - **Never `--bare`**; permission mode `auto`.
-- **No model API from ccbridge**: beacon's model budgets 0 unless the user sets them; no API key in worker env.
+- **Model API only by choice** (`api_billing`, `--billing api`): Keychain key to that job / Eureka only;
+  not panes 0-6, untrusted, beacon's roles.
 - **`task finish --no-commit` creates no commit or merge, discards nothing** (clean worktree removed).
-- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; the plugin absent or
-  broken -> the start is refused (fail closed).
-- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default the plugin repos); a core API
+- **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; plugin absent or
+  broken: start refused (fail closed).
+- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default: plugin repos); a core API
   change bumps `API_VERSION`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
@@ -131,7 +132,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 - **A refused finish changes nothing**: refusing checks precede teardown / unlink / commit.
 - **Merge queue on** (`merge_queue`): `task finish` commits only via `merge enqueue` or `--no-queue --why`; one
   runner per repo merges only tested trees.
-- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; needs no permission, never touches a job.
+- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; never touches a job.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s

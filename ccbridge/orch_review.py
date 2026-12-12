@@ -129,7 +129,7 @@ def review_checklist():
     return CHECKLIST.format(checker=shlex.quote(stable_checker()))
 
 
-def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None):
+def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", since_review=None, billing=None):
     """`ccbridge review new`: create and start the review task of `impl` (`base`: review the joined change since
     that commit; `since_review`: the review task whose fix round to review). -> (task, report lines)."""
     refuse_inside_worker()
@@ -159,7 +159,8 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
         t, lines = create_task(cfg, d.get("repo") or d["workdir"], title, spec, review_checklist(), worktree_mode="yes",
                                model=model or "", window=window, plan=d.get("plan"), no_ab=True, task_id=rid,
                                extra={"review_of": impl.id, **({"review_base": base} if base else {}),
-                                      **({"review_since": since["rev"]} if since else {})})
+                                      **({"review_since": since["rev"]} if since else {}),
+                                      **({"billing": billing} if billing else {})})
     except BaseException:
         if not (config.tasks_dir() / rid).exists():     # no review task: no snapshot either
             review_snap.drop(impl, rid)

@@ -94,7 +94,9 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `--worktree auto` (default) isolates the task in `~/.ccbridge/worktrees/<id>` (branch `ccbridge/<id>`) when another
   task is open on the repo or the checkout is dirty; a repo whose code the running tools load always takes
   `--worktree yes` (the repo notes say which). One job per working tree; at most `max_parallel` jobs, the rest queue.
-- Permission mode `auto`. Never pass `--permission-mode bypassPermissions`; never set an API key.
+- Permission mode `auto`. Never pass `--permission-mode bypassPermissions`; never set an API key yourself.
+- Billing per task: subscription; `--billing api` (task/review/run) near/at usage limit or long mechanical
+  work; never untrusted, Mast, `--chrome`. Switch `config api_billing=true|false`.
 - Workers get no browser by default. `--chrome` only when the task must check its own work in a real page (about
   2.4k tokens a turn), never for one that reads untrusted content: with Ve's sign-ins it could reach the board's
   Terminal tab. Lab work (`--allow-labhand`, `--mast`, a lab VM hold) never gets it; `task show` says why.
@@ -200,11 +202,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 ## 7. Token discipline
 - Read digests, `questions`, `problems`, a `board` line per task; never raw logs or
   whole files; long reading is a worker task.
-- Past ~150k tokens: `/compact` with a note, or a new conversation after a handoff in your notes (plan, tasks, next).
-- Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
-  specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
-  `| tail -n 20`; 1/3 of the window: end at a checkpoint. Never skip verification or weaken review.
-  A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.
+- Token rules: rules.md section 4 (in your system prompt). Past ~150k tokens: `/compact` with a note, or a new conversation after a handoff in your notes.
 - `ccbridge task new --model <model>` sets a worker's model. The generated rules stay byte-stable (prompt
   cache): never ask for timestamps or changing lists in them.
 - A resumed session keeps its old model unless `--model` is passed. Keep reasoning in notes, `task note`, the plan ledger, not the conversation.

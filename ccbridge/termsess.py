@@ -213,7 +213,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             choice.update({"restart": restart} if restart else {})
             fp = None
-            if kind(pane) in ("claude", "eureka"):    # hashed before the launcher reads them: a change between is stale
+            if kind(pane) != "shell":                 # hashed before the launcher reads them: a change between is stale
                 from . import termrestart
                 fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), eureka_ids.norm(pane))
             cmd = (command or pane_command)(str(repo_path), eureka_ids.norm(pane), fresh=bool(fresh), **choice)
@@ -224,7 +224,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                     os.unlink(d / name)
                 except FileNotFoundError:
                     pass
-            if kind(pane) in ("claude", "eureka"):    # what this host runs with (`started`), its rules' fingerprint
+            if kind(pane) != "shell":                 # what this host runs with (`started`), its rules' fingerprint
                 from . import termlaunch
                 real = os.path.realpath(str(repo_path))
                 extra = {"asked_at": asked} if asked else {}
@@ -242,7 +242,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                                                       "cols": cols, "rows": rows, "prelude":
                                                       base64.b64encode(prelude or b"").decode("ascii"),
                                                       "prelude_sizes": termframe.sizes_of(old) if prelude else [],
-                                                      **({"role": "eureka"} if kind(pane) == "eureka" else {})})
+                                                      **({"role": "eureka", "billing": cmd.get("billing")}
+                                                         if kind(pane) == "eureka" else {})})
             if kind(pane) == "eureka":                # spec.json is unlinked by the host once read: the role stays here
                 ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path)),
                                                           **eureka_ids.owner_field(pane)})
@@ -438,7 +439,7 @@ def started(key, pane):
 def set_prefs(key, pane, model=None, effort=None):
     """Remember a claude pane's model / effort (validated by `termlaunch.check_choice`); used on its next start."""
     from . import termlaunch
-    if pane not in PANES or kind(pane) != "claude":
+    if kind(pane) not in ("claude", "overview") or not eureka_ids.valid(pane):    # the Overview pane's menu too
         raise ValueError("only a Claude Code pane has a model / effort")
     termlaunch.check_choice(model, effort)
     with _lock(key, pane):

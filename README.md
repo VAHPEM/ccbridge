@@ -23,7 +23,9 @@ Desktop Commander and calls this CLI.
 (`max_lighthouse_calls`, `max_decider_calls`, `max_classifier_calls`, `max_followup_calls`), so beacon
 never calls the Anthropic API, and the runner strips `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`,
 `BEACON_API_KEY` and `BEACON_API_KEY_FILE` from the worker's environment. Claude Code itself runs on
-the subscription login. What beacon's lighthouse / decider / classifier would have done reaches the
+the subscription login, unless the orchestrator bills a worker job or an Eureka pane to the API (config
+`api_billing`, `--billing api`: the key from the macOS Keychain, `ccbridge-anthropic-api`, into that child's env only;
+never orchestrator panes or untrusted work; `ccbridge/billing.py`). What beacon's lighthouse / decider / classifier would have done reaches the
 orchestrator instead: questions to answer, candidates to verify, and stalls where it adds the next lead.
 
 ## Tasks (the normal path)

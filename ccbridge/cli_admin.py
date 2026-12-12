@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
+from . import __version__, billing, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -207,6 +207,7 @@ def cmd_doctor(args):
         row("FAIL", "claude", f"not found ({claude})")
     if os.environ.get("ANTHROPIC_API_KEY"):
         row("WARN", "ANTHROPIC_API_KEY is set", "Claude Code will bill the API instead of the subscription")
+    row(*billing.doctor_row(cfg))
     row("OK", "permission mode", cfg["permission_mode"] or "Claude Code default")
     row("OK", "parallel jobs", f"at most {cfg['max_parallel']}")
     try:
@@ -251,6 +252,7 @@ def cmd_doctor(args):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
     hold_rows(cfg, row)
+    notes_rows(row)
     return 1 if "FAIL" in rows else 0
 
 
@@ -261,3 +263,29 @@ def hold_rows(cfg, row):
     for h in health.unchecked(cfg):
         row("INFO", f"hold {h}", "no health check (config hold_health): after a restart, `recover` resumes its "
                                  "tasks without waiting for it")
+
+
+def notes_rows(row):
+    """`repo notes`: a pane sees only the first `termlaunch.OVERRIDE_MAX` characters of its repo's notes. Reads the
+    files' text only to count characters; never prints it, never raises."""
+    from . import termlaunch
+    cap = termlaunch.OVERRIDE_MAX
+    d = termlaunch.override_path("x").parent
+    try:
+        files = sorted(d.glob("*.md")) if d.is_dir() else []
+    except OSError as e:
+        row("WARN", "repo notes", f"could not read {d}: {e.__class__.__name__}")
+        return
+    bad = 0
+    for f in files:
+        try:
+            n = len(f.read_text(encoding="utf-8", errors="replace"))
+        except OSError as e:
+            row("WARN", "repo notes", f"could not read {f.name}: {e.__class__.__name__}")
+            bad += 1
+            continue
+        if n > cap:
+            row("WARN", "repo notes", f"{f.name} is {n} characters, the cap is {cap}: panes see a cut copy: trim it")
+            bad += 1
+    if not bad:
+        row("OK", "repo notes", f"{len(files)} file(s), none over {cap} characters")

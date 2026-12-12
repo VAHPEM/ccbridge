@@ -63,9 +63,28 @@ class TestTokenRuleShared(unittest.TestCase):
 
     def test_token_rule_shared_contract_reads_the_file(self):
         self.assertEqual(contract.TOKEN_RULE_FILE.resolve(), SOURCE.resolve())
-        self.assertIn(self.rule, flat(contract.TOKEN_RULES))
-        self.assertIn(self.rule, flat(contract.CONTRACT))
-        self.assertIn(self.rule, flat(contract.beacon_prompt("t1", "spec")))
+        self.assertIn(flat(contract.WORKER_TOKEN_RULE), flat(contract.TOKEN_RULES))
+        self.assertIn(flat(contract.WORKER_TOKEN_RULE), flat(contract.CONTRACT))
+        self.assertIn(flat(contract.WORKER_TOKEN_RULE), flat(contract.beacon_prompt("t1", "spec")))
+
+    def test_token_rule_orchestrator_only_parts_still_in_tokens_md(self):
+        # contract.py strips these without asserting at import; this test fails if tokens.md drifts from them.
+        text = SOURCE.read_text(encoding="utf-8")
+        for part in contract.ORCH_ONLY_TOKEN_RULE:
+            self.assertIn(part, text)
+            self.assertNotIn(part, contract.WORKER_TOKEN_RULE)
+
+    def test_token_rule_orchestrator_only_lines_never_reach_a_worker(self):
+        for part in ("Model by task kind", "jobs within the usage limit", "token-audit follow-up", "Ask-Ve items"):
+            self.assertIn(part, self.rule)                  # the orchestrator text keeps them
+            for text in (contract.CONTRACT, contract.beacon_prompt("t1", "spec"), contract.TOKEN_RULES):
+                self.assertNotIn(part, text, part)
+        for part in ("specs cite files", "never skip verification or weaken review"):
+            self.assertIn(part, flat(contract.beacon_prompt("t1", "spec")).lower())
+
+    def test_token_rule_beacon_prompt_lacks_lines_beacons_block_carries(self):
+        self.assertIn("Subagents start cold", contract.CONTRACT)
+        self.assertNotIn("Subagents start cold", contract.beacon_prompt("t1", "spec"))
 
     def test_token_rule_shared_orchestrator_rules_section_4(self):
         text = RULES_DIR.joinpath("rules.md").read_text(encoding="utf-8")
@@ -75,8 +94,10 @@ class TestTokenRuleShared(unittest.TestCase):
         text = RULES_DIR.joinpath("eureka.md").read_text(encoding="utf-8")
         self.assertIn(self.rule, flat(section(text, "## 10. Watch and tokens")))
 
-    def test_token_rule_shared_plugin_skill_section_7(self):
-        self.assertIn(self.rule, flat(section(SKILL.read_text(encoding="utf-8"), "## 7. Token discipline")))
+    def test_token_rule_shared_plugin_skill_section_7_points_to_rules(self):
+        sec = flat(section(SKILL.read_text(encoding="utf-8"), "## 7. Token discipline"))
+        self.assertIn("Token rules: rules.md section 4 (in your system prompt)", sec)
+        self.assertNotIn("targeted tests only", sec)
 
     def test_token_rule_shared_reaches_every_pane_prompt(self):
         with tempfile.TemporaryDirectory() as tmp, \

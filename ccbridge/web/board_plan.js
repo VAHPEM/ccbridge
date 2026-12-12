@@ -98,7 +98,7 @@
         const kv = (k, v) => { if (v !== null && v !== undefined && v !== "") add(dl, el("dt", null, k), el("dd", null, String(v))); };
         kv("status", statusWord(r)); kv("kind", r.kind); kv("progress", progressText(r, r.kind === "plan" ? "steps" : "problems"));
         kv("waiting", [r.q ? r.q + " questions" : "", r.v ? r.v + " to verify" : "", r.p ? r.p + " proposed" : ""].filter(Boolean).join(", "));
-        kv("job", r.job ? r.job.state + " " + liveDur(r.job.elapsed_s, r.open) : ""); kv("context", fmtCtx(r.ctx));
+        kv("job", r.job ? r.job.state + " " + liveDur(r.job.elapsed_s, r.open) + (r.job.billing ? " · " + r.job.billing : "") : ""); kv("context", fmtCtx(r.ctx));
         kv("queued", r.queued_reason); kv("created", fmtWhen(r.created, now())); kv("updated", fmtAgo(r.updated, now()));
         kv("repo", shortHome(r.repo)); kv("id", r.id);
         b.append(dl);

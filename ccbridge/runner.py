@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobkill, jobs, jobtokens, proctree, stream, worker_sandbox
+from . import billing, config, jobkill, jobs, jobtokens, proctree, stream, worker_sandbox
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -118,7 +118,8 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # the Terminal secrets dir and desktop / file MCP tools (`worker_sandbox.worker_settings`); it passes none.
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or
-            worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd")), chrome_flag(meta)]
+            worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
+                                           api_helper=meta.get("api_key_helper")), chrome_flag(meta)]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
@@ -155,9 +156,11 @@ def append_prompt_of(job):
         return None
 
 
-# Never in a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
+# Never inherited into a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
 # lighthouse / decider / classifier call the API with BEACON_API_KEY. The orchestrator plays those roles.
-# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too).
+# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too). Only a job whose meta
+# says billing api gets ANTHROPIC_API_KEY, from the Keychain, at its child's start (`spawn_child`, `billing`); a
+# beacon job's Claude Code gets `apiKeyHelper` instead (`billing.helper_meta`): beacon's supervisor never holds it.
 
 
 def child_env():
@@ -240,12 +243,40 @@ def stop_requested(job):
     return job.p("stop.requested").exists()
 
 
+TTL_VAR = "CLAUDE_CODE_PROMPT_CACHE_TTL"
+
+
+def is_review_task(task_id):
+    """REQ-51: a review task = its task.json has `review_of`, or its title starts with "review" / "independent review"."""
+    try:
+        with open(config.tasks_dir() / str(task_id) / "task.json", encoding="utf-8") as f:
+            d = json.load(f)
+        title = str(d.get("title") or "").strip().lower()
+    except (OSError, ValueError, AttributeError):
+        return False
+    return bool(d.get("review_of")) or title.startswith(("review", "independent review"))
+
+
+def review_ttl_env(meta, env, cfg=None):
+    """REQ-51: `{TTL_VAR: <review_prompt_cache_ttl>}` for a review task's job, else {}; Ve's own value stays; "" = off."""
+    ttl, task = (config.load() if cfg is None else cfg).get("review_prompt_cache_ttl"), meta.get("task")
+    if not isinstance(ttl, str) or not ttl.strip() or env.get(TTL_VAR) or not isinstance(task, str) or not task:
+        return {}
+    return {TTL_VAR: ttl.strip()} if is_review_task(task) else {}
+
+
 def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     """Start the child in its own session and record child.pid. A stop that arrived meanwhile wins: `jobs.stop`
     writes stop.requested and then reads child.pid, this writes child.pid and then reads stop.requested, so one
     of the two sees the other; when it is this side, the child (seconds old, nothing to save) is killed at once."""
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
+    env.update(review_ttl_env(job.meta, env))
+    # the key: this child's env only, never a file; a beacon job's child is beacon's supervisor: never (apiKeyHelper)
+    key_env, fallback = billing.child_key(job.meta.get("billing") if job.meta.get("kind") != "beacon" else None)
+    env.update(key_env)
+    if fallback:
+        job.update(**fallback)      # "api requested, key missing: subscription"
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
@@ -300,14 +331,14 @@ def fresh_settings(meta):
     if meta.get("settings_file"):
         try:
             worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"),
-                                                meta.get("repo") or meta.get("cwd"))
+                                                meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"))
         except OSError:
             return dict(meta, settings_file=None)
     return meta
 
 
 def run_beacon(job, meta, cfg, state):
-    meta = fresh_settings(meta)
+    meta = fresh_settings(billing.helper_meta(job, meta))
     cmd = beacon_command(meta, append_prompt_of(job), cfg)
     env, note = watch_mcp(meta, cfg)[1:]
     if note:

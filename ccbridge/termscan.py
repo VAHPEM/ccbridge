@@ -22,7 +22,7 @@ _QUOTED = r'"(?:[^"`$\\\n]|\\[^"`$\\\n])*"'      # double-quoted, no expansion, 
 _BARE = r"[\w.:=@+,^-]+"
 _PAT = rf"(?![\"']?-)(?:{_QUOTED}|'[^'\n]*'|{_BARE})"   # a `-e` pattern, never option-looking; '...': no expansion
 _CD = r'(?:cd (?:' + _PATH + r'|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?'
-_CORE = rf"(?:{_PATH}/)?ccbridge watch(?: [\w./:=@+-]+)*(?: 2>&1)?"
+_CORE = rf"(?:{_PATH}/)?ccbridge (?:overview )?watch(?: [\w./:=@+-]+)*(?: 2>&1)?"     # the Overview pane's too
 _GREP = (r" \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* "
          rf"(?:(?!\"?-)(?:{_QUOTED}|{_BARE})|-e {_PAT}(?: -e {_PAT})*)")       # pattern: never an option
 _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *"
@@ -30,11 +30,17 @@ _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]
                     rf'|{_CD}\{{ {_CORE}; echo (?:"(?:[^"`$\\\n]|\$\?)*"|[\w.,:-]+); \}}(?:{_GREP})? *')
 _RUNNER = re.compile(r" -m ccbridge _runner /")
 # the watch's python (a python program, flags, then `-m ccbridge watch`), never `watcher` or text in another's arguments
-_WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge watch(?: |$)")
+_WATCHER = re.compile(r"(?:\S*/)?[Pp]ython[\d.]*(?: -[A-Za-z]+)* -m ccbridge (?:overview )?watch(?: |$)")
 # its launcher before exec (`bin/ccbridge` is `#!/bin/sh`): a shell, then a path named exactly `ccbridge`, then `watch`
-_LAUNCHER = re.compile(r"(?:\S*/)?(?:sh|bash|dash|zsh) (?:\S*/)?ccbridge watch(?: |$)")
-_SHORT = frozenset("sleep grep egrep fgrep tail head cat tee wc cut tr sort uniq date echo printf kill true test ["
+_LAUNCHER = re.compile(r"(?:\S*/)?(?:sh|bash|dash|zsh) (?:\S*/)?ccbridge (?:overview )?watch(?: |$)")
+_SHORT = frozenset("sleep grep ugrep egrep fgrep tail head cat tee wc cut tr sort uniq date echo printf kill true test ["
                    .split())
+# Claude Code's binary (`~/.local/share/claude/versions/<x.y.z>`) as `ps` shows it before its arguments are readable:
+# the shell snapshot's `grep` function runs it (`ARGV0=ugrep`); only this bare form, never a readable command line
+_CC_GREP = re.compile(r"\(\d+\.\d+\.\d+\)")
+# a grep word that makes ugrep run another program (`--filter=EXT:CMD` per file, `-Q`/`--query` with `--view`/`--pager`):
+# such a grep is never a short helper, child or not
+_RUNS_PROG = re.compile(r"--(?:filter|query|view|pager)|-[^-\s]*Q")
 _KEYWORDS = frozenset("until while do done if then elif else fi ! { }".split())   # a command word follows
 _BUILTIN = frozenset(": cd wait break continue exit".split())
 _shared = threading.local()                  # .depth, .table (None: not read yet)
@@ -101,7 +107,7 @@ def _body(command):
 
 def _runs_only_helpers(command):
     """Does the shell's text name no program but `ccbridge watch`, `_SHORT` helpers and harmless shell words (`until`,
-    `:`, `cd`, `NAME=...`, ...)? A loop that runs `make` between sleeps looks like a watch while it sleeps: not this."""
+    `:`, `cd`, `NAME=...`, ...), no grep with an option that runs other programs (`--filter`, `-Q`, ...)? A loop that runs `make` between sleeps looks like a watch while it sleeps: not this."""
     body = _body(command)
     if body is None or any(t in body for t in ("`", "$(", "\n")):     # newline: shlex would read it as a space
         return False
@@ -111,10 +117,12 @@ def _runs_only_helpers(command):
         words = list(lex)
     except ValueError:
         return False
-    start, skip = True, False
+    start, skip, grep = True, False, False
     for i, w in enumerate(words):
         if skip:
             skip = False
+        elif grep and _RUNS_PROG.match(w.lstrip("'\"")):
+            return False                     # grep --filter / -Q: runs other programs, background work
         elif "(" in w or ")" in w:
             return False                     # subshells, process substitution: not judged, background work
         elif ("<" in w or ">" in w) and not w[:1] in "'\"":
@@ -122,33 +130,49 @@ def _runs_only_helpers(command):
                 return False                 # a glued separator (`;>`, `|&>`): not judged, background work
             skip = True                      # a redirection: its target follows
         elif not w.strip(";&|"):
-            start = True
+            start, grep = True, False
         elif start and not (w in _KEYWORDS or re.match(r"\w+=", w)):
             name = w.rsplit("/", 1)[-1]
-            if not (name in _SHORT or name in _BUILTIN or name == "ccbridge" and words[i + 1:i + 2] == ["watch"]):
+            if not (name in _SHORT or name in _BUILTIN or name == "ccbridge" and (words[i + 1:i + 2] == ["watch"] or
+                                                                         words[i + 1:i + 3] == ["overview", "watch"])):
                 return False
-            start = False
+            start, grep = False, "grep" in name
     return True
+
+
+def _prog(c):
+    """The program's basename of command line `c`; a bare `(name)` (macOS `ps`: a zombie, or arguments it cannot read)
+    is `name`. Anything else in parentheses (`(sleep 5)`, `((sleep))`, `()`) stays as it is: no `_SHORT` name."""
+    m = re.fullmatch(r"\(([^()/\s]+)\)", c)
+    return m.group(1) if m else (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1]
 
 
 def _tree_watch(pid, kids, cmd):
     """Is the live subtree of shell `pid` at least one watch (a `-m ccbridge watch` python, or its `sh .../ccbridge
     watch` launcher before exec) whose own whole subtree is the watch's (its ledger reader, forks, `ps`: not judged),
-    every other process a short helper (`_SHORT`, by the program's basename) with no child, or a fork of the shell (a
-    `/shell-snapshots/` process with the shell's very command line) whose own subtree obeys the same rule?"""
+    every other process a short helper (`_SHORT`, by the program's basename, or an unreaped or unreadable one that `ps`
+    shows as a bare `(name)`, e.g. the loop's finished `(sleep)`) with no child, or a fork of the shell (a
+    `/shell-snapshots/` process with the shell's very command line, or a bare `(zsh)` named as the shell's own program:
+    a fork whose arguments `ps` cannot read yet) whose own subtree obeys the same rule? Claude Code's grep (the shell
+    snapshot's `grep` function runs the Claude Code binary as `ugrep`) is a short helper: readable as `ugrep ...`, or
+    before that a bare `(x.y.z)` (the binary's version as its name) with no child; a readable Claude Code run is not,
+    nor a grep with an option that runs other programs (`--filter`, `-Q`, `--query`, `--view`, `--pager`)."""
     found, todo, own = False, list(kids.get(pid, [])), cmd.get(pid)
+    fork = "(%s)" % _prog(own) if own and _prog(own) else None      # never "()"
     while todo:
         p = todo.pop()
         c = cmd.get(p, "")
-        if c == own:
+        if c == own or c == fork:
             todo += kids.get(p, [])
             continue
         if _WATCHER.match(c) or _LAUNCHER.match(c):
             found = True                     # the watch and its own subtree: skipped, never judged
         elif kids.get(p):
             return False                     # a helper with a child: background work
-        elif (c.split(None, 1) or [""])[0].rsplit("/", 1)[-1] not in _SHORT:
+        elif _prog(c) not in _SHORT and not _CC_GREP.fullmatch(c):
             return False
+        elif "grep" in _prog(c) and any(_RUNS_PROG.match(w) for w in c.split()[1:]):
+            return False                     # ugrep --filter / -Q: runs other programs, background work
     return found
 
 

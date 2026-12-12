@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import config, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
+from . import billing, config, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
@@ -158,7 +158,8 @@ def _job(t, now, is_open, job, run):
     end = ts_of(m.get("ended_ts"))
     if end is None and not is_open and t["jst"] not in ACTIVE:
         end = _last_activity(job, run) or t["h"]["finished"] or start
-    return {"id": t["jid"], "state": t["jst"], "elapsed_s": secs(start, end or now, is_open or end is None)}
+    return {"id": t["jid"], "state": t["jst"], "elapsed_s": secs(start, end or now, is_open or end is None),
+            **({"billing": billing.label(m)} if m.get("billing") else {})}       # api / subscription (why), never a key
 
 
 def repo_paths(root):
@@ -434,6 +435,7 @@ def _runs_doc(root, board, now):
         live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
     usage = webusage.annotate(root, runs, repos, now, reals)
+    usage["api"] = billing.board(config.load())         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
     used, names = slots(jobs, states)
     board.counts.end()

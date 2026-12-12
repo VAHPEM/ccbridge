@@ -3,8 +3,8 @@
 import os
 import time
 
-from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_reqclose, orch_reqtasks,
-               names, orch_headsup, resources, review_need, stopall, stream, tasks)
+from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet, orch_reqclose,
+               orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -55,7 +55,7 @@ def task_view(cfg, t, held=None, queued=None, st=None, info=None):
          "worktree": bool(d.get("worktree")), "job": j.id if j else None, "job_status": j.status() if j else None,
          "elapsed": digest.fmt_dur(j.elapsed()) if j else "", "why": (j.result or {}).get("why") if j else None,
          "questions": [], "pending": [], "proposed": [], "problems": [], "ctx": 0, "error": d.get("finish_error") or d.get("error"),
-         "usage": None, "usage_ended": None,
+         "usage": None, "usage_ended": None, "billing": j.meta.get("billing") if j else None,
          "tokens": jobtokens.of_view(t), "token_alerts": []}
     if d.get("mode") != "plan" and st not in tasks.FINAL:
         v["token_alerts"] = jobtokens.alerts(cfg, t.id, j, v["job_status"], v["tokens"])
@@ -177,7 +177,7 @@ def _line(v, indent="  "):
             + (f" · ctx {v['ctx'] // 1000}k" if v["ctx"] else "")
             + (f" · {jobtokens.short(v['tokens'])}" if v.get("tokens") else "")
             + (f" · model {v['model']}" if v.get("model") else "")    # "" = Claude Code's own default
-            + (" · mac" if v.get("mac") else "")       # --allow-mac: the labhand-mac tools (this Mac's desktop)
+            + (" · mac" if v.get("mac") else "") + (" · API" if v.get("billing") == "api" else "")   # mac: labhand-mac
             + (" · mast" if v.get("mast") else "")     # --mast: the lab tools go through the Mast gateway
             + (f" · holds {','.join(v['holds'])}" if v["holds"] else "")
             + (f" · {v['waiting']}" if v["waiting"] else "")
@@ -232,7 +232,7 @@ def board_items(cfg, include_done=3, factory=None):
     `factory` (the Factory's view): a `--req` task keeps its line but has no attention item while its REQ is
     Eureka's (`_eurekas`); with req:nopane or a terminal REQ the Factory is who sees it. None: the caller's view
     (the Factory unless an Eureka pane): `tick`'s baseline must hide what its rounds hide, so an item that stops
-    being Eureka's during a `--wait` is new. `board` passes False: it lists every item."""
+    being Eureka's during a `--wait` is new. `board` passes False: it lists every item. Text: `orch_quiet.current()`."""
     with jobs.ps_snapshot():
         if factory is None:
             factory = orch_reqtasks.caller()[0] == "factory"
@@ -240,10 +240,11 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
+    quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
     live = [t for t in ts if sts[t.id] not in tasks.FINAL]
-    done = [t for t in ts if sts[t.id] in tasks.FINAL][-include_done:] if include_done else []
+    fin = [t for t in ts if sts[t.id] in tasks.FINAL]      # rows to list: orch_quiet.done_rows
     act = jobs.active_jobs()
     held, (queued, info) = resources.holders(), resources.queued_view(ts, sts, cfg)
     lines = [f"ccbridge board · {len(act)}/{cfg['max_parallel']} job(s) running · {len(live)} open task(s)"]
@@ -271,9 +272,9 @@ def _board_items(cfg, include_done, factory):
             if v["req"] in eurekas:
                 a = None
         if a:
-            todo.append(f"  {named(v['id'])}: {a}")
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
                           "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {}})
+            todo.append((f"  {named(v['id'])}: {a}", items[-1]))
     # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
     from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
@@ -281,20 +282,19 @@ def _board_items(cfg, include_done, factory):
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
               + recovered(ts)):
-        todo.append(f"  {i['attention']}")
+        todo.append((f"  {i['attention']}", i))
         items.append(i)
+    todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
     if limited:
         lines.append(usage_warning(limited))
     from .jobstray import summary
     left = summary()    # pol-rev5 F4: started while a job ran, outside its dir, alive after it: count + where to look
-    if left:
-        lines.append(left)
-    lines += rows
-    for t in done:
+    lines += [left] if left else []
+    lines += rows if show_rows else []
+    for t in orch_quiet.done_rows(fin, include_done):
         lines.append(f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
                      f"finished {t.data.get('finished', '')}")
-    other = [j for j in act if not j.meta.get("task")]
-    for j in other:
+    for j in [j for j in act if show_rows and not j.meta.get("task")]:
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
     lines += (["NEEDS YOU (the orchestrator):"] + todo) if todo else ["Nothing needs the orchestrator right now."]
@@ -443,8 +443,8 @@ def _req_line(sig, line):
 
 def eureka_attention(cfg) -> list:
     """The Factory's REQ / goal items of tick: every one `watch` delivers (`orch_reqtasks.eureka_items`, `req_done`
-    until acked); none for an Eureka caller. Their `lines` stay watch's own (`watch` reads these items first).
-    `cli_board._tick_baseline` holds every REQ signal: a `tick --wait` returns for a new one only."""
+    until acked); none for an Eureka caller; `lines` stay watch's own. `cli_board._tick_baseline` holds every REQ
+    signal: a `tick --wait` returns for a new one only."""
     if orch_reqtasks.caller()[0] != "factory":
         return []
     return orch_reqtasks.eureka_items(cfg, "factory")

@@ -188,8 +188,9 @@ def test_log_mast_worker_is_told_and_refused_cleanly(home, tmp_path, monkeypatch
     """The --mast sandbox keeps denying writes to the log folder: the contract says so, and the command answers with
     one clear line and exit 2, not a traceback."""
     from ccbridge import cli, contract
-    for text in (contract.CONTRACT, contract.beacon_prompt("t1", "spec")):
+    for text in (contract.CONTRACT, contract.beacon_prompt("t1", "spec", mast="policy")):
         assert "Not in a `--mast` task" in text
+    assert "Not in a `--mast` task" not in contract.beacon_prompt("t1", "spec")      # a non-Mast worker never meets it
 
     def denied(*a, **k):                                # what Seatbelt answers to a denied write
         raise PermissionError(1, "Operation not permitted", "x")

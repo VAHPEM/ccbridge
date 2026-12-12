@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from . import config, jobs, orchestrator, resources
+from . import config, jobs, orch_quiet, orchestrator, resources
 from .cli_base import EXIT_RUNNING
 
 
@@ -12,12 +12,35 @@ def cmd_resources(args):
     return 0
 
 
+def add_board_parsers(sub):
+    """`board` and `tick` (`build_parser`). Default: only what the reader can act on (`orch_quiet`)."""
+    p = sub.add_parser("board", help="every task and job, and what needs the orchestrator")
+    p.add_argument("--done", type=int, default=3, help="also list the last N finished tasks (default: those of the "
+                   f"last {orch_quiet.DONE_RECENT_MIN} min, at most {orch_quiet.DONE_MAX})")
+    p.add_argument("--all", action="store_true", help="the full board: merge_done items, other orchestrators' items, "
+                   "every finished row asked for")
+    p.set_defaults(fn=cmd_board)
+    p = sub.add_parser("tick", help="start queued tasks; wait until something needs the orchestrator")
+    p.add_argument("--wait", type=float, default=0, metavar="SECONDS")
+    p.add_argument("--interval", type=float, default=15)
+    p.add_argument("--no-window", action="store_true")
+    p.add_argument("--rows", "--all", dest="rows", action="store_true",
+                   help="the old full output: task rows (`board` has them) and every NEEDS YOU item")
+    p.set_defaults(fn=cmd_tick)
+
+
 def cmd_board(args):
     from . import stopall
-    text, _ = orchestrator.board(config.load(), include_done=args.done)
+    with orch_quiet.view(quiet=not getattr(args, "all", False)):
+        text, _ = orchestrator.board(config.load(), include_done=args.done)
     halt = stopall.line()               # Stop all: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
+    try:                                # API spend (`billing`): today and 7 days, never the key
+        from . import billing
+        print(billing.line(config.load()))
+    except Exception as e:  # noqa: BLE001 - the board itself was printed
+        print(f"API billing: could not read ({type(e).__name__}: {e})")
     return 0
 
 
@@ -55,6 +78,7 @@ def cmd_tick(args):
     cfg = config.load()
     window = not getattr(args, "no_window", False)
     deadline = time.time() + float(args.wait or 0)
+    full = getattr(args, "rows", False)         # default: no task rows, NEEDS YOU as `board` (`orch_quiet`)
     old = _tick_baseline(cfg)
     me = orchestrator.orch_identity()
     _block, n_msgs = _msg_block(me)
@@ -63,7 +87,8 @@ def cmd_tick(args):
         # ends while the board is built is caught by the next round instead of leaving a stale "running".
         with jobs.ps_snapshot():        # one `ps` for the round's liveness checks
             was_running = bool(jobs.active_jobs())
-            text, items = orchestrator.tick_items(cfg, window=window)
+            with orch_quiet.view(quiet=not full, rows=full):
+                text, items = orchestrator.tick_items(cfg, window=window)
         fresh = [i for i in items if set(i.get("signals") or ()) - old.get(i["id"], set())]
         block, n_now = _msg_block(me)               # a new message ends the wait too
         if block:
@@ -74,7 +99,8 @@ def cmd_tick(args):
         if time.time() >= deadline:
             with jobs.ps_snapshot():
                 if not jobs.active_jobs():      # it ended just now: show the board as it is now
-                    text, _ = orchestrator.tick_items(cfg, window=window)
+                    with orch_quiet.view(quiet=not full, rows=full):
+                        text, _ = orchestrator.tick_items(cfg, window=window)
                     block = _msg_block(me)[0]
                     print(block + "\n" + text if block else text)
                     return 0

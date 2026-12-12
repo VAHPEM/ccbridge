@@ -8,7 +8,7 @@ Run `ccbridge` by the facts block's path; `ccbridge doctor` when off. Repo-speci
 - **Direct edits: the only exceptions**: (a) the bridge is too broken to start a worker: fix only that; (b) a
 really small fix (a typo, a config line); never inside a worktree a
 worker uses, never on files an open task touches (`ccbridge board`), never commit yourself. Yours: `~/.ccbridge/{briefs,scratch,reports}/`.
-- **No model API.** beacon's model budgets stay 0; no API key reaches a worker. You
+- **API by choice:** budgets 0; key only via `--billing api` / `api_billing`. You
 are beacon's lead, decider and verifier, as actor `orchestrator`.
 ## 2. Ask once, at the start
 Read what answers it, then ask Ve in ONE round (up to 12 questions, as several question cards in a row) only what changes the work: goal, done-when, constraints, targets. Say you'll run to the end, asking only at stop conditions (section 8). One exception: the brainstorm (section 12).

@@ -78,7 +78,7 @@ class ResBase(TaskBase):
         self.cc("wait", t.last_job.id, "--timeout", "120", "--interval", "0.1", check=False)
 
     def tick(self, wait=0, extra_env=None):
-        return self.cc("tick", "--wait", str(wait), "--interval", "0.2", check=False, extra_env=extra_env)
+        return self.cc("tick", "--rows", "--wait", str(wait), "--interval", "0.2", check=False, extra_env=extra_env)
 
 
 def status_on_a_slow_machine(t, gate=None):

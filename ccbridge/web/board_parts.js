@@ -266,7 +266,7 @@
       if ((r.view === "logs" || r.view === "eureka") && !S.dlg) return out;   // no runs.json read (own polls)
       const items = S.needs.concat(S.handling);
       if (r.view === "home" && !S.dlg) {
-        out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);
+        out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h, S.usage.api);
         for (const x of S.repos) if (x.last_run) out.push(S.byId.get(x.last_run.id));
         for (const n of items) out.push(S.byId.get(n.run));
         for (const x of S.runs) if (x.open && (isRunning(x) || x.status === "queued")) out.push(x);
@@ -281,7 +281,7 @@
         for (const n of items) if (projects.includes(n.project) || ids.has(n.run)) out.push(n, S.byId.get(n.run));
         return out;
       }
-      out.push(S.runs, S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h);
+      out.push(S.runs, S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h, S.usage.api);
       return out;
     }
 

@@ -19,7 +19,7 @@ import os
 import secrets
 import time
 
-from . import config, jobs, orch_ident
+from . import config, jobs, orch_base, orch_ident
 from .orch_base import OrchestratorError
 
 TEXT_MAX = 1000
@@ -90,10 +90,13 @@ def _rotate(d):
             return
 
 
-def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None, needs_reply=None):
-    """Append one message under the flock. -> the stored message (dict). `subject` / `needs_reply`: additive."""
+def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None, needs_reply=None, ve_relay=None):
+    """Append one message under the flock. -> the stored message (dict). `subject` / `needs_reply` / `ve_relay`
+    (only from `send` when overview_relay's guard passed): additive."""
     msg = {"v": 1, "id": new_id(), "ts": now_iso(), "from": sender, "to": check_to(to),
            "re": re or None, "urgent": bool(urgent), "kind": kind, "text": check_text(text)}
+    if ve_relay:
+        msg["ve_relay"] = dict(ve_relay)
     if subject:
         msg["subject"] = " ".join(str(subject).split())[:SUBJECT_MAX]
     if needs_reply:
@@ -117,12 +120,26 @@ def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_
                   needs_reply=needs_reply)
 
 
-def send(to, text, *, re=None, urgent=False):
-    """`orch msg`: from the caller's identity (workers and `unknown` refused). -> the stored message."""
-    me = orch_ident.require()
+def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
+    """`orch msg`: from the caller's identity (workers and `unknown` refused). -> the stored message. `from_ve`
+    (`--from-ve`): marked as Ve's words (`ve_relay`, from the Overview pane) only when `overview_relay`'s guard
+    passes; else sent as plain information and `why["why"]` tells why (the guard never makes a refused send pass)."""
     if re is not None and find(re) is None:
         raise OrchestratorError(f"refused: no message {re!r} to answer")
-    return append(me, to, text, re=re, urgent=urgent)
+    if not from_ve:
+        return append(orch_ident.require(), to, text, re=re, urgent=urgent)
+    from . import overview_relay
+    to, text = check_to(to), check_text(text)
+    orch_base.refuse_inside_worker()
+
+    def one(vr):
+        if vr and orch_ident.whoami()[2] != "worker":
+            return append(overview_relay.FROM, to, text, re=re, urgent=urgent, ve_relay=vr)
+        return append(orch_ident.require(), to, text, re=re, urgent=urgent)
+    m, reason = overview_relay.relay(text, to, one)
+    if why is not None:
+        why["why"] = reason if m.get("ve_relay") else (reason or "a worker runs above this caller")
+    return m
 
 
 # --- reading ----------------------------------------------------------------------------------------------------
@@ -323,7 +340,15 @@ def mark_read(me, mark):
 
 def inbox(me, *, peek=False, every=False, stats=None):
     """`orch inbox`: unread messages for `me`, marked read unless `peek` (read and marked under reads.lock: two
-    inboxes of one identity never both show a message); `every`: all ever addressed to it."""
+    inboxes of one identity never both show a message); `every`: all ever addressed to it. Each gets `ve_marked`
+    (computed here, a stored value overwritten): Ve's words relayed by the Overview pane, still proven."""
+    msgs = _inbox(me, peek=peek, every=every, stats=stats)
+    for m in msgs:
+        m["ve_marked"] = ve_marked(m)
+    return msgs
+
+
+def _inbox(me, *, peek=False, every=False, stats=None):
     if me in (orch_ident.UNKNOWN, None):
         return []
     if peek:
@@ -340,6 +365,15 @@ def inbox(me, *, peek=False, every=False, stats=None):
         if mark:
             _mark_locked(d, me, mark)
     return msgs
+
+
+def ve_marked(m):
+    """True only for Ve's words relayed by the Overview pane and still proven (`overview_relay.marked`)."""
+    try:
+        from . import overview_relay
+        return overview_relay.marked(m)
+    except Exception:  # noqa: BLE001 - any doubt: plain information
+        return False
 
 
 # --- status and last_seen ---------------------------------------------------------------------------------------
@@ -398,7 +432,9 @@ def touch(me=None):
 
 
 def line_of(m, n=160):
-    """`msg <from> -> you: <first n chars>` (urgent marked)."""
+    """`msg <from> -> you: <first n chars>` (urgent marked); `Ve via Overview: ...` for a proven relay (`ve_marked`)."""
     text = " ".join(m.get("text", "").split())
     text = text if len(text) <= n else text[:n - 3] + "..."
+    if ve_marked(m):
+        return f"Ve via Overview: {'URGENT ' if m.get('urgent') else ''}{text} (ccbridge orch inbox)"
     return f"msg {m.get('from')} -> you{' URGENT' if m.get('urgent') else ''}: {text} (ccbridge orch inbox)"

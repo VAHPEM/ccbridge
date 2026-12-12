@@ -16,11 +16,11 @@ GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `te
                                          + `repos_version` (also on its 404): `termpoll`
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
                                          pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
-POST /api/term/stop  {"repo","pane"}           cookie + Origin rule + X-CCB-Token: `termsess.stop` (whole tree)
-POST /api/term/close {"repo","pane"}           same rules; pane 0, 2..6: `termsess.forget` (stop + forget the pane)
+POST /api/term/stop|close {"repo","pane"} same rules: `termsess.stop` (whole tree) | 0, 2..6: `termsess.forget`
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
 POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 / e:<owner>; GET /api/term/eurekas
 GET|POST /api/term/control {"action"}    same rules: Stop all / Restart all, ?preview=, orphans (`webterm_control`)
+GET|POST /api/term/overview {"op"}       same rules: the Overview pane "ov" (`webterm_overview`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal, history}; confirm (the folder's name) -> to the Trash
@@ -55,7 +55,8 @@ REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-check
 ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes": "GET", "/api/term/repos/new": "POST",
              "/api/term/start": "POST", "/api/term/login": "POST", "/api/term/token": "GET", "/api/term/close": "POST",
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
-             "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET"}
+             "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
+             "/api/term/overview": "GET, POST"}
 PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
 
 
@@ -224,7 +225,7 @@ def route(h, method, head=False):
         send_json(h, *(termpoll.markers_answer(rows) if one("markers") == "1" and not one("repo") else
                        termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows)))
         return True
-    if path in ("/api/term/control", "/api/term/eurekas"):   # Stop / Restart all, Eureka tab rows (webterm_<name>)
+    if path in ("/api/term/control", "/api/term/eurekas", "/api/term/overview"):   # webterm_<name> (Stop all, ...)
         return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method)
     doc = read_body(h)
     if isinstance(doc, tuple):
@@ -322,11 +323,11 @@ def login(h):
 
 
 def websocket(h, key, pane_s, sess=None):
-    pane = webterm_eurekas.ws_pane(h, key, pane_s)          # 0..7, or a live `e:<owner>` Eureka of this repo
+    pane = webterm_eurekas.ws_pane(h, key, pane_s)          # 0..7, a live `e:<owner>` of this repo, or "ov"
     if not key or pane is None:
-        send_json(h, 400, {"error": "repo and pane (0..7 or a live e:<owner>) required"})
+        send_json(h, 400, {"error": "repo and pane (0..7, a live e:<owner> or ov) required"})
         return True
-    if repo_path(h, key) is None:
+    if pane != "ov" and repo_path(h, key) is None:          # "ov": its own key only (ws_pane), no repo of the list
         send_json(h, 404, {"error": "unknown repo"})
         return True
     err = termws.handshake_error(h.headers)

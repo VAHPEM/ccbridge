@@ -142,7 +142,8 @@ def lost_jobs():
 # --- panes --------------------------------------------------------------------------------------------------------
 def _pane_ok(pane):
     from . import eureka_ids
-    return (type(pane) is int and 1 <= pane <= 7) or (eureka_ids.kind(pane) == "eureka" and eureka_ids.valid(pane))
+    return (type(pane) is int and 1 <= pane <= 7) or (eureka_ids.kind(pane) in ("eureka", "overview")
+                                                      and eureka_ids.valid(pane))
 
 
 def pane_runs(e, unknown=True):

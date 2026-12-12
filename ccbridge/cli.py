@@ -63,6 +63,7 @@ from .cli_repo import (  # noqa: F401
 from .cli_watch import (  # noqa: F401
     cmd_watch, watch, event_line
 )
+from .cli_overview import cmd_overview, cmd_overview_watch  # noqa: F401
 from .cli_goals import (  # noqa: F401
     cmd_goal_new, cmd_goal_note, cmd_goal_brief, cmd_goal_lock, cmd_goal_show, cmd_goal_list
 )

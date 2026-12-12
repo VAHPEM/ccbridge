@@ -88,6 +88,14 @@ def eureka_body(root):
     return _stable_body("eureka", doc, lambda: now)
 
 
+def overview_body(_root=None):
+    """overview.json (docs/overview.md "Contract: feed"), encoded; the same bytes (ETag) while its content holds."""
+    from . import overview_feed           # late: it reads the stores runs.json reads
+    doc = dict(overview_feed.build())
+    now = doc["generated"]
+    return _stable_body("overview", doc, lambda: now)
+
+
 def contained(root, *parts):
     """realpath of root/parts when it lies inside realpath(root) (no `..`, no symlink out), else None."""
     base = os.path.realpath(root)
@@ -318,12 +326,12 @@ def route(h, head=False):
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)
-    if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json"):
+    if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json", "/api/overview.json"):
         try:
             if path == "/api/runs-delta.json":
                 body, st = delta_body(root, h.path.partition("?")[2].partition("#")[0]), 200
             else:
-                body, st = (runs_body if path == "/api/runs.json" else eureka_body)(root), 200
+                body, st = {"/api/runs.json": runs_body, "/api/eureka.json": eureka_body}.get(path, overview_body)(root), 200
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)

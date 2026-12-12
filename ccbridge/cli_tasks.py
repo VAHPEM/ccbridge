@@ -9,6 +9,10 @@ from .cli_board import cmd_tick
 from .runner import chrome_fields
 
 
+MODEL_HINT = ("model: default (opus). Mechanical work (docs, integration, small fixes): --model sonnet "
+              "(rules section 4).")
+
+
 # --- tasks --------------------------------------------------------------------------------------
 def _holds_arg(values):
     try:
@@ -55,6 +59,8 @@ def cmd_task_new(args):
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
     print(f"  run board: {orchestrator.board_url(cfg, t.id)}" + (f" (plan {plan})" if plan else ""))
+    if not args.model and not rq.get("req"):     # Ve's rule: model by task kind; the default stays as it is
+        print(MODEL_HINT)
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
     return 0

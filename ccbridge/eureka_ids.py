@@ -14,6 +14,7 @@ import json
 import os
 import re
 
+OVERVIEW = "ov"                    # the one Overview pane of this Mac (`overview_ids`): kind "overview"
 SHARED = 7                         # the shared Eureka (REQs without an owner): pane 7, its dir name unchanged
 PANES = range(8)                   # = termsess.PANES: the int panes
 ALWAYS = (1,)                      # = termsess.ALWAYS: listed even before its first start, never closed
@@ -32,25 +33,25 @@ def is_owned(pid):
 
 
 def valid(pid):
-    """Any pane id: an int 0-7 (not a bool) or a valid `e:<owner>` string."""
-    return is_owned(pid) or (isinstance(pid, int) and not isinstance(pid, bool) and pid in PANES)
+    """Any pane id: an int 0-7 (not a bool), a valid `e:<owner>` string or the Overview pane's `"ov"`."""
+    return is_owned(pid) or pid == OVERVIEW or (isinstance(pid, int) and not isinstance(pid, bool) and pid in PANES)
 
 
 def norm(pid):
     """What a pane dir's name is hashed from: a non-negative int as is (also an ASCII-digit string: `int()` did that
-    before), a valid `e:<owner>` string as is; ValueError for anything else (before any path use)."""
+    before), a valid `e:<owner>` string and `"ov"` as is; ValueError for anything else (before any path use)."""
     if isinstance(pid, int) and not isinstance(pid, bool) and pid >= 0:
         return pid
     if isinstance(pid, str) and pid.isascii() and pid.isdigit() and len(pid) < 4:
         return int(pid)
-    if is_owned(pid):
+    if is_owned(pid) or pid == OVERVIEW:
         return pid
     raise ValueError(f"not a pane id: {pid!r}")
 
 
 def kind(pid):
-    """"shell" (0), "eureka" (7 and every `e:` id), else "claude"."""
-    return "shell" if pid == 0 else "eureka" if pid == SHARED or is_owned(pid) else "claude"
+    """"shell" (0), "eureka" (7 and every `e:` id), "overview" ("ov"), else "claude"."""
+    return "shell" if pid == 0 else "overview" if pid == OVERVIEW else "eureka" if pid == SHARED or is_owned(pid) else "claude"
 
 
 def of_owner(owner):

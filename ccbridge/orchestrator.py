@@ -69,7 +69,7 @@ from .orch_ident import identity as orch_identity, whoami as orch_whoami, HOW as
 from .orch_comm import (  # noqa: F401,E402
     post as orch_post, send as orch_send, inbox as orch_inbox, thread as orch_thread, unread as orch_unread,
     set_status as orch_set_status, touch as orch_touch, line_of as orch_msg_line, follow as orch_follow,
-    reader as orch_reader
+    reader as orch_reader, ve_marked as orch_ve_marked
 )
 from .orch_aware import (  # noqa: F401,E402
     gather as orch_gather, text as orch_list_text, summary as orch_summary, pending as orch_pending,

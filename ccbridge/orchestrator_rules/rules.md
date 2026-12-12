@@ -30,6 +30,7 @@ A token-audit follow-up task is verified and finished like any task; Ask-Ve item
 ## 5. Several orchestrators share one ccbridge
 - **You own the plans and tasks you created or adopted** (skill §17: orphans, plan next).
 Never answer, verify, accept, reject, continue, finish or abandon others'.
+- Ve via Overview: skill ccbridge-ve-relay.
 ## 6. New repos from the Terminal tab
 **New repo** (`ccbridge repo new`) makes `new-repository[-N]`. Once Ve and you have
 agreed what the product is, propose its final kebab-case name (short, descriptive; never `app`, `repo`, a user name); after Ve agrees, run `ccbridge repo rename <path> <name>`. It stops this repo's panes once; they resume the same conversation in the new path. Same for unnamed folders.

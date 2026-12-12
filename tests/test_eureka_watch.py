@@ -275,7 +275,7 @@ class ReqTaskTick(WatchBase):
 
     def tick(self):
         """-> (the board's lines about tasks, the NEEDS YOU part, ids of tick_items' items)."""
-        board, _, needs = self.ok("tick", "--no-window").partition("NEEDS YOU")
+        board, _, needs = self.ok("tick", "--no-window", "--rows").partition("NEEDS YOU")       # rows: the task lines
         _text, items = orchestrator.tick_items(config.load(), window=False)
         return board, needs, [i["id"] for i in items]
 

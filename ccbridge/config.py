@@ -11,8 +11,7 @@ DEFAULTS = {
     "model": "",                        # older name of worker_model (used when worker_model is "")
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
-    # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; a user file's
-    # object is merged over this one key by key (`_merge`)
+    # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; user file: `_merge`d
     "ab_experiment": {"enabled": False, "name": "g4-1", "block_size": 6, "arms": {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
     "ab_experiments": [],               # more experiments, each with its own draws (docs/ab-experiment.md); replaced whole
@@ -48,8 +47,7 @@ DEFAULTS = {
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
-    # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
-    "mast_bin": "",
+    "mast_bin": "",     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
     "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
     # board token alerts (`webusage`): cache = 7 d hit / write share; burn = last usage_burn_hours vs prior 7 d average
@@ -91,9 +89,11 @@ DEFAULTS = {
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120,     # reminders; auto round
+    "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
+    "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
-    "review_min_lines": 100,
+    "review_min_lines": 100, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
@@ -325,10 +325,10 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import ext, orch_headsup, resources        # late: they import config
+    from . import ext, orch_headsup, overview_watch, resources        # late: they import config
     ext.validate_plugins(cfg)
-    resources.check_config(cfg)
-    orch_headsup.check_config(cfg)
+    for m in (resources, orch_headsup, overview_watch):
+        m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")

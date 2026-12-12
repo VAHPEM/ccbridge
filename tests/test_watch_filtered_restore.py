@@ -9,7 +9,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from ccbridge import ptyhost, tasks, termrecord, termrestore, termscan  # noqa: E402
+from ccbridge import ptyhost, tasks, termrecord, termrestart, termrestore, termscan  # noqa: E402
 from test_pane_restore import BOOT, env, pane, repo, run  # noqa: E402,F401 - `env` is a fixture
 
 # Pane 3's Monitor command on 11 Dec 2026, verbatim.
@@ -201,7 +201,6 @@ def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
                   [(201, 200, "/usr/bin/python3 -m ccbridge watcher"), (202, 200, "sleep 5")],
                   [(201, 200, "/usr/bin/python3 -m ccbridge watch-x")],
                   [(201, 200, "/usr/bin/python3 -m ccbridge.watch")],
-                  [(201, 200, PYW), (205, 201, "/bin/sh -c rm -rf /tmp/x")],                # a child under the watch
                   [(201, 200, PYW), (202, 200, "sleep 5"), (206, 202, "make")],             # a helper with a child
                   [(201, 200, PYW), (202, 200, "/tmp/sleepy 5")],
                   [(201, 200, PYW), (202, 200, "")],                                        # unreadable command
@@ -227,6 +226,131 @@ def test_watch_tree_not_lookalikes_stay_background_work(monkeypatch):
     for c in ("python3 train.py --note -m ccbridge watch", "/bin/echo -m ccbridge watch"):
         got = _scan(monkeypatch, [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, c), (202, 200, "sleep 5")])
         assert got["watch"] == [], c
+
+
+LEDGER_HELPER = ("/Library/Frameworks/Python.framework/Versions/3.12/Resources/Python.app/Contents/MacOS/Python -P -c "
+                 "import json, sys; sys.path.insert(0, '/x/beacon'); from beacon.ledger import Ledger")
+LAUNCH = "/bin/sh bin/ccbridge watch --no-window"
+LAUNCH_ABS = "/bin/sh /Users/x/ccbridge/bin/ccbridge watch --no-window"
+
+
+def _bg(monkeypatch, procs):
+    """`termrestart._background` of the pane over the fake process list `procs`."""
+    _scan(monkeypatch, procs)
+    return termrestart._background("/nonexistent-pane-dir")
+
+
+def test_watch_tree_counts_watch_children(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS)]
+    for extra in ([(201, 200, PYW), (202, 201, LEDGER_HELPER)],                          # its ledger reader
+                  [(201, 200, PYW), (202, 201, "(Python)")],                             # a fork before exec
+                  [(201, 200, PYW), (202, 201, LEDGER_HELPER), (203, 202, "/bin/ps -axww")],   # a reader's child
+                  [(201, 200, PYW), (202, 201, "/bin/ps -axww -o pid="), (203, 201, "git status")],
+                  [(201, 200, PYW), (202, 201, LEDGER_HELPER), (204, 200, "sleep 5")],
+                  [(201, 200, LAUNCH), (202, 201, LAUNCH), (203, 202, "dirname bin/ccbridge")],     # the launcher
+                  [(201, 200, LAUNCH_ABS), (202, 201, LAUNCH_ABS), (203, 202, "/usr/bin/dirname x")],
+                  [(201, 200, LAUNCH)], [(201, 200, "/bin/bash ~/ccbridge/bin/ccbridge watch")]):
+        assert _bg(monkeypatch, base + extra) == "", extra
+        assert _scan(monkeypatch, base + extra)["watch"] == [200], extra
+    # the plain Monitor form too, and a job under the watch still counts (jobs come first)
+    plain = [(100, 1, "c"), (300, 100, line("bin/ccbridge watch")), (301, 300, PYW), (302, 301, LEDGER_HELPER)]
+    assert _bg(monkeypatch, plain) == ""
+    job = plain + [(303, 301, "/usr/bin/python3 -m ccbridge _runner /tmp/j")]
+    assert _bg(monkeypatch, job) == "ccbridge job running (started from this pane)"
+
+
+def test_watch_tree_not_launcher_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS)]
+    for extra in ([(201, 200, PYW), (202, 200, "/usr/bin/python3 -m pytest -q tests")],     # beside the watch
+                  [(201, 200, PYW), (203, 200, UNTIL_PS), (204, 203, "make -j4")],          # under a fork
+                  [(202, 200, "sleep 5")],                                                  # sleep loop, no watch
+                  [(201, 200, "/usr/bin/python3 -m ccbridge watcher"), (202, 201, "sleep 5")],
+                  [(201, 200, "/bin/sh bin/ccbridge watcher"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/sh -c 'make; ccbridge watch'"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh -c bin/ccbridge watch"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh bin/notccbridge watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/sh bin/ccbridge.sh watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/bin/fish bin/ccbridge watch"), (202, 201, "dirname x")],
+                  [(201, 200, "/usr/bin/python3 bin/ccbridge watch"), (202, 201, "make")],
+                  [(201, 200, "/bin/sh bin/ccbridge watch-x"), (202, 201, "make")]):
+        assert _bg(monkeypatch, base + extra) == "background command running", extra
+    # a work-loop text beside a real launcher: `_runs_only_helpers` still says work
+    loop = line("bin/ccbridge watch & while :; do make -j4; sleep 30; done")
+    got = [(100, 1, "c"), (200, 100, loop), (201, 200, LAUNCH), (202, 201, "dirname x"), (203, 200, "sleep 30")]
+    assert _bg(monkeypatch, got) == "background command running"
+
+
+def test_watch_tree_zombie_helper_beside_the_watch_is_the_watch(monkeypatch):
+    # macOS `ps` shows a finished, not yet reaped `sleep 5` of the until-loop as `(sleep)` (seen live)
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(202, 200, "(sleep)")],
+                  [(203, 200, UNTIL_PS), (204, 203, "(sleep)")],                         # under a fork of the shell
+                  [(202, 200, "(grep)"), (205, 200, "(tail)")]):
+        assert _bg(monkeypatch, base + extra) == "", extra
+        assert _scan(monkeypatch, base + extra)["watch"] == [200], extra
+
+
+def test_watch_tree_zombie_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(202, 200, "(make)")], [(202, 200, "()")], [(202, 200, "(sleep 5)")],
+                  [(202, 200, "((sleep))")], [(202, 200, "(/bin/sleep)")],
+                  [(202, 200, "(sleep)"), (302, 202, "make")]):                           # a helper with a child
+        assert _bg(monkeypatch, base + extra) == "background command running", extra
+    no_watch = [(100, 1, "c"), (200, 100, UNTIL_PS), (202, 200, "(sleep)")]
+    assert _bg(monkeypatch, no_watch) == "background command running"
+
+
+
+CC = "(2.1.346)"        # Claude Code's binary as the snapshot's `grep`, arguments not readable yet (macOS `ps`)
+UGREP = "ugrep -G --ignore-files --hidden -I --encoding=UTF-8 --exclude-dir=.git -v -E ^x /tmp/w.log"
+
+
+def test_watch_tree_fork_of_the_shell_and_claude_code_grep_are_the_watch(monkeypatch):
+    # the until-loop's `grep ... | grep -q .` caught mid-exec: forks `(zsh)` of the shell, the grep as `(2.1.346)`
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(300, 200, "(zsh)"), (301, 300, CC)],
+                  [(300, 200, "(zsh)"), (301, 300, CC), (302, 200, "(zsh)"), (303, 302, "(zsh)"), (304, 303, CC),
+                   (305, 201, "(Python)")],
+                  [(300, 200, "(zsh)"), (301, 300, UGREP)],
+                  [(300, 200, UNTIL_PS), (301, 300, CC)],
+                  [(300, 200, "(zsh)")]):
+        assert _bg(monkeypatch, base + extra) == "", extra
+        assert _scan(monkeypatch, base + extra)["watch"] == [200], extra
+
+
+def test_watch_tree_fork_lookalikes_stay_background_work(monkeypatch):
+    base = [(100, 1, "c"), (200, 100, UNTIL_PS), (201, 200, PYW)]
+    for extra in ([(300, 200, "(zsh)"), (301, 300, "make")],
+                  [(300, 200, "(zsh)"), (301, 300, "python3 work.py")],
+                  [(300, 200, "(bash)"), (301, 300, CC)],                            # not the shell's own program
+                  [(300, 200, "(zsh)"), (301, 300, CC), (302, 301, "node x.js")],    # the binary with a child
+                  [(301, 200, "/Users/v/.local/share/claude/versions/2.1.346 -p do work")],
+                  [(301, 200, "2.1.346")], [(301, 200, "claude -p do work")],
+                  [(300, 200, "(zsh)"), (301, 300, "(2.1)")], [(300, 200, "(zsh)"), (301, 300, "(v2.1.346)")],
+                  [(300, 200, "(zsh)"), (301, 300, "(2.1.346 -p)")],
+                  [(300, 200, "(zsh)"), (301, 300, "bfs -S dfs . -exec make ;")],
+                  # Claude Code's grep running a program per file (`--filter`) or with `-Q`, between two runs
+                  [(300, 200, "(zsh)"), (301, 300, "ugrep -G --ignore-files --filter=c:make -r TODO src")],
+                  [(300, 200, "(zsh)"), (301, 300, "ugrep -G --filter c:make -r TODO src")],
+                  [(300, 200, "(zsh)"), (301, 300, "ugrep -rQ TODO src")],
+                  [(301, 200, "grep --query --view=vim TODO src")]):
+        assert _bg(monkeypatch, base + extra) == "background command running", extra
+    no_watch = [(100, 1, "c"), (200, 100, UNTIL_PS), (300, 200, "(zsh)"), (301, 300, CC)]
+    assert _bg(monkeypatch, no_watch) == "background command running"
+
+def test_watch_tree_fork_text_grep_running_programs_is_not_only_helpers(monkeypatch):
+    # the shell's text runs a grep that starts other programs (`--filter`, `-Q`, ...): never judged by its tree
+    w = "ccbridge watch > /tmp/w.log 2>&1 & W=$!; "
+    for t in ("grep --filter=c:make -r TODO src; wait", "grep --filter c:make -r TODO src; wait",
+              "ugrep -rQ TODO src; wait", "grep -i --query TODO src", "grep --view=vim TODO src",
+              "grep '--filter=c:make' -r TODO src", "/usr/bin/grep -Q x src",
+              "until grep -q x /tmp/w.log; do sleep 1; done; grep --pager=less x src"):
+        assert not termscan._runs_only_helpers(line(w + t)), t
+        procs = [(100, 1, "c"), (200, 100, line(w + t)), (201, 200, PYW)]
+        assert _bg(monkeypatch, procs) == "background command running", t
+    for t in ("until grep -v -E 'Q|--filter' /tmp/w.log | grep -q . || ! kill -0 $W; do sleep 5; done",
+              "grep -c x /tmp/w.log; echo --filter"):
+        assert termscan._runs_only_helpers(line(w + t)), t
 
 
 class _T:

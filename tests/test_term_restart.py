@@ -253,6 +253,7 @@ class TestRestartWaits(RestartBase):
         fake.parent.mkdir(exist_ok=True)
         fake.write_text(f"#!/bin/sh\necho $$ >> '{self.tmp}/watch.pids'\nexec /bin/sleep 60\n")
         fake.chmod(0o755)
+        before = self.watch_pids()
         bg = ""
         for c in commands:
             line = (f"source /x/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval {shlex.quote(c)} "
@@ -267,7 +268,18 @@ class TestRestartWaits(RestartBase):
         (self.rules / ("eureka.md" if pane == 7 else "rules.md")).write_text(f"changed for pane {pane}\n")
         self.hook(d, "stop")
         self.assertTrue(wait_until(lambda: len((termrestart._scan(d) or {}).get("shells", ())) >= len(commands)))
+        # Until its exec the stand-in is `/bin/sh .../bin/ccbridge watch`, the real launcher (the watch): judge the
+        # pane only once every stand-in started now (not one queued behind `sleep 60;`) has exec'd its sleep.
+        want = len(before) + sum(1 for c in commands if "bin/ccbridge" in c and not c.startswith("sleep"))
+        self.assertTrue(wait_until(lambda: len(self.watch_pids()) >= want
+                                   and not any(self.unexeced(p) for p in self.watch_pids()[len(before):])))
         return d
+
+    @staticmethod
+    def unexeced(pid):
+        """True while stand-in `pid` still runs its `#!/bin/sh` script (before `exec /bin/sleep 60`)."""
+        r = subprocess.run(["/bin/ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True)
+        return "bin/ccbridge" in r.stdout
 
     def watch_pids(self):
         f = self.tmp / "watch.pids"

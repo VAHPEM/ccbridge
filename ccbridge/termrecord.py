@@ -5,7 +5,7 @@ be running, read by `termrestore` after a Mac restart. `<home>/term/intended.jso
 
 - Added by every `termsess.start` that leaves a host running (`note("add")`): the page's Start / Restart, the
   auto-start when a repo is opened, a rules / context restart, `repo rename`'s restart, a restore; never a Eureka
-  (7, `e:<owner>`: G-13, not restored past the memory guard).
+  (7, `e:<owner>`: G-13, not restored past the memory guard). The Overview pane is: `"<key>#ov"`.
 - Dropped only by a deliberate stop (`note("drop")`): Ve's Stop (`termrestart.page_stop`), a close
   (`termsess.forget`: the page's Close, Eureka's close and idle reap; "kept" drops nothing), `repo delete`
   (`drop_repo`, once the folder moved) and `repo forget`. `repo rename` moves its entries (`move`).
@@ -20,6 +20,7 @@ import time
 from . import config
 
 NAME, LOCK = "intended.json", "intended.lock"
+OVERVIEW = "ov"                     # = eureka_ids.OVERVIEW: recorded and restored like a Claude pane
 _now = time.time
 
 
@@ -33,7 +34,12 @@ def record_path():
 
 def _ok(e):
     return (isinstance(e, dict) and isinstance(e.get("key"), str) and isinstance(e.get("repo"), str)
-            and type(e.get("pane")) is int and 0 <= e["pane"] <= 6)       # 7: a Eureka, never restored (G-13)
+            and (type(e.get("pane")) is int and 0 <= e["pane"] <= 6       # 7: a Eureka, never restored (G-13)
+                 or e.get("pane") == OVERVIEW))                            # the Overview pane "ov" (overview_pane)
+
+
+def _pane(pane):
+    return OVERVIEW if pane == OVERVIEW else int(pane)
 
 
 def read_record():
@@ -61,12 +67,12 @@ def _edit(fn, adds=False):
 
 
 def rid(key, pane):
-    return f"{key}#{int(pane)}"
+    return f"{key}#{_pane(pane)}"
 
 
 def _put(rec, key, repo, pane):
     old = rec.get(rid(key, pane)) or {}
-    rec[rid(key, pane)] = dict(old, key=key, repo=os.path.realpath(str(repo)), pane=int(pane), at=_now())
+    rec[rid(key, pane)] = dict(old, key=key, repo=os.path.realpath(str(repo)), pane=_pane(pane), at=_now())
 
 
 def note(op, key, repo, pane, result=None):
@@ -134,6 +140,14 @@ def seed():
                 st = termsess.read_state(d)
                 if st.get("state") == "running" and termsess._lives(termsess._host(st), d) is True:
                     found.append((key, st.get("repo") if isinstance(st.get("repo"), str) else p, pane, st, d))
+    try:                            # the Overview pane (one per Mac, its pseudo-repo is no Terminal repo)
+        from . import overview_ids
+        key, d = overview_ids.key(), overview_ids.pane_dir()
+        st = termsess.read_state(d)
+        if st.get("state") == "running" and termsess._lives(termsess._host(st), d) is True:
+            found.append((key, str(overview_ids.home()), OVERVIEW, st, d))
+    except Exception as e:  # noqa: BLE001 - the others are still seeded
+        _warn("seed overview", e)
     added = []
 
     def edit(r):                    # looked at again under the lock: a Stop drops (after its host is gone) under it
@@ -153,7 +167,7 @@ def save_watch():
     with termscan.one_table():
         for k, e in rec.items():
             d = termsess.pane_path(e["key"], e["pane"])
-            if termsess.kind(e["pane"]) == "claude" and termsess.read_state(d).get("state") == "running":
+            if termsess.kind(e["pane"]) in ("claude", "overview") and termsess.read_state(d).get("state") == "running":
                 got = termscan.scan(d)
                 if got is not None:
                     flags[k] = bool(got["watch"])

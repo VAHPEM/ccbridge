@@ -83,7 +83,8 @@ def msg_id(i):
 def test_orchlog_pager_page_never_holds_every_message(home, monkeypatch):
     serve(home, monkeypatch, lines())
     raw = json.dumps(logread.query("orch", "all"))
-    assert "reply reply" not in raw and '"text"' not in raw and '"messages"' not in raw   # rows only, no message bodies
+    assert '"messages"' not in raw and raw.count("reply reply") <= 50 * 60      # rows only: a preview's first line, cut
+    assert all(len(r["preview"]["text"]) <= logorch.SUBJECT_MAX for r in json.loads(raw)["lines"] if r["preview"])
     assert len(raw) < 50 * 1024
     t = logread.query("orch", "all", thread="m-20261210T000000-000005")["thread"]
     assert [m["text"][:5] for m in t["messages"]] == ["hello", "reply"]        # one thread asked for: its messages

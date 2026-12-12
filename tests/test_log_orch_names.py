@@ -65,7 +65,7 @@ def test_orchlog_names_thread_rows_and_who_table_use_them(home):
     plan = numbered(home, "eureka tab", mode="plan", owner=PANE)
     numbered(home, "tab UI", plan=plan.id, owner=PANE)
     orch_comm.post([PANE, APP], "two tasks both change one file", subject="collision", needs_reply=[PANE, APP])
-    (row,) = logorch.query(logorch.ALL)["lines"]
+    (row,) = logorch.query(logorch.ALL, notices=True)["lines"]
     assert row["waiting"] == ["P1: eureka tab", "app ai-engineering"]
 
 

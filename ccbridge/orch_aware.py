@@ -301,11 +301,9 @@ def replies(st, now, cfg, post):
         miss, last = missing(t), t.get("reminded")
         if not miss or (now - float(t.get("ts") or now) < first if last is None else now - float(last) < again):
             continue
-        others = [o for o in t.get("owners") or () if o not in miss] or ["<the other owner>"]
         n = int(t.get("reminders") or 0) + 1
-        m = post(miss, f"Reminder {n}: {t.get('subject') or 'a collision'}. You have not replied in this thread yet. "
-                       f"Reply now and agree the order: ccbridge orch msg --re {t['root']} {' '.join(others)} "
-                       '"..."', re=t["root"])
+        m = post(miss, f"Reminder {n}: {t.get('subject') or 'a collision'}. You have not replied in this thread yet; "
+                       "please agree here who merges first.", re=t["root"])
         if m:
             t["ids"] = list(t.get("ids") or ()) + [m["id"]]
             t["reminded"], t["reminders"] = now, n

@@ -28,11 +28,15 @@
    open; nothing while hidden (the timer is cleared), and a Refresh button. Every value from the server is rendered as
    text (textContent): no HTML from data, no inline script (CSP scripts 'self'); links only #/logs routes built from
    validated ids. A message's text and a Mast content field show SHOW_MAX characters, the rest behind "expand".
-   Orchestrators: a "who is doing what" table (the page's "who"), then one row per conversation (time of its last
-   message, heads-up / message, participants, subject, count, "waiting for a reply from"); a click opens the thread
-   under it (?thread=<root id>, oldest first; a message: time, urgent mark, from -> to, "re <parent's sender>", the
-   text; heads-ups styled apart). Every name comes from the server (its display seam). The address keeps the page
-   (`#/logs/<stream>/<key>?page=N`, history.replaceState: no new entry; the router reads only the path). A refresh sends the last ETag of each URL (If-None-Match): an
+   Orchestrators: "Who is doing what · N alive" (collapsed; opened: the alive orchestrators' table, "show the M not
+   alive"), then one row per conversation an orchestrator wrote in ("show automatic notices": notices=1, the
+   notice-only ones too): last activity (a date when not today), participants, subject, count, the newest message an
+   orchestrator wrote (first line), "waiting for a reply from"; a click opens the thread under it (?thread=<root id>,
+   oldest first, a day divider when the day changes; a message: the sender's fixed label in bold, its plan when it
+   sent in grey, "→ recipients", the time, "reply to <label>" only when its parent is not the message above, the
+   text; an automatic notice: one small grey "System: ..." line). Every label comes from the server. The address
+   keeps the page and the notices toggle (`#/logs/<stream>/<key>?page=N&notices=1`, history.replaceState: no new
+   entry; the router reads only the path). A refresh sends the last ETag of each URL (If-None-Match): an
    unchanged answer is a 304 without a body and shows the kept one. */
 (function () {
   "use strict";
@@ -71,6 +75,7 @@
     add("long", f && f.long === true ? "1" : "");
     add("all", stream === "claude" && f && f.all === true ? "1" : "");
     add("thread", stream === "orch" && f && typeof f.thread === "string" ? f.thread.slice(0, 200) : "");
+    add("notices", stream === "orch" && f && f.notices === true && !(f && f.thread) ? "1" : "");
     return "/api/term/logs/" + stream + "/" + key + (q.length ? "?" + q.join("&") : "");
   }
   function shortTime(at) {
@@ -129,11 +134,23 @@
     const n = m ? parseInt(m[1], 10) : 1;
     return n <= PAGES_MAX ? n : 1;
   }
-  /** `hash` with its page set: `?page=N` for N > 1, none for page 1 (other query parts dropped: the tab has none). */
-  function withPage(hash, n) {
+  /** The Orchestrators page's "show automatic notices" kept in the address: `notices=1`. */
+  function hashNotices(hash) { return /[?&]notices=1(?:&|$)/.test(str(hash)); }
+  /** `hash` with its page set: `?page=N` for N > 1, none for page 1, then `notices=1` when `notices` (other query
+   *  parts dropped: the tab has no others). */
+  function withPage(hash, n, notices) {
     const h = str(hash);
     const base = h.indexOf("?") >= 0 ? h.slice(0, h.indexOf("?")) : h;
-    return Number.isInteger(n) && n > 1 && n <= PAGES_MAX ? base + "?page=" + n : base;
+    const q = (Number.isInteger(n) && n > 1 && n <= PAGES_MAX ? ["page=" + n] : []).concat(notices === true ? ["notices=1"] : []);
+    return q.length ? base + "?" + q.join("&") : base;
+  }
+  /** A list row's time: HH:MM today, else "12 Dec 21:07" (local; `now` a Date). */
+  function whenText(at, now) {
+    const t = localDate(at);
+    const n = now instanceof Date ? now : new Date();
+    if (!t) return hhmm(at);
+    const same = t.getFullYear() === n.getFullYear() && t.getMonth() === n.getMonth() && t.getDate() === n.getDate();
+    return (same ? "" : t.getDate() + " " + MONTHS[t.getMonth()] + " ") + pad2(t.getHours()) + ":" + pad2(t.getMinutes());
   }
   /** `‹ Previous 1 2 3 … 9 Next ›` numbers (as board_model.pagerItems). */
   function pagerItems(cur, pages) {
@@ -157,21 +174,24 @@
     return "Locked: log in on the Terminal tab first (" + cmd + ").";
   }
   const LOGIC = { validStream, validKey, logsHash, pageUrl, shortTime, hhmm, dayOf, whoName, whoText, kindTag, pagerItems, lockText, hashPage, withPage,
+    hashNotices, whenText,
     POLL_MS, SHOW_MAX, STREAMS, levelsOf };
 
   function createLogs(env) {
     const doc = env.document;
     const S = { stream: null, key: null, shown: false, timer: null, seq: 0, index: null, page: null, error: "",
       cursor: null, anchor: null, back: [], pageNo: 1, long: false, all: false, filters: { level: "", by: "", q: "" }, expanded: new Set(),
-      fetches: 0, etags: new Map(), menu: null, pinned: false, openThread: null, thread: null };
+      fetches: 0, etags: new Map(), menu: null, pinned: false, openThread: null, thread: null,
+      notices: false, whoOpen: false, whoAll: false };
     const win = env.window || doc.defaultView || null;      // the address bar: the page number (hashPage / withPage)
     function urlPage() { return win && win.location ? hashPage(win.location.hash) : 1; }
+    function urlNotices() { return !!(win && win.location && hashNotices(win.location.hash)); }
     function keepPage() {
       if (!win || !win.location || !win.history || typeof win.history.replaceState !== "function") return;
       const h = str(win.location.hash);
       const base = logsHash(S.stream, S.key);
       if (!S.stream || !S.key || (h !== base && !h.startsWith(base + "?"))) return;   // the router moved on: not its hash
-      const want = withPage(h, S.cursor === null ? S.pageNo : 1);
+      const want = withPage(h, S.cursor === null ? S.pageNo : 1, S.stream === "orch" && S.notices);
       if (want !== h) win.history.replaceState(win.history.state, "", want);  // no new entry, no hashchange
     }
 
@@ -386,7 +406,7 @@
       const why = body && typeof body.error === "string" ? body.error : "HTTP " + st;
       return "Could not read the log: " + why.slice(0, 200);
     }
-    function filtersNow() { return Object.assign({}, S.filters, { page: S.pageNo, long: S.long, all: S.all }); }
+    function filtersNow() { return Object.assign({}, S.filters, { page: S.pageNo, long: S.long, all: S.all, notices: S.notices }); }
     async function refresh() {
       clearTimer();
       if (!S.shown || doc.hidden) return;                  // hidden: read once the page is visible (visibilitychange)
@@ -500,28 +520,8 @@
       add(row, t, el("span", "lglv", str(r.event)), body);
       return foldable(row, "m|" + id);
     }
-    /** One message between orchestrators: every field as text; the text clamped to SHOW_MAX behind "expand". */
-    function orchRow(r, i) {
-      const sys = r.kind === "system";
-      const row = el("div", "lgrow lgo" + (sys ? " lgsys" : "") + (r.urgent === true ? " lgurg" : ""));
-      const t = el("span", "lgt", shortTime(r.at));
-      t.setAttribute("title", str(r.at));
-      const tos = Array.isArray(r.to_names) ? r.to_names : r.to;          // names from the server's display seam
-      const to = Array.isArray(tos) ? tos.map(str).join(", ") + (r.more_to > 0 ? " +" + Number(r.more_to) : "") : "";
-      const body = el("span", "lgmsg");
-      const hd = el("span", "lgwho");
-      add(hd, r.urgent === true ? el("span", "lgmark", "URGENT") : null, sys ? el("span", "lgmark", "system") : null,
-        el("span", "lgfrom", str(typeof r.from_name === "string" ? r.from_name : r.from)), el("span", "lgarrow", " → "),
-        el("span", "lgto", to));
-      body.append(hd);
-      if (typeof r.re === "string" && r.re) {
-        const re = el("span", "lgre", "↳ re " + (typeof r.re_text === "string"
-          ? str(r.re_from) + ": " + r.re_text : typeof r.re_from === "string" ? r.re_from : r.re));
-        re.setAttribute("title", r.re);
-        body.append(re);
-      }
-      const text = str(r.text);
-      const id = str(r.id) + "|" + i;
+    /** The text of a message, clamped to SHOW_MAX behind "expand" (id: its key in S.expanded). */
+    function msgText(body, text, id) {
       const open = S.expanded.has(id);
       body.append(el("span", "lgtext", open || text.length <= SHOW_MAX ? text : text.slice(0, SHOW_MAX) + "…"));
       if (text.length > SHOW_MAX) {
@@ -530,28 +530,72 @@
           drawList();
         }));
       }
-      add(row, t, body);
-      return row;
     }
-    /** One conversation: last activity, heads-up / message, participants, subject, count, who it waits for; a click
-     *  (Enter / Space) opens the whole thread under it, oldest first, read-only. */
+    function labelOf(v, raw) { return typeof v === "string" ? v : str(raw); }
+    /** One message of a thread, read top to bottom: the sender's label in bold, its plan when it sent in grey,
+     *  "→ recipients", the time; "reply to <label>" only when the server says its parent is not the one above; the
+     *  text. An automatic notice: one small grey line "System: <text>" (the whole text in its title). */
+    function orchRow(r, i) {
+      const tos = Array.isArray(r.to_labels) ? r.to_labels : Array.isArray(r.to) ? r.to : [];
+      const to = tos.map(str).join(", ") + (r.more_to > 0 ? " +" + Number(r.more_to) : "");
+      const text = str(r.text);
+      if (r.kind === "system") {
+        const row = el("div", "lgrow lgo lgnote");
+        const t = el("span", "lgt", hhmm(r.at));
+        t.setAttribute("title", str(r.at));
+        const line = el("span", "lgnotetext", labelOf(r.from_label, "System") + ": " + text.split("\n").join(" "));
+        line.setAttribute("title", text);
+        return add(row, t, line);
+      }
+      const row = el("div", "lgrow lgo" + (r.urgent === true ? " lgurg" : ""));
+      const t = el("span", "lgt", hhmm(r.at));
+      t.setAttribute("title", str(r.at));
+      const body = el("span", "lgmsg");
+      const hd = el("span", "lgwho");
+      const from = el("b", "lgfrom", labelOf(r.from_label, r.from));
+      from.setAttribute("title", str(r.from));
+      add(hd, r.urgent === true ? el("span", "lgmark", "URGENT") : null, from,
+        typeof r.from_plan === "string" && r.from_plan ? el("span", "lgplan", " " + r.from_plan) : null,
+        el("span", "lgarrow", " → "), el("span", "lgto", to));
+      body.append(hd);
+      if (typeof r.reply_to === "string" && r.reply_to) body.append(el("span", "lgre", "reply to " + r.reply_to));
+      msgText(body, text, str(r.id) + "|" + i);
+      return add(row, t, body);
+    }
+    /** A thread's messages, oldest first, a day divider ("Fri 12 Dec") above the first and wherever the day changes. */
+    function threadMsgs(box, msgs) {
+      let day = null;
+      msgs.forEach((m, i) => {
+        if (!m || typeof m !== "object") return;
+        const d = dayOf(m.at);
+        if (d && d !== day) { box.append(el("div", "lgday lgtday", d)); day = d; }
+        box.append(orchRow(m, i));
+      });
+    }
+    /** One conversation: last activity (a date when not today), participants, subject, count, the newest message an
+     *  orchestrator wrote (first line, cut), who it waits for; a click (Enter / Space) opens the thread under it. */
     function threadRow(r) {
       const open = S.openThread === r.id;
-      const sys = r.kind === "system";
+      const sys = !r.preview;
       const row = el("div", "lgrow lgth" + (sys ? " lgsys" : "") + (r.urgent === true ? " lgurg" : "") + (open ? " open" : ""));
       row.setAttribute("tabindex", "0");
       row.setAttribute("role", "button");
       row.setAttribute("aria-expanded", open ? "true" : "false");
-      const t = el("span", "lgt", shortTime(r.at));
+      const t = el("span", "lgt", whenText(r.at));
       t.setAttribute("title", str(r.at));
       const body = el("span", "lgmsg");
       const hd = el("span", "lgwho");
       const people = Array.isArray(r.participants) ? r.participants.map(str).join(", ")
         + (r.more_people > 0 ? " +" + Number(r.more_people) : "") : "";
       const n = Number.isInteger(r.count) ? r.count : 1;
-      add(hd, el("span", "lgmark", sys ? "heads-up" : "message"), r.urgent === true ? el("span", "lgmark", "URGENT") : null,
-        el("span", "lgfrom", people), el("span", "lgcount", " · " + n + (n === 1 ? " message" : " messages")));
+      add(hd, sys ? el("span", "lgmark", "notices only") : null, r.urgent === true ? el("span", "lgmark", "URGENT") : null,
+        el("span", "lgfrom", people || "System"), el("span", "lgcount", " · " + n + (n === 1 ? " message" : " messages")));
       add(body, hd, el("span", "lgsubj", str(r.subject)));
+      const pv = r.preview && typeof r.preview === "object" ? r.preview : null;
+      if (pv) {
+        const line = str(pv.text);
+        body.append(el("span", "lgprev", labelOf(pv.from_label, pv.from) + ": " + (line.length > 120 ? line.slice(0, 119) + "…" : line)));
+      }
       if (Array.isArray(r.waiting) && r.waiting.length) {
         body.append(el("span", "lgwait", "waiting for a reply from: " + r.waiting.map(str).join(", ")));
       }
@@ -568,9 +612,29 @@
       if (!th) box.append(el("div", "small lgempty", "loading…"));
       else {
         if (th.more > 0) box.append(el("div", "small", Number(th.more) + " older message" + (th.more === 1 ? "" : "s") + " not shown"));
-        th.messages.forEach((m, i) => { if (m && typeof m === "object") box.append(orchRow(m, i)); });
+        threadMsgs(box, th.messages);
       }
       return [row, box];
+    }
+    /** "Who is doing what", collapsed: one summary button "Who is doing what · N alive"; opened, the table of the
+     *  alive orchestrators and a toggle "show the M not alive" (state kept across polls, not in the address). */
+    function whoBox(rows) {
+      const all = rows.filter((w) => w && typeof w === "object");
+      const alive = all.filter((w) => w.alive === true);
+      const gone = all.length - alive.length;
+      const box = el("div", "lgwhobox");
+      const sum = button((S.whoOpen ? "▾ " : "▸ ") + "Who is doing what · " + alive.length + " alive",
+        S.whoOpen ? "hide the table" : "the orchestrators alive now: repo, plans, status, what they wait for",
+        () => { S.whoOpen = !S.whoOpen; drawList(); }, "btn lgbtn lgwhosum");
+      sum.setAttribute("aria-expanded", S.whoOpen ? "true" : "false");
+      box.append(sum);
+      if (!S.whoOpen) return box;
+      if (gone > 0) {
+        box.append(button(S.whoAll ? "hide the " + gone + " not alive" : "show the " + gone + " not alive", null,
+          () => { S.whoAll = !S.whoAll; drawList(); }, "btn lgbtn lgwhoall"));
+      }
+      box.append(whoTable(S.whoAll ? all : alive));
+      return box;
     }
     /** "Who is doing what": one row per orchestrator `ccbridge orch list` shows (names from the server's seam). */
     function whoTable(rows) {
@@ -603,7 +667,7 @@
           long(list(w.waits)), short(str(w.seen) || "never"), short(w.alive === true ? "alive" : "not alive"));
         bodyEl.append(tr);
       }
-      if (!bodyEl.childNodes.length) bodyEl.append(add(el("tr"), el("td", "small", "no orchestrator seen in the last 24 h")));
+      if (!bodyEl.childNodes.length) bodyEl.append(add(el("tr"), el("td", "small", S.whoAll ? "no orchestrator seen in the last 24 h" : "no orchestrator alive now")));
       tb.append(bodyEl);
       const wrap = el("div", "lgwhowrap");
       wrap.append(tb);
@@ -622,6 +686,14 @@
         kids.push(el("span", "small", p + " progress line" + (p === 1 ? "" : "s") + " hidden"));
         kids.push(button("Show all", "show every line, progress too", () => setAll(true)));
       }
+      if (S.stream === "orch" && S.key) {
+        kids.push(el("span", "small", S.notices ? "automatic notices shown" : "conversations an orchestrator wrote in"));
+        kids.push(button(S.notices ? "hide automatic notices" : "show automatic notices",
+          "conversations holding only automatic notices (heads-ups, reminders)", () => {
+            S.notices = !S.notices; S.pageNo = 1; S.cursor = null; S.anchor = null; S.back = [];
+            S.openThread = null; S.thread = null; refresh();
+          }));
+      }
       notice.replaceChildren(...kids);
     }
     function drawList() {
@@ -630,7 +702,7 @@
       if (!S.stream || !S.key) {
         rows.push(el("div", "small lgempty", "Choose a repository from " + (S.stream ? "the " + STREAM_NAMES[S.stream] + " menu" : "a menu") + " above."));
       } else if (S.page && S.stream === "orch" && S.page.view === "threads") {
-        if (Array.isArray(S.page.who)) rows.push(whoTable(S.page.who));
+        if (Array.isArray(S.page.who)) rows.push(whoBox(S.page.who));
         S.page.lines.forEach((r) => { if (r && typeof r === "object") rows.push(...threadRow(r)); });
         if (!S.page.lines.length) rows.push(el("div", "small lgempty", "No conversations" + (S.pageNo > 1 ? " here." : " yet.")));
       } else if (S.page) {
@@ -705,10 +777,13 @@
         levelOptions(s); level.value = ""; S.filters = Object.assign({}, S.filters, { level: "" });
       }
       const n = urlPage();                           // the page the address keeps (back / forward, a reload)
+      const nt = s === "orch" && urlNotices();       // and the Orchestrators page's "show automatic notices"
       if (changed) {
         S.stream = s; S.key = k; S.cursor = null; S.anchor = null; S.back = []; S.pageNo = n; S.page = null; S.expanded.clear();
-        S.openThread = null; S.thread = null; S.menu = null; S.pinned = false; draw();
-      } else if (S.cursor === null && n !== S.pageNo) { S.pageNo = n; refresh(); return; }
+        S.openThread = null; S.thread = null; S.menu = null; S.pinned = false; S.notices = nt; draw();
+      } else if (S.cursor === null && (n !== S.pageNo || nt !== S.notices)) {
+        S.pageNo = n; S.notices = nt; refresh(); return;
+      }
       if (changed || !wasShown) refresh();
     }
     function hide() { S.shown = false; S.seq++; clearTimer(); S.menu = null; S.pinned = false; paintMenus(); }

@@ -109,6 +109,22 @@ class TestApiBillingEnvRun(RunBase):
         self.assertNotIn(billing.KEY_VAR, names)
 
 
+    def check_stopall_bare_resume_billing(self):
+        """Restart all / the recover pass resume a bare job via an internal Namespace (no `billing` attribute
+        before the fix: refused). The resumed job keeps the parent's own --billing api choice."""
+        from ccbridge import stopall_parts
+        sec = fake_security(self.tmp)
+        _p, parent, _n = self.run_job("--billing", "api")
+        self.assertTrue(parent.meta.get("session_id"))
+        log = self.tmp / "env-resume.jsonl"
+        with mock.patch.dict(os.environ, dict(self.env, FAKE_CLAUDE_ENV=str(log), **{billing.TEST_SECURITY: sec})):
+            self.assertEqual(stopall_parts._resume_bare(parent)[0], "started")
+            child = [x for x in jobs.all_jobs() if x.meta.get("parent") == parent.id][-1]
+            self.assertTrue(wait_until(lambda: child.status() not in jobs.ACTIVE, 30))
+            self.assertIn(billing.KEY_VAR, json.loads(log.read_text().splitlines()[-1])["names"])
+            self.assertEqual((child.meta["billing"], child.meta["billing_why"]), ("api", "job"))
+        self.assertEqual(files_with_key(self.home), [])
+
 class TestApiBillingEnvUnit(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -185,8 +201,13 @@ class TestApiBillingEnvUnit(unittest.TestCase):
             with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, present)}):
                 meta, want = billing.helper_meta(job, job.meta), billing.key_helper()
                 cmd = runner.beacon_command(meta, None, config.load())
+                state = {"tag": None}
                 with open(Path(self.d) / "err", "w") as err:
-                    runner.spawn_child(job, cmd, self.d, err, {"tag": None}).communicate(timeout=30)
+                    try:
+                        runner.spawn_child(job, cmd, self.d, err, state).communicate(timeout=30)
+                    finally:                       # its ps watch thread would outlive the test (P18: extra ps)
+                        if state.get("watch"):
+                            state["watch"].stop()
             r = json.loads(out.read_text())
             self.assertIn("watch", r["argv"])
             self.assertNotIn("ANTHROPIC_API_KEY", r["env"])
@@ -590,6 +611,10 @@ def _case(cls, name):
 
 def test_api_billing_env_beacon_supervisor_never_gets_the_key():          # F1
     _case(TestApiBillingEnvUnit, "check_env_beacon_supervisor_never_gets_the_key")
+    import threading                      # P18: no job watch thread left running `ps` for later tests
+    left = [t for t in threading.enumerate() if isinstance(getattr(getattr(t, "_target", None), "__self__", None),
+                                                           runner.jobkill.Watch)]
+    assert not left, left
 
 
 def test_api_billing_env_eureka_pane_starts_when_keychain_hangs():        # F2
@@ -688,3 +713,7 @@ def test_api_billing_overview_pane_never_gets_the_key():
 
 def test_api_billing_overview_eureka_check_by_kind():
     _case(TestApiBillingChoice, "check_overview_by_kind")
+
+
+def test_stopall_bare_resume_billing():                                        # round 10: resume Namespace
+    _case(TestApiBillingEnvRun, "check_stopall_bare_resume_billing")

@@ -2,6 +2,8 @@
 """CLI: `orch list | status | msg | inbox | thread` (README "Orchestrators talk")."""
 import argparse
 import json
+import re
+import sys
 
 from . import orchestrator
 
@@ -77,6 +79,16 @@ def cmd_orch_status(args):
     return 0
 
 
+_PLAIN = ((re.compile(r"\bt\d{4}-\d{6}-[\w-]+"), "a raw task id (use the P/T short name, like P3 · T2)"),
+          (re.compile(r"\bm-\d{8}T\d{6}-[0-9a-f]{6}\b"), "a message id (say what the message was about)"),
+          (re.compile(r"(?:^|[\s`\"'(])ccbridge\s+(?:orch|task|merge|plan|log|review|answer|questions|problems?|accept|reject|pick|reopen|verify|lead|names?|rename|board|tick|term|config|doctor|stray|watch|resources|graph|goals?|reqs?|ideas?)\b"), "a ccbridge command line (say it in words)"))
+
+
+def plain_warnings(text):
+    """Warnings (empty when fine) for a message Ve would not understand: raw task or message ids, ccbridge commands."""
+    return [f"this message has {why}" for rx, why in _PLAIN if rx.search(str(text or ""))]
+
+
 def cmd_orch_msg(args):
     *to, text = args.words
     if not to:
@@ -85,11 +97,16 @@ def cmd_orch_msg(args):
     if not getattr(args, "from_ve", False):
         m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent)
         print(f"{m['id']} sent to {', '.join(m['to'])}")
-        return 0
-    why = {}
-    m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent, from_ve=True, why=why)
-    print(f"{m['id']} sent to {', '.join(m['to'])}" + ("; marked as Ve's words" if m.get("ve_relay") else
-                                                        f"; not marked as Ve's: {why.get('why') or 'guard failed'}"))
+    else:
+        why = {}
+        m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent, from_ve=True, why=why)
+        print(f"{m['id']} sent to {', '.join(m['to'])}" + ("; marked as Ve's words" if m.get("ve_relay") else
+                                                            f"; not marked as Ve's: {why.get('why') or 'guard failed'}"))
+    warns = plain_warnings(text)
+    for w in warns:
+        print(f"warning: {w}", file=sys.stderr)
+    if warns:
+        print("hint: use P/T short names and plain words; Ve reads these messages in the Log tab.", file=sys.stderr)
     return 0
 
 

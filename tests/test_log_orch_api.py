@@ -91,16 +91,19 @@ def test_log_orch_api_page_newest_first_filters_and_keys(home):
     store(home, [msg(1), msg(2, frm="beta/p2", to=["alpha/p1"], urgent=True, text="Merge queue BLOCKED"),
                  msg(3, frm="ccbridge", to=["all"], kind="system", text="lock granted to alpha/p1"),
                  msg(4, frm="app:shop", to=["repo:gamma"], text="price feed ready", zz_unknown={"a": 1})])
-    p = logread.query("orch", "all")
+    assert ids(logread.query("orch", "all")) == [4, 2, 1]               # a notice-only conversation: hidden
+    p = logread.query("orch", "all", notices=True)
     assert ids(p) == [4, 3, 2, 1]
     r4 = p["lines"][0]
     assert set(r4) == {"id", "at", "first_at", "count", "kind", "urgent", "subject", "participants", "more_people",
-                       "waiting"}                                 # one row per conversation (test_log_orch_threads)
-    assert (r4["participants"], r4["subject"], r4["kind"]) == (["app shop", "repo:gamma"], "price feed ready", "msg")
-    assert p["lines"][1]["kind"] == "system"
+                       "waiting", "preview"}                      # one row per conversation (test_log_orch_threads)
+    assert (r4["participants"], r4["subject"], r4["kind"]) == (["app chat · shop", "everyone on gamma"],
+                                                               "price feed ready", "msg")
+    assert p["lines"][1]["kind"] == "system" and p["lines"][1]["preview"] is None
     assert ids(logread.query("orch", "all", level="urgent")) == [2]
     assert ids(logread.query("orch", "all", by="BETA")) == [2]
-    assert ids(logread.query("orch", "all", by="ccbridge")) == [3]
+    assert ids(logread.query("orch", "all", by="ccbridge", notices=True)) == [3]
+    assert ids(logread.query("orch", "all", by="system", notices=True)) == [3]      # its label matches too
     assert ids(logread.query("orch", "all", q="blocked")) == [2]
     assert ids(logread.query("orch", "all", q="repo:gamma")) == [4]
     assert ids(logread.query("orch", "app")) == [4]
@@ -182,9 +185,9 @@ def test_log_orch_api_thread_reply_names_its_parent(home):
     store(home, lines)
     t = logread.query("orch", "all", thread="m-20261210T000000-000001")["thread"]
     ok = t["messages"][1]
-    assert (ok["text"], ok["re_from"], ok["from_name"], ok["to_names"]) == ("ok", "alpha · pane 1", "beta · pane 2", ["beta · pane 2"])
+    assert (ok["text"], ok["reply_to"], ok["from_label"], ok["to_labels"]) == ("ok", "", "beta · pane 2", ["beta · pane 2"])
     o = logread.query("orch", "all", thread="m-20261210T000000-00138a")["thread"]["messages"][0]
-    assert "re_from" not in o and o["re"] == "m-nowhere"
+    assert o["reply_to"] == "" and o["re"] == "m-nowhere"
 
 
 def test_log_orch_api_page_of_10000_under_50ms(home):
@@ -236,7 +239,10 @@ class TestLogOrchHttp(ServerBase):
         self.assertEqual((st, json.loads(b)["lines"]), (200, []))
         st, h, b = self.get(self.page)
         self.assertEqual(st, 200, b)
-        self.assertEqual([r["kind"] for r in json.loads(b)["lines"]], ["system", "msg"])
+        self.assertEqual([r["kind"] for r in json.loads(b)["lines"]], ["msg"])          # notices hidden by default
+        stn, _hn, bn = self.get(self.page + "?notices=1")
+        self.assertEqual((stn, [r["kind"] for r in json.loads(bn)["lines"]]), (200, ["system", "msg"]))
+        self.assertEqual(self.get(self.page + "?notices=2")[0], 400)
         self.assertEqual(h["cache-control"], "no-store")
         st2, _h2, b2 = self.get(self.page, **{"If-None-Match": h["etag"]})
         self.assertEqual((st2, b2), (304, b""))

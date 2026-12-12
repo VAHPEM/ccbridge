@@ -20,6 +20,7 @@ def table(data):
     return node("""
       const m = mk();
       m.lg.show("orch", "all"); await H.settle();
+      m.lg.host.byClass("lgwhosum")[0].click(); m.lg.host.byClass("lgwhoall")[0].click();   // collapsed by default
       const tab = m.lg.host.byClass("lgwhotab")[0];
       const trs = tab.findAll((e) => e.tagName === "TR");
       const cls = (tr) => tr.childNodes.map((c) => c.className);

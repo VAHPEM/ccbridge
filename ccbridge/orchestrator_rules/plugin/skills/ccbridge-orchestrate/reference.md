@@ -158,3 +158,7 @@ opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By
 - A worker that marked problems blocked: `reopen` them before `task continue`, else the job ends in 0 s.
 - A CLAUDE.md near its byte cap conflicts at every main move: each catch-up round re-runs `tests/test_claude_md.py` in its verify.
 - Wait for a merge with `watch` / `tick` (`merge_done`), never by grepping `git log` for the task id: the queue may fast-forward main to a commit titled with the task title only (two such loops waited 5-6 h).
+- `ccbridge config <task>` needs the full task id (short names like `P58.T4` are refused there).
+- A worktree with no commit of its own catches up with main by `git stash push`, `git merge --ff-only <main>`,
+  `git stash pop`, then a conflict check. Several verified tasks enqueued together can share one merge batch (batches took ~45 min under load).
+- `orch inbox` also lists older messages addressed to the repo: read the newest lines.

@@ -88,7 +88,8 @@ def claude_command(meta, cfg, prompt):
         if meta.get(key):
             cmd += [flag, ",".join(meta[key])]
     cmd.append(chrome_flag(meta))
-    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"))]   # deny-only
+    cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
+                                                         api_helper=meta.get("api_key_helper"))]   # deny-only (+ helper)
     if meta.get("contract", True):
         cmd += ["--append-system-prompt", CONTRACT]
     return cmd
@@ -158,9 +159,9 @@ def append_prompt_of(job):
 
 # Never inherited into a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
 # lighthouse / decider / classifier call the API with BEACON_API_KEY. The orchestrator plays those roles.
-# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too). Only a job whose meta
-# says billing api gets ANTHROPIC_API_KEY, from the Keychain, at its child's start (`spawn_child`, `billing`); a
-# beacon job's Claude Code gets `apiKeyHelper` instead (`billing.helper_meta`): beacon's supervisor never holds it.
+# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too). No env ever gets the
+# key: a job whose meta says billing api (bare or beacon) gets `apiKeyHelper` in its Claude Code's --settings
+# (`billing.helper_meta`, the Keychain read command), which Claude Code runs itself.
 
 
 def child_env():
@@ -272,11 +273,6 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
     env.update(review_ttl_env(job.meta, env))
-    # the key: this child's env only, never a file; a beacon job's child is beacon's supervisor: never (apiKeyHelper)
-    key_env, fallback = billing.child_key(job.meta.get("billing") if job.meta.get("kind") != "beacon" else None)
-    env.update(key_env)
-    if fallback:
-        job.update(**fallback)      # "api requested, key missing: subscription"
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
@@ -292,6 +288,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
 
 def run_claude(job, meta, cfg, state):
     prompt = job.p("brief.md").read_text(encoding="utf-8")
+    meta = billing.helper_meta(job, meta)       # billing api + a key: apiKeyHelper in --settings (no key in env)
     cmd = claude_command(meta, cfg, prompt)
     last_result = None
     with open(job.p("stream.jsonl"), "a", encoding="utf-8") as out, \

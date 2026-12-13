@@ -154,10 +154,9 @@ class Host:
         s = self.spec
         self.tag = proctree.new_tag()
         env = {str(k): str(v) for k, v in s["env"].items() if k not in (proctree.TAG_VAR, HOST_TAG_VAR)}
-        key_env, self.billing = billing.pane_env(s)     # an Eureka pane on the API: the key read now, env only
-        env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag}, **key_env)   # only its own tag
-        self.pid, self.master = spawn([str(a) for a in s["argv"]], s["cwd"], env, s.get("cols", 80),
-                                      s.get("rows", 24))
+        argv, self.billing = billing.pane_argv(s)       # an Eureka pane on the API: apiKeyHelper, no key in env
+        env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag})   # only its own tag
+        self.pid, self.master = spawn(argv, s["cwd"], env, s.get("cols", 80), s.get("rows", 24))
         self.child = Shim(self.pid)
         os.set_blocking(self.master, False)
         self.ring += self.modes.feed(self.sizes.prelude(base64.b64decode(s.get("prelude") or ""), RING,

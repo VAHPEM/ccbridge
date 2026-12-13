@@ -1496,3 +1496,20 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Bisecting batch:** `merge enqueue` is refused while the task is still in a bisecting batch; wait for its `merge_failed`, then enqueue.
 - **Both pythons:** a check that runs `python3` and `/usr/bin/python3` needs `verify_timeout` of about 900.
 - **`review new`** has no `--no-ab`; do not pass it.
+
+## Overview tab fixes (P62, Dec 2026)
+- **Trap:** a tab grid with `min-height:calc(100vh - ...)` grows with its content.
+- **Showed up:** the Overview tab's 50 events stretched the grid to 3622 px and the pane's xterm with it (prompt 3500 px down).
+- **Rule:** fixed `height:calc(100vh - 140px)` like `.term` in `ccbridge/web/board.css`, `min-height:0` on grid / flex
+  children, side columns `overflow-y:auto`. Test: `tests/test_overview_tab.py` `OverviewLayout`. `.eureka` in
+  `ccbridge/web/eureka_tab.css` still uses `min-height` (not changed).
+- **Trap:** a new pane kind the role gate does not know.
+- **Showed up:** `eureka_role._pane_role_owner` took the Overview pane dir for an unknown pane = UNSURE Eureka, so
+  `overview watch` was refused (exit 2) and the refusal text told the pane to delete pane dirs.
+- **Rule:** recognise it by dir name with its own allow-list `OVERVIEW_OK` (reads, log, overview, orch talk, plan
+  priority); `require` / `own` refuse it. The first fix made it a full Factory; the independent review caught it (F1).
+  Tests: `tests/test_overview_pane_host.py`.
+- **Orchestrator, zsh:** an unquoted `$T` holding several test files is ONE argument: pytest "no tests ran", silently.
+  Pass the files literally or `${=T}`.
+- **Orchestrator, stuck pane:** a live pane stuck on its own question after a fix: restart it with the board's pane Restart
+  button (in-page question, no JS dialog); it resumes and re-arms its watch. Never answer its question for Ve.

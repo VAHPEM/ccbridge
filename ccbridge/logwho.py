@@ -251,6 +251,18 @@ def plan_at(identity, ts, cache):
     return " + ".join(sorted(hits, key=lambda p: (len(p), p)))
 
 
+def plans_named(ids, cache):
+    """A message's stored `from_plans` (plan ids) -> their short names as `plan_at` writes them ("P3 + P4"); ids the
+    names store does not know as plans are left out; none -> "". `cache`: per request."""
+    if "plan-names" not in cache:
+        try:
+            cache["plan-names"] = {tid: i["plan"] for tid, i in names._plans()}
+        except Exception:  # noqa: BLE001 - a broken names store: no plan known
+            cache["plan-names"] = {}
+    known = cache["plan-names"]
+    return " + ".join(sorted({known[t] for t in ids if t in known}, key=lambda p: (len(p), p)))
+
+
 def short_ids(text, cache):
     """Shown text with each raw task id the names store knows replaced by its short name ("P45 · T2"); unknown ids
     stay. Display only: the store is never rewritten. `cache`: per request."""

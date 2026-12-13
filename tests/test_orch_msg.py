@@ -55,7 +55,8 @@ def test_msg_store_format_append_only(home):
     got = lines()
     assert [m["id"] for m in got] == [a["id"], b["id"]]
     m = got[0]
-    assert set(m) == {"v", "id", "ts", "from", "to", "re", "urgent", "kind", "text"}
+    assert set(m) == {"v", "id", "ts", "from", "to", "re", "urgent", "kind", "text", "from_plans"}   # additive key
+    assert m["from_plans"] == []                                     # app:alpha owns no plan
     assert m["v"] == 1 and m["from"] == "app:alpha" and m["to"] == ["app:beta", "repo:shop", "all"]
     assert m["re"] is None and m["urgent"] is False and m["kind"] == "msg"
     assert re.match(r"^m-\d{8}T\d{6}-[0-9a-f]{6}$", m["id"])

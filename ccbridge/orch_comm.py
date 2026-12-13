@@ -5,8 +5,9 @@ Contract (the Log tab reads it; change it only with the orchestrator's consent):
 - `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
   rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
   "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",
-  "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...]}. Past `ROTATE_BYTES` it is
-  renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read every `messages*.jsonl`).
+  "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...], "from_plans": [plan id, ...] (a
+  "msg" not from ccbridge: the sender's open plans at send time, `orch_owner.open_plans_of`; absent when that lookup
+  failed)}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read every `messages*.jsonl`).
 - `status.json`: {identity: {"text", "ts", "last_seen", "repo"}}, `write_json` under `status.lock`.
 - `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to),
   `write_json` under `reads.lock`. Everything addressed to the identity before the mark counts as read.
@@ -101,6 +102,12 @@ def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None,
         msg["subject"] = " ".join(str(subject).split())[:SUBJECT_MAX]
     if needs_reply:
         msg["needs_reply"] = list(dict.fromkeys(needs_reply))
+    if kind == "msg" and sender != orch_ident.SYSTEM:
+        try:                            # the sender's open plans now (before the lock); a failure: no key, sent anyway
+            from . import orch_owner
+            msg["from_plans"] = orch_owner.open_plans_of(sender)
+        except Exception:  # noqa: BLE001
+            pass
     d = _dir()
     line = (_dumps(msg) + "\n").encode("utf-8")
     with jobs.locked(d / "messages.lock"):

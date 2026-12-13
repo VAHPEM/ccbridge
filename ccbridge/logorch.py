@@ -8,7 +8,8 @@ not 1, is skipped and counted (`skipped`), never shown.
 Keys: `all` (every message), `app` (messages from or to an `app:<name>`), and per repo a 12-hex key of its name
 (the repo part of `<repo>/p<N>` / `<repo>/eureka`, or a `repo:<name>` recipient). Pages reuse logread's bounded
 reader (`logread.read_back`, bounded bytes; files from the listing only, never a path from a request). A missing folder or file
-is an empty stream. Two optional fields (additive, `v` stays 1): `subject` (a string) and `needs_reply` (identities).
+is an empty stream. Optional fields (additive, `v` stays 1): `subject` (a string), `needs_reply` (identities) and
+`from_plans` (the sender's plan ids at send time; malformed = absent).
 
 The page lists conversations, not messages (`query`): a thread is a root message (`re` null, or a parent not read)
 and every reply under it however deep; a row: last activity, participants, subject (`subject`, else the root's first
@@ -17,8 +18,9 @@ whoever replied in the thread); newest activity first, PAGE rows per page. `?thr
 messages, oldest first. The threads come from the newest STORE_MAX bytes and are kept until a store file's size,
 mtime or inode changes (`_store`): a poll of an unchanged store reads no message. Only conversations an orchestrator
 wrote in are listed unless `notices`. Shown names are fixed labels (`logwho.stable_label`; the sender's plan when it
-sent apart: `from_plan`), raw task ids in texts by short name (`logwho.short_ids`); `waiting` and the "who is doing
-what" table (`logwho.who_table`) use the same fixed labels (`logwho.stable_label`), never today's plan."""
+sent apart: `from_plan`, from the stored `from_plans`, else worked out by `logwho.plan_at`), raw task ids in texts
+by short name (`logwho.short_ids`); `waiting` and the "who is doing what" table (`logwho.who_table`) use the same
+fixed labels (`logwho.stable_label`), never today's plan."""
 import datetime
 import hashlib
 import json
@@ -38,6 +40,8 @@ TEXT_MAX = 1000           # the store's own limit; a longer text is cut with its
 FIELD_MAX = 200           # an id / identity
 TO_MAX = 64               # recipients kept per message
 SUBJECT_MAX = 120         # a thread's subject without its own `subject`: its root's first line, cut
+PLANS_MAX = 20            # a message's `from_plans` (the sender's plans at send time): longer = absent
+PLAN_ID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 PEOPLE_MAX = 20           # participants listed per thread
 THREAD_SHOW_MAX = 500     # messages of one thread sent (its newest)
 DEPTH_MAX = 10000         # reply links followed up to a root
@@ -108,6 +112,13 @@ def _ve(rec):
         return ""
 
 
+def _plan_ids(v):
+    """A stored `from_plans`: a list of at most PLANS_MAX plausible task ids, else None (absent: `plan_at` decides)."""
+    ok = isinstance(v, list) and len(v) <= PLANS_MAX and all(
+        isinstance(x, str) and PLAN_ID_RE.fullmatch(x) for x in v)
+    return list(v) if ok else None
+
+
 def row(raw):
     """One store line -> the shown fields plus `_keys` (the index keys it belongs to), or {"skip": True}."""
     try:
@@ -129,7 +140,7 @@ def row(raw):
             "re": re_, "urgent": rec.get("urgent", False), "kind": kind, "text": logread.text(text, TEXT_MAX),
             "subject": " ".join(sub.split())[:SUBJECT_MAX] if isinstance(sub, str) and sub.strip() else None,
             "needs_reply": [x for x in need if _str(x)][:TO_MAX] if isinstance(need, list) else [],
-            "_keys": keys, "_names": names}
+            "from_plans": _plan_ids(rec.get("from_plans")), "_keys": keys, "_names": names}
 
 
 def _sig(fl):
@@ -318,7 +329,9 @@ def _message(r, byid, above, cache):
     out = {k: r[k] for k in ("id", "at", "from", "to", "more_to", "re", "urgent", "kind")}
     out["text"] = logwho.short_ids(r["text"], cache)
     out["from_label"], out["to_labels"] = _label(r), [logwho.stable_label(x) for x in r["to"]]
-    out["from_plan"] = "" if r["kind"] == "system" else logwho.plan_at(r["from"], r["at"], cache)
+    fp = r.get("from_plans")
+    out["from_plan"] = "" if r["kind"] == "system" else logwho.plans_named(fp, cache) if fp is not None \
+        else logwho.plan_at(r["from"], r["at"], cache)
     parent = byid.get(r["re"]) if r["re"] else None
     out["reply_to"] = "" if parent is None or parent is above else _label(parent)
     return out

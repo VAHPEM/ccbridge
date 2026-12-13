@@ -100,6 +100,14 @@ def effective_owner(t):
     return None if src == "none" else o
 
 
+def open_plans_of(identity, limit=20):
+    """Ids of the open plans (mode "plan", status not final) whose `effective_owner` is `identity`, sorted, at most
+    `limit`: the sender's plans stored in a message at send time (`orch_comm.append`, "from_plans"). May raise."""
+    out = [t.id for t in tasks.all_tasks() if t.data.get("mode") == "plan" and t.status() not in tasks.FINAL
+           and effective_owner(t) == identity]
+    return sorted(out)[:limit]
+
+
 def claim(t, me=None):
     """Write the owner of plan `t` once (`owner`, `owner_source`) under its flock when it has none: derived from
     decisions.md, else the caller ("first command"). -> the owner written, or None (it had one / nobody to name)."""

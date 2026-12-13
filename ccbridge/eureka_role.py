@@ -66,8 +66,11 @@ def _pane_role_owner(d):
     the shared pane 7); ("factory", None, None) when its name is another pane's dir of such a repo; (None, None,
     None) when it cannot be told (callers treat that as possibly Eureka). The dir name decides (G-13 "Role gate"):
     `pane_path(key(repo), of_owner(owner)).name` is recomputed, so a role.json naming another owner or repo than
-    its dir's hash proves nothing; a pane-7 dir is the shared Eureka even without role.json."""
-    from . import eureka_ids, termsess, webterm
+    its dir's hash proves nothing; a pane-7 dir is the shared Eureka even without role.json. The Overview pane's dir
+    (`overview_ids.is_overview_dir`: its name, the hash of its fixed pseudo-repo and pane "ov") is a Factory pane."""
+    from . import eureka_ids, overview_ids, termsess, webterm
+    if overview_ids.is_overview_dir(d):
+        return "factory", None, None
     repos, owners = [], [None]
     for name in ("role.json", "state.json", "spec.json"):
         doc = jobs.read_json(d / name, {})
@@ -196,6 +199,27 @@ def _req_task(ref, repo, what, owner=None):
 ORCH_TALK = frozenset({"orch list", "orch status", "orch msg", "orch inbox", "orch thread"})  # pane 7 may talk
 
 
+# The Overview pane (G-15 "Contract: pane" / "Contract: relay"): reads, `log`, `overview` (incl. `overview watch`),
+# talk, and `plan priority` (its own `--ve-words` guard); never a task, ledger, merge or REQ act of any repo.
+OVERVIEW_OK = READS | ORCH_TALK | {"log", "overview", "plan priority"}
+
+
+def overview_caller() -> bool:
+    """This process runs under the live Overview pane's PTY host (`overview_ids.caller`, ancestry only, never env).
+    One glob first: no live Overview pane host, no process snapshot."""
+    from . import overview_ids
+    hosts = orch_base._known_pane_hosts()
+    if not any(overview_ids.is_overview_dir(d) for d, _t, _s in hosts.values()):
+        return False
+    return overview_ids.caller() is True
+
+
+def _refuse_overview(what):
+    raise OrchestratorError(f"refused: `ccbridge {what}` is not for the Overview pane: it reports and relays only "
+                            "(reads, `overview`, `orch msg`, `plan priority --ve-words`; docs/overview.md \"Contract: "
+                            "pane\"); ask the repo's orchestrator pane to do it")
+
+
 def _refuse(what, who="Eureka"):
     raise OrchestratorError(f"refused: `ccbridge {what}` is not for the {who} "
                             + ("pane (docs/design/EUREKA.md role table)" if who == "Eureka"
@@ -210,6 +234,10 @@ def gate(args) -> None:
     (role, repo, full), owner = who, owner_of_role(who)
     what = command(args)
     if role not in EUREKAS:
+        if overview_caller():                # whatever its environment (F01): the Overview pane's own table
+            if what not in OVERVIEW_OK:
+                _refuse_overview(what)
+            return
         if not full:
             return
         if what in EUREKA_ONLY:
@@ -224,8 +252,10 @@ def gate(args) -> None:
     if what in READS or what == "log":       # log: the Log tab's files
         return
     if role == UNSURE:
-        raise OrchestratorError(f"refused: `ccbridge {what}`: this Eureka pane's owner cannot be told (two pane dirs "
-                                "name its host, or its dir is unknown): it owns nothing (reads and `log` only)")
+        raise OrchestratorError(f"refused: `ccbridge {what}`: the pane host above this process is not known as a repo "
+                                "pane, Eureka or Overview pane by its dir name (or two pane dirs name that host), so "
+                                "it counts as a Eureka that owns nothing (reads and `log` only); deleting pane dirs "
+                                "does not fix this: report it to the orchestrator")
     if what in ORCH_TALK:                    # orch: talk only
         return
     if what in EUREKA_REQ:
@@ -258,6 +288,8 @@ def require(role_wanted, what, req=None) -> None:
     gate's owner check for a Eureka."""
     who = _role()
     (role, repo, full), owner = who, owner_of_role(who)
+    if role == "factory" and overview_caller():
+        _refuse_overview(what)
     if role == "factory" and not full:
         return
     if role != role_wanted:
@@ -274,6 +306,8 @@ def own(req, what, caller=None) -> None:
         who = _role()
         caller = (who[0], who[1], owner_of_role(who))
     role, repo, owner = caller
+    if role == "factory" and overview_caller():
+        _refuse_overview(what)
     if role == UNSURE:
         raise OrchestratorError(f"refused: `{what}`: this Eureka pane's owner cannot be told: it owns nothing")
     if role == "eureka":

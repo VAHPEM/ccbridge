@@ -1195,6 +1195,7 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   `test_eureka_integration.py` and `test_term_layout_menu_restart.py`.
 - **Rule:** a task that adds, moves or removes a tab or pane `rg`s `tests/` for the old tab list and pane strings and
   puts those tests in its write set and its verify.
+- **Recurred** (12 Dec, the Overview tab): see "Overview tab run (plan P57" below.
 
 ## Check a limit live without changing the shared config (G-13, 11 Dec)
 - **Trap:** lowering the global `eureka_max` to see the Eureka limit wait also holds back other orchestrators' Eurekas.
@@ -1409,6 +1410,36 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   part, was never seen by panes). `ccbridge doctor` has a "repo notes" row: keep notes short.
 - **No module-level `assert` in `ccbridge/contract.py`:** an edit of `orchestrator_rules/tokens.md` would make every
   ccbridge command fail at import. Pin text with tests instead.
+
+## Overview tab run (plan P57, 12-13 Dec 2026)
+- **Tab pins recurred.** The 11 Dec lesson ("A tab or pane change breaks tests that pin the old layout") existed, yet
+  the new top-row tab "Overview" (T5) failed merge batch b279 on
+  `test_board_home_render.py::HomeRender::test_registry_only_repo_row_renders` and
+  `test_term_delete_dialog.py::TestDeleteDialogPage::test_delete_leaves_top_row_terminal_tab_without_count` (it reads
+  `nav` child `[2]`). Four tests pin the nav list or a tab index in total (also `test_web_board.py`,
+  `test_web_terminal.py`). **Rule:** before adding a top-row tab, run
+  `rg -l '\$\("nav"\)|\["nav"\]' tests/` (finds those four plus `test_web_eureka_tab.py`, `test_log_tab_ui.py`,
+  `test_overview_tab.py`), read each hit, and put them in the write set and the verify.
+- **Merges are serial; each catch-up is a staged merge.** Main moved twice under T5 (the P60 batch merged first).
+  **Rule:** `git merge --no-commit --no-ff main` in the worktree, re-test, check it with the catch-up script, only then
+  re-enqueue (see "Bringing main into a worktree" above).
+- **`| tail` in a verify masks the exit code** (the pipeline's status is `tail`'s). **Rule:** `set -o pipefail`, or write
+  the output to a file and `tail` it after the command's own status check.
+- **Relay security** (`overview_relay.py`): a relay counts as Ve's words only when it matches a verbatim whole turn,
+  line or quote of Ve in the pane's transcript, once per turn. Residual risk: a same-uid script can forge a transcript
+  or store line; `worker_sandbox.relay_rules` is the best-effort guard, `--mast` the OS boundary.
+- **Claude Code Bash deny rules deny writes, never reads** of the dirs they guard: `worker_sandbox.relay_rules` lists
+  write ops before a dir name, and its docstring says "writes only, reads stay allowed". A read-only protection needs
+  `Read(...)` rules (as for the Terminal secrets dir) or `--mast`. **Rule:** state in a sandbox change which of read
+  and write it denies.
+- **A Mac restart leaves jobs `lost`;** `task continue` resumes them (see "A Mac restart in the middle of a merge
+  batch").
+- **CLAUDE.md byte budget:** a new module row is paid for by shortening neighbouring rows, never by deleting facts
+  (`tests/test_claude_md.py`, cap 12,288 bytes).
+- **`auto_round` applies finished reviews by itself** (`orch_auto._review`): the orchestrator does not also run
+  `review apply` (exception: a review that ended `needs_orchestrator`, see above).
+- **A review finding may need a file outside the write set.** The reviewer sees only spec + diff: answer the worker
+  and add a `## Round N` note to spec.md naming the extra file.
 
 ## Orchestrators log readable (P60, 13 Dec 2026)
 - **Trap:** names in a log change over time.

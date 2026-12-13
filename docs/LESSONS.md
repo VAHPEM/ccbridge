@@ -1103,6 +1103,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   process sits above the test, so an ancestry check looked right. The orchestrator re-ran the tests outside any job and
   they failed.
 - **Rule:** run ancestry / identity tests detached as well (`tests/detach.py`; the merge queue runs detached).
+- **Trap (the opposite direction):** a CLI test that runs `cli.main` for `orch` commands passes in a worker job and is
+  refused (exit 2) from a pane: identity comes from process ancestry, and from a pane `eureka_role.gate` answered
+  UNSURE; `--as` alone did not help. **Rule:** such a test isolates HOME / `CCBRIDGE_HOME` like the `home` fixture in
+  `tests/test_orch_msg.py` (the orchestrator re-runs verifies from its pane: that is where it showed up).
 
 ## Orchestrator comms: finding a job by environment or path string
 - **Trap:** macOS `ps -E` shows no environment for platform binaries such as `/bin/sh`.
@@ -1437,3 +1441,27 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **A review finding may need a file outside the write set.** The reviewer sees only spec + diff: answer the worker
   and add a `## Round N` note to spec.md naming the extra file.
 
+## Orchestrators log readable (P60, 13 Dec 2026)
+- **Trap:** names in a log change over time.
+- **Showed up:** the Orchestrators view named senders with `names.owner_label`, the owner's CURRENT plan title, so old
+  messages were relabelled whenever a pane started a new plan.
+- **Rule:** senders and recipients use `logwho.stable_label` ("<repo> · pane N", "app chat · <name>", "Eureka · <repo>",
+  "System" for automatic notices). The plan is the one owned AT SENDING time (`logwho.plan_at` / `_spans`: created..finished,
+  split at the last `plan adopt`; a plan adopted twice leaves the middle owner blank, never a wrong plan).
+- **Trap:** automatic notices drown the conversation.
+- **Showed up:** 284 of 403 stored messages were `kind: "system"`; 207 of 270 threads held no message an orchestrator wrote.
+- **Rule:** the default list shows only threads with at least one `kind: "msg"` (`logorch.query`); `notices=1` (API
+  parameter) / the page toggle shows the rest; notices inside a thread are small grey "System:" lines (`logs.js`).
+- **Trap:** a "plain words" lint matched the repo's own name.
+- **Showed up:** `cli_orch.plain_warnings` flagged "the ccbridge repo ..." as a command line.
+- **Rule:** match real subcommand names only; test plain sentences that contain the word ccbridge.
+- **Trap:** a word cut on an already-cut title is dead code.
+- **Showed up:** `names.label` cuts titles at `names.TITLE_MAX` (60) mid-word, so the heads-up word cut never ran.
+- **Rule:** cut the raw title (`orch_headsup.Round.label`); test a title over 60 characters whose cut falls inside a word.
+- **Trap:** re-running a task's verifies by hand from the digest.
+- **Showed up:** `ccbridge digest --full` shows long verify commands shortened (a review's demo verify is ~600
+  characters).
+- **Rule:** read the full commands from the run's `ledger.db` (`nodes.verify_cmd`, opened read-only) and run each
+  with `BEACON_CANDIDATE` set to the worktree.
+- **Also from this run:** a CLI test for `orch` commands needs the isolated home of `tests/test_orch_msg.py` (the `home`
+  fixture); see "Orchestrator comms and arbiter run" above.

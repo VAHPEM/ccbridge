@@ -43,7 +43,7 @@ DEFAULTS = {
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
-    "worker_chrome": False,             # worker jobs too (never lab / --mast); off: opt in per `task new --chrome`
+    "worker_chrome": False, "api_billing": False,   # workers' Chrome (never lab) / API billing (`billing.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
@@ -290,7 +290,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home"):

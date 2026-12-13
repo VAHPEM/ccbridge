@@ -92,6 +92,9 @@
       const hour = S.usage.total_1h;                  // what is being spent now (absent from an older server)
       const b = box("Token usage", [el("span", "small", "Last 7 days · " + fmtTokens(tot)
         + (hour ? " · last hour " + fmtTokens(hour.total) : ""))]);
+      const api = S.usage.api;                        // API billing (`ccbridge config api_billing`): today's API jobs and spend
+      if (api && (api.on || api.today_jobs)) b.append(el("div", "small", "API billing " + (api.on ? "on" : "off") + " · today "
+        + api.today_jobs + " job(s) · $" + api.today_usd.toFixed(2)));
       b.className = "box mt usage";
       const all = S.repos.concat(S.usage.others || []);
       for (const x of all) {
@@ -158,7 +161,7 @@
         }));
       }
       if (!live.length) rb.append(empty("Nothing runs."));
-      add(aside, nb, hb, rb, reuse("home:usage", [S.repos, S.usage.others, S.usage.total_7d, S.usage.total_1h, btn], usageBox));
+      add(aside, nb, hb, rb, reuse("home:usage", [S.repos, S.usage.others, S.usage.total_7d, S.usage.total_1h, S.usage.api, btn], usageBox));
       add(page, main, aside);
     }
 

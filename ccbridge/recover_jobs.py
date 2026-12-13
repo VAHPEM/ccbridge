@@ -171,7 +171,7 @@ def resume_bare(c, cfg, bt):
     if capped:
         return "capped"
     ns = argparse.Namespace(job=j.id, prompt=SESSION_PROMPT, brief=None, title=None, permission_mode=None, model=None,
-                            max_budget_usd=None, no_contract=False, no_window=True, wait=None)
+                            max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             cli_jobs.cmd_resume(ns)

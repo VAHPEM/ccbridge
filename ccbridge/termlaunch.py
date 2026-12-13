@@ -327,6 +327,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
     repo = _check(repo_path, pane)
     check_choice(model, effort)
     env, removed, added = pane_env()
+    extra = {}              # panes 0-6 and the Overview pane: never a billing, never a key (pane_env strips API_KEYS)
     if eureka_ids.kind(pane) == "overview":           # the Overview pane (`overview_pane`): its model menu as 1-6
         from . import overview_pane
         argv = overview_pane.command(config.load(), resume=not fresh, first=first, model=model, effort=effort)
@@ -335,9 +336,11 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
     elif eureka_ids.kind(pane) == "eureka":
         if model or effort:
             raise ValueError("the Eureka pane takes no model / effort choice")
-        from . import eureka_launch
-        argv = eureka_launch.command(repo, config.load(), resume=bool(restart and handoff is None), first=first,
+        from . import billing, eureka_launch
+        cfg = config.load()
+        argv = eureka_launch.command(repo, cfg, resume=bool(restart and handoff is None), first=first,
                                      owner=eureka_ids.owner_of_pid(pane))
+        extra["billing"] = billing.eureka_billing(repo, pane, cfg)     # the key itself: read by its PTY host only
         env[PANE_VAR] = eureka_ids.label(repo_name(repo), pane)          # a label only, never trusted
         added += [PANE_VAR]
     elif pane == 0:
@@ -362,4 +365,4 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         argv += [first] if first else []                     # the session's first message (positional)
         env[PANE_VAR] = f"{name}:{pane}"
         added += [PANE_VAR]
-    return {"command": {"argv": argv, "cwd": repo, "env": env}, "removed": removed, "added": sorted(added)}
+    return {"command": {"argv": argv, "cwd": repo, "env": env, **extra}, "removed": removed, "added": sorted(added)}

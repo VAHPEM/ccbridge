@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -47,6 +47,7 @@ def build_parser():
         p.add_argument("--max-budget-usd", type=float)
         p.add_argument("--no-contract", action="store_true", help="do not append the report contract")
         p.add_argument("--no-window", action="store_true")
+        billing.add_arg(p, "this job")
         p.add_argument("--wait", type=float, metavar="SECONDS", help="block up to SECONDS for the job to end")
 
     p = sub.add_parser("run", help="start Claude Code on a brief (no beacon)")
@@ -71,9 +72,8 @@ def build_parser():
     p.add_argument("--no-setup", action="store_true", help="the project is already wired (skip setup-project)")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand")
     untrusted.auto_args(p, bare=True)
-    p.add_argument("--allow-mac", action="store_true",
-                   help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's mouse, keyboard, screen); "
-                        "the job holds mac-desktop (refused while another live job holds it)")
+    p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
+                   "mouse, keyboard, screen); the job holds mac-desktop (refused while another live job holds it)")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS")
     p.set_defaults(fn=cmd_beacon)
@@ -96,9 +96,8 @@ def build_parser():
     p.add_argument("--set", action="append", metavar="KEY=VALUE", help="beacon config for the run")
     p.add_argument("--allow-labhand", action="store_true", help="setup-project --allow-labhand (the lab VMs)")
     untrusted.auto_args(p)
-    p.add_argument("--allow-mac", action="store_true",
-                   help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's own mouse, keyboard, "
-                        "screen); implies --hold mac-desktop")
+    p.add_argument("--allow-mac", action="store_true", help="setup-project --allow-mac: the labhand-mac MCP server (this Mac's "
+                   "own mouse, keyboard, screen); implies --hold mac-desktop")
     p.add_argument("--hold", action="append", metavar="R[,R...]",
                    help="exclusive lab resource(s) its jobs hold (repeatable): windows-desktop, utm, kali, mac-desktop, or any "
                         "[a-z0-9][a-z0-9-]* name; the task is queued while another task's live job holds one")
@@ -106,6 +105,7 @@ def build_parser():
     add_task_req_args(p)
     orch_vlint.add_args(p)
     p.add_argument("--chrome", action=argparse.BooleanOptionalAction, help="browser for its workers (default: config worker_chrome; lab never)")
+    billing.add_arg(p, "its jobs")
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--wait", type=float, metavar="SECONDS", help="then wait like `tick --wait`")
     p.set_defaults(fn=cmd_task_new)
@@ -121,8 +121,8 @@ def build_parser():
     p.add_argument("task")
     p.add_argument("--note")
     p.add_argument("--no-window", action="store_true")
-    p.add_argument("--accept-policy", action="store_true",
-                   help="--mast: approve the source policy as it is now (a changed one is refused until then)")
+    p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
+    billing.add_arg(p, "its next jobs")
     p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")

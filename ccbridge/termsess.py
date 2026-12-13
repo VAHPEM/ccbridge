@@ -242,7 +242,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                                                       "cols": cols, "rows": rows, "prelude":
                                                       base64.b64encode(prelude or b"").decode("ascii"),
                                                       "prelude_sizes": termframe.sizes_of(old) if prelude else [],
-                                                      **({"role": "eureka"} if kind(pane) == "eureka" else {})})
+                                                      **({"role": "eureka", "billing": cmd.get("billing")}
+                                                         if kind(pane) == "eureka" else {})})
             if kind(pane) == "eureka":                # spec.json is unlinked by the host once read: the role stays here
                 ptyhost.write_json(str(d / "role.json"), {"role": "eureka", "repo": os.path.realpath(str(repo_path)),
                                                           **eureka_ids.owner_field(pane)})

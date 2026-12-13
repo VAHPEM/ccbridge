@@ -5,9 +5,10 @@ import json
 import os
 import time
 
-from . import ab_experiment, config, ext, jobs, ledgerio, resources, stopall, tasks, untrusted, view, worktree
+from . import ab_experiment, billing, config, ext, jobs, ledgerio, resources, stopall, tasks, untrusted, view
+from . import worktree
 from .contract import beacon_prompt
-from .runner import beacon_command, beacon_env, chrome_fields, display_command
+from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
     refuse_inside_worker, run_steps, setup_step, write_graph
@@ -182,7 +183,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         return None, f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)"
     if d.get("req"):                 # the REQ's caps as they are now, into the run's beacon config
         orch_reqtasks.apply_caps(cfg, t, d)
-    me, more = os.getpid(), dict(chrome_fields(cfg, d), **({"holds": holds} if holds else {}))
+    me, more = os.getpid(), dict(billing.with_chrome(cfg, d), **({"holds": holds} if holds else {}))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
     more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,

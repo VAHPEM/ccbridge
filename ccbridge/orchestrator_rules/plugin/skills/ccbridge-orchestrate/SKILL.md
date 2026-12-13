@@ -94,7 +94,9 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - `--worktree auto` (default) isolates the task in `~/.ccbridge/worktrees/<id>` (branch `ccbridge/<id>`) when another
   task is open on the repo or the checkout is dirty; a repo whose code the running tools load always takes
   `--worktree yes` (the repo notes say which). One job per working tree; at most `max_parallel` jobs, the rest queue.
-- Permission mode `auto`. Never pass `--permission-mode bypassPermissions`; never set an API key.
+- Permission mode `auto`. Never pass `--permission-mode bypassPermissions`; never set an API key yourself.
+- Billing per task: subscription; `--billing api` (task/review/run) near/at usage limit or long mechanical
+  work; never untrusted, Mast, `--chrome`. Switch `config api_billing=true|false`.
 - Workers get no browser by default. `--chrome` only when the task must check its own work in a real page (about
   2.4k tokens a turn), never for one that reads untrusted content: with Ve's sign-ins it could reach the board's
   Terminal tab. Lab work (`--allow-labhand`, `--mast`, a lab VM hold) never gets it; `task show` says why.

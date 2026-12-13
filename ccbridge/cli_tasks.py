@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, cli_names, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
+from . import ab_experiment, billing, cli_names, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -36,12 +36,15 @@ def cmd_task_new(args):
         except (orchestrator.OrchestratorError, LookupError) as e:
             raise UsageError(str(e))
     cfg = config.load()
+    bill = getattr(args, "billing", None)
+    _billing_check(bill, args, holds, False)        # API billing never for untrusted work: before anything exists
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
         mast_policy, mast_rec, mast_lines = untrusted.auto_decide(
             cfg, args.mast, args.no_mast, args.why, args.untrusted, args.allow_labhand, holds, args.chrome,
             getattr(args, "repo_test", None), getattr(args, "repo_test_commit", None) or ())
     except untrusted.MastRefused as e:     # ext.MastUnavailable too: the plugin absent or broken
         raise UsageError(str(e))
+    _billing_check(bill, args, holds, mast_policy is not None)     # ... nor for work Mast was chosen for
     spec = read_text_arg(args.spec, "spec")
     checklist = read_text_arg(args.checklist, "checklist")
     title = args.title or title_of(spec, "task")
@@ -54,7 +57,7 @@ def cmd_task_new(args):
         model=args.model or "", mode=check_mode(args.permission_mode) if args.permission_mode else None,
         sets=args.set or [], allow_labhand=args.allow_labhand, allow_mac=allow_mac, window=not args.no_window,
         holds=holds, mast_policy=mast_policy, mast_auto=mast_rec, plan=plan, chrome=args.chrome,
-        no_ab=bool(getattr(args, "no_ab", False)), **rq)
+        no_ab=bool(getattr(args, "no_ab", False)), extra={"billing": bill} if bill else None, **rq)
     print("\n".join(mast_lines + lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
@@ -64,6 +67,14 @@ def cmd_task_new(args):
     if args.wait:
         return cmd_tick(argparse.Namespace(wait=args.wait, interval=10, no_window=args.no_window))
     return 0
+
+
+def _billing_check(bill, args, holds, mast):
+    try:
+        billing.check(bill, mast=mast or args.mast is not None or bool(args.untrusted), labhand=args.allow_labhand,
+                      holds=holds, chrome=args.chrome, cfg=config.load())
+    except billing.Refused as e:
+        raise UsageError(str(e))
 
 
 def cmd_task_list(args):
@@ -133,6 +144,7 @@ def cmd_task_show(args):
     if d.get("mode") != "plan":
         off = chrome_fields(cfg, d)["chrome_off"]      # what the next job gets
         print("browser " + (f"off: {off}" if off else "on (--chrome)"))
+        print("billing " + billing.label(billing.with_chrome(cfg, d)) + " (next job; `task continue --billing`)")
     if t.status() == "queued":
         why = resources.reason(resources.blockers(t.id, holds)) if holds else ""
         print("queued: " + (why or "waiting for a free slot (`ccbridge tick` starts it)"))
@@ -146,7 +158,8 @@ def cmd_task_show(args):
         held = jobs.holds_now(j)
         short = jobtokens.short(jobtokens.of_job(j, st))
         print(f"  job {j.id} · {st} · {digest.fmt_dur(j.elapsed())}" + (f" · {r['why']}" if r.get("why") else "")
-              + (f" · {short}" if short else "") + (f" · holds {', '.join(held)}" if held else ""))
+              + (f" · {short}" if short else "") + (f" · holds {', '.join(held)}" if held else "")
+              + (f" · billing {billing.label(j.meta)}" if j.meta.get("billing") else ""))
     print("\nSPEC (head):\n" + "\n".join(t.read("spec.md").splitlines()[:args.spec_lines]))
     print("\nDECISIONS (tail):\n" + _tail(t.read("decisions.md"), args.tail))
     print("\nPROGRESS (tail):\n" + _tail(t.read("progress.md"), args.tail))
@@ -163,9 +176,16 @@ def cmd_task_show(args):
 def cmd_task_continue(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
+    pre = []
+    if getattr(args, "billing", None):
+        orchestrator.refuse_inside_worker()
+        try:
+            pre = [billing.task_set(t, args.billing)]
+        except billing.Refused as e:
+            raise UsageError(str(e))
     job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window,
                                             accept_policy=getattr(args, "accept_policy", False))
-    print("\n".join(lines))
+    print("\n".join(pre + lines))
     return 0
 
 

@@ -36,6 +36,11 @@ def cmd_board(args):
     halt = stopall.line()               # Stop all: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
+    try:                                # API spend (`billing`): today and 7 days, never the key
+        from . import billing
+        print(billing.line(config.load()))
+    except Exception as e:  # noqa: BLE001 - the board itself was printed
+        print(f"API billing: could not read ({type(e).__name__}: {e})")
     return 0
 
 

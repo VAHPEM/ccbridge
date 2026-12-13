@@ -7,9 +7,9 @@ import os
 import sys
 import uuid
 
-from . import config, digest, eureka_guard, jobs, orchestrator, resources, tasks, untrusted, view
+from . import billing, config, digest, eureka_guard, jobs, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
-from .runner import beacon_command, beacon_env, chrome_fields, claude_command, display_command
+from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
     EXIT_RUNNING, UsageError, _executable, check_mode, find_claude, read_brief, read_text_arg, title_of, wait_for
 )
@@ -42,9 +42,9 @@ def _new_job(title, kind, holds=None, **fields):
         if holds:
             if blocked:
                 raise UsageError(f"--allow-mac: {resources.reason(blocked)}; try again when it is free")
-        me = os.getpid()
-        return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me),
-                            **({"holds": holds} if holds else {}), **fields, **chrome_fields(config.load(), fields))
+        me, own = os.getpid(), {"billing": fields.pop("billing", None)}     # its own --billing -> the decision
+        return jobs.new_job(title, kind, starter_pid=me, starter_start=jobs.proc_start(me), **({"holds": holds} if holds
+                            else {}), **fields, **billing.with_chrome(config.load(), dict(fields, **own)))
 
 
 def launch(job, cfg, args):
@@ -88,13 +88,21 @@ def cmd_run(args):
         raise UsageError(f"claude CLI not found ({claude}); set \"claude\" in {config.path()}")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
+    _billing_check(args, cfg)
     job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
                        permission_mode=mode, model=_model(cfg, args.model), session_id=str(uuid.uuid4()),
-                       resume=False, parent=None, max_budget_usd=args.max_budget_usd,
+                       resume=False, parent=None, max_budget_usd=args.max_budget_usd, billing=args.billing,
                        add_dirs=[config.expand(d) for d in args.add_dir or []], contract=not args.no_contract)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
     job.update(command=display_command(claude_command(job.meta, cfg, prompt), prompt))
     return launch(job, cfg, args)
+
+
+def _billing_check(args, cfg):
+    try:
+        billing.check(args.billing, cfg=cfg)        # config worker_chrome gives the job Chrome: no API (F4)
+    except billing.Refused as e:
+        raise UsageError(str(e))
 
 
 def cmd_resume(args):
@@ -119,10 +127,12 @@ def cmd_resume(args):
         raise UsageError(f"claude CLI not found ({claude})")
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
     _refuse_mac_leak(pm["cwd"])
+    _billing_check(args, cfg)
     job = _new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
                        cwd=pm["cwd"], claude=claude, permission_mode=mode,
                        model=_model(cfg, args.model, pm.get("model") or ""),
                        session_id=sid, resume=True, parent=parent.id, max_budget_usd=args.max_budget_usd,
+                       billing=args.billing or (pm.get("billing") if pm.get("billing_why") == "job" else None),
                        add_dirs=pm.get("add_dirs") or [], contract=pm.get("contract", True) and not args.no_contract)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
     job.update(command=display_command(claude_command(job.meta, cfg, prompt), prompt))

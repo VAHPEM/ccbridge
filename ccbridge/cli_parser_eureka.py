@@ -3,7 +3,7 @@
 (docs/design/EUREKA.md "CLI commands"); `cli_parser.build_parser` calls these."""
 import argparse
 
-from . import orchestrator
+from . import billing, orchestrator
 from .eureka_owner import normalise
 from .cli_ideas import cmd_idea_drop, cmd_idea_list, cmd_idea_park, cmd_idea_promote, cmd_idea_show
 from .cli_goals import cmd_goal_brief, cmd_goal_list, cmd_goal_lock, cmd_goal_new, cmd_goal_note, cmd_goal_show
@@ -184,6 +184,8 @@ def add_eureka_parsers(sub):
     esub = ep.add_subparsers(dest="eureka_cmd", required=True)
     p = esub.add_parser("open", help="open the repo's Eureka pane in its Terminal tab (idempotent)")
     p.add_argument("--repo", required=True)
+    billing.add_arg(p, "this Eureka pane from its next start (config: back to config api_billing)",
+                    choices=billing.CHOICES + ("config",))
     _owner(p)
     p.set_defaults(fn=cmd_eureka_open)
     p = esub.add_parser("close", help="close the repo's Eureka pane")

@@ -2,16 +2,15 @@
    column (running plans, paused ones greyed, notable events, severe ones apart) on the right. Board variables only;
    no external resource. */
 .i-overview{border-radius:3px;border:1.4px solid var(--mu)}.i-overview::after{content:"";position:absolute;left:2px;right:2px;top:5px;height:1.4px;background:var(--mu);box-shadow:0 3px 0 var(--mu)}
-.overview{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:16px;min-height:calc(100vh - 140px)}
-.ovleft{display:flex;flex-direction:column;gap:12px;min-width:0}
+.overview{display:grid;grid-template-columns:minmax(0,3fr) minmax(280px,2fr);gap:16px;height:calc(100vh - 140px);min-height:420px}
+.ovleft{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0}
 .ovhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .ovhead h1{font-size:18px;margin:0}
 .ovstate{color:var(--mu);font:12px var(--m)}
 .ovopen.hidden{display:none}
-.ovmain{flex:1}
-.ovmain .tcard{flex:1;min-height:420px}
-.ovmain .tbody{min-height:380px}
-.ovfree{display:flex;flex-direction:column;gap:10px;min-width:0;overflow-wrap:anywhere}
+.ovmain{flex:1;min-height:0}
+.ovmain .tcard{flex:1;min-height:0}
+.ovfree{display:flex;flex-direction:column;gap:10px;min-width:0;min-height:0;overflow-y:auto;overflow-wrap:anywhere}
 .ovfhead{color:var(--mu);font:12px var(--m)}
 .ovcards,.ovpaused{display:flex;flex-direction:column;gap:8px}
 .ovh2{font-size:14px;margin:8px 0 0}
@@ -34,4 +33,4 @@
 .ovtime,.ovpl{color:var(--mu);font:12px var(--m)}
 .ovkind{border:1px solid var(--bd);border-radius:10px;padding:0 6px;font-size:12px}
 .ovtext{flex-basis:100%}
-@media (max-width:900px){.overview{grid-template-columns:minmax(0,1fr)}}
+@media (max-width:900px){.overview{grid-template-columns:minmax(0,1fr);height:auto;min-height:0}.ovmain{flex:none;height:360px}.ovfree{overflow-y:visible}}

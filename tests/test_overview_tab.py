@@ -87,6 +87,37 @@ class OverviewTabStatic(unittest.TestCase):
         self.assertIn('"/web/overview_tab.js"', re.search(r"const ASSETS = (\[[^\]]*\]);", board).group(1))
 
 
+class OverviewLayout(unittest.TestCase):
+    @staticmethod
+    def rule(css, sel):
+        m = re.search(r"(?:^|\})\s*" + re.escape(sel) + r"\{([^}]*)\}", css, re.M)
+        return m.group(1) if m else ""
+
+    def test_overview_layout_fixed_height(self):
+        css = read("overview_tab.css")
+        grid = self.rule(css, ".overview")
+        self.assertIn("height:calc(100vh - 140px)", grid)
+        self.assertNotRegex(grid, r"(?<!-)min-height:calc")
+        self.assertIn("min-height:0", self.rule(css, ".ovleft"))
+        self.assertIn("min-height:0", self.rule(css, ".ovmain .tcard"))
+        self.assertNotRegex(css, r"\.ovmain[^{]*\{[^}]*min-height:[1-9]")
+
+    def test_overview_layout_right_column_scrolls(self):
+        css = read("overview_tab.css")
+        free = self.rule(css, ".ovfree")
+        self.assertIn("overflow-y:auto", free)
+        self.assertIn("min-height:0", free)
+
+    def test_overview_layout_narrow_screen_typable_pane(self):
+        css = read("overview_tab.css")
+        m = re.search(r"@media \(max-width:900px\)\{(.*)\}\s*$", css, re.S)
+        self.assertTrue(m)
+        narrow = m.group(1)
+        self.assertRegex(narrow, r"\.overview\{[^}]*height:auto")
+        self.assertRegex(narrow, r"\.ovmain\{[^}]*height:\d+px")
+        self.assertRegex(narrow, r"\.ovfree\{[^}]*overflow-y:visible")
+
+
 @unittest.skipIf(NODE is None, "node not installed")
 class OverviewTabUI(unittest.TestCase):
     def test_free_column_cards_paused_events_as_text(self):

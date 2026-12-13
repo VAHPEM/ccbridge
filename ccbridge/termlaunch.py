@@ -340,7 +340,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
         cfg = config.load()
         argv = eureka_launch.command(repo, cfg, resume=bool(restart and handoff is None), first=first,
                                      owner=eureka_ids.owner_of_pid(pane))
-        extra["billing"] = billing.eureka_billing(repo, pane, cfg)     # the key itself: read by its PTY host only
+        extra["billing"] = billing.eureka_billing(repo, pane, cfg)     # apiKeyHelper: added by its PTY host only
         env[PANE_VAR] = eureka_ids.label(repo_name(repo), pane)          # a label only, never trusted
         added += [PANE_VAR]
     elif pane == 0:

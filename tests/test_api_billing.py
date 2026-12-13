@@ -1,7 +1,8 @@
 # -*- coding: utf-8 -*-
-"""API billing (`ccbridge/billing.py`): the key from a FAKE `security` (CCBRIDGE_TEST_SECURITY; never the real
-Keychain, never the real `security`, never a real claude) reaches a worker / Eureka child's environment only when its
-billing is api; it is in no file, log, output or board document; a missing key falls back to the subscription with
+"""API billing (`ccbridge/billing.py`): with a FAKE `security` (CCBRIDGE_TEST_SECURITY; never the real Keychain, never
+the real `security`, never a real claude) a worker / Eureka child whose billing is api gets the Keychain read command
+as `apiKeyHelper` in its --settings (P59 T2), the key in no env; it is in no file, log, output or board document; a
+missing key falls back to the subscription with
 the reason recorded; untrusted / Mast / Chrome work and panes 0-6 never get it; the orchestrator's per-task choice.
 `test_api_billing_env_*`: P1 (the key's path); `test_api_billing_choice_*`: P2 (choice, refusals, views)."""
 import contextlib
@@ -64,21 +65,54 @@ class TestApiBillingEnvRun(RunBase):
         names = json.loads(log.read_text().splitlines()[-1])["names"]
         return p, jobs.resolve(), names
 
+    def settings(self):
+        """The `--settings` JSON the (fake) claude of the last job got."""
+        argv = json.loads(self.args_log.read_text().splitlines()[-1])
+        return json.loads(argv[argv.index("--settings") + 1])
+
+    def assert_helper(self, names, on):
+        """P59 T2: never the key or the scrub in the env (the scrub forced permission mode default: no tool in a -p
+        job); billing api with a key: the Keychain read command as `apiKeyHelper` in the settings it got."""
+        self.assertNotIn(billing.KEY_VAR, names)
+        self.assertNotIn(billing.SCRUB_VAR, names)
+        settings = self.settings()
+        if on:
+            self.assertEqual(settings.get("apiKeyHelper"), billing.key_helper())
+            self.assertIn(f"find-generic-password -s {billing.SERVICE} -w", settings["apiKeyHelper"])
+            self.assertIn("deny", settings["permissions"])          # the worker settings it always had, kept
+        else:
+            self.assertNotIn("apiKeyHelper", settings)
+
+    def test_api_billing_bare_job_uses_helper(self):
+        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+            p, job, names = self.run_job("--billing", "api", env={"ANTHROPIC_API_KEY": "sk-inherited"})
+            self.assert_helper(names, True)
+        argv = json.loads(self.args_log.read_text().splitlines()[-1])
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
+        self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "job"))
+        self.assertEqual(job.status(), "done")
+        self.assertNotIn(KEY, json.dumps(argv))
+        self.assertNotIn("api_key_helper", job.meta)    # the helper is built at the child's start, never stored
+        _p, job2, names2 = self.run_job("--billing", "api", sec=False)          # key missing: subscription
+        self.assert_helper(names2, False)
+        self.assertEqual((job2.meta["billing"], job2.meta["billing_why"]), ("subscription", billing.MISSING))
+
     def test_api_billing_env_run_gets_the_key_only_when_api(self):
         p, job, names = self.run_job("--billing", "api")
-        self.assertIn(billing.KEY_VAR, names)
-        self.assertIn(billing.SCRUB_VAR, names)        # hooks / MCP / the worker's Bash never see it
+        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+            self.assert_helper(names, True)
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "job"))
         self.assertEqual(job.status(), "done")
         _p, job2, names2 = self.run_job()                # default: config api_billing false
-        self.assertNotIn(billing.KEY_VAR, names2)
+        self.assert_helper(names2, False)
         self.assertEqual((job2.meta["billing"], job2.meta["billing_why"]), ("subscription", "config"))
         _p, job3, names3 = self.run_job("--billing", "subscription", env={"ANTHROPIC_API_KEY": "sk-inherited"})
-        self.assertNotIn(billing.KEY_VAR, names3)        # an inherited key is stripped as before
+        self.assert_helper(names3, False)                # an inherited key is stripped as before
 
     def test_api_billing_env_key_in_no_file_log_output_or_command_line(self):
         p, job, names = self.run_job("--billing", "api")
-        self.assertIn(billing.KEY_VAR, names)
+        self.assertNotIn(billing.KEY_VAR, names)
+        self.assertIn("apiKeyHelper", self.settings())
         self.assertEqual(files_with_key(self.home, self.tmp / "runs", self.project), [])
         self.assertNotIn(KEY, (self.tmp / "claude-args.jsonl").read_text())       # argv: never
         self.assertNotIn(KEY, json.dumps(job.meta))
@@ -92,7 +126,7 @@ class TestApiBillingEnvRun(RunBase):
 
     def test_api_billing_env_missing_key_falls_back_to_the_subscription(self):
         p, job, names = self.run_job("--billing", "api", sec=False)
-        self.assertNotIn(billing.KEY_VAR, names)
+        self.assert_helper(names, False)
         self.assertEqual(job.status(), "done")          # never a crash
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]),
                          ("subscription", "api requested, key missing: subscription"))
@@ -102,11 +136,12 @@ class TestApiBillingEnvRun(RunBase):
         self.cc("config", "api_billing=true")
         self.assertIs(json.loads((self.home / "config.json").read_text())["api_billing"], True)
         _p, job, names = self.run_job()
-        self.assertIn(billing.KEY_VAR, names)
+        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.tmp)}):
+            self.assert_helper(names, True)
         self.assertEqual((job.meta["billing"], job.meta["billing_why"]), ("api", "config"))
         self.cc("config", "api_billing=false")
         _p, job, names = self.run_job()
-        self.assertNotIn(billing.KEY_VAR, names)
+        self.assert_helper(names, False)
 
 
     def check_stopall_bare_resume_billing(self):
@@ -121,7 +156,7 @@ class TestApiBillingEnvRun(RunBase):
             self.assertEqual(stopall_parts._resume_bare(parent)[0], "started")
             child = [x for x in jobs.all_jobs() if x.meta.get("parent") == parent.id][-1]
             self.assertTrue(wait_until(lambda: child.status() not in jobs.ACTIVE, 30))
-            self.assertIn(billing.KEY_VAR, json.loads(log.read_text().splitlines()[-1])["names"])
+            self.assert_helper(json.loads(log.read_text().splitlines()[-1])["names"], True)
             self.assertEqual((child.meta["billing"], child.meta["billing_why"]), ("api", "job"))
         self.assertEqual(files_with_key(self.home), [])
 
@@ -149,14 +184,13 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                 self.assertIsNone(billing.read_key())
         with mock.patch.object(billing.subprocess, "run", side_effect=OSError("no security")):
             self.assertIsNone(billing.read_key())
-        self.assertEqual(billing.child_key("subscription"), ({}, {}))
-        self.assertEqual(billing.child_key(None), ({}, {}))
+        self.assertFalse(hasattr(billing, "child_key"))     # P59 T2: no code path puts the key into an env
 
-    def test_api_billing_env_runner_spawn_child_puts_the_key_only_in_the_child_env(self):
+    def test_api_billing_env_runner_spawn_child_never_puts_the_key_in_the_child_env(self):
         jd = Path(self.d) / "job"
         jd.mkdir()
         job = jobs.Job(jd)
-        for bill, want in (("api", True), ("subscription", False), (None, False)):
+        for bill in ("api", "subscription", None):
             jobs.write_json(jd / "meta.json", {"billing": bill} if bill else {})
             with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-inherited"}), \
                     mock.patch.object(runner, "subprocess", mock.Mock(DEVNULL=-3, PIPE=-1)) as sp, \
@@ -166,7 +200,8 @@ class TestApiBillingEnvUnit(unittest.TestCase):
                 runner.spawn_child(job, ["x"], self.d, None, {"tag": None})
                 env = popen.call_args.kwargs["env"]
                 self.assertNotIn(KEY, json.dumps(popen.call_args.args))
-            self.assertEqual(env.get("ANTHROPIC_API_KEY"), KEY if want else None, bill)
+            self.assertNotIn(billing.KEY_VAR, env, bill)      # nor the inherited one
+            self.assertNotIn(billing.SCRUB_VAR, env, bill)
             self.assertNotIn(KEY, (jd / "meta.json").read_text())
 
     def test_api_billing_env_runner_missing_key_records_the_reason(self):
@@ -174,12 +209,9 @@ class TestApiBillingEnvUnit(unittest.TestCase):
         jd.mkdir()
         job = jobs.Job(jd)
         jobs.write_json(jd / "meta.json", {"billing": "api", "billing_why": "task"})
-        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}), \
-                mock.patch.object(runner, "subprocess", mock.Mock(DEVNULL=-3, PIPE=-1)) as sp, mock.patch.object(runner.jobkill, "Watch"):
-            popen = sp.Popen
-            popen.return_value = mock.Mock(pid=999999)
-            runner.spawn_child(job, ["x"], self.d, None, {"tag": None})
-        self.assertNotIn("ANTHROPIC_API_KEY", popen.call_args.kwargs["env"])
+        with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
+            meta = billing.helper_meta(job, job.meta)
+        self.assertNotIn("api_key_helper", meta)
         self.assertEqual(job.meta["billing"], "subscription")
         self.assertEqual(job.meta["billing_why"], billing.MISSING)
 
@@ -223,14 +255,36 @@ class TestApiBillingEnvUnit(unittest.TestCase):
             self.assertEqual([f for f in files_with_key(self.d) if "security-" not in f], [])   # but the fake itself
 
     def test_api_billing_env_pty_host_only_eureka_specs_get_it(self):
-        self.assertEqual(billing.pane_env({"role": "eureka", "billing": "api"})[0][billing.KEY_VAR], KEY)
-        self.assertEqual(billing.pane_env({"role": "eureka", "billing": "api"})[1], {"billing": "api"})
-        self.assertEqual(billing.pane_env({"billing": "api"}), ({}, {}))          # panes 0-6: no role eureka
-        self.assertEqual(billing.pane_env({"role": "eureka", "billing": "subscription"}),
-                         ({}, {"billing": "subscription"}))
+        base = ["claude", "--permission-mode", "auto", "--settings", '{"permissions":{"deny":["Edit(x)"]}}', "--x"]
+        eu = {"role": "eureka", "billing": "api", "argv": base}
+        argv, fields = billing.pane_argv(eu)
+        self.assertEqual(fields, {"billing": "api"})
+        self.assertEqual(argv[:4] + argv[5:], base[:4] + base[5:])                  # only the settings change
+        self.assertEqual(json.loads(argv[4]), {"permissions": {"deny": ["Edit(x)"]}, "apiKeyHelper": billing.key_helper()})
+        self.assertNotIn(KEY, json.dumps(argv))
+        self.assertEqual(billing.pane_argv({"billing": "api", "argv": base}), (base, {}))   # panes 0-6: no role eureka
+        self.assertEqual(billing.pane_argv(dict(eu, billing="subscription")), (base, {"billing": "subscription"}))
         with mock.patch.dict(os.environ, {billing.TEST_SECURITY: fake_security(self.d, False)}):
-            self.assertEqual(billing.pane_env({"role": "eureka", "billing": "api"}),
-                             ({}, {"billing": "subscription", "billing_why": billing.MISSING}))
+            self.assertEqual(billing.pane_argv(eu), (base, {"billing": "subscription", "billing_why": billing.MISSING}))
+        argv, _f = billing.pane_argv(dict(eu, argv=["claude"]))                    # no inline settings: one more
+        self.assertEqual(argv, ["claude", "--settings", json.dumps({"apiKeyHelper": billing.key_helper()},
+                                                                   separators=(",", ":"))])
+        for odd in ("/x/settings-file", "[1]"):     # a settings file: never a second --settings that could replace it
+            spec = dict(eu, argv=["claude", "--settings", odd])
+            self.assertEqual(billing.pane_argv(spec), (spec["argv"], {"billing": "subscription",
+                                                                      "billing_why": billing.NO_INLINE}))
+        # F1: `--settings=VALUE` and a dangling trailing `--settings` are settings too, never a second one beside them
+        for odd in (["claude", "--settings=/x/settings-file"], ["claude", "--settings"], ["claude", "--settings="],
+                    ["claude", "--settings", "{}", "--settings=/x/f"]):
+            spec = dict(eu, argv=odd)
+            self.assertEqual(billing.pane_argv(spec), (odd, {"billing": "subscription",
+                                                             "billing_why": billing.NO_INLINE}))
+        inline = ["claude", '--settings={"permissions":{"deny":["Edit(x)"]}}', "--x"]
+        argv, _f = billing.pane_argv(dict(eu, argv=inline))
+        self.assertEqual([argv[0], argv[2]], [inline[0], inline[2]])                    # merged in place, same form
+        self.assertTrue(argv[1].startswith("--settings="))
+        self.assertEqual(json.loads(argv[1][len("--settings="):]),
+                         {"permissions": {"deny": ["Edit(x)"]}, "apiKeyHelper": billing.key_helper()})
 
 
 # ---------------------------------------------------------------------------------------------- P1: env (Eureka)
@@ -250,12 +304,40 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         termsess.start(key, str(self.repo), pane, fresh=True)
         return key, wait_until(lambda: sorted(self.tmp.glob("argv.*")))
 
+    def helper_of(self, rec):
+        """The `apiKeyHelper` in the last `--settings` its claude got (None: none)."""
+        argv = rec["argv"]
+        at = [i for i, a in enumerate(argv[:-1]) if a == "--settings"]
+        return json.loads(argv[at[-1] + 1]).get("apiKeyHelper") if at else None
+
+    def test_api_billing_eureka_pane_uses_helper(self):
+        """P59 T2: an API-billed Eureka pane's Claude Code gets `apiKeyHelper` via --settings (inline JSON, the read
+        command, never the key), no key or scrub var in its env (the scrub forced permission mode default), auto mode
+        and the Eureka settings it always had kept."""
+        (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
+        key, files = self.start(7)
+        rec = json.loads(files[-1].read_text())
+        self.assertNotIn(billing.KEY_VAR, rec["env"])                    # neither the Keychain's nor the inherited
+        self.assertNotIn(billing.SCRUB_VAR, rec["env"])
+        self.assertEqual(self.helper_of(rec), billing.key_helper())
+        self.assertIn(f"find-generic-password -s {billing.SERVICE} -w", self.helper_of(rec))
+        argv = rec["argv"]
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "auto")
+        self.assertIn("permissions", json.loads(argv[argv.index("--settings") + 1]))
+        self.assertEqual(argv.count("--settings"), 1)
+        self.assertNotIn(KEY, json.dumps(rec))
+        self.assertEqual(termsess.read_state(termsess.pane_path(key, 7)).get("billing"), "api")
+        for f in files:
+            f.unlink()
+        self.assertEqual(files_with_key(self.home), [])
+
     def test_api_billing_env_eureka_pane_gets_the_key_when_config_on(self):
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
         key, files = self.start(7)
         rec = json.loads(files[-1].read_text())
-        self.assertEqual(rec["env"].get("ANTHROPIC_API_KEY"), KEY)       # the Keychain's, not the inherited one
-        self.assertEqual(rec["env"].get(billing.SCRUB_VAR), "1")
+        self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])               # apiKeyHelper instead (P59 T2)
+        self.assertNotIn(billing.SCRUB_VAR, rec["env"])
+        self.assertEqual(self.helper_of(rec), billing.key_helper())
         self.assertNotIn(KEY, json.dumps(rec["argv"]))
         for f in files:
             f.unlink()                                  # the fake's own record holds the env: not ccbridge's file
@@ -267,6 +349,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         key, files = self.start(7)
         rec = json.loads(files[-1].read_text())
         self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])
+        self.assertIsNone(self.helper_of(rec))
         self.assertEqual(termsess.read_state(termsess.pane_path(key, 7)).get("billing"), "subscription")
 
     def check_env_eureka_pane_starts_when_keychain_hangs(self):
@@ -281,6 +364,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
             key, files = self.start(7)
         self.assertLess(time.time() - t0, termsess.START_WAIT / 2)
         self.assertNotIn("ANTHROPIC_API_KEY", json.loads(files[-1].read_text())["env"])
+        self.assertIsNone(self.helper_of(json.loads(files[-1].read_text())))
         st = termsess.read_state(termsess.pane_path(key, 7))
         self.assertEqual((st.get("billing"), st.get("billing_why")), ("subscription", billing.MISSING))
 
@@ -544,7 +628,7 @@ class TestApiBillingChoice(ChoiceBase):
             billing.eureka_set(str(repo), 7, "config")
             self.assertEqual(termlaunch.describe(str(repo), 7)["command"]["billing"], "api")
         h = ptyhost.Host(self.tmp.name, {"billing": "api", "argv": ["x"], "cwd": self.tmp.name, "env": {}})
-        self.assertEqual(billing.pane_env(h.spec), ({}, {}))          # a pane 1-6 spec: no role, no key
+        self.assertEqual(billing.pane_argv(h.spec), (["x"], {}))      # a pane 1-6 spec: no role, no helper
 
     def test_api_billing_choice_task_show_board_and_runs_json_show_it(self):
         self.config(api_billing=True)
@@ -675,6 +759,7 @@ def _overview_real_host(self):
     rec = json.loads(files[-1].read_text())
     self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])
     self.assertNotIn(billing.SCRUB_VAR, rec["env"])
+    self.assertIsNone(self.helper_of(rec))
     self.assertNotIn(KEY, json.dumps(rec))
     self.assertNotIn("billing", termsess.read_state(termsess.pane_path(key, "ov")))
 
@@ -701,7 +786,7 @@ def _overview_by_kind(self):
         self.assertNotIn(KEY, json.dumps(c))
         self.assertEqual(eureka_ids.kind(eureka_ids.of_owner("app:ve")), "eureka")
         self.assertEqual(termlaunch.describe(str(repo), eureka_ids.of_owner("app:ve"))["command"].get("billing"), "api")
-    self.assertEqual(billing.pane_env({"billing": "api", "role": "overview"}), ({}, {}))
+    self.assertEqual(billing.pane_argv({"billing": "api", "role": "overview", "argv": ["x"]}), (["x"], {}))
 
 
 TestApiBillingChoice.check_overview_by_kind = _overview_by_kind

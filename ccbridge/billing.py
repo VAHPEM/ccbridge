@@ -1,16 +1,17 @@
 # -*- coding: utf-8 -*-
 """API billing for worker jobs and Eureka panes (Ve, 2026-12-12: "Bật/tắt bằng một lệnh"; the orchestrator decides).
 
-Billing is "subscription" (Claude Code's login) or "api" (ANTHROPIC_API_KEY in that one child's environment). The
-default for new worker jobs and Eureka panes is config `api_billing` (`ccbridge config api_billing=true|false`, the
-one switch); a task (`task new` / `task continue` / `review new --billing`) or a single job (`run --billing`) names
-its own. The key lives only in the macOS login Keychain (generic password, service SERVICE); `child_key` reads it
-when a job's runner (`runner.spawn_child`) or an Eureka pane's PTY host (`ptyhost`) starts the child, and it goes
-only into that child's environment: never into a file (meta, task.json, spec.json, logs), argv, output or the board.
-Never the API for lab / Mast / untrusted work or a worker with Chrome (its env could leak), never orchestrator panes
-0-6 (`termlaunch.pane_env` strips the keys), never beacon's own API roles (their budgets stay 0; with the key the
-child also gets CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1, so hooks, MCP servers and the worker's Bash never see it; a beacon
-job's child is beacon's supervisor, so its Claude Code gets the read command as `apiKeyHelper` instead: `helper_meta`).
+Billing is "subscription" (Claude Code's login) or "api" (Claude Code's `apiKeyHelper` setting). The default for
+new worker jobs and Eureka panes is config `api_billing` (`ccbridge config api_billing=true|false`, the one switch); a
+task (`task new` / `task continue` / `review new --billing`) or a single job (`run --billing`) names its own. The key
+lives only in the macOS login Keychain (generic password, service SERVICE). When a job's runner (`runner.run_claude`
+/ `run_beacon`: `helper_meta`) or an Eureka pane's PTY host (`ptyhost`: `pane_argv`) starts the child, it only checks
+that the Keychain holds a key; that child's Claude Code gets the read command (`key_helper`) as `apiKeyHelper` in the
+`--settings` it already receives and runs it itself. The key is in no env (P59 T2: ANTHROPIC_API_KEY plus
+CLAUDE_CODE_SUBPROCESS_ENV_SCRUB made Claude Code force permission mode default: a `-p` job could use no tool), file
+(meta, task.json, spec.json, settings, logs), argv, output or the board; an inherited ANTHROPIC_API_KEY is still
+stripped (`termlaunch.API_KEYS`). Never the API for lab / Mast / untrusted work or a worker with Chrome, never
+orchestrator panes 0-6 or the Overview pane, never beacon's own API roles (budgets 0; its supervisor never holds it).
 A worker's Bash reading the Keychain item itself is denied by command text (`worker_sandbox`), best effort: the only OS
 boundary is Mast's sandbox."""
 import datetime
@@ -23,9 +24,10 @@ CHOICES = (API, SUB)
 SERVICE = "ccbridge-anthropic-api"
 SECURITY = "/usr/bin/security"
 TEST_SECURITY = "CCBRIDGE_TEST_SECURITY"      # test seam: a fake `security` (tests never read the real Keychain)
-KEY_VAR = "ANTHROPIC_API_KEY"
-SCRUB_VAR = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"
+KEY_VAR = "ANTHROPIC_API_KEY"                   # never set by ccbridge: only stripped (`termlaunch.API_KEYS`)
+SCRUB_VAR = "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"  # never set either: it forces permission mode default (P59 T2)
 MISSING = "api requested, key missing: subscription"
+NO_INLINE = "api requested, --settings not inline JSON: subscription"
 PANE_READ_TIMEOUT = 2   # F2: the PTY host reads before it binds its socket; the starter waits 10 s (termsess)
 STORE_CMD = f'security add-generic-password -U -a "$USER" -s {SERVICE} -w'
 
@@ -52,15 +54,15 @@ def read_key(timeout=10):
 
 
 def key_helper():
-    """Claude Code's `apiKeyHelper` for a beacon-kind job (F1): the Keychain read command (never the key). Claude Code
-    runs it itself, so beacon's supervisor (`watch`: lighthouse, notify_cmd), its hooks and MCP servers never hold it."""
+    """Claude Code's `apiKeyHelper` for an API-billed job or Eureka pane: the Keychain read command (never the key).
+    Claude Code runs it itself, so no env (beacon's supervisor, hooks, MCP servers, the worker's Bash) holds it."""
     import shlex
     return f"{shlex.quote(os.environ.get(TEST_SECURITY) or SECURITY)} find-generic-password -s {SERVICE} -w"
 
 
 def helper_meta(job, meta):
-    """`runner.run_beacon`: meta with `api_key_helper` when the job bills the API and the Keychain holds a key (the
-    read only checks; the key is dropped), else the fallback recorded and the meta on the subscription."""
+    """`runner.run_claude` / `run_beacon`: meta with `api_key_helper` when the job bills the API and the Keychain holds
+    a key (the read only checks; the key is dropped), else the fallback recorded and the meta on the subscription."""
     if meta.get("billing") != API:
         return meta
     if not read_key():
@@ -72,17 +74,6 @@ def helper_meta(job, meta):
 def key_present():
     """`doctor`: whether the Keychain holds a key (never the key)."""
     return read_key() is not None
-
-
-def child_key(billing, timeout=10):
-    """-> (extra env, fields): for billing API with a key, the child's env gets it (and the subprocess scrub);
-    without one the fields say the job runs on the subscription and why. Nothing else is touched."""
-    if billing != API:
-        return {}, {}
-    key = read_key(timeout)
-    if not key:
-        return {}, {"billing": SUB, "billing_why": MISSING}
-    return {KEY_VAR: key, SCRUB_VAR: "1"}, {}
 
 
 def check(choice, *, mast=False, labhand=False, holds=(), chrome=None, what="--billing api", cfg=None):
@@ -205,13 +196,45 @@ def eureka_set(repo, pane, choice):
     return old if old in CHOICES else None
 
 
-def pane_env(spec):
-    """The PTY host, at its child's start: (extra env, state fields). Only an Eureka pane's spec may ask for the API
-    (`termlaunch.describe`); panes 0-6 never get a key whatever their spec says."""
+def with_helper(argv):
+    """argv with `apiKeyHelper` = `key_helper()` in its last inline `--settings` JSON object (`--settings V` or
+    `--settings=V`); no `--settings`: one holding only it; a `--settings` that is no inline object (a file) or has no
+    value: None (a second one could replace its rules)."""
+    argv = list(argv)
+    eq = "--settings="
+    at = [i for i, a in enumerate(argv) if a == "--settings" or a.startswith(eq)]
+    if not at:
+        return argv + ["--settings", json.dumps({"apiKeyHelper": key_helper()}, separators=(",", ":"))]
+    i = at[-1]
+    if argv[i] == "--settings":
+        if i + 1 >= len(argv):
+            return None
+        i, raw, pre = i + 1, argv[i + 1], ""
+    else:
+        raw, pre = argv[i][len(eq):], eq
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        return None
+    if not isinstance(obj, dict):
+        return None
+    argv[i] = pre + json.dumps(dict(obj, apiKeyHelper=key_helper()), separators=(",", ":"))
+    return argv
+
+
+def pane_argv(spec):
+    """The PTY host, at its child's start: (argv, state fields). Only an Eureka pane's spec may ask for the API
+    (`termlaunch.describe`); with a key in the Keychain its Claude Code gets `apiKeyHelper` via `--settings` (the read
+    command: no key in env or argv). Panes 0-6 and the Overview pane keep their argv whatever their spec says."""
+    argv = [str(a) for a in spec["argv"]]
     if spec.get("role") != "eureka" or spec.get("billing") not in CHOICES:
-        return {}, {}
-    env, fallback = child_key(spec["billing"], PANE_READ_TIMEOUT)
-    return env, fallback or {"billing": spec["billing"]}
+        return argv, {}
+    if spec["billing"] != API:
+        return argv, {"billing": SUB}
+    if not read_key(PANE_READ_TIMEOUT):
+        return argv, {"billing": SUB, "billing_why": MISSING}
+    out = with_helper(argv)
+    return (out, {"billing": API}) if out else (argv, {"billing": SUB, "billing_why": NO_INLINE})
 
 
 # --- spend ---------------------------------------------------------------------------------------

@@ -1465,3 +1465,34 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   with `BEACON_CANDIDATE` set to the worktree.
 - **Also from this run:** a CLI test for `orch` commands needs the isolated home of `tests/test_orch_msg.py` (the `home`
   fixture); see "Orchestrator comms and arbiter run" above.
+
+## API billing (P59, Dec 2026)
+- **Trap:** the API key in a child's environment.
+- **Showed up:** `ANTHROPIC_API_KEY` in the env together with `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` made Claude Code print
+  "Permission mode forced to default": a `-p` job could use no tool (an interactive pane would prompt).
+- **Rule:** the key reaches Claude Code only as `apiKeyHelper` (the Keychain read command, `billing.key_helper`) in the
+  `--settings` the child already gets; no env var is set (`billing.SCRUB_VAR` notes it). Tests
+  `test_api_billing_bare_job_uses_helper`, `test_api_billing_eureka_pane_uses_helper`.
+- **Trap:** the key somewhere it can leak.
+- **Rule:** it lives only in the macOS Keychain (service `ccbridge-anthropic-api`); never in a file, argv, log, env or
+  board field. beacon's lighthouse reads `ANTHROPIC_API_KEY`, so a beacon job's supervisor must never hold it
+  (beacon's own API roles stay off).
+- **Trap:** untrusted work billed to the API.
+- **Rule:** untrusted / Mast / lab / `--chrome` work never bills the API (`billing.check`, `Refused`). The worker Bash
+  deny of the Keychain read (`worker_sandbox`) goes by command text: best effort, Mast is the only OS boundary.
+- **Trap:** an internal `argparse.Namespace` built without a new CLI field.
+- **Showed up:** `recover_jobs.py` and `stopall_parts.py` build the `Namespace` for `cmd_resume`; without `billing`
+  the resume crashed. Only the whole suite caught it.
+- **Rule:** every new CLI field goes into those Namespaces too (now `billing=None`); `test_stopall_bare_resume_billing`.
+- **Trap:** a test that starts `runner.spawn_child` leaves its `ps` watch thread running.
+- **Showed up:** `test_board_subprocess_count` failed or passed depending on test order (extra `ps` calls).
+- **Rule:** stop the watch thread in a `finally` / cleanup (see the `finally` in `tests/test_api_billing.py`).
+- **Trap:** a second `--settings` replaces the pane's deny rules (review F1).
+- **Rule:** `billing.with_helper` finds `--settings VALUE` and `--settings=VALUE`, edits the last one, and returns None
+  (the caller refuses) for a non-inline (file) or valueless one; test both forms.
+
+### Orchestrator mechanics (P59)
+- **zsh:** it does not word-split `$VAR`; a test list in a variable passes as one word. Use an array (`T=(a b); pytest "${T[@]}"`).
+- **Bisecting batch:** `merge enqueue` is refused while the task is still in a bisecting batch; wait for its `merge_failed`, then enqueue.
+- **Both pythons:** a check that runs `python3` and `/usr/bin/python3` needs `verify_timeout` of about 900.
+- **`review new`** has no `--no-ab`; do not pass it.

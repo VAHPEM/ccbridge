@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""`ccbridge overview [--json] [--hours H]` (read-only: cards, then events, one line each) and `ccbridge overview
+"""`ccbridge overview [--json] [--hours H | --new]` (read-only: cards, then events, one line each; `--new`: only the
+events the watch's last line covered) and `ccbridge overview
 watch` (for Monitor; docs/overview.md "Contract: feed"). The watch writes its cursor, so it is the orchestrator's:
 `refuse_inside_worker` first, like `ccbridge watch`; the read-only listing is not (it shows what runs.json shows)."""
 import json
@@ -26,6 +27,8 @@ def cmd_overview(args):
     if getattr(args, "overview_cmd", None) == "watch":       # argparse sets fn of the subcommand; kept for safety
         return cmd_overview_watch(args)
     now = time.time()
+    if getattr(args, "new", False):
+        return overview_new(args, now)
     hours = getattr(args, "hours", None)
     if hours is not None:
         if not 0 < hours <= 24 * 30:
@@ -51,6 +54,22 @@ def cmd_overview(args):
             print("  " + card_line(c) + (f" - {c['idle_reason']}" if c.get("idle_reason") else ""))
     print(f"{len(doc['events'])} notable event(s)" + (", newest first:" if doc["events"] else ""))
     for e in doc["events"]:
+        print("  " + event_line(e, now))
+    return 0
+
+
+def overview_new(args, now):
+    """`ccbridge overview --new`: exactly the events the watch's last line covered (needs Ve, incidents, completed
+    stages; most urgent first), from its cursor (read-only). No line yet: says so."""
+    evs = overview_watch.covered()
+    if args.json:
+        print(json.dumps({"schema": overview_feed.SCHEMA, "events": evs or []}, ensure_ascii=False, indent=1))
+        return 0
+    if evs is None:
+        print("no wake yet: the watch has printed no line")
+        return 0
+    print(f"{len(evs)} event(s) of the last wake, most urgent first:")
+    for e in evs:
         print("  " + event_line(e, now))
     return 0
 

@@ -20,7 +20,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import cli_overview, graphserver, jobs, orch_owner, overview_feed, webapi  # noqa: E402
+from ccbridge import cli_overview, config, graphserver, jobs, logs, orch_owner, overview_feed, webapi  # noqa: E402
 
 NOW = time.time()
 
@@ -212,12 +212,17 @@ class OverviewFeedKinds(Base):
             "job_stalled": lambda: self.job("j1", **stall),
             "req_done": lambda: self.req("REQ-3", "adopt_conditional"),
             "req_inconclusive": lambda: self.req("REQ-3", "inconclusive"),
+            "needs_ve": lambda: write(self.home / "tasks" / "t2-b" / "task.json", {
+                "id": "t2-b", "status": "active", "repo": str(self.tmp / "repoA"), "title": "t",
+                "needs_ve": {"question": "which one?", "since": iso(NOW - 40)}}),
+            "milestone": lambda: logs.write("stage one finished", repo=str(self.tmp / "repoA"), by="pane 1",
+                                            now=NOW - 40, kind="milestone", cfg=dict(config.DEFAULTS)),
         }[kind]
 
     def test_kinds_exact(self):
         self.assertEqual(overview_feed.KINDS, (
             "plan_started", "plan_finished", "step_closed", "merge_done", "merge_failed", "merge_conflict",
-            "job_failed", "job_lost", "job_stalled", "req_done", "req_inconclusive"))
+            "job_failed", "job_lost", "job_stalled", "req_done", "req_inconclusive", "needs_ve", "milestone"))
         self.assertEqual(overview_feed.SEVERE, ("merge_failed", "merge_conflict", "job_failed", "job_lost"))
         self.assertEqual(overview_feed.NOTIFY, overview_feed.SEVERE + ("plan_finished",))
 
@@ -225,7 +230,8 @@ class OverviewFeedKinds(Base):
         ids = {"plan_started": "plan_started:t1-a", "plan_finished": "plan_finished:t1-a",
                "step_closed": "step_closed:t1-a:P1", "merge_done": "merge_done:repoA:1",
                "merge_failed": "merge_failed:repoA:1", "merge_conflict": "merge_conflict:repoA:1",
-               "job_failed": "job_failed:j1", "job_lost": "job_lost:j1", "job_stalled": "job_stalled:j1"}
+               "job_failed": "job_failed:j1", "job_lost": "job_lost:j1", "job_stalled": "job_stalled:j1",
+               "needs_ve": f"needs_ve:task:t2-b:{iso(NOW - 40)}"}
         for kind in overview_feed.KINDS:
             with self.subTest(kind=kind):
                 self.setUp()
@@ -236,6 +242,8 @@ class OverviewFeedKinds(Base):
                 self.assertEqual(e["severity"], "severe" if kind in overview_feed.SEVERE else "notable")
                 if kind in ids:
                     self.assertEqual(e["id"], ids[kind])
+                elif kind == "milestone":
+                    self.assertRegex(e["id"], r"^milestone:log:[0-9a-f]{12}:\d{4}-\d\d-\d\d:0$")
                 else:
                     self.assertTrue(e["id"].startswith(f"{kind}:REQ-3:"), e["id"])
                 self.assertEqual(set(e), {"id", "ts", "repo", "plan", "kind", "severity", "text"})

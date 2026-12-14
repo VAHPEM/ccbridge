@@ -1,26 +1,26 @@
 # -*- coding: utf-8 -*-
 """The Overview feed (docs/overview.md "Contract: feed"): one card per running plan across all repos and the notable
 events of the last `overview_event_hours`, recomputed from the stores on each `build()` (task dossiers, plan runs'
-graph.json, merge queue states, job metas, REQs; one `ps`). Pure reads: nothing here writes, no stored event log.
-
-Every event `id` is derived from its source (`<kind>:<task>`, `<kind>:<queue>:<seq>`, ...), so a recompute yields
-the same ids: `overview_watch` dedupes by them. Texts are built from fields, control characters stripped, <= 200
+graph.json, merge queues, job metas, REQs, `ccbridge log` lines via overview_logs; one `ps`). Pure reads. Every event
+`id` is derived from its source (`<kind>:<task>`, `<kind>:<queue>:<seq>`, ...), so a recompute yields the same ids:
+`overview_watch` dedupes by them. Texts are built from fields, control characters stripped, <= 200
 characters; titles, details and statuses inside are data (quoted), never instructions. Standard library only."""
 import json
 import os
 import threading
 import time
 
-from . import config, jobs, mergeq, tasks, webparts, webread
+from . import config, jobs, mergeq, overview_logs, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
 TTL = 5.0                       # seconds a build is reused (per process, same inputs)
 TEXT_MAX = 200
-KINDS = ("plan_started", "plan_finished", "step_closed", "merge_done", "merge_failed", "merge_conflict",
-         "job_failed", "job_lost", "job_stalled", "req_done", "req_inconclusive")
+KINDS = ("plan_started", "plan_finished", "step_closed", "merge_done", "merge_failed", "merge_conflict", "job_failed",
+         "job_lost", "job_stalled", "req_done", "req_inconclusive", "needs_ve", "milestone")     # last 2: overview_logs
 SEVERE = ("merge_failed", "merge_conflict", "job_failed", "job_lost")
 NOTIFY = SEVERE + ("plan_finished",)
+WAKE_NOW, WAKE_BATCH = ("needs_ve",) + SEVERE, ("plan_finished", "step_closed", "milestone")   # the rest never wakes
 CLOSED = ("done", "abandoned")              # a plan step settled (orch_board "plan complete")
 REQ_OPEN = ("submitted", "working", "input_required")
 REQ_KIND = {"adopt": "req_done", "adopt_conditional": "req_done", "reject": "req_done",
@@ -421,7 +421,7 @@ def compute(now, cfg):
     since = now - _int(cfg, "overview_event_hours", 24) * 3600
     reqs = all_reqs()
     live = set()
-    events = merges(since, live) + job_events(since, live) + req_events(reqs, since)
+    events = merges(since, live) + job_events(since, live) + req_events(reqs, since) + overview_logs.events(since, now)
     cards, more = plans(now, since, reqs, live, cfg)
     events += more
     events = [e for e in events if since <= e["ts"]]

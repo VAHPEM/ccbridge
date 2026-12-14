@@ -76,7 +76,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `harness.py` | wired files; test snapshot filter |
 | `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
-| `overview_feed.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
+| `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
 | `ccbridge/web/` | board, Terminal, Log: `logs.js` |
 | `tests/` | fakes; `test_*.py` per area |
 | `docs/LESSONS.md` | traps: read before tests |
@@ -141,7 +141,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   (stripped; markers in `decisions.json`).
 
 ## Test
-- Check: `tests/run_suite.sh` (core, then plugin repos). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- Check: `tests/run_suite.sh` (core, then plugin repos). ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
 Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.

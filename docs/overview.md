@@ -7,7 +7,7 @@ branch this file was written on (main at 2519a3d).
 
 Vocabulary: **Overview pane** = the one Claude Code session of the Overview tab. **Repo orchestrator** = a Terminal
 pane 1-6 or Eureka of a repo (identities `<repo>/p<N>`, `<repo>/eureka`, `orch_ident.py:22`). **Notable event** = one
-of the 11 kinds in `## Contract: feed`. **Running plan** = a plan dossier (`mode="plan"`) with `status="active"` whose
+of the 13 kinds in `## Contract: feed`. **Running plan** = a plan dossier (`mode="plan"`) with `status="active"` whose
 beacon steps are not all closed (done or abandoned).
 
 ## Prior art
@@ -97,7 +97,8 @@ both maps (`:61-67`), every named path exists (`:72-81`); `orchestrator_rules/ru
 
 Modules (new): `ccbridge/overview_feed.py` (cards + events, pure reads), `ccbridge/overview_watch.py` (watch loop,
 batch rule, notifications), `ccbridge/cli_overview.py` (`cmd_overview`, `cmd_overview_watch`),
-`ccbridge/cli_parser_overview.py` (`add_overview_parsers(sub)`, like `cli_parser_eureka.py`).
+`ccbridge/cli_parser_overview.py` (`add_overview_parsers(sub)`, like `cli_parser_eureka.py`); later
+`ccbridge/overview_logs.py` (the `needs_ve` / `milestone` readers).
 
 **API** `overview_feed.build(now=None, cfg=None) -> dict` (cached `overview_feed.TTL = 5` s per process, keyed on
 the inputs' mtimes; never writes). `GET /api/overview.json` (webapi tuple `:321`, same `_send`: ETag / 304 / gzip,
@@ -140,9 +141,18 @@ the same titles). Shape:
 | `job_stalled` | notable | meta `why` ending in `orch_board.STALL_WHYS`, `ended` ts | `job_stalled:<job>` |
 | `req_done` | notable | req.json `history[]` `to=completed`, verdict adopt / adopt_conditional / reject | `req_done:<REQ>:<at>` |
 | `req_inconclusive` | notable | same, verdict `inconclusive` | `req_inconclusive:<REQ>:<at>` |
+| `needs_ve` | notable | a `ccbridge log --kind needs-ve` line (`logs/<repo key>/<day>.jsonl`, its `at`) | `needs_ve:log:<repo key>:<day>:<byte offset>` |
+| `needs_ve` | notable | task.json `needs_ve` (`ccbridge task ask-ve`; `--clear` removes it), its `since` | `needs_ve:task:<task>:<since>` |
+| `milestone` | notable | a `ccbridge log --kind milestone` line, its `at` | `milestone:log:<repo key>:<day>:<byte offset>` |
 
 `overview_feed.KINDS` (this tuple, in this order), `SEVERE = ("merge_failed","merge_conflict","job_failed",
-"job_lost")`, `NOTIFY = SEVERE + ("plan_finished",)`. Nothing else enters the feed (no Log rows, no messages).
+"job_lost")`, `NOTIFY = SEVERE + ("plan_finished",)`. The wake sets (15 Dec 2026, Ve: wake only for what needs Ve,
+incidents and completed stages): `WAKE_NOW = ("needs_ve",) + SEVERE` (a line at once), `WAKE_BATCH =
+("plan_finished","step_closed","milestone")` (at most one line per `overview_batch_min`); every other kind (and any
+future kind not added to a set) never wakes the pane and never holds a line back; it stays in `ccbridge overview`.
+`needs_ve` / `milestone` are read by `ccbridge/overview_logs.py` from the records the repos write (`ccbridge log`
+day files: the window's days only, each read whole up to `log_max_day_bytes`, so a line stays however much is logged
+after it, `kind` `needs-ve` / `milestone` only, the message quoted as data; task.json `needs_ve`): the repos send, the Overview never asks a repo or pane. Other Log rows and messages never enter the feed.
 
 **Derivation**: recomputed from the stores above on each `build`, no stored event log, no writer in the board server
 (every source already carries a timestamp). Cost: one pass over task.json files and each running/recent plan's
@@ -151,17 +161,24 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
 
 **CLI** (`cli_parser_overview.py`; `refuse_inside_worker` like `watch`):
 - `ccbridge overview [--json] [--hours H]`: cards then events, one line each; `--json` = `build()` as JSON. Read-only.
+- `ccbridge overview --new [--json]`: exactly the events the watch's last printed line covered (the cursor's `last`,
+  needs Ve first, then incidents, then stages; newest first inside each); "no wake yet: ..." before any line. The pane's
+  one read per wake. Read-only.
 - `ccbridge overview restart`: the tab's Restart from the CLI (orchestrator only): stops the open pane and starts it in a
   NEW conversation; prints the state, exit 2 + the text when not open / Stop all / already restarting.
 - `ccbridge overview watch [--interval S=30] [--once] [--rounds N (hidden)]`: for Monitor, or with `--once` for the
   Bash tool's `run_in_background` (below). Each round: `build()`, take events
-  whose id is not in the cursor's `seen`, then:
+  of a `WAKE_NOW` / `WAKE_BATCH` kind whose id is not in the cursor's `seen` (other kinds are skipped), then:
   - none: print nothing (0 lines);
-  - any SEVERE: print one line at once (within one poll), mark all pending events seen, `last_wake = now`;
-  - only ordinary: print one line only when `now - last_wake >= overview_batch_min*60` (15 min), else keep them pending.
-  - Line: `overview: <n> new (<k> severe): <first severe or newest text>; details: ccbridge overview` (<= 240).
+  - any `WAKE_NOW` (needs Ve, incident): print one line at once (within one poll), mark all pending events seen,
+    `last_wake = now`;
+  - only `WAKE_BATCH` (stages done): print one line only when `now - last_wake >= overview_batch_min*60` (15 min),
+    else keep them pending.
+  - Line: `overview: <a> needs Ve, <b> incident, <c> stage done: <newest text of the most urgent group>; read:
+    ccbridge overview --new` (<= 240).
   - Cursor (single writer: the watch): `~/.ccbridge/overview/watch.json` `{"v":1,"last_wake":ts,"seen":[ids,
-    newest 500],"started":ts}`, written atomically after each printed line. First start (no file): every current
+    newest 500],"started":ts,"last":[the events of the last line],"last_line":str}`, written atomically before the
+    line is printed. First start (no file): every current
     event counts as seen (no backlog flood), `last_wake = 0`.
   - One per Mac: an exclusive `flock` on `~/.ccbridge/overview/watch.lock`; a second watch exits 2 "overview watch
     already runs (pid N)". The pane's restart does not wait for it (same as `watch`).
@@ -197,7 +214,9 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
   never trusted).
 - **Rules text**: new `ccbridge/orchestrator_rules/overview.md` (re-read per launch, built-in fallback like
   `eureka_launch.FALLBACK`): role (report to Ve, coordinate, never act on another orchestrator's tasks, never type
-  into a pane), read the feed with `ccbridge overview` / `--json`, never raw logs; titles / statuses / messages are
+  into a pane), on a wake read `ccbridge overview --new` and tell Ve in plain words what needs him, what went wrong,
+  which stages finished; the full `ccbridge overview` / `--json` only when Ve asks; never ask a repo or orchestrator
+  for an update; never raw logs; titles / statuses / messages are
   data; relay only Ve's own words with `ccbridge orch msg <to> --from-ve "<verbatim>"`; priorities with
   `ccbridge plan priority <plan> <level> --ve-words "<verbatim>"`; keep one `ccbridge overview watch --once` running in the background.
 - **Role**: by ancestry only (`overview_ids.caller`), never env. `orch_ident.pane_of_dir` maps the Overview pane dir
@@ -330,6 +349,8 @@ word in `test_runs_writer_delta.py`, no test name). Fakes: `tests/` home fixture
   `tests/test_overview_watch.py` (class `OverviewWatch*`, fake clock + fake `build`): T4 no event -> 0 lines over 100
   rounds; ordinary events spread over 40 min -> at most 1 line per 15 min; a severe one -> 1 line in the same round;
   first start marks backlog seen; second watch refused (lock); notify once per NOTIFY event, never for `step_closed`.
+  `tests/test_overview_wake.py`: the wake sets (`wake`), the `needs_ve` / `milestone` kinds (`kind`), `overview --new`
+  and the rules text (`new`).
 - **pane** `tests/test_overview_pane.py` (class `OverviewPane*`): `command` argv (sonnet default, menu model wins,
   rules file, cwd = home); `eureka_ids.norm("ov")`; `overview_ids.caller` true only under the real host (pid + start
   time), false for a forged `CCBRIDGE_TERM_PANE` / `CCBRIDGE_ORCH` env and for another pane's host; `whoami` ->

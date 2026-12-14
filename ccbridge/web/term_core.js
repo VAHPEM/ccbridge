@@ -21,7 +21,8 @@
       gen: 0, token: null, tokenP: null, panes: [], max: null, adapterP: null, adapter: undefined,
       locked: false, loginP: null, loginErr: "", grid: null, plus: null, menu: null, dlg: null,
       pollTimer: null, pollGen: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
-      waiting: new Map(), quiet: new Map(), running: new Map(), marksBusy: false, want: null, wantSeen: null };
+      waiting: new Map(), quiet: new Map(), running: new Map(), marksBusy: false, want: null, wantSeen: null,
+      listOpen: false, listFor: null };
 
     function el(tag, cls, text) {
       const e = doc.createElement(tag);
@@ -57,7 +58,21 @@
     const bNewRepo = button("tb tnew", "+ New", "new repository", () => { A.onNewRepo(); });
     bNewRepo.setAttribute("title", "Create a new repository (new-repository) and open it");
     thd.append(el("span", null, "Repositories"), el("span", "sp"), bNewRepo);
-    side.append(thd, filt, list);
+    // a phone with a repo open (mobile.css): the column folds to this line, the open repo and a disclosure for the list
+    const pick = el("div", "tpick");
+    const pickName = el("span", "tpn");
+    const pickBtn = button("tb tpickb", "", "all repositories", () => { S.listOpen = !S.listOpen; paintSide(); });
+    pickBtn.setAttribute("aria-expanded", "false");
+    pick.append(pickName, pickBtn);
+    side.append(pick, thd, filt, list);
+    /** The column's state classes: `tpicked` (a repo open: folded on a phone), `tlistopen` (unfolded). */
+    function paintSide() {
+      const r = S.key && S.repos ? S.repos.find((x) => x.key === S.key) : null;
+      side.className = "tside" + (S.key ? " tpicked" : "") + (S.key && S.listOpen ? " tlistopen" : "");
+      pickName.textContent = r ? r.name : S.key || "";
+      pickBtn.textContent = S.listOpen ? "Hide list \u25b4" : "All repos \u25be";
+      pickBtn.setAttribute("aria-expanded", S.listOpen ? "true" : "false");
+    }
     const main = el("section", "tmain");
     host.append(side, main);
     filt.addEventListener("input", () => { S.q = String(filt.value).slice(0, 200); A.renderList(); });
@@ -188,6 +203,6 @@
     }
 
     Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, alive, paneBy, copyText, WS,
-      getToken, win, ensureAdapter, theme, font, RO, login, host });
+      getToken, win, ensureAdapter, theme, font, RO, login, host, paintSide });
   });
 })();

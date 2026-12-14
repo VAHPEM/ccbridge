@@ -150,6 +150,38 @@ class KeyBar(unittest.TestCase):
         self.assertTrue(all(k[1] for k in out["keys"]))                     # every key has a spoken name
         self.assertEqual(out["sent"], [{"type": "input", "data": k[1]} for k in KEYS])
 
+    def test_phone_keys_toggle_closed_by_default_and_per_card(self):
+        """G-16 G round 5 (Ve: the keys are superfluous): only the text box and Send show; the special keys hide behind
+        one toggle on the text line, closed by default, per card; a tap on it keeps the focus (mousedown prevented)."""
+        out = self.node("""
+          const row = () => bar.byClass("tkrow")[0];
+          const more = () => bar.byClass("tkmore")[0];
+          const line = bar.byClass("tkline")[0];
+          const r = {line: line.childNodes.map((e) => e.className), start: [row().className, more().getAttribute("aria-expanded")]};
+          r.down = more().dispatch("mousedown").defaultPrevented;
+          more().click(); await t.settle(); r.open = [row().className, more().getAttribute("aria-expanded")];
+          r.sent = ws.sent.filter((m) => m.type === "input").length;          // the toggle types nothing
+          more().click(); await t.settle(); r.closed = [row().className, more().getAttribute("aria-expanded")];
+          r.label = more().getAttribute("aria-label");
+          return r;
+        """)
+        self.assertEqual(out["line"], ["tkmore", "tktext", "tb tksend"])         # the toggle on the text line
+        self.assertEqual(out["start"], ["tkrow", "false"])                       # closed by default
+        self.assertTrue(out["down"])                                             # a tap keeps the focus
+        self.assertEqual(out["open"], ["tkrow open", "true"])
+        self.assertEqual(out["sent"], 0)
+        self.assertEqual(out["closed"], ["tkrow", "false"])
+        self.assertIn("Esc", out["label"])
+
+    def test_phone_keys_toggle_css(self):
+        for media in [TOUCH]:
+            n = rules(read("mobile.css"), media)
+            self.assertEqual(decls(n[".tkrow"]).get("display"), "none")         # hidden until the toggle opens it
+            self.assertEqual(decls(n[".tkrow.open"]).get("display"), "flex")
+            self.assertEqual(decls(n[".tkmore"]).get("min-height"), "40px")
+            self.assertEqual(decls(n[".tkmore"]).get("min-width"), "40px")
+            self.assertEqual(decls(n[".tkline"]).get("display"), "flex")       # text box + Send: always shown
+
     def test_keybar_same_frames_as_xterm_typing(self):
         out = self.node("""
           t.liveX()[0].type("\\x1b[A");                               // xterm's own typing (term_card mount)
@@ -313,7 +345,7 @@ class Layout(unittest.TestCase):
         self.assertIn("min-width:0", n["body"])                            # board.css: min-width 800px
         for sel in [".page", ".dash"]:
             self.assertIn("grid-template-columns:minmax(0,1fr)", n[sel], sel)
-        self.assertIn("flex-wrap:wrap", n[".nav"])
+        self.assertIn("display:none", n[".nav"])                           # the tabs fold into one button (a dropdown)
         self.assertIn("flex-direction:column", n[".navline"])
         self.assertIn("width:100%", n[".filter"])
         for sel in [".lgrow", ".lgrow.lgc", ".lgrow.lgc.t1", ".lgrow.lgc.t2"]:
@@ -374,6 +406,152 @@ class Layout(unittest.TestCase):
         self.assertEqual(out["other"], ["pane1"])
         self.assertIn(" max", out["none"])                               # pane 1 stays shown alone
 
+
+def decls(body):
+    """{property: value} of a rule body ("a:b;c:d;"), the last one winning."""
+    return dict(x.split(":", 1) for x in body.split(";") if ":" in x)
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class PhoneNavMenu(unittest.TestCase):
+    """G-16 G (Ve, rounds 2-3): on a phone the five tabs fold into ONE button on the "ccbridge" title line, showing the
+    current tab and what needs Ve; a tap opens them as a dropdown list; a tab, a tap outside or Escape closes it."""
+
+    def test_phone_nav_menu_css(self):
+        n = rules(read("mobile.css"), NARROW)
+        self.assertEqual(decls(n[".nav"]).get("display"), "none")             # the row of tabs: folded
+        drop = decls(n[".nav.navopen"])
+        self.assertEqual(drop.get("display"), "flex")                          # opened: a list under the button
+        self.assertEqual(drop.get("flex-direction"), "column")
+        self.assertEqual(drop.get("position"), "absolute")
+        self.assertEqual(decls(n[".top"]).get("position"), "relative")
+        self.assertRegex(decls(n[".nav.navopen a"]).get("min-height", ""), r"^4\dpx$")   # tap targets >= 40 px
+        btn = decls(n[".navbtn"])
+        self.assertEqual(btn.get("display"), "inline-flex")
+        self.assertEqual(btn.get("min-height"), "40px")
+        self.assertEqual(btn.get("flex"), "none")
+        # the title line: the crumb no longer takes the whole line, so the button sits on its right
+        self.assertNotIn("flex-basis:100%", n[".crumb"])
+        self.assertEqual(decls(n[".crumb"]).get("flex"), "1 1 0")
+        self.assertEqual(decls(n[".filter"]).get("width"), "100%")            # the filter: the line under it
+        board = rules(read("board.css"), None)
+        self.assertEqual(decls(board[".navbtn"]).get("display"), "none")      # desktop: the row of tabs as before
+        self.assertEqual(decls(board[".nav"]).get("display"), "flex")
+
+    def test_phone_nav_menu_button_on_the_title_line(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          const kids = t.doc.body.childNodes.map((e) => e.attrs.id || e.className);
+          const b = t.doc.body.byClass("navbtn");
+          return {kids, n: b.length, text: b[0].textContent, exp: b[0].getAttribute("aria-expanded"), nav: t.$("nav").className};
+        """)
+        self.assertEqual(out["n"], 1)
+        self.assertEqual(out["kids"].index("navbtn"), out["kids"].index("crumb") + 1)   # right after "ccbridge"
+        self.assertLess(out["kids"].index("navbtn"), out["kids"].index("nav"))
+        self.assertTrue(out["text"].startswith("Terminal"), out["text"])      # the current tab
+        self.assertEqual(out["exp"], "false")
+        self.assertEqual(out["nav"], "nav")
+
+    def test_phone_nav_menu_opens_and_closes(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/"});
+          const b = () => t.doc.body.byClass("navbtn")[0];
+          const st = () => [t.$("nav").className, b().getAttribute("aria-expanded")];
+          const r = {start: st(), label: b().textContent};
+          b().click(); await t.settle(); r.open = st();
+          b().click(); await t.settle(); r.toggled = st();
+          b().click(); await t.settle();
+          t.doc.dispatch("pointerdown", {target: t.$("page")}); await t.settle(); r.outside = st();
+          b().click(); await t.settle();
+          t.doc.dispatch("pointerdown", {target: t.$("nav").findAll((e) => e.tagName === "A")[0]}); r.insideDown = st();
+          await t.key("Escape"); r.esc = st();
+          b().click(); await t.settle();
+          const tabs = t.$("nav").findAll((e) => e.tagName === "A").map((a) => a.textContent);
+          t.$("nav").findAll((e) => e.tagName === "A" && e.getAttribute("href") === "#/overview")[0].click();
+          await t.settle(); r.chose = st(); r.hash = t.win.location.hash; r.after = b().textContent; r.tabs = tabs;
+          return r;
+        """)
+        self.assertEqual(out["start"], ["nav", "false"])
+        self.assertTrue(out["label"].startswith("Repositories"), out["label"])
+        self.assertEqual(out["open"], ["nav navopen", "true"])
+        self.assertEqual(out["toggled"], ["nav", "false"])
+        self.assertEqual(out["outside"], ["nav", "false"])                    # a tap outside closes it
+        self.assertEqual(out["insideDown"], ["nav navopen", "true"])          # touching a tab does not (its click does)
+        self.assertEqual(out["esc"], ["nav", "false"])                        # Escape closes it
+        self.assertEqual(len(out["tabs"]), 5)                                  # every tab, with its count
+        self.assertTrue(out["tabs"][0].startswith("Repositories"), out["tabs"])
+        self.assertEqual(out["chose"], ["nav", "false"])                       # choosing one navigates and closes it
+        self.assertIn("overview", out["hash"])
+        self.assertTrue(out["after"].startswith("Overview"), out["after"])
+
+    def test_phone_nav_menu_needs_count(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/"});
+          const b = t.doc.body.byClass("navbtn")[0];
+          return {text: b.textContent, need: b.byClass("need").map((e) => e.textContent), n: t.app.state.needs.length};
+        """)
+        self.assertGreater(out["n"], 0)                                        # the fixture has runs needing Ve
+        self.assertEqual(out["need"], [str(out["n"])])
+        self.assertTrue(out["text"].startswith("Repositories" + str(out["n"])), out["text"])
+
+
+@unittest.skipIf(NODE is None, "node not installed")
+class PhoneRepoList(unittest.TestCase):
+    """G-16 G: the Terminal tab's repo list on a phone: whole, working / needing-Ve repos first; folded to one line
+    while a repo is open."""
+
+    def test_phone_repo_list_css(self):
+        n = rules(read("mobile.css"), NARROW)
+        self.assertEqual(decls(n[".tside"]).get("max-height"), "none")      # no 30vh cap: the list is the page
+        self.assertEqual(decls(n[".tlist"]).get("overflow"), "visible")
+        self.assertEqual(decls(n[".tlist .trepow.tlive"]).get("order"), "-1")
+        for part in [".thd", ".tfilter", ".tlist"]:                          # a repo open: folded ...
+            self.assertEqual(decls(n[".tside.tpicked:not(.tlistopen) " + part]).get("display"), "none", part)
+        self.assertEqual(decls(n[".tside.tpicked .tpick"]).get("display"), "flex")   # ... to this line
+        self.assertRegex(n[".tpickb"], r"min-height:4\dpx")
+        board = rules(read("board.css"), None)
+        self.assertEqual(decls(board[".tpick"]).get("display"), "none")     # desktop: never shown
+        self.assertNotIn("order", " ".join(b for s, b in board.items() if "trepow" in s))   # desktop order unchanged
+
+    def test_phone_repo_list_live_rows_marked(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal"});
+          t.ts.running = {labhand: {turns: 1}};
+          t.ts.waiting = {mast: [{pane: 1, kind: "question", at: 7}]};
+          t.ts.quiet = {ccbridge: {kind: "done", since: 5, open_tasks: 0}};
+          await t.timers.fire(); await t.settle();
+          const rows = t.page().byClass("trepow").map((w) => [w.byClass("tn")[0].textContent, w.className]);
+          const side = t.page().byClass("tside")[0];
+          return {rows, side: side.className};
+        """)
+        self.assertEqual([r[0] for r in out["rows"]], ["ccbridge", "mast", "labhand"])   # DOM order unchanged
+        self.assertEqual([r[0] for r in out["rows"] if "tlive" in r[1].split()], ["mast", "labhand"])
+        self.assertEqual(out["side"], "tside")                               # no repo open: not folded
+
+    def test_phone_repo_list_folds_when_a_repo_is_open(self):
+        out = run_node("""
+          const t = await H.boot({hash: "#/terminal/mast"});
+          await t.openAll();
+          const side = () => t.page().byClass("tside")[0];
+          const pick = () => side().byClass("tpick")[0];
+          const btn = () => pick().byClass("tpickb")[0];
+          const st = () => [side().className, pick().byClass("tpn")[0].textContent, btn().textContent, btn().getAttribute("aria-expanded")];
+          const folded = st();
+          btn().click();
+          const opened = st();
+          await t.go("#/terminal/labhand"); await t.openAll();
+          const chose = st();
+          btn().click();
+          const again = st();
+          t.page().byClass("trepo").find((a) => a.byClass("tn")[0].textContent === "labhand").click();   // the open one
+          const same = st();
+          return {folded, opened, chose, again, same, starts: t.ts.log.filter((x) => /start/.test(String(x))).length};
+        """)
+        self.assertEqual(out["folded"], ["tside tpicked", "mast", "All repos \u25be", "false"])
+        self.assertEqual(out["opened"], ["tside tpicked tlistopen", "mast", "Hide list \u25b4", "true"])
+        self.assertEqual(out["chose"], ["tside tpicked", "labhand", "All repos \u25be", "false"])   # choosing folds it
+        self.assertEqual(out["again"][0], "tside tpicked tlistopen")
+        self.assertEqual(out["same"][0], "tside tpicked")
 
 # ------------------------------------------------------------------------------------------------ Add to Home Screen
 class HomeScreen(WebBase):

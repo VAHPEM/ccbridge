@@ -7,9 +7,12 @@ body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-a
 @media (max-width: 600px), (pointer: coarse){
 .tkeys{display:flex;flex-direction:column;gap:6px;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
 background:var(--sub);border-top:1px solid var(--bd);flex:none}
-.tkrow{display:flex;flex-wrap:wrap;gap:4px}
+.tkrow{display:none;flex-wrap:wrap;gap:4px}.tkrow.open{display:flex}   /* the special keys: behind the toggle */
 .tk{min-width:40px;min-height:40px;padding:0 8px;border:1px solid var(--bd);border-radius:6px;background:var(--btn);
 color:var(--fg);font:15px var(--m);cursor:pointer;touch-action:manipulation}
+.tkmore{min-width:40px;min-height:40px;padding:0 8px;border:1px solid var(--bd);border-radius:6px;background:var(--btn);
+color:var(--fg);font:18px var(--f);cursor:pointer;touch-action:manipulation;flex:none}
+.tkmore[aria-expanded="true"]{background:var(--on)}
 .tk:active{background:var(--hover)}
 .tkline{display:flex;gap:6px}
 .tktext{flex:1;min-width:0;min-height:40px;padding:4px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);
@@ -17,14 +20,25 @@ color:var(--fg);font:16px var(--f)}
 .tksend{min-height:40px;padding:0 16px;font-size:15px}}
 @media (max-width: 600px){
 body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
-/* header: the crumb, the filter under it, the tabs wrapping, Stop all / Restart all on their own line */
-.top{padding:calc(8px + env(safe-area-inset-top)) 12px 0}
+/* header: the crumb with the tabs' button on its right (one line), the filter under it; the tabs fold into that button
+   (the current tab, what needs Ve) and open under it as a dropdown list (#nav `navopen`); Devices and Stop all /
+   Restart all on their own line */
+.top{padding:calc(8px + env(safe-area-inset-top)) 12px 0;position:relative}
 .topline{flex-wrap:wrap;gap:6px}
-.crumb{flex-basis:100%;flex-wrap:wrap;height:auto;min-height:40px}.crumb a{display:inline-flex;align-items:center;min-height:40px}.crumb .pill{max-width:100%}
+.crumb{flex:1 1 0;flex-wrap:wrap;height:auto;min-height:40px}.crumb a{display:inline-flex;align-items:center;min-height:40px}.crumb .pill{max-width:100%}
+.navbtn{display:inline-flex;align-items:center;gap:6px;flex:none;min-height:40px;max-width:60%;padding:0 12px;
+border:1px solid var(--bd);border-radius:6px;background:var(--btn);color:var(--fg);font:600 15px var(--f);white-space:nowrap}
+.navbtn .nbn{overflow:hidden;text-overflow:ellipsis}
+.navbtn[aria-expanded="true"]{background:var(--on)}
 .filter{width:100%;font-size:16px;min-height:40px}
 .navline{flex-direction:column;align-items:stretch;gap:4px}
-.nav{flex-wrap:wrap;margin-top:6px}
+.nav{display:none}
+.nav.navopen{display:flex;flex-direction:column;gap:2px;position:absolute;z-index:50;right:12px;
+top:calc(52px + env(safe-area-inset-top));min-width:220px;max-width:calc(100vw - 24px);margin:0;padding:6px;
+background:var(--inset);border:1px solid var(--bd);border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .nav a,.subnav a{min-height:40px;padding:8px 10px}
+.nav.navopen a{min-height:44px;padding:8px 12px;border-bottom:0;border-radius:6px}
+.nav.navopen a.on{background:var(--on);border-bottom:0}
 .subnav{flex-wrap:wrap;overflow-x:visible}
 .ctl{flex-wrap:wrap;padding-bottom:8px}
 .banner{padding:6px 12px}
@@ -56,10 +70,17 @@ body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
 .dplan{grid-template-columns:16px minmax(0,1fr) auto;gap:8px}.dplan .dpw,.dplan .dpd{display:none}
 .rdlg{left:8px;right:8px;top:calc(64px + env(safe-area-inset-top))}
 .tconfirm{max-width:calc(100vw - 24px);width:calc(100vw - 24px);top:8px}
-/* Terminal tab: the repo list above (short), then one card per screen height, full width; a deep-linked pane alone */
+/* Terminal tab: no repo open, the repo list is the page (whole; the repos working or needing Ve first); a repo open, it
+   folds to one line (the repo, "All repos") above one card per screen height, full width; a deep-linked pane alone */
 .tpage{padding:8px}
 .term{gap:10px;min-height:0}
-.tside{max-height:30vh}
+.tside{max-height:none}
+.tlist{overflow:visible}
+.tlist .trepow.tlive{order:-1}.tlist>.tempty{order:-2}
+.tside.tpicked .tpick{display:flex;align-items:center;gap:8px;min-height:40px}
+.tpick .tpn{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tside.tpicked:not(.tlistopen) .thd,.tside.tpicked:not(.tlistopen) .tfilter,.tside.tpicked:not(.tlistopen) .tlist{display:none}
+.tside.tlistopen{border-bottom:1px solid var(--bdm);padding-bottom:8px}
 .tfilter{font-size:16px;min-height:40px}
 .ttitle{flex-wrap:wrap;gap:8px}
 .tgrid,.tgrid.n3,.tgrid.n4,.tgrid.max{grid-auto-rows:calc(100svh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));gap:10px}
@@ -81,7 +102,7 @@ body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
 .lglist{font-size:14px}
 .lgthread{margin-left:8px}
 /* tap targets: 40 px at least */
-.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.lgbtn,.eureq,.eumore,.trepo,.side a,.dplan{min-height:40px}
+.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.lgbtn,.eureq,.eumore,.trepo,.side a,.dplan,.tpickb{min-height:40px}
 .tb,.tplus,.tcopy,.ctlb,.pg{display:inline-flex;align-items:center;justify-content:center}
 .tx,.tdel,.tplans,.repo h3 .rdel{min-width:40px;min-height:40px}
 .tdel{top:6px}.tplans{top:6px}

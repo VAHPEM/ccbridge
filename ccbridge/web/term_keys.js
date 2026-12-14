@@ -1,6 +1,6 @@
 /* ccbridge Terminal tab, the phone key bar (G-16): under each card's terminal a row of keys a phone keyboard lacks (Esc,
    Tab, Shift-Tab, arrows, Enter, Ctrl-C, 1 2 3 y n: how Ve answers Claude Code's prompts) and a text box with Send (the
-   text, then Enter). Shown only on narrow or touch screens (mobile.css: `.tkeys` is hidden elsewhere). Every key goes
+   text, then Enter); the keys hide behind one toggle on the text line, closed by default. Shown only on narrow or touch screens (mobile.css: `.tkeys` is hidden elsewhere). Every key goes
    through the very input path xterm's own typing uses (`send(p, {type: "input", data})`, term_conn.js): no other route,
    no change to who may type (only Ve's logged-in page; ccbridge never types into a pane). iOS: the keyboard shrinks the
    visual viewport, not the layout one: the focused card's key bar is scrolled back into view (visualViewport resize).
@@ -46,7 +46,7 @@
       box.value = "";
       p.enterTimer = env.setTimeout(() => { p.enterTimer = null; if (A.alive(p)) raw(p, "\r"); }, ENTER_MS);
     }
-    /** The card's key bar: keys, then the text box and Send. A tap keeps the focus where it was (mousedown). */
+    /** The card's key bar: keys (hidden until its toggle opens them), then the toggle, the text box and Send. A tap keeps the focus where it was (mousedown). */
     function keyBar(p) {
       const bar = el("div", "tkeys");
       bar.setAttribute("role", "group");
@@ -66,8 +66,16 @@
         if (ev && ev.key === "Enter" && !ev.isComposing) { if (ev.preventDefault) ev.preventDefault(); sendText(p, box); }
       });
       const go = keep(button("tb tksend", "Send", "send the text, then Enter", () => sendText(p, box)));
+      // the special keys stay out of the way (Ve: "superfluous"): one toggle on the text line shows / hides this
+      // card's row of keys, closed by default; a tap keeps the focus where it was, like every key
+      const more = keep(button("tkmore", "\u2328", "special keys (Esc, Tab, arrows, Enter, ^C, 1 2 3 y n)", () => {
+        const open = row.className !== "tkrow open";
+        row.className = open ? "tkrow open" : "tkrow";
+        more.setAttribute("aria-expanded", open ? "true" : "false");
+      }));
+      more.setAttribute("aria-expanded", "false");
       const line = el("div", "tkline");
-      line.append(box, go);
+      line.append(more, box, go);
       bar.append(row, line);
       p.keys = bar;
       p.keyBox = box;

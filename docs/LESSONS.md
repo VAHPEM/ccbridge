@@ -1639,3 +1639,44 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   Restart and close + open both resumed it, so nothing could give it a new conversation.
 - **Now:** the Restart (page and `ccbridge overview restart`) starts a new conversation; tests named
   `restart_new_conversation` in `tests/test_overview_pane.py`.
+
+## Cheaper wakes (P66, 15 Dec 2026)
+
+- **Trap:** waking panes with a Claude Code Monitor around `ccbridge watch`.
+- **Showed up:** about 563 Monitor expiry notices across panes since 14 Dec (the 30-minute cap), each a paid turn. The
+  old watch also kept "already printed" only in memory, so every re-arm replayed handled events.
+- **Now:** ONE `ccbridge watch --once` in the Bash tool's `run_in_background`, re-run after each wake. The cursor is kept
+  per pane and conversation in `ccbridge/watch_cursor.py` (`~/.ccbridge/watch/<sha>.json`). Tests:
+  `tests/test_watch_cursor.py`. The orchestrator rules, the orchestrate skill, Eureka's rules and the `termrestart`
+  re-arm text say so (`rg -n "watch --once"`).
+- **Trap:** a cursor key that does not name the occurrence.
+- **Showed up:** a candidate rejected and proposed again while no watch ran was never printed again.
+- **Now:** the key names the occurrence; the general rule is in "A re-armed `ccbridge watch` repeats what was already
+  handled". Pinned by `test_cursor_candidate_proposed_again_while_no_watch_runs_prints` and
+  `test_cursor_candidate_gone_then_proposed_again_prints`.
+- **Trap:** keying the cursor on the pane host alone.
+- **Showed up:** `/clear` starts a new conversation on the same host, which then inherited the old one's cursor.
+- **Now:** the cursor keys on the Claude Code session id (`sid`) that the SessionStart hook records
+  (`ccbridge/termhook.py`). Test: `TestRestart::test_restart_clear_in_same_host_is_a_new_conversation`.
+- **Rule:** the Overview wakes only on Ve's three kinds ("việc cần mình, sự cố, update giai đoạn đã hoàn thành gì"):
+  needs-Ve and SEVERE items wake at once; completed stages (plan finished, step closed, milestone) are batched (config
+  `overview_batch_min`); every other update stays in the feed for when Ve asks. The Overview never asks the repos; they
+  send. New log kinds `needs-ve` and `milestone`; `ccbridge overview --new` prints exactly the events the
+  watch's last wake covered. Tests:
+  `tests/test_overview_wake.py`.
+- **Trap:** log text reaching a pane unquoted.
+- **Showed up:** needs-ve / milestone messages first reached the Overview raw.
+- **Now:** quoted, capped and stripped like every other free text in the feed (`test_kind_log_message_quoted`).
+- **Trap:** reading only the tail of a day's log for wake lines.
+- **Showed up:** a needs-ve line inside the 24 h window dropped out once 256 KiB more was logged that day.
+- **Now:** the whole day is read (each day file of the window, up to config `log_max_day_bytes`; `ccbridge/overview_logs.py`), so it is kept (`test_kind_log_line_kept_behind_large_tail`).
+- **Trap:** growing a module at the 450-line cap.
+- **Showed up:** `overview_feed.py` was at the cap.
+- **Now:** the log kinds went into the new sibling `overview_logs.py`; the CLAUDE.md row was paid byte-neutral by
+  trimming its "## Test" line.
+- **Trap:** reading the first watch of a new conversation as a replay.
+- **Showed up:** live check 15 Dec 03:10 after a rules-change restart: 5 lines, all still open (a task waiting for its
+  merge, repo-wide REQ / goal items), no done history.
+- **Now:** that is correct. Repo-wide REQ / goal items go to every Factory pane of that repo by design
+  (`ccbridge/cli_watch.py`, the function documented as "Which REQ / goal items a `watch --task / --plan` prints"): act
+  only on those you own.

@@ -15,7 +15,9 @@ Rules: `orchestrator_rules/overview.md`, read at every launch; missing / empty -
 Board side (`webterm_overview`, after the cookie / token / Origin checks): `server_open()` = `termsess.start` of the
 pane (idempotent: one host; a stored conversation resumes with REARM), `server_close()` = `termsess.forget`,
 `server_restart(by)` = stop + start with the same conversation, its old output first and REARM as first message.
-Opened by the web tab (op open), never by `tick`. Standard library only."""
+Opened by the web tab (op open), never by `tick`. A rules change (`termrestart`, mode new) starts a new conversation:
+FIRST, no `--resume` (its history in the old style would be copied; `watch.json` keeps what was reported). Standard
+library only."""
 import json
 import threading
 import time
@@ -26,7 +28,8 @@ RULES_FILE = "overview.md"
 DEFAULT_MODEL = "sonnet"
 LABEL = "overview"                      # CCBRIDGE_TERM_PANE of the pane: a label only
 FIRST = ("Start `ccbridge overview watch --once` with the Bash tool's run_in_background now, then read "
-         "`ccbridge overview` and tell Ve in 3 lines what runs.")
+         "`ccbridge overview` and tell Ve in at most 3 lines what is running, in the plain words your rules require "
+         "(plan short name + title; no ids).")
 REARM = ("[ccbridge] This Overview pane was started again ({why}); its `ccbridge overview watch` ended with the old "
          "session. Start `ccbridge overview watch --once` in the background (Bash run_in_background) now, then read "
          "`ccbridge overview` and tell Ve in at most 3 lines what changed (nothing: reply only `·`).")

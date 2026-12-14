@@ -24,6 +24,8 @@ only devices signed in to your tailnet can even reach it, and each phone must al
 5. On the Mac: `ccbridge device list` (check the code and "iPhone Safari"), then `ccbridge device approve XXXXXX`.
    The phone opens the board within a few seconds. (Or approve on the Mac's own board: the "N device waiting" badge in the header opens Devices, with Approve and Revoke.) In Safari: Share, "Add to Home Screen".
 
+If `remote setup` says "Serve (or HTTPS) is not enabled on your tailnet" and prints a `https://login.tailscale.com/...` link, open it on the Mac, enable Serve (or HTTPS), then run `ccbridge remote setup` again.
+
 `ccbridge remote status` shows whether the tailscale CLI is found, the Mac's tailnet name, whether `tailscale serve`
 points at the board, `remote_host`, and the devices.
 
@@ -54,3 +56,11 @@ Revoke ends that phone's logins at once; an open terminal on it closes within se
 secret (every browser, the Mac's too, must log in again): `ccbridge term open --rotate`.
 To turn remote access off entirely: `tailscale serve reset` and `ccbridge config remote_host=` (or remove the
 key from `~/.ccbridge/config.json`).
+
+## Troubleshooting
+
+- **Pane cards show a blank black terminal, "Connection lost; reconnecting in 15 s"**, while the Mac's own board
+  works: the board answered the WebSocket upgrade with an `HTTP/1.0 101` status line. Tailscale Serve relays that
+  line as is, and iPhone Safari (WebKit) refuses a 101 below HTTP/1.1 (RFC 6455), so the socket never opens. Fixed:
+  the board now answers `HTTP/1.1 101`. Restart the board server (Stop/Restart all, or `ccbridge serve`) to pick it
+  up. In `~/.ccbridge/graph-server.log` the phone's `/api/term/ws` lines show 101 while the phone keeps retrying.

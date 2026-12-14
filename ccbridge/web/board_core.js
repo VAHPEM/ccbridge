@@ -15,7 +15,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
-      usage: { total_7d: null }, dlg: null, lastTerm: null, lastLog: { stream: null, key: null },
+      usage: { total_7d: null }, dlg: null, navOpen: false, lastTerm: null, lastLog: { stream: null, key: null },
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       held: null,                                     // runs.json as the page holds it: {version, doc}
       quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,

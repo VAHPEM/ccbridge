@@ -1553,3 +1553,63 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Rule:** keep-awake is ONE `/usr/bin/caffeinate -i -w <board pid>` child of the board while work runs (verify with
   `pmset -g assertions`; `ccbridge/keepawake.py`, test `test_dead_child_replaced_never_two`). The `-t 300` ones belong to
   Claude Code itself.
+
+
+## REQ background runs (P63, Dec 2026)
+- **Trap:** asking another agent to unblock a pane's approval.
+- **Showed up:** Claude Code's auto-mode check in a Eureka pane blocked `launchctl submit` (a persistence action); a
+  Factory's message "Ve allows it" never counted, because only the user's own typing in THAT session approves.
+- **Rule:** long runs go through `ccbridge req bg start|list|pause|resume|stop` (`orch_reqbg.py`); the REQ's owner pauses /
+  resumes them from its own pane on Ve's word (skill ccbridge-orchestrate, reference.md 14). Never relay an approval.
+- **Trap:** a detached process escapes every ancestry gate.
+- **Showed up:** `refuse_inside_worker` and `eureka_role.caller_role_owner` judge by ancestry; a double fork + `setsid`
+  + `env -i` leaves no link, and the child read as "factory".
+- **Rule:** what ccbridge starts detached for an agent is CONFINED, not only marked: `reqbg_proc` runs ARGV under
+  `sandbox-exec`, and `confined()` makes `refuse_inside_worker` refuse inside it. Tests: `test_escape_*` in `tests/test_req_bg.py`.
+- **Trap:** closing a macOS sandbox with a deny-list.
+- **Showed up:** review found escapes through LaunchServices (`open` of an app the run wrote) and planted startup code
+  (`~/.zshrc`, Python `usercustomize`). Also `connect()` to a unix socket is `network-outbound`, not `file-read*`, so a
+  run could type into a pane through its PTY host socket.
+- **Rule:** an allow-list for writes; deny app launch, AppleEvents, cron, `launchctl`, and `(remote unix-socket)`
+  except DNS / syslog (`reqbg_proc` profile, `UNIX_OK`). A new sandbox rule states which of read / write / network it covers.
+- **Trap:** a pid-reuse test or demo that starts the stand-in process at once.
+- **Showed up:** `ps` start times have 1-second resolution; a stand-in started within the same second matched the
+  original's pid + start identity (review demo F3 flaked 4 of 5).
+- **Rule:** start the stand-in more than 1 s after the original (or set a different start, as `tests/test_req_bg.py` does for
+  pid reuse).
+- **Trap (not fixed):** `tests/test_exit_code.py::TestExitCodeMapping::test_exit_code_operation_failed_is_1` fails (2 != 1)
+  only when pytest runs inside an orchestrator pane; it passes detached and in the merge queue. No single env var
+  causes it. Run it detached (`~/.ccbridge/briefs/checks/oc1210-detached-pytest.py`).
+
+## Overview report-only run (P65, 14 Dec 2026)
+
+- **Trap:** a shared Stop hook that checks "did the message ask Ve something" in a pane that cannot ask.
+- **Showed up:** the Overview pane runs with `--disallowedTools AskUserQuestion` (`overview_pane.NO_TOOLS`), yet the shared
+  Stop hook's ask check forced a "No question for Ve." trailer on every message.
+- **Now:** per-pane hook exceptions key on started.json "pane" (`"ov"`, `eureka_ids.OVERVIEW`) in `termhook.py`: the
+  Overview never asks, so the hook never blocks it. Test: `tests/test_termhook_ask.py::test_overview_stop_hook_never_blocks`.
+- **Trap:** a rule "end the turn with no text at all".
+- **Showed up:** Claude Code cannot end a turn silently: after a turn with no text it injects "Your previous response had
+  no visible output. Please continue...", which produced junk messages.
+- **Now:** the Overview pane keeps ONE `ccbridge overview watch --once` running with the Bash tool's `run_in_background`
+  (not Monitor: no 30-minute expiry wakes). When that command exits, Claude Code re-invokes the session, so the exit
+  wakes the pane; a wake with nothing new replies only `·`. Tests: `test_watch_once_*` in `tests/test_overview_watch.py`
+  and `test_watch_once_rules` in `tests/test_overview_pane.py` (no "no text at all" in any rules text).
+- **Trap:** a resumed session copies habits from its own history.
+- **Showed up:** the old "No question for Ve." trailer and plan ids came back after the rules changed (live, 14 Dec
+  20:23), even with the old text banned explicitly, because they were in the resumed conversation's history.
+- **Now:** a rules-change restart of the Overview pane starts a NEW conversation (`termrestart.restart` mode "new": no
+  handoff, no fork), plus the explicit ban (`Never write "No question for Ve."` in `overview_pane.py` and `overview.md`;
+  `test_watch_once_rules`). Tests: `test_rules_restart_fresh_*` in `tests/test_term_restart.py`,
+  `test_rules_restart_fresh_argv` in `tests/test_overview_pane.py`.
+- **Trap:** the orchestrators' own notes reaching Ve.
+- **Showed up:** a plan's `next:` note (ids, queue positions) is orchestrator-internal, yet the feed still carries it
+  (`next` in the plans' cards, `orch_owner.next_text`); copied into an update it reads as junk.
+- **Now:** the rule is in the pane's rules text (`overview_pane.py`): never copy a plan's `next:`
+  note, ids, queue positions or hashes into an update; the feed is NOT filtered for it.
+- **Trap:** growing files at their cap.
+- **Showed up:** `orch_comm.py` and `termhook.py` are both at the 450-line cap.
+- **Now:** a change there must be line-neutral (check `wc -l` before and after).
+- **Trap:** reading a failed merge batch after a Mac reboot as a bug.
+- **Showed up:** a reboot (14 Dec 15:33) killed merge batch b307; the queue runner restarted by itself and re-ran it.
+- **Now:** after a reboot, look at the queue (`ccbridge merge status`) before re-enqueueing; the rerun needs nothing from you.

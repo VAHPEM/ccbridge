@@ -200,6 +200,38 @@
     function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
     /** Running plans (the Overview tab's label): the feed's `running` once board.js read it, else from runs.json. */
     function overviewCount() { return Number.isInteger(S.overviewRunning) ? S.overviewRunning : B.runningPlans(S.runs); }
+    // ---- a phone (mobile.css, <= 600 px): the tabs fold into one button on the title line, beside "ccbridge"; a tap
+    // opens them as a dropdown list (the same #nav, shown by its class `navopen`); choosing a tab, a tap outside or
+    // Escape closes it. Desktop: the button is hidden (board.css) and #nav is the row of tabs as before.
+    let navBtn = null;
+    /** Inside `box` (the node or one of its ancestors)? */
+    function within(n, box) { for (let i = 0; n && i < 64; i++, n = n.parentNode) if (n === box) return true; return false; }
+    function setNavOpen(on) {
+      S.navOpen = !!on;
+      setClass($("nav"), S.navOpen ? "nav navopen" : "nav");
+      if (navBtn) navBtn.setAttribute("aria-expanded", S.navOpen ? "true" : "false");
+    }
+    function paintNavMenu(name, needs) {
+      if (!navBtn) {
+        const crumbEl = $("crumb");
+        const line = crumbEl && crumbEl.parentNode;
+        if (!line) return;
+        navBtn = el("button", "navbtn");
+        navBtn.setAttribute("type", "button");
+        navBtn.setAttribute("aria-haspopup", "true");
+        const kids = line.childNodes;
+        line.insertBefore(navBtn, kids[Array.prototype.indexOf.call(kids, crumbEl) + 1] || null);   // right of the crumb
+        navBtn.addEventListener("click", () => setNavOpen(!S.navOpen));
+        // a tap outside (pointerdown: iOS sends no click for a tap on a plain element) or on one of the tabs closes it
+        doc.addEventListener("pointerdown", (e) => { if (S.navOpen && !within(e.target, navBtn) && !within(e.target, $("nav"))) setNavOpen(false); });
+        doc.addEventListener("click", (e) => { if (S.navOpen && within(e.target, $("nav"))) setNavOpen(false); });
+        setNavOpen(false);
+      }
+      if (navBtn.textContent === name + (needs > 0 ? String(needs) : "") + " ▾") return;
+      navBtn.replaceChildren(...[el("span", "nbn", name), needs > 0 ? el("span", "c need", String(needs)) : null,
+        el("span", "nbv", " ▾")].filter(Boolean));
+      navBtn.setAttribute("title", needs > 0 ? needs + (needs === 1 ? " needs you" : " need you") : name);
+    }
     function renderTop() {
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
@@ -237,6 +269,8 @@
         keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
       morphKids($("nav"), nav);
+      const name = term ? "Terminal" : logs ? "Log" : eur ? "Eureka" : ov ? "Overview" : "Repositories";
+      paintNavMenu(name, S.needs.length + (S.termWaiting > 0 ? S.termWaiting : 0));
       setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
       const t = tabTitle(S.needs, S.termWaiting, S.termQuiet);
       if (doc.title !== t) doc.title = t;
@@ -295,6 +329,6 @@
     }
 
     Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
-      needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
+      needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop, setNavOpen });
   });
 })();

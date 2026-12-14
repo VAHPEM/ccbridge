@@ -218,6 +218,7 @@
     // ---- wiring
     function onKey(e) {
       if (C && C.key(e)) return;                     // the header's Stop / Restart all dialog (control.js) is modal
+      if (S.navOpen && e.key === "Escape") { if (e.preventDefault) e.preventDefault(); A.setNavOpen(false); return; }   // a phone's tabs menu
       const t = e.target;
       const f = $("filter");
       if (S.rdlg) {                                  // the Repositories tab's repo dialog: the same keys as the Terminal tab's

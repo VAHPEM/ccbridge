@@ -1553,3 +1553,30 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Rule:** keep-awake is ONE `/usr/bin/caffeinate -i -w <board pid>` child of the board while work runs (verify with
   `pmset -g assertions`; `ccbridge/keepawake.py`, test `test_dead_child_replaced_never_two`). The `-t 300` ones belong to
   Claude Code itself.
+
+
+## REQ background runs (P63, Dec 2026)
+- **Trap:** asking another agent to unblock a pane's approval.
+- **Showed up:** Claude Code's auto-mode check in a Eureka pane blocked `launchctl submit` (a persistence action); a
+  Factory's message "Ve allows it" never counted, because only the user's own typing in THAT session approves.
+- **Rule:** long runs go through `ccbridge req bg start|list|pause|resume|stop` (`orch_reqbg.py`); the REQ's owner pauses /
+  resumes them from its own pane on Ve's word (skill ccbridge-orchestrate, reference.md 14). Never relay an approval.
+- **Trap:** a detached process escapes every ancestry gate.
+- **Showed up:** `refuse_inside_worker` and `eureka_role.caller_role_owner` judge by ancestry; a double fork + `setsid`
+  + `env -i` leaves no link, and the child read as "factory".
+- **Rule:** what ccbridge starts detached for an agent is CONFINED, not only marked: `reqbg_proc` runs ARGV under
+  `sandbox-exec`, and `confined()` makes `refuse_inside_worker` refuse inside it. Tests: `test_escape_*` in `tests/test_req_bg.py`.
+- **Trap:** closing a macOS sandbox with a deny-list.
+- **Showed up:** review found escapes through LaunchServices (`open` of an app the run wrote) and planted startup code
+  (`~/.zshrc`, Python `usercustomize`). Also `connect()` to a unix socket is `network-outbound`, not `file-read*`, so a
+  run could type into a pane through its PTY host socket.
+- **Rule:** an allow-list for writes; deny app launch, AppleEvents, cron, `launchctl`, and `(remote unix-socket)`
+  except DNS / syslog (`reqbg_proc` profile, `UNIX_OK`). A new sandbox rule states which of read / write / network it covers.
+- **Trap:** a pid-reuse test or demo that starts the stand-in process at once.
+- **Showed up:** `ps` start times have 1-second resolution; a stand-in started within the same second matched the
+  original's pid + start identity (review demo F3 flaked 4 of 5).
+- **Rule:** start the stand-in more than 1 s after the original (or set a different start, as `tests/test_req_bg.py` does for
+  pid reuse).
+- **Trap (not fixed):** `tests/test_exit_code.py::TestExitCodeMapping::test_exit_code_operation_failed_is_1` fails (2 != 1)
+  only when pytest runs inside an orchestrator pane; it passes detached and in the merge queue. No single env var
+  causes it. Run it detached (`~/.ccbridge/briefs/checks/oc1210-detached-pytest.py`).

@@ -26,6 +26,11 @@
     const C = env.control && typeof env.control.createControl === "function" && $("ctl")
       ? env.control.createControl({ document: doc, fetch: env.fetch, host: $("ctl"), now: env.now }) : null;
     A.controlTick = C ? C.tick : null;
+    // ---- the header's Devices panel (devices.js): loopback pages only, read on the same poll
+    const D = env.devices && typeof env.devices.createDevices === "function" && $("dev")
+      ? env.devices.createDevices({ document: doc, fetch: env.fetch, host: $("dev"), now: env.now,
+        hostname: win.location && win.location.hostname, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout }) : null;
+    A.devicesTick = D ? D.tick : null;
 
     // ---- #/terminal[/<key>]: term.js (loaded on the first visit) owns T.host; the patcher never looks inside it
     let T = null;
@@ -293,7 +298,7 @@
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
     loadEureka: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/eureka_tab.js")).then(() => window.ccbEureka),
     loadOverview: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/overview_tab.js")).then(() => window.ccbOverview),
-    logs: window.ccbLogs, control: window.ccbControl,
+    logs: window.ccbLogs, control: window.ccbControl, devices: window.ccbDevices,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,
       getComputedStyle: (e) => window.getComputedStyle(e),
     },

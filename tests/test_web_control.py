@@ -283,7 +283,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_buttons_index_html_header(self):
         html = read("index.html")
-        self.assertRegex(html, r'<div class="navline">\s*<nav id="nav"[^>]*></nav>\s*<div id="ctl" class="ctl"')
+        self.assertRegex(html, r'<div class="navline">\s*<nav id="nav"[^>]*></nav>\s*<div id="dev" class="dev"></div>\s*<div id="ctl" class="ctl"')
         self.assertIn('<script src="/web/control.js" defer></script>', html)
         self.assertLess(html.index("board_repo_dialog.js"), html.index("control.js"))   # makeApi first
         self.assertLess(html.index("control.js"), html.index('"/web/board.js"'))

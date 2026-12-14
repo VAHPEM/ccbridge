@@ -13,8 +13,11 @@ def add_overview_parsers(sub):
                    help="events of the last H hours (default: config overview_event_hours)")
     p.set_defaults(fn=cmd_overview)
     osub = p.add_subparsers(dest="overview_cmd")
-    w = osub.add_parser("watch", help="for Monitor: one line when something notable happened (severe at once, "
-                        "the rest at most once per overview_batch_min), silent otherwise; one per Mac")
+    w = osub.add_parser("watch", help="one line when something notable happened (severe at once, the rest at most "
+                        "once per overview_batch_min), silent otherwise; one per Mac; --once: exit after that line")
+    w.add_argument("--once", action="store_true",
+                   help="exit 0 right after the first line (the cursor marks it seen, so a new --once never "
+                   "repeats it); for the Bash tool's run_in_background: the exit is the wake")
     w.add_argument("--interval", type=float, default=30, metavar="SECONDS")
     w.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     w.set_defaults(fn=cmd_overview_watch)

@@ -45,12 +45,12 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
-| `graphserver.py` | board server (`/`, `/web/*`, `/api/*`), loopback `Host` only |
+| `graphserver.py` | board server: `/`, `/web/*`, `/api/*` |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` / `termrestore.py` | panes to run / boot restore |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
-| `termauth.py` | Terminal login secret, cookies |
+| `termauth.py` `termdevice.py` `webremote.py` `cli_remote.py` | login, cookies; phone |
 | `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` | board read API, CSP, runs.json parts |
 | `jobs.py` `jobtokens.py` `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
@@ -101,10 +101,10 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` refused; wired: it waits,
   `req_wiring`); only Ve answers Claude Code's prompts.
 - **A Factory warning goes to `tick` and `watch`**; `--req` items hide only while its REQ is open with a pane.
-- **The board server writes only via `/api/term/*`** (panes incl. Eureka's, repo new/delete): loopback `Host`. All but
-  login (secret + own `Origin`) and the public repo list need the login cookie and an own or no `Origin`; panes and
-  POSTs also `X-CCB-Token`; the WebSocket an own `Origin`. Else read-only; scripts `'self'` (CSP). A login renews on use
-  (ARCHITECTURE); only `term logout` / `--rotate` end it.
+- **The board server writes only via `/api/term/*`**: loopback `Host` or the configured Tailscale Host with an approved
+  device. All but login (secret + own `Origin`) and the public repo list need the login cookie, own or no `Origin`;
+  panes, POSTs + `X-CCB-Token`; WebSocket: own `Origin`. Else read-only; scripts `'self'` (CSP). A login renews on
+  use; only `term logout` / `--rotate` end it.
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
   (st_dev, st_ino); the folder rechecked before the move.
 - **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under

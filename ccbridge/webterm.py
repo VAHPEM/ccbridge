@@ -33,7 +33,7 @@ Cookie (review R1 F1, R2 A02): every endpoint but repos / login answers 401 {"er
 a live login on this port (`termauth.session`, re-read per request: rotate / logout lock every cookie out at once;
 an open WebSocket re-checks its login every REVOKE_CHECK s and before each input, closing 1008: R2 A05), on top of the
 header rules, which stop only browsers. Origin rule: no Origin header, or exactly `http://127.0.0.1:<port>` /
-`http://localhost:<port>`; and Sec-Fetch-Site absent, `same-origin` or `none`. Token rule: the Origin rule, but
+`http://localhost:<port>` (remote: `webremote`); and Sec-Fetch-Site absent, `same-origin` or `none`. Token rule: the Origin rule, but
 without an Origin header Sec-Fetch-Site must be present and `same-origin` (a same-origin GET fetch sends no Origin).
 Secrets, cookies and tokens compared in constant time (`hmac.compare_digest`). No CORS header is ever sent, so a
 page on another site can neither read the token nor send the token header (a custom header needs a preflight it
@@ -47,7 +47,7 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termframe, termpoll, termsess, termguard, termws, webruns, webterm_eurekas
+from . import termauth, termframe, termpoll, termsess, termguard, termws, webremote, webruns, webterm_eurekas
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -99,7 +99,7 @@ def origin_ok(h, required=False):
     if origin is None:
         if required:
             return False
-    elif origin not in (f"http://127.0.0.1:{h.port}", f"http://localhost:{h.port}"):
+    elif origin not in webremote.origins(h):           # remote (Tailscale Serve): https://<remote_host> only
         return False
     return h.headers.get("Sec-Fetch-Site", "same-origin") in ("same-origin", "none")
 

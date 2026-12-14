@@ -45,6 +45,7 @@
   const STATES = ["running", "exited", "stopped"];
   const RETRY_MIN_MS = 500;
   const RETRY_MAX_MS = 15000;
+  const MIN_FONT = 8;                    // a following viewer's smallest font (G-16 J); below it the card scrolls
   const FIT_MS = 60;                     // resize storms: at most one fit + resize message per pane per FIT_MS
   const REPOS_RETRY_MS = 5000;
   const GONE_TRIES = 12;                               // list reads after the open repo vanished (a rename in progress)
@@ -268,9 +269,9 @@
     let j = null;
     try { j = JSON.parse(data); } catch (e) { return null; }
     if (j && j.type === "exit") return { type: "exit", code: Number.isInteger(j.code) ? j.code : null };
-    if (j && j.type === "size") {                  // a stopped pane's replay: the size it was drawn at (termframe)
-      const cols = clampSize(j.cols), rows = clampSize(j.rows);
-      return cols !== null && rows !== null ? { type: "size", cols, rows } : null;
+    if (j && (j.type === "size" || j.type === "pty_size")) {   // size: a stopped pane's replay, the size it was
+      const cols = clampSize(j.cols), rows = clampSize(j.rows);   // drawn at (termframe); pty_size: the running PTY's
+      return cols !== null && rows !== null ? { type: j.type, cols, rows } : null;   // size in force (G-16 J)
     }
     return null;
   }
@@ -295,7 +296,8 @@
     if (typeof T !== "function" || !Fit) return null;
     return {
       create(elem, theme, font, size) {
-        const t = new T({ theme, fontFamily: font || undefined, fontSize: size || 13, cursorBlink: true, scrollback: 5000 });
+        const base = size || 13;
+        const t = new T({ theme, fontFamily: font || undefined, fontSize: base, cursorBlink: true, scrollback: 5000 });
         const fit = new Fit();
         t.loadAddon(fit);
         t.open(elem);
@@ -304,6 +306,21 @@
           resize(cols, rows) { t.resize(cols, rows); },
           onData(fn) { const d = t.onData(fn); return () => { if (d && d.dispose) d.dispose(); }; },
           fit() { try { fit.fit(); } catch (e) { /* not laid out yet */ } return { cols: t.cols, rows: t.rows }; },
+          zoom(k) {                                 // the font at k (<= 1) of its own size, MIN_FONT at least; 1: back
+            const n = k >= 1 ? base : Math.max(MIN_FONT, Math.floor(base * k));
+            if (t.options.fontSize !== n) t.options.fontSize = n;
+          },
+          /** A following viewer (G-16 J): the grid at cols x rows in the largest font (its own size .. MIN_FONT)
+           *  at which the card shows every row and column, measured (the fit addon's proposal), never estimated. */
+          fitGrid(cols, rows) {
+            t.resize(cols, rows);
+            for (let n = base; ; n--) {
+              if (t.options.fontSize !== n) t.options.fontSize = n;
+              let d = null;
+              try { d = fit.proposeDimensions(); } catch (e) { /* not laid out yet */ }
+              if (!d || n <= MIN_FONT || (d.cols >= cols && d.rows >= rows)) return n;
+            }
+          },
           reset() { t.reset(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },

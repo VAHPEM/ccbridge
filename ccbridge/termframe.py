@@ -111,6 +111,10 @@ class Sizes:
             del self.log[0]
         del self.log[:-self.MAX_SIZES]
 
+    def message(self):
+        """The size in force as ptyhost's b"s" payload (G-16 J: every viewer of the pane draws at it)."""
+        return json.dumps({"type": "pty_size", "cols": self.log[-1][1], "rows": self.log[-1][2]}).encode()
+
     def window(self, total, ring_len):
         """-> [[offset in the ring, cols, rows], ...] for state.json, the first at 0."""
         start = total - ring_len

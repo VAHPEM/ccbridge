@@ -27,17 +27,28 @@
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
     }
     function send(p, obj) {
+      if (obj.type === "input" && p.follow) sendSize(p, true);       // typing here: this screen's size first (G-16 J)
       const ws = p.ws;
       if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
       return false;
     }
+    /** This screen's size to the PTY: on connect (force), when the card resizes, and while following (G-16 J) on
+     *  focus, input or "Fit here" (force). A following card sends on its own only when the window's width changed
+     *  (window resize, rotation): in the phone layout's auto-height rows its height follows its grid, and the page
+     *  scrollbar that growth brings narrows only the card; a phone keyboard changes only the window's height. */
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened || p.fixed) return;          // a sized replay: never reflowed
+      const px = win ? win.innerWidth : "";                          // the window's width, never the card's
+      const was = !!p.follow;
+      const hidden = !!p.body && !(p.body.offsetWidth > 0 && p.body.offsetHeight > 0);   // display:none (maximize)
+      if (was && !force && (hidden || p.px === px)) { if (!hidden) fitFollow(p); return; }   // re-fit, never send
+      p.px = px;
+      unfollow(p, false);
       const sz = p.term.fit() || {};
       const cols = clampSize(sz.cols);
       const rows = clampSize(sz.rows);
       if (cols === null || rows === null) return;
-      if (!force && p.last && p.last.cols === cols && p.last.rows === rows) return;
+      if (!force && !was && p.last && p.last.cols === cols && p.last.rows === rows) return;
       p.last = { cols, rows };
       send(p, { type: "resize", cols, rows });
     }
@@ -78,9 +89,46 @@
       p.view = null;
       if (ws) { try { ws.close(); } catch (e) { /* already closed */ } }
     }
-    /** The terminal back to the card's size after a sized replay (a start, a new view). */
+    /** G-16 J: the running PTY's size in force ({"type": "pty_size"}: on connect, then after every viewer's resize),
+     *  applied once xterm parsed what came before (drawn at the old size). This screen's own size (`p.last`): the
+     *  terminal fits the card. Another: it follows: the grid at the PTY's size (never garbled), a smaller font where
+     *  that fits it in the card, else the card scrolls (`data-fixed`), and "Fit here" offered. Never sends a size. */
+    function follow(p, m, mine) {
+      p.term.write(new Uint8Array(0), () => {
+        if (!mine() || !p.term) return;
+        const own = p.last;
+        if (own && own.cols === m.cols && own.rows === m.rows) { unfollow(p, true); return; }
+        p.follow = { cols: m.cols, rows: m.rows };
+        if (p.body) p.body.setAttribute("data-fixed", "1");
+        if (p.bFit && p.hd && !p.bFit.parentNode) {               // "Fit here": before Maximize / the close button
+          p.bFit.setAttribute("aria-label", "fit " + p.tt.textContent + " to this screen");
+          p.hd.insertBefore(p.bFit, p.bMax || p.bClose || null);
+        }
+        fitFollow(p);
+      });
+    }
+    /** The followed grid shown whole: the largest font that fits the card now (its size may have changed since
+     *  this screen last sent one), else 8 px and the card scrolls. */
+    function fitFollow(p) {
+      const m = p.follow;
+      if (!m || !p.term) return;
+      if (p.term.fitGrid) { p.term.fitGrid(m.cols, m.rows); return; }
+      const own = p.last;
+      if (p.term.zoom) p.term.zoom(own ? Math.min(1, own.cols / m.cols, own.rows / m.rows) : 1);
+      p.term.resize(m.cols, m.rows);
+    }
+    function unfollow(p, refit) {
+      if (!p.follow) return;
+      p.follow = null;
+      if (p.body && !p.fixed) p.body.setAttribute("data-fixed", "");
+      if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);
+      if (p.term && p.term.zoom) p.term.zoom(1);
+      if (p.term && refit) p.term.fit();
+    }
+    /** The terminal back to the card's size after a sized replay (a start, a new view) or following a PTY size. */
     function unfix(p) {
       p.shown = null;
+      unfollow(p, false);
       if (!p.fixed) return;
       p.fixed = null;
       if (p.body) p.body.setAttribute("data-fixed", "");
@@ -168,6 +216,7 @@
             const m = parseServerText(d);
             if (m && m.type === "exit") { p.state = "exited"; p.exitCode = m.code; A.paint(p); }
             else if (m && m.type === "size") out.size(m);
+            else if (m && m.type === "pty_size") follow(p, m, () => p.ws === ws && p.shown === ws);
             return;
           }
           const b = bytes(d);
@@ -267,6 +316,7 @@
 
     // the Eureka tab (eureka_tab.js) replaces this with its own row read
     const eurekaState = async () => ({ state: "stopped", exit_code: null });
-    Object.assign(A, { eurekaState, scheduleFit, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
+    const takeSize = (p) => sendSize(p, true);      // "Fit here", focus in a following card (term_card.js)
+    Object.assign(A, { eurekaState, scheduleFit, takeSize, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });
   });
 })();

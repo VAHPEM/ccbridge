@@ -54,3 +54,11 @@ Revoke ends that phone's logins at once; an open terminal on it closes within se
 secret (every browser, the Mac's too, must log in again): `ccbridge term open --rotate`.
 To turn remote access off entirely: `tailscale serve reset` and `ccbridge config remote_host=` (or remove the
 key from `~/.ccbridge/config.json`).
+
+## Troubleshooting
+
+- **Pane cards show a blank black terminal, "Connection lost; reconnecting in 15 s"**, while the Mac's own board
+  works: the board answered the WebSocket upgrade with an `HTTP/1.0 101` status line. Tailscale Serve relays that
+  line as is, and iPhone Safari (WebKit) refuses a 101 below HTTP/1.1 (RFC 6455), so the socket never opens. Fixed:
+  the board now answers `HTTP/1.1 101`. Restart the board server (Stop/Restart all, or `ccbridge serve`) to pick it
+  up. In `~/.ccbridge/graph-server.log` the phone's `/api/term/ws` lines show 101 while the phone keeps retrying.

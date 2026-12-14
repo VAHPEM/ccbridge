@@ -367,7 +367,7 @@ class Watcher:
                 if r.armed and now - r.sent >= termnotify.PER_REPO:
                     msg = text(name, state["kind"], n, reqs)
                     r.armed, r.sent = False, now
-                    termnotify.post(self.run, msg)
+                    termnotify.post(self.run, msg, panes[0][1].get("key"))
                     sent.append(msg)
             out.update((rec["key"], state) for _, rec, _ in panes)
         away = {rec["repo"] for _, rec, _, who in live if who is None}

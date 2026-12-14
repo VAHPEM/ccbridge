@@ -193,7 +193,8 @@ class OverviewWatchNotify(Base):
             def round(self):
                 calls.append(1)
         idle = mock.Mock()
-        done = termnotify.start_loop(every=0.01, notifier=mock.Mock(), idle=idle, overview=R())
+        done = termnotify.start_loop(every=0.01, notifier=mock.Mock(), idle=idle, overview=R(),
+                                   awake=mock.Mock(), closed=mock.Mock())
         try:
             deadline = time.time() + 5
             while not calls and time.time() < deadline:

@@ -123,6 +123,26 @@ def add_result(st, task, state, detail, **extra):
     st["seq"] = int(st.get("seq") or 0) + 1
     st["results"] = [_capped(r) for r in (st.get("results") or [])[-(RESULTS_KEEP - 1):]] + [_capped(
         dict(extra, task=task, state=state, detail=detail, seq=st["seq"], ts=time.time(), when=jobs.now_iso()))]
+    _push(st, state)
+
+
+_pushed = {}
+
+
+def _push(st, state):
+    """The batch's end also to ntfy (fixed phrase + the repo folder's name; off without `ntfy_topic`); never raises.
+    One push per (batch, repo, outcome): a batch's tasks all report the same; without a batch id, a minute."""
+    try:
+        bid = (st.get("running") or {}).get("id")
+        key, now = (st.get("repo"), state, bid), time.monotonic()
+        if key in _pushed and (bid is not None or now - _pushed[key] < 60):
+            return
+        _pushed[key] = now
+        from . import ntfy, termnotify
+        what = {"done": "merge done", "conflict": "merge conflict"}.get(state, "merge failed")
+        ntfy.notify(f"ccbridge: {what} in {termnotify.clean(os.path.basename(str(st.get('repo') or '').rstrip('/')))}")
+    except Exception as e:  # noqa: BLE001
+        print(f"mergeq: ntfy: {e}", file=sys.stderr)
 
 
 def prune_runs(name, st):
@@ -257,6 +277,8 @@ def exec_runner(name, stale=True, start=None):
         log_event(name, "runner restarts on the new code: its code (ccbridge or a plugin) changed")
         for f in (sys.stdout, sys.stderr):
             f and f.flush()
+        from . import ntfy
+        ntfy.drain()  # execv runs no atexit: a pending push would be lost
         os.execv(sys.executable, [sys.executable, "-m", "ccbridge.mergeq_run", name])
     except Exception as e:  # noqa: BLE001 - never leave queued work without its runner: carry on, old code
         try:

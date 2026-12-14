@@ -47,7 +47,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `worktree.py` | git: worktree, commit, merge, backups |
 | `graphserver.py` | board server: `/`, `/web/*`, `/api/*` |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
-| `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `keepawake.py` `termidle.py` `termpoll.py` | panes, poll |
 | `termrecord.py` / `termrestore.py` | panes to run / boot restore |
 | `webterm.py` `webterm_control.py` | `/api/term/*`, control |
 | `termauth.py` `termdevice.py` `webremote.py` `cli_remote.py` | login, cookies; phone |

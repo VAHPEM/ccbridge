@@ -9,16 +9,18 @@ ONLY from the repo folder's name and the pane number, never from Claude's output
 argv item after `--` (no shell, no AppleScript source built from it: `on run argv`; without `--` a folder named
 `-e...` would be one more script for osascript). Config `term_notify` false turns it off. The same thread runs
 `termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only."""
+import os
 import re
 import subprocess
 import sys
 import threading
 import time
 
-from . import config, termwait
+from . import config, ntfy, stopall, termrecord, termsess, termwait
 
 EVERY = 5.0                     # seconds between rounds
 PER_REPO = 60.0                 # at most one notification per repo per this many seconds
+GRACE = 20.0                    # a pane's host gone this long counts as closed (a restart brings it back sooner)
 FORGET = 900.0                  # an episode gone this long is forgotten (a restarting pane's comes back: termsess)
 OSASCRIPT = "/usr/bin/osascript"
 SCRIPT = ("on run argv", 'display notification (item 1 of argv) with title "ccbridge"', "end run")
@@ -49,8 +51,10 @@ def osascript(av):
                    check=False)
 
 
-def post(runner, msg):
-    """Post `msg` with `runner` (`osascript`, a test's fake); a failure is logged, never raised."""
+def post(runner, msg, repo_key=None):
+    """Post `msg` with `runner` (`osascript`, a test's fake); a failure is logged, never raised. Also to ntfy
+    (`ntfy.notify`, off without config `ntfy_topic`)."""
+    ntfy.notify(msg, repo_key)
     try:
         runner(argv(msg))
     except (OSError, subprocess.SubprocessError) as e:
@@ -91,18 +95,53 @@ class Notifier:
             if ep in self.seen or now - self.last.get(key, float("-inf")) < PER_REPO:
                 continue
             msg = text(w.get("name") or key, w["pane"], w["kind"])
-            post(self.run, msg)
+            post(self.run, msg, key)
             self.seen[ep] = now
             self.last[key] = now
             sent.append(msg)
         return sent
 
 
-def start_loop(every=EVERY, notifier=None, idle=None, overview=None):
+class Closed:
+    """A Claude pane (1-6) the record says should run whose host was seen running and is now gone for `GRACE` s: ONE
+    "pane N of <repo> closed". Never for Stop all (`stopall.stopped`), Ve's Stop / Close (they drop the record's
+    entry), a pane already stopped when the board started, or a `ps` that failed (`termsess.status`: still running)."""
+    def __init__(self, run=None, clock=time.time, status=None, record=None):
+        self.run, self.clock = run or osascript, clock
+        self.status, self.record = status or termsess.status, record or termrecord.read_record
+        self.live, self.gone = set(), {}
+
+    def round(self):
+        if not enabled() or stopall.stopped():
+            self.live, self.gone = set(), {}
+            return []
+        now, sent = self.clock(), []
+        recs = {r: e for r, e in self.record().items() if type(e["pane"]) is int and 1 <= e["pane"] <= 6}
+        self.live &= set(recs)
+        self.gone = {r: t for r, t in self.gone.items() if r in recs}
+        for r, e in sorted(recs.items()):
+            try:
+                state = self.status(e["key"], e["pane"])["state"]
+            except Exception:  # noqa: BLE001 - could not look: not "gone"
+                continue
+            if state == "running":
+                self.live.add(r)
+                self.gone.pop(r, None)
+            elif r in self.live and now - self.gone.setdefault(r, now) >= GRACE:
+                msg = f"{clean(os.path.basename(str(e.get('repo')).rstrip('/')) or e['key'])}: pane {e['pane']} closed"
+                post(self.run, msg, e["key"])
+                self.live.discard(r)
+                self.gone.pop(r, None)
+                sent.append(msg)
+        return sent
+
+
+def start_loop(every=EVERY, notifier=None, idle=None, overview=None, awake=None, closed=None):
     """The board server's notification thread (daemon): the questions' round, the quiet repos' (`termidle`), then the
     Overview feed's (`overview_watch.notify_round`); never raises. -> an Event: set it to end the loop."""
-    from . import overview_watch, termidle                # they import this module
-    done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round())
+    from . import keepawake, overview_watch, termidle                # they import this module
+    done, rounds = threading.Event(), (notifier or Notifier(), idle or termidle.Watcher(), overview or overview_watch.Round(),
+                    awake or keepawake.Round(), closed or Closed())
 
     def loop():
         while not done.wait(every):

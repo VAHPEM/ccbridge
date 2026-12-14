@@ -106,14 +106,24 @@ def settings():
 
 def bash_deny():
     """Best effort (the command text only; the proof of a Eureka's owner is its pane dir's name): no Bash command
-    line naming the REQ store `~/.ccbridge/eureka` or the pane state `~/.ccbridge/term` (`worker_sandbox`'s rules)."""
+    line naming the REQ store `~/.ccbridge/eureka` or the pane state `~/.ccbridge/term` (`worker_sandbox`'s rules),
+    nor starting a launchd job (`launchd_deny`)."""
     import os
     from . import worker_sandbox
     store, user = str(config.home() / "eureka"), os.path.expanduser("~")
     pats = list(dict.fromkeys([store, os.path.realpath(store)]))
     pats += [f"{p}/{os.path.relpath(store, user)}" for p in ("~", "$HOME", "${HOME}")
              if os.path.realpath(store).startswith(os.path.realpath(user) + os.sep)] + [".ccbridge/eureka/"]
-    return worker_sandbox.term_bash_rules() + [f"Bash(*{p}*)" for p in pats]
+    return worker_sandbox.term_bash_rules() + [f"Bash(*{p}*)" for p in pats] + launchd_deny()
+
+
+LAUNCHD_SUBS = ("submit", "bootstrap", "load")     # `launchctl remove` / `list` stay: old jobs can be cleaned up
+
+
+def launchd_deny():
+    """No launchd job from the Eureka pane: what must outlive a turn is `ccbridge req bg start` (`orch_reqbg`), which
+    the Factory can pause / resume / stop; a launchd job it cannot, and launchd respawns it after a kill."""
+    return [r for sub in LAUNCHD_SUBS for r in (f"Bash(launchctl {sub}:*)", f"Bash(*launchctl {sub} *)")]
 
 
 def command(repo, cfg=None, resume=False, first=None, owner=None):

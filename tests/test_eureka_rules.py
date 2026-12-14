@@ -392,3 +392,9 @@ class TestReqProtocol(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_verdict_strength_rule_kept():
+    # review F4: the result's verdict says how strongly the evidence backs it (a reflow once dropped the sentence)
+    text = " ".join(EUREKA.read_text(encoding="utf-8").split())
+    assert "The verdict says how strongly the evidence backs it." in text

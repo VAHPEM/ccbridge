@@ -309,7 +309,8 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   `req cancel` (abandons its open `--req` tasks, work kept; never abandon them by hand) only once the question is moot.
 - **After deployment**: record the real numbers result.json predicted:
   `ccbridge req observe REQ --metric M --value V [--task T]`.
-- Each owner has its own Eureka (`req new --owner`, `req list --mine`, `req_eureka_wait`); Eureka takes REQs oldest first; `req_nopane`, `req_untaken`, a turn cut by an API error: `reference.md`, section 14.
+- `reference.md` section 14: per-owner Eurekas (`req new --owner`, `req list --mine`, `req_eureka_wait`), `req_nopane`,
+  `req_untaken`, a turn cut by an API error; Ve pauses / continues a REQ's run: `req bg pause|resume`.
 
 ## 15. Lessons
 More (`dontAsk`, `--mast`, `plan link`...): `reference.md`, section 15.

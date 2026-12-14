@@ -149,6 +149,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_reqitems.py` | Watch / board items of REQs and goals, split from `orch_reqtasks.py` (re-exported there): `_age`, `_q`, `pane_alive`, `nopane_reqs`, `_next_step`, `_done_line`, `_waiting`, `eureka_items`, `_goal_items`; calls `pane_alive` / `exhausted` / `_budget_text` through `orch_reqtasks` at call time (`_rt()`), so a patch of `orch_reqtasks.X` still reaches it. |
 | `ccbridge/orch_reqclose.py` | a canceled REQ's own open `--req` tasks (`task.json` `req`, status not in `tasks.FINAL`) abandoned: `abandon_req_tasks(cfg, rid, why)` (`req cancel`, after the REQ's transition: each through `orchestrator.abandon_task` with `<rid> canceled: <why>`, which stops a running job and keeps the worktree; a task that raises -> a `NOT abandoned` line, the others go on, the cancel stands, exit 0), `abandon_canceled(cfg)` (Factory `tick` / `watch`, after `release_waiting`: open `--req` tasks whose REQ is `canceled` -> abandoned with the REQ's recorded cancel reason; idempotent; an unreadable REQ (`req_gone`) and every other state skipped; `--after` tasks are `release_waiting`'s). Each task is first claimed once under its `task.lock` (`task.json` `reqclose_claim` = {pid, ts}, set only when not final and no live claim), never holding the flock across `abandon_task`; a concurrent cancel / tick round skips a claimed task, a failed abandon releases the claim for the next tick, a claim whose pid is dead or older than `CLAIM_MAX_AGE` (600 s, above the ~40 s worst-case stop) is ignored. Tests: `test_eureka_cancel.py` |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` | `cmd_goal_*`, `cmd_req_*` / `cmd_eureka_*`, `cmd_idea_*`: argparse results to `orchestrator.X`, one line per answer; writing handlers call `refuse_inside_worker` first. Tests: `test_eureka_cli.py` |
+| `ccbridge/orch_reqbg.py` / `reqbg_proc.py` / `reqbg_stopall.py` / `cli_reqbg.py` | REQ background runs (section "REQ background runs"): `orch_reqbg` the record (`bg.json`), gates, `start` / `control` / `listing`, history / log / watch lines (`lines`, `req:bg:<run>:<seq>` via `orch_reqitems`); `reqbg_proc` the detached spawn, the wrapper (`python -m ccbridge.reqbg_proc`) that records the exit, `look`, `stop_tree`; `reqbg_stopall` Stop all / Restart all's `bg` kind (runs by record, never as anonymous `proc` items); `cli_reqbg` `cmd_req_bg_*`. Tests: `tests/test_req_bg.py` |
 | `ccbridge/eureka_analyze.py` | Pure analysis (no file I/O, no clock): `parse_runs(text)` (ValueError "runs line N: ..."), `analyze(rule, runs)` -> the analysis.json dict (`rule_sha256` / `runs_sha256` = sha256 of canonical JSON, `canonical_sha256`; a caller hashing file bytes overwrites them), `bootstrap_ci(diffs, confidence, seed, n_boot=2000)` (percentile, `random.Random(seed)`), `suggest(primary, guardrails, n_ok, rule)` (one arm's verdict). Paired per-task means over shared tasks, sign-normalised by `direction`; `"<n>%"` min_effect / max_regression relative to the baseline arm's mean; guardrail with no paired data -> never adopt; runs of arms outside `rule.arms` ignored (named in `reasons`); duplicate (arm, task, run) -> ValueError; A/A (identical per-task primary values, or `rule.arms` casefold-equal) -> `aa: true`, never adopt. Sequential looks: `max_runs_per_arm` (default min_runs_per_arm) and `looks` (default `[max]`) validated; a rule with neither key has one final look at all data (no cut); else analysed at the largest look <= the smallest per-arm run count (lines), each arm cut to the same (task, run) cells (tasks every arm ran first, then run index; never line order), extras named in `reasons`; before the first look no per-arm verdict is reported; relative amounts against |baseline mean|, a zero baseline mean -> undefined (`min_effect` / guardrail `limit` null), never adopt; overflowing values -> ValueError (strict JSON out); `parse_runs` splits on `\n` / `\r\n` only; `look: {index (1-based, 0 = before the first look -> inconclusive), runs_per_arm, final}`; undecided at a non-final look -> `continue`; `method` other than "stats" -> ValueError. Extra per-arm keys in `primary.vs`: `min_effect` (absolute), `aa`. Tests: `tests/test_eureka_analyze.py` (A/A tests named `*aa*`, AST import guard `*stdlib*`, looks `*analysis_looks*`). |
 | `ccbridge/eureka_guard.py` | Worker wiring never in the Eureka pane's checkout (re-exported by `eureka_pane`). `guard_lock()` (<home>/eureka_guard.lock) around `create_task`'s `decide_worktree` + `tasks.new_task`, around `ensure_open`'s `wait_reason` + open, and over a bare `ccbridge beacon` job's wiring (`refuse_wiring`, `cli_jobs.cmd_beacon`). Checkouts compared by identity ((st_dev, st_ino)) of their git toplevel (`checkout_of` / `checkout_id`): `pane_listed(top)` = pane 7 listed under `top`, any `open_panes()` role.json repo, or a registered / open-REQ / waiting path of the same checkout; `wiring_blocker` = newest open `worktree: False` task of the checkout; `leftover_wiring` = `orch_finish.is_wired` files with no such task. Waiting marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" = leftover), since}; the scheduler's round (`eureka_sched`) opens once neither holds (`retry_waiting`: direct callers); it and `wiring_items` (the Factory's `req:wiring`) drop a marker whose repo is gone or has no open REQ. Never edits wiring. Tests: `tests/test_eureka_pane.py` (`PaneGuardRound2`), `test_eureka_tasks.py`, `test_eureka_watch.py`. |
 | `ccbridge/eureka_ids.py` | Pane ids (G-13 "Sessions"): an int 0-7 as before or `e:<owner>` (owner `<repo-name>/p<1-6>` or `app:<name>`), the Eureka of one owner; several per repo. `norm` validates a pid before any path use (ints keep their dir names), `kind` ("eureka": 7 and every `e:`), `of_owner` (None -> `SHARED` = 7) / `owner_of_pid`, `closable` (`termsess.forget`), `slug` (the owner's notes file `scratch/eureka/<name>/<slug>.md`, injective: readable part + 12 hex of its sha256), `label` (`CCBRIDGE_TERM_PANE` `<name>:eureka[:<owner>]`, a label only), `session_split` (sessions.json `<path>#<pid>`). role.json {"role", "repo", "owner" (absent = shared)} is trusted only in the dir named by its repo key and owner: `live(key, rp)`, `open_pids()` (listed: state.json), `pids_of(key)` (0-7 + each `e:` pid named by a role.json, started.json or sessions.json key whose dir (key, pid) exists, also stopped: rename / delete; a pane deleting its role.json still moves). No owner holds "#" (the sessions.json key separator). `eureka_pane` / `webterm_eureka` (`"owner"`) / `eureka_guard` (marker per pid) / `termrestart` take a pid; pane 7 is unchanged. An `e:` pane opens / restarts only once `gate_ready()` (wave 2 sets `eureka_role.KNOWS_OWNERS`; until then it would count as Factory), else 409; close always. Tests: `tests/test_eureka_ids.py`, `*owner*` in `tests/test_eureka_pane.py`. |
@@ -642,6 +643,74 @@ REQ-19 could not decide on existing data whether restarting long panes saves mon
   nothing), `merge enqueue <id>` (`queue=<name>; position=<n>`), `task abandon <id>` (`was=<status>`, `Why:`). REQ
   history rows written by `eureka_store.transition` and `req new` carry `"pane": "<repo>:<n>" | "-"`; `req ack`
   records it in the REQ's `ack`. Tests `tests/test_g11f.py` (`g11f and ctx_restart|no_loop|pane_attr`).
+
+## REQ background runs
+
+What an Eureka must keep running past its turn (an experiment pipeline, its guard) is a ccbridge-owned run of its
+REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed Stop all's launchd finder, and its
+`launchctl submit` waited for Ve to approve it inside the Eureka pane, so the Factory could not pause or resume it.
+
+- **Commands.** `ccbridge req bg start REQ --name N [--cwd D] -- ARGV...` (the REQ's own Eureka by process ancestry,
+  `eureka_role.caller_role_owner`, while the REQ is `working`; prints pid and the stdout / stderr paths);
+  `req bg list [REQ] [--json]` (anyone); `req bg pause|resume|stop REQ [--name N] --why W [--ve-words V]` (the REQ's
+  owner orchestrator by `orch_ident.whoami`, any Factory caller for a REQ without owner, or that owner's Eureka;
+  refused for workers, another owner, another owner's Eureka; no `--name`: every run). Every write passes
+  `refuse_inside_worker`; `eureka_role.gate` limits an Eureka to its own REQ first.
+- **Record.** `<REQ dir>/bg.json` {name: {argv, cwd, env, out, err, state, pid, start, token, started_at, exit,
+  ended_at, why, stopped_by, runs, seq, events}}, written only by `eureka_store.update_bg` (RMW under bg.lock, never
+  together with req.lock). `env` is `stopall_bg.clean_env`'s allowlist without the kill tag (secrets and session
+  wiring dropped). Output: `<home>/scratch/eureka/reqbg/<REQ>/<name>/{out,err}.log`, readable from the Eureka pane
+  (its Bash may not name the REQ store).
+- **Process.** The recorded pid is a wrapper (`python -m ccbridge.reqbg_proc`) started through `stopall_bg.osl.spawn`:
+  double fork, own session, stdin /dev/null, no inherited pipe, never respawned. It runs ARGV once and writes
+  `ended` + exit code + end time only when the record is still its start's (`token`) and `running`: a pause / stop
+  marks the record (`pausing` / `stopping`) before it kills, so a killed run never reads as ended.
+- **No caller rights.** A run's processes carry no kill tag and no pane host, yet a Eureka chose their argv:
+  `refuse_inside_worker` refuses any process linked to a wrapper (`orch_base.reqbg_linked`: a `python -m
+  ccbridge.reqbg_proc` on the ppid chain, or leading our session / group; by command line, never env, any home), and
+  `orch_ident.worker_above` counts it. After its run ends the wrapper stays while anything else lives in its session
+  (`cmd &` leftovers), so such a grandchild stays linked. The wrapper also sets `CCBRIDGE_REQBG_RUN` for ARGV: it
+  refuses on presence (a daemonized, setsid child), never grants. A fully detached one (double fork + setsid + `env
+  -i`) keeps no link, so ARGV runs under `sandbox-exec` (`reqbg_proc.profile`; the wrapper stays outside and writes
+  the record): the sandbox is inherited and cannot be left. It denies reading the home's gate file `.reqbg-gate`
+  (`reqbg_proc.confined`: EPERM there = inside a run, refused by `refuse_inside_worker`; a stat, never a write).
+  Writes are an ALLOW-list (Round 6: a deny-list left LaunchServices and planted startup code open, P11 / P12):
+  `(deny file-write*)`, then allowed only the temp dirs (`/private/tmp`, `/private/var/folders`, `$TMPDIR`), the
+  user's `~/Library/Caches` and `~/.cache`, `/dev/null`, `/dev/tty*`, `/dev/fd`, and of the ccbridge homes (this one
+  and the user's `~/.ccbridge`, as given and resolved) `scratch/` (minus `scratch/orchestrator/`; the run's out dir
+  is in it) and `logs/`. The user's home (by HOME and by the password database) and the ccbridge homes are denied
+  after the temp allow, so a home inside a temp dir stays closed: no repo, dotfile (`~/.zshrc`, `~/.gitconfig`), Python
+  user site, `~/.claude`, LaunchAgent or bridge code. No way out: exec of launchctl, open, osascript, osacompile,
+  crontab, at, batch, automator denied (path and signing identifier, so a copy too), `appleevent-send` denied, and
+  mach-lookup of `com.apple.coreservices.*` and `com.apple.lsd.*` (LaunchServices: a direct `LSOpenCFURLRef` fails,
+  measured; `launchservicesd` alone was not enough). Reads: the homes' `term/` (login secret, cookies, pane sockets:
+  P13, else a run logs in to the board and types into a pane) and `~/.ssh` denied; `eureka/` stays readable.
+  Unix sockets: `connect()` is `network-outbound`, not a read (P14: a run computed a pane host's socket under `term/`
+  and typed into pane 0's shell), so every unix-socket connect is denied (pane hosts, Claude Code, MCP servers,
+  agents, one the run makes in temp) but DNS's `/private/var/run/mDNSResponder` and `/private/var/run/syslog`
+  (`UNIX_OK`); TCP / UDP stay open (Ollama on localhost). Residual risks: the network is open and every other file of Ve's is readable (a run may send them out); a cache
+  dir a later unconfined tool loads code from; mach services other than LaunchServices. Fail closed: `start` /
+  `resume` / Restart all
+  first try the profile (`reqbg_proc.preflight`); no `sandbox-exec` or a profile error refuses, nothing runs
+  unconfined (the wrapper exits 127 the same way).
+- **States.** running, pausing / stopping (in flight), paused, stopped (final; `stopped_by` "Stop all": Restart all
+  resumes it), ended (exit N). `list` adds gone (recorded live, pid + start time not there) and could not look (ps
+  failed: never gone). pause / stop: SIGTERM to the tree and its group, SIGKILL after `stopall_bg.TERM_WAIT_S`,
+  only pids whose start time still matches. resume: the same argv / cwd / env, a new pid; refused for a stopped or
+  ended run. A name still live is refused at `start`. Scripts must skip finished arms: resume = start again.
+  A pause / stop writes its final state only if the record is still the start it marked (token and `pausing` /
+  `stopping`): a resume or start landing meanwhile keeps its record (`running`), never a live run recorded paused.
+  A start time never seen (ps failed at spawn, after retries) is filled by the wrapper itself (its token only); until
+  then `look` says could not look and nothing is signalled: a pid alone never identifies a run.
+- **Reports.** Each change: one REQ history entry {bg, run, by, why, ve_words}, one `ccbridge log` line (kind
+  decision), and one watch / tick line `req:bg:<run>:<seq>` to the REQ's Eureka and the Factory (fresh 1 h; none for
+  a start); a run's end says exit code and duration.
+- **Stop all / Restart all** (`reqbg_stopall`, the `bg` kind): a live run is one `reqbg` item stopped through its
+  record (state stopped by Stop all) and resumed by Restart all; `stopall_bg`'s anonymous `proc` items holding a
+  run's recorded pid are dropped, so a run is never also restarted as a `proc`.
+- **Eureka pane.** `eureka.md` section 11 sends long runs here; `eureka_launch.launchd_deny` denies Bash `launchctl
+  submit|bootstrap|load` (`remove` / `list` stay, to clean old jobs up). The Factory skill (reference.md section 14)
+  pauses / resumes on Ve's word with `--ve-words`, never asking Ve to type into the Eureka pane.
 
 ## Short names (P3 · T2, S<n>, C<n>)
 

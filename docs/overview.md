@@ -205,11 +205,18 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
   "model","watch": bool}`. `webterm_eurekas.ws_pane` returns `"ov"` when `key == overview_ids.key()` and pane is `ov`;
   `webterm.repo_path` resolves that key to `home()`.
 - **First message** (fresh start and `termrestart.rearm` for this pane): "Start `ccbridge overview watch --once` in the
-  background now, then read `ccbridge overview` and tell Ve in 3 lines what runs." `termscan.only_watch` accepts `ccbridge
+  background now, then read `ccbridge overview` and tell Ve in at most 3 lines what is running, in the plain words your
+  rules require (plan short name + title; no ids)." `termscan.only_watch` accepts `ccbridge
   overview watch [args]` as a watch (armed detection, restart when idle).
 - **Restart / restore**: `termrecord.note` records `"<key>#ov"` like Claude panes (not skipped like Eureka);
   `termrestore.start_pane` routes `"ov"` to `overview_pane.server_open` (net zero lines in termrestore.py). Context
   restart and the model menu as panes 1-6. Opened by the web tab on first visit (`op: open`), never by `tick`.
+  A restart because its **rules** changed (`termrestart.check_pane`, mode `new` in restarts.jsonl, the pane's
+  separator "rules updated ...; pane restarted (new conversation)") starts a **new conversation**: a new session id,
+  `FIRST` as its only message (start the watch, then at most 3 lines on what is running, plan short name + title, no
+  ids), no `--resume`, no handoff fork, whatever its context size: a resumed history in the old style was copied by
+  the model, and the pane keeps nothing worth carrying (`watch.json` holds what was reported). Its context-threshold
+  restart, Ve's Stop / Start / Restart, boot restore and a rename keep their modes; repo panes and Eureka unchanged.
 
 ## Contract: relay
 

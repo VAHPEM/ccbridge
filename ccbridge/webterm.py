@@ -27,7 +27,7 @@ POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_de
 POST /api/term/repos/forget {"path", "confirm"?}  same rules: `termforget.web_forget`: the task history of a gone
                                          folder to the Trash (preview {name, path, unlisted, history, refusal})
 GET  /api/term/ws?repo=K&pane=N          WebSocket; cookie + Origin REQUIRED and own (no token in the URL: a URL
-                                         is logged); replay, live output, exit frame; pane also a live e:<owner>
+                                         is logged); size in force, replay, live output, exit; pane also a live e:<owner>
 
 Cookie (review R1 F1, R2 A02): every endpoint but repos / login answers 401 {"error": "locked"} without the cookie of
 a live login on this port (`termauth.session`, re-read per request: rotate / logout lock every cookie out at once;
@@ -384,6 +384,8 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
                 for kind, payload in rd.feed(data):
                     if kind == b"o":
                         ws.send_binary(payload)
+                    elif kind == b"s":            # the PTY size in force (ptyhost, G-16 J): every viewer follows it
+                        ws.send_text(payload.decode())
                     elif kind == b"x":
                         try:
                             code = json.loads(payload).get("code")
@@ -443,8 +445,4 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
         conn.close()
 
 
-def _shutdown(s):
-    try:
-        s.shutdown(2)
-    except OSError:
-        pass
+_shutdown = termws._shutdown

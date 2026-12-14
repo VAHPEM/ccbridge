@@ -13,7 +13,7 @@
   L.parts.push(function (A) {
     const { env } = A;
     const { setDisabled, api, alive, S, paneBy, paintPlus, scheduleFit, el, button, copyText, doStart, reattach,
-      doStop, ask, closeWs, setMsg, attach, theme, font, send, RO, clearTimers } = A;
+      doStop, ask, closeWs, setMsg, attach, theme, font, send, RO, clearTimers, takeSize } = A;
 
     function paint(p) {
       const run = p.state === "running";
@@ -199,7 +199,7 @@
     }
     function buildPane(def, key, gen) {
       const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, view: null, opened: false, retries: 0, seq: 0,
-        timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false,
+        timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false, follow: null, px: null,
         model: null, effort: null, ctx: null, today: 0,
         started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };
       p.card = el("div", "tcard");
@@ -234,6 +234,9 @@
         hd.append(p.bStart, p.bStop);
         p.bNew = null;
       }
+      // in the header only while this screen follows the size another screen set (term_conn.follow, G-16 J)
+      p.bFit = button("tb tfit", "Fit here", null, () => { takeSize(p); });
+      p.bFit.setAttribute("title", "Another screen set this terminal's size; resize it to fit this screen");
       if (def.kind !== "eureka") {
         p.bMax = button("tb", "Maximize", null, () => onMax(p));
         hd.append(p.bMax);
@@ -267,6 +270,7 @@
       if (p.term) {
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
+        p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
@@ -278,8 +282,9 @@
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
-      if (p.fixed && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay (term_conn.view) ends with its terminal
-      p.shown = p.fixed = null;
+      if ((p.fixed || p.follow) && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay / a PTY size: ends with its terminal
+      if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);
+      p.shown = p.fixed = p.follow = p.px = null;
       p.retries = 0;
     }
     function dispose(p) {

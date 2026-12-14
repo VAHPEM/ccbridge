@@ -175,7 +175,10 @@ function makeXterm(win, real) {
     type(s) { for (const fn of this.data) fn(s); }
     text() { return this.out.join(""); }
   }
-  class FitAddon { fit() { this.t.fits = (this.t.fits || 0) + 1; const s = this.t.el && this.t.el._size; if (s) { this.t.cols = s[0]; this.t.rows = s[1]; if (this.t.real) this.t.real.resize(s[0], s[1]); } } }
+  class FitAddon { fit() { this.t.fits = (this.t.fits || 0) + 1; const s = this.t.el && this.t.el._size; if (s) { this.t.cols = s[0]; this.t.rows = s[1]; if (this.t.real) this.t.real.resize(s[0], s[1]); } }
+    // el._size: what fits at the terminal's own font; a smaller font fits proportionally more (G-16 J fitGrid)
+    proposeDimensions() { const s = this.t.el && this.t.el._size; if (!s) return undefined; const k = (this.t.o.fontSize || 13) / (this.t.options.fontSize || this.t.o.fontSize || 13);
+      return { cols: Math.floor(s[0] * k), rows: Math.floor(s[1] * k) }; } }
   win.Terminal = Terminal;
   win.FitAddon = { FitAddon };
   return made;

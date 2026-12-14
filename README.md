@@ -965,8 +965,10 @@ next action (one line, as text, clipped on the row) and an **orphan** badge with
 ## After a restart
 
 A job that was running when the Mac restarted (or shut down) is **lost**: it started before this boot and never
-recorded its end. The recover pass resumes each lost job by itself, **once per boot**, so nobody has to say
-"continue":
+recorded its end. A job whose runner macOS signalled at shutdown counts too: it recorded `stopped` with why
+`interrupted`, no `ccbridge stop` / Stop all asked for it (no `stop.requested`, not in Stop all's list), and it ended
+at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass resumes each such job by itself,
+**once per boot**, so nobody has to say "continue":
 
 - **When**: once at board start after a boot (a detached `ccbridge recover --source boot`, next to the pane restore),
   from `tick` / `watch` (cheap when nothing is left: one `boot.json` read; at most once a minute in `watch`), and by

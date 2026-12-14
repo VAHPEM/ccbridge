@@ -11,6 +11,7 @@ from . import config, jobs, tasks
 
 TRIGGER = "auto: lost-after-restart"
 SESSION_PROMPT = "The Mac restarted; go on where you stopped."
+INTERRUPT_WINDOW_S = 600.0     # an `interrupted` end counts when it lies in [boot - this, boot] (config key below)
 SKIP_STATES = ("queued", "running", "review", "plan", "failed_to_start", "waiting_req", "held", "lost")
 _now = time.time
 
@@ -39,6 +40,47 @@ def lost_before(j, bt, m=None):
     return m.get("status") in jobs.ACTIVE and _started(m) < bt and j.status(m) == "lost"
 
 
+def _why(j):
+    """The recorded end's `why`: result.json, else the summary beacon watch printed last in watch.out."""
+    try:
+        r = jobs.read_json(j.p("result.json"), {})
+    except OSError:                         # could not read it: not resumed
+        return ""
+    why = r.get("why") if isinstance(r, dict) else None
+    if why is None:
+        from . import runner
+        why = (runner.last_json_object(runner._tail(j.p("watch.out"), 200000)) or {}).get("why")
+    return str(why or "")
+
+
+def _stopall_stopped(job_id):
+    """True when Stop all stopped this job (still listed in stopall.json; its `jobs.stop` also wrote stop.requested)."""
+    from . import stopall
+    try:
+        return any(isinstance(x, dict) and x.get("job") == job_id
+                   for x in (stopall.read().get("stopped") or {}).get("jobs") or [])
+    except Exception:  # noqa: BLE001 - could not look: not resumed
+        return True
+
+
+def interrupted_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
+    """Job `j` was cut by the shutdown before boot `bt`: recorded `stopped` with why `interrupted` (its runner was
+    signalled), no `stop.requested` (`ccbridge stop`, Stop all), not in Stop all's list, ended in [bt - window, bt]."""
+    m = j.meta if m is None else m
+    end = _num(m.get("ended_ts"))
+    if m.get("status") != "stopped" or end is None or not (bt - float(window) <= end <= bt) or _started(m) >= bt:
+        return False
+    if j.p("stop.requested").exists() or _why(j) != "interrupted":
+        return False
+    return not _stopall_stopped(j.id)
+
+
+def cut_before(j, bt, m=None, window=INTERRUPT_WINDOW_S):
+    """Lost with the restart, or interrupted by the shutdown before it: both resume alike."""
+    m = j.meta if m is None else m
+    return lost_before(j, bt, m) or interrupted_before(j, bt, m, window)
+
+
 def _skip_why(t, d, st):
     if d.get("mode") == "plan":
         return "a plan"
@@ -51,9 +93,13 @@ def _skip_why(t, d, st):
     return None
 
 
-def collect(bt):
-    """-> (candidates [{key, task, job, kind, holds, since, ...waiter}], settled entries [{task, lost_job, result}])."""
+def collect(bt, cfg=None):
+    """-> (candidates [{key, task, job, kind, holds, since, ...waiter}], settled entries [{task, lost_job, result}]).
+    A task's last job counts when lost or interrupted by the shutdown (`cut_before`)."""
     from . import resources
+    cfg = config.load() if cfg is None else cfg
+    window = _num(cfg.get("recover_interrupt_window_s"))
+    window = INTERRUPT_WINDOW_S if window is None else window
     cands, done, cache = [], [], {}
     for t in tasks.all_tasks():
         d = t.data
@@ -64,7 +110,7 @@ def collect(bt):
         if j is None:
             continue
         m = j.meta
-        if not lost_before(j, bt, m):
+        if not cut_before(j, bt, m, window):
             continue
         claim = d.get("recover") if isinstance(d.get("recover"), dict) else {}
         if claim.get("job") == j.id:

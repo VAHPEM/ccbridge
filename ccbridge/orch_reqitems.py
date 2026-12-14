@@ -131,7 +131,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     """Watch / board items of REQs (and, for the Factory, freshly locked goals): {"id", "status", "attention",
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
     <verdict> (until acked), req:budget, req:nopane, req:eureka_wait, req:untaken, goal:locked, req:wiring,
-    req:follow_up. Eureka (its repo only): req:new, req:reply:<k>, req:budget."""
+    req:follow_up. Eureka (its repo only): req:new, req:reply:<k>, req:budget. Both: req:bg:<run>:<seq>."""
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
@@ -147,6 +147,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             continue
         name, lines = os.path.basename(r.get("repo") or ""), chain.lines(r, reqs, cfg) if role == "factory" else {}
         inputs = r.get("input") or []
+        lines.update(_bg_lines(rid))                    # req:bg:<run>:<seq>: a background run's change, both sides
         if st in store.OPEN and r.get("tasks") and _rt().exhausted(r):      # no task yet: nothing used
             lines["req:budget"] = (f"{rid}: req_budget_exhausted: {_rt()._budget_text(r)}: Eureka returns inconclusive "
                                    "or cancels")
@@ -183,6 +184,15 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
                           "waits_for_finish": False, "lines": lines, "kind": "req", "repo": r.get("repo"),
                           "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or [])})
     return items + (_goal_items() + eureka_pane.wiring_items() if role == "factory" else [])
+
+
+def _bg_lines(rid):
+    """`orch_reqbg.lines` of REQ `rid`; a bad bg.json never stops the other items."""
+    try:
+        from . import orch_reqbg
+        return orch_reqbg.lines(rid)
+    except Exception:  # noqa: BLE001 - one REQ's run record is never a reason to lose the watch round
+        return {}
 
 
 def _goal_items():

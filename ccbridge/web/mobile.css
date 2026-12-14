@@ -1,0 +1,94 @@
+/* ccbridge on a phone (G-16, iPhone Safari, 390x844): every rule for small screens lives here, loaded after the board's
+   other sheets. Above 600 px nothing changes but the safe-area padding (0 off a notched phone) and the phone key bar
+   staying hidden; the desktop layout (>= 900 px) is board.css's. The key bar (term_keys.js) shows on narrow or touch
+   screens. Board variables only; no external resource. */
+body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.tkeys{display:none}
+@media (max-width: 600px), (pointer: coarse){
+.tkeys{display:flex;flex-direction:column;gap:6px;padding:6px 6px calc(6px + env(safe-area-inset-bottom));
+background:var(--sub);border-top:1px solid var(--bd);flex:none}
+.tkrow{display:flex;flex-wrap:wrap;gap:4px}
+.tk{min-width:40px;min-height:40px;padding:0 8px;border:1px solid var(--bd);border-radius:6px;background:var(--btn);
+color:var(--fg);font:15px var(--m);cursor:pointer;touch-action:manipulation}
+.tk:active{background:var(--hover)}
+.tkline{display:flex;gap:6px}
+.tktext{flex:1;min-width:0;min-height:40px;padding:4px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);
+color:var(--fg);font:16px var(--f)}
+.tksend{min-height:40px;padding:0 16px;font-size:15px}}
+@media (max-width: 600px){
+body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
+/* header: the crumb, the filter under it, the tabs wrapping, Stop all / Restart all on their own line */
+.top{padding:calc(8px + env(safe-area-inset-top)) 12px 0}
+.topline{flex-wrap:wrap;gap:6px}
+.crumb{flex-basis:100%;flex-wrap:wrap;height:auto;min-height:40px}.crumb a{display:inline-flex;align-items:center;min-height:40px}.crumb .pill{max-width:100%}
+.filter{width:100%;font-size:16px;min-height:40px}
+.navline{flex-direction:column;align-items:stretch;gap:4px}
+.nav{flex-wrap:wrap;margin-top:6px}
+.nav a,.subnav a{min-height:40px;padding:8px 10px}
+.subnav{flex-wrap:wrap;overflow-x:visible}
+.ctl{flex-wrap:wrap;padding-bottom:8px}
+.banner{padding:6px 12px}
+/* pages: one column */
+.page,.dash{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
+.title{flex-wrap:wrap}
+.bc a{display:inline-flex;align-items:center;min-height:40px}
+.bh{flex-wrap:wrap;padding:10px 12px;gap:8px}
+.row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
+.row>:nth-child(n+3){grid-column:2}
+.row .meta{flex-direction:row;flex-wrap:wrap;gap:4px 12px}
+.row.nrow,.row.hrow,.row.lrow{grid-template-columns:20px minmax(0,1fr)}
+.repo{grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 0}.repo .m{flex-wrap:wrap;gap:6px 14px}
+.sum{gap:12px 24px;padding:12px}
+.graph{padding:16px 12px}
+.sgrid{grid-template-columns:minmax(0,1fr)}
+.st{grid-template-columns:18px 22px minmax(36px,max-content) minmax(0,1fr);padding:8px 12px}.st .r{grid-column:4;text-align:left}
+.st.d1{padding-left:24px}.st.d2{padding-left:36px}.st.d3{padding-left:48px}.st.d4{padding-left:60px}
+.ln{grid-template-columns:40px minmax(0,1fr);padding:0 8px}.ln .no{padding-right:8px}
+.kv{grid-template-columns:96px minmax(0,1fr);padding:0 12px 12px}
+.timeline{padding:8px 12px 12px}
+.usage .urow{grid-template-columns:minmax(0,90px) minmax(0,1fr) 52px}
+.pager{flex-wrap:wrap}
+/* dialogs */
+.dlgbk{padding:calc(12px + env(safe-area-inset-top)) 8px 12px}
+.dlg{padding:14px 14px 16px}
+.dpart{grid-template-columns:90px 64px minmax(0,1fr);gap:8px}.dpart .dpc{display:none}
+.dwin{grid-template-columns:90px 64px minmax(0,1fr);gap:8px}
+.dplan{grid-template-columns:16px minmax(0,1fr) auto;gap:8px}.dplan .dpw,.dplan .dpd{display:none}
+.rdlg{left:8px;right:8px;top:calc(64px + env(safe-area-inset-top))}
+.tconfirm{max-width:calc(100vw - 24px);width:calc(100vw - 24px);top:8px}
+/* Terminal tab: the repo list above (short), then one card per screen height, full width; a deep-linked pane alone */
+.tpage{padding:8px}
+.term{gap:10px;min-height:0}
+.tside{max-height:30vh}
+.tfilter{font-size:16px;min-height:40px}
+.ttitle{flex-wrap:wrap;gap:8px}
+.tgrid,.tgrid.n3,.tgrid.n4,.tgrid.max{grid-auto-rows:calc(100svh - 16px - env(safe-area-inset-top) - env(safe-area-inset-bottom));gap:10px}
+.tgrid.max{grid-template-rows:none}
+.tbody{min-height:160px}
+.tch{gap:6px;padding:6px 8px}
+.tsel{font-size:16px;max-width:110px;min-height:40px}
+.tmenu{max-width:calc(100vw - 24px)}
+/* Eureka and Overview: the cards' terminals as tall as the screen allows */
+.ecard .tbody{height:55svh}
+.ovmain{height:calc(100svh - 120px)}
+/* Log tab: rows wrap (the message on its own line), the dropdowns fit the width */
+.lgdbtn{max-width:100%;min-height:40px}
+.lgmenu{min-width:0;width:calc(100vw - 24px);max-width:calc(100vw - 24px)}
+.lgmenu a{min-height:40px}
+.lgf{font-size:16px;width:100%}
+.lgrow,.lgrow.lgc,.lgrow.lgc.t1,.lgrow.lgc.t2,.lgrow.lgo,.lgrow.lgth{display:flex;flex-wrap:wrap;gap:2px 8px;padding:6px 12px}
+.lgrow .lgmsg,.lgrow .lgtext,.lgrow .lgsubj{flex-basis:100%;min-width:0}
+.lglist{font-size:14px}
+.lgthread{margin-left:8px}
+/* tap targets: 40 px at least */
+.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.lgbtn,.eureq,.eumore,.trepo,.side a,.dplan{min-height:40px}
+.tb,.tplus,.tcopy,.ctlb,.pg{display:inline-flex;align-items:center;justify-content:center}
+.tx,.tdel,.tplans,.repo h3 .rdel{min-width:40px;min-height:40px}
+.tdel{top:6px}.tplans{top:6px}
+/* text: 14 px at least (the status icons' glyphs keep their size) */
+.crumb .pill,.ctl,.ctlb,.ctlbody,.nav .c,.subnav .c,.bh .c,.banner,.side h4,.side .n,.small,.sel,.row .sub,.row .meta,.lbl,
+.need,.chip,.repo .m,.sum div,.col h5,.nowave h5,.job,.job .js,.job .d,.job .jm,.st .id,.st .r,.chev,.log,.kv,.tlh,.tlh .id,
+.tlb,.chip.warn,.repo h3 .chip.warn,.usage .ualert,.usage .urow,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
+.tctx,.trun,.tch .tst,.tb,.tmsg,.thint,.tcmd,.tcopy,.trst,.twait,.tquiet,.trunning,.tnone,.dplans .dsh .c,.dplan .dps,.dplan .dpw,.dplan .dpd,.dback,
+.dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,.lgmenu a .n,.lgtag,.lgrow.lgnote,
+.lgtday,.elive,.einfo,.erepo,.ewhen,.echip,.ovstate,.ovfhead,.ovcard,.ovrepo,.ovcount,.ovevents,.ovtime,.ovpl,.ovkind{font-size:14px}}

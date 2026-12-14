@@ -72,7 +72,7 @@ def worker_above(host_tag=None):
     environment of platform binaries (/bin/sh): `orch_base.job_linked` (a runner above, or its session / group) needs
     none (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
-    if not withenv or plain is None or orch_base.job_linked(plain):   # P10: a link that needs no environment
+    if not withenv or plain is None or orch_base.job_linked(plain) or orch_base.reqbg_linked(plain):   # P10, req bg
         return True
     pid, seen = os.getppid(), set()
     while pid in withenv and pid > 1 and pid not in seen:
@@ -181,4 +181,14 @@ def require():
                                 "is no orchestrator; workers never send or set a status")
     if me == UNKNOWN:
         raise OrchestratorError(f"refused: this caller has no orchestrator identity; {HOW}")
+    return me
+
+
+def require_sender():
+    """`require()` for a plain `orch msg` (no `--from-ve`): the Overview pane (by ancestry, `pane_of_dir`) is refused
+    (exit 2): it only relays Ve's words. Every other identity: as `require()`."""
+    me = require()
+    if me == OVERVIEW:
+        raise OrchestratorError("refused: the Overview pane only relays Ve's own words: send them with "
+                                "`ccbridge orch msg <to> --from-ve \"<Ve's exact words>\"`")
     return me

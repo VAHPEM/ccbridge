@@ -591,6 +591,56 @@ class TestOverviewRelayRealPane:
         m, why = relay()
         assert why == "" and m["from"] == "overview" and m["ve_relay"]
 
+    def test_overview_msg_needs_from_ve(self, home, capsys):
+        """The Overview pane (by ancestry) only relays Ve's words: a plain `orch msg` from it is refused (exit 2,
+        nothing stored); `--from-ve` works as before; other orchestrators' plain `orch msg` is unchanged."""
+        from ccbridge import overview_ids
+        home.mp.setattr(overview_relay, "_caller", _real_caller)
+        home.mp.setattr(orch_base, "_known_pane_hosts", lambda: {7: (overview_ids.pane_dir(), "tA", 1.0)})
+        home.mp.setattr(orch_base, "pane_host_ancestor", lambda snapshot=None: "tA")
+        orch_ident.forget()
+        assert orch_ident.identity() == "overview"
+        assert cli.main(["orch", "msg", "app:beta", "my own question for you"]) == 2
+        err = capsys.readouterr().err
+        assert "only relays Ve's own words" in err and "--from-ve" in err
+        assert not (config.orch_dir() / "messages.jsonl").exists()
+        with pytest.raises(OrchestratorError, match="only relays Ve's own words"):
+            orch_comm.send(["app:beta"], "my own question for you")
+        write(home, entry(WORDS))
+        assert cli.main(["orch", "msg", "app:beta", "--from-ve", WORDS]) == 0
+        assert "marked as Ve's words" in capsys.readouterr().out
+        assert [(m["from"], "ve_relay" in m) for m in stored()] == [("overview", True)]
+        home.mp.setattr(orch_base, "_known_pane_hosts", lambda: {})        # another orchestrator: unchanged
+        orch_ident.forget()
+        assert cli.main(["--as", "app:ovtest", "orch", "msg", "app:beta", "a plain note"]) == 0
+        assert [(m["from"], "ve_relay" in m) for m in stored()][-1] == ("app:ovtest", False)
+
+    def test_overview_fromve_guard_fail_refused(self, home, capsys):
+        """Round 2: `--from-ve` whose text fails the guard is refused from the Overview pane (exit 2, naming why,
+        nothing stored): it cannot send its own text by adding `--from-ve`. A repo orchestrator's `--from-ve` with a
+        failed guard is still sent as plain information."""
+        from ccbridge import overview_ids
+        home.mp.setattr(overview_relay, "_caller", _real_caller)
+        home.mp.setattr(orch_base, "_known_pane_hosts", lambda: {7: (overview_ids.pane_dir(), "tA", 1.0)})
+        home.mp.setattr(orch_base, "pane_host_ancestor", lambda snapshot=None: "tA")
+        orch_ident.forget()
+        assert orch_ident.identity() == "overview"
+        write(home, entry(WORDS))
+        own = "do you want me to pause the plan?"                     # not what Ve typed
+        assert cli.main(["orch", "msg", "app:beta", "--from-ve", own]) == 2
+        err = capsys.readouterr().err
+        assert "not Ve's typed words" in err and "only relays Ve's own words" in err
+        why = overview_relay.check(own, ["app:beta"])[1]
+        assert why and why in err
+        assert not (config.orch_dir() / "messages.jsonl").exists()
+        with pytest.raises(OrchestratorError, match="not Ve's typed words"):
+            orch_comm.send(["app:beta"], own, from_ve=True)
+        assert not (config.orch_dir() / "messages.jsonl").exists()
+        home.mp.setattr(orch_base, "_known_pane_hosts", lambda: {})        # a repo orchestrator: plain information
+        orch_ident.forget()
+        assert cli.main(["--as", "app:ovtest", "orch", "msg", "app:beta", "--from-ve", own]) == 0
+        assert [(m["from"], "ve_relay" in m) for m in stored()] == [("app:ovtest", False)]
+
     def test_real_transcript_of_the_pane_session(self, home):
         from ccbridge import overview_ids, termctx, termlaunch
         home.mp.setattr(overview_relay, "_transcript", _real_transcript)

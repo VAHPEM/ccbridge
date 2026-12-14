@@ -112,6 +112,14 @@ pane as owner; no owner: the shared one). `req list --mine`: your REQs. At most 
 one included) Eurekas per repo; they open and close by themselves. `req_eureka_wait` (limit / memory): do nothing, it
 opens when a slot or memory frees; on memory pressure Ve lowers `eureka_max`. By hand: `ccbridge eureka open --repo R
 --owner X` (same limits). Ve sees them in the Eureka tab (route `#/eureka`), not in the Terminal tab.
+Each Eureka takes its REQs oldest first.
+
+**A REQ's background runs** (an Eureka's pipeline, guard: `ccbridge req bg start`, never launchd). When Ve says pause /
+continue / end a REQ's run: `ccbridge req bg pause REQ --why "..." --ve-words "<his words>"` (`req bg resume` /
+`req bg stop` alike; `--name N`: one run, else every run of the REQ). Only the REQ's owner (you, if you opened it) or
+its Eureka may; a stopped run is never resumed (Eureka starts a new one). `ccbridge req bg list REQ`: state, pid, logs.
+Never ask Ve to type into a Eureka pane for it, and never relay "Ve allows ..." for Eureka to do it. Each change and a
+run's end reach you and the Eureka as one `req_bg` watch line.
 
 ## 15. Lessons
 - Never `pkill -f` a suite: find its pid with `lsof`.

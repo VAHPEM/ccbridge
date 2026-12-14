@@ -258,6 +258,10 @@ def gate(args) -> None:
                                 "does not fix this: report it to the orchestrator")
     if what in ORCH_TALK:                    # orch: talk only
         return
+    if what == "req bg":                     # background runs: `list` reads; the rest its own REQ's (`orch_reqbg` again)
+        if getattr(args, "bg_cmd", None) != "list" or getattr(args, "req", None):
+            _own_req(getattr(args, "req", None), repo, f"req bg {getattr(args, 'bg_cmd', '')}", owner)
+        return
     if what in EUREKA_REQ:
         rid, r = _own_req(getattr(args, "req", None), repo, what, owner)
         if what in TURN:

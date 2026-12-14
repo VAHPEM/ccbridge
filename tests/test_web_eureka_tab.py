@@ -275,7 +275,7 @@ class EurekaTabUI(unittest.TestCase):
           const card = (c) => ({title: txt(c.byClass("tt")[0]), chip: txt(c.byClass("echip")[0]),
             wait: c.byClass("ewait").map(txt), cur: txt(c.byClass("ecur")[0]), queue: c.byClass("equeue").map((o) => o.childNodes.map(txt)),
             when: c.byClass("ewhen").map(txt), restart: t.btn(c, "Restart").disabled,
-            toggle: c.byClass("etoggle")[0].className, buttons: c.findAll((e) => e.tagName === "BUTTON").map(txt)});
+            toggle: c.byClass("etoggle")[0].className, buttons: c.findAll((e) => e.tagName === "BUTTON" && !/\\btk/.test(e.className)).map(txt)});
           return {head: txt(t.page().byClass("elive")[0]), cards: t.ecards().map(card), ws: t.WS.all.length};
         """)
         self.assertEqual(out["head"], "3/6 live · memory ok")

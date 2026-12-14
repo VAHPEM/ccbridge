@@ -294,8 +294,8 @@
     const Fit = FA && typeof FA.FitAddon === "function" ? FA.FitAddon : (typeof FA === "function" ? FA : null);
     if (typeof T !== "function" || !Fit) return null;
     return {
-      create(elem, theme, font) {
-        const t = new T({ theme, fontFamily: font || undefined, fontSize: 13, cursorBlink: true, scrollback: 5000 });
+      create(elem, theme, font, size) {
+        const t = new T({ theme, fontFamily: font || undefined, fontSize: size || 13, cursorBlink: true, scrollback: 5000 });
         const fit = new Fit();
         t.loadAddon(fit);
         t.open(elem);

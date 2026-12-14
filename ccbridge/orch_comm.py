@@ -128,21 +128,24 @@ def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_
 
 
 def send(to, text, *, re=None, urgent=False, from_ve=False, why=None):
-    """`orch msg`: from the caller's identity (workers and `unknown` refused). -> the stored message. `from_ve`
+    """`orch msg`: from the caller's identity (workers, `unknown`, a plain Overview refused). -> the message. `from_ve`
     (`--from-ve`): marked as Ve's words (`ve_relay`, from the Overview pane) only when `overview_relay`'s guard
-    passes; else sent as plain information and `why["why"]` tells why (the guard never makes a refused send pass)."""
+    passes; else plain information, `why["why"]` tells why (never makes a refused send pass; Overview: refused)."""
     if re is not None and find(re) is None:
         raise OrchestratorError(f"refused: no message {re!r} to answer")
     if not from_ve:
-        return append(orch_ident.require(), to, text, re=re, urgent=urgent)
+        return append(orch_ident.require_sender(), to, text, re=re, urgent=urgent)
     from . import overview_relay
     to, text = check_to(to), check_text(text)
     orch_base.refuse_inside_worker()
 
-    def one(vr):
+    def one(vr):                        # a failed guard: plain information, never the Overview pane's own text
         if vr and orch_ident.whoami()[2] != "worker":
             return append(overview_relay.FROM, to, text, re=re, urgent=urgent, ve_relay=vr)
-        return append(orch_ident.require(), to, text, re=re, urgent=urgent)
+        if orch_ident.require() == orch_ident.OVERVIEW:
+            raise OrchestratorError("refused: --from-ve, but not Ve's typed words (%s); the Overview pane only relays "
+                                    "Ve's own words" % (overview_relay.check(text, to)[1] or "a worker runs above"))
+        return append(orch_ident.require_sender(), to, text, re=re, urgent=urgent)
     m, reason = overview_relay.relay(text, to, one)
     if why is not None:
         why["why"] = reason if m.get("ve_relay") else (reason or "a worker runs above this caller")

@@ -11,6 +11,7 @@ from .runner import beacon_env
 
 
 WORKER_OPEN = ("todo", "in_progress")
+REQBG_VAR = "CCBRIDGE_REQBG_RUN"   # a REQ background run's processes (`reqbg_proc.main`): a refusal, never a pass
 OUTSIDE = frozenset()   # pids `job_linked` never looks past (in-process only: the test suite's own ancestors, conftest)
 
 
@@ -27,6 +28,13 @@ def refuse_inside_worker():
     """The orchestrator's commands act for Ve; a Claude Code session (the worker) must not reach them. A kill tag (a
     job's, a ledger helper's, a verify's) refuses with or without CLAUDECODE, which `ledgerio.helper_env` and
     `runner.child_env` drop. Only a pane (`_orchestrator_pane`) passes with either."""
+    if os.environ.get(REQBG_VAR):        # set for a run's ARGV by its wrapper: refuses on presence, grants nothing
+        raise OrchestratorError(f"refused: {REQBG_VAR} is set, so this runs under a REQ background run (`ccbridge req "
+                                "bg`); the orchestrator's commands are not for it")
+    from . import reqbg_proc
+    if reqbg_proc.confined():            # P6: a run's sandbox, inherited by every descendant however detached
+        raise OrchestratorError("refused: this process runs in a REQ background run's sandbox (`ccbridge req bg`), so "
+                                "a Eureka's script chose it; the orchestrator's commands are not for it")
     guarded = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR)
     found = [v for v in guarded if os.environ.get(v)]
     if found and (set(found) - {"CLAUDECODE", proctree.TAG_VAR} or not _orchestrator_pane()):
@@ -39,6 +47,11 @@ def refuse_inside_worker():
     if plain is None or job_linked(plain):
         raise OrchestratorError("refused: this process descends from a ccbridge job's runner (or `ps` failed: "
                                 "retry), so it is a worker's; the orchestrator's commands are not for the worker")
+    # P5 (REQ bg): a `req bg` run's processes carry no kill tag, no CLAUDECODE and no pane host, yet a Eureka chose
+    # their argv: they are recognised by the wrapper's command line on the ppid chain or the session / group it leads.
+    if reqbg_linked(plain):
+        raise OrchestratorError("refused: this process runs under a REQ background run (`ccbridge req bg`), so a "
+                                "Eureka's script chose it; the orchestrator's commands are not for it")
 
 
 def _is_runner(text):
@@ -49,17 +62,36 @@ def _is_runner(text):
     return bool(sep and path.strip())
 
 
+def _is_reqbg(text):
+    """A REQ background run's wrapper (`reqbg_proc.spawn`: `<python> [flags] -m ccbridge.reqbg_proc RID ...`), of any
+    home: a python's own `-m` argument among its first words; no path compared (`rg -m ccbridge.reqbg_proc`: none)."""
+    words = text.split()[:6]
+    if not words or not os.path.basename(words[0]).lower().startswith("python"):
+        return False
+    return any(w == "-m" and words[i + 1:i + 2] == ["ccbridge.reqbg_proc"] for i, w in enumerate(words))
+
+
+def reqbg_linked(plain, start=None):
+    """`job_linked` for a REQ background run's wrapper: on our ppid chain, or leading our session / group (the wrapper
+    is its run's session leader, `stopall_bg.OS.spawn`), so a grandchild whose parent exited is still linked."""
+    return _linked(plain, _is_reqbg, start)
+
+
 def job_linked(plain, start=None):
-    """True when this process descends from a live job runner (of any home) by a link that needs no environment (P10:
-    macOS `ps -E` / KERN_PROCARGS2 hide the environment of platform binaries such as /bin/sh, so a kill-tagged `sh`
-    shows no tag): a process on the ppid chain from `start` (default: our parent) is a job runner (by its command
-    line), or our session / process group, or a chain process's group, is led by a runner or a runner's child
-    (`runner.py` starts the child with `start_new_session`; a process that left the chain by a double fork keeps that
-    session and group unless it calls setsid). `plain`: {pid: (ppid, pgid, start, command)} of a `ps` without -E.
+    return _linked(plain, _is_runner, start)
+
+
+def _linked(plain, is_top, start=None):
+    """True when this process descends from a live job runner (`is_top`: its command line test; any home) by a link that
+    needs no environment (P10: macOS `ps -E` / KERN_PROCARGS2 hide the environment of platform binaries such as /bin/sh,
+    so a kill-tagged `sh` shows no tag): a process on the ppid chain from `start` (default: our parent) is a job runner
+    (by its command line), or our session / process group, or a chain process's group, is led by a runner or a runner's
+    child (`runner.py` starts the child with `start_new_session`; a process that left the chain by a double fork keeps
+    that session and group unless it calls setsid). `plain`: {pid: (ppid, pgid, start, command)} of a `ps` without -E.
     Limit: a fully detached daemon (setsid + reparented to launchd + `env -i`) keeps no link."""
 
     def runner(p):
-        return p in plain and _is_runner(plain[p][3])
+        return p in plain and is_top(plain[p][3])
 
     chain, p = [], os.getppid() if start is None else start
     while p in plain and p > 1 and p not in chain and p not in OUTSIDE:

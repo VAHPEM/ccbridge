@@ -144,6 +144,10 @@ def cmd_req_show(args):
         print(f"ack {a.get('at')}: " + (f"task {a['task']}" if a.get("task") else "none") + f": {a.get('why')}"
               + (f"; no follow-up: {a['no_follow_up']}" if a.get("no_follow_up") else ""))
     for h in d.get("history") or []:
+        if h.get("bg"):          # a background run's change (`orch_reqbg.after`)
+            print(f"  {h.get('at')} run {h.get('run')}: {h['bg']} by {h.get('by')} {h.get('why') or ''}".rstrip()
+                  + (f" (Ve: \"{h['ve_words']}\")" if h.get("ve_words") else ""))
+            continue
         print(f"  {h.get('at')} {h.get('from')} -> {h.get('to')} ({h.get('actor')}) {h.get('why') or ''}".rstrip())
     print(f"dir: {d['dir']} · files: {', '.join(d['files'])}")
 

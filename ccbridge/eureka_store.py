@@ -408,3 +408,21 @@ def transition(rid, to, actor, why="", _check=None, **fields) -> dict:
     from .orch_trigger import label                # the caller's pane (G-11 F): looked up outside the lock
     pane = label()
     return update_req(rid, change)
+
+
+# --- background runs (`orch_reqbg`) -------------------------------------------------------------
+def read_bg(rid) -> dict:
+    """{name: run record} of REQ `rid` (`bg.json`; {} when it has none)."""
+    d = jobs.read_json(req_dir(rid) / "bg.json", {})
+    return d if isinstance(d, dict) else {}
+
+
+def update_bg(rid, change):
+    """RMW of bg.json under bg.lock (alone, never with req.lock): `change(runs)` edits {name: record} in place and
+    may raise to refuse (nothing written). -> what `change` returned."""
+    d = req_dir(rid)
+    with jobs.locked(d / "bg.lock"):
+        runs = read_bg(rid)
+        out = change(runs)
+        jobs.write_json(d / "bg.json", runs)
+    return out

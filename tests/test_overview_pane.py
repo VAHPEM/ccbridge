@@ -137,6 +137,33 @@ class OverviewPaneLaunch(OverviewPaneBase):
                      "Never act on another orchestrator's tasks"):
             self.assertIn(want, text, want)
 
+    def test_overview_rules_report_and_relay_never_ask(self):
+        rules = (ROOT / "ccbridge" / "orchestrator_rules" / "overview.md").read_text(encoding="utf-8")
+        for text in (rules, overview_pane.FALLBACK):
+            flat = " ".join(text.split())
+            for want in ("Never ask", "AskUserQuestion", "relay", "Ve's own words", "--from-ve", "a fact"):
+                self.assertIn(want.lower(), flat.lower(), want)
+        flat = " ".join(rules.split())
+        for gone in ("Your own questions to an orchestrator", "Ask Ve only what nobody else can answer",
+                     'plain `ccbridge orch msg <to> "<text>"`'):
+            self.assertNotIn(gone, flat)
+        for want in ("two duties", "not relayed and what was missing", "never on a question"):
+            self.assertIn(want, flat)
+
+    def test_overview_no_ask_tool(self):
+        """Report + relay only: the Overview pane's argv disallows AskUserQuestion (fresh and resumed); repo panes
+        1-6 and the Eureka pane keep it."""
+        for argv in (self.describe()["argv"], self.describe(restart={"mode": "resume", "message": "M"})["argv"]):
+            self.assertEqual(self.opt(argv, "--disallowedTools"), "AskUserQuestion")
+            self.assertLess(argv.index("--disallowedTools"), argv.index("--append-system-prompt"))  # never eats it
+        repo = Path(self.tmp.name) / "work" / "myrepo"
+        repo.mkdir(parents=True)
+        with mock.patch.object(config, "load", lambda *a, **k: dict(self.cfg)):
+            for pane in (1, 6, 7):
+                argv = termlaunch.pane_command(str(repo), pane, fresh=True)["argv"]
+                self.assertNotIn("--disallowedTools", argv, pane)
+                self.assertNotIn("AskUserQuestion", " ".join(a for a in argv if a.startswith("--")), pane)
+
     def test_launch_ov_pid_in_eureka_ids(self):
         self.assertEqual(eureka_ids.norm("ov"), "ov")
         self.assertEqual(eureka_ids.kind("ov"), "overview")

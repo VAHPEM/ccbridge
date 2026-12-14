@@ -15,6 +15,8 @@ record: every cookie stops working at once, and the board server closes every op
 check (`webterm.bridge`, R2 A05). Sliding renewal (`renew`): a browser login used on an authenticated `/api/term/*`
 request gets its record's expiry moved to now + MAX_AGE and the same cookie re-sent, at most once per RENEW_EVERY;
 never a `fixed` (one-shot) login, an expired, revoked, other-secret or other-port one. Every comparison is `hmac.compare_digest` on bytes.
+A remote device's login (`webremote`, G-16) is the same record + `dev` (the device's digest, `termdevice`); its
+cookie is `Path=/; Secure` and `revoke_device` drops its records.
 Browsers send a 127.0.0.1 cookie to every port (RFC 6265 8.5): another local server Ve's browser visits can still
 receive it; the port in the name and logout / rotate limit that, they do not prevent it. With sliding renewal a
 leaked value that keeps being used never expires: only logout / rotate bound it (the 30 days bound only an unused one).
@@ -149,17 +151,19 @@ def revoke_all():
     _logins(lambda doc: {})
 
 
-def new_login(port, secret, ttl=None):
+def new_login(port, secret, ttl=None, dev=None):
     """A fresh cookie value for `port`, recorded server-side (expired records pruned, at most MAX_LOGINS kept).
     `ttl` (seconds): a one-shot login (the CLI's, `eureka_pane`) that lives that long and drops no other record, so
     it never evicts a browser login; it has the soonest expiry, so a later browser login evicts it first. Its record
-    is marked `fixed`: `renew` never extends it."""
+    is marked `fixed`: `renew` never extends it. `dev`: a remote device's digest (`termdevice`), kept in the record."""
     value, now = secrets.token_hex(32), time.time()
 
     def add(doc):
         live = {k: v for k, v in doc.items() if _exp(v) > now}
         live[_digest(value)] = {"port": int(port), "exp": now + (MAX_AGE if ttl is None else float(ttl)),
                                 "fp": _fingerprint(secret)}
+        if dev:
+            live[_digest(value)]["dev"] = dev
         if ttl is not None:
             live[_digest(value)]["fixed"] = True
             return live
@@ -178,20 +182,31 @@ def revoke(value):
     _logins(lambda doc: {k: v for k, v in doc.items() if k != dv})
 
 
-def login_cookie(given, port):
-    """given (the login body's secret) -> the Set-Cookie value of a new login on `port` when it equals the current
-    secret (constant time, one read of the file), else None (also without a secret file)."""
+def revoke_device(dev):
+    """Drop every login record minted for remote device `dev` (`termdevice.revoke`)."""
+    _logins(lambda doc: {k: v for k, v in doc.items() if not (isinstance(v, dict) and v.get("dev") == dev)})
+
+
+def secret_ok(given):
+    """given == the current secret (constant time) -> the secret, else None."""
     want = read_secret()
     if not want or not isinstance(given, str) or not SECRET_RE.fullmatch(given):
         return None
-    if not hmac.compare_digest(given.encode("ascii"), want.encode("ascii")):
-        return None
-    return _set_cookie(port, new_login(port, want))
+    return want if hmac.compare_digest(given.encode("ascii"), want.encode("ascii")) else None
 
 
-def _set_cookie(port, value):
+def login_cookie(given, port, dev=None):
+    """given (the login body's secret) -> the Set-Cookie value of a new login on `port` when it equals the current
+    secret (constant time, one read of the file), else None (also without a secret file). `dev`: a remote device's
+    login (cookie `Path=/; Secure`: every board route over Tailscale Serve needs it, `webremote`)."""
+    want = secret_ok(given)
+    return _set_cookie(port, new_login(port, want, dev=dev), remote=bool(dev)) if want else None
+
+
+def _set_cookie(port, value, remote=False):
     """The Set-Cookie value for cookie `value` on `port` (a login and its renewals send the same attributes)."""
-    return f"{cookie_name(port)}={value}; HttpOnly; SameSite=Strict; Path=/api/term; Max-Age={MAX_AGE}"
+    where = "Path=/; Secure" if remote else "Path=/api/term"
+    return f"{cookie_name(port)}={value}; HttpOnly; SameSite=Strict; {where}; Max-Age={MAX_AGE}"
 
 
 def _due(doc, value, port, fp, now):
@@ -226,13 +241,13 @@ def renew(value, port):
         k = _due(doc, value, port, fp, now)
         if k is not None:
             doc[k] = dict(doc[k], exp=now + MAX_AGE)
-            done.append(k)
+            done.append(bool(doc[k].get("dev")))
         return doc
     try:
         _logins(extend)
     except OSError:                                        # best effort: the request itself is still answered
         return None
-    return _set_cookie(port, value) if done else None
+    return _set_cookie(port, value, remote=done[0]) if done else None
 
 
 def cookies(header, port):
@@ -247,12 +262,17 @@ def cookies(header, port):
 
 def session(header, port):
     """-> the cookie value of a live login on `port` in the Cookie header, or None. Constant time per comparison."""
+    return live(header, port)[0]
+
+
+def live(header, port):
+    """-> (cookie value, its record) of a live login on `port` in the Cookie header, or (None, None)."""
     want = read_secret()
     if not want:
-        return None
+        return None, None
     fp, now = _fingerprint(want).encode("ascii"), time.time()
     records = _logins()
-    found = None
+    found = (None, None)
     for v in cookies(header, port):
         if not COOKIE_RE.fullmatch(v):
             continue
@@ -262,7 +282,7 @@ def session(header, port):
                 continue
             if hmac.compare_digest(dv, k.encode("ascii")) and rec.get("port") == int(port) \
                     and _exp(rec) > now and hmac.compare_digest(str(rec.get("fp")).encode(), fp):
-                found = v
+                found = (v, rec)
     return found
 
 

@@ -3,7 +3,7 @@
 `cli_parser.build_parser` calls `add_overview_parsers`."""
 import argparse
 
-from .cli_overview import cmd_overview, cmd_overview_watch
+from .cli_overview import cmd_overview, cmd_overview_restart, cmd_overview_watch
 
 
 def add_overview_parsers(sub):
@@ -21,3 +21,5 @@ def add_overview_parsers(sub):
     w.add_argument("--interval", type=float, default=30, metavar="SECONDS")
     w.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     w.set_defaults(fn=cmd_overview_watch)
+    r = osub.add_parser("restart", help="restart the open Overview pane in a NEW conversation (the page's Restart)")
+    r.set_defaults(fn=cmd_overview_restart)

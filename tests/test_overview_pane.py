@@ -473,3 +473,49 @@ def test_overview_context_restart_threshold(env, monkeypatch):
                         got.append((rec["pane"], mode, kw["extra"]["trigger"])) or {"mode": mode})
     assert termrestart.check_pane(d, cfg) == "restarted"
     assert got == [("ov", "summary", "context")]
+
+
+def _open_pane():
+    d = overview_ids.pane_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "state.json").write_text("{}")
+
+
+def test_overview_restart_new_conversation_no_resume_first_message(env, monkeypatch):
+    _open_pane()
+    first = overview_pane.command(resume=True)                 # stores a conversation: a resume would use it
+    sid = first[first.index("--session-id") + 1]
+    calls, logged = [], []
+    monkeypatch.setattr(termsess, "stop", lambda k, p: None)
+    monkeypatch.setattr(termsess, "replay", lambda k, p: b"")
+    monkeypatch.setattr(termsess, "start", lambda k, rp, pane, **kw: calls.append(kw) or "running")
+    monkeypatch.setattr(termrestart, "log", logged.append)
+    assert overview_pane.server_restart("page") == "running"
+    spec = calls[0]["restart"]
+    assert spec == {"mode": "summary", "handoff": None}
+    assert b"new conversation" in calls[0]["prelude"] and logged[0]["mode"] == "new"
+    argv = termlaunch.describe(str(overview_ids.home(create=True)), "ov", restart=spec)["command"]["argv"]
+    assert "--resume" not in argv and argv[-1] == overview_pane.FIRST
+    assert argv[argv.index("--session-id") + 1] != sid
+
+
+def test_overview_restart_new_conversation_cli_refuses_worker_and_maps_pane_error(env, monkeypatch, capsys):
+    from ccbridge import cli
+    monkeypatch.setattr(cli.orchestrator, "refuse_inside_worker", lambda: None)
+    got = []
+    monkeypatch.setattr(overview_pane, "server_restart", lambda by="page": got.append(by) or "running")
+    assert cli.main(["overview", "restart"]) == 0 and got == ["cli"]
+    assert "running" in capsys.readouterr().out
+
+    def boom(by="page"):
+        raise overview_pane.PaneError("the Overview pane is not open: open it from the Overview tab")
+    monkeypatch.setattr(overview_pane, "server_restart", boom)
+    assert cli.main(["overview", "restart"]) == 2
+    assert "not open" in capsys.readouterr().out
+
+    def worker():
+        raise orch_base.OrchestratorError("not for the worker")
+    monkeypatch.setattr(cli.orchestrator, "refuse_inside_worker", worker)
+    got.clear()
+    monkeypatch.setattr(overview_pane, "server_restart", lambda by="page": got.append(by) or "running")
+    assert cli.main(["overview", "restart"]) == 2 and got == []

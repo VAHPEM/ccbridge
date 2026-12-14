@@ -14,8 +14,8 @@ Rules: `orchestrator_rules/overview.md`, read at every launch; missing / empty -
 
 Board side (`webterm_overview`, after the cookie / token / Origin checks): `server_open()` = `termsess.start` of the
 pane (idempotent: one host; a stored conversation resumes with REARM), `server_close()` = `termsess.forget`,
-`server_restart(by)` = stop + start with the same conversation, its old output first and REARM as first message.
-Opened by the web tab (op open), never by `tick`. A rules change (`termrestart`, mode new) starts a new conversation:
+`server_restart(by)` = stop + start in a NEW conversation (FIRST, no `--resume`, no handoff), its old output first.
+Opened by the web tab (op open), never by `tick`. A rules change (`termrestart`, mode new) starts a new conversation too:
 FIRST, no `--resume` (its history in the old style would be copied; `watch.json` keeps what was reported). Standard
 library only."""
 import json
@@ -138,7 +138,8 @@ def server_close():
 
 
 def server_restart(by="page"):
-    """Stop the open pane and start it again with the same conversation, its old output first, REARM first.
+    """Stop the open pane and start it in a NEW conversation (the spec of termrestart's mode "new": new session id,
+    FIRST as the only message, no `--resume`, no handoff), its old output first.
     -> "running" | "exited"; PaneError (nothing changed) when it is not open, Stop all holds, or one runs already."""
     from . import stopall, termrestart
     key, home, pane = overview_ids.key(), str(overview_ids.home(create=True)), overview_ids.PID
@@ -153,11 +154,11 @@ def server_restart(by="page"):
                 raise PaneError(stopall.line() or "Stop all")
             rec, asked = termrestart._json(d / "started.json"), termrestart._asked(d)
             termsess.stop(key, pane)
-            state = termsess.start(key, home, pane, restart={"mode": "resume", "message": rearm(BY[by])},
+            state = termsess.start(key, home, pane, restart={"mode": "summary", "handoff": None},
                                    asked=asked,
-                                   prelude=termsess.replay(key, pane) + termrestart._sep("Restart", "same conversation"))
+                                   prelude=termsess.replay(key, pane) + termrestart._sep("Restart", "new conversation"))
             termrestart.log({"at": time.time(), "repo": home, "pane": pane, "reason": BY[by], "old": rec.get("rules"),
-                             "new": termrestart._json(d / "started.json").get("rules"), "mode": "resume",
+                             "new": termrestart._json(d / "started.json").get("rules"), "mode": "new",
                              "context_tokens": None})
             return state
     finally:

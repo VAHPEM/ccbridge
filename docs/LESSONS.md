@@ -1633,3 +1633,8 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** reading a failed merge batch after a Mac reboot as a bug.
 - **Showed up:** a reboot (14 Dec 15:33) killed merge batch b307; the queue runner restarted by itself and re-ran it.
 - **Now:** after a reboot, look at the queue (`ccbridge merge status`) before re-enqueueing; the rerun needs nothing from you.
+- **Trap:** a fix that applies only on the next rules change.
+- **Showed up:** after the new-conversation restart merged, the running Overview conversation kept its old style, and the tab
+  Restart and close + open both resumed it, so nothing could give it a new conversation.
+- **Now:** the Restart (page and `ccbridge overview restart`) starts a new conversation; tests named
+  `restart_new_conversation` in `tests/test_overview_pane.py`.

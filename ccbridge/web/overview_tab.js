@@ -243,7 +243,7 @@
       p.checking = true;
       paint(p);
       let ok = false;
-      try { ok = await ask("Restart the Overview pane now? A turn that runs is cut off; the conversation continues.", "Restart"); }
+      try { ok = await ask("Restart the Overview pane now? A turn that runs is cut off; it starts a new conversation.", "Restart"); }
       finally { p.checking = false; if (alive(p)) paint(p); }
       if (!ok || !alive(p) || p.busy) return;
       setBusy(true);

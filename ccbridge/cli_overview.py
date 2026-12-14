@@ -5,7 +5,7 @@ watch` (for Monitor; docs/overview.md "Contract: feed"). The watch writes its cu
 import json
 import time
 
-from . import config, orchestrator, overview_feed, overview_watch
+from . import config, orchestrator, overview_feed, overview_pane, overview_watch
 from .orch_owner import age
 
 
@@ -69,3 +69,16 @@ def cmd_overview_watch(args):
         return 0
     finally:
         fh.close()
+
+
+def cmd_overview_restart(args):
+    """The Overview tab's Restart from the CLI: a NEW conversation (overview_pane.server_restart). Exit 2 + the text
+    when it is not open, Stop all holds, or one restart runs already."""
+    orchestrator.refuse_inside_worker()     # it stops and starts a pane: the orchestrator's call
+    try:
+        state = overview_pane.server_restart("cli")
+    except overview_pane.PaneError as e:
+        print(str(e))
+        return 2
+    print(f"Overview pane restarted in a new conversation: {state}")
+    return 0

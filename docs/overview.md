@@ -151,6 +151,8 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
 
 **CLI** (`cli_parser_overview.py`; `refuse_inside_worker` like `watch`):
 - `ccbridge overview [--json] [--hours H]`: cards then events, one line each; `--json` = `build()` as JSON. Read-only.
+- `ccbridge overview restart`: the tab's Restart from the CLI (orchestrator only): stops the open pane and starts it in a
+  NEW conversation; prints the state, exit 2 + the text when not open / Stop all / already restarting.
 - `ccbridge overview watch [--interval S=30] [--once] [--rounds N (hidden)]`: for Monitor, or with `--once` for the
   Bash tool's `run_in_background` (below). Each round: `build()`, take events
   whose id is not in the cursor's `seen`, then:
@@ -215,8 +217,10 @@ files; one `ps`. The 5 s cache keeps board polls (every 5 s) at one build per wi
   separator "rules updated ...; pane restarted (new conversation)") starts a **new conversation**: a new session id,
   `FIRST` as its only message (start the watch, then at most 3 lines on what is running, plan short name + title, no
   ids), no `--resume`, no handoff fork, whatever its context size: a resumed history in the old style was copied by
-  the model, and the pane keeps nothing worth carrying (`watch.json` holds what was reported). Its context-threshold
-  restart, Ve's Stop / Start / Restart, boot restore and a rename keep their modes; repo panes and Eureka unchanged.
+  the model, and the pane keeps nothing worth carrying (`watch.json` holds what was reported). Ve's **Restart** (the tab's button,
+  `overview_pane.server_restart`; CLI `ccbridge overview restart`, orchestrator only, exit 2 + the text when the pane
+  is not open / Stop all / a restart runs) does the same (log mode `new`; close + open and boot restore still resume).
+  Its context-threshold restart, Ve's Stop / Start, boot restore and a rename keep their modes; repo panes and Eureka unchanged.
 
 ## Contract: relay
 

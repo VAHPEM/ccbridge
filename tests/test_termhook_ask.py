@@ -820,6 +820,24 @@ class TestStopBlock(TermBase):
         self.assertEqual(self.stop(), b"")
         self.assertEqual(self.act(), ("idle", "asked"))
 
+    def test_overview_stop_hook_never_blocks(self):
+        """The Overview pane (started.json "pane" = its id, written by `termsess.start`) never asks and has no
+        AskUserQuestion: a turn listing what waits for Ve is never refused (no REASON, no NO_QUESTION line needed); its
+        idle / busy state is still recorded and it is never marked "asked". A repo pane with the same text still blocks."""
+        from ccbridge import eureka_ids
+        self.assertEqual(eureka_ids.norm(eureka_ids.OVERVIEW), "ov")
+        (self.d / "started.json").write_text(json.dumps({"pane": "1", "model": "opus"}))
+        self.assertEqual(json.loads(self.stop())["decision"], "block")     # repo pane: today's behaviour
+        (self.d / "activity.json").unlink()
+        (self.d / "started.json").write_text(json.dumps({"pane": eureka_ids.OVERVIEW, "model": "sonnet"}))
+        self.run_hook({}, "prompt")
+        self.assertEqual(self.act()[0], "busy")
+        for text in (REPORTED, "Ve muốn mình làm gì tiếp?", "Đang chờ Ve:\n- duyệt merge của ccbridge P64"):
+            self.assertEqual(self.stop(text), b"", text)
+            self.assertEqual(self.act(), ("idle", None), text)    # a wait for Ve is a fact: no "asked" badge
+        self.assertEqual(self.stop(transcript_path=self.transcript(self.USER, self.SAYS)), b"")
+        self.assertEqual(self.act(), ("idle", None))
+
     def test_stop_block_survives_bad_input(self):
         for raw in (b"", b"not json", b"[1]", b"\xff\xfe", b'{"hook_event_name": "Stop", "last_assistant_message": 5}',
                     b'{"hook_event_name": "Stop", "transcript_path": "/nonexistent"}',

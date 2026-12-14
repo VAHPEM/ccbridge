@@ -20,16 +20,17 @@ Waiting for Ve (`ask`, with `ask_at`: the board's marker and macOS notification,
 AskUserQuestion: "question", waiting) / `askdone` (its PostToolUse: answered, busy again) | `perm` (Notification
 `permission_prompt`: "permission") | `elicit` (`elicitation_dialog` / `elicitation_url_dialog`: "elicitation") |
 `stop`: "asked" when the turn's last assistant text asks Ve something in plain text or ends with an open list of things
-waiting for Ve (`asked`, `plain_question`, `wait_list`: only
-that message, read from the end of `transcript_path`, bounded; only the boolean is kept, never text), else none. A
-turn that simply ended waits for nothing. A `perm` while a question is open is that dialog's own notification: it stays
-the same question. `prompt` / `start` clear it, `idle` keeps only "asked" (Esc on a dialog); a key that answers a
-permission / input dialog, or a sent line (input.json), clears it on the reader's side (`termwait`). The first
-`start` of a session ccbridge restarted by itself takes over the old one's "asked" (started.json `asked_at`).
+waiting for Ve (`asked`, `plain_question`, `wait_list`: only that message, read from the end of `transcript_path`,
+bounded; only the boolean is kept, never text), else none. A turn that simply ended waits for nothing. A `perm` while
+a question is open is that dialog's own notification: it stays the same question. `prompt` / `start` clear it, `idle`
+keeps only "asked" (Esc on a dialog); a key that answers a permission / input dialog, or a sent line (input.json),
+clears it on the reader's side (`termwait`). The first `start` of a session ccbridge restarted by itself takes over
+the old one's "asked" (started.json `asked_at`).
 A question in plain text may not end a turn (`blocks`): the Stop hook then prints `{"decision": "block", "reason":
 REASON}`, its only output ever, and Claude asks again with AskUserQuestion; the turn goes on, so the pane stays busy.
 Never twice in a row (`stop_hook_active`), not for a turn that used AskUserQuestion, not for StopFailure, not in the
-Eureka pane (role.json: it asks through `req ask`): there the question only marks the pane "asked".
+Eureka pane (role.json: it asks through `req ask`): there the question only marks the pane "asked"; never in the
+Overview pane (started.json "pane" "ov", `eureka_ids.OVERVIEW`, `termsess.start`: never asks, no dialog, no "asked").
 `blocked`: when this hook refused a Stop of the current turn, until the next prompt or AskUserQuestion. The next Stop of
 that turn marks the pane "asked" whatever its text says (Claude may restate the choice in words no rule knows), unless
 its last line is NO_QUESTION, which REASON asks for when Claude was not asking: a wrong block leaves no false badge.
@@ -153,8 +154,7 @@ def typed(path, payload, last, now=None):
 
 
 def _text(entry):
-    """The text of a transcript line's assistant message, "" when it has none (tool use only), None if no
-    assistant line; False for a user prompt (not a tool result): the turn began there."""
+    """An assistant line's text ("" if tool use only); False: a user prompt, no tool result (turn start); else None."""
     if not isinstance(entry, dict):
         return None
     msg = entry.get("message") if isinstance(entry.get("message"), dict) else {}
@@ -172,8 +172,7 @@ def _text(entry):
 
 
 def _rules():
-    """The module `termask`, loaded only when a turn ends (`-I` keeps ccbridge's folder off sys.path, so by its path),
-    or None when it cannot be loaded."""
+    """The module `termask`, loaded by its path (`-I`) only when a turn ends, or None when it cannot be loaded."""
     global _termask
     if _termask is None:
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "termask.py")
@@ -310,19 +309,20 @@ def blocks(d, payload):
     """Must this Stop be refused, so that Claude asks with AskUserQuestion (see the module docstring)? Never raises."""
     try:
         return (payload.get("hook_event_name") == "Stop" and not payload.get("stop_hook_active") and not
-                os.path.exists(os.path.join(d, "role.json")) and asked(payload) and not used_dialog(d, payload))
+                os.path.exists(os.path.join(d, "role.json")) and _started(d).get("pane") != "ov" and asked(payload)
+                and not used_dialog(d, payload))
     except Exception:  # noqa: BLE001 - a bug here must never keep a turn from ending
         return False
 
 
-def _carried(d):
-    """`asked_at` of started.json: the question the session before an automatic restart ended with, or None."""
+def _started(d):
+    """started.json (`termsess.start`: pane id, `asked_at` the session before an automatic restart ended with) or {}."""
     try:
         with open(os.path.join(d, "started.json")) as fh:
-            at = json.load(fh).get("asked_at")
-    except (OSError, ValueError, AttributeError, RecursionError):
-        return None
-    return at if _is_time(at) else None
+            doc = json.load(fh)
+        return doc if isinstance(doc, dict) else {}
+    except (OSError, ValueError, RecursionError):
+        return {}
 
 
 def _is_time(x):
@@ -371,15 +371,15 @@ def _ask(d, event, doc, payload, now):
     if event in ASKS:
         return ASKS[event], now
     if event == "start" and not doc and payload.get("source") != "clear":
-        at = _carried(d)
-        return ("asked", at) if at else (None, None)
+        at = _started(d).get("asked_at")
+        return ("asked", at) if _is_time(at) and at else (None, None)
     if event == "stop":
         if doc.get("blocked") and _goes_on(payload):
             if _cleared(doc, payload):
                 return None, None
             return "asked", now                   # told to use AskUserQuestion, it did not: the question is still open
         try:
-            yes = asked(payload)
+            yes = _started(d).get("pane") != "ov" and asked(payload)   # the Overview never asks: facts only
         except Exception:  # noqa: BLE001 - the hook only observes: never fails a turn
             yes = False
         return ("asked", now) if yes else (None, None)

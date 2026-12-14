@@ -103,7 +103,7 @@ DEFAULTS = {
         "labhand": ["labhand/remote.py", "labhand/jobs.py", "labhand/safety.py", "labhand/output.py", "beacon/gate.py", "beacon/hooks.py", "beacon/ledger.py"]},
     "orphan_app_silence_min": 60, "orphan_boot_grace_min": 45, "orphan_pane_silence_min": 120,  # orch_owner (REQ-35)
     "recover_after_boot": True, "recover_max_in_row": 1, "recover_net_wait_s": 600,  # restart recovery: recover pass
-    "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
+    "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
     "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "remote_host": "",   # G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup

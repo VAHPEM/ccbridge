@@ -8,7 +8,9 @@ this boot is settled) and `ccbridge recover [--dry-run]`.
 
 - **Lost**: a task's last job (or a bare `claude` job) whose meta says starting / running, `Job.status()` "lost", and
   started before this boot (`bootinfo.boot_ts()`; None: could not look, nothing is decided). A job lost without a
-  restart keeps today's attention line.
+  restart keeps today's attention line. Also a last job the shutdown cut (`recover_jobs.interrupted_before`: recorded
+  `stopped`, why `interrupted`, no `stop.requested`, not stopped by Stop all, ended within `recover_interrupt_window_s`
+  before the boot): resumed the same way.
 - **Claim** under the task's flock: `task.json.recover = {job, boot, ts, pid, n, started, capped, result}`; the same
   lost job is never claimed twice. A lost job that is the one the previous recovery started: `n + 1`; past
   `recover_max_in_row`: `capped`, one attention line, not resumed.
@@ -162,7 +164,7 @@ def _pass(cfg, bt, source):
     if source in ("boot", "cli"):
         out += orch_merge.merge_tick()          # an interrupted merge batch gets its runner now
     d = _first_sight(cfg, bt, _now())
-    cands, done = collect(bt)
+    cands, done = collect(bt, cfg)
     cands = _order(cands, cfg)
     results = {e["task"]: e for e in done}
     resumed = sum(1 for e in (_mine(d, bt) or {}).get("jobs") or [] if _counts(e.get("result")))
@@ -268,7 +270,7 @@ def _dry(cfg, bt):
     why, go = hold_state(d, bt, t)
     if why is None and _num(d.get("hold_until")) is None and not go:
         why = f"hold window until {_hhmm(t + float(cfg.get('boot_hold_min', HOLD_MIN)) * 60)} (first pass)"
-    cands, done = collect(bt)
+    cands, done = collect(bt, cfg)
     out = [f"recover --dry-run: boot {_iso(bt)}" + (f"; waits: {why}" if why else "")]
     for c in _order(cands, cfg):
         hw = _health(c, cfg)

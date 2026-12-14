@@ -175,6 +175,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** after a restart on 29 Nov the jobs read `lost` on the board; the worktrees kept their edits.
 - **Rule:** resume from the ledger with `ccbridge task continue <task> --note ...`. The board comes back by itself
   through the login LaunchAgent (`ccbridge autostart install`), tested across a real reboot on 29 Nov.
+- **Second trap:** a normal restart is not a crash: macOS signals the runners, they record `stopped` / `interrupted`
+  seconds before the boot, and a "recorded end wins" rule took them for stopped on purpose (14 Dec, two tasks).
+  Only `stop.requested` tells a wanted stop apart; the recover pass now resumes the rest (`interrupted_before`).
 
 ## The fake DOM is not a browser
 - **Trap:** taking a green web test as proof that a UI change works in Chrome.

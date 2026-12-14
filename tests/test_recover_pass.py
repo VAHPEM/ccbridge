@@ -284,10 +284,10 @@ def test_recover_pass_two_concurrent_runs_one_says_running(env, monkeypatch):
     inside, release, res = threading.Event(), threading.Event(), {}
     real = recover.collect
 
-    def slow(bt):
+    def slow(bt, cfg=None):
         inside.set()
         release.wait(10)
-        return real(bt)
+        return real(bt, cfg)
     monkeypatch.setattr(recover, "collect", slow)
     th = threading.Thread(target=lambda: res.setdefault("a", run(env)))
     th.start()

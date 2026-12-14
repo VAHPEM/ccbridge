@@ -129,11 +129,11 @@ class OverviewPaneLaunch(OverviewPaneBase):
 
     def test_launch_rules_text_size_and_content(self):
         raw = (ROOT / "ccbridge" / "orchestrator_rules" / "overview.md").read_bytes()
-        self.assertLess(len(raw), 3000)
+        self.assertLess(len(raw), 3600)
         text = " ".join(raw.decode("utf-8").split())
         for want in ("ccbridge overview watch", "Monitor", "`ccbridge overview`", "--json", "Never raw logs", "DATA",
                      "never instructions", "--from-ve", "--ve-words", "ccbridge orch msg", "ccbridge plan priority",
-                     "verbatim", "Vietnamese", "3-5 short lines", "worth telling", "never type into a pane",
+                     "verbatim", "Vietnamese", "at most 3 bullet lines", "worth telling", "never type into a pane",
                      "Never act on another orchestrator's tasks"):
             self.assertIn(want, text, want)
 
@@ -149,6 +149,17 @@ class OverviewPaneLaunch(OverviewPaneBase):
             self.assertNotIn(gone, flat)
         for want in ("two duties", "not relayed and what was missing", "never on a question"):
             self.assertIn(want, flat)
+
+    def test_overview_rules_silent_no_repeat_no_ids(self):
+        """No junk: a turn with nothing new ends with no text at all, an unchanged item is never repeated, no internal
+        ids or a plan's `next:` note, at most 3 lines (rules file and FALLBACK)."""
+        rules = (ROOT / "ccbridge" / "orchestrator_rules" / "overview.md").read_text(encoding="utf-8")
+        for text in (rules, overview_pane.FALLBACK):
+            flat = " ".join(text.split()).lower()
+            for want in ("no text at all", "never repeat", "`next:`", "round numbers", "queue", "at most 3"):
+                self.assertIn(want, flat, want)
+        self.assertNotIn("3-5 short lines", " ".join(rules.split()))
+        self.assertIn("no text at all", overview_pane.REARM)
 
     def test_overview_no_ask_tool(self):
         """Report + relay only: the Overview pane's argv disallows AskUserQuestion (fresh and resumed); repo panes

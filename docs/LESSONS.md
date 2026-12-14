@@ -1553,6 +1553,26 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Rule:** keep-awake is ONE `/usr/bin/caffeinate -i -w <board pid>` child of the board while work runs (verify with
   `pmset -g assertions`; `ccbridge/keepawake.py`, test `test_dead_child_replaced_never_two`). The `-t 300` ones belong to
   Claude Code itself.
+- **Trap:** the WebSocket `101` status line.
+- **Showed up:** `http.server`'s `BaseHTTPRequestHandler` writes its `protocol_version` ("HTTP/1.0") into the status
+  line. Chrome on loopback accepted "HTTP/1.0 101"; iPhone Safari through Tailscale Serve (which relays the status line)
+  refused it, so phone panes showed "connection lost, reconnecting in 15s".
+- **Rule:** the 101 goes out as HTTP/1.1 (`ccbridge/webterm.py` `websocket`; test `tests/test_remote_ws.py`). Loopback
+  Chrome is no proof for the phone path: check a WebSocket change through Serve on a real phone.
+- **Trap:** `tailscale serve --bg` blocks.
+- **Showed up:** while the tailnet admin has not enabled Serve / HTTPS it prints a login.tailscale.com link and waits;
+  `ccbridge remote setup` used to wait 60 s and swallow the link.
+- **Rule:** `cli_remote.run_serve` reads output as it arrives, prints the link and kills the child (tests named
+  `enable_link` in `tests/test_remote_cli.py`).
+- **Trap:** a phone layout judged from a desktop window.
+- **Showed up:** feedback from the real device: tabs collapse into one dropdown button beside the title on narrow
+  screens; the Terminal repo list is never a small inner scroll box (Ve thought repos were missing); the special keys sit
+  behind a "⌨" toggle, closed by default.
+- **Rule:** keep those three. Tests `phone_nav_menu`, `phone_repo_list`, `phone_keys_toggle` in `tests/test_web_mobile.py`.
+- **Trap:** a design change mid-task that a running job never sees.
+- **Showed up:** a job gets `spec.md` in its prompt when it starts (`orch_tasks.py`, `beacon_prompt(..., t.read("spec.md"))`);
+  editing the file later changes nothing for the running job.
+- **Rule:** append a `## Round N` to the task's spec and restart the job (stop, then `task continue --note`).
 
 
 ## REQ background runs (P63, Dec 2026)
@@ -1580,3 +1600,36 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap (not fixed):** `tests/test_exit_code.py::TestExitCodeMapping::test_exit_code_operation_failed_is_1` fails (2 != 1)
   only when pytest runs inside an orchestrator pane; it passes detached and in the merge queue. No single env var
   causes it. Run it detached (`~/.ccbridge/briefs/checks/oc1210-detached-pytest.py`).
+
+## Overview report-only run (P65, 14 Dec 2026)
+
+- **Trap:** a shared Stop hook that checks "did the message ask Ve something" in a pane that cannot ask.
+- **Showed up:** the Overview pane runs with `--disallowedTools AskUserQuestion` (`overview_pane.NO_TOOLS`), yet the shared
+  Stop hook's ask check forced a "No question for Ve." trailer on every message.
+- **Now:** per-pane hook exceptions key on started.json "pane" (`"ov"`, `eureka_ids.OVERVIEW`) in `termhook.py`: the
+  Overview never asks, so the hook never blocks it. Test: `tests/test_termhook_ask.py::test_overview_stop_hook_never_blocks`.
+- **Trap:** a rule "end the turn with no text at all".
+- **Showed up:** Claude Code cannot end a turn silently: after a turn with no text it injects "Your previous response had
+  no visible output. Please continue...", which produced junk messages.
+- **Now:** the Overview pane keeps ONE `ccbridge overview watch --once` running with the Bash tool's `run_in_background`
+  (not Monitor: no 30-minute expiry wakes). When that command exits, Claude Code re-invokes the session, so the exit
+  wakes the pane; a wake with nothing new replies only `·`. Tests: `test_watch_once_*` in `tests/test_overview_watch.py`
+  and `test_watch_once_rules` in `tests/test_overview_pane.py` (no "no text at all" in any rules text).
+- **Trap:** a resumed session copies habits from its own history.
+- **Showed up:** the old "No question for Ve." trailer and plan ids came back after the rules changed (live, 14 Dec
+  20:23), even with the old text banned explicitly, because they were in the resumed conversation's history.
+- **Now:** a rules-change restart of the Overview pane starts a NEW conversation (`termrestart.restart` mode "new": no
+  handoff, no fork), plus the explicit ban (`Never write "No question for Ve."` in `overview_pane.py` and `overview.md`;
+  `test_watch_once_rules`). Tests: `test_rules_restart_fresh_*` in `tests/test_term_restart.py`,
+  `test_rules_restart_fresh_argv` in `tests/test_overview_pane.py`.
+- **Trap:** the orchestrators' own notes reaching Ve.
+- **Showed up:** a plan's `next:` note (ids, queue positions) is orchestrator-internal, yet the feed still carries it
+  (`next` in the plans' cards, `orch_owner.next_text`); copied into an update it reads as junk.
+- **Now:** the rule is in the pane's rules text (`overview_pane.py`): never copy a plan's `next:`
+  note, ids, queue positions or hashes into an update; the feed is NOT filtered for it.
+- **Trap:** growing files at their cap.
+- **Showed up:** `orch_comm.py` and `termhook.py` are both at the 450-line cap.
+- **Now:** a change there must be line-neutral (check `wc -l` before and after).
+- **Trap:** reading a failed merge batch after a Mac reboot as a bug.
+- **Showed up:** a reboot (14 Dec 15:33) killed merge batch b307; the queue runner restarted by itself and re-ran it.
+- **Now:** after a reboot, look at the queue (`ccbridge merge status`) before re-enqueueing; the rerun needs nothing from you.

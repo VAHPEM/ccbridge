@@ -297,7 +297,7 @@ class TestRestartWaits(RestartBase):
         self.assertTrue(wait_until(lambda: not alive(pid), timeout=10))
         got = self.cmd.calls[-1]["restart"]
         self.assertEqual(got["mode"], "resume")
-        for part in ("rules updated", "ccbridge tick --wait 0", "ccbridge watch", "Monitor", "continue where you were"):
+        for part in ("rules updated", "ccbridge tick --wait 0", "ccbridge watch --once", "in the background", "continue where you were"):
             self.assertIn(part, got["message"])
         self.assertNotIn("asked Ve", got["message"])
         self.assertFalse((d / "input.json").exists(), "nothing typed into the pane")
@@ -360,7 +360,7 @@ class TestRestartWaits(RestartBase):
         self.assertEqual(termrestart.page_start(self.key, str(self.repo), 1), "running")
         got = self.cmd.calls[-1]["restart"]
         self.assertEqual(got["mode"], "resume")
-        for part in ("by Ve, from the page", "ccbridge tick --wait 0", "Monitor", "asking it again"):
+        for part in ("by Ve, from the page", "ccbridge tick --wait 0", "watch --once", "asking it again"):
             self.assertIn(part, got["message"])
         self.assertIn("asked_at", json.loads((d / "started.json").read_text()))
         self.assertFalse((d / termrestart.REARM).exists(), "told once")
@@ -401,7 +401,7 @@ class TestRestartWaits(RestartBase):
         self.assertIsNone(got[3])
         for pane in (2, 7):
             self.assertEqual(got[pane]["mode"], "resume")
-            for part in ("its repo was renamed", "ccbridge tick --wait 0", "Monitor"):
+            for part in ("its repo was renamed", "ccbridge tick --wait 0", "watch --once"):
                 self.assertIn(part, got[pane]["message"])
             nd = termsess.pane_path(key_of(new), pane)
             self.assertEqual(termsess.status(key_of(new), pane)["state"], "running")

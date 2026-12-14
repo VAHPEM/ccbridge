@@ -104,7 +104,7 @@ class Launch(FakeMixin, TermBase):
         self.assertEqual(a.index("--session-id") + 2, len(a) - 1)   # the initial prompt: the last, positional
         self.assertTrue(a[-1].startswith("You are the Eureka orchestrator for repo ("))
         self.assertIn(f"ccbridge req list --repo {self.repo} --open", a[-1])
-        self.assertIn("Monitor", a[-1])
+        self.assertIn("`ccbridge watch --once` in the background", a[-1])
         self.assertFalse(a[-1].startswith("-"))
 
     def test_settings_deny_and_allow(self):

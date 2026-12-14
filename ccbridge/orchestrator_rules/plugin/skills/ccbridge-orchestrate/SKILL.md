@@ -111,13 +111,13 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   specs say: read the skills those notes name for this kind of work first; load only the tools the step needs.
 
 ## 4. Supervise until done
-- Wake on events: the **Monitor** tool on `~/ccbridge/bin/ccbridge watch --task <id> [--task <id2>] [--plan <plan>]`
-  (only your own ids; REQ events only: `watch --req REQ-<n>`). It prints ONE line per event that needs you (open
-  question, candidate to verify, proposed problem, job ended / needs orchestrator, stall, task done), never the same
-  event twice in one watch process, and starts queued tasks like `tick`. Act on each line (`task show`,
-  `questions`, `problems`, `digest`). No `/loop`, reminders or `tick --wait` loops. Monitor is session-scoped: re-arm it after a resume or restart; a new watch
-  replays pending and done lines: check your notes first.
-  Stop it before the final report. Arm it unfiltered (no `| grep`): a filtered one is not seen as armed on restart.
+- Wake on events: keep ONE `~/ccbridge/bin/ccbridge watch --once --task <id> [--task <id2>] [--plan <plan>]` running
+  in the background (Bash `run_in_background`; only your ids; REQ events only: `watch --req REQ-<n>`). It prints
+  ONE line per event that needs you (open question, candidate to verify, proposed problem, job ended / needs
+  orchestrator, stall, task done), then exits; no event twice per conversation. It starts queued tasks like
+  `tick`. Act on each line (`task show`, `questions`, `digest`), then start it again; nothing to do: start it, end
+  the turn. No `/loop`, reminders or `tick --wait`. Monitor (30-min cap): app chats only.
+  Stop it before the final report. Run it unfiltered (no `| grep`): a filtered one is not seen as armed on restart.
 - `ccbridge log --kind merge|decision|problem|milestone|needs-ve MSG` (progress hidden): plain English
   for a reader who knows no internal ids: what happened, why it matters; outside a repo `ccbridge log --repo PATH`
 - **Automatic round** (config `auto_round` per repo, default off): `tick`/`watch` apply a finished `review new`

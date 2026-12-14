@@ -7,7 +7,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 - This map, then line ranges (`rg -n NAME`); never a large file (README.md, `docs/ARCHITECTURE.md`,
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
-  `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
+  `tests/test_term_restart.py`): `rg -n`, <= 120 lines. Never read `web/vendor/xterm/`.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -39,8 +39,8 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `resources.py` | `--hold` resources, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | task dossier (`task.json`, spec, checklist), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
-| `boardserver.py` | `ensure_server`: LaunchAgent / direct |
-| `proctree.py` | kill a helper's tree |
+| `boardserver.py` | `ensure_server`: LaunchAgent/direct |
+| `proctree.py` | kills helper trees |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` | Stop/Restart all |
 | `worktree.py` | git: worktree, commit, merge, backups |
@@ -64,8 +64,8 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
 | `contract.py` | worker text |
 | `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |
-| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, their pane data |
-| `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
+| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, pane data |
+| `cli_watch.py` `watch_cursor.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |

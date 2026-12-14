@@ -36,7 +36,7 @@ that turn marks the pane "asked" whatever its text says (Claude may restate the 
 its last line is NO_QUESTION, which REASON asks for when Claude was not asking: a wrong block leaves no false badge.
 `wait_list` (kept as long as `blocked`): the refused message had a list of things waiting for Ve (`wait_list`, only the
 boolean is kept). NO_QUESTION then clears nothing, nor when its own message has one: the pane is marked "asked" unless
-Claude used AskUserQuestion.
+Claude used AskUserQuestion. `sid`: the session id of the last `start` (a UUID; `watch_cursor`: /clear is new).
 `dialog`: when this turn last opened AskUserQuestion, until its end (the transcript's tail may no longer show it).
 A wrong-shaped activity.json counts as far as it is right (`_load`); the next event writes it whole. Never fails (exit 0).
 
@@ -57,6 +57,7 @@ STATES = {"start": "idle", "prompt": "busy", "stop": "idle", "idle": "idle", "wa
 ASKS = {"askq": "question", "perm": "permission", "elicit": "elicitation"}
 TAIL_MAX = 512 * 1024                 # bytes of the transcript read from its end for the turn's last assistant text
 NO_QUESTION = "No question for Ve."
+_SID = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")   # a session id
 REASON = ("Your turn ends with a question, a choice or a list for Ve in plain text: Ve gets no notification for it. "
           "First do yourself every listed step that runs on this Mac, costs nothing and can be undone. Then ask Ve with "
           "the AskUserQuestion tool only what only Ve can decide or do (pushing, money, deleting outside the repo, a "
@@ -343,8 +344,8 @@ def _load(d):
     out.update((k, doc[k][:ERR_MAX]) for k in ("failed_error",) if "failed" in out and isinstance(doc.get(k), str))
     right = {"state": tuple(STATES.values()), "ask": tuple(ASKS.values()) + ("asked",)}
     out.update((k, doc[k]) for k in right if doc.get(k) in right[k])
-    if doc.get("wait_list") is True:
-        out["wait_list"] = True
+    out.update((k, True) for k in ("wait_list",) if doc.get(k) is True)
+    out.update((k, doc[k]) for k in ("sid",) if isinstance(doc.get(k), str) and _SID.fullmatch(doc[k]))
     if isinstance(doc.get("agents"), list):
         out["agents"] = [a for a in doc["agents"] if isinstance(a, str)]
     return out
@@ -407,18 +408,17 @@ def update(d, event, payload, blocked=False):
         state = "busy" if blocked else state
         first = now if event == "prompt" and not doc.get("turn") else doc.get("first")
         wait_at = now if event == "wait" else doc.get("wait_at") if state == "waiting" else None
-        mine = doc.get("blocked")
+        mine = now if blocked else doc.get("blocked")
         waits = waits if blocked else doc.get("wait_list")
-        if blocked:
-            mine = now
-        elif event in ("start", "prompt", "askq") or (event == "stop" and (not _goes_on(payload) or _cleared(doc, payload))):
-            mine = None
+        ends = not blocked and (event in ("start", "prompt", "askq") or (event == "stop" and (not _goes_on(payload) or _cleared(doc, payload))))
+        mine = None if ends else mine
+        sid = payload.get("session_id") if event == "start" else doc.get("sid")     # the conversation (watch cursor)
         dialog = now if event == "askq" else None if event in ("start", "prompt", "stop") else doc.get("dialog")
         _write(path, {"state": state, "event": event, "at": now, "agents": agents,
                       "turn": now if event == "prompt" else doc.get("turn"), "first": first, "wait_at": wait_at,
                       "ask": ask, "ask_at": ask_at, **({"blocked": mine} if mine else {}),
-                      **({"wait_list": True} if mine and waits else {}),
-                      **({"dialog": dialog} if dialog else {}), **_failed(event, doc, payload, now)})
+                      **({"wait_list": True} if mine and waits else {}), **({"dialog": dialog} if dialog else {}),
+                      **({"sid": sid} if isinstance(sid, str) and _SID.fullmatch(sid) else {}), **_failed(event, doc, payload, now)})
     finally:
         os.close(fd)
 

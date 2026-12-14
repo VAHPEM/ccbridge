@@ -426,13 +426,15 @@ def build_parser():
     r.add_argument("--confirm", metavar="NAME", help="the folder's name, typed again")
     p.set_defaults(fn=cmd_repo)
 
-    p = sub.add_parser("watch", help="for Monitor: one line per event that needs the orchestrator, silent otherwise, "
+    p = sub.add_parser("watch", help="one line per event that needs the orchestrator, silent otherwise, "
                        "never twice; starts queued tasks like tick; exits when everything watched is over")
     p.add_argument("--task", action="append", help="watch only this task (repeatable)")
     p.add_argument("--plan", action="append", help="watch this plan and its tasks (repeatable)")
     p.add_argument("--req", action="append", metavar="REQ-<n>", help="print no other REQ's lines (repeatable); alone: "
                    "no task items, ends once each is acked or canceled")
     p.add_argument("--interval", type=float, default=10, metavar="SECONDS")
+    p.add_argument("--once", action="store_true", help="exit 0 after the first round that prints (a pane: Bash "
+                   "run_in_background, started again after each wake; its cursor: no line twice per conversation)")
     p.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     p.add_argument("--no-window", action="store_true")
     p.set_defaults(fn=cmd_watch)

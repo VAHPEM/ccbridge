@@ -213,7 +213,7 @@ class TestEurekaMd(Base):
 
     def test_eureka_md_watch(self):
         s = section(self.eureka, "## 10. Watch and tokens")
-        self.assert_phrases(s, ("Arm `ccbridge watch` with **Monitor**", "re-arm it after a resume",
+        self.assert_phrases(s, ("ONE `ccbridge watch --once` in the background", "restarted per wake",
                                 "Never poll with `/loop`"))
 
 

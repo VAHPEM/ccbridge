@@ -91,8 +91,8 @@ backs it. The Factory checks feasibility and Ve approves, not you.
 - Never answer it by rewriting the result document.
 
 ## 10. Watch and tokens
-- Arm `ccbridge watch` with **Monitor** (one line per event: `req_new`, `req_reply`, `req_budget_exhausted`, your
-  tasks' questions); re-arm it after a resume. Never poll with `/loop` or sleep loops.
+- ONE `ccbridge watch --once` in the background (Bash tool; a line per event: `req_new`,
+  `req_reply`, `req_budget_exhausted`, your tasks' questions), restarted per wake. Never poll with `/loop`.
 - Notes file: REQ in hand, task ids; re-read on resume.
 - Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;
   specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);

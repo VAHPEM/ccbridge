@@ -273,10 +273,10 @@ def _board_items(cfg, include_done, factory):
                 a = None
         if a:
             items.append({"id": v["id"], "status": v["status"], "attention": a, "waits_for_finish": waits_for_finish(v),
-                          "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {}})
+                          "signals": sig, "decisions": dict(dw), "lines": {rn["sig"]: rn["line"]} if rn else {},
+                          "pending": [{"id": p["id"], "pending_ts": p.get("pending_ts")} for p in v["pending"]]})
             todo.append((f"  {named(v['id'])}: {a}", items[-1]))
-    # a held follow-up task: its repo's orchestrator; auto_off / Ask-Ve: one line per repo, Ve decides
-    from .orch_merge import merge_items     # the merge queue's results (24 h): merge_done / _failed / _conflict
+    from .orch_merge import merge_items     # merge queue results (24 h); next: held follow-ups (their repo's orchestrator; auto_off / Ask-Ve: per repo)
     followups = ext.call("tokaudit", "followup_items", live, sts, default=[])
     from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart

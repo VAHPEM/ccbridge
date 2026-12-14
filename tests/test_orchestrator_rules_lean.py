@@ -84,12 +84,12 @@ class TestLeanRules(Base):
     def test_lean_rules_token_discipline_section(self):
         rules = flat(RULES.read_text())
         self.assertIn("## 4. Token discipline", RULES.read_text())
-        for phrase in ("Monitor", "ccbridge watch", "never poll with `/loop`", "`tick` loops while idle",
+        for phrase in ("ccbridge watch --once", "in the background", "never poll with `/loop`", "`tick` loops while idle",
                        "never raw logs", "ccbridge questions", "| tail -n 20", "/compact", "150k",
                        "task new --model", "Hand long reading to workers"):
             self.assertIn(phrase, rules, phrase)
         skill = flat(SKILL.read_text())
-        for phrase in ("ccbridge watch --task", "No `/loop`", "/compact", "--model", "byte-stable"):
+        for phrase in ("ccbridge watch --once --task", "run_in_background", "No `/loop`", "/compact", "--model", "byte-stable"):
             self.assertIn(phrase, skill, phrase)
 
     def test_lean_rules_detail_moved_to_skill(self):

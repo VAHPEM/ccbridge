@@ -51,7 +51,7 @@ class TestPrompt(TermBase):
     def test_prompt_has_rules_and_facts(self):
         p = termlaunch.build_prompt(str(self.repo), 2)
         for phrase in ("ccbridge orchestrator", "8 jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
-                       "Monitor", "session-scoped", "~/.ccbridge/reports/", "ccbridge-orchestrate",
+                       "watch --once", "in the background", "~/.ccbridge/reports/", "ccbridge-orchestrate",
                        "never answer", "ve0912084386@gmail.com"):
             self.assertIn(phrase.lower(), p.lower(), phrase)
         self.assertIn("**myrepo**", p)

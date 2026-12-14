@@ -89,7 +89,7 @@ def initial_prompt(repo, owner=None):
     who = "" if owner is None else f" of owner {owner}"
     mine = "" if owner is None else " --mine"
     text = (f"You are the Eureka orchestrator{who} for {name} ({repo}). Start with `ccbridge req list --repo {repo} "
-            f"--open{mine}`, then arm `ccbridge watch` with Monitor.")
+            f"--open{mine}`, then start `ccbridge watch --once` in the background.")
     if not rules()[1]:
         text += f" Note: {rules_path()} was missing at launch; you run on the built-in fallback rules: tell Ve."
     return text

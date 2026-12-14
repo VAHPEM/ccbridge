@@ -126,8 +126,8 @@ def rearm(pane, reason, asked=None):
     if termsess.kind(pane) == "overview":                  # its own watch: `ccbridge overview watch` (overview_pane)
         return __import__("ccbridge.overview_pane", fromlist=["x"]).rearm(reason) + again
     return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
-            "Run `ccbridge tick --wait 0` once to catch up, arm one `ccbridge watch` with Monitor again as your rules "
-            f"say, then continue where you were.{again}")
+            "Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once` in the background again "
+            f"(Bash run_in_background) as your rules say, then continue where you were.{again}")
 
 
 def note_watch(d, pane):

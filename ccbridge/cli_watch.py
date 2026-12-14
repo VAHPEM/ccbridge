@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 """CLI: `watch` — block and print ONE compact line per event that needs the orchestrator; silent otherwise.
 
-Made for Claude Code's Monitor tool: each printed line wakes the orchestrator once, silence costs nothing. Every
+Each printed line wakes the orchestrator once, silence costs nothing. A pane runs `watch --once` with the Bash tool's
+`run_in_background` (no 30-minute cap, unlike Monitor; app chats may keep Monitor): it exits 0 after the first round
+that printed and the pane starts it again; its cursor (`watch_cursor`: per pane, per conversation, on disk) keeps a
+line from printing twice, so a re-arm prints only new events. Every
 round (`--interval` seconds) runs `orchestrator.tick_items` (so queued tasks start, exactly like `tick`) and turns
 each task's attention signals (`orch_board.signals`: question, candidate, proposed problem, the task's state,
-usage-limit wait, started after a resource wait) into events. An event is printed once per run (keyed by
-task id + signal); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
+usage-limit wait, started after a resource wait) into events. An event is printed once per cursor (keyed by
+item id + signal; no pane: per run); what already needs the orchestrator when `watch` starts is printed in the first round. A watched
 task (`--task`, or a task of a watched `--plan`) that reaches done / abandoned prints one line; when every watched
 task has, `watch` exits 0 (a plan itself never counts: its status stays "plan", review R2 C01).
 
@@ -34,7 +37,7 @@ import os
 import sys
 import time
 
-from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess
+from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, watch_cursor as wc
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -136,16 +139,23 @@ def _eureka_pane_in(item, repos):
 
 
 def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,
-          sleep=time.sleep):
-    """The watch loop. -> exit code (0: everything watched is over or the rounds ran out)."""
-    out = out or (lambda line: (print(line), sys.stdout.flush()))
+          sleep=time.sleep, once=False, cursor=None):
+    """The watch loop. -> exit code (0: everything watched is over, the rounds ran out, or `once` and a round printed).
+    `cursor`: what was printed (`watch_cursor`; None: this process only)."""
+    say = out or (lambda line: (print(line), sys.stdout.flush()))
+    printed = []
+
+    def out(line):
+        printed.append(1)
+        say(line)
     task_ids, plan_ids = set(task_ids), set(plan_ids)
-    state = {"seen": set(), "finished": set(), "errors": 0, "role": orchestrator.eureka_caller(),
-             "reqs": set(req_ids), "me": orchestrator.orch_identity(), "msg_mark": None, "msg_seen": set(),
-             "reply_seen": set()}
+    state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
+             "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
+             "msg_mark": None}
     n = 0
     while True:
         n += 1
+        del printed[:]
         try:
             _messages(state, out)
         except Exception as e:  # noqa: BLE001 - the message store must not stop the task events; once per error
@@ -163,7 +173,7 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
                 out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
                 return 1
             done = False
-        if done:
+        if done or (once and printed):
             return 0
         if rounds is not None and n >= rounds:
             return 0
@@ -173,26 +183,24 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
 def _messages(state, out):
     """One line per message to the watching orchestrator (`orch_comm`): the unread ones in the first round, then each
     new one, never twice in this process. Reads from a byte offset; marks nothing read (`orch inbox` does). Then a
-    `reply needed:` line per collision thread waiting for its answer: once per thread, again after each reminder."""
+    `reply needed:` line per collision thread waiting for its answer: once per thread, again after each reminder.
+    "Never twice" goes by the cursor (`m` / `r` keys, class "msg")."""
     me = state.get("me")
     if not me or me == "unknown":
         return
     if state.get("msg_reader") is None:
         state["msg_reader"] = orchestrator.orch_reader(me)
     msgs, state["msg_mark"] = orchestrator.orch_follow(me, state["msg_mark"], state["msg_reader"])
-    for m in msgs:
-        if m["id"] not in state["msg_seen"]:
-            state["msg_seen"].add(m["id"])
-            out(_cut(orchestrator.orch_msg_line(m)))
-    for p in orchestrator.orch_pending(me):     # a collision thread waiting for my answer: once, again per reminder
-        if (p["root"], p["reminders"]) not in state["reply_seen"]:
-            state["reply_seen"].add((p["root"], p["reminders"]))
-            out(_cut(orchestrator.orch_reply_line(p)))
+    entries = [(f"m\t{m['id']}", "msg", _cut(orchestrator.orch_msg_line(m))) for m in msgs]
+    entries += [(f"r\t{p['root']}\t{p['reminders']}", "msg", _cut(orchestrator.orch_reply_line(p)))   # again per
+                for p in orchestrator.orch_pending(me)]                                             # reminder
+    for line in state["cursor"].claim(entries) if entries else ():
+        out(line)
 
 
 def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
-    seen, finished, req_ids = state["seen"], state["finished"], state["reqs"]
+    finished, req_ids, entries = state["finished"], state["reqs"], []
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
     who = state.get("role") or ("factory", None)
     (role, repo), owner = who, getattr(who, "owner", None)       # `eureka_role.Owned`: the caller Eureka's owner
@@ -210,10 +218,11 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         items += [i for i in orchestrator.eureka_items(cfg, "eureka", repo) if i["id"] in mine] if repo else []
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")
+    present = {wc.item_key(i, s) for i in items for s in i.get("signals") or ()}   # on the board now
     halt = stopall.line()                       # Stop all: one line, once per Stop all (tick_items started nothing)
-    if halt and ("stopall", halt) not in seen:
-        seen.add(("stopall", halt))
-        out(_cut(halt))
+    if halt:
+        present.add(wc.sig_key("stopall", halt))
+        entries.append((wc.sig_key("stopall", halt), "sig", _cut(halt)))
 
     def plan_of(tid):
         t = all_t.get(tid)
@@ -240,11 +249,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         if not shown(item):
             continue
         for sig in item.get("signals") or ():
-            if (item["id"], sig) not in seen:
-                seen.add((item["id"], sig))
-                line = event_line(item, sig)
-                if line:
-                    out(line)
+            entries.append((wc.item_key(item, sig), wc.cls_of_sig(sig),
+                            lambda item=item, sig=sig: event_line(item, sig)))     # built only when new
     over = []                                          # what is watched and has ended
     if task_ids or plan_ids:
         mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)
@@ -252,15 +258,15 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
         for t in mine:
             st = t.status()
             if st in tasks.FINAL and t.id not in finished and t.id not in merging:
-                finished.add(t.id)
-                out(_cut(f"{orchestrator.orch_named(t.id)}: task {st}"))
-        if not (mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids)):
-            return False
-        over.append("every watched task is finished")
+                finished.add(t.id)          # its line: once per caller (a cursor's "hist" key)
+                entries.append((f"d\t{t.id}\t{st}", "hist", _cut(f"{orchestrator.orch_named(t.id)}: task {st}")))
+        tasks_over = mine and all(t.id in finished for t in mine) and all(i in all_t for i in task_ids)
+        over.append("every watched task is finished" if tasks_over else None)
     if req_ids:
-        if not reqs_over:
-            return False
-        over.append("every watched REQ is acked or canceled")
+        over.append("every watched REQ is acked or canceled" if reqs_over else None)
+    over = over if None not in over else []
+    for line in state["cursor"].claim(entries, present):
+        out(line)
     if over:
         out("watch: " + " and ".join(over))
     return bool(over)
@@ -278,6 +284,7 @@ def cmd_watch(args):
     req_ids = {orchestrator.resolve_req(r) for r in reqs}      # unknown: LookupError, exit 2
     try:
         return watch(config.load(), task_ids, plan_ids, req_ids=req_ids, interval=max(0.5, float(args.interval)),
-                     rounds=args.rounds, window=not args.no_window)
+                     rounds=args.rounds, window=not args.no_window, once=bool(getattr(args, "once", False)),
+                     cursor=wc.for_caller())
     except KeyboardInterrupt:
         return 0

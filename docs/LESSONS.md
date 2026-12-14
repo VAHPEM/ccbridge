@@ -323,9 +323,10 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
 - **Showed up:** re-arming it printed task done / job ended events that had already been handled.
-- **Rule:** what was printed is remembered in the watch process only (`cli_watch`: `seen` = task + signal, `finished`
-  = task ids). A new watch prints every signal still pending, and the done / abandoned line of each finished task it
-  watches: check `task show` and your notes before acting.
+- **Rule:** a pane's watch remembers what it printed per pane and conversation (`watch_cursor`, 15 Dec 2026: a
+  `watch --once` re-armed after each wake prints only new events). A new conversation, an app chat (no cursor) or a
+  key kept only in memory still replays what is pending: check `task show` and your notes before acting. A key that
+  persists must name the occurrence (question id, job id, merge seq), never just task + kind.
 
 ## A contract field must live where it persists
 - **Trap:** putting a field another module reads into a file that is consumed.

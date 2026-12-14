@@ -113,7 +113,7 @@ class Sizes:
 
     def message(self):
         """The size in force as ptyhost's b"s" payload (G-16 J: every viewer of the pane draws at it)."""
-        return json.dumps({"type": "pty_size", "cols": self.log[-1][1], "rows": self.log[-1][2]}).encode()
+        return size_message(self.log[-1][1], self.log[-1][2])
 
     def window(self, total, ring_len):
         """-> [[offset in the ring, cols, rows], ...] for state.json, the first at 0."""
@@ -121,6 +121,26 @@ class Sizes:
         out = [[max(0, o - start), c, r] for o, c, r in self.log]
         out[0][0] = 0
         return out
+
+
+def size_message(cols, rows):
+    return json.dumps({"type": "pty_size", "cols": cols, "rows": rows}).encode()
+
+
+def replay_parts(prefix, ring, window, chunk=65536):
+    """A running pane's ring for a new viewer (ptyhost.accept, G-16 K) -> [(b"s" | b"o", payload), ...]: each part
+    of the ring after the size it was drawn at (`window` = `Sizes.window`), the last one the size in force. Written
+    into the viewer's grid at another width, a redraw's relative moves ("erase the N lines drawn last") hit the wrong
+    rows: old frames stay, the new ones drawn over them. `prefix` (the modes the ring's tail lost) goes first."""
+    out, size, data = [], None, prefix + ring
+    cuts = [[o + len(prefix) if i else 0, c, r] for i, (o, c, r) in enumerate(window)] or [[0, 80, 24]]
+    for i, (o, c, r) in enumerate(cuts):
+        if (c, r) != size:
+            size = (c, r)
+            out.append((b"s", size_message(c, r)))
+        part = data[o:cuts[i + 1][0] if i + 1 < len(cuts) else len(data)]
+        out += [(b"o", part[j:j + chunk]) for j in range(0, len(part), chunk)]
+    return out
 
 
 def sizes_of(doc):

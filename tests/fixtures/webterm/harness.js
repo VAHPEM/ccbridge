@@ -205,6 +205,7 @@ async function boot(opts) {
   const doc = W.makeDoc();
   const win = W.makeWin(opts.hash);
   win.location.host = "127.0.0.1:8765";
+  Object.assign(win, opts.win || {});                      // opts.win: more of the browser (visualViewport, matchMedia)
   win.location.protocol = "http:";
   let ts = null, runs = opts.runs || W.fixture("runs.json");
   const srv = W.makeServer(Object.assign({ "/api/runs.json": { status: 200,

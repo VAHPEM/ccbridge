@@ -22,7 +22,7 @@ sys.path.insert(0, str(ROOT))
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
-       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 
 

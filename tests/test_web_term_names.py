@@ -43,7 +43,7 @@ class Names(unittest.TestCase):
           const after = head()[1];
           t.btn(t.cards()[1], "New conversation").click(); await t.settle();
           const asked = txt(t.dialog());
-          const labels = t.cards()[1].findAll((e) => e.tagName === "BUTTON" || e.tagName === "SELECT")
+          const labels = t.cards()[1].byClass("tch")[0].findAll((e) => e.tagName === "BUTTON" || e.tagName === "SELECT")
             .map((e) => e.getAttribute("aria-label")).filter((v) => v);
           return {before, after, asked, labels};
         """)

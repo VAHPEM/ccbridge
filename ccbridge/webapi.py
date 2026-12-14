@@ -27,17 +27,18 @@ from pathlib import Path
 from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webparts, webread, webruns, webwriter
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
-WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg)")
+WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|webmanifest|png)")
 TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
-         "css": "text/css; charset=utf-8", "svg": "image/svg+xml"}
+         "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
+         "webmanifest": "application/manifest+json", "png": "image/png"}   # Add to Home Screen (G-16)
 VENDOR_PREFIX = "/web/vendor/xterm/"
 VENDOR = {"xterm.js": TYPES["js"], "addon-fit.js": TYPES["js"], "xterm.css": TYPES["css"]}
 JSON_TYPE = "application/json; charset=utf-8"
 # xterm.js (Terminal tab) injects <style> elements (theme, cell size) and sets style="" on cells for 24-bit
 # colours: style-src-elem / style-src-attr allow exactly those inline styles, everything else stays 'self';
-# scripts stay 'self' only (no inline, no eval). Measured in Chrome, reasons in docs/ARCHITECTURE.md (webapi).
+# scripts stay 'self' only (no inline, no eval); manifest-src: Add to Home Screen's manifest (G-16). Measured in Chrome, reasons in docs/ARCHITECTURE.md (webapi).
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
-       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; "
+       "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 DEFAULT_WEB = Path(__file__).resolve().parent / "web"
 

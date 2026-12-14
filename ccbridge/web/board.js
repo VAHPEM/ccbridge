@@ -53,7 +53,7 @@
       if (!T) return false;
       setClass(page, "tpage");
       if (page.childNodes.length !== 1 || page.childNodes[0] !== T.host) page.replaceChildren(T.host);
-      T.show(S.route.term);
+      T.show(S.route.term, S.route.termPane);
       if (T.plansChanged) T.plansChanged();          // the repo rows' plans badges follow the runs
       return true;
     }

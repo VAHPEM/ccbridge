@@ -18,7 +18,7 @@
 (function () {
   "use strict";
   const node = typeof module !== "undefined" && module.exports;
-  const PARTS = ["core", "menu", "repos", "conn", "card", "poll"];                // the view's parts in order, after "base"
+  const PARTS = ["core", "menu", "repos", "conn", "keys", "card", "poll"];                // the view's parts in order, after "base"
   let L = null;                                                        // term_base.js's shared object, once all registered
 
   /** env: document, window, fetch, setTimeout, clearTimeout, WebSocket, ResizeObserver, loadAsset(url) -> Promise,
@@ -80,6 +80,7 @@
         for (const p of panes) mount(p, ad);
         S.ready = true;
         paintGrid();
+        if (gen === S.gen) focusWanted();
         if (st.error) {
           for (const p of panes) { p.busy = false; setMsg(p, "Could not read the panes: " + String(st.error.message || st.error)); paint(p); }
           return;
@@ -149,12 +150,26 @@
       A.pollMarkers();                                   // no open repo: the list's markers have their own read
     }
 
-    /** The Terminal route shows `key` (null: none picked). Idempotent: the board calls it on every render. */
-    function show(key) {
+    /** A deep link's pane (`#/terminal/<key>/<pane>`, a notification's link): shown alone (Maximize) once its card is
+     *  there; a pane without a card (not running, not known to the server) changes nothing. */
+    function focusWanted() {
+      const n = S.want;
+      if (n === null || !S.ready) return;
+      S.want = null;
+      const p = paneBy(n);
+      if (!p || !L.cards(S.panes.map((q) => q.def.pane)).includes(n)) return;
+      S.max = n;
+      paintGrid();
+    }
+    /** The Terminal route shows `key` (null: none picked), `pane` (0-3 or null) alone. Idempotent: the board calls it
+     *  on every render. */
+    function show(key, pane) {
       key = validKey(key) ? key : null;
+      const want = key && Number.isInteger(pane) && pane >= 0 && pane <= MAX_SHOWN ? pane : null;
       const first = !S.shown;
       S.shown = true;
-      if (!first && key === S.key) return;
+      if (want !== S.wantSeen) { S.wantSeen = want; S.want = want; }
+      if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
       if (first) { loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
@@ -165,6 +180,7 @@
       if (!S.shown) return;
       S.shown = false;
       S.key = null;
+      S.want = S.wantSeen = null;
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }
       closeRepo();
       main.replaceChildren();

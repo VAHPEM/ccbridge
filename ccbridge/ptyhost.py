@@ -8,8 +8,9 @@ exec, kill tag `proctree.TAG_VAR` in its env), holds the master, serves clients 
 
 Wire format both ways: 1 byte type + 4 bytes big-endian length + payload (`send_msg` / `MsgReader`).
 - host -> client: b"o" output bytes (on connect first the replay ring, the last `RING` bytes, then live output);
-  b"s" JSON {"type": "pty_size", "cols", "rows"}: the size in force, on connect before the ring and to every client
-  after each b"r" (G-16 J: every viewer draws at it); b"x" JSON {"code": int|null, "state": ...} at the end.
+  b"s" JSON {"type": "pty_size", "cols", "rows"}: on connect before each part of the ring the size it was drawn at
+  (G-16 K), the last the size in force; to every client after each b"r" (G-16 J: every viewer draws at it);
+  b"x" JSON {"code": int|null, "state": ...} at the end.
 - client -> host: b"i" bytes written to the PTY as is (typing: `input.json`, `termhook.typed`; ccbridge itself never
   writes into a pane, review F04); b"r" JSON {"cols", "rows"} (TIOCSWINSZ + SIGWINCH to the foreground group, kept
   in `sizes`); b"k" stop: kill the child's whole tree (`proctree.kill_tree`, identity-checked).
@@ -236,10 +237,9 @@ class Host:
         c.setblocking(False)
         self.clients[c] = {"rd": MsgReader(), "out": bytearray()}
         self.sel.register(c, selectors.EVENT_READ, "client")
-        self.queue(c, frame(b"s", self.sizes.message()))             # the ring is drawn at the size in force
-        ring = self.modes.prefix(len(self.ring)) + bytes(self.ring)   # modes the ring's tail lost first
-        for i in range(0, len(ring), CHUNK):
-            self.queue(c, frame(b"o", ring[i:i + CHUNK]))
+        for kind, data in termframe.replay_parts(self.modes.prefix(len(self.ring)), bytes(self.ring),   # G-16 K
+                                                 self.sizes.window(self.modes.total, len(self.ring)), CHUNK):
+            self.queue(c, frame(kind, data))                          # each part after the size it was drawn at
 
     def client_read(self, c):
         try:

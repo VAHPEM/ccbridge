@@ -2,11 +2,14 @@
 """The Overview pane's wake (`ccbridge overview watch`, for Monitor) and the macOS notification of the Overview feed
 (docs/overview.md "Contract: feed").
 
-Watch (`--once`: exits 0 right after its first line): each round `overview_feed.build()`; events whose id is not in the cursor's `seen` are pending. Nothing pending:
-0 lines (no wake, no tokens). A SEVERE one pending: one line at once. Only ordinary ones: one line when
-`overview_batch_min` minutes passed since the last line, else they wait. A printed line marks every pending event
-seen. The cursor `~/.ccbridge/overview/watch.json` (single writer: the watch, one per Mac by the flock on
-`watch.lock`) is written atomically after each line; the first start (no cursor) takes every current event as seen.
+Watch (`--once`: exits 0 right after its first line): each round `overview_feed.build()`; events of a wake kind whose
+id is not in the cursor's `seen` are pending. Nothing pending: 0 lines (no wake, no tokens). A WAKE_NOW one (needs Ve,
+an incident) pending: one line at once. Only WAKE_BATCH ones (stages completed): one line when `overview_batch_min`
+minutes passed since the last line, else they wait. Every other kind never wakes and never holds a line back (it
+stays in `ccbridge overview`). A printed line marks every pending event seen and keeps them as the cursor's `last`
+(`ccbridge overview --new` prints them: `covered`). The cursor `~/.ccbridge/overview/watch.json` (single writer: the
+watch, one per Mac by the flock on `watch.lock`) is written atomically before the line is printed; the first start
+(no cursor) takes every current event as seen.
 
 Notification: `notify_round` (the board server's `termnotify` loop, so it works without the pane) posts one
 `Overview: <text>` per event of a NOTIFY kind not in `notified.json` (single writer: that thread); its first run takes
@@ -87,49 +90,71 @@ def lock():
 
 
 # --- the watch ------------------------------------------------------------------------------------------------------
+GROUPS = (("needs Ve", ("needs_ve",)), ("incident", overview_feed.SEVERE),
+          ("stage done", overview_feed.WAKE_BATCH))
+NEW_CMD = "ccbridge overview --new"
+
+
+def ordered(events):
+    """Needs Ve first, then incidents, then completed stages; newest first inside each."""
+    rank = {k: i for i, (_w, kinds) in enumerate(GROUPS) for k in kinds}
+    return sorted(events, key=lambda e: (rank.get(e["kind"], len(GROUPS)), -e["ts"], e["id"]))
+
+
 def line_of(pending):
-    """`overview: <n> new (<k> severe): <newest severe or newest text>; details: ccbridge overview`, <= LINE_MAX."""
-    severe = [e for e in pending if e["kind"] in overview_feed.SEVERE]
-    first = max(severe or pending, key=lambda e: e["ts"])
-    head, tail = f"overview: {len(pending)} new ({len(severe)} severe): ", "; details: ccbridge overview"
+    """`overview: <a> needs Ve, <b> incident, <c> stage done: <first text>; read: ccbridge overview --new`,
+    <= LINE_MAX; the first text is the newest of the most urgent group."""
+    counts = [sum(e["kind"] in kinds for e in pending) for _w, kinds in GROUPS]
+    first = ordered(pending)[0]
+    head = "overview: " + ", ".join(f"{n} {w}" for n, (w, _k) in zip(counts, GROUPS)) + ": "
+    tail = f"; read: {NEW_CMD}"
     room = LINE_MAX - len(head) - len(tail)
     t = " ".join(str(first["text"]).split())
     return head + (t if len(t) <= room else t[:room - 3] + "...") + tail
 
 
+def covered(path=None):
+    """The events the last printed line covered (the cursor's `last`, most urgent first); None: no line yet."""
+    cur = _read(path or (odir() / "watch.json"))
+    last = cur.get("last") if cur else None
+    return [e for e in last if isinstance(e, dict)] if isinstance(last, list) else None
+
+
 class Watch:
-    """The batch rule over a cursor file. `build(now)` -> the feed dict (tests: a fake)."""
+    """The wake rule over a cursor file. `build(now)` -> the feed dict (tests: a fake)."""
 
     def __init__(self, cfg=None, build=None, path=None):
         self.cfg = cfg if cfg is not None else config.load()
         self.build = build or (lambda now: overview_feed.build())
         self.path = path or (odir() / "watch.json")
         self.cur = _read(self.path)
-        self.pending = {}               # id -> event: seen in a build, not yet in a line
+        self.pending = {}               # id -> event of a wake kind: seen in a build, not yet in a line
 
     def save(self):
         jobs.write_json(self.path, self.cur)
 
     def round(self, now):
-        """-> the line to print, or None (nothing new, or ordinary ones waiting for the batch)."""
+        """-> the line to print, or None (nothing new to wake for, or completed stages waiting for the batch)."""
         events = self.build(now).get("events") or []
         if self.cur is None:            # first start: the backlog counts as seen
             self.cur = {"v": 1, "last_wake": 0, "seen": _keep(_ids(events)), "started": now}
             self.save()
             return None
         seen = set(self.cur["seen"])
+        wake = overview_feed.WAKE_NOW + overview_feed.WAKE_BATCH
         for e in events:
-            if e["id"] not in seen and e.get("kind") in overview_feed.KINDS:
+            if e["id"] not in seen and e.get("kind") in wake:
                 self.pending.setdefault(e["id"], e)
         if not self.pending:
             return None
         pend = list(self.pending.values())
         last = float(self.cur.get("last_wake") or 0)
-        severe = any(e["kind"] in overview_feed.SEVERE for e in pend)
-        if not severe and now - last < _get(self.cfg, "overview_batch_min") * 60:
+        now_kind = any(e["kind"] in overview_feed.WAKE_NOW for e in pend)
+        if not now_kind and now - last < _get(self.cfg, "overview_batch_min") * 60:
             return None
         line = line_of(pend)
-        self.cur = dict(self.cur, last_wake=now, seen=_keep(self.cur["seen"] + _ids(pend)))
+        self.cur = dict(self.cur, last_wake=now, seen=_keep(self.cur["seen"] + _ids(pend)),
+                        last=ordered(pend)[:SEEN_MAX], last_line=line)
         self.save()
         self.pending = {}
         return line

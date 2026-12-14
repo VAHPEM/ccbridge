@@ -11,10 +11,14 @@ def add_overview_parsers(sub):
     p.add_argument("--json", action="store_true", help="the feed as JSON (= /api/overview.json)")
     p.add_argument("--hours", type=float, default=None, metavar="H",
                    help="events of the last H hours (default: config overview_event_hours)")
+    p.add_argument("--new", action="store_true",
+                   help="only the events the watch's last line covered (needs Ve, incidents, completed stages): "
+                   "the one read per wake")
     p.set_defaults(fn=cmd_overview)
     osub = p.add_subparsers(dest="overview_cmd")
-    w = osub.add_parser("watch", help="one line when something notable happened (severe at once, the rest at most "
-                        "once per overview_batch_min), silent otherwise; one per Mac; --once: exit after that line")
+    w = osub.add_parser("watch", help="one line when something needs Ve or went wrong (at once) or stages completed "
+                        "(at most once per overview_batch_min), silent otherwise; one per Mac; --once: exit after "
+                        "that line")
     w.add_argument("--once", action="store_true",
                    help="exit 0 right after the first line (the cursor marks it seen, so a new --once never "
                    "repeats it); for the Bash tool's run_in_background: the exit is the wake")

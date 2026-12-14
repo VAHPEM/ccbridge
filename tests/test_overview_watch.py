@@ -69,7 +69,7 @@ class OverviewWatchRounds(Base):
         lines = []
         for i in range(80):                             # 40 min, a new ordinary event every 30 s
             now = T0 + 30 * (i + 1)
-            self.feed.events.append(ev(100 + i, ts=now))
+            self.feed.events.append(ev(100 + i, "step_closed", ts=now))
             line = self.w.round(now)
             if line:
                 lines.append((now, line))
@@ -79,17 +79,17 @@ class OverviewWatchRounds(Base):
         for a, b in zip(times, times[1:]):
             self.assertGreaterEqual(b - a, 15 * 60)
         self.assertLessEqual(len(times), 3)
-        self.assertRegex(lines[1][1], r"^overview: 30 new \(0 severe\): .*; details: ccbridge overview$")
+        self.assertRegex(lines[1][1], r"^overview: 0 needs Ve, 0 incident, 30 stage done: .*; read: ccbridge overview --new$")
 
     def test_severe_at_once(self):
         self.w.round(T0)
-        self.feed.events.append(ev(1))
+        self.feed.events.append(ev(1, "step_closed"))
         self.assertIsNotNone(self.w.round(T0 + 30))     # wakes: last_wake = T0 + 30
-        self.feed.events.append(ev(2))
+        self.feed.events.append(ev(2, "step_closed"))
         self.assertIsNone(self.w.round(T0 + 60))        # ordinary: waits for the batch
         self.feed.events.append(ev(3, "job_lost", ts=T0 + 90))
         line = self.w.round(T0 + 90)
-        self.assertTrue(line.startswith("overview: 2 new (1 severe): r: event 3 (job_lost)"), line)
+        self.assertTrue(line.startswith("overview: 0 needs Ve, 1 incident, 1 stage done: r: event 3 (job_lost)"), line)
         self.assertLessEqual(len(line), 240)
         self.assertIsNone(self.w.round(T0 + 120))       # all marked seen
         cur = json.loads((self.tmp / "home/overview/watch.json").read_text())
@@ -99,12 +99,12 @@ class OverviewWatchRounds(Base):
         e = dict(ev(1, "merge_conflict"), text="x" * 400)
         line = overview_watch.line_of([e])
         self.assertEqual(len(line), 240)
-        self.assertTrue(line.endswith("...; details: ccbridge overview"))
+        self.assertTrue(line.endswith("...; read: ccbridge overview --new"))
 
     def test_seen_keeps_newest_500(self):
         self.w.round(T0)
         self.feed.events = [ev(i, "job_failed") for i in range(700)]
-        self.assertTrue(self.w.round(T0 + 30).startswith("overview: 700 new (700 severe)"))
+        self.assertTrue(self.w.round(T0 + 30).startswith("overview: 0 needs Ve, 700 incident, 0 stage done"))
         self.assertEqual(len(self.w.cur["seen"]), 500)
 
     def test_loop_errors_like_watch(self):
@@ -127,7 +127,7 @@ class OverviewWatchRounds(Base):
                                     clock=lambda: next(clock), build=feed)
         self.assertEqual(code, 0)
         self.assertEqual(len(out), 1)
-        self.assertTrue(out[0].startswith("overview: 1 new (1 severe)"))
+        self.assertTrue(out[0].startswith("overview: 0 needs Ve, 1 incident, 0 stage done"))
 
     def test_watch_once_no_repeat_across_runs(self):
         self.feed.events = [ev(1)]

@@ -72,7 +72,7 @@ def worker_above(host_tag=None):
     environment of platform binaries (/bin/sh): `orch_base.job_linked` (a runner above, or its session / group) needs
     none (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
-    if not withenv or plain is None or orch_base.job_linked(plain):   # P10: a link that needs no environment
+    if not withenv or plain is None or orch_base.job_linked(plain) or orch_base.reqbg_linked(plain):   # P10, req bg
         return True
     pid, seen = os.getppid(), set()
     while pid in withenv and pid > 1 and pid not in seen:

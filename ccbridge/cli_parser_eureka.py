@@ -6,6 +6,7 @@ import argparse
 from . import billing, orchestrator
 from .eureka_owner import normalise
 from .cli_ideas import cmd_idea_drop, cmd_idea_list, cmd_idea_park, cmd_idea_promote, cmd_idea_show
+from .cli_reqbg import cmd_req_bg_control, cmd_req_bg_list, cmd_req_bg_start
 from .cli_goals import cmd_goal_brief, cmd_goal_list, cmd_goal_lock, cmd_goal_new, cmd_goal_note, cmd_goal_show
 from .cli_reqs import (
     cmd_eureka_analyze, cmd_eureka_close, cmd_eureka_open, cmd_eureka_restart, cmd_req_ack, cmd_req_ask,
@@ -139,6 +140,31 @@ def _req(rsub):
     p.add_argument("req")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_req_show)
+    _bg(rsub.add_parser("bg", help="background runs of a REQ: Eureka starts, the Factory pauses / resumes / stops")
+        .add_subparsers(dest="bg_cmd", required=True))
+
+
+def _bg(bsub):
+    p = bsub.add_parser("start", help="Eureka: start ARGV detached for its working REQ (never launchd, never "
+                        "respawned); prints the stdout / stderr files")
+    p.add_argument("req")
+    p.add_argument("--name", help="the run's name (required; a running name is refused)")
+    p.add_argument("--cwd", help="its folder (default: the current one)")
+    p.add_argument("argv", nargs=argparse.REMAINDER, help="-- ARGV... (`cli_reqbg.split`)")
+    p.set_defaults(fn=cmd_req_bg_start)
+    p = bsub.add_parser("list", help="the runs (one REQ's or all) and their state")
+    p.add_argument("req", nargs="?")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd_req_bg_list)
+    for name, hlp in (("pause", "stop the run's process tree; resume starts it again from its record"),
+                      ("resume", "start a paused run again from its record (same argv / folder / environment)"),
+                      ("stop", "stop the run for good (never resumed)")):
+        p = bsub.add_parser(name, help=f"the REQ's owner or its Eureka: {hlp}")
+        p.add_argument("req")
+        p.add_argument("--name", help="one run (default: every run of the REQ)")
+        p.add_argument("--why", required=True)
+        p.add_argument("--ve-words", help="Ve's own words when Ve asked for it")
+        p.set_defaults(fn=cmd_req_bg_control)
 
 
 def _idea(isub):

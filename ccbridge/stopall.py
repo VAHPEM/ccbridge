@@ -157,7 +157,7 @@ def halting(fn, *a):
 
 
 def status():
-    from . import stopall_bg, stopall_safe
+    from . import reqbg_stopall, stopall_safe
     stopall_safe.expire()                          # an expired deadline is acted on by the board's poll
     d = read()
     try:
@@ -165,7 +165,7 @@ def status():
     except Exception as e:  # noqa: BLE001 - the state itself is still worth showing
         wait = [{"repo": None, "pane": None, "why": f"could not look: {type(e).__name__}: {e}"[:200]}]
     out = {"state": d["state"], "since": d.get("since"), "by": d.get("by"), "waiting": wait,
-           "stopped": {k: [stopall_bg.public(x) if k == "bg" and isinstance(x, dict) else x for x in v]
+           "stopped": {k: [reqbg_stopall.public(x) if k == "bg" and isinstance(x, dict) else x for x in v]
                        for k, v in d["stopped"].items()}}          # bg: never its env / argv record (board GET)
     out["notrec"] = launchlog.notrec(config.home())          # found, not in the launch log: never stopped
     if d["state"] == "stopping":
@@ -346,9 +346,9 @@ def _stop_now(p, cfg, by, d, forced=False):
     left = []
     if forced:                                     # the deadline: background work still alive after its SIGTERM
         try:
-            from . import stopall_bg
+            from . import reqbg_stopall
             n = _seq(d)
-            left = stopall_bg.kill_left([x for x in d["stopped"]["bg"] if isinstance(x, dict) and
+            left = reqbg_stopall.kill_left([x for x in d["stopped"]["bg"] if isinstance(x, dict) and
                                          ((d.get("marks") or {}).get("bg") or {}).get(_key(x)) == n])
         except Exception as e:  # noqa: BLE001 - recorded; the rest is stopped
             errors.append(f"bg: could not kill what was left: {type(e).__name__}: {e}"[:300])

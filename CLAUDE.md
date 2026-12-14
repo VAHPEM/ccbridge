@@ -40,7 +40,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `resources.py` | `--hold` resources, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | task dossier (`task.json`, spec, checklist), locked updates |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
-| `boardserver.py` | `ensure_server`: LaunchAgent, else direct |
+| `boardserver.py` | `ensure_server`: LaunchAgent / direct |
 | `proctree.py` | kill a helper's tree |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` | Stop/Restart all |
@@ -55,26 +55,26 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `jobs.py` `jobtokens.py` `jobscan.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
 | `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
 | `stream.py` | stream-json parse |
-| `digest.py` `view.py` | status line, digest / live viewer + window |
-| `windows.py` | closes ccbridge's Terminal windows |
+| `digest.py` `view.py` | status, digest / live viewer |
+| `windows.py` | closes its Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` | role gate, owner, names |
-| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` | goals, REQs, ideas |
-| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_parser_eureka.py` | their CLI |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
+| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | their CLI |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` | reap, API |
 | `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
 | `contract.py` | worker text |
-| `termlaunch.py` | launcher: `pane_command` (0 shell, 1-6 claude, 7 Eureka) |
+| `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, their pane data |
 | `cli_watch.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
 | `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py` |
-| `untrusted.py` | who needs Mast (`auto_decide`); fail-closed gates |
-| `worker_sandbox.py` | every worker's settings; Terminal-secrets deny |
-| `ext.py` | plugin loader (`mast()` `tokaudit()` `require_mast`), config `plugins` |
-| `harness.py` | wired files; repo-test snapshot filter |
+| `untrusted.py` | who needs Mast; fail-closed gates |
+| `worker_sandbox.py` | worker settings; Terminal-secrets deny |
+| `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
+| `harness.py` | wired files; test snapshot filter |
 | `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
 | `overview_feed.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |

@@ -33,9 +33,9 @@ def public(kind, x, keep=False):
     """The contract's shape of an item (`keep`: the state file's, with what Restart all needs)."""
     if kind == "vms":
         return x if isinstance(x, str) else x["name"]
-    if kind == "bg":
-        from . import stopall_bg
-        return stopall_bg.public(x, keep)
+    if kind == "bg":                                   # `reqbg_stopall`: stopall_bg's items and the REQ runs
+        from . import reqbg_stopall
+        return reqbg_stopall.public(x, keep)
     fields = {"jobs": ("job", "task"), "panes": ("repo", "pane") + (("key", "mid", "armed") if keep else ()),
               "merge": ("repo", "batch") + (("name",) if keep else ())}[kind]
     out = {k: x.get(k) for k in fields}
@@ -65,8 +65,8 @@ def label(kind, x):
     if kind == "vms":
         return f"VM {public(kind, x)}"
     if kind == "bg":
-        from . import stopall_bg
-        return stopall_bg.label(x)
+        from . import reqbg_stopall
+        return reqbg_stopall.label(x)
     if kind == "jobs":
         return f"job {x['job']}" + (f" (task {x['task']})" if x.get("task") else "")
     if kind == "panes":
@@ -349,10 +349,10 @@ from .stopall_vms import (AUTOMATION, Automation, UTMCTL_APP, automation_refused
 # --- the contract `stopall` uses ----------------------------------------------------------------------------------
 def find(cfg, only=None):
     """-> ({kind: [items running now]}, errors)."""
-    from . import stopall_bg
+    from . import reqbg_stopall
     found, errors = {"jobs": [], "panes": [], "merge": [], "vms": [], "bg": []}, []
     looks = {"jobs": live_jobs, "panes": live_panes, "merge": live_merge, "vms": lambda: live_vms(cfg),
-             "bg": lambda: stopall_bg.find(cfg)}
+             "bg": lambda: reqbg_stopall.find(cfg)}
     for kind, fn in looks.items():
         if only and kind != only:
             continue
@@ -368,7 +368,7 @@ def find(cfg, only=None):
 def stop_everything(cfg, only=None, found=None, soft=False):
     """Stop what `find` lists (or `found`), every item in a thread of its own; `soft`: background work gets SIGTERM
     only (`stopall_bg.stop`). -> ({kind: [items stopped]}, errors)."""
-    from . import stopall_bg
+    from . import reqbg_stopall, stopall_bg
     found, errors = find(cfg, only) if found is None else (dict(found), [])
     got = {k: [] for k in found}
     try:
@@ -376,7 +376,7 @@ def stop_everything(cfg, only=None, found=None, soft=False):
     except Exception:  # noqa: BLE001 - not known: every pane stops at once, as before
         own = None
     stops = {"jobs": stop_job, "panes": lambda x: stop_pane(x, own), "merge": stop_merge,
-             "vms": lambda n: stop_vm(n, cfg), "bg": lambda x: stopall_bg.stop(x, soft)}
+             "vms": lambda n: stop_vm(n, cfg), "bg": lambda x: reqbg_stopall.stop(x, soft)}
 
     def one(kind, x):
         try:
@@ -417,9 +417,9 @@ def plan(d, cfg):
 
 def start(kind, x, cfg, by, when):
     """-> ("started" | "skipped" | "failed", why)."""
-    from . import stopall_bg
+    from . import reqbg_stopall
     return {"jobs": start_job, "panes": start_pane, "merge": start_merge, "vms": start_vm,
-            "bg": stopall_bg.start}[kind](x, cfg, by, when)
+            "bg": reqbg_stopall.start}[kind](x, cfg, by, when)
 
 
 def busy(cfg, found):

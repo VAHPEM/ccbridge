@@ -55,6 +55,9 @@ named check).
 | `req observe REQ --metric M --value V [--task T]` | `--value` type=float | Factory | appends one line to observations.jsonl; 2 REQ not completed |
 | `req list [--repo R] [--open] [--mine] [--json]` | | anyone (read) | 0 |
 | `req show REQ [--json]` | | anyone (read) | 0; 2 unknown |
+| `req bg start REQ --name N [--cwd D] -- ARGV...` | REMAINDER (`cli_reqbg.split`) | the REQ's own Eureka, REQ working | 0 pid + stdout / stderr paths; 2 not its Eureka, name running, stopped (Stop all) |
+| `req bg list [REQ] [--json]` | | anyone (read) | 0 running / paused / stopped / ended exit N / gone / could not look |
+| `req bg pause\|resume\|stop REQ [--name N] --why W [--ve-words V]` | no `--name`: every run | the REQ's owner orchestrator or its Eureka | 0 one line per run; 2 worker, other owner, other owner's Eureka, resume of a stopped run (docs/ARCHITECTURE.md "REQ background runs") |
 
 **Follow-up REQs** (`--follow-up REQ`): the previous REQ is of the same repo, terminal, with verdict `inconclusive`.
 A **chain** is a root REQ and every REQ reachable from it through `follow_up_of`, canceled ones not counted
@@ -207,6 +210,7 @@ Signals on `eureka_items` (keyed by item id + signal, printed once per watch pro
 | `req:budget` | `REQ-3: req_budget_exhausted: sessions 6/6 usd 4.10/20.00: Eureka returns inconclusive or cancels` | both |
 | `req:untaken` | `REQ-3: req_untaken: not taken by Eureka for 5 min; the pane may wait on a prompt (folder trust): ask Ve ...` (submitted 5 min after `req new`, the repo's pane running; not while a REQ of that repo is `working` / `input_required` and the pane has run a turn since its host started) | Factory |
 | `req:nopane` | `REQ-3: req_nopane: no Eureka pane for <repo name> for 5 min: \`ccbridge eureka open --repo <repo>\`` | Factory (Risk 14) |
+| `req:bg:<run>:<seq>` | `REQ-3: req_bg: run <run> paused by <who>: <why> (Ve: "<words>")` / `... ended exit <n> after <duration>` (one per change, fresh 1 h; no line for a start) | both (Eureka: its owner's) |
 | `goal:locked` | `G-2: goal_locked: "<title>" (<repo name>): discovery REQs may be created` (research, until a REQ names it) or `...: exit build: plan the Factory tasks directly (no discovery REQ)`; only within 1 day of the lock | Factory |
 
 `event_line` maps kinds `req` / `goal`; `state:waiting_req` returns None (no event, like `state:queued`).

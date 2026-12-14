@@ -720,3 +720,48 @@ class TestRestartRecordCleared(RestartBase):
         self.start(1)
         self.assertFalse((d / "restart.json").exists(), "a handoff request never outlives its session")
         self.assertFalse((d / "activity.json").exists(), "nor its hook signal")
+
+
+class TestRulesRestartFresh(RestartBase):
+    """A rules change restarts the Overview pane ("ov") in a new conversation (no handoff fork, no rearm note: its
+    first message is `overview_pane.FIRST`); repo panes and the context trigger keep their modes."""
+
+    def setUp(self):
+        super().setUp()
+        (self.rules / "overview.md").write_text("overview v1\n")
+
+    def test_rules_restart_fresh_overview_new_conversation(self):
+        d = self.start("ov")
+        self.hook(d, "stop")
+        (self.rules / "overview.md").write_text("overview v2\n")
+        self.tokens = 200000                                # over pane_resume_max_tokens: still no fork
+        self.assertEqual(self.check("ov"), "restarted")
+        last = self.cmd.calls[-1]
+        self.assertEqual((last["restart"], last["fresh"]), ({"mode": "summary", "handoff": None}, False))
+        e = termrestart.last_restart(os.path.realpath(self.repo), "ov")
+        self.assertEqual((e["mode"], e["trigger"]), ("new", "rules"))
+        self.assertTrue(e["reason"].startswith("rules updated"))
+        self.assertTrue(wait_until(lambda: b"pane restarted (new conversation)" in self.output("ov")))
+        self.assertFalse((d / "restart.json").exists(), "no handoff fork was asked for")
+
+    def test_rules_restart_fresh_repo_pane_still_resumes(self):
+        d = self.start(1)
+        self.hook(d, "stop")
+        self.change_rules()
+        self.assertEqual(self.check(1), "restarted")
+        self.assertEqual(self.cmd.calls[-1]["restart"], {"mode": "resume"})
+        self.assertEqual(termrestart.last_restart(os.path.realpath(self.repo), 1)["mode"], "resume")
+
+    def test_rules_restart_fresh_overview_context_trigger_unchanged(self):
+        self.cfg["pane_ctx_restart"] = {"overview": 100000}
+        d = self.start("ov")
+        self.hook(d, "prompt")
+        self.hook(d, "stop")
+        self.tokens = 200000
+        self.fork('printf "<!-- ccbridge handoff %s -->\\nHANDOFF: overview\\n" "$2" > "$1"')
+        self.assertEqual(self.check("ov"), "handoff being written")   # context: the summary fork as before
+        self.round_until("restarted", "ov")
+        self.assertEqual(self.cmd.calls[-1]["restart"]["mode"], "summary")
+        self.assertIn("HANDOFF: overview", self.cmd.calls[-1]["restart"]["handoff"])
+        e = termrestart.last_restart(os.path.realpath(self.repo), "ov")
+        self.assertEqual((e["mode"], e["trigger"]), ("summary", "context"))

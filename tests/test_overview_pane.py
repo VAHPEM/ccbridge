@@ -121,6 +121,19 @@ class OverviewPaneLaunch(OverviewPaneBase):
         sessions = json.loads((self.home / "term" / "sessions.json").read_text())
         self.assertIn(f"{os.path.realpath(overview_ids.home())}#ov", sessions)
 
+    def test_rules_restart_fresh_argv(self):
+        """The spec termrestart gives on a rules change ({"mode": "summary"}, no handoff, no message): a stored
+        conversation is not resumed; a new id, FIRST alone (plain words, no ids, at most 3 lines)."""
+        sid = self.opt(self.describe()["argv"], "--session-id")
+        self.store_conversation(sid)
+        argv = self.describe(restart={"mode": "summary", "handoff": None})["argv"]
+        self.assertNotIn("--resume", argv)
+        self.assertNotEqual(self.opt(argv, "--session-id"), sid)
+        self.assertEqual(argv[-1], overview_pane.FIRST)
+        flat = " ".join(overview_pane.FIRST.split())
+        for want in ("at most 3 lines", "plan short name + title", "no ids", "overview watch --once"):
+            self.assertIn(want, flat)
+
     def test_launch_rules_fallback_when_missing(self):
         with mock.patch.object(overview_pane, "RULES_FILE", "no-such-overview.md"):
             prompt = self.opt(self.describe()["argv"], "--append-system-prompt")

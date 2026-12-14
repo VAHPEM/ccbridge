@@ -71,7 +71,8 @@ class TermStatic(unittest.TestCase):
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/mobile.css",
+                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -323,7 +324,7 @@ class Panes(unittest.TestCase):
             {state: "exited", exit_code: 3}, {state: "stopped", exit_code: null}, {state: "running", exit_code: null}]}});
           const c = t.cards();
           return {titles: c.map((x) => txt(x.byClass("tt")[0])),
-                  buttons: c.map((x) => x.findAll((e) => e.tagName === "BUTTON").map(txt)),
+                  buttons: c.map((x) => x.byClass("tch")[0].findAll((e) => e.tagName === "BUTTON").map(txt)),   // the header's (not the key bar's)
                   selects: c.map((x) => x.findAll((e) => e.tagName === "SELECT").length),
                   states: c.map((x) => [x.byClass("tdot")[0].className, txt(x.byClass("tst")[0])]),
                   starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body)};

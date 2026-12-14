@@ -212,6 +212,7 @@
       c.toggle.textContent = open ? "Hide terminal" : "Show terminal";
       c.toggle.className = "tb etoggle" + (live ? "" : " hidden");
       p.body.className = open ? "tbody" : "tbody hidden";
+      if (p.keys) p.keys.className = open ? "tkeys" : "tkeys hidden";      // the phone key bar (term_keys.js) with it
       if (open) { if (!p.term) mountTerm(c); }
       else if (p.term) { unmount(p); p.body.replaceChildren(); }
     }

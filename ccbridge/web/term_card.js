@@ -248,7 +248,7 @@
       p.msg.setAttribute("role", "status");
       p.hint = def.kind === "claude" ? el("div", "thint hidden") : null;
       p.body = el("div", "tbody");
-      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body);
+      p.card.append(hd, p.msg, ...(p.hint ? [p.hint] : []), p.body, A.keyBar(p));   // the phone key bar (term_keys.js)
       paint(p);
       paintMeter(p);
       return p;
@@ -262,7 +262,7 @@
     }
     function mount(p, ad) {
       if (ad) {
-        try { p.term = ad.create(p.body, theme(), font()); } catch (e) { p.term = null; }
+        try { p.term = ad.create(p.body, theme(), font(), A.fontSize()); } catch (e) { p.term = null; }
       }
       if (p.term) {
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));

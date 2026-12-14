@@ -180,12 +180,13 @@
 
   // ---- routes: #/  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
-  //              #/terminal[/<repo key>]  (the Terminal tab: term.js, no query)
+  //              #/terminal[/<repo key>[/<pane 0-3>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
   //              #/eureka[/<repo key>]  (the Eureka tab: eureka_tab.js, no query)
   //              #/logs[/<stream>[/<repo key>]]  (the Log tab: logs.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
-    side: "all", q: "", page: 1, term: null, eureka: null, logStream: null, logKey: null };
+    side: "all", q: "", page: 1, term: null, termPane: null, eureka: null, logStream: null, logKey: null };
   const LOG_STREAM_RE = /^(?:claude|mast|orch)$/;
+  const TERM_PANE_RE = /^[0-3]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-3
   const LOG_KEY_RE = /^(?:[0-9a-f]{12}|standalone|all|app)$/;
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
@@ -213,9 +214,10 @@
       return r;
     }
     const parts = path.split("/").filter(Boolean).map(safeDecode);
-    if (parts[0] === "terminal" && parts.length <= 2) {
+    if (parts[0] === "terminal" && (parts.length <= 2 || (parts.length === 3 && TERM_PANE_RE.test(str(parts[2]))))) {
       r.view = "terminal";
       r.term = validProject(parts[1]) ? parts[1] : null;
+      r.termPane = r.term && parts.length === 3 ? parseInt(parts[2], 10) : null;   // a notification's deep link (G-16)
       return r;
     }
     if (parts[0] === "overview" && parts.length === 1) { r.view = "overview"; return r; }
@@ -286,7 +288,8 @@
   }
   function routeHash(r) {
     const e = encodeURIComponent;
-    if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term) : "");
+    if (r.view === "terminal") return "#/terminal" + (validProject(r.term) ? "/" + e(r.term)
+      + (TERM_PANE_RE.test(String(r.termPane)) ? "/" + r.termPane : "") : "");
     if (r.view === "overview") return "#/overview";
     if (r.view === "eureka") return "#/eureka" + (validProject(r.eureka) ? "/" + e(r.eureka) : "");
     if (r.view === "logs") {

@@ -44,7 +44,7 @@ BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js",
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
 ADDON_JS = ["control.js"]
-TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_conn.js", "term_card.js",
+TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_conn.js", "term_keys.js", "term_card.js",
               "term_poll.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
@@ -140,7 +140,8 @@ class CspStatic(unittest.TestCase):
         for attrs, body in scripts:
             self.assertEqual(body.strip(), "", "inline script body")
         refs = re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", html, re.I)
-        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))
+        self.assertEqual(sorted(refs), sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/mobile.css",
+                                               "/web/manifest.webmanifest", "/web/apple-touch-icon.png", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))
         self.assertIsNone(re.search(r"(https?:)?//[a-z]", html, re.I))
         self.assertIsNone(re.search(r"javascript:", html, re.I))
         self.assertIsNone(re.search(r"<svg|<img", html, re.I))

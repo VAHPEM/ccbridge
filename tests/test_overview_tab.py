@@ -182,7 +182,7 @@ class OverviewTabUI(unittest.TestCase):
           await t.openAll();
           const r = {posts: t.ov.posts.slice(), state: txt(t.page().byClass("ovstate")[0]),
             socks: t.WS.live().map((w) => w.url.split("?")[1]), card: t.page().byClass("ovmain")[0].byClass("tcard").length,
-            buttons: t.page().byClass("ovmain")[0].findAll((e) => e.tagName === "BUTTON").map(txt)};
+            buttons: t.page().byClass("ovmain")[0].findAll((e) => e.tagName === "BUTTON" && !/\\btk/.test(e.className)).map(txt)};
           const live = t.WS.live().slice();
           await t.go("#/terminal");
           r.left = live.every((w) => w.closedByClient);

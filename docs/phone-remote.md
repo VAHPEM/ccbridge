@@ -24,6 +24,8 @@ only devices signed in to your tailnet can even reach it, and each phone must al
 5. On the Mac: `ccbridge device list` (check the code and "iPhone Safari"), then `ccbridge device approve XXXXXX`.
    The phone opens the board within a few seconds. (Or approve on the Mac's own board: the "N device waiting" badge in the header opens Devices, with Approve and Revoke.) In Safari: Share, "Add to Home Screen".
 
+If `remote setup` says "Serve (or HTTPS) is not enabled on your tailnet" and prints a `https://login.tailscale.com/...` link, open it on the Mac, enable Serve (or HTTPS), then run `ccbridge remote setup` again.
+
 `ccbridge remote status` shows whether the tailscale CLI is found, the Mac's tailnet name, whether `tailscale serve`
 points at the board, `remote_host`, and the devices.
 

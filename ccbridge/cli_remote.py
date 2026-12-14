@@ -12,9 +12,11 @@ with the login secret in the fragment, like `term open` (never inside a Claude C
 URL is printed without it). Without the CLI it prints the install steps and exits 1. Standard library only."""
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
+import threading
 import time
 
 from . import config, orchestrator, termauth, termdevice, webremote
@@ -42,6 +44,57 @@ def run(argv, timeout=20):
     except (OSError, subprocess.SubprocessError) as e:
         return 127, "", f"{type(e).__name__}: {e}"
     return p.returncode, p.stdout, p.stderr
+
+
+ENABLE_URL = re.compile(r"https://login\.tailscale\.com/[^\s\"'<>)]+")
+
+
+def _text(b):
+    """bytes / str / None (a TimeoutExpired's partial output) -> str."""
+    return b.decode("utf-8", "replace") if isinstance(b, (bytes, bytearray)) else (b or "")
+
+
+def run_serve(argv, timeout=60, poll=0.2):
+    """Run `tailscale serve`, reading its output as it arrives. -> (exit code, stdout, stderr, enable link or "",
+    timed out). It blocks while the tailnet admin has not enabled Serve / HTTPS and prints a login.tailscale.com
+    link: on seeing one (or at `timeout`) the child is killed, never left running. Never raises."""
+    try:
+        p = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, "", f"{type(e).__name__}: {e}", "", False
+    bufs = {"out": bytearray(), "err": bytearray()}
+
+    def pump(stream, key):
+        for chunk in iter(lambda: stream.read1(4096) if hasattr(stream, "read1") else stream.read(4096), b""):
+            bufs[key].extend(chunk)
+    threads = [threading.Thread(target=pump, args=(s, k), daemon=True) for s, k in ((p.stdout, "out"), (p.stderr, "err"))]
+    for t in threads:
+        t.start()
+    deadline, link, timed_out = time.monotonic() + timeout, "", False
+    while True:
+        m = ENABLE_URL.search(_text(bytes(bufs["out"])) + "\n" + _text(bytes(bufs["err"])))
+        if m:
+            link = m.group(0)
+            break
+        if p.poll() is not None:
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            break
+        time.sleep(poll)
+    if p.poll() is None:
+        try:
+            p.kill()
+        except OSError:
+            pass
+    try:
+        p.wait(timeout=5)
+    except subprocess.SubprocessError:
+        pass
+    for t in threads:
+        t.join(1)
+    code = p.poll()
+    return (127 if code is None else code), _text(bytes(bufs["out"])), _text(bytes(bufs["err"])), link, timed_out
 
 
 def dns_name(cli):
@@ -140,7 +193,15 @@ def remote_setup(args):
         print(f"(dry run: nothing written or run) phone URL: https://{name}/#/terminal")
         return 0
     config.save({"remote_host": name})
-    code, out, err = run(serve, timeout=60)
+    code, out, err, link, timed_out = run_serve(serve, timeout=60)
+    if link:
+        print(f"Serve (or HTTPS) is not enabled on your tailnet: open {link} on this Mac, enable it, then run "
+              f"`ccbridge remote setup` again.")
+        return 1
+    if timed_out:
+        print(f"tailscale serve timed out after 60 seconds without finishing. Output so far: "
+              f"{(err + out).strip()[:500] or '(none)'}")
+        return 1
     if code != 0:
         print(f"tailscale serve failed (exit {code}): {(err or out).strip()[:500]}")
         return 1

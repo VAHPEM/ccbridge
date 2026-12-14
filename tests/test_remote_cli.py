@@ -42,9 +42,14 @@ class Base(unittest.TestCase):
             return 0, "Available within your tailnet", ""
         return 1, "", "unexpected"
 
+    def fake_serve(self, argv, timeout=60, poll=0.2):
+        self.calls.append(list(argv))
+        return 0, "Available within your tailnet", "", "", False
+
     def cli(self, *argv, worker=False, tailscale=TS, session=False):
         out, err = io.StringIO(), io.StringIO()
         patches = [mock.patch.object(cli_remote, "run", self.fake_run),
+                   mock.patch.object(cli_remote, "run_serve", self.fake_serve),
                    mock.patch.object(cli_remote, "find_tailscale", return_value=tailscale),
                    mock.patch.object(cli_term, "in_session", return_value=session)]
         if worker:                                   # the real guard, inside a Claude Code session
@@ -102,6 +107,60 @@ class DeviceCli(Base):
         self.assertEqual(self.cli("device", "list", worker=True)[0], 0)  # reading is fine
 
 
+class FakePopen:
+    """Child that prints `out` / `err` then blocks until killed (a Serve not yet enabled)."""
+    instances = []
+
+    def __init__(self, argv, out=b"", err=b"", blocks=True, **kw):
+        import io as _io
+        self.stdout, self.stderr = _io.BytesIO(out), _io.BytesIO(err)
+        self.blocks, self.killed, self.returncode = blocks, False, (None if blocks else 0)
+        FakePopen.instances.append(self)
+
+    def poll(self):
+        return self.returncode if not self.blocks or self.killed else None
+
+    def kill(self):
+        self.killed, self.returncode = True, -9
+
+    def wait(self, timeout=None):
+        return self.returncode
+
+
+class RunServe(unittest.TestCase):
+    def go(self, out=b"", err=b"", blocks=True, timeout=0.5):
+        FakePopen.instances = []
+        mk = lambda argv, **kw: FakePopen(argv, out, err, blocks)
+        with mock.patch.object(cli_remote.subprocess, "Popen", mk):
+            return cli_remote.run_serve(["x"], timeout=timeout, poll=0.01), FakePopen.instances[0]
+
+    def test_enable_link_in_stdout_kills_child(self):
+        (code, out, err, link, to), p = self.go(out=b"\nServe is not enabled\nhttps://login.tailscale.com/f/serve?node=1\n")
+        self.assertEqual(link, "https://login.tailscale.com/f/serve?node=1")
+        self.assertTrue(p.killed)
+        self.assertFalse(to)
+
+    def test_enable_link_in_stderr(self):
+        (_, _, _, link, _), p = self.go(err=b"HTTPS is not enabled\nhttps://login.tailscale.com/admin/dns\n")
+        self.assertEqual(link, "https://login.tailscale.com/admin/dns")
+        self.assertTrue(p.killed)
+
+    def test_plain_timeout_no_enable_link_keeps_partial_output(self):
+        (code, out, err, link, to), p = self.go(out=b"starting", timeout=0.1)
+        self.assertTrue(to)
+        self.assertEqual((link, out), ("", "starting"))
+        self.assertTrue(p.killed)
+
+    def test_success_without_enable_link_unchanged(self):
+        (code, out, err, link, to), p = self.go(out=b"Available within your tailnet", blocks=False)
+        self.assertEqual((link, to, out), ("", False, "Available within your tailnet"))
+        self.assertFalse(p.killed)
+
+    def test_text_decodes_bytes_and_none(self):
+        self.assertEqual(cli_remote._text(None), "")
+        self.assertEqual(cli_remote._text(b"a\xffb"), "a\ufffdb")
+
+
 class RemoteCli(Base):
     def test_setup_writes_config_runs_serve_prints_url(self):
         rc, out, _ = self.cli("remote", "setup", "--port", "8765")
@@ -112,6 +171,31 @@ class RemoteCli(Base):
         run_line = next(i for i, ln in enumerate(lines) if ln.startswith("running: "))
         self.assertEqual(lines[run_line], f"running: {TS} serve --bg http://127.0.0.1:8765")
         self.assertIn(f"https://mac.tail1234.ts.net/#/terminal?k={termauth.read_secret()}", out)
+
+    def test_setup_enable_link_in_stdout(self):
+        url = "https://login.tailscale.com/f/serve?node=n123"
+        self.fake_serve = lambda argv, timeout=60, poll=0.2: (0, f"\nServe is not enabled.\n  {url}\n", "", url, False)
+        rc, out, _ = self.cli("remote", "setup", "--port", "8765")
+        self.assertEqual(rc, 1)
+        self.assertIn(f"open {url} on this Mac", out)
+        self.assertIn("ccbridge remote setup` again", out)
+        self.assertNotIn("exit 127", out)
+
+    def test_setup_enable_link_in_stderr_after_timeout(self):
+        url = "https://login.tailscale.com/f/serve?node=n9"
+        self.fake_serve = lambda argv, timeout=60, poll=0.2: (127, "", f"visit: {url}", url, True)
+        rc, out, _ = self.cli("remote", "setup")
+        self.assertEqual(rc, 1)
+        self.assertIn(url, out)
+
+    def test_setup_timeout_without_enable_link(self):
+        self.fake_serve = lambda argv, timeout=60, poll=0.2: (127, "partial out", "partial err", "", True)
+        rc, out, _ = self.cli("remote", "setup")
+        self.assertEqual(rc, 1)
+        self.assertIn("timed out", out)
+        self.assertIn("partial err", out)
+        self.assertNotIn("exit 127", out)
+        self.assertNotIn("open on the iPhone", out)
 
     def test_setup_inside_session_hides_secret(self):
         secret = termauth.ensure_secret()

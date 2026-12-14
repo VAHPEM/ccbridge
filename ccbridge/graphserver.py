@@ -2,8 +2,8 @@
 """The local graph server (`python -m ccbridge.graphserver PORT ROOT [WEB_DIR]`): serves the run board on
 127.0.0.1:PORT for the browser (`webapi`: `/`, `/web/*`, `/api/*`, read from the runs root ROOT; every other path
 404 with nosniff: no static run files, no directory listing), and only to requests whose
-Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`); any other Host, or none, gets
-403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
+Host header names this server (`127.0.0.1:PORT`, `localhost:PORT`, `[::1]:PORT`) or, set up, the Mac's Tailscale
+Serve name (config `remote_host`: `webremote`, approved devices only); any other Host, or none, gets 403, so a web page cannot read the runs through DNS rebinding (its requests carry the attacker's host name). Only
 GET and HEAD (any other method: 405); nothing changes state, except the Terminal tab's endpoints (`webterm`:
 `/api/term/*`, Contract A, POST for login / start / stop, a WebSocket, behind the login cookie (`termauth`) and a
 per-start token `term_token`; a POST to any other path: 405). Every answer carries `X-Ccbridge-Graph: 1` (`ledgerio.ensure_server` tells this server from
@@ -145,10 +145,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
     directory = ""                                # the runs root (`webapi.route` reads it)
     timeout = 30                                  # R1 F9: a request that stalls (half sent, never read) ends
     term_token = ""                               # the Terminal tab's token (`make_server`: random per start)
+    remote = False                                # this request came over Tailscale Serve (`host_ok`, webremote)
 
     def host_ok(self):
-        host = (self.headers.get("Host") or "").strip().lower()
-        return host in allowed_hosts(self.port)
+        from . import webremote
+        kind = webremote.classify(self)               # loopback, or the configured Tailscale Host (G-16)
+        self.remote = kind == "remote"
+        return kind is not None
 
     def end_headers(self):
         self.send_header(MARK, "1")
@@ -176,9 +179,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, weblogs, webterm
+        from . import webapi, weblogs, webremote, webterm
         if not self.host_ok():
             return self.refuse()
+        if webremote.route(self, "HEAD" if head else "GET", head):   # remote: approved devices only (webremote)
+            return None
         if weblogs.route(self, head=head):           # the Log tab (`/api/term/logs*`): read-only
             return None
         if webterm.route(self, "HEAD" if head else "GET", head=head):
@@ -194,8 +199,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return self.answer(True)
 
     def do_POST(self):
-        from . import webterm
-        if self.host_ok() and webterm.route(self, "POST"):
+        from . import webremote, webterm
+        if self.host_ok() and (webremote.route(self, "POST") or webterm.route(self, "POST")):
             return None
         return self.not_allowed()
 

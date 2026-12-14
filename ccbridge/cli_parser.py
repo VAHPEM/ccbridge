@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_autostart import cmd_autostart, cmd_serve
@@ -438,6 +438,6 @@ def build_parser():
     p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
-    cli_log.add_parser(sub)     # `log`: the board's Log tab (stream Claude); workers may run it
+    cli_log.add_parser(sub), cli_remote.add_parser(sub)   # `log` (workers may run it); `device`, `remote` (G-16)
     cli_merge.add_parser(sub), cli_names.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

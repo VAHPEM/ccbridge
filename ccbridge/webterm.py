@@ -334,7 +334,7 @@ def websocket(h, key, pane_s, sess=None):
     if err:
         send_json(h, err[0], {"error": err[1]})
         return True
-    h.close_connection = True
+    h.close_connection, h.protocol_version = True, "HTTP/1.1"   # RFC 6455: WebKit refuses "HTTP/1.0 101" (Serve relays it)
     h.send_response(101, "Switching Protocols")
     h.send_header("Upgrade", "websocket")
     h.send_header("Connection", "Upgrade")

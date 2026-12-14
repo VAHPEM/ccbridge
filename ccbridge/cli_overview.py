@@ -63,7 +63,8 @@ def cmd_overview_watch(args):
         print(f"overview watch already runs (pid {e})")
         return 2
     try:
-        return overview_watch.watch(config.load(), interval=max(0.5, float(args.interval)), rounds=args.rounds)
+        return overview_watch.watch(config.load(), interval=max(0.5, float(args.interval)), rounds=args.rounds,
+                                   once=bool(getattr(args, "once", False)))
     except KeyboardInterrupt:
         return 0
     finally:

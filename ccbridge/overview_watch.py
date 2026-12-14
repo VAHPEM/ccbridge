@@ -2,7 +2,7 @@
 """The Overview pane's wake (`ccbridge overview watch`, for Monitor) and the macOS notification of the Overview feed
 (docs/overview.md "Contract: feed").
 
-Watch: each round `overview_feed.build()`; events whose id is not in the cursor's `seen` are pending. Nothing pending:
+Watch (`--once`: exits 0 right after its first line): each round `overview_feed.build()`; events whose id is not in the cursor's `seen` are pending. Nothing pending:
 0 lines (no wake, no tokens). A SEVERE one pending: one line at once. Only ordinary ones: one line when
 `overview_batch_min` minutes passed since the last line, else they wait. A printed line marks every pending event
 seen. The cursor `~/.ccbridge/overview/watch.json` (single writer: the watch, one per Mac by the flock on
@@ -135,8 +135,10 @@ class Watch:
         return line
 
 
-def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=time.time, build=None):
-    """The loop (lock already held). -> exit code: 0 when the rounds ran out, 1 after ERROR_MAX failing rounds."""
+def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=time.time, build=None,
+          once=False):
+    """The loop (lock already held). -> exit code: 0 when the rounds ran out (`once`: right after the first event line;
+    the cursor already marks it seen), 1 after ERROR_MAX failing rounds."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     w, errors, n = None, 0, 0
     while True:
@@ -147,6 +149,8 @@ def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=
             errors = 0
             if line:
                 out(line)
+                if once:
+                    return 0
         except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
             errors += 1
             out(" ".join(f"watch: error: {type(e).__name__}: {e}".split())[:LINE_MAX])

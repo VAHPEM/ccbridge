@@ -23,6 +23,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .nav{display:flex;gap:4px;margin-top:10px}
 /* header: Stop all / Restart all (control.js) at the right of the tabs' line, and their dialog */
 .navline{display:flex;align-items:flex-end;gap:16px}.navline .nav{flex:1;min-width:0}
+.navbtn{display:none}   /* a phone's tabs menu (mobile.css) */
 .ctl{display:flex;align-items:center;gap:8px;padding-bottom:6px;font-size:12px}.ctlstate{color:var(--mu)}
 .ctl.stopped .ctlstate{color:var(--bad);font-weight:600}
 .dev{position:relative;padding-bottom:6px;font-size:12px}.devwait .devtoggle{background:var(--bad);color:#fff;font-weight:600}
@@ -236,6 +237,7 @@ color:var(--mu);background:var(--btn);border:1px solid var(--bd)}
 .tlist{overflow:auto;min-height:0;display:flex;flex-direction:column;gap:2px}
 .trepo{display:flex;flex-direction:column;padding:6px 10px;border-radius:6px;color:var(--fg);min-width:0}
 .trepo:hover{background:var(--hover);text-decoration:none}
+.tpick{display:none}
 .trepo.on{background:var(--on);box-shadow:inset 3px 0 0 #f78166}.trepo.on .tn{font-weight:600}
 .trepo .tn,.trepo .tp{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trepo .tp{color:var(--mu);font:12px var(--m)}

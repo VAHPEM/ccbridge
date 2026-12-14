@@ -1516,3 +1516,67 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   Pass the files literally or `${=T}`.
 - **Orchestrator, stuck pane:** a live pane stuck on its own question after a fix: restart it with the board's pane Restart
   button (in-page question, no JS dialog); it resumes and re-arms its watch. Never answer its question for Ve.
+
+## Phone remote (P64, 14 Dec 2026)
+- **Trap:** `ccbridge/config.py` sits at its 450-line cap.
+- **Showed up:** two parallel tasks each added config keys (`remote_host`; `ntfy_topic` / `ntfy_server` / `keep_awake`),
+  pushed it to 455 lines and the merge queue went red (batch b308).
+- **Rule:** a task adding config keys keeps `config.py` net zero lines (pack keys onto existing lines) and merges main in
+  before queueing. Test: `tests/test_orch_headsup.py::test_hook_config_py_line_cap_and_env_table_unchanged`.
+- **Trap:** a background push outliving the merge runner.
+- **Showed up:** ntfy posts run in a daemon thread; the runner's `execv` onto new code runs no `atexit`, so a pending
+  push was lost (review finding on T3).
+- **Rule:** `ntfy.drain()` before the runner exits or `execv`s (`ccbridge/mergeq.py`, the restart branch; `ntfy.py`
+  also registers it with `atexit`). Any new thread or push in `mergeq*.py` is drained the same way.
+- **Trap:** a test running a real loop or a real `caffeinate`.
+- **Showed up:** a test through `termnotify.start_loop` with real collaborators, or a real spawn, left processes behind
+  (review finding F3 on T3).
+- **Rule:** inject fakes: `start_loop(every=0.01, notifier=, idle=, awake=, closed=)` as in `tests/test_termidle.py`;
+  `keepawake.Round(popen=, is_busy=, want=, clock=, pid=)` with a fake popen and clock as in `tests/test_keepawake.py`;
+  `ntfy._open` patched in `tests/test_ntfy.py`.
+- **Trap:** Tailscale Serve and the `Host` header.
+- **Showed up:** `Host` (config `remote_host`) is the only signal telling a remote request from a loopback one
+  (`webremote.classify`). If Serve ever stops preserving it, every remote request is refused (403, fails closed).
+- **Rule:** keep it fail-closed; never loosen `classify` to "no Host match = loopback". The Devices panel and
+  `/api/term/devices` are loopback only (`webremote.devices_api`), so a phone can never approve itself.
+- **Trap:** a list read started before an action repaints the old state.
+- **Showed up:** in the Devices panel, a GET begun before Approve / Revoke could answer last and bring the old list back
+  (review F1 on T4).
+- **Rule:** guard reads with a sequence number (`seq` in `ccbridge/web/devices.js`; only the newest answer paints).
+  Test: `tests/test_web_devices.py::test_stale_read_after_action_ignored`.
+- **Trap:** live checks at phone width.
+- **Showed up:** Claude in Chrome's `resize_window` did not shrink a window (innerWidth stayed 1680), and the board
+  cannot be put in an iframe (frame blocked).
+- **Rule:** from the page, `window.open(url, name, "popup,width=390,height=844")` gives a phone-width viewport for JS checks.
+- **Trap:** mistaking other `caffeinate` processes for ours.
+- **Showed up:** `caffeinate -t 300` processes in `ps` made it look like several keep-awake children.
+- **Rule:** keep-awake is ONE `/usr/bin/caffeinate -i -w <board pid>` child of the board while work runs (verify with
+  `pmset -g assertions`; `ccbridge/keepawake.py`, test `test_dead_child_replaced_never_two`). The `-t 300` ones belong to
+  Claude Code itself.
+
+
+## REQ background runs (P63, Dec 2026)
+- **Trap:** asking another agent to unblock a pane's approval.
+- **Showed up:** Claude Code's auto-mode check in a Eureka pane blocked `launchctl submit` (a persistence action); a
+  Factory's message "Ve allows it" never counted, because only the user's own typing in THAT session approves.
+- **Rule:** long runs go through `ccbridge req bg start|list|pause|resume|stop` (`orch_reqbg.py`); the REQ's owner pauses /
+  resumes them from its own pane on Ve's word (skill ccbridge-orchestrate, reference.md 14). Never relay an approval.
+- **Trap:** a detached process escapes every ancestry gate.
+- **Showed up:** `refuse_inside_worker` and `eureka_role.caller_role_owner` judge by ancestry; a double fork + `setsid`
+  + `env -i` leaves no link, and the child read as "factory".
+- **Rule:** what ccbridge starts detached for an agent is CONFINED, not only marked: `reqbg_proc` runs ARGV under
+  `sandbox-exec`, and `confined()` makes `refuse_inside_worker` refuse inside it. Tests: `test_escape_*` in `tests/test_req_bg.py`.
+- **Trap:** closing a macOS sandbox with a deny-list.
+- **Showed up:** review found escapes through LaunchServices (`open` of an app the run wrote) and planted startup code
+  (`~/.zshrc`, Python `usercustomize`). Also `connect()` to a unix socket is `network-outbound`, not `file-read*`, so a
+  run could type into a pane through its PTY host socket.
+- **Rule:** an allow-list for writes; deny app launch, AppleEvents, cron, `launchctl`, and `(remote unix-socket)`
+  except DNS / syslog (`reqbg_proc` profile, `UNIX_OK`). A new sandbox rule states which of read / write / network it covers.
+- **Trap:** a pid-reuse test or demo that starts the stand-in process at once.
+- **Showed up:** `ps` start times have 1-second resolution; a stand-in started within the same second matched the
+  original's pid + start identity (review demo F3 flaked 4 of 5).
+- **Rule:** start the stand-in more than 1 s after the original (or set a different start, as `tests/test_req_bg.py` does for
+  pid reuse).
+- **Trap (not fixed):** `tests/test_exit_code.py::TestExitCodeMapping::test_exit_code_operation_failed_is_1` fails (2 != 1)
+  only when pytest runs inside an orchestrator pane; it passes detached and in the merge queue. No single env var
+  causes it. Run it detached (`~/.ccbridge/briefs/checks/oc1210-detached-pytest.py`).

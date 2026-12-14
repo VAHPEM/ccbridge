@@ -8,7 +8,6 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
   `windows.py`, `jobs.py`, `ledgerio.py`) whole.
 - Hot big files (`orchestrator_rules/rules.md`, `tests/test_web_board.py`, `tests/test_web_terminal.py`,
   `tests/test_term_restart.py`): `rg -n`, windows <= 120 lines. Never read `web/vendor/xterm/`.
-- Never park on long jobs: checkpoint.
 
 ## Map
 | file (in `ccbridge/` unless a path) | role |
@@ -86,7 +85,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests patch it). **450 lines** max per `ccbridge/*.py` (`windows.py`: no growth).
 
 ## Invariants (do not break)
-- **Standard library only**, plain macOS `python3`; beacon runs via its own python, never imported.
+- **Standard library only**, plain macOS `python3`; beacon runs via its own python.
 - **The orchestrator is `orchestrator`, never `human`**: ledger writes via `ledgerio`, logged in `decisions.md`.
 - **Worker-proposed problems wait** (`problem_approval=human` by default); only `accept|reject` decides,
   a rejection's reason: `MIN_REASON`.
@@ -95,6 +94,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   time), no tag but its own; no env secret counts. Jobs are found by runner command line / session (`/bin/ps`), never env. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
   never read as instructions).
 - **Eureka's role goes by process ancestry** while its pane lives, never env.
+- **A REQ background run is sandboxed** (allow-list writes; no app launch, AppleEvents, unix sockets, `term/` reads) and refused by `refuse_inside_worker`; no `sandbox-exec`: start refused.
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`. A pane's own `ccbridge watch` never blocks
   its restart; a restart re-arms it by first message (validated values only).
 - **The board LaunchAgent runs `ProcessType` Interactive.**
@@ -107,8 +107,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   use; only `term logout` / `--rotate` end it.
 - **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
   (st_dev, st_ino); the folder rechecked before the move.
-- **One job per working tree** (`active_job_in`; a second task gets a worktree), checked, like `max_parallel`, under
-  the start lock, before the meta is written.
+- **One job per working tree** (`active_job_in`; a second task gets a worktree), checked under the start lock.
 - **Ve's changes are never swept into a task commit**: dirty checkout: worktree; checkout-mode finish refuses a
   changed branch or paths changed after the last job; `finish_exclude` never staged; merges abort on conflict; no push.
 - **Teardown removes only wiring this task added**; other backups stay; no path removes a worktree holding one.
@@ -118,21 +117,20 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 - **Single writer per file**; atomic writes (`write_json`); read-modify-write of `task.json` / `meta.json` holds
   its flock. Detached: `start_new_session`, no inherited pipes.
 - **beacon_home never reaches worker env** (`runner.BEACON_BOOT`, no PYTHONPATH).
-- **Never `--bare`**; permission mode `auto`.
+- **Never `--bare`**; mode `auto`.
 - **Model API only by choice** (`api_billing`, `--billing api`): Keychain key to that job / Eureka only;
   not panes 0-6, untrusted, beacon's roles.
 - **`task finish --no-commit` creates no commit or merge, discards nothing** (clean worktree removed).
 - **Untrusted work gets Mast** (lab tools / hold, `--untrusted`); out only by `--no-mast --why`; plugin absent or
   broken: start refused (fail closed).
-- **Plugins**: standard library, Python 3.9, loaded only from config `plugins` (default: plugin repos); a core API
-  change bumps `API_VERSION`.
+- **Plugins**: stdlib, Python 3.9, loaded only from config `plugins`; a core API change bumps `API_VERSION`.
 - **ccbridge never types into a pane**; a rules change restarts it only when idle.
 - **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
 - **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
 - **A refused finish changes nothing**: refusing checks precede teardown / unlink / commit.
 - **Merge queue on** (`merge_queue`): `task finish` commits only via `merge enqueue` or `--no-queue --why`; one
   runner per repo merges only tested trees.
-- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title; never touches a job.
+- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title.
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s
@@ -140,7 +138,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
 - **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
   reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
 - **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
-  (stripped; markers in `decisions.json`); decision warnings never block.
+  (stripped; markers in `decisions.json`).
 
 ## Test
 - Check: `tests/run_suite.sh` (core, then plugin repos). Fast: `python3 tests/run_parallel.py`. ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.

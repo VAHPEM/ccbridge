@@ -22,7 +22,7 @@ only devices signed in to your tailnet can even reach it, and each phone must al
 4. Open the link in Safari on the iPhone. The page says **"Waiting for approval, code XXXXXX"**, and the Mac shows a
    notification with the same code.
 5. On the Mac: `ccbridge device list` (check the code and "iPhone Safari"), then `ccbridge device approve XXXXXX`.
-   The phone opens the board within a few seconds. In Safari: Share, "Add to Home Screen".
+   The phone opens the board within a few seconds. (Or approve on the Mac's own board: the "N device waiting" badge in the header opens Devices, with Approve and Revoke.) In Safari: Share, "Add to Home Screen".
 
 `ccbridge remote status` shows whether the tailscale CLI is found, the Mac's tailnet name, whether `tailscale serve`
 points at the board, `remote_host`, and the devices.

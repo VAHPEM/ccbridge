@@ -287,6 +287,7 @@
       S.errors = ok ? 0 : S.errors + 1;
       banner();
       if (A.controlTick) A.controlTick();               // the header's Stop / Restart all: at most once per 5 s (control.js)
+      if (A.devicesTick) A.devicesTick();               // the header's Devices panel (devices.js), same rhythm
       if (!S.dirty && S.shown) {                          // else it is rendered anyway
         const shown = A.shownNow();
         S.dirty = shown.length !== S.shown.length || shown.some((x, i) => x !== S.shown[i]);

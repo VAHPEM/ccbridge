@@ -25,6 +25,11 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .navline{display:flex;align-items:flex-end;gap:16px}.navline .nav{flex:1;min-width:0}
 .ctl{display:flex;align-items:center;gap:8px;padding-bottom:6px;font-size:12px}.ctlstate{color:var(--mu)}
 .ctl.stopped .ctlstate{color:var(--bad);font-weight:600}
+.dev{position:relative;padding-bottom:6px;font-size:12px}.devwait .devtoggle{background:var(--bad);color:#fff;font-weight:600}
+.devpanel{position:absolute;right:0;top:100%;z-index:20;width:min(460px,92vw);max-height:60vh;overflow:auto;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
+.devtitle{font-weight:600;margin-bottom:6px}.devlist{list-style:none;margin:0;padding:0}.devrow{padding:6px 0;border-top:1px solid var(--bd)}
+.devhead{display:flex;align-items:center;gap:8px}.devcode{font-family:monospace}.devstate{color:var(--mu)}.devpend .devstate{color:var(--bad)}
+.devacts{margin-left:auto;display:flex;gap:6px}.devmeta{color:var(--mu);word-break:break-word}
 .ctlb{background:var(--sub);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer}
 .ctlb:hover:not(:disabled){background:var(--hover)}.ctlb:disabled{opacity:.5;cursor:default}
 .ctldlg{padding:16px 20px}.ctlt{font-size:16px;margin:0 0 10px}.ctlbody{font-size:13px;max-height:60vh;overflow:auto}

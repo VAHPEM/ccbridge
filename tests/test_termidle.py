@@ -349,7 +349,7 @@ class TestEpisodes(IdleBase):
         bad.round.side_effect = RuntimeError("the questions' round fails")
         good.round.side_effect = ran.set
         with mock.patch("sys.stderr"):
-            done = termnotify.start_loop(every=0.01, notifier=bad, idle=good)
+            done = termnotify.start_loop(every=0.01, notifier=bad, idle=good, awake=mock.Mock(), closed=mock.Mock())
             self.assertTrue(ran.wait(5))
             done.set()
 

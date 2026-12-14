@@ -116,6 +116,49 @@ class OverviewWatchRounds(Base):
         self.assertEqual(out[0], "watch: error: OSError: disk")
         self.assertEqual(len(out), 11)
 
+    def test_watch_once_exits_after_first_line(self):
+        self.feed.events = [ev(1)]
+        out, clock = [], iter(T0 + 30 * i for i in range(1000))
+        def feed(now):
+            if now > T0 + 60:
+                self.feed.events = [ev(1), ev(2, "merge_failed")]
+            return self.feed(now)
+        code = overview_watch.watch(self.cfg, rounds=500, once=True, out=out.append, sleep=lambda s: None,
+                                    clock=lambda: next(clock), build=feed)
+        self.assertEqual(code, 0)
+        self.assertEqual(len(out), 1)
+        self.assertTrue(out[0].startswith("overview: 1 new (1 severe)"))
+
+    def test_watch_once_no_repeat_across_runs(self):
+        self.feed.events = [ev(1)]
+        overview_watch.Watch(self.cfg, build=self.feed).round(T0)       # first start: backlog seen
+        self.feed.events = [ev(1), ev(2, "merge_failed")]
+        runs = []
+        for i in range(2):
+            out = []
+            code = overview_watch.watch(self.cfg, rounds=3, once=True, out=out.append, sleep=lambda s: None,
+                                        clock=lambda: T0 + 100 + i, build=self.feed)
+            runs.append((code, out))
+        self.assertEqual(runs[0][0], 0)
+        self.assertEqual(len(runs[0][1]), 1)
+        self.assertEqual(runs[1], (0, []))                  # the second ran out its rounds: nothing repeated
+
+    def test_watch_once_error_exit_unchanged(self):
+        out = []
+        bad = mock.Mock(side_effect=OSError("disk"))
+        code = overview_watch.watch(self.cfg, rounds=20, once=True, out=out.append, sleep=lambda s: None,
+                                    clock=lambda: T0, build=bad)
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out), 11)
+
+    def test_watch_once_flag_reaches_the_loop(self):
+        with mock.patch.object(cli.orchestrator, "refuse_inside_worker"), \
+                mock.patch.object(overview_watch, "lock") as lk, \
+                mock.patch.object(overview_watch, "watch", return_value=0) as w:
+            self.assertEqual(cli.main(["overview", "watch", "--once"]), 0)
+        self.assertTrue(w.call_args.kwargs["once"])
+        lk.assert_called_once()
+
 
 class OverviewWatchLock(Base):
     def test_second_watch_refused(self):
@@ -193,7 +236,8 @@ class OverviewWatchNotify(Base):
             def round(self):
                 calls.append(1)
         idle = mock.Mock()
-        done = termnotify.start_loop(every=0.01, notifier=mock.Mock(), idle=idle, overview=R())
+        done = termnotify.start_loop(every=0.01, notifier=mock.Mock(), idle=idle, overview=R(),
+                                   awake=mock.Mock(), closed=mock.Mock())
         try:
             deadline = time.time() + 5
             while not calls and time.time() < deadline:

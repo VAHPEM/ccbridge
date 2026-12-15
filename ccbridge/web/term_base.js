@@ -321,6 +321,11 @@
               if (!d || n <= MIN_FONT || (d.cols >= cols && d.rows >= rows)) return n;
             }
           },
+          /** Where a swipe's wheel events go (term_touch.js): xterm's screen element and a row's height in px. */
+          touchScreen() {
+            const s = t.element && t.element.querySelector(".xterm-screen");
+            return s && t.rows > 0 ? { el: s, row: s.getBoundingClientRect().height / t.rows } : null;
+          },
           reset() { t.reset(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },

@@ -17,7 +17,9 @@ color:var(--fg);font:18px var(--f);cursor:pointer;touch-action:manipulation;flex
 .tkline{display:flex;gap:6px}
 .tktext{flex:1;min-width:0;min-height:40px;padding:4px 10px;border:1px solid var(--bd);border-radius:6px;background:var(--bg);
 color:var(--fg);font:16px var(--f)}
-.tksend{min-height:40px;padding:0 16px;font-size:15px}}
+.tksend{min-height:40px;padding:0 16px;font-size:15px}
+/* a vertical swipe over a terminal is term_touch.js's (wheel events), not the page's; sideways and pinch stay the browser's */
+.tbody .xterm{touch-action:pan-x pinch-zoom}}
 @media (max-width: 600px){
 body{min-width:0;font-size:15px;-webkit-text-size-adjust:100%}
 /* header: the crumb with the tabs' button on its right (one line), the filter under it; the tabs fold into that button

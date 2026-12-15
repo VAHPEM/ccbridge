@@ -271,6 +271,7 @@
         p.offData = p.term.onData((data) => send(p, { type: "input", data: String(data) }));
         if (RO) { p.ro = new RO(() => scheduleFit(p)); p.ro.observe(p.body); }
         p.body.addEventListener("focusin", () => { if (p.follow) takeSize(p); });   // tapped / clicked into: its size
+        p.offTouch = A.touchScroll(p);                       // a finger swipe scrolls it (term_touch.js)
       } else p.body.append(el("div", "tnone", NOT_INSTALLED));
     }
     /** The terminal off the card (sockets closed, timers stopped, xterm disposed) while the card stays: an Eureka card
@@ -281,6 +282,7 @@
       clearTimers(p);
       if (p.ro) { try { p.ro.disconnect(); } catch (e) { /* gone */ } p.ro = null; }
       if (p.offData) { p.offData(); p.offData = null; }
+      if (p.offTouch) { p.offTouch(); p.offTouch = null; }
       if (p.term) { try { p.term.dispose(); } catch (e) { /* gone */ } p.term = null; }
       if ((p.fixed || p.follow) && p.body) p.body.setAttribute("data-fixed", "");   // a sized replay / a PTY size: ends with its terminal
       if (p.bFit && p.bFit.parentNode) p.bFit.parentNode.removeChild(p.bFit);

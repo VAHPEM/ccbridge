@@ -82,6 +82,7 @@ class El {
     if (String(v) !== "") this.append(new Text(v, this.doc));
   }
   addEventListener(t, fn) { (this.listeners[t] = this.listeners[t] || []).push(fn); }
+  removeEventListener(t, fn) { this.listeners[t] = (this.listeners[t] || []).filter((f) => f !== fn); }
   dispatch(t, ev) {
     ev = Object.assign({ target: this, button: 0, stopPropagation() {}, preventDefault() { this.defaultPrevented = true; } }, ev || {});
     for (const fn of this.listeners[t] || []) fn(ev);

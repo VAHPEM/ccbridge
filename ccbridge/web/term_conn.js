@@ -27,7 +27,7 @@
       if (p.fitTimer !== null) { env.clearTimeout(p.fitTimer); p.fitTimer = null; }
     }
     function send(p, obj) {
-      if (obj.type === "input" && p.follow) sendSize(p, true);       // typing here: this screen's size first (G-16 J)
+      if (obj.type === "input" && p.follow && !p.wheeling) sendSize(p, true);   // typing here (no swipe, term_touch.js): this screen's size first (G-16 J)
       const ws = p.ws;
       if (ws && p.opened && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
       return false;

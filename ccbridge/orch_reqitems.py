@@ -7,7 +7,8 @@ import datetime
 import os
 import time
 
-from . import config, eureka_guard, eureka_pane, eureka_store as store, orch_reqchain as chain, tasks
+from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_store as store, tasks
+from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
 NOPANE_AFTER = 300                   # s without an Eureka pane while a REQ is open -> req:nopane (Factory)
@@ -62,14 +63,16 @@ def _key(r):
 
 def nopane_reqs() -> set:
     """Ids of open REQs whose owner's Eureka (of their repo) has had no live host for `NOPANE_AFTER` s (since the
-    REQ's last change). Whether the scheduler knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
+    REQ's last change, and since the round closed the owner's released one). Whether the scheduler
+    knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
     alive, out = {}, set()
     for r in (store.all_reqs() if (config.home() / "eureka").is_dir() else []):
         if r.get("state") not in store.OPEN or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
             continue
         k = _key(r)
         if k not in alive:
-            alive[k] = _rt().pane_alive(k[0], k[1])
+            alive[k] = _rt().pane_alive(k[0], k[1]) or (
+                time.time() - (eureka_release.closed_at(*k) or 0) < NOPANE_AFTER)
         if not alive[k]:
             out.add(r["id"])
     return out
@@ -152,7 +155,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             lines["req:budget"] = (f"{rid}: req_budget_exhausted: {_rt()._budget_text(r)}: Eureka returns inconclusive "
                                    "or cancels")
         if role == "eureka":
-            if st == "submitted":
+            if st == "submitted" and not eureka_release.released(real, eureka_ids.of_owner(_key(r)[1])):
                 lines["req:new"] = f"{rid}: req_new: {r.get('kind')} on {name}: \"{_q(r.get('question'))}\": " \
                                    f"`ccbridge req show {rid}`"
             for k, q in enumerate(inputs, 1):
@@ -168,9 +171,15 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
                 lines[f"req:done:{st}:{r.get('verdict')}"] = _done_line(rid, r, _waiting(rid, all_t))
             k = _key(r)
             if (st == "submitted" and _age(r.get("created")) >= UNTAKEN_AFTER and _rt().pane_alive(k[0], k[1]) and not (
-                    k in busy and _rt().pane_alive(k[0], k[1], ran=True))):
+                    k in busy and _rt().pane_alive(k[0], k[1], ran=True))
+                    and not eureka_release.handing_over(*k, UNTAKEN_AFTER)):
                 lines["req:untaken"] = (f"{rid}: req_untaken: not taken by Eureka for 5 min; the pane may wait on a "
                                         "prompt (folder trust): ask Ve to answer it in the board's Terminal tab")
+                rel = eureka_release.released(k[0], eureka_ids.of_owner(k[1]))
+                if rel:
+                    more = f" --owner {k[1]}" if k[1] else ""
+                    lines["req:untaken"] = (f"{rid}: req_untaken: the old Eureka pane does not close ({rel['req']} is "
+                                            f"{rel['why']}): `ccbridge eureka close --force --repo {k[0]}{more}`")
             why = waits.get(k)
             if why and not (why.startswith("wiring") and k[0] in marked) and oldest.get(k) == rid:  # req:wiring
                 lines["req:eureka_wait"] = (f"{rid}: req_eureka_wait: owner {k[1] or 'shared'} waits for a Eureka of "

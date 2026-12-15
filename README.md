@@ -880,7 +880,7 @@ further task or job of the REQ starts.
 
 **Eureka pane.** `req new` opens the repo's Eureka orchestrator in the Terminal tab (pane 7, card "Eureka"), through
 the board server (port 8765; if the pane cannot be opened the REQ is still created, with a warning: `eureka open
---repo R` later). It closes by itself 10 minutes after the repo's last open REQ ended (`eureka close` at once); the
+--repo R` later). It closes by itself once its REQ has ended and its turn is over (the next REQ gets a fresh one); the
 page cannot open, stop or close it, only restart it (its Restart button). With three Claude Code panes open, the card of a running shell steps aside for it (the shell
 keeps running) and comes back when the Eureka pane closes. One Eureka pane per repo. Its role is decided by process
 ancestry, never by environment variables: it may only act on its own repo's REQs and `--req` tasks. This is a rule

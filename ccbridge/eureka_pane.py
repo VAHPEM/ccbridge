@@ -10,9 +10,10 @@ renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"r
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
 op "close" (nothing to do when the pane is not listed); `restart(cfg, repo)` with op "restart", `"by": "cli"`.
 `reap(cfg, now=None)` is tick's
-`eureka_sched.round`: it closes, through that endpoint, a Eureka whose owner has no open REQ (at once when another
-owner waits for a slot, else once its newest activity, REQ `updated` or the pane's launch, is older than
-IDLE_CLOSE) and opens one per owner with open REQs (limit, memory guard: `eureka_sched`). Failures: `PaneError`.
+`eureka_sched.round`: it closes, through that endpoint, a released Eureka (its REQ ended: `eureka_release`) once idle,
+and one whose owner has no open REQ (at once when another owner waits for a slot, else once its newest activity, REQ
+`updated` or the pane's launch, is older than IDLE_CLOSE) and opens one per owner with open REQs (limit, memory guard:
+`eureka_sched`). Failures: `PaneError`.
 Board side (`webterm_eureka.post`, after the cookie / token / Origin checks): `server_open(key, rp, pid)` =
 `termsess.start(key, rp, pid, fresh=True)`, `server_close(key, .., pid)` = `termsess.forget(key, pid)`,
 `server_restart(key, rp, by, pid)` = stop + start of a listed pane with `--resume` (the card's Restart button).
@@ -32,7 +33,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import config, eureka_ids, jobs, tasks, termsess
+from . import config, eureka_ids, eureka_release, jobs, tasks, termsess
 
 IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
 OPEN_STATES = ("submitted", "working", "input_required")
@@ -134,18 +135,28 @@ def _pid(pid, start=False):
 def server_open(key, rp, pid=eureka_ids.SHARED):
     """-> "running" | "already running" | "exited" (the child ended at once). TermError when the host fails."""
     pid = _pid(pid, True)
-    before = termsess.status(key, pid)["state"]
-    state = termsess.start(key, rp, pid, fresh=True)
+    with termsess._lock(key, pid):
+        before = termsess.status(key, pid)["state"]
+        if before != "running":
+            eureka_release.mark_open(termsess.pane_dir(key, pid))     # a new conversation: no REQ of the old one
+        state = termsess.start(key, rp, pid, fresh=True)
     return "already running" if before == "running" and state == "running" else state
 
 
 def server_close(key, rp=None, if_idle=False, pid=eureka_ids.SHARED):
-    """Stop + forget the Eureka `pid` -> "forgotten"; with `if_idle` (reap) "kept" when the repo at `rp` has an open
-    REQ (of its owner), checked under the pane's lock right before the stop (a REQ that arrived after reap's scan
-    keeps its pane)."""
+    """Stop + forget the Eureka `pid` -> "forgotten"; with `if_idle` (reap) "kept" when a released pane is not idle any
+    more, or any other has an open REQ of its owner (`eureka_release.keep`), checked under the pane's lock right before
+    the stop (a turn or a REQ that started after reap's scan keeps its pane)."""
     pid = _pid(pid)
-    keep = (lambda: bool(open_reqs(rp, pid))) if if_idle and rp else None
-    return termsess.forget(key, pid, keep=keep)
+
+    def keep():
+        launched = next((t for r, p, t in eureka_ids.open_pids() if p == pid and _same(r, rp)), None)
+        return eureka_release.keep(rp, pid, launched)
+    if not (if_idle and rp):
+        return termsess.forget(key, pid)
+    from . import termrestart
+    with termrestart._round:                                # no rules restart between the check and the stop
+        return termsess.forget(key, pid, keep=keep)
 
 
 def server_restart(key, rp, by="page", pid=eureka_ids.SHARED):

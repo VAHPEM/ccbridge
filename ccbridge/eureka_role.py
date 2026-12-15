@@ -10,7 +10,7 @@ Eureka the gate is fail-closed: a command not in its allow list is refused. Work
 `refuse_inside_worker` as before."""
 import os
 
-from . import eureka_store, jobs, orch_base, proctree
+from . import eureka_release, eureka_store, jobs, orch_base, proctree
 from .orch_base import OrchestratorError
 
 # Factory: everything but Eureka's own REQ transitions
@@ -165,6 +165,8 @@ def _own_req(ref, repo, what, owner=None):
     if owner_of(r) != owner:
         raise OrchestratorError(f"refused: {rid} belongs to {_who(owner_of(r))}; the Eureka of {_who(owner)} may "
                                 f"not run `{what}`")
+    if r.get("state") == "submitted":        # one REQ per conversation: this one ended its own
+        eureka_release.refuse(rid, repo, owner)
     return rid, r
 
 

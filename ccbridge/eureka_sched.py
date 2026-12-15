@@ -10,8 +10,9 @@
 2. `live`: the listed Eureka pids per repo (`eureka_ids.open_pids`: state.json, dir named by (key, owner)) whose host
    runs (`termsess.host_alive` True, or None: `ps` could not look). One whose host is gone while state.json says running (a
    reboot or crash) takes no slot and is reopened in step 4 (`_panes`); a recorded end (exited, stopped) is not retried.
-3. Close: a live pid whose owner has no open REQ closes at once when another owner of the repo waits for a slot,
-   else once idle for `eureka_pane.IDLE_CLOSE` (`eureka_pane._busy`, rechecked right before the POST).
+3. Close: a released pid (its REQ ended: `eureka_release`) once idle, also when its owner has another open REQ: step 4
+   opens a fresh one. Else a live pid whose owner has no open REQ: at once when another owner of the repo waits for a
+   slot, else after `eureka_pane.IDLE_CLOSE` (`eureka_pane._busy`). Rechecked right before the POST.
 4. Open, in `want` order, owners without a live pid: waits on `limit (N/M Eurekas of <repo>)` (`max_of`), on
    `memory (<why>)` (`bootinfo.memory_ok` not True; None = could not look = wait; read again before each open) or on
    wiring (`eureka_pane.ensure_open` -> `eureka_guard`); at most `OPEN_PER_ROUND` opens a round. Running Eurekas
@@ -28,7 +29,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config, eureka_ids, jobs
+from . import config, eureka_ids, eureka_release, jobs
 
 MAX_DEFAULT = 6                      # Ve: "6 (= số pane)"; also the ceiling of `eureka_max`
 OPEN_PER_ROUND = 2                   # opens a round at most: a tick never spends minutes opening
@@ -209,22 +210,29 @@ def why(cfg, repo, owner, docs=None, live=None, memory=None, dead=None):
 
 
 # --- the round --------------------------------------------------------------------------------------------------
-def _close(cfg, rp, pid, launched, now, press, lines):
-    """Close the live `pid` (its owner has no open REQ). -> True when closed."""
+def _close(cfg, rp, pid, launched, now, press, lines, rel=None):
+    """Close the live `pid` (released: `rel`, or its owner has no open REQ). -> True when closed."""
     from . import eureka_pane as ep
-    if press:
+    if rel:
+        keep = lambda: eureka_release.keep(rp, pid, launched, now)     # noqa: E731
+        eureka_release.note_close(rp, eureka_ids.owner_of_pid(pid), rel["at"])      # before it: no gap in `req:nopane`
+    elif press:
         keep = lambda: bool(ep.open_reqs(rp, pid))           # noqa: E731 - a REQ arrived meanwhile: kept
     else:
         keep = lambda: ep._busy(rp, launched, now, pid)       # noqa: E731
     name = _name(rp, pid)
     try:
         if ep._post(cfg, rp, "close", keep=keep, **ep._owned(pid)) == "kept":
-            lines.append(f"kept the Eureka pane of {name}: a REQ arrived while closing")
+            lines.append(f"kept the Eureka pane of {name}: " + ("it is busy again" if rel else
+                                                                "a REQ arrived while closing"))
             return False
     except ep.PaneError as e:
         lines.append(f"Eureka pane of {name}: not closed: {e}")
         return False
-    if press:
+    if rel:
+        eureka_release.note_close(rp, eureka_ids.owner_of_pid(pid))
+        lines.append(f"closed the Eureka pane of {name}: {rel['req']} is {rel['why']}")
+    elif press:
         lines.append(f"closed the Eureka pane of {name}: no open REQ of its owner, another owner waits for a slot")
     else:
         last = max(t for t in (ep.last_activity(rp, pid=pid), launched) if t is not None)
@@ -300,6 +308,18 @@ def _repo_round(cfg, rp, order, have, now, marks, budget, lines, waits, status, 
     for o, _ in order:
         if eureka_ids.of_owner(o) in have:
             status[o] = "already running"
+    docs = _reqs() if have else []
+    for pid, launched in sorted(have.items(), key=lambda x: str(x[0])):      # their REQ ended: closed once idle
+        rel = eureka_release.released(rp, pid, docs)
+        if rel is None:
+            continue
+        if eureka_release.ready(rp, pid, rel, launched, now) and _close(cfg, rp, pid, launched, now, False, lines, rel):
+            have.pop(pid)
+            status.pop(eureka_ids.owner_of_pid(pid), None)
+            continue
+        wanted.add(pid)                                     # neither pressed out nor idle-closed below
+        if eureka_ids.owner_of_pid(pid) in status:
+            status[eureka_ids.owner_of_pid(pid)] = f"waiting: its pane closes first ({rel['req']} is {rel['why']})"
     waiting = [o for o, _ in order if eureka_ids.of_owner(o) not in have]
     mx = max_of(cfg)
     for pid, launched in sorted(list(have.items()) + list(dead.items()), key=lambda x: str(x[0])):

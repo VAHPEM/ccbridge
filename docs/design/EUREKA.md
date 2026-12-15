@@ -269,8 +269,9 @@ Each orchestrator opens its own Eureka (Ve, 10 Dec 2026), plus one shared Eureka
 - **Role gate.** `eureka_role.py` decides by the pane dir's name (fail closed); an owner's Eureka works only its
   owner's REQs, the shared one only owner-less REQs; oldest first, one REQ at a time.
 - **Limit.** At most `eureka_max` (config, 1..6, default 6, the shared one included) Eurekas per repo
-  (`eureka_sched.py`). Opening and closing are automatic: an Eureka opens for an owner with an open REQ, closes after
-  its REQs end (at once if another owner waits for a slot).
+  (`eureka_sched.py`). Opening and closing are automatic: an Eureka opens for an owner with an open REQ and
+  is **released** when the REQ it worked ends: it closes once its turn has ended, and the owner's next open REQ gets a
+  fresh one ("Pane plan", Closing).
 - **Memory waits.** No open while `bootinfo.memory_ok` is not True; running Eurekas never close for memory. A
   waiting owner gets the Factory item `req_eureka_wait: owner X waits for a Eureka of R: limit | memory`; nothing to
   do, it opens by itself; Ve lowers `eureka_max` on memory pressure.
@@ -334,8 +335,8 @@ orchestrator, not a sandbox.
   (4) `termauth.revoke(value)` in a `finally` (never evicts Ve's browser logins). No board server -> `PaneError`.
 - Server side (`webterm_eureka.post`): validates `op` in ("open", "close", "restart") and the key (`webterm.repo_path`), then
   `eureka_pane.server_open(key, rp)` = `termsess.start(key, rp, 7, fresh=True)`; `server_close(key)` =
-  `termsess.forget(key, 7)`; a close with `"if_idle": true` (reap) keeps a pane whose repo has an open REQ, checked
-  under the pane's lock. The page cannot start / stop / close / prefs pane 7
+  `termsess.forget(key, 7)`; a close with `"if_idle": true` (reap) keeps a released pane that is busy again, and any other whose repo has an
+  open REQ, checked under the pane's lock. The page cannot start / stop / close / prefs pane 7
   (`pane_post` 403), except for the card's Restart button: op "restart" -> `eureka_pane.server_restart(key, rp)` = stop
   + `termsess.start(restart={"mode": "resume"})` of a LISTED pane (never opens one; 409 and nothing changed when not
   listed, wired / about to be, renamed, or restarting already) under `guard_lock()`, the rules rounds' lock and the
@@ -358,8 +359,21 @@ orchestrator, not a sandbox.
   restricts it. A job started from the Eureka pane carries its own kill tag and is refused like any worker.
 - Closing: `eureka close` (Factory) -> refused with open REQs unless `--force`, then the same one-shot login and
   `POST /api/term/eureka {"op": "close"}`. Auto-close: every tick / watch round of a Factory caller runs
-  `orch_reqtasks.reap_panes(cfg)` (lazy `eureka_pane.reap(cfg)`): a repo whose pane 7 is listed, with no open REQ
-  and whose newest REQ `updated` (or the pane's launch, role.json's mtime, when later) is older than `IDLE_CLOSE` (600 s), is closed through that endpoint. Idle time is
+  `orch_reqtasks.reap_panes(cfg)` (lazy `eureka_pane.reap(cfg)`).
+  **One REQ, one conversation** (`eureka_release`, Ve 15 Dec 2026): when the REQ a pane works ends (`completed`,
+  `failed`, `canceled`, `rejected`, by Eureka or by the Factory's `req cancel`) the pane is *released*. The next round
+  closes it once idle (`termrestart.idle`: turn ended, no subagent, nothing typed lately or unsent, no background command
+  but its watch; "could not look" = busy), asked again under the pane's lock right before the stop; never idle: after
+  `IDLE_CLOSE`. An owner with another open REQ gets a fresh pane in the same round, through the usual checks (limit, memory,
+  wiring); the released pane cannot start that REQ (`eureka_role` refuses it) and its watch does not announce it.
+  Released is derived, no flag: a taken REQ of the owner whose end in `history` is later than the conversation's
+  start (opened.json in the pane's dir, written by `server_open` only: a `--resume` or handoff restart keeps it, a
+  fresh start replaces it, `forget` removes it). A REQ canceled untaken releases nothing, and no pane is released while its
+  owner has a REQ in `working` / `input_required` (e.g. a queued REQ rejected meanwhile). During the hand-over
+  `req:untaken` is quiet (also 5 min after the fresh pane opened) and `req:nopane` counts its 5 min from the close (<home>/eureka/sched_closed.json).
+  A close that keeps failing hides neither for good: `req:nopane` counts from the first attempt that found the host gone or ended it, `req:untaken` returns
+  `IDLE_CLOSE` + 5 min after the release and names the pane that does not close.
+  A pane that never took a REQ: a repo whose pane 7 is listed, with no open REQ and whose newest REQ `updated` (or the pane's launch, role.json's mtime, when later) is older than `IDLE_CLOSE` (600 s), is closed through that endpoint. Idle time is
   derived from req.json, so no extra state file and no writer in the board server outside `/api/term/*`.
 - Layout (`web/term.js`, pure `cards(panes) -> [pane numbers in order]`): claude = listed panes 1..3; eureka = pane 7
   when listed (running or exited); cards = [0] + claude + [7] while that is <= 4 cards; with 3 claude panes and the
@@ -434,7 +448,7 @@ and this integration task (docs, final contract, cross-task check, lessons).
 4. Cost of a running job is only partly known (Claude Code writes `total_cost_usd` per finished session). Recommended: count finished sessions' results plus ended jobs' result.json; sessions count is exact (files in `sessions/`).
 5. Role forging: the Eureka pane runs in auto mode and could in principle edit `~/.ccbridge/term/` or `~/.ccbridge/eureka/`. Recommended: Edit deny rules in its settings (text filter), identity from the dir hash + host pid/start (not only the role key); accepted residual: Eureka is Ve's own orchestrator, the gate is discipline, not a sandbox.
 6. `adopt_conditional` is never suggested by the script. Recommended: only with `--override --why` (the conditions go in the why and result.md).
-7. Auto-close timing: closing at once when the last REQ ends could cut Eureka's last message. Recommended: `IDLE_CLOSE` 600 s, checked by Factory tick / watch rounds (no round running -> the pane stays until one runs); `eureka close` for an immediate close.
+7. Auto-close timing: closing at once when the last REQ ends could cut Eureka's last message. Recommended: `IDLE_CLOSE` 600 s, checked by Factory tick / watch rounds (no round running -> the pane stays until one runs); `eureka close` for an immediate close. Changed 15 Dec 2026 (Ve): a released pane closes as soon as its turn has ended; `IDLE_CLOSE` stays for one that never took a REQ or never becomes idle.
 8. beacon names: settled as `experiment_mode`, `budget_sessions`, `budget_usd`, `budget_tokens`, status `inconclusive`; they live in `orch_reqtasks` (`req_sets`, `SETTLED_EXTRA`).
 9. (Closed) the wave-2 map gaps of `test_claude_md.py` were fixed by the integration task.
 10. The board server must be restarted after the merge for `/api/term/eureka` and `/api/eureka.json` (LESSONS "Server-side changes need a board restart"). Recommended: integrate's finish restarts it (`orch_finish.restart_board`) and the live acceptance checks `ccbridge doctor`.

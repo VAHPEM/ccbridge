@@ -8,7 +8,7 @@ each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what
   nothing, so do the REQs when they cannot be read. A job's liveness is the quiet check's own (`jobs.Job.status`: a
   reused pid is not the job), asked once per look.
 
-- **Quiet**: for `QUIET_FOR` s on end the repo has a running Claude pane (1-6, Eureka 7), each of them ended its turn
+- **Quiet**: for `QUIET_FOR` s on end the repo has a running Claude pane (1-6, any Eureka), each of them ended its turn
   or has a dialog open for Ve (`_dialog`; a permission he gave, whose turn goes on, is activity), in both cases with no
   subagent and no background command (`termrestart`'s own checks: its `_turn` and `_background`; what Ve typed or left
   unsent is no activity), no task of the repo has a running or queued job, no task-less job runs in its folder, and
@@ -38,7 +38,8 @@ import shlex
 import sys
 import time
 
-from . import config, eureka_store, jobs, termalias, termnotify, termrestart, termsess, termwait, webread, webruns
+from . import (config, eureka_ids, eureka_store, jobs, termalias, termnotify, termrestart, termsess, termwait, webread,
+               webruns)
 
 QUIET_FOR = 120.0               # seconds without any activity before a repo counts as quiet
 EVERY = 15.0                    # seconds between two looks
@@ -94,13 +95,13 @@ def identity(path):
 
 
 def running_panes():
-    """[(pane dir, started.json)] of every Claude pane whose host runs."""
+    """[(pane dir, started.json)] of every Claude pane (1-7, a per-owner Eureka) whose host runs."""
     out = []
     for e in sorted(os.scandir(termsess.term_dir()), key=lambda e: e.name):
         rec = termwait._json(os.path.join(e.path, "started.json"))
         key, repo, pane = rec.get("key"), rec.get("repo"), rec.get("pane")
-        if (isinstance(key, str) and isinstance(repo, str) and isinstance(pane, int)
-                and 1 <= pane <= termsess.EUREKA_PANE and termwait.alive(termsess.read_state(e.path))):
+        known = type(pane) is int and 1 <= pane <= termsess.EUREKA_PANE or eureka_ids.is_owned(pane)
+        if known and isinstance(key, str) and isinstance(repo, str) and termwait.alive(termsess.read_state(e.path)):
             out.append((e.path, rec))
     return out
 
@@ -291,6 +292,7 @@ class Watcher:
         """(ACTIVE | UNKNOWN | QUIET, does that arm the repo?, did a job start since the last look?, open tasks, open
         REQs, a question open?) of the repo `who`; `panes`: [(dir, started.json, activity.json)]."""
         got = [(self._pane(d, act), rec, act) for d, rec, act in panes]
+        mine = [termwait.for_ve(rec["pane"], termwait.open_ask(d)[0]) for d, rec, _ in panes]  # not a Eureka's ask
         active = [(rec, act) for (st, _), rec, act in got if st == ACTIVE]
         turns = sum(st == ACTIVE and not asks and act.get("state") != "idle" for (st, asks), _, act in got)
         r.live = {"turns": turns, "background": len(active) - turns}
@@ -303,7 +305,7 @@ class Watcher:
         began = r.jobs is not None and bool(ids - r.jobs)
         arms = busy or began or (r.own and r.marks is not None and marks != r.marks)
         r.jobs, r.marks, r.own = ids, marks, False
-        return (ACTIVE if busy else QUIET), arms, began, n, reqs, any(g[0][1] for g in got)
+        return (ACTIVE if busy else QUIET), arms, began, n, reqs, any(g[0][1] and m for g, m in zip(got, mine))
 
     def _count(self, found, work):
         """{identity: counts} of the repos where something runs: the panes' of this look (`found`), `work()`'s for

@@ -189,14 +189,14 @@ class OverviewPaneLaunch(OverviewPaneBase):
 
     def test_overview_no_ask_tool(self):
         """Report + relay only: the Overview pane's argv disallows AskUserQuestion (fresh and resumed); repo panes
-        1-6 and the Eureka pane keep it."""
+        1-6 keep it (a Eureka pane: test_eureka_asks_orch.py)."""
         for argv in (self.describe()["argv"], self.describe(restart={"mode": "resume", "message": "M"})["argv"]):
             self.assertEqual(self.opt(argv, "--disallowedTools"), "AskUserQuestion")
             self.assertLess(argv.index("--disallowedTools"), argv.index("--append-system-prompt"))  # never eats it
         repo = Path(self.tmp.name) / "work" / "myrepo"
         repo.mkdir(parents=True)
         with mock.patch.object(config, "load", lambda *a, **k: dict(self.cfg)):
-            for pane in (1, 6, 7):
+            for pane in (1, 6):
                 argv = termlaunch.pane_command(str(repo), pane, fresh=True)["argv"]
                 self.assertNotIn("--disallowedTools", argv, pane)
                 self.assertNotIn("AskUserQuestion", " ".join(a for a in argv if a.startswith("--")), pane)

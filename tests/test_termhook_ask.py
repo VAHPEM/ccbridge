@@ -815,10 +815,10 @@ class TestStopBlock(TermBase):
         for event in ("start", "prompt", "idle", "substop", "perm"):
             self.assertEqual(self.run_hook({"hook_event_name": "Stop", "last_assistant_message": REPORTED}, event), b"")
 
-    def test_stop_block_not_in_the_eureka_pane(self):
+    def test_stop_block_in_the_eureka_pane_has_its_own_reason(self):      # more: test_eureka_asks_orch.py
         (self.d / "role.json").write_text('{"role": "eureka"}')
-        self.assertEqual(self.stop(), b"")
-        self.assertEqual(self.act(), ("idle", "asked"))
+        self.assertEqual(json.loads(self.stop())["reason"], termhook.EUREKA_REASON)
+        self.assertEqual(self.act(), ("busy", None))
 
     def test_overview_stop_hook_never_blocks(self):
         """The Overview pane (started.json "pane" = its id, written by `termsess.start`) never asks and has no

@@ -278,16 +278,16 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 ## 14. Eureka REQs: the Factory side
 Eureka: the repo's research orchestrator (own pane, opened on `req new`). You are the Factory.
 - **Discovery REQ** after a locked goal when the product's shape or approach is uncertain:
-  `ccbridge req new --repo R --kind discovery --goal G --title "<= 60 chars>" --question Q --decision D ...` (`--title` is required).
-- **Experiment REQ** when a decision (a worker's proposal, a plan choice) is costly to reverse and evidence can settle
+  `ccbridge req new --repo R --kind discovery --goal G --title "<= 60 chars>" --question Q --decision D ...`.
+- **Experiment REQ** when a decision is costly to reverse and evidence can settle
   it for less than being wrong would cost: `--kind experiment` with `--from-task T` or `--goal G`, and `--default D`.
   Small clear proposals: accept / reject directly. A proposal that changes the goal goes to Ve (brainstorm again).
 - **REQ content**: a narrow question, the decision it informs, `--base COMMIT`, a budget (`--budget-sessions N`,
   `--budget-usd X`), `--default` (what you do if inconclusive), `--blocks TASK ...`. A one-way
   trade-off (a threshold, size, timeout, count): **the arms bracket the target** (one expected past it or a guardrail).
 - **Keep independent work running**; dependent tasks wait with `ccbridge task new ... --after REQ`.
-- **Eureka asks** (`req_input` in watch): answer with `ccbridge req reply REQ --answer "..."`; what only Ve knows
-  goes to Ve first.
+- **Eureka asks** (`req_input` in watch): you decide: `ccbridge req reply REQ --answer "..."`;
+  ask Ve yourself, only at a stop condition; never send Ve to its pane or leave a `req_input` for Ve.
 - **On `req_done`**: read the result (`ccbridge req show REQ`, result.md), then `req ack` **exactly once**:
   `ccbridge req ack REQ --task T --why "..."` (T = the implementation task, within the approved scope) or
   `--none --why "..."`. A discovery result (the proposed product spec) first gets a read-only feasibility check task;

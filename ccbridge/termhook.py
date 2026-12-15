@@ -1,21 +1,18 @@
 # -*- coding: utf-8 -*-
 """Claude Code hook of a Terminal-tab Claude pane (1-7): records whether its session is idle, for `termrestart`.
 
-Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, the command `termlaunch.hooks()` puts into the pane's
-`--settings`; `termsess.start` writes the pane's own dir into that command line. No env var carries it: a Bash
-child of the pane, and a worker job it starts, never learns the pane dir (review F02). It imports nothing of
-ccbridge but `termask.py`, by its path.) It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
+Run as a plain script (`python3 -I termhook.py EVENT PANE_DIR`, from `termlaunch.hooks()`; `termsess.start` fills in the
+dir. No env var carries it: a Bash child or worker job never learns it, review F02). Of ccbridge it loads only
+`termask.py`, by its path. It writes `PANE_DIR/activity.json` under the flock `activity.lock`:
 {"state": "busy"|"idle"|"waiting", "event", "at", "agents": [subagent ids running], "turn": the last prompt's
 time, "first": the session's first prompt's time, "wait_at": when a `wait` came that nothing ended yet (`termidle`)}.
 EVENT: `start` (SessionStart startup / resume / clear: idle, no agent; a `compact` one is ignored: an auto-compact
 runs inside a turn that goes on, review F01) | `prompt` (UserPromptSubmit: busy) | `stop` (Stop / StopFailure: the
-turn ended) | `idle` (Notification `idle_prompt`, "Claude finished and is waiting for input": the end of a turn Ve
-interrupted with Esc, which runs no Stop; also after Esc on a permission dialog, review round 3 F04: Claude Code's
-hooks docs say idle_prompt means "Claude finished responding about 60 seconds ago and you haven't typed since", which a
-turn still waiting on a dialog has not) | `wait` (Notification `permission_prompt` / `elicitation_*` /
-`agent_needs_input`: a prompt waits for Ve) | `substart` / `substop` (SubagentStart / SubagentStop: the subagent's
-`agent_id` added / removed: background agents). StopFailure (turn cut by an API error) keeps `failed` (when), `failed_error`
-(`error` / `error_details`, cut to ERR_MAX) until the next start / prompt / Stop (`termidle.stuck`).
+turn ended) | `idle` (Notification `idle_prompt`, ~60 s after Claude finished: a turn Ve ended with Esc, which runs no
+Stop, or Esc on a permission dialog, review round 3 F04) | `wait` (Notification `permission_prompt` / `elicitation_*` /
+`agent_needs_input`: a prompt waits for Ve) | `substart` / `substop` (the subagent's `agent_id` added / removed).
+StopFailure (an API error cut the turn) keeps `failed` (when), `failed_error` (cut to ERR_MAX) until the next start /
+prompt / Stop (`termidle.stuck`).
 Waiting for Ve (`ask`, with `ask_at`: the board's marker and macOS notification, `termwait`): `askq` (PreToolUse
 AskUserQuestion: "question", waiting) / `askdone` (its PostToolUse: answered, busy again) | `perm` (Notification
 `permission_prompt`: "permission") | `elicit` (`elicitation_dialog` / `elicitation_url_dialog`: "elicitation") |
@@ -24,26 +21,20 @@ waiting for Ve (`asked`, `plain_question`, `wait_list`: only that message, read 
 bounded; only the boolean is kept, never text), else none. A turn that simply ended waits for nothing. A `perm` while
 a question is open is that dialog's own notification: it stays the same question. `prompt` / `start` clear it, `idle`
 keeps only "asked" (Esc on a dialog); a key that answers a permission / input dialog, or a sent line (input.json),
-clears it on the reader's side (`termwait`). The first `start` of a session ccbridge restarted by itself takes over
-the old one's "asked" (started.json `asked_at`).
-A question in plain text may not end a turn (`blocks`): the Stop hook then prints `{"decision": "block", "reason":
-REASON}`, its only output ever, and Claude asks again with AskUserQuestion; the turn goes on, so the pane stays busy.
-Never twice in a row (`stop_hook_active`), not for a turn that used AskUserQuestion, not for StopFailure, not in the
-Eureka pane (role.json: it asks through `req ask`): there the question only marks the pane "asked"; never in the
-Overview pane (started.json "pane" "ov", `eureka_ids.OVERVIEW`, `termsess.start`: never asks, no dialog, no "asked").
-`blocked`: when this hook refused a Stop of the current turn, until the next prompt or AskUserQuestion. The next Stop of
-that turn marks the pane "asked" whatever its text says (Claude may restate the choice in words no rule knows), unless
-its last line is NO_QUESTION, which REASON asks for when Claude was not asking: a wrong block leaves no false badge.
-`wait_list` (kept as long as `blocked`): the refused message had a list of things waiting for Ve (`wait_list`, only the
-boolean is kept). NO_QUESTION then clears nothing, nor when its own message has one: the pane is marked "asked" unless
-Claude used AskUserQuestion. `sid`: the session id of the last `start` (a UUID; `watch_cursor`: /clear is new).
-`dialog`: when this turn last opened AskUserQuestion, until its end (the transcript's tail may no longer show it).
-A wrong-shaped activity.json counts as far as it is right (`_load`); the next event writes it whole. Never fails (exit 0).
-
-`typed` is the PTY host's side (`ptyhost`): what Ve types into the pane goes to `input.json` {"at", "draft", "sent",
-"esc", "digit"} (the last three: when a plain Enter, a bare Esc / Ctrl-C, a lone digit was typed last); "draft"
-is true while something typed is not yet sent (no plain Enter after it: `_draft`): `termrestart` never restarts over
-it (F04)."""
+clears it on the reader's side (`termwait`). An automatic restart carries "asked" over (started.json `asked_at`).
+A question in plain text may not end a turn (`blocks`): the Stop hook prints `{"decision": "block", "reason": REASON}`,
+its only output ever, Claude asks again with AskUserQuestion, the pane stays busy. Never twice in a row
+(`stop_hook_active`), after AskUserQuestion in the turn, for StopFailure, nor in the Overview pane (started.json "pane"
+"ov": never asks, no "asked"). A Eureka pane (role.json) has no such tool: EUREKA_REASON sends it to `req ask`, its next
+Stop is judged by its text alone. `blocked`: when this hook refused a Stop of the current turn, until the next prompt or
+AskUserQuestion. A repo pane's next Stop marks it "asked" whatever the text says (the choice may be restated), unless
+the last line is NO_QUESTION, which REASON asks for when Claude was not asking. `wait_list` (kept as long as `blocked`): the
+refused message listed things waiting for Ve: NO_QUESTION then clears nothing, nor when its own message has such a list.
+`sid`: the session id of the last `start` (a UUID; `watch_cursor`: /clear is new). `dialog`: when this turn last opened
+AskUserQuestion, until its end. A wrong-shaped activity.json counts as far as it is right. Never fails (exit 0).
+`typed` is the PTY host's side (`ptyhost`): what Ve types goes to `input.json` {"at", "draft", "sent", "esc", "digit"}
+(the last three: when a plain Enter, a bare Esc / Ctrl-C, a lone digit came last); "draft": something typed is not yet
+sent (`_draft`): `termrestart` never restarts over it (F04)."""
 import fcntl
 import importlib.util
 import json
@@ -65,6 +56,11 @@ REASON = ("Your turn ends with a question, a choice or a list for Ve in plain te
           "stays marked: the line below does not clear it, the pane shows Ve as waiting until Ve's next prompt, so ask "
           "what is left with AskUserQuestion. Only if your message asks Ve nothing and "
           "lists nothing waiting for Ve, end the turn with exactly this last line: " + NO_QUESTION)
+EUREKA_REASON = (
+    "Your turn ends with a question, a choice or a list waiting for someone. You never ask Ve: your orchestrator (the "
+    "Factory pane that owns the REQ) decides and answers. Decide yourself what you can. For the rest, if not asked yet, "
+    "run `ccbridge req ask REQ --question \"...\"` (what is needed, the options, your recommendation, the default). Then "
+    "end the turn with one plain status line that asks nobody anything.")
 # The title of a list of things waiting for Ve, whole and in lower case (`termask._units`): what may stand before and
 # after the phrase is listed, so "done while waiting for Ve:" or "nothing waits for Ve:" is none
 _VE = r"(?:ve|bạn|anh|chị)"
@@ -307,13 +303,17 @@ def used_dialog(d, payload):
 
 
 def blocks(d, payload):
-    """Must this Stop be refused, so that Claude asks with AskUserQuestion (see the module docstring)? Never raises."""
+    """The reason to refuse this Stop with (the turn asks in plain text: see the module docstring), or False. Never raises."""
     try:
-        return (payload.get("hook_event_name") == "Stop" and not payload.get("stop_hook_active") and not
-                os.path.exists(os.path.join(d, "role.json")) and _started(d).get("pane") != "ov" and asked(payload)
-                and not used_dialog(d, payload))
+        return (payload.get("hook_event_name") == "Stop" and not payload.get("stop_hook_active")
+                and _started(d).get("pane") != "ov" and asked(payload)
+                and (EUREKA_REASON if _eureka(d) else not used_dialog(d, payload) and REASON))
     except Exception:  # noqa: BLE001 - a bug here must never keep a turn from ending
         return False
+
+
+def _eureka(d):                                    # role.json: written by `termsess.start` for a Eureka pane only
+    return os.path.exists(os.path.join(d, "role.json"))
 
 
 def _started(d):
@@ -375,7 +375,7 @@ def _ask(d, event, doc, payload, now):
         at = _started(d).get("asked_at")
         return ("asked", at) if _is_time(at) and at else (None, None)
     if event == "stop":
-        if doc.get("blocked") and _goes_on(payload):
+        if doc.get("blocked") and _goes_on(payload) and not _eureka(d):
             if _cleared(doc, payload):
                 return None, None
             return "asked", now                   # told to use AskUserQuestion, it did not: the question is still open
@@ -435,12 +435,12 @@ def main(argv):
         return 0                       # compact (inside a running turn) / fork: the turn's state stays as it was
     blocked = argv[1] == "stop" and blocks(argv[2], payload)
     try:
-        update(argv[2], argv[1], payload, blocked)
+        update(argv[2], argv[1], payload, bool(blocked))
     except Exception:  # noqa: BLE001 - the hook never fails a turn
         pass
     if blocked:
         try:
-            os.write(1, json.dumps({"decision": "block", "reason": REASON}).encode() + b"\n")
+            os.write(1, json.dumps({"decision": "block", "reason": blocked}).encode() + b"\n")
         except OSError:
             pass
     return 0

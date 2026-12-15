@@ -53,6 +53,7 @@ MARKERS = ("BEACON_RUN", "BEACON_WATCHDOG", "BEACON_CANDIDATE", "BEACON_API_URL"
            TOKEN_VAR, PANE_VAR, DIR_VAR) + SESSION_MARKERS
 PANES = range(8)                      # pane 0 the shell, 1-6 Claude Code (the board opens 1, "+" the rest), 7 Eureka
 CLAUDE_PANES = range(1, 7)
+NO_TOOLS = "AskUserQuestion"          # `--disallowedTools` of the panes that never ask Ve: Eureka, Overview
 EUREKA_PANE = 7                       # = termsess.EUREKA_PANE: `eureka_launch.command` describes it
 SESSION_PANES = range(1, 8)           # panes with a Claude Code conversation (sessions.json)
 MODELS = ("opus", "sonnet", "haiku", "fable")  # `--model` aliases a pane may be started with (None: Claude Code's default)

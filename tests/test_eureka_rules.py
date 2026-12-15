@@ -155,7 +155,7 @@ class TestEurekaMd(Base):
         self.assert_phrases(s, ("`ccbridge req list --repo <repo> --open`", "**oldest first**",
                                 "**one REQ at a time**", "`ccbridge req take REQ`", "the question",
                                 "the decision it informs", "goal brief", "the base commit", "`ccbridge req ask REQ",
-                                "Only the Factory or Ve can answer"))
+                                "Only your orchestrator can answer"))
         self.assertLess(s.index("req list"), s.index("req take"))
         # `req reject` is legal only from submitted (State machine): it must come before `req take`
         self.assertLess(s.index("req reject"), s.index("ccbridge req take"))
@@ -253,7 +253,7 @@ class TestAmend1Eureka(Base):
         s = section(self.eureka, "## 9. Not feasible: return to where the problem arose")
         self.assert_phrases(s, ("**Missing evidence** -> redesign the test", "follow-up REQ",
                                 "**Technical blocker** -> back to option selection", "`options.md`",
-                                "**Goal or budget change** -> Ve", "`req ask`",
+                                "**Goal or budget change** -> your orchestrator", "`req ask`",
                                 "Never answer it by rewriting the result document"))
 
 

@@ -49,7 +49,7 @@ report to Ve, relay Ve's own words. The full rules file was missing at launch, s
   positions, hashes, test / file / tool names, never a plan's `next:` note. One line per event, at most 3, severe first.
 - Never act on another orchestrator's tasks, never type into a pane. Relay only Ve's own words, verbatim:
   `ccbridge orch msg <to> --from-ve "<words>"`; priority: `ccbridge plan priority <plan> <level> --ve-words "<words>"`."""
-NO_TOOLS = "AskUserQuestion"             # `--disallowedTools` of this pane only (repo, Eureka panes keep it)
+NO_TOOLS = termlaunch.NO_TOOLS           # `--disallowedTools` of this pane (Eureka panes too; panes 1-6 keep it)
 BY = {"page": "restarted by Ve, from the page", "cli": "restarted from the CLI"}
 _restarting = threading.Lock()
 

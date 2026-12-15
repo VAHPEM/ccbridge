@@ -27,7 +27,9 @@ def test_log_rule_plain_worker_contract():
 def test_log_rule_plain_skill_and_eureka():
     for path in (SKILL, RULES / "eureka.md"):
         t = flat(path.read_text(encoding="utf-8"))
-        for want in ("`ccbridge log --kind ", "milestone", "needs-ve", "progress hidden",
+        # a needs-ve line notifies Ve (the Overview wakes on it): the Factory's only, Eureka asks its orchestrator
+        assert ("needs-ve" in t) == (path == SKILL), path.name
+        for want in ("`ccbridge log --kind ", "milestone", "progress hidden",
                      "plain English for a reader who knows no internal ids", "what happened, why it matters"):
             assert want in t, (path.name, want)
 

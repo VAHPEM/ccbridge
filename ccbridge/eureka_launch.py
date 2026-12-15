@@ -2,7 +2,8 @@
 """What a Eureka pane runs (the shared pane `termsess.EUREKA_PANE` = 7 of a repo, or the Eureka of one owner, pid
 `e:<owner>`: `eureka_ids`, `owner` below): an interactive CLI session, the Eureka orchestrator (EUREKA.md "Pane plan").
 
-argv = [claude, "--permission-mode", "auto", "--settings", <settings()>, "--plugin-dir", <the orchestrator plugin>,
+argv = [claude, "--permission-mode", "auto", "--disallowedTools", "AskUserQuestion" (it asks only its orchestrator, with
+`req ask`), "--settings", <settings()>, "--plugin-dir", <the orchestrator plugin>,
 "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
 fresh=True)>: one conversation per owner, initial_prompt(repo)]. The initial prompt is the positional argument
 (interactive mode starts with it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
@@ -30,7 +31,10 @@ these until Ve restores it:
 - Never commit, merge or push, never run `task finish` without `--no-commit`, never `req ack` (the Factory acks).
 - An experiment needs its decision rule (`req rule`) before its first task; a verdict follows the analysis.
 - When the budget of a REQ is used up, the verdict is `inconclusive`; say what is missing.
-- Keep your notes in the notes file named below; ask Ve only what nobody else can answer."""
+- Never ask Ve, never wait for him: your orchestrator (the Factory pane that owns the REQ) decides and answers. Ask it
+  with `ccbridge req ask REQ --question "..."`: what is needed, the options, your recommendation, the default. A step
+  auto mode refuses goes to it too. Only if Ve himself types in this pane, answer him.
+- Keep your notes in the notes file named below."""
 
 
 def rules_path():
@@ -135,6 +139,7 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
+            "--disallowedTools", termlaunch.NO_TOOLS,          # it asks its orchestrator (`req ask`), never Ve
             "--settings", json.dumps(settings(), separators=(",", ":")),
             "--plugin-dir", str(termlaunch.PLUGIN_DIR),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]

@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""What one round of `ccbridge watch` / `tick` / `board` looks at once, and when a watch ends with its starter.
+
+`one()`: within it, in this thread only, the existing helpers share their looks (nested: the outer one; its end forgets
+everything: never in a file, never across rounds). Outside it they look themselves, as before.
+- Files: `load(path)` (`jobs.read_json`, pane state files) opens a JSON file once and again only when its `stat` changed.
+  Every read asks `stat`, so a write inside the round, ours or another process's, is seen by the next read. Each
+  read returns an object of its own: a caller may change it.
+- Processes: `host_info` (`termsess.host_alive`) answers from the round's one `ps -A` (`jobs.ps_snapshot`), `table`
+  (`orch_base.pane_host_ancestor`) from one `proctree.ps_table`. A row counts only while the kernel says that the pid is
+  still the process the row shows (`same`), so a pid reused, gone or a zombie since never passes; else that pid gets a
+  `ps` of its own. A failed `ps` is None, "could not look", and never kept.
+
+`fresh()`: the helpers look themselves again: `orch_base.refuse_inside_worker`'s pane check, a task's start
+(`orch_tasks._new_task_job`, before the job is made), a pane's start / stop (under its flock), a file's
+read-modify-write (`jobs.locked`). Kills and `stop` never read a round (`ptyhost.proc_info`,
+`proctree.ps_table`, `jobs.pid_alive(fresh=True)`). Standard library only, macOS."""
+import contextlib
+import ctypes
+import errno
+import json
+import marshal
+import os
+import struct
+import threading
+import time
+
+
+class _Round:
+    def __init__(self):
+        self.files = {}              # path -> (stat signature, marshal bytes; None: not JSON)
+        self.rows, self.asked = {}, set()     # pid -> (looked at, (start, command)); (pid, start, tail) asked afresh
+        self.table = None
+
+
+class Snap(threading.local):
+    """`jobs.ps_snapshot`'s state, a thread's own: depth, the `ps -A` table and when it began, fresh: pid -> when its
+    own `ps` began."""
+    def __init__(self):
+        self.update(**self.empty())
+
+    @staticmethod
+    def empty():
+        return {"depth": 0, "table": None, "taken": 0.0, "fresh": {}}
+
+    def update(self, **kw):
+        self.__dict__.update(kw)
+
+    def __getitem__(self, k):
+        return self.__dict__[k]
+
+    def __setitem__(self, k, v):
+        self.__dict__[k] = v
+
+
+class _Now(threading.local):
+    round = None
+
+
+_now = _Now()
+
+
+@contextlib.contextmanager
+def one():
+    """One round (module docstring); nested: the outer one."""
+    if _now.round is not None:
+        yield
+        return
+    from . import jobs
+    _now.round = _Round()
+    try:
+        with jobs.ps_snapshot():
+            yield
+    finally:
+        _now.round = None
+
+
+def on():
+    """Is a round on in this thread?"""
+    return _now.round is not None
+
+
+@contextlib.contextmanager
+def fresh():
+    """Within it nothing is answered from the round or the `ps` snapshot around it (`one()` inside it starts a new
+    one)."""
+    from . import jobs
+    old, snap = _now.round, {k: jobs._SNAP[k] for k in Snap.empty()}
+    _now.round = None
+    jobs._SNAP.update(**Snap.empty())
+    try:
+        yield
+    finally:
+        _now.round = old
+        jobs._SNAP.update(**snap)
+
+
+@contextlib.contextmanager
+def anew():
+    """A round of its own inside the one around it: a decision that must look itself, at one `ps` for all its checks."""
+    with fresh(), one():
+        yield
+
+
+# --- files ----------------------------------------------------------------------------------------------------------
+def _sig(st):
+    return st.st_mtime_ns, st.st_ctime_ns, st.st_size, st.st_ino
+
+
+def load(path):
+    """`json.load` of the file, raising what `open` and `json.load` raise."""
+    r = _now.round
+    if r is None:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    key = os.fspath(path)
+    hit, now = r.files.get(key), _sig(os.stat(key))         # a missing file: raises here, not opened
+    if hit is not None and hit[0] == now:
+        if hit[1] is None:
+            raise ValueError(f"not JSON: {key}")
+        return marshal.loads(hit[1])
+    with open(key, encoding="utf-8") as fh:
+        sig = _sig(os.fstat(fh.fileno()))          # before the read: a change during it is another signature
+        try:
+            doc = json.load(fh)
+        except ValueError:
+            r.files[key] = (sig, None)
+            raise
+    try:
+        r.files[key] = (sig, marshal.dumps(doc))
+    except ValueError:                             # nested too deeply for marshal: read again each time
+        r.files.pop(key, None)
+    return doc
+
+
+# --- processes --------------------------------------------------------------------------------------------------------
+_BSDINFO, _BSDINFO_SIZE, _STARTED = 3, 136, 120     # <sys/proc_info.h>: PROC_PIDTBSDINFO, its size, pbi_start_tvsec
+
+
+def kernel_start(pid):
+    """When `pid` started (epoch seconds, from the kernel, no `ps`); False: no such process, or a zombie; None: it does
+    not say (another user's process, a sandbox)."""
+    buf = ctypes.create_string_buffer(_BSDINFO_SIZE)
+    try:
+        ask = ctypes.CDLL(None, use_errno=True).proc_pidinfo
+        ctypes.set_errno(0)
+        n = ask(int(pid), _BSDINFO, ctypes.c_uint64(0), buf, _BSDINFO_SIZE)
+    except (OSError, AttributeError, ValueError, ctypes.ArgumentError):
+        return None
+    if n != _BSDINFO_SIZE:
+        return False if ctypes.get_errno() == errno.ESRCH else None
+    sec, usec = struct.unpack_from("QQ", buf, _STARTED)
+    return sec + usec / 1e6
+
+
+def same(pid, start, at):
+    """Is `pid` still the process a `ps` begun at `at` showed with the start time `start` (lstart)? True / False / None
+    (the kernel does not say). It started before that look, so it was there then, and its start has the minutes (inside
+    a quarter of an hour: no time zone moves those) and seconds `ps` showed, should the clock have been set back."""
+    t = kernel_start(pid)
+    if not t:
+        return t
+    try:
+        _h, m, s = start.split()[3].split(":")
+        return t < at and int(t) % 900 == int(m) % 15 * 60 + int(s)
+    except (IndexError, ValueError):
+        return False
+
+
+def host_info(pid, start, tail):
+    """`ptyhost.proc_info(pid)`, (start, command) or None, for a caller that asks whether `pid` is still the process
+    started at `start` (None: unrecorded) whose command ends `tail`. From the round's `ps -A` when the row is that pid's
+    process now (`same`) and settles it: it is the one, or it started at another time. A command alone that does not fit
+    (looked at before its exec) is asked once more."""
+    from . import jobs, ptyhost
+    r = _now.round
+    if r is None:
+        return ptyhost.proc_info(pid)
+    at, info = r.rows.get(pid) or jobs.snapshot_row(pid)
+    if info and same(pid, info[0], at) and (info[1].endswith(tail) or (start and info[0] != start)
+                                            or (pid, start, tail) in r.asked):
+        return info
+    at, info = time.time(), ptyhost.proc_info(pid)
+    if info:
+        r.rows[pid] = (at, info)
+        r.asked.add((pid, start, tail))
+    return info
+
+
+def table():
+    """`proctree.ps_table()`, once per round; one that failed or could not read the kill tags is not kept."""
+    from . import proctree
+    r = _now.round
+    if r is None:
+        return proctree.ps_table()
+    got = r.table if r.table is not None else proctree.ps_table()
+    r.table = None if isinstance(got, proctree.Tagless) else got
+    return got
+
+
+# --- the starter --------------------------------------------------------------------------------------------------------
+_BORN = os.getpid(), os.getppid()        # at import: a starter that dies while the command still loads is noticed
+
+
+class Starter:
+    """The process that started this one. A watch whose starter died has nobody to wake: its output pipe may stay open,
+    so no SIGPIPE tells it. Started by launchd itself (parent 1 from the start): never `gone`."""
+
+    def __init__(self):
+        self.pid = _BORN[1] if _BORN[0] == os.getpid() else os.getppid()
+
+    def gone(self):
+        return self.pid > 1 and os.getppid() != self.pid
+
+    def ends(self, out, what="watch"):
+        """Is it gone? Then one line to `out` (a closed pipe: none)."""
+        if not self.gone():
+            return False
+        with contextlib.suppress(OSError):
+            out(f"{what}: the process that started it (pid {self.pid}) is gone, so it ends")
+        return True

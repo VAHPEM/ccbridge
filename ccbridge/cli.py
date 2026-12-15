@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
-from . import orch_ident, orch_owner
+from . import orch_ident, orch_owner, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -95,9 +95,10 @@ def main(argv=None):
     try:
         name = getattr(args, "as_name", None)
         orch_ident.set_as(name if isinstance(name, str) else None)   # `--as app:NAME`: an address, no privilege
-        resolve_refs(args)              # short names (P3.T2, S<n>, C<n>) -> ids, before any gate or handler
-        eureka_role.gate(args)          # the role table (Ve's shell / Cowork: one glob): before any handler
-        orch_owner.guard(args)          # an adopted plan: its old owner's write ops refused (nothing written)
+        with watch_round.one():         # one look at the pane hosts for the gates
+            resolve_refs(args)          # short names (P3.T2, S<n>, C<n>) -> ids, before any gate or handler
+            eureka_role.gate(args)      # the role table (Ve's shell / Cowork: one glob): before any handler
+            orch_owner.guard(args)      # an adopted plan: its old owner's write ops refused (nothing written)
         code = args.fn(args) or 0
         if code == 0:
             orch_owner.after(args)      # an older plan's first plan op writes its owner once

@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet, orch_reqclose,
-               orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks)
+               orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -161,7 +161,7 @@ def signals(v):
 
 def board(cfg, include_done=3):
     """`ccbridge board`: the board text and whether anything needs the orchestrator."""
-    with jobs.ps_snapshot():        # one `ps` for every liveness check of this board
+    with watch_round.one():         # one `ps` and one read of each file for this board
         text, items = board_items(cfg, include_done, factory=False)
     return text, bool(items)
 
@@ -233,7 +233,7 @@ def board_items(cfg, include_done=3, factory=None):
     Eureka's (`_eurekas`); with req:nopane or a terminal REQ the Factory is who sees it. None: the caller's view
     (the Factory unless an Eureka pane): `tick`'s baseline must hide what its rounds hide, so an item that stops
     being Eureka's during a `--wait` is new. `board` passes False: it lists every item. Text: `orch_quiet.current()`."""
-    with jobs.ps_snapshot():
+    with watch_round.one():
         if factory is None:
             factory = orch_reqtasks.caller()[0] == "factory"
         return _board_items(cfg, include_done, factory)
@@ -364,7 +364,7 @@ def tick_items(cfg, window=True, only=None):
     """Start queued tasks while slots are free (`resources.arbiter_order`: a task held or behind a waiter stays queued),
     return (board text, items); a start after a wait is an item (`started:<job>`). One `ps` per round. `only(task)`:
     start only those; None: by role (Eureka: its repo's `--req` tasks; Factory: + `waiting_req`, reaps idle Eurekas)."""
-    with jobs.ps_snapshot():
+    with watch_round.one():
         factory = only is None
         if factory:
             role, repo, owner = orch_reqtasks.caller_owner()

@@ -6,7 +6,7 @@ watch` (for Monitor; docs/overview.md "Contract: feed"). The watch writes its cu
 import json
 import time
 
-from . import config, orchestrator, overview_feed, overview_pane, overview_watch
+from . import config, orchestrator, overview_feed, overview_pane, overview_watch, watch_round
 from .orch_owner import age
 
 
@@ -83,7 +83,7 @@ def cmd_overview_watch(args):
         return 2
     try:
         return overview_watch.watch(config.load(), interval=max(0.5, float(args.interval)), rounds=args.rounds,
-                                   once=bool(getattr(args, "once", False)))
+                                   once=bool(getattr(args, "once", False)), starter=watch_round.Starter())
     except KeyboardInterrupt:
         return 0
     finally:

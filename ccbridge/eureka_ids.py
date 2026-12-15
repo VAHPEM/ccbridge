@@ -14,6 +14,8 @@ import json
 import os
 import re
 
+from . import watch_round
+
 OVERVIEW = "ov"                    # the one Overview pane of this Mac (`overview_ids`): kind "overview"
 SHARED = 7                         # the shared Eureka (REQs without an owner): pane 7, its dir name unchanged
 PANES = range(8)                   # = termsess.PANES: the int panes
@@ -121,9 +123,7 @@ def _roles():
     for name in names:
         p = base / name / "role.json"
         try:
-            with open(p, encoding="utf-8") as f:
-                doc = json.load(f)
-            mtime = os.stat(p).st_mtime
+            doc, mtime = watch_round.load(p), os.stat(p).st_mtime
         except (OSError, ValueError, UnicodeDecodeError):
             continue
         if isinstance(doc, dict) and doc.get("role") == "eureka":
@@ -194,8 +194,7 @@ def _candidates():
         names = []
     for name in names:
         try:
-            with open(base / name / "started.json", encoding="utf-8") as f:
-                out.add((json.load(f) or {}).get("pane"))
+            out.add((watch_round.load(base / name / "started.json") or {}).get("pane"))
         except (OSError, ValueError, UnicodeDecodeError, AttributeError, TypeError):   # a list "pane": unhashable
             continue
     try:

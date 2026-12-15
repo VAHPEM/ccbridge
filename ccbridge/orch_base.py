@@ -5,7 +5,7 @@ import os
 import subprocess
 import time
 
-from . import config, jobs, ledgerio, proctree
+from . import config, jobs, ledgerio, proctree, watch_round
 from .harness import WIRED_FILES   # noqa: F401  (the files beacon's setup-project changes)
 from .runner import beacon_env
 
@@ -114,7 +114,8 @@ def _orchestrator_pane():
     Ve. It is recognised by process ancestry, never by a secret in its environment (R2 A01: `ps -Eww` shows every
     environment of the user's processes): `pane_host_ancestor()` must find the pane's PTY host above us, and our
     own kill tags may only be that host's tag (a job started from a pane appends its own: refused)."""
-    host_tag = pane_host_ancestor()
+    with watch_round.anew():      # the guard looks itself: one `ps` of its own for all pane hosts
+        host_tag = pane_host_ancestor()
     tags = [t for t in os.environ.get(proctree.TAG_VAR, "").split(",") if t]
     return bool(host_tag) and all(t == host_tag for t in tags)
 
@@ -142,7 +143,7 @@ def pane_host_ancestor(snapshot=None):
     hosts = _known_pane_hosts()
     if not hosts:
         return None
-    table = (snapshot or proctree.ps_table)() or {}
+    table = (snapshot or watch_round.table)() or {}
     chain, pid = [], os.getpid()
     while pid in table and pid > 1 and pid not in chain:
         chain.append(pid)

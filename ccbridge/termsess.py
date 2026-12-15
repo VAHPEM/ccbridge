@@ -32,7 +32,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, eureka_ids, proctree, ptyhost, termframe, termrecord
+from . import config, eureka_ids, proctree, ptyhost, termframe, termrecord, watch_round
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
@@ -118,8 +118,7 @@ def connect(d, timeout=2.0):
 
 def read_state(d):
     try:
-        with open(Path(d) / "state.json") as fh:
-            doc = json.load(fh)
+        doc = watch_round.load(Path(d) / "state.json")
         return doc if isinstance(doc, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -130,7 +129,7 @@ def host_alive(st, d):
     started when state.json says (`host_start`; a reused pid, another pane's host, is not it: R1 F7). A host busy
     ending (killing its tree, its socket's backlog full) refuses connections but has not recorded its end yet.
     None (`_lives`): `ps` failed, so not known to be gone."""
-    return _lives(_host(st), d) if st.get("state") == "running" else False
+    return _lives(_host(st), d, info=watch_round.host_info) if st.get("state") == "running" else False
 
 
 def _host(st):
@@ -139,9 +138,10 @@ def _host(st):
     return (pid, st.get("host_start")) if type(pid) is int and pid > 1 else None
 
 
-def _lives(host, d, until=None):
-    """`proctree.lives` of the pane host of dir `d`: True / False / None (`ps` cannot tell)."""
-    return proctree.lives(host, f"-m ccbridge.ptyhost {d}", lambda p: ptyhost.proc_info(p, until))
+def _lives(host, d, until=None, info=None):
+    """`proctree.lives` of the pane host of dir `d`: True / False / None (`ps` cannot tell). No `info`: a fresh `ps`."""
+    tail = f"-m ccbridge.ptyhost {d}"
+    return proctree.lives(host, tail, lambda p: info(p, host[1], tail) if info else ptyhost.proc_info(p, until))
 
 
 def _lock(key, pane):
@@ -197,7 +197,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
         raise TermError(f"{repo_path} is being renamed or deleted: start its panes once that has ended")
     with _lock(key, pane):
         d = pane_dir(key, pane)
-        with _Flock(d):
+        with _Flock(d), watch_round.fresh():
             s = connect(d)
             old = read_state(d)
             if s is None and old.get("state") != "running" and not proctree.wait_for(
@@ -306,7 +306,7 @@ def stop(key, pane):
     one still there after that (or a socket still served) is a TermError and the pane stays as it is."""
     with _lock(key, pane):
         d = pane_dir(key, pane)
-        with _Flock(d):
+        with _Flock(d), watch_round.fresh():
             _drop_fork(d)
             s = connect(d)
             st = read_state(d)                        # who the host is, before the stop
@@ -394,7 +394,7 @@ def forget(key, pane, keep=None):
         stop(key, pane)
         d = pane_path(key, pane)
         if d.is_dir():
-            with _Flock(d):
+            with _Flock(d), watch_round.fresh():
                 if connect(d) is not None:            # started again meanwhile (another client): keep it
                     raise TermError("the pane was started again; close it again")
                 for name in os.listdir(d):
@@ -444,6 +444,6 @@ def set_prefs(key, pane, model=None, effort=None):
     termlaunch.check_choice(model, effort)
     with _lock(key, pane):
         d = pane_dir(key, pane)
-        with _Flock(d):
+        with _Flock(d), watch_round.fresh():
             ptyhost.write_json(str(d / "prefs.json"), {"model": model, "effort": effort})
     return {"model": model, "effort": effort}

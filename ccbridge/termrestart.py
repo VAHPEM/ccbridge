@@ -174,7 +174,7 @@ def eureka_busy(d, repo, ps, pid=7):
     REQs it works on ("working on REQ-3; turn running"): an owner's Eureka (`pid` `e:<owner>`) only that owner's."""
     from . import eureka_pane
     why = busy(d, ps)
-    ids = [r["id"] for r in (eureka_pane.open_reqs(repo, pid) if repo else ()) if r.get("state") in ("working", "input_required")]
+    ids = [r["id"] for r in (eureka_pane.open_reqs(repo, pid, True) if repo else ()) if r.get("state") in ("working", "input_required")]
     return "; ".join(x for x in ("working on " + ", ".join(ids) if ids else "", why) if x) or why
 
 

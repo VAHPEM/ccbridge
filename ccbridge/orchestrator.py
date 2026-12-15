@@ -45,6 +45,7 @@ from .orch_reqs import (  # noqa: F401,E402
     req_rule, check_rule, req_analyze, req_result, req_ack, req_observe, req_list, req_show, eureka_open, eureka_close,
     eureka_restart
 )
+from .eureka_sleep import req_sleep  # noqa: F401,E402
 from .orch_reqchain import chain as req_chain, arm_lines as req_arm_lines, followup_line as req_followup_line  # noqa: F401,E402,E501
 from .orch_ideas import idea_park, idea_list, idea_show, idea_promote, idea_drop  # noqa: F401,E402
 from .eureka_role import caller_role, gate as role_gate, active as role_gate_active, require as role_require  # noqa: F401,E402,E501

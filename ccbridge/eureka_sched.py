@@ -5,13 +5,13 @@
 `round(cfg, repo=None, now=None, owner=...)` (tick via `eureka_pane.reap`; `req new` for its repo, outside
 `reqs_lock`, through `orch_reqs._open_pane`) under `lock()` (`<home>/eureka/sched.lock`; lock order: this ->
 `eureka_guard.guard_lock` -> the pane's):
-1. `want`: per repo the owners (None = shared, pane 7) with >= 1 open REQ, ordered by their oldest open REQ
-   (`created_ts`, else `created`; ties by REQ number): FIFO among owners.
+1. `want`, after `eureka_sleep.settle`: per repo the owners (None = shared, pane 7) with >= 1 open REQ that is not
+   asleep, ordered by their oldest (its wake, else `created_ts`, `created`; ties by REQ number): FIFO among owners.
 2. `live`: the listed Eureka pids per repo (`eureka_ids.open_pids`: state.json, dir named by (key, owner)) whose host
    runs (`termsess.host_alive` True, or None: `ps` could not look). One whose host is gone while state.json says running (a
    reboot or crash) takes no slot and is reopened in step 4 (`_panes`); a recorded end (exited, stopped) is not retried.
-3. Close: a released pid (its REQ ended: `eureka_release`) once idle, also when its owner has another open REQ: step 4
-   opens a fresh one. Else a live pid whose owner has no open REQ: at once when another owner of the repo waits for a
+3. Close: a released pid (its REQ ended or sleeps: `eureka_release`) once idle, also when its owner has another open
+   REQ: step 4 opens a fresh one. Else a live pid whose owner has no open REQ: at once when another owner of the repo waits for a
    slot, else after `eureka_pane.IDLE_CLOSE` (`eureka_pane._busy`). Rechecked right before the POST.
 4. Open, in `want` order, owners without a live pid: waits on `limit (N/M Eurekas of <repo>)` (`max_of`), on
    `memory (<why>)` (`bootinfo.memory_ok` not True; None = could not look = wait; read again before each open) or on
@@ -29,11 +29,10 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, jobs
+from . import config, eureka_ids, eureka_release, eureka_sleep, jobs
 
 MAX_DEFAULT = 6                      # Ve: "6 (= số pane)"; also the ceiling of `eureka_max`
 OPEN_PER_ROUND = 2                   # opens a round at most: a tick never spends minutes opening
-OPEN = ("submitted", "working", "input_required")
 _ANY = object()                      # `round`'s owner default: no status line of one owner
 
 
@@ -78,7 +77,7 @@ def owner_of(r):
 
 
 def _when(r):
-    t = r.get("created_ts")
+    t = (eureka_sleep.woke(r) or (r.get("created_ts"),))[0]     # one that slept: since it woke
     if isinstance(t, (int, float)) and not isinstance(t, bool):
         return float(t)
     try:
@@ -96,10 +95,8 @@ def _want(docs, real=None):
     """{real repo: [(owner, oldest open REQ id)] FIFO by that REQ's creation, ties by its number}."""
     best = {}
     for r in docs:
-        if r.get("state") not in OPEN:
-            continue
         rp = os.path.realpath(r["repo"])
-        if real is not None and rp != real:
+        if not eureka_sleep.wants(r) or (real is not None and rp != real):      # an asleep one needs no pane
             continue
         k, o = (_when(r), _num(r["id"]), r["id"]), owner_of(r)
         cur = best.setdefault(rp, {})
@@ -217,7 +214,7 @@ def _close(cfg, rp, pid, launched, now, press, lines, rel=None):
         keep = lambda: eureka_release.keep(rp, pid, launched, now)     # noqa: E731
         eureka_release.note_close(rp, eureka_ids.owner_of_pid(pid), rel["at"])      # before it: no gap in `req:nopane`
     elif press:
-        keep = lambda: bool(ep.open_reqs(rp, pid))           # noqa: E731 - a REQ arrived meanwhile: kept
+        keep = lambda: bool(ep.open_reqs(rp, pid, True))     # noqa: E731 - a REQ arrived meanwhile: kept
     else:
         keep = lambda: ep._busy(rp, launched, now, pid)       # noqa: E731
     name = _name(rp, pid)
@@ -412,7 +409,7 @@ def round(cfg, repo=None, now=None, owner=_ANY):    # noqa: A001 - the design's 
         return []                                          # nothing to do: a round creates nothing
     lines, waits, budget, status = [], {}, [OPEN_PER_ROUND], {}
     with lock():
-        want, (live, dead) = _want(_reqs(), real), _panes(real)
+        want, (live, dead) = _want(eureka_sleep.settle(cfg, _reqs(), real, now, lines), real), _panes(real)
         marks = _markers(want, real, lines)
         for rp in sorted(set(want) | set(live) | set(dead)):
             st = {}

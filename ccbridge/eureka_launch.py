@@ -88,12 +88,16 @@ def build_prompt(repo, cfg=None, owner=None):
     return f"{text}\n\n{facts(repo, cfg, from_file, owner)}\n"
 
 
-def initial_prompt(repo, owner=None):
+def initial_prompt(repo, owner=None, woken=True):
+    """The first message; a pane opened for a REQ that slept (`woken`: not asked after a handoff) goes on with that one."""
+    from . import eureka_sleep
     name = termlaunch.repo_name(repo)
     who = "" if owner is None else f" of owner {owner}"
     mine = "" if owner is None else " --mine"
-    text = (f"You are the Eureka orchestrator{who} for {name} ({repo}). Start with `ccbridge req list --repo {repo} "
-            f"--open{mine}`, then start `ccbridge watch --once` in the background.")
+    cont = eureka_sleep.first_message(repo, owner) if woken else ""
+    start = f"{cont} Then" if cont else f"Start with `ccbridge req list --repo {repo} --open{mine}`, then"
+    text = (f"You are the Eureka orchestrator{who} for {name} ({repo}). {start} start `ccbridge watch --once` in the "
+            "background.")
     if not rules()[1]:
         text += f" Note: {rules_path()} was missing at launch; you run on the built-in fallback rules: tell Ve."
     return text
@@ -145,4 +149,4 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])
-    return head + ["--session-id", sid, initial_prompt(repo, owner) + (f"\n\n{first}" if first else "")]
+    return head + ["--session-id", sid, initial_prompt(repo, owner, resume or not first) + (f"\n\n{first}" if first else "")]

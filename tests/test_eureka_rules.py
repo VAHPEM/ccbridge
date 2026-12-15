@@ -23,7 +23,7 @@ RULES = termlaunch.RULES_DIR / "rules.md"
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 DESIGN = ROOT / "docs" / "design" / "EUREKA.md"
-EUREKA_MAX = 8192
+EUREKA_MAX = 9216
 # the shared names Ve agreed on 30 Nov (spec "Round 2"; another task adds them to the doc's Contracts and the CLI)
 ROUND2 = {"goal lock": {"--exit"}, "req result": {"--evidence"}, "req new": {"--follow-up", "--title"},
           "idea park": set(), "idea list": set(), "idea show": set(), "idea promote": set(), "idea drop": set()}

@@ -43,7 +43,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `proctree.py` | kills helper trees |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` | Stop/Restart all |
-| `worktree.py` | git: worktree, commit, merge, backups |
+| `worktree.py` | git: commit, merge, backups |
 | `graphserver.py` | board server: `/`, `/web/*`, `/api/*` |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |
 | `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `keepawake.py` `termidle.py` `termpoll.py` | panes, poll |
@@ -56,11 +56,11 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `stream.py` | stream-json parse |
 | `digest.py` `view.py` | status, digest / live viewer |
 | `windows.py` | closes its Terminal windows |
-| `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, dead / failed starts |
+| `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` | role gate, owner, names |
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
-| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | their CLI |
-| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` | API |
+| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` `eureka_sleep.py` | API |
 | `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
 | `contract.py` | worker text |
 | `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |

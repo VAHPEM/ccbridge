@@ -410,6 +410,15 @@ def transition(rid, to, actor, why="", _check=None, **fields) -> dict:
     return update_req(rid, change)
 
 
+def put_handoff(rid, text) -> str:
+    """Store a handoff of REQ `rid` as `handoffs/<n>.md` (n: the next number; never overwritten) -> that relative path. The
+    caller holds req.lock (inside `update_req` / `transition`) and has checked the text (`eureka_sleep.check_handoff`)."""
+    d = req_dir(rid) / "handoffs"
+    n = 1 + max([int(p.stem) for p in d.glob("*.md") if p.stem.isdecimal()] if d.is_dir() else [0], default=0)
+    write_file(d / f"{n}.md", text)
+    return f"handoffs/{n}.md"
+
+
 # --- background runs (`orch_reqbg`) -------------------------------------------------------------
 def read_bg(rid) -> dict:
     """{name: run record} of REQ `rid` (`bg.json`; {} when it has none)."""

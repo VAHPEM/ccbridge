@@ -10,7 +10,8 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_store as store, jobs, orch_reqchain, req_titles, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, req_titles, tasks
+from . import worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -138,16 +139,14 @@ def req_take(req_id) -> dict:
     return store.transition(rid, "working", "eureka", "req take", _check=_from(rid, "submitted", "take"))
 
 
-def req_ask(req_id, question) -> dict:
-    _text(question, "--question")
-    entry = {"at": jobs.now_iso(), "question": question, "answer": None}
-    return store.transition(store.resolve_req(req_id), "input_required", "eureka", "req ask",
-                            _check=lambda d: d.setdefault("input", []).append(entry))
+def req_ask(req_id, question, handoff=None) -> dict:
+    rid = store.resolve_req(_text(question, "--question") and req_id)
+    return store.transition(rid, "input_required", "eureka", "req ask",
+                            _check=eureka_sleep.asking(rid, question, handoff))
 
 
 def req_reply(req_id, answer) -> dict:
     _text(answer, "--answer")
-
     rid = store.resolve_req(req_id)
 
     def check(d):
@@ -155,6 +154,7 @@ def req_reply(req_id, answer) -> dict:
         pending = [i for i in d.get("input") or [] if i.get("answer") is None]
         if pending:
             pending[-1]["answer"] = answer
+        eureka_sleep.wake(d, f"an answer to question {len(d.get('input') or [])}")
     return store.transition(rid, "working", "factory", "req reply", _check=check)
 
 

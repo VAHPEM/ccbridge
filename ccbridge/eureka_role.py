@@ -10,15 +10,15 @@ Eureka the gate is fail-closed: a command not in its allow list is refused. Work
 `refuse_inside_worker` as before."""
 import os
 
-from . import eureka_release, eureka_store, jobs, orch_base, proctree
+from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree
 from .orch_base import OrchestratorError
 
 # Factory: everything but Eureka's own REQ transitions
-EUREKA_ONLY = {"req take", "req ask", "req rule", "req result", "req fail", "req reject"}
+EUREKA_ONLY = {"req take", "req ask", "req sleep", "req rule", "req result", "req fail", "req reject"}
 # Eureka: reads of anything (reads = list / show / board / graph / status / tail / questions / problems)
 READS = {"board", "graph", "status", "tail", "list", "wait", "digest", "resources", "questions", "problems", "watch",
          "task list", "task show", "req list", "req show", "goal show", "goal list", "plan decisions"}
-EUREKA_REQ = {"req take", "req ask", "req rule", "req result", "req fail", "req reject", "req cancel",
+EUREKA_REQ = {"req take", "req ask", "req sleep", "req rule", "req result", "req fail", "req reject", "req cancel",
               "eureka analyze"}                          # on a REQ of its own repo
 EUREKA_REQ_TASK = {"task continue", "task finish", "task abandon", "task note", "task hold", "answer", "verify",
                    "accept", "reject", "pick", "reopen", "lead", "problem add", "problem set-verify"}  # its --req tasks
@@ -167,6 +167,7 @@ def _own_req(ref, repo, what, owner=None):
                                 f"not run `{what}`")
     if r.get("state") == "submitted":        # one REQ per conversation: this one ended its own
         eureka_release.refuse(rid, repo, owner)
+    eureka_sleep.refuse(rid, r, repo, owner)     # one that sleeps, or woke: its own fresh pane's
     return rid, r
 
 
@@ -182,6 +183,8 @@ def turn(rid, r, owner):
         return (x.get("created_ts") or 0, eureka_store._num(x["id"], "REQ"))
     for x in eureka_store.all_reqs(dirs_only=True):
         if x["id"] == rid or owner_of(x) != owner or os.path.realpath(x.get("repo") or "") != real:
+            continue
+        if eureka_sleep.waits(x):                 # it sleeps, or waits for its own pane
             continue
         if x.get("state") in ("working", "input_required") or (x.get("state") == "submitted" and age(x) < age(r)):
             raise OrchestratorError(f"refused: work {x['id']} first (oldest first, one at a time)")

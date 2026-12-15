@@ -38,8 +38,8 @@ import os
 import sys
 import time
 
-from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, watch_cursor as wc, \
-    watch_round
+from . import config, eureka_sleep, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, \
+    watch_cursor as wc, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -227,7 +227,9 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     all_t = {t.id: t for t in tasks.all_tasks()}
     if role != "factory":
         items = [i for i in items if i["id"] in all_t and only(all_t[i["id"]])]
-        mine = {r["id"] for r in store.all_reqs() if (r.get("owner") or None) == owner} if repo else set()
+        away = {r["id"] for r in store.all_reqs() if eureka_sleep.waits(r)}      # asleep: for its fresh pane
+        items = [i for i in items if all_t[i["id"]].data.get("req") not in away]
+        mine = {r["id"] for r in store.all_reqs() if (r.get("owner") or None) == owner} - away if repo else set()
         items += [i for i in orchestrator.eureka_items(cfg, "eureka", repo) if i["id"] in mine] if repo else []
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")

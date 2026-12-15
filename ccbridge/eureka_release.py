@@ -8,7 +8,7 @@ Eureka ended it itself (`req reject`, or `req result` without a take). A REQ the
 While the owner has a REQ in `WORKED` its pane is never released, whatever else ended: it may reject a queued REQ
 meanwhile, and a pane opened by an older ccbridge has worked REQ after REQ.
 
-- `opened(d)`: when the conversation in pane dir `d` began: opened.json {"at"}, written only by
+- `opened(d)`: when the conversation in pane dir `d` began: opened.json {"at", "req": the REQ it is for}, written only by
   `eureka_pane.server_open` right before a fresh start (`mark_open`), removed with the dir (`forget`). A restart that
   carries the work on (`--resume`, a handoff) leaves it alone, so it keeps its meaning; a fresh start replaces it. Without
   the file (a pane opened by an older ccbridge): role.json's mtime, the last start of the host. History times are whole
@@ -22,7 +22,9 @@ meanwhile, and a pane opened by an older ccbridge has worked REQ after REQ.
   5 minutes from there. Once the pane's host is gone, closes that keep failing do not renew it, so the alarm comes.
 - `handing_over`: `req:untaken` is quiet, at most until `IDLE_CLOSE` + its grace after the release (the latest close).
 
-More reasons to release (a REQ that only waits) belong in `released`: callers use only its "req", "why" and "at".
+A REQ put to sleep (`eureka_sleep`) after the conversation opened releases it too ("asleep"); one that another pane put to
+sleep is not this pane's, nor is its end. A pane that works nothing while a woken REQ is next in line is released for that
+REQ's fresh pane ("awake again"). Callers use only "req", "why" and "at".
 Standard library only."""
 import os
 import time
@@ -43,9 +45,10 @@ def _num(x):
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
 
 
-def mark_open(d, now=None):
-    """A new conversation starts in pane dir `d` (caller: `eureka_pane.server_open`, under the pane's lock)."""
-    jobs.write_json(d / FILE, {"at": time.time() if now is None else now})
+def mark_open(d, now=None, req=None):
+    """A new conversation starts in pane dir `d`, for REQ `req` (caller: `eureka_pane.server_open`, under the pane's
+    lock)."""
+    jobs.write_json(d / FILE, dict({"at": time.time() if now is None else now}, **({"req": req} if req else {})))
 
 
 def recorded_open(d):
@@ -78,24 +81,31 @@ def _end(r):
 
 
 def released(rp, pid, docs=None):
-    """{"req", "why", "at"} of the newest REQ whose end released the Eureka `pid` of the repo at `rp`, else None (also
-    while its owner has a REQ in `WORKED`)."""
-    from . import eureka_pane
+    """{"req", "why", "at"} of the newest REQ whose end or sleep released the Eureka `pid` of the repo at `rp`, else None
+    (also while its owner has a REQ in `WORKED` that does not sleep)."""
+    from . import eureka_pane, eureka_sleep
     try:
         since = opened(_dir(rp, pid))
     except (ValueError, OSError):
         return None
     if since is None:
         return None
-    out = None
-    for r in eureka_pane.reqs() if docs is None else docs:
+    out, docs = None, eureka_pane.reqs() if docs is None else docs
+    for r in docs:
         if not eureka_pane._same(r.get("repo"), rp) or not eureka_pane.mine(r, pid):
             continue
-        if r.get("state") in WORKED:
+        slept = eureka_sleep.raw(r)
+        if r.get("state") in WORKED and slept is None:
             return None
-        end = _end(r)
+        if slept is not None and slept["ts"] <= since:     # another pane put it to sleep: not this one's work, nor its end
+            continue
+        end = (slept["ts"], True) if r.get("state") in WORKED else _end(r)
         if end and end[1] and end[0] > since and (out is None or end[0] > out["at"]):
-            out = {"req": r["id"], "why": r["state"], "at": end[0]}
+            out = {"req": r["id"], "why": "asleep" if r["state"] in WORKED else r["state"], "at": end[0]}
+    if out is None:                                        # it works nothing, and a woken REQ is next: a fresh pane's
+        r = eureka_sleep.next_req(rp, pid, docs)
+        if r and eureka_sleep.waits(r):
+            out = {"req": r["id"], "why": "awake again", "at": eureka_sleep.woke(r)[0]}
     return out
 
 
@@ -111,10 +121,10 @@ def ready(rp, pid, rel, launched=None, now=None):
 
 def keep(rp, pid, launched=None, now=None):
     """Asked right before a round's close, at last under the pane's lock: the pane still works, or may. A pane that is
-    not released is kept while its owner has an open REQ."""
+    not released is kept while its owner has an open REQ that is not asleep."""
     from . import eureka_pane
     rel = released(rp, pid)
-    return not ready(rp, pid, rel, launched, now) if rel else bool(eureka_pane.open_reqs(rp, pid))
+    return not ready(rp, pid, rel, launched, now) if rel else bool(eureka_pane.open_reqs(rp, pid, True))
 
 
 def refuse(rid, rp, owner):

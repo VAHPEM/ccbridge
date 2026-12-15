@@ -44,8 +44,9 @@ named check).
 |---|---|---|---|
 | `req new --repo R --kind discovery\|experiment --question Q --decision D [--goal G] [--from-task T] [--base COMMIT] [--budget-sessions N] [--budget-usd X] [--default D] [--blocks TASK ...] [--follow-up REQ [--approved-by ve --words W]] [--owner NAME]` | `--budget-sessions` int >=1 (default config `eureka_budget_sessions` = 6), `--budget-usd` > 0 (default `eureka_budget_usd` = 20.0) | Factory | 0 `REQ-<n> created (submitted)` or `existing REQ-<n> (<state>)` (+ the pane line); 2 discovery without a goal locked with exit research, experiment without (`--from-task` or `--goal`) and `--default`, a goal of another repo or superseded, unknown task / goal, base not a commit of R, a follow-up the rules below refuse |
 | `req take REQ` | | Eureka | submitted -> working; 2 other state |
-| `req ask REQ --question Q` | | Eureka | working -> input_required (watch `req_input` for the Factory) |
-| `req reply REQ --answer A` | | Factory | input_required -> working (watch `req_reply` for Eureka) |
+| `req ask REQ --question Q [--handoff-file F]` | `--handoff-file` (unanswered for 10 min: the REQ sleeps) | Eureka | working -> input_required (watch `req_input` for the Factory) |
+| `req sleep REQ --handoff-file F [--until ISO-TIME]` | | Eureka | stays working / input_required; the pane closes, an event opens a fresh Eureka ("Sleep and wake") |
+| `req reply REQ --answer A` | | Factory | input_required -> working (watch `req_reply` for Eureka); wakes a sleeping REQ |
 | `req rule REQ --file rule.json` | | Eureka | 0 `rule of REQ-<n> locked (sha256 ..)` (experiment or discovery; a submitted REQ becomes working); 2 already locked / invalid schema / REQ not open |
 | `req result REQ --verdict adopt\|adopt_conditional\|reject\|inconclusive --file result.md [--json result.json] [--evidence FILE] [--override --why W]` | `--override` and `--why` only together | Eureka | -> completed; 2 experiment without a locked rule, stats rule without analysis.json or analysed against another rule, verdict != suggested without `--override --why` (why >= `MIN_REASON`; `inconclusive` while the analysis says `continue` needs none), judgment rule without `--evidence` (or `--evidence` without one), result.json not an object or its verdict differing |
 | `req fail REQ --why W` | | Eureka | open -> failed |
@@ -315,8 +316,8 @@ Who may do what (`eureka_role.gate`):
 
 | caller | allowed | refused |
 |---|---|---|
-| Factory | goal *, req new / reply / cancel / ack / observe / list / show, eureka open / close / analyze, idea *, every task / ledger command (a `--req` task's finish only `--no-commit`) | req take / ask / rule / result / fail / reject (under `CLAUDECODE` or a kill tag; `finish_refusal` holds for every caller) |
-| Eureka (its repo only) | reads (board, graph, status, tail, list, wait, digest, resources, questions, problems, watch, task list / show, req list / show, goal show / list); req take / ask / rule / result / fail / reject / cancel and eureka analyze on its REQs; task new --req (own repo, open REQ); task continue / finish --no-commit / abandon / note / hold, answer, verify, accept, reject, pick, reopen, lead, problem add / set-verify on its `--req` tasks | everything else: req new / reply / ack / observe, goal writes, idea *, eureka open / close, tick, plan, repo, term, config, run, other repos |
+| Factory | goal *, req new / reply / cancel / ack / observe / list / show, eureka open / close / analyze, idea *, every task / ledger command (a `--req` task's finish only `--no-commit`) | req take / ask / sleep / rule / result / fail / reject (under `CLAUDECODE` or a kill tag; `finish_refusal` holds for every caller) |
+| Eureka (its repo only) | reads (board, graph, status, tail, list, wait, digest, resources, questions, problems, watch, task list / show, req list / show, goal show / list); req take / ask / sleep / rule / result / fail / reject / cancel and eureka analyze on its REQs; task new --req (own repo, open REQ); task continue / finish --no-commit / abandon / note / hold, answer, verify, accept, reject, pick, reopen, lead, problem add / set-verify on its `--req` tasks | everything else: req new / reply / ack / observe, goal writes, idea *, eureka open / close, tick, plan, repo, term, config, run, other repos |
 | worker | nothing that writes (`refuse_inside_worker`) | |
 
 The gate is fail-closed for Eureka: a command not in its allow list is refused. It is discipline for Ve's own
@@ -373,6 +374,29 @@ orchestrator, not a sandbox.
   `req:untaken` is quiet (also 5 min after the fresh pane opened) and `req:nopane` counts its 5 min from the close (<home>/eureka/sched_closed.json).
   A close that keeps failing hides neither for good: `req:nopane` counts from the first attempt that found the host gone or ended it, `req:untaken` returns
   `IDLE_CLOSE` + 5 min after the release and names the pane that does not close.
+
+## Sleep and wake
+
+A REQ that only waits gives its pane back (`eureka_sleep`, Ve 15 Dec 2026), like a worker's session.
+- **Asleep.** `req sleep REQ --handoff-file F [--until ISO-TIME]` (Eureka, its own REQ in `working` or `input_required`), or `req ask ... --handoff-file F` still
+  unanswered after `IDLE_CLOSE`, once the turn that asked has ended. The handoff (UTF-8, at most 64 KB) is stored as `reqs/<R>/handoffs/<n>.md`, the record as `sleep` in
+  req.json (at, until, why, handoff, the item keys seen), plus one history entry. The state does not change. `req sleep` is refused
+  when nothing could wake it (no `--until`, no live `req bg` run, no `--req` task with a job running or queued, no open question).
+  The automatic sleep takes as seen what was there when Eureka asked, so an event after the question wakes the REQ. It is only for the conversation that
+  asked: a later one, woken while the question is open, saves its own handoff with `req sleep`; without one its pane stays.
+- **The pane** is released ("asleep") and closes as after a REQ's end ("Pane plan", Closing): never in the middle of a turn; a background loop it left
+  running holds it at most `IDLE_CLOSE`. Its watch prints nothing more of that REQ.
+- **Wake.** Once per scheduler round (`settle`, under sched.lock): an item of Eureka's own watch that was not there when it fell asleep (a run's end /
+  pause / resume / stop, a `--req` task's question, candidate, ended job, stall or end, the budget line), or a run that is gone
+  without an end event (reboot, SIGKILL); a job's wait for the usage limit wakes nothing; `req reply` at once; `--until`, or 24 h
+  without one. The time counts also when no round runs or the items cannot be read. An unreadable record counts as awake. `req cancel` ends a
+  sleeping REQ, no pane opens.
+- **A fresh Eureka** opens for it through the usual checks, in the order of its wake among the owner's REQs, once the owner's pane is free. Its first
+  message names the REQ, what woke it (fixed words and ids, never a worker's text) and the handoff's path, never its text. No `req take`; it works only that
+  REQ until that ends or sleeps again. A restart keeps the conversation.
+- **Meanwhile** the owner's other open REQs are worked, each by its own pane. A sleeping REQ raises no `req:nopane`, `req:untaken` or
+  `req:eureka_wait`, takes no slot and gets no pane after a reboot; its tasks' items stay Eureka's. `req list`, `req show` and the Eureka tab say "asleep since
+  <time>, wakes on <what>".
   A pane that never took a REQ: a repo whose pane 7 is listed, with no open REQ and whose newest REQ `updated` (or the pane's launch, role.json's mtime, when later) is older than `IDLE_CLOSE` (600 s), is closed through that endpoint. Idle time is
   derived from req.json, so no extra state file and no writer in the board server outside `/api/term/*`.
 - Layout (`web/term.js`, pure `cards(panes) -> [pane numbers in order]`): claude = listed panes 1..3; eureka = pane 7

@@ -33,7 +33,8 @@ import threading
 import time
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, jobs, tasks, termsess
+from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, tasks, termsess
+from .orch_base import OrchestratorError
 
 IDLE_CLOSE = 600.0                       # s without an open REQ before `reap` closes the pane
 OPEN_STATES = ("submitted", "working", "input_required")
@@ -95,11 +96,11 @@ def mine(r, pid=None):
     return r.get("owner") == eureka_ids.owner_of_pid(pid)
 
 
-def open_reqs(real=None, pid=None):
+def open_reqs(real=None, pid=None, awake=False):
     """The open REQs (state submitted | working | input_required), of the repo at `real` when given (of the Eureka
-    `pid`'s owner when given: `mine`)."""
+    `pid`'s owner when given: `mine`); `awake`: without those asleep (`eureka_sleep`)."""
     return [r for r in reqs() if r.get("state") in OPEN_STATES and (real is None or _same(r["repo"], real))
-            and mine(r, pid)]
+            and mine(r, pid) and not (awake and eureka_sleep.asleep(r))]
 
 
 def _ts(iso):
@@ -138,7 +139,11 @@ def server_open(key, rp, pid=eureka_ids.SHARED):
     with termsess._lock(key, pid):
         before = termsess.status(key, pid)["state"]
         if before != "running":
-            eureka_release.mark_open(termsess.pane_dir(key, pid))     # a new conversation: no REQ of the old one
+            try:                                          # a new conversation, for this REQ (a woken one: its handoff)
+                rid = eureka_sleep.resume(rp, pid)
+            except (LookupError, OrchestratorError) as e:
+                raise PaneError(f"its REQ cannot be written: {e}") from e
+            eureka_release.mark_open(termsess.pane_dir(key, pid), req=rid)
         state = termsess.start(key, rp, pid, fresh=True)
     return "already running" if before == "running" and state == "running" else state
 
@@ -328,10 +333,10 @@ def open_panes():
 
 
 def _busy(rp, launched, now, pid=None):
-    """The repo at `rp` has an open REQ (`mine` of `pid`), or such REQ activity (or the pane's launch) younger than
+    """The repo at `rp` has an open REQ that is not asleep (`mine` of `pid`), or such REQ activity (or the pane's launch) younger than
     IDLE_CLOSE (fresh scan)."""
     docs = [r for r in reqs() if _same(r.get("repo"), rp) and mine(r, pid)]
-    if any(r.get("state") in OPEN_STATES for r in docs):
+    if any(eureka_sleep.wants(r) for r in docs):
         return True
     return now - max(t for t in (last_activity(rp, docs), launched) if t is not None) < IDLE_CLOSE
 

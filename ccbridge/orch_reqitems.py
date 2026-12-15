@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_store as store, tasks
+from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, tasks
 from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
@@ -62,12 +62,14 @@ def _key(r):
 
 
 def nopane_reqs() -> set:
-    """Ids of open REQs whose owner's Eureka (of their repo) has had no live host for `NOPANE_AFTER` s (since the
-    REQ's last change, and since the round closed the owner's released one). Whether the scheduler
-    knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
+    """Ids of open REQs that are not asleep whose owner's Eureka (of their repo) has had no live host for `NOPANE_AFTER` s
+    (since the REQ's last change or wake, and since the round closed the owner's released one).
+    Whether the scheduler knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
     alive, out = {}, set()
     for r in (store.all_reqs() if (config.home() / "eureka").is_dir() else []):
-        if r.get("state") not in store.OPEN or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
+        if not eureka_sleep.wants(r) or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
+            continue
+        if time.time() - (eureka_sleep.woke(r) or (0,))[0] < NOPANE_AFTER:      # woken by its time, no round wrote it yet
             continue
         k = _key(r)
         if k not in alive:
@@ -90,7 +92,7 @@ def _waits(cfg, reqs):
         return mem[0]
     for r in reqs:
         k = _key(r)
-        if r.get("state") not in store.OPEN or k in out or _rt().pane_alive(k[0], k[1]):
+        if not eureka_sleep.wants(r) or k in out or _rt().pane_alive(k[0], k[1]):
             continue
         why = eureka_sched.why(cfg, k[0], k[1], docs=reqs, live=live, memory=memory)
         out[k] = why
@@ -141,7 +143,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     real = os.path.realpath(repo) if repo else None
     nopane = nopane_reqs() if role == "factory" else set()
     reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its owner is at no prompt: no req:untaken
-    busy = {_key(r) for r in reqs if r.get("state") in ("working", "input_required")}
+    busy = {_key(r) for r in reqs if r.get("state") in ("working", "input_required") and not eureka_sleep.waits(r)}
     waits, oldest = (_waits(cfg, reqs), _oldest(reqs)) if role == "factory" else ({}, {})
     marked = {os.path.realpath(x[0]) for x in eureka_guard.waiting_pids()} if waits else set()
     for r in reqs:

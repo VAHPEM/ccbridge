@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""`req new|take|ask|reply|rule|result|fail|reject|cancel|ack|observe|list|show` and `eureka open|close|analyze`
+"""`req new|take|ask|sleep|reply|rule|result|fail|reject|cancel|ack|observe|list|show` and `eureka open|close|analyze`
 (docs/design/EUREKA.md). Who may run which is `eureka_role.gate`'s (run by `cli.main` before these handlers)."""
 import json
 import os
 
-from . import billing, config, orch_ident, orchestrator, req_titles
+from . import billing, config, eureka_sleep, orch_ident, orch_reqs, orchestrator, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
@@ -30,12 +30,32 @@ def cmd_req_take(args):
 
 def cmd_req_ask(args):
     orchestrator.refuse_inside_worker()
-    _print_req(orchestrator.req_ask(args.req, args.question))
+    handoff = _handoff(args.handoff_file) if args.handoff_file else None
+    _print_req(orchestrator.req_ask(args.req, args.question, handoff=handoff))
+
+
+def _handoff(path):
+    try:
+        return read_text_arg(path, "handoff")
+    except UnicodeDecodeError:
+        raise UsageError(f"the handoff {path} is not UTF-8 text")
+
+
+def cmd_req_sleep(args):
+    orchestrator.refuse_inside_worker()
+    d, there = orchestrator.req_sleep(config.load(), args.req, _handoff(args.handoff_file), until=args.until)
+    print(f"{d['id']} {eureka_sleep.text(d)}; handoff {d['sleep']['handoff']}")
+    for line in there:
+        print(f"there already, so it wakes nothing (act on it now if it needs you): {line}")
+    print("End your own background commands, then your turn: this pane closes, a fresh Eureka goes on from the handoff.")
 
 
 def cmd_req_reply(args):
     orchestrator.refuse_inside_worker()
-    _print_req(orchestrator.req_reply(args.req, args.answer))
+    d = orchestrator.req_reply(args.req, args.answer)
+    _print_req(d)
+    if eureka_sleep.waits(d):        # it slept: the answer woke it, its fresh Eureka opens now
+        print(orch_reqs._open_pane(config.load(), d["repo"], owner=d.get("owner")))
 
 
 def cmd_req_rule(args):
@@ -107,6 +127,7 @@ def cmd_req_list(args):
         print(f"{r['id']} {r.get('state')} {r.get('kind')} {os.path.basename(r.get('repo') or '')} "
               f"\"{q[:80]}\" · {req_titles.req_label(r)}" + (f" verdict {r['verdict']}" if r.get("verdict") else "")
               + (f" owner {r['owner']}" if r.get("owner") else "")
+              + (f" ({eureka_sleep.text(r)})" if eureka_sleep.waits(r) else "")
               + (" (ack pending)" if r.get("state") in orchestrator.REQ_TERMINAL and not r.get("ack") else ""))
     if not rs:
         print("no REQs")
@@ -120,6 +141,8 @@ def cmd_req_show(args):
         return
     b = d.get("budget") or {}
     print(f"{d['id']} {d['state']} · {d['kind']} · {d['repo']}")
+    if eureka_sleep.waits(d):
+        print(eureka_sleep.text(d))
     print(req_titles.req_label(d))
     print(f"question: {d['question']}")
     print(f"decision: {d['decision']}")

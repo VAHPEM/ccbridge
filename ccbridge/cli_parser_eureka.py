@@ -11,7 +11,7 @@ from .cli_goals import cmd_goal_brief, cmd_goal_list, cmd_goal_lock, cmd_goal_ne
 from .cli_reqs import (
     cmd_eureka_analyze, cmd_eureka_close, cmd_eureka_open, cmd_eureka_restart, cmd_req_ack, cmd_req_ask,
     cmd_req_cancel, cmd_req_fail, cmd_req_list, cmd_req_new, cmd_req_observe, cmd_req_reject, cmd_req_reply,
-    cmd_req_result, cmd_req_rule, cmd_req_show, cmd_req_take
+    cmd_req_result, cmd_req_rule, cmd_req_show, cmd_req_sleep, cmd_req_take
 )
 
 
@@ -86,7 +86,15 @@ def _req(rsub):
     p = rsub.add_parser("ask", help="Eureka asks the Factory (-> input_required)")
     p.add_argument("req")
     p.add_argument("--question", required=True)
+    p.add_argument("--handoff-file", metavar="F", help="what a fresh Eureka needs to go on: unanswered for 10 minutes, the REQ "
+                   "sleeps (as `req sleep`) and the answer wakes it; without: the pane stays")
     p.set_defaults(fn=cmd_req_ask)
+    p = rsub.add_parser("sleep", help="Eureka's taken REQ only waits: its pane closes, an event (its run or task, the "
+                        "budget, --until; else 24 h) opens a fresh Eureka with the handoff")
+    p.add_argument("req")
+    p.add_argument("--handoff-file", required=True, metavar="F", help="what a fresh Eureka needs to go on (at most 64 KB)")
+    p.add_argument("--until", metavar="TIME", help="wake at this ISO time at the latest (2027-01-03T09:00: this Mac's time)")
+    p.set_defaults(fn=cmd_req_sleep)
     p = rsub.add_parser("reply", help="the Factory answers Eureka's question (-> working)")
     p.add_argument("req")
     p.add_argument("--answer", required=True)

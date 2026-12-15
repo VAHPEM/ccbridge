@@ -18,7 +18,7 @@ import json
 import os
 import threading
 
-from . import config, names
+from . import config, eureka_sleep, names
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -104,7 +104,7 @@ def reqs_of(repo, owner, reqs=None):
     same = _repo_match(repo)
     mine = [r for r in (all_reqs() if reqs is None else reqs)
             if (r.get("owner") or None) == owner and same(r.get("repo"))]
-    work = sorted((r for r in mine if r.get("state") in WORKING),
+    work = sorted((r for r in mine if r.get("state") in WORKING and not eureka_sleep.waits(r)),
                   key=lambda r: (r.get("created_ts") if isinstance(r.get("created_ts"), (int, float)) else 0, _num(r)))
     done = [r for r in mine if r.get("state") in FINAL and _taken(r)]
     return (work[0] if work else None), (max(done, key=lambda r: (_ended(r), _num(r))) if done else None)

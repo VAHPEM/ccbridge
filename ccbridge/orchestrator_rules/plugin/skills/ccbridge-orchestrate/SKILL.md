@@ -252,13 +252,13 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 - **When**: Ve states a new product or feature whose goal is not yet a locked brief; a discovery REQ would need a
   goal; the goal changes (`ccbridge goal new --repo R --title T --supersedes G`).
 - **Start**: `ccbridge goal new --repo R --title T`. Settle the repo name here too (section 11: name first).
-- **Coverage scan**: rate each of the six coverage categories Clear / Partial / Missing: functional scope, data,
+- **Coverage scan**: rate the six coverage categories Clear / Partial / Missing: functional scope, data,
   interaction and UX, non-functional, integration, success measurement.
 - **Rounds**: at most 12 questions a round (up to 3 cards in a row), one decision per question, each with a recommended answer and options
-  (use the question tool where the surface has one). Ask the Missing categories first, then Partial ones.
+  (use the question tool where there is one). Ask Missing categories first, then Partial.
 - **Record verbatim**: every question and Ve's answer, word for word: `ccbridge goal note G --q "..." --a "..."`.
   Never invent Ve's answers; an unanswered question stays open.
-- **Repeat** until no category is Missing (Partial ones are named in the brief's risks / open assumptions) and the
+- **Repeat** until no category is Missing (Partial ones: named in the brief's risks / open assumptions) and the
   goal is clear enough for its exit:
   - **`research`**: clear enough to ask a research question: problem, users, priorities, constraints. The solution
     stays open: **you never pick the solution in a `research` brief** unless Ve constrains it.
@@ -269,7 +269,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
 - **Lock**: `ccbridge goal lock G --approved-by ve --words "<Ve's words>" --exit research|build` only after his explicit approval, his
   words quoted as he wrote them. Never lock without his words. A locked brief is never edited: a changed goal is a
   new goal (`--supersedes`), brainstormed again.
-- After the lock, execution asks once again only at stop conditions.
+- After the lock, execution asks only at stop conditions.
 - **Short paths**: a `build` brief goes straight to your plan (no discovery REQ); a `research` brief gets a
   discovery REQ. A mid-build idea with potential that is not worth testing now: `ccbridge idea park`; at the end of
   the milestone review every parked idea (`ccbridge idea list`): `ccbridge idea promote` (to a REQ) or `ccbridge idea
@@ -288,6 +288,7 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
 - **Keep independent work running**; dependent tasks wait with `ccbridge task new ... --after REQ`.
 - **Eureka asks** (`req_input` in watch): you decide: `ccbridge req reply REQ --answer "..."`;
   ask Ve yourself, only at a stop condition; never send Ve to its pane or leave a `req_input` for Ve.
+  A sleeping Eureka is normal; `req reply` wakes it.
 - **On `req_done`**: read the result (`ccbridge req show REQ`, result.md), then `req ack` **exactly once**:
   `ccbridge req ack REQ --task T --why "..."` (T = the implementation task, within the approved scope) or
   `--none --why "..."`. A discovery result (the proposed product spec) first gets a read-only feasibility check task;
@@ -313,7 +314,7 @@ Eureka: the repo's research orchestrator (own pane, opened on `req new`). You ar
   `req_untaken`, a turn cut by an API error; Ve pauses / continues a REQ's run: `req bg pause|resume`.
 
 ## 15. Lessons
-More (`dontAsk`, `--mast`, `plan link`...): `reference.md`, section 15.
+More (`dontAsk`, `--mast`, `plan link`...): `reference.md` section 15.
 - Tests pinning counts, keys, paths, launch strings, tab / nav order: in the task's write set; run readers.
 - Check files: not `/tmp`; `task finish` from `~`.
 - Live checks (Terminal windows) wait until `ccbridge merge status` shows no running batch and no whole suite runs.

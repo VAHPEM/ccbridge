@@ -3,8 +3,8 @@
 import os
 import time
 
-from . import (config, digest, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet, orch_reqclose,
-               orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks, watch_round)
+from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet,
+               orch_reqclose, orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -201,12 +201,12 @@ def _req_states():
 
 def _eurekas(states):
     """The REQs whose `--req` tasks' items are Eureka's, not the Factory's: open and not req:nopane. A terminal REQ
-    is never one: `nopane_reqs` holds open REQs only, so nobody else would show its task's items. A REQ is Eureka's
-    only while its owner's Eureka pane host lives (owner null: the shared pane 7; another owner's never counts)."""
+    is never one: `nopane_reqs` holds open REQs only, so nobody else would show its task's items. A REQ is Eureka's only
+    while it sleeps or its owner's Eureka pane host lives (owner null: the shared pane 7; another's never counts)."""
     out = {rid for rid, state in states.items() if state in eureka_store.OPEN} - orch_reqtasks.nopane_reqs()
     if out:
         live = _live_eurekas()
-        out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out
+        out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out and not eureka_sleep.waits(r)
                 and ("eureka", os.path.realpath(r.get("repo") or ""), r.get("owner") or None) not in live}
     return out
 

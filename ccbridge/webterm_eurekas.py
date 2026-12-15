@@ -6,8 +6,8 @@ or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Termina
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |
 stopped | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
-(60 chars), "created"}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
-input_required, or null, "name": the card's title (`eureka_names.name`), "current_label": "REQ-<n>: <title>" of
+(60 chars, after `eureka_sleep.text` of one that sleeps), "created"}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
+input_required and not asleep, or null, "name": the card's title (`eureka_names.name`), "current_label": "REQ-<n>: <title>" of
 `current`, or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
 every owner with open REQs and no live pid (state "waiting", reason `eureka_sched.why(cfg, repo, owner)`; that
 module is wave 2's: until it lands the reason is null). "v": a hash of the rows (the page skips an equal re-render).
@@ -20,7 +20,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, req_titles, termsess
+from . import config, eureka_ids, eureka_names, eureka_sleep, req_titles, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -111,8 +111,9 @@ def _num(rid):
 
 
 def _req_row(r):
-    q = r.get("question") if isinstance(r.get("question"), str) else ""
-    return {"id": r["id"], "state": r["state"], "question": q[:QUESTION_MAX],
+    q = (r.get("question") if isinstance(r.get("question"), str) else "")[:QUESTION_MAX]
+    sleep = eureka_sleep.text(r)
+    return {"id": r["id"], "state": r["state"], "question": f"{sleep} · {q}" if sleep else q,
             "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None}
 
 
@@ -150,13 +151,20 @@ def rows(cfg, key, rp, reqs):
                           real, owner, rs_all))
     for owner, rs in sorted(mine.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")):
         if eureka_ids.of_owner(owner) not in live:
-            out.append(_named(_row(key, eureka_ids.of_owner(owner), owner, "waiting", why(cfg, real, owner), None,
-                                   None, rs), real, owner, rs_all))
+            out.append(_named(_row(key, eureka_ids.of_owner(owner), owner, "waiting", _asleep(rs) or why(
+                cfg, real, owner), None, None, rs), real, owner, rs_all))
     return out
 
 
+def _asleep(rs):
+    """Why no Eureka runs for an owner whose open REQs all sleep, else None."""
+    if not all(eureka_sleep.asleep(r) for r in rs):
+        return None
+    return "; ".join(f"{r['id']} {eureka_sleep.text(r)}" for r in rs)
+
+
 def _row(key, pid, owner, state, waiting, launched, turn, rs):
-    cur = next((r["id"] for r in rs if r.get("state") in CURRENT), None)
+    cur = next((r["id"] for r in rs if r.get("state") in CURRENT and not eureka_sleep.waits(r)), None)
     return {"repo": key, "pid": pid, "owner": owner, "label": label(owner), "state": state, "waiting": waiting,
             "launched": launched, "turn": turn, "reqs": [_req_row(r) for r in rs], "current": cur}
 

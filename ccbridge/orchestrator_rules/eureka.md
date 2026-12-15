@@ -22,6 +22,7 @@ within these limits.
 3. Only your orchestrator can answer it (scope, a missing fact, a step auto mode refuses): `ccbridge req ask REQ
    --question "..."` (need, options, your recommendation, default), end the turn with a status line, no question;
    `req_reply` answers. Otherwise decide yourself (effectiveness first, then cost).
+   Give the question `--handoff-file F` too (section 12), so that the pane can close while you wait.
 4. Unfixable once taken: `req fail REQ --why ...`.
 5. Finish `--req` tasks and notes BEFORE `req result` (section 6), then end the turn: the pane closes, a fresh Eureka takes the next REQ.
 
@@ -108,3 +109,13 @@ backs it. The Factory gets it approved.
 ## 11. Long runs
 What outlives a turn: `ccbridge req bg start REQ --name N -- ARGV...` (logs: `req bg list`); never `launchctl`, `nohup` or `&`. The Factory may pause / resume / stop it (`req_bg` watch line): scripts
 skip finished arms. A run writes only under `scratch/`, temp and cache dirs.
+
+## 12. Long waits: sleep
+**Never keep the pane open to wait.** Before a wait of more than about 10 minutes, write a handoff file: the REQ, the
+locked rule, the arms done, the file paths, and what to do on each event. Then run `ccbridge req sleep REQ
+--handoff-file F [--until ISO-TIME]` and end the turn: the pane closes and the REQ stays open. An answer, a change of a
+background run, an event of a `--req` task, the budget line or the `--until` time wakes it (without `--until`: 24 hours
+at the latest). A fresh Eureka is then told the handoff's path and continues; it does not `req take` again.
+A question asked with `--handoff-file F` puts the REQ to sleep by itself after 10 minutes without an answer.
+If an event gives you work while the question is open, save a new handoff with `req sleep` afterwards.
+End your own background commands before `req sleep` and before `req result`; what must go on runs as `req bg`.

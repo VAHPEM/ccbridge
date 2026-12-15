@@ -1680,3 +1680,33 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** that is correct. Repo-wide REQ / goal items go to every Factory pane of that repo by design
   (`ccbridge/cli_watch.py`, the function documented as "Which REQ / goal items a `watch --task / --plan` prints"): act
   only on those you own.
+
+## Eureka asks its orchestrator, iPhone swipe, cheaper watch (P67, 15 Dec 2026)
+
+- **Rule (Ve):** Eureka talks only to its orchestrator. Panes that never ask Ve start with `--disallowedTools`
+  `termlaunch.NO_TOOLS` (Eureka, Overview). The Stop hook sends a turn that asks back once to `req ask`
+  (`termhook.EUREKA_REASON`). Tests: `tests/test_eureka_asks_orch.py`.
+- **Trap:** hiding a state from one reader only.
+- **Showed up:** a Eureka question no longer notified Ve but still counted in the board's tab title.
+- **Now:** one predicate, `termwait.for_ve`, decides for every reader (the tab count, the notification, the idle check).
+- **Trap:** the permission prompts of per-owner Eureka panes (`e:<owner>`) never reached Ve.
+- **Showed up:** a filter accepted only numeric pane ids.
+- **Now:** a filter over panes handles both id forms (an int, or `e:<owner>`; see `termwait.all_waiting`).
+- **Trap:** trimming a rules file to fit its byte cap lost a rule ("Only the arm differs." in `eureka.md`).
+- **Showed up:** the independent review caught it, not the trim.
+- **Now:** after a trim, compare old and new text sentence by sentence.
+- **Trap:** xterm.js 6 gives no touch scroll while the program has mouse tracking on.
+- **Now:** `ccbridge/web/term_touch.js` turns a vertical swipe into `wheel` events on xterm's own path, so there is no
+  second encoder of mouse reports. Test: `tests/test_web_touch_scroll.py` (fake DOM, headless). Checked in desktop
+  Chrome with synthetic touch only; iOS Safari was not tested by us.
+- **Trap:** a `ccbridge watch` started by a script outlived it.
+- **Showed up:** 8 orphans at about 17 % of a core each (measured then, not re-measured for this note).
+- **Now:** a watch ends when its starter died (`watch_round.Starter`). Not detected: a starter already gone before
+  Python is up (parent 1 from the start).
+- **Trap:** the cost of one watch round grew with panes x tasks.
+- **Showed up:** `ps` calls fell from 373 to 4 a round and JSON reads from 43,261 to 3,478 (measured live, old code against new, same home); CPU per round about 3.4 s to 1.5-1.9 s.
+- **Now:** `ccbridge/watch_round.py`: a few `ps` calls (4 measured) and one read per changed file a round. Whatever DECIDES (worker guard,
+  locks, kills) looks afresh (`anew()` / `fresh()`). `tests/test_watch_round_cost.py` pins the counts.
+- **Trap:** a test run cut off from outside (timeout, stop) can leave its detached test board server running (idle,
+  about 0 % CPU).
+- **Now:** find it with `ps -E`: it shows `PYTEST_CURRENT_TEST` and a `ccbridge-test-*` home; stop only that one.

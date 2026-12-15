@@ -3,7 +3,7 @@
 import argparse
 import time
 
-from . import config, jobs, orch_quiet, orchestrator, resources
+from . import config, jobs, orch_quiet, orchestrator, resources, watch_round
 from .cli_base import EXIT_RUNNING
 
 
@@ -30,6 +30,11 @@ def add_board_parsers(sub):
 
 
 def cmd_board(args):
+    with watch_round.one():             # one `ps` and one read of each file, whatever the number of panes and tasks
+        return _board(args)
+
+
+def _board(args):
     from . import stopall
     with orch_quiet.view(quiet=not getattr(args, "all", False)):
         text, _ = orchestrator.board(config.load(), include_done=args.done)
@@ -79,25 +84,26 @@ def cmd_tick(args):
     window = not getattr(args, "no_window", False)
     deadline = time.time() + float(args.wait or 0)
     full = getattr(args, "rows", False)         # default: no task rows, NEEDS YOU as `board` (`orch_quiet`)
-    old = _tick_baseline(cfg)
-    me = orchestrator.orch_identity()
-    _block, n_msgs = _msg_block(me)
+    with watch_round.one():
+        old = _tick_baseline(cfg)
+        me = orchestrator.orch_identity()
+        _block, n_msgs = _msg_block(me)
     while True:
         # Look at the jobs BEFORE building the board: if nothing ran then, the board is final. A job that
         # ends while the board is built is caught by the next round instead of leaving a stale "running".
-        with jobs.ps_snapshot():        # one `ps` for the round's liveness checks
+        with watch_round.one():         # one `ps` for the round's liveness checks, one read of each file
             was_running = bool(jobs.active_jobs())
             with orch_quiet.view(quiet=not full, rows=full):
                 text, items = orchestrator.tick_items(cfg, window=window)
+            block, n_now = _msg_block(me)           # a new message ends the wait too
         fresh = [i for i in items if set(i.get("signals") or ()) - old.get(i["id"], set())]
-        block, n_now = _msg_block(me)               # a new message ends the wait too
         if block:
             text = block + "\n" + text
         if fresh or not was_running or n_now > n_msgs:
             print(text)
             return 0
         if time.time() >= deadline:
-            with jobs.ps_snapshot():
+            with watch_round.one():
                 if not jobs.active_jobs():      # it ended just now: show the board as it is now
                     with orch_quiet.view(quiet=not full, rows=full):
                         text, _ = orchestrator.tick_items(cfg, window=window)
@@ -113,7 +119,7 @@ def _tick_baseline(cfg):
     """{task id: signals} of what needed the orchestrator before this tick (read-only: starts nothing).
     The state of a task whose job ran when the snapshot began is never old: if that job ended while the
     snapshot was built, the change happened during the tick."""
-    with jobs.ps_snapshot():
+    with watch_round.one():
         ran = {j.meta.get("task") for j in jobs.active_jobs()}
         _, items = orchestrator.board_items(cfg)
         items += orchestrator.eureka_items(cfg, "factory")     # every REQ / goal signal: fresh only when new

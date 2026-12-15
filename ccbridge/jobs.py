@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, stopall
+from . import config, stopall, watch_round
 
 ACTIVE = ("starting", "running")
 
@@ -62,15 +62,15 @@ def locked(path):
     fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
+        with watch_round.fresh():
+            yield
     finally:
         os.close(fd)
 
 
 def read_json(path, default=None):
     try:
-        with open(path, encoding="utf-8") as fh:
-            return json.load(fh)
+        return watch_round.load(path)        # inside a round: opened again only when it changed
     except (FileNotFoundError, ValueError):
         return default
 
@@ -85,7 +85,7 @@ def read_pid(path):
 # --- one `ps` per command: `with ps_snapshot():` (board, tick) answers pid_alive / proc_start / _runner_in_ps from
 # one table. Only a process that `os.kill(pid, 0)` finds alive is looked up; a pid missing from the table (started
 # after it) or whose row does not match `expect` (reused since) gets its own fresh `ps` once, which replaces the row.
-_SNAP = {"depth": 0, "table": None, "fresh": set()}
+_SNAP = watch_round.Snap()               # this thread's
 UNREADABLE_TRIES = 3                     # `ps -p` tries for a row whose arguments ps cannot read yet
 
 
@@ -98,15 +98,14 @@ def ps_snapshot():
     finally:
         _SNAP["depth"] -= 1
         if not _SNAP["depth"]:
-            _SNAP["table"] = None
-            _SNAP["fresh"] = set()
+            _SNAP.update(table=None, fresh={})
 
 
 def _ps_rows(args):
     """{pid: (stat, lstart, command)} from `ps <args> -ww -o pid=,stat=,lstart=,command=`, or None when ps fails."""
     try:
         out = subprocess.run(["/bin/ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="], capture_output=True,
-                             text=True, timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
+                             text=True, errors="replace", timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     rows = {}
@@ -121,15 +120,20 @@ def _table():
     if not _SNAP["depth"]:
         return None
     if _SNAP["table"] is None:
-        _SNAP["table"] = _ps_rows(["-A"]) or {}
+        _SNAP["taken"], _SNAP["table"] = time.time(), _ps_rows(["-A"]) or {}
     return _SNAP["table"]
+
+
+def snapshot_row(pid):      # `watch_round.host_info`
+    """(when looked at, (start, command)) of `pid` in the snapshot; (0.0, None): no snapshot, or not in it."""
+    row = (_table() or {}).get(pid)
+    return (_SNAP["fresh"].get(pid, _SNAP["taken"]), (row[1], row[2].rstrip())) if row else (0.0, None)
 
 
 def _unreadable(row):
     """macOS `ps` shows `(name)` when it cannot read a process's arguments (right after its exec, while it exits):
     such a row cannot say whose process it is."""
-    cmd = row[2].strip()
-    return cmd.startswith("(") and cmd.endswith(")")
+    return row[2].strip().startswith("(") and row[2].strip().endswith(")")
 
 
 def _row(pid, expect=None, fresh=False):
@@ -138,8 +142,10 @@ def _row(pid, expect=None, fresh=False):
     arguments stayed unreadable over a few tries: never memoised, the next check asks again). Only a row whose
     arguments were read is stored back into the snapshot (a mismatching one = pid reused, definitive)."""
     table = None if fresh else _table()
-    if table is not None and pid in table and (expect is None or expect in table[pid][2] or pid in _SNAP["fresh"]):
-        return table[pid]
+    if table is not None and pid in table and (expect is None or expect in table[pid][2] or pid in _SNAP["fresh"]) \
+            and watch_round.same(pid, table[pid][1], _SNAP["fresh"].get(pid, _SNAP["taken"])) is not False:
+        return table[pid]                # still that process: not ended, not a zombie, its pid not reused
+    at = time.time()
     for attempt in range(UNREADABLE_TRIES):
         rows = _ps_rows(["-p", str(pid)])
         if rows is None:
@@ -152,14 +158,13 @@ def _row(pid, expect=None, fresh=False):
         time.sleep(0.05)
     if table is not None and row is not None and not _unreadable(row):
         table[pid] = row
-        _SNAP["fresh"].add(pid)
+        _SNAP["fresh"][pid] = at
     return row
 
 
 def pid_alive(pid, expect=None, fresh=False):
-    """True if `pid` is a live (non-zombie) process. With `expect`, its command line must also
-    contain that text, so a pid the system reused for something else does not count. `fresh`: never from a
-    snapshot (`stop` waits for a process to end: a snapshot would not show it turn into a zombie)."""
+    """True if `pid` is a live (non-zombie) process. With `expect`, its command line must also contain that text, so a
+    pid the system reused for something else does not count. `fresh`: never from a snapshot (`stop` waits for an end)."""
     if not pid:
         return False
     try:
@@ -183,18 +188,13 @@ def descendants(pid):
                              timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
     except (OSError, subprocess.SubprocessError):
         return []
-    kids = {}
-    for line in out.splitlines():
-        parts = line.split()
-        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
-            kids.setdefault(int(parts[1]), []).append(int(parts[0]))
-    found, todo = [], list(kids.get(pid, []))
+    kids, found, todo = {}, [], [pid]
+    for p, parent in (f for f in map(str.split, out.splitlines()) if len(f) == 2):
+        kids.setdefault(int(parent), []).append(int(p))
     while todo:
-        p = todo.pop(0)
-        if p in found or p == pid:
-            continue
-        found.append(p)
-        todo.extend(kids.get(p, []))
+        new = [p for p in kids.get(todo.pop(0), ()) if p != pid and p not in found]
+        found += new
+        todo += new
     return found
 
 

@@ -17,6 +17,7 @@ Alone it prints no task, merge, goal, wiring or audit item, only those REQs' lin
 watched open REQ's repo (a REQ left `working` there has no line of its own), and exits 0 once every watched REQ is
 acked or canceled. With `--task` / `--plan` their other items print as without it, and it exits when both are over.
 
+A watch ends with its starter (`watch_round.Starter`): its parent died, so nobody reads it: one line, exit 0.
 A round that raises prints one `watch: error: ...` line and the watch goes on (R2 C02); `ERROR_MAX` failing rounds in
 a row end it with exit 1. `--rounds N` stops after N rounds (tests, one-shot checks). Line format:
 `<task id>: <event>: <what to do>` (at most `LINE_MAX` characters, one line). The merge queue's results are items
@@ -37,7 +38,8 @@ import os
 import sys
 import time
 
-from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, watch_cursor as wc
+from . import config, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, watch_cursor as wc, \
+    watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -139,9 +141,10 @@ def _eureka_pane_in(item, repos):
 
 
 def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,
-          sleep=time.sleep, once=False, cursor=None):
+          sleep=time.sleep, once=False, cursor=None, starter=None):
     """The watch loop. -> exit code (0: everything watched is over, the rounds ran out, or `once` and a round printed).
-    `cursor`: what was printed (`watch_cursor`; None: this process only)."""
+    `cursor`: what was printed (`watch_cursor`; None: this process only). `starter` (`watch_round.Starter`): the watch
+    ends, exit 0, before the next round once it is gone; None: not looked at."""
     say = out or (lambda line: (print(line), sys.stdout.flush()))
     printed = []
 
@@ -149,35 +152,45 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
         printed.append(1)
         say(line)
     task_ids, plan_ids = set(task_ids), set(plan_ids)
-    state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
-             "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
-             "msg_mark": None}
+    with watch_round.one():
+        state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
+                 "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
+                 "msg_mark": None}
     n = 0
     while True:
         n += 1
+        if starter is not None and starter.ends(say):       # before this round claims or starts anything
+            return 0
         del printed[:]
-        try:
-            _messages(state, out)
-        except Exception as e:  # noqa: BLE001 - the message store must not stop the task events; once per error
-            line = _cut(f"watch: error: {type(e).__name__}: {e}")
-            if state.get("msg_error") != line:
-                state["msg_error"] = line
-                out(line)
-        try:
-            done = _round(cfg, task_ids, plan_ids, state, window, out)
-            state["errors"] = 0
-        except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
-            state["errors"] += 1
-            out(_cut(f"watch: error: {type(e).__name__}: {e}"))
-            if state["errors"] >= ERROR_MAX:
-                out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
-                return 1
-            done = False
+        with watch_round.one():         # one `ps` and one read of each file for the whole round
+            done = _guarded(cfg, task_ids, plan_ids, state, window, out)
+        if state["errors"] >= ERROR_MAX:
+            out(f"watch: {ERROR_MAX} failing rounds in a row, giving up")
+            return 1
         if done or (once and printed):
             return 0
         if rounds is not None and n >= rounds:
             return 0
         sleep(interval)
+
+
+def _guarded(cfg, task_ids, plan_ids, state, window, out):
+    """`_messages`, then `_round`, an error of either printed as one line. -> `_round`'s result (False: it raised)."""
+    try:
+        _messages(state, out)
+    except Exception as e:  # noqa: BLE001 - the message store must not stop the task events; once per error
+        line = _cut(f"watch: error: {type(e).__name__}: {e}")
+        if state.get("msg_error") != line:
+            state["msg_error"] = line
+            out(line)
+    try:
+        done = _round(cfg, task_ids, plan_ids, state, window, out)
+        state["errors"] = 0
+    except Exception as e:  # noqa: BLE001 - a transient read error must not silence the Monitor
+        state["errors"] += 1
+        out(_cut(f"watch: error: {type(e).__name__}: {e}"))
+        done = False
+    return done
 
 
 def _messages(state, out):
@@ -282,9 +295,11 @@ def cmd_watch(args):
     task_ids = {tasks.resolve(r).id for r in args.task or []}
     plan_ids = {tasks.resolve(r).id for r in args.plan or []}
     req_ids = {orchestrator.resolve_req(r) for r in reqs}      # unknown: LookupError, exit 2
+    with watch_round.one():
+        cursor = wc.for_caller()
     try:
         return watch(config.load(), task_ids, plan_ids, req_ids=req_ids, interval=max(0.5, float(args.interval)),
                      rounds=args.rounds, window=not args.no_window, once=bool(getattr(args, "once", False)),
-                     cursor=wc.for_caller())
+                     cursor=cursor, starter=watch_round.Starter())
     except KeyboardInterrupt:
         return 0

@@ -6,7 +6,7 @@ import os
 import time
 
 from . import ab_experiment, billing, config, ext, jobs, ledgerio, resources, stopall, tasks, untrusted, view
-from . import worktree
+from . import watch_round, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -167,12 +167,19 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     one (`resources.blockers`), or `max_parallel` jobs already run. Every job records its starter (pid + start
     time), so it counts as starting (a slot, its working tree, its holds) for as long as that process lives.
     A task of a REQ (`--req` / `--after`) that may not start now is refused (`orch_reqtasks.start_refusal`)."""
-    why = orch_reqtasks.start_refusal(d)
-    if why:
-        raise OrchestratorError(why)
     holds = list(d.get("holds") or [])
-    blocked = resources.blockers(t.id, holds) if holds else []
-    full = not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
+
+    def look():
+        if busy := jobs.active_job_in(wd):
+            raise OrchestratorError(f"job {busy.id} already runs in {wd}")
+        blocked = resources.blockers(t.id, holds) if holds else []
+        return blocked, not blocked and len(jobs.active_jobs()) >= cfg["max_parallel"]
+    blocked, full = look()
+    if why := orch_reqtasks.start_refusal(d):
+        raise OrchestratorError(why)
+    if not blocked and not full and watch_round.on():     # it would start: from a new look, not the round's
+        with watch_round.anew():
+            blocked, full = look()
     resources._race_hook("checked")
     if blocked:
         why = resources.reason(blocked)
@@ -202,9 +209,6 @@ def start_task(t, cfg, window=True):
     wd, run = d["workdir"], d["beacon_run"]
     with resources.lock():       # the start lock: from the checks until the new job's meta is written
         d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
-        busy = jobs.active_job_in(wd)
-        if busy:
-            raise OrchestratorError(f"job {busy.id} already runs in {wd}")
         job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
         if job is None:
             return None, [why]

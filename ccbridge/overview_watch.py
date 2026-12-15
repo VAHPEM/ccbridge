@@ -20,7 +20,7 @@ import os
 import sys
 import time
 
-from . import config, jobs, overview_feed, termnotify
+from . import config, jobs, overview_feed, termnotify, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                  # failing rounds in a row before the watch gives up (exit 1), like `ccbridge watch`
@@ -161,16 +161,20 @@ class Watch:
 
 
 def watch(cfg, *, interval=30.0, rounds=None, out=None, sleep=time.sleep, clock=time.time, build=None,
-          once=False):
-    """The loop (lock already held). -> exit code: 0 when the rounds ran out (`once`: right after the first event line;
+          once=False, starter=None):
+    """The loop (lock already held). -> exit code: 0 when the rounds ran out or `starter` (`watch_round.Starter`; None:
+    not looked at) is gone, before the next round moves the cursor (`once`: right after the first event line;
     the cursor already marks it seen), 1 after ERROR_MAX failing rounds."""
     out = out or (lambda line: (print(line), sys.stdout.flush()))
     w, errors, n = None, 0, 0
     while True:
         n += 1
+        if starter is not None and starter.ends(out, "overview watch"):     # before this round moves the cursor
+            return 0
         try:
-            w = w or Watch(cfg, build=build)
-            line = w.round(clock())
+            with watch_round.one():
+                w = w or Watch(cfg, build=build)
+                line = w.round(clock())
             errors = 0
             if line:
                 out(line)

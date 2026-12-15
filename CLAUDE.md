@@ -15,7 +15,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `__init__.py` / `__main__.py` | `__version__` / `python -m` |
 | `cli.py` | facade: `main` (exit 1 failed/2 refused/3 running), re-exports `cli_*` |
 | `cli_parser.py` | `build_parser`: every command's argparse, help order |
-| `cli_base.py` | CLI helpers |
+| `cli_base.py` | helpers |
 | `cli_jobs.py` | single jobs and job readers |
 | `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
@@ -26,7 +26,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_frozen.py` | `refresh-frozen` |
 | `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
 | `cli_autostart.py` | `serve`, `autostart` (login LaunchAgent) |
-| `orchestrator.py` | facade: re-exports every `orch_*` name |
+| `orchestrator.py` | facade: every `orch_*` name |
 | `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | task lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
@@ -65,10 +65,10 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `contract.py` | worker text |
 | `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, pane data |
-| `cli_watch.py` `watch_cursor.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
+| `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
 | `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: state, git, run, yield |
 | `ab_experiment.py` / `cli_ab.py` / `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
-| `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; API billing |
+| `config.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env; billing |
 | `~/ccbridge-mast` / `~/ccbridge-tokaudit` | plugin repos (Mast; token audit), API v1 via `ext.py` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
 | `worker_sandbox.py` | worker settings; Terminal-secrets deny |

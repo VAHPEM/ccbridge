@@ -13,9 +13,10 @@ import json
 import os
 import time
 
-from . import ptyhost, termsess
+from . import eureka_ids, ptyhost, termsess
 
 ANSWERS = {"question": (), "permission": ("sent", "esc", "digit"), "elicitation": ("sent", "esc"), "asked": ("sent",)}
+EUREKA_OWN = ("question", "asked")      # a Eureka pane's kinds that are its orchestrator's (`req ask`), never Ve's
 VERIFIED = 60.0                 # seconds a host's checked identity (pid + start time) is trusted while the pid lives
 _ids = {}                       # (pid, host_start) -> (same process?, when checked)
 
@@ -78,14 +79,21 @@ def pane_ask(d, ps=True):
     return kind, at
 
 
+def for_ve(pane, kind):
+    """Does `kind` of pane id `pane` wait for Ve? A Eureka's question goes to its orchestrator; a permission / trust /
+    MCP prompt of any pane is his (only he can answer it)."""
+    return kind not in EUREKA_OWN or eureka_ids.kind(pane) != "eureka"
+
+
 def repo_count():
     """How many repos wait for Ve (runs.json `terminal_waiting`: the tab title); starts no process, never raises."""
     return len(all_waiting(ps=False))
 
 
 def all_waiting(names=False, ps=True):
-    """{repo key: [{"pane": N, "kind": K, "at": T}, ...] (by pane)} of every waiting pane (`names`: + "name", the
-    repo folder's name, for `termnotify`); never raises."""
+    """{repo key: [{"pane": N, "kind": K, "at": T}, ...] (by pane)} of every pane that waits for Ve (`for_ve`:
+    not a Eureka's question); N: an int, or a per-owner Eureka's "e:<owner>" (after the ints). `names`: + "name", the
+    repo folder's name, for `termnotify`. Never raises."""
     out = {}
     try:
         subs = sorted(os.scandir(termsess.term_dir()), key=lambda e: e.name)
@@ -99,14 +107,14 @@ def all_waiting(names=False, ps=True):
             continue
         rec = _json(os.path.join(e.path, "started.json"))
         key, pane = rec.get("key"), rec.get("pane")
-        if not isinstance(key, str) or not isinstance(pane, int) or isinstance(pane, bool):
+        if not isinstance(key, str) or not (type(pane) is int or eureka_ids.is_owned(pane)):
             continue
         kind, at = pane_ask(e.path, ps)
-        if kind:
+        if kind and for_ve(pane, kind):
             w = {"pane": pane, "kind": kind, "at": at}
             if names:
                 w["name"] = os.path.basename(str(rec.get("repo") or "").rstrip("/")) or key
             out.setdefault(key, []).append(w)
     for v in out.values():
-        v.sort(key=lambda w: w["pane"])
+        v.sort(key=lambda w: (type(w["pane"]) is not int, w["pane"]))
     return out

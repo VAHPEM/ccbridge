@@ -5,7 +5,7 @@ The board server starts `start_loop()` next to termrestart's loop (`graphserver.
 s, a few small files per pane) it posts ONE notification per waiting episode (a pane's `ask_at`), at most one per
 repo per `PER_REPO` s (an episode held back by that limit goes out on a later round if it still waits). Episodes
 already waiting when the server starts are taken as seen (a board restart never repeats them). The text is built
-ONLY from the repo folder's name and the pane number, never from Claude's output, and reaches `osascript` as an
+ONLY from the repo folder's name and the pane number / owner, never from Claude's output, and reaches `osascript` as an
 argv item after `--` (no shell, no AppleScript source built from it: `on run argv`; without `--` a folder named
 `-e...` would be one more script for osascript). Config `term_notify` false turns it off. The same thread runs
 `termidle`'s round (a repo gone quiet), which posts through `post`. Standard library only."""
@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from . import config, ntfy, stopall, termrecord, termsess, termwait
+from . import config, eureka_ids, ntfy, stopall, termrecord, termsess, termwait
 
 EVERY = 5.0                     # seconds between rounds
 PER_REPO = 60.0                 # at most one notification per repo per this many seconds
@@ -35,8 +35,9 @@ def clean(name):
 
 
 def text(name, pane, kind):
-    """The notification's text: repo name + pane number."""
-    return f"{clean(name)}: pane {int(pane)} is waiting for you ({LABEL.get(kind, 'question')})"
+    """The notification's text: repo name + pane number (a per-owner Eureka, "e:<owner>": its owner)."""
+    who = f"Eureka of {clean(eureka_ids.owner_of_pid(pane))}" if eureka_ids.is_owned(pane) else f"pane {int(pane)}"
+    return f"{clean(name)}: {who} is waiting for you ({LABEL.get(kind, 'question')})"
 
 
 def argv(msg):
@@ -91,7 +92,7 @@ class Notifier:
         self.seen.update((ep, now) for ep in eps if ep in self.seen)
         self.seen = {ep: t for ep, t in self.seen.items() if now - t < FORGET}
         sent = []
-        for ep, (key, w) in sorted(eps.items(), key=lambda x: (x[1][0], x[0])):
+        for ep, (key, w) in sorted(eps.items(), key=lambda x: (x[1][0], str(x[0][0]), x[0][1])):
             if ep in self.seen or now - self.last.get(key, float("-inf")) < PER_REPO:
                 continue
             msg = text(w.get("name") or key, w["pane"], w["kind"])

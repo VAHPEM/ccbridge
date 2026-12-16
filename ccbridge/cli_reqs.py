@@ -4,12 +4,18 @@
 import json
 import os
 
-from . import billing, config, eureka_sleep, orch_ident, orch_reqs, orchestrator, req_titles
+from . import billing, config, eureka_release, eureka_sleep, orch_ident, orch_reqs, orchestrator, req_titles
 from .cli_base import UsageError, read_text_arg
 
 
 def _print_req(d):
     print(f"{d['id']} {d['state']}")
+
+
+def _farewell():
+    """After a REQ's end: what the Eureka pane that it released still has to do (nothing for any other caller)."""
+    for line in eureka_release.farewell():
+        print(line)
 
 
 def cmd_req_new(args):
@@ -48,6 +54,8 @@ def cmd_req_sleep(args):
     for line in there:
         print(f"there already, so it wakes nothing (act on it now if it needs you): {line}")
     print("End your own background commands, then your turn: this pane closes, a fresh Eureka goes on from the handoff.")
+    for line in eureka_release.farewell()[1:]:       # its closing line is the one above
+        print(line)
 
 
 def cmd_req_reply(args):
@@ -77,16 +85,19 @@ def cmd_req_result(args):
     d = orchestrator.req_result(args.req, args.verdict, md, result_json=rj,
                                 override_why=args.why if args.override else None, evidence=ev)
     print(f"{d['id']} {d['state']} verdict {d['verdict']}" + (" (override)" if d.get("override") else ""))
+    _farewell()
 
 
 def cmd_req_fail(args):
     orchestrator.refuse_inside_worker()
     _print_req(orchestrator.req_fail(args.req, args.why))
+    _farewell()
 
 
 def cmd_req_reject(args):
     orchestrator.refuse_inside_worker()
     _print_req(orchestrator.req_reject(args.req, args.why))
+    _farewell()
 
 
 def cmd_req_cancel(args):

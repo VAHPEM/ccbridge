@@ -6,6 +6,7 @@ panes are listed dirs; `_post` / `ensure_open` faked), `termscan.scan` faked exc
 import argparse
 import json
 import os
+import shlex
 import time
 import unittest
 from unittest import mock
@@ -16,12 +17,14 @@ from term_helpers import ServerBase
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin, iso
 from test_eureka_sched import env, live, pids, req  # noqa: F401 - `env` is a fixture
 
-from ccbridge import (config, eureka_ids, eureka_pane, eureka_release, eureka_role, eureka_sched, eureka_store as store,
-                      jobs, orch_reqs, orch_reqtasks, termrestart, termscan, termsess, webterm)
+from ccbridge import (cli, config, eureka_ids, eureka_pane, eureka_release, eureka_role, eureka_sched,
+                      eureka_store as store, jobs, orch_reqs, orch_reqtasks, proctree, termrestart, termscan, termsess,
+                      webterm)
 from ccbridge.orch_base import OrchestratorError
 
 BOB = "app:bob"
 PID = "e:" + BOB
+REAL_SCAN = termscan.scan
 QUIET = {"shells": [], "watch": [], "jobs": []}
 ARMED = {"shells": [5], "watch": [5], "jobs": []}
 
@@ -376,6 +379,108 @@ def test_alarms_return_when_the_close_keeps_failing(e, monkeypatch, ended):
     monkeypatch.setattr(eureka_pane, "ensure_open", mock.Mock(side_effect=eureka_pane.PaneError("no board")))
     eureka_sched.round(e.cfg)
     assert e.closed == [PID] and time.time() - eureka_release.closed_at(e.real, BOB) < 60
+
+
+# ------------------------------------------------------------------------------------------------- leftover commands
+def wrapped(text):
+    """The `ps` line of a Claude Code Bash shell that runs `text` (macOS `ps` writes a newline as \\012)."""
+    return ("/bin/zsh -c source /Users/v/.claude/shell-snapshots/snapshot-zsh-1-a.sh 2>/dev/null || true && "
+            f"eval {shlex.quote(text)} < /dev/null && pwd -P >| /tmp/claude-1-cwd").replace("\n", "\\012")
+
+
+LOOP = "while true; do\n  ccbridge watch --once; make \x1b[31mred\ndone"
+SHOWN = "while true do ccbridge watch --once make 31mred done"
+
+
+def processes(*bash):
+    """A process list: host 100 > claude 101 > an MCP server 102, the pane's watch 200 (a fork 201), `bash` from 300 on
+    (each with a child), and the shell 400 > a fork 401 that runs this very command."""
+    rows = [(100, 1, "python3 -m ccbridge.ptyhost /d"), (101, 100, "claude"), (102, 101, "node /x/mcp-server.js"),
+            (200, 101, wrapped("ccbridge watch --once")), (201, 200, wrapped("ccbridge watch --once")),
+            (400, 101, wrapped("cd /r && ccbridge req result REQ-1 | cat")), (401, 400, wrapped("the fork")),
+            (os.getpid(), 401, "python3 -m ccbridge req result REQ-1")]
+    for i, text in enumerate(bash):
+        rows += [(300 + 10 * i, 101, wrapped(text)), (301 + 10 * i, 300 + 10 * i, "make")]
+    kids = {}
+    for pid, parent, _c in rows:
+        kids.setdefault(parent, []).append(pid)
+    return kids, {pid: c for pid, _parent, c in rows}
+
+
+@pytest.fixture
+def pane(e, monkeypatch):
+    """`e`, its commands run from bob's pane, with the real `termscan.scan` over the process list `e.ps[0]`."""
+    e.ps, e.role = [processes()], [("eureka", e.real, BOB)]
+    monkeypatch.setattr(termrestart, "_scan", REAL_SCAN)
+    monkeypatch.setattr(termscan, "_processes", lambda: e.ps[0])
+    monkeypatch.setattr(proctree, "env_tags", lambda pid: ())
+    monkeypatch.setattr(eureka_role, "active", lambda: True)
+    monkeypatch.setattr(eureka_role, "caller_role",
+                        lambda snapshot=None: eureka_role.with_owner(e.role[0][:2], e.role[0][2]))
+    jobs.write_json(e.d / "state.json", {"repo": e.real, "state": "running", "child_pid": 101})
+    return e
+
+
+def end(how, capsys, rid="REQ-1"):
+    """Runs the command that ends `rid` -> its output lines."""
+    capsys.readouterr()
+    if how == "result":
+        with mock.patch("ccbridge.cli_reqs.read_text_arg", return_value="text"), \
+                mock.patch("ccbridge.orchestrator.req_result",
+                           lambda *a, **kw: dict(store.transition(rid, "completed", "eureka", "r"), verdict="x")):
+            assert cli.main(["req", "result", rid, "--verdict", "inconclusive", "--file", "r.md"]) == 0
+    else:
+        assert cli.main(["req", how, rid, "--why", "this cannot be measured here"]) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+FIRST = {"result": "REQ-1 completed verdict x", "fail": "REQ-1 failed", "reject": "REQ-1 rejected"}
+
+
+@pytest.mark.parametrize("how", sorted(FIRST))
+def test_leftover_command_named_when_its_req_ends(pane, capsys, how):
+    if how != "reject":
+        move("REQ-1", "working", 50)
+    pane.ps[0] = processes(LOOP, "x" * 500)
+    assert end(how, capsys) == [FIRST[how], eureka_release.CLOSING, f"still running here: pid 300: {SHOWN}",
+                                "still running here: pid 310: " + "x" * 117 + "..."]
+
+
+@pytest.mark.parametrize("what", ["none", "ps failed", "scan raises", "caller not listed"])
+def test_leftover_command_none_only_the_closing_line(pane, capsys, monkeypatch, what):
+    """Its watch, an MCP server and this command's own shell are never named; "could not look" fails nothing."""
+    move("REQ-1", "working", 50)
+    if what == "ps failed":
+        pane.ps[0] = None
+    elif what == "scan raises":
+        monkeypatch.setattr(termrestart, "_scan", mock.Mock(side_effect=RuntimeError("boom")))
+    elif what == "caller not listed":
+        pane.ps[0] = processes(LOOP)
+        pane.ps[0][0][401].remove(os.getpid())
+    assert end("fail", capsys) == ["REQ-1 failed", eureka_release.CLOSING]
+    assert store.read_req("REQ-1")["state"] == "failed"
+
+
+@pytest.mark.parametrize("who", ["factory", "eureka?", "other owner", "not released", "role fails"])
+def test_leftover_command_nothing_new_from_anywhere_else(pane, capsys, monkeypatch, who):
+    pane.ps[0] = processes(LOOP)
+    move("REQ-1", "working", 50)
+    if who == "not released":                                       # it works REQ-1 and rejects the queued REQ-2
+        req(pane, "REQ-2", BOB)
+        assert end("reject", capsys, "REQ-2") == ["REQ-2 rejected"]
+        return
+    if who == "role fails":
+        monkeypatch.setattr(eureka_role, "caller_role", mock.Mock(side_effect=OSError("ps")))
+    pane.role[0] = {"factory": ("factory", None, None), "eureka?": ("eureka?", None, None)}.get(
+        who, ("eureka", pane.real, "app:amy"))
+    monkeypatch.setattr(eureka_role, "gate", lambda args: None)     # what it refuses is tested elsewhere
+    assert end("fail", capsys) == ["REQ-1 failed"]
+
+
+def test_leftover_command_text_of_an_unusual_wrapper():
+    line = r"""/bin/zsh -c source /x/shell-snapshots/a.sh && eval 'eval "$X"; sleep 9' \< /dev/null && pwd -P >| /tmp/c"""
+    assert eureka_release._shown(line) == "eval X sleep 9"
+    assert eureka_release._shown("") == "(no readable command)"
 
 
 # ------------------------------------------------------------------------------------------------- real hosts

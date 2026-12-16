@@ -25,8 +25,12 @@ meanwhile, and a pane opened by an older ccbridge has worked REQ after REQ.
 A REQ put to sleep (`eureka_sleep`) after the conversation opened releases it too ("asleep"); one that another pane put to
 sleep is not this pane's, nor is its end. A pane that works nothing while a woken REQ is next in line is released for that
 REQ's fresh pane ("awake again"). Callers use only "req", "why" and "at".
+
+`farewell()`: what `req result|fail|reject|sleep` tell the Eureka whose pane they just released: end your own background
+commands, and which still run (`leftover`: the shells `termrestart._background` counts, without the caller's own).
 Standard library only."""
 import os
+import re
 import time
 
 from . import config, eureka_ids, jobs, termsess
@@ -34,6 +38,8 @@ from . import config, eureka_ids, jobs, termsess
 FILE = "opened.json"
 KEEP = 86400.0                       # s a close stays in sched_closed.json
 WORKED = ("working", "input_required")
+CLOSING = "End your own background commands, then your turn: this pane closes, the next REQ gets a fresh Eureka."
+_WRAP = re.compile(r" ?(?:\\?< /dev/null )?&& pwd -P >\| \S+\s*$")     # what Claude Code writes after the command
 
 
 def _dir(rp, pid):
@@ -136,7 +142,59 @@ def refuse(rid, rp, owner):
                                 f"a fresh Eureka takes {rid}")
 
 
-# --- the hand-over, for the watch items -------------------------------------------------------------------------
+# --- the last words to the pane -----------------------------------------------------------------------------------
+def _shown(command, n=120):
+    """The command a Claude Code Bash shell (its `ps` line) runs, on one line, of `_safe` characters, shortened."""
+    from . import eureka_sleep, termscan
+    body = termscan._body(command)
+    if body is None:                                       # not the usual wrapper: without what is known of it
+        body = _WRAP.sub("", command.partition("&& eval ")[2] or command)
+    body = re.sub(r"\\01[125]|\s", " ", body)              # macOS `ps` writes a newline as \012
+    text = " ".join(eureka_sleep._safe(body, len(body)).split())
+    return (text if len(text) <= n else text[:n - 3] + "...") or "(no readable command)"
+
+
+def leftover(d):
+    """[(pid, command)] of the background commands in pane dir `d` but its watch and the shells this process runs under;
+    [] also when the process list could not be read, or does not show this process (its own shell is then unknown)."""
+    from . import termrestart, termscan
+    with termscan.one_table():                             # the scan and the lines below: one process list
+        got, table = termrestart._scan(d), termscan._processes()
+    if not got or not table:
+        return []
+    kids, cmd = table
+    parent = {k: p for p, ks in kids.items() for k in ks}
+    own, pid = set(), os.getpid()
+    if pid not in parent:
+        return []
+    while pid is not None and pid not in own:
+        own.add(pid)
+        pid = parent.get(pid)
+    return [(p, _shown(cmd.get(p, ""))) for p in sorted(set(got["shells"]) - set(got["watch"]) - own)]
+
+
+def farewell(closing=CLOSING):
+    """The lines for the Eureka whose pane is released now and runs this very command: `closing`, then one per
+    `leftover`. [] for any other caller. Never raises: the REQ's change is written already."""
+    from . import eureka_role
+    try:
+        role = eureka_role._role()
+        if role[0] != "eureka":
+            return []
+        pid = eureka_ids.of_owner(eureka_role.owner_of_role(role))
+        if released(role[1], pid) is None:
+            return []
+        d = _dir(role[1], pid)
+    except Exception:  # noqa: BLE001 - cannot tell whose pane this is
+        return []
+    try:
+        left = leftover(d)
+    except Exception:  # noqa: BLE001 - could not look
+        left = []
+    return [closing] + [f"still running here: pid {p}: {c}" for p, c in left]
+
+
+# --- the hand-over, for the watch items-------------------------------------------------------------------------
 def _closed():
     doc = jobs.read_json(config.home() / "eureka" / "sched_closed.json", {})
     return {k: v for k, v in doc.items() if _num(v) is not None} if isinstance(doc, dict) else {}

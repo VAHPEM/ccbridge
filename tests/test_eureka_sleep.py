@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from test_eureka_close_done import ARMED, BOB, PID, activity
+from test_eureka_close_done import ARMED, BOB, LOOP, PID, REAL_SCAN, SHOWN, activity, processes
 from test_eureka_pane import iso
 from test_eureka_sched import env, live, pids, req  # noqa: F401 - `env` is a fixture
 
@@ -550,6 +550,19 @@ def test_a_leftover_loop_holds_the_pane_at_most_idle_close(e, how):
     assert e.closed == []
     rnd(e, now=time.time() + eureka_pane.IDLE_CLOSE + 2)
     assert e.closed == [PID] and e.opened == []
+
+
+@pytest.mark.parametrize("left", [True, False, None])
+def test_leftover_command_named_by_req_sleep(e, capsys, monkeypatch, left):
+    """After its closing line, as `req result` does; None: the process list cannot be read."""
+    monkeypatch.setattr(termrestart, "_scan", REAL_SCAN)
+    monkeypatch.setattr(termscan, "_processes", lambda: None if left is None else processes(*[LOOP] * left))
+    jobs.write_json(e.d / "state.json", {"repo": e.real, "state": "running", "child_pid": 101})
+    assert main("req", "sleep", "REQ-1", "--handoff-file", e.hand, "--until", iso(time.time() + DAY)) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("REQ-1 asleep since ") and asleep()
+    assert out[1:] == ["End your own background commands, then your turn: this pane closes, a fresh Eureka goes on from "
+                       "the handoff."] + [f"still running here: pid 300: {SHOWN}"] * bool(left)
 
 
 # ------------------------------------------------------------------------------------------------- 8: the texts

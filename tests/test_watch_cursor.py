@@ -2,6 +2,7 @@
 """`ccbridge watch --once` and its per-pane cursor (`watch_cursor`): exit after the first batch, nothing printed twice
 to one caller in one conversation, genuinely new events print, a new conversation (pane restart) prints what still
 needs the orchestrator again. Hermetic: scratch CCBRIDGE_HOME, scripted tick rounds, no pane, no `ps`."""
+import contextlib
 import json
 import os
 import subprocess
@@ -13,7 +14,8 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import cli, cli_watch, config, orch_base, orch_ident, orchestrator, watch_cursor as wc  # noqa: E402
+from ccbridge import (cli, cli_watch, config, eureka_ids, eureka_role, orch_base, orch_ident, orchestrator,  # noqa: E402
+                      proctree, termsess, watch_cursor as wc, watch_round, webterm)
 
 ME = "shop/p1"
 
@@ -305,6 +307,157 @@ class TestRestart(Base):
         finally:
             orch_ident.forget()
             os.environ.pop("CCBRIDGE_TERM_PANE", None)
+
+
+A_SID, B_SID = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+
+
+class TestOwnerEureka(Base):
+    """A per-owner Eureka pane (`e:<owner>`) has no address (`whoami`: unknown) but a cursor of its own."""
+    def setUp(self):
+        super().setUp()
+        os.environ["CLAUDECODE"] = "1"                  # as in a pane's own Claude Code
+        orch_ident.forget()
+        self.addCleanup(orch_ident.forget)
+        self.repo = self.folder("a")
+
+    def folder(self, parent):
+        p = Path(os.path.realpath(self.tmp.name)) / parent / "shop"
+        p.mkdir(parents=True, exist_ok=True)
+        return str(p)
+
+    def pane(self, pid, repo=None, sid=A_SID):
+        """The pane dir as `termsess.start` writes it, its conversation in sessions.json."""
+        repo = repo or self.repo
+        d = termsess.pane_dir(webterm.repo_key(repo), pid)
+        (d / "started.json").write_text(json.dumps({"repo": repo, "pane": pid}))
+        if eureka_ids.kind(pid) == "eureka":
+            (d / "role.json").write_text(json.dumps({"role": "eureka", "repo": repo, **eureka_ids.owner_field(pid)}))
+        f = self.home / "term" / "sessions.json"
+        doc = json.loads(f.read_text()) if f.exists() else {}
+        f.write_text(json.dumps({**doc, f"{repo}#{pid}": sid}))
+        return d
+
+    @contextlib.contextmanager
+    def under(self, d, worker=False, tag="tag1"):
+        """This process runs below the pane host of `d`."""
+        orch_ident.forget()
+        with mock.patch.object(orch_base, "_known_pane_hosts", return_value={42: (d, tag, "T0")}), \
+                mock.patch.object(orch_base, "pane_host_ancestor", return_value=tag), \
+                mock.patch.object(orch_ident, "worker_above", return_value=worker):
+            yield
+        orch_ident.forget()
+
+    def cursor_of(self, d, **kw):
+        with self.under(d, **kw):
+            return wc.for_caller()
+
+    def test_owner_eureka_prints_only_new_lines_until_a_new_conversation(self):
+        d = self.pane("e:shop/p1")
+        _, out, _ = self.run_watch([[Q1]], cursor=self.cursor_of(d))
+        self.assertEqual(out, [LINE_Q1])
+        _, out, _ = self.run_watch([[Q1]], rounds=2, cursor=self.cursor_of(d))
+        self.assertEqual(out, [])
+        _, out, _ = self.run_watch([[Q1], [Q1, V2]], cursor=self.cursor_of(d))
+        self.assertEqual(out, [LINE_V2])
+        self.pane("e:shop/p1", sid=B_SID)
+        _, out, _ = self.run_watch([[Q1, V2]], cursor=self.cursor_of(d))
+        self.assertEqual(out, [LINE_Q1, LINE_V2])
+
+    def test_owner_eureka_clear_is_a_new_conversation(self):
+        d = self.pane("e:app:alpha")
+        (d / "activity.json").write_text(json.dumps({"sid": B_SID}))
+        c = self.cursor_of(d)
+        self.assertEqual((type(c), c.conv), (wc.File, f"s:{B_SID}:tag1"))
+
+    def test_owner_eureka_resume_in_a_new_host_prints_standing_lines(self):
+        """--resume keeps the session id; a line printed just before the restart may never have been read."""
+        d = self.pane("e:shop/p1")
+        (d / "activity.json").write_text(json.dumps({"sid": A_SID}))
+        for tag, want in (("tag1", [LINE_Q1]), ("tag1", []), ("tag2", [LINE_Q1]), ("tag2", [])):
+            _, out, _ = self.run_watch([[Q1]], rounds=2, cursor=self.cursor_of(d, tag=tag))
+            self.assertEqual(out, want, tag)
+        p1 = self.pane(1)                                   # an orchestrator pane: `--resume` still keeps its cursor
+        self.assertEqual([self.cursor_of(p1, tag=t).conv for t in ("tag1", "tag2")], [f"s:{A_SID}"] * 2)
+
+    def test_owner_eureka_cursor_write_failure_still_prints(self):
+        d = self.pane("e:shop/p1")
+        self.run_watch([[Q1]], cursor=self.cursor_of(d))
+        for name in ("write_json", "read_json", "locked"):
+            c = self.cursor_of(d)
+            with mock.patch.object(wc.jobs, name, side_effect=OSError(28, "No space left on device")):
+                _, out, _ = self.run_watch([[Q1, V2]] * 3, once=False, rounds=3, cursor=c)
+            # a failed write knows the old lines; a failed read or lock repeats them; nothing twice in one process
+            self.assertEqual(out, [LINE_V2] if name == "write_json" else [LINE_Q1, LINE_V2], name)
+        _, out, _ = self.run_watch([[Q1, V2]], rounds=2, once=False, cursor=c)      # writable again: saved
+        self.assertEqual(out, [])
+        _, out, _ = self.run_watch([[Q1, V2]], rounds=2, cursor=self.cursor_of(d))
+        self.assertEqual(out, [])
+
+    def test_owner_eureka_shares_its_cursor_with_no_pane(self):
+        other = self.folder("b")                            # another repo, the same folder name
+        panes = [(p, r) for r in (self.repo, other) for p in ("e:shop/p1", "e:shop/p2", "e:app:alpha")]
+        cursors = [self.cursor_of(self.pane(p, r)) for p, r in panes + [(7, self.repo), (1, self.repo)]]
+        self.assertTrue(all(type(c) is wc.File for c in cursors))
+        self.assertEqual(len({c.path for c in cursors}), len(cursors))
+        self.assertEqual(cursors[-2].path, wc.File("shop/eureka", "x").path)      # these two keep their files
+        self.assertEqual(cursors[-1].path, wc.File("shop/p1", "x").path)
+
+    def test_owner_eureka_address_is_unchanged(self):
+        d = self.pane("e:shop/p1")
+        with self.under(d):
+            self.assertIs(type(wc.for_caller()), wc.File)
+            self.assertEqual(orch_ident.whoami(), ("unknown", None, "unknown"))
+            self.assertIsNone(orch_ident.pane_of_dir(d))
+            self.assertEqual(orch_ident.live_panes(), {})
+
+    def test_owner_eureka_below_a_worker_gets_memory(self):
+        self.assertIs(type(self.cursor_of(self.pane("e:shop/p1"), worker=True)), wc.Memory)
+
+    def test_owner_eureka_real_ancestry_and_tags(self):
+        """The real walks over a scripted `ps`: the pane's own claude passes; a job, a `req bg` run, a failed `ps` and
+        a caller below no pane host do not."""
+        d = self.pane("e:shop/p1")
+        me, up, host, tag, job = os.getpid(), 999990, 999991, "a" * 32, "b" * 32
+
+        def look(cmd="claude", tags=(), ps=True, hosted=True):
+            plain = {me: (up, me, "T1", "python3 watch"), up: (host if hosted else 1, up, "T1", cmd),
+                     host: (1, host, "T0", f"python3 -m ccbridge.ptyhost {d}")}
+            full = dict(plain)
+            if tags:
+                full[up] = (*plain[up][:3], f"{cmd} {proctree.TAG_VAR}={','.join(tags)}")
+            table = {p: (r[0], r[1], r[2], list(tags) if p == up else []) for p, r in plain.items()}
+            orch_ident.forget()
+            with mock.patch.object(orch_base, "_known_pane_hosts", return_value={host: (d, tag, "T0")}), \
+                    mock.patch.object(os, "getppid", return_value=up), \
+                    mock.patch.object(watch_round, "table", return_value=table), \
+                    mock.patch.object(proctree, "_ps", side_effect=lambda c, until=None: (
+                        None if not ps else full if c == proctree.PS_CMD else plain)):
+                return type(wc.for_caller())
+        self.assertIs(look(tags=[tag]), wc.File)
+        self.assertIs(look(tags=[tag, job]), wc.Memory)                         # a job's or a verify's tag
+        self.assertIs(look(cmd="python3 -m ccbridge _runner /x/jobs/j1"), wc.Memory)
+        self.assertIs(look(cmd="python3 -m ccbridge.reqbg_proc REQ-1 x"), wc.Memory)
+        self.assertIs(look(ps=False), wc.Memory)
+        os.environ["CCBRIDGE_TERM_PANE"] = "shop:eureka:shop/p1"                # a label, never trusted
+        self.assertIs(look(hosted=False), wc.Memory)
+
+    def test_owner_eureka_dir_that_does_not_match_its_record_gets_memory(self):
+        d = self.pane("e:shop/p1")
+        for doc in ({"role": "eureka", "repo": self.repo, "owner": "shop/p2"},
+                    {"role": "eureka", "repo": self.folder("b"), "owner": "shop/p1"},
+                    {"role": "eureka", "repo": self.repo, "owner": "../x"}, {"role": "eureka", "repo": self.repo}, []):
+            (d / "role.json").write_text(json.dumps(doc))
+            self.assertIs(type(self.cursor_of(d)), wc.Memory, doc)
+        (d / "role.json").unlink()
+        self.assertIs(type(self.cursor_of(d)), wc.Memory)
+
+    def test_owner_eureka_any_failure_gives_memory(self):
+        d = self.pane("e:shop/p1")
+        with mock.patch.object(eureka_role, "_pane_role_owner", side_effect=OSError("x")):
+            self.assertIs(type(self.cursor_of(d)), wc.Memory)
+        (self.home / "watch").write_text("a file where the folder goes")
+        self.assertIs(type(self.cursor_of(d)), wc.Memory)
 
 
 if __name__ == "__main__":

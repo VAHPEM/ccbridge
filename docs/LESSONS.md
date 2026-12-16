@@ -1710,3 +1710,48 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a test run cut off from outside (timeout, stop) can leave its detached test board server running (idle,
   about 0 % CPU).
 - **Now:** find it with `ps -E`: it shows `PYTEST_CURRENT_TEST` and a `ccbridge-test-*` home; stop only that one.
+
+## Eureka panes live like workers (P68, 16 Dec 2026)
+
+- **Rule (Ve):** one REQ, one conversation. A pane is released when its REQ ends (`ccbridge/eureka_release.py`) or
+  sleeps (`ccbridge/eureka_sleep.py`) and closes once its turn has ended and nothing else runs there, after 600 s
+  (`IDLE_CLOSE`) even if something does. The next REQ gets a fresh Eureka.
+- **Trap:** taking "the newest REQ that ended" as the sign that a pane is done.
+- **Showed up:** in review, not in a test: a pane still working another REQ counted as released, right after the upgrade
+  (an old pane had worked REQ after REQ) or after it rejected a queued REQ.
+- **Now:** never released while its owner has a REQ in work (one that sleeps does not count;
+  `test_not_released_while_another_req_is_working`). Rule: a change of who closes what is tested with the state the OLD
+  version leaves behind.
+- **Trap:** an alarm's quiet period renewed by every failed attempt hides the alarm for ever.
+- **Showed up:** in review: while a close kept failing, `req:nopane` and `req:untaken` never came.
+- **Now:** both quiet periods end by themselves: `note_close` stops renewing once the pane's host is gone,
+  `handing_over` has a time limit (`test_alarms_return_when_the_close_keeps_failing`).
+- **Trap:** waking on events only. A background run that dies (reboot, SIGKILL) writes no event.
+- **Showed up:** in review: a sleeping REQ was not woken by such a run.
+- **Now:** `present` also looks for runs that are gone (`test_a_run_that_is_gone_wakes`). A failed `ps` is "could not
+  look" and does not count as gone. Without `--until` a REQ wakes after 24 h at the latest; with it, at that time.
+- **Trap:** taking the list of what was "seen" when the REQ falls asleep.
+- **Showed up:** in review: an event between the question and the sleep was swallowed.
+- **Now:** for `req ask --handoff-file` it is taken when the question is asked (`test_an_event_after_the_ask_wakes`).
+- **Trap:** counting a job that waits for the usage limit as an event.
+- **Showed up:** in review: it would open a fresh Eureka with nothing to do.
+- **Now:** `usage:` signals wake nothing; the job resumes by itself (`test_a_usage_limit_wait_wakes_nothing`).
+- **Trap:** keeping a byte cap by blurring rules.
+- **Showed up:** `eureka.md` lost or blurred sentences three times in a row to stay under 8,192 bytes.
+- **Now:** its cap is 9,216 (`EUREKA_MAX`). Rule: when a trim costs meaning, raise the cap and say why; about 250 cached
+  tokens are cheaper than a lost rule.
+- **Trap:** a background loop of your own (`sleep 60` in a script) makes a pane look busy for as long as it runs.
+- **Showed up:** live on 15 Dec all three open Eureka panes kept such a waiting loop.
+- **Now:** meanwhile the pane gets no rules restart, and released it closes only by the 600 s fallback
+  (`test_a_leftover_loop_holds_the_pane_at_most_idle_close`). Rule: end own loops before `req sleep` / `req result`;
+  what must go on runs as `req bg`.
+  Cause: an owner's Eureka (no `whoami` address) got no on-disk `watch --once` memory, so watches repeated old lines
+  and agents wrote filter loops. On 16 Dec REQ-53's pane closed only by the fallback, ~600 s after its result.
+  Cured twice: `watch_cursor.owner_eureka` gives it a cursor
+  (`test_owner_eureka_prints_only_new_lines_until_a_new_conversation`), and `req result|fail|reject|sleep` name the
+  leftover commands (`test_leftover_command_named_when_its_req_ends`). Rule: when agents build the same
+  workaround twice, look for what the tool does not give them.
+- **Trap:** a memory of what was said that fails together with its file.
+- **Showed up:** in review: with a full disk the watch printed an error line instead of the event.
+- **Now:** `File.claim` answers that round from memory (`test_owner_eureka_cursor_write_failure_still_prints`): a repeat
+  is cheaper than a lost event.

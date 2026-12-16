@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """`ccbridge watch`'s memory of what it printed: in the process (`Memory`, today's rule) or per caller on disk (`File`).
 
-A pane (1-6, a Eureka pane; known by ancestry, `orch_ident.whoami` source "pane", never env) gets a `File` cursor:
+A pane (1-6, the shared Eureka, the Overview pane: `orch_ident.whoami` source "pane"; an owner's Eureka, which has no
+address there: `owner_eureka`; by ancestry, never env) gets a `File` cursor:
 `~/.ccbridge/watch/<sha of identity>.json` {"v": 1, "conv", "keys": {key: {"at", "c", "gone"}}}, so a
 `watch --once` started again after each wake prints only new events. Every change goes through `claim` under the
 flock `<same>.lock` (read, decide, write atomically, then print): two watches of one caller never print a key twice
-and lose no update. `KEEP_MAX` newest keys are kept.
+and lose no update. `KEEP_MAX` newest keys are kept. A file that cannot be locked, read or written (full disk) never
+costs an event: that round is answered from memory, and a later watch may say a line again.
 
 Keys (`cli_watch`): `s` + board item id + signal (class "sig"; the signal names its occurrence: question id, candidate
 / problem id, job id of a state, merge result seq); `m` + message id and `r` + thread + reminders ("msg"); `d` + task
@@ -17,7 +19,10 @@ Conversation (`conversation`): the pane's session id its own SessionStart hook k
 "sid": a `/clear` is a new one), else `term/sessions.json` (key: started.json's repo and pane of the pane dir above
 us), else its host. A cursor written in another conversation drops its "sig" and "msg"
 keys first: after a restart into a new conversation everything that still needs the orchestrator prints again
-(unread messages too); done lines (`hist`) and merge results already printed do not. `--resume` keeps the id."""
+(unread messages too); done lines (`hist`) and merge results already printed do not. `--resume` keeps the id, so a
+pane's watch stays silent about old lines after it; an owner's Eureka's conversation names its host too: each restart
+prints its standing lines once more, as one printed just before may never have been read (the role gate refuses it
+`tick`)."""
 import hashlib
 import time
 
@@ -58,6 +63,7 @@ class File(Memory):
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         name = hashlib.sha256(ident.encode("utf-8")).hexdigest()[:24]
         self.path, self.lock, self.conv = d / f"{name}.json", d / f"{name}.lock", conv
+        self.unsaved = set()                # printed by this process while the file could not be written
 
     def _load(self):
         doc = jobs.read_json(self.path, None)
@@ -70,17 +76,30 @@ class File(Memory):
 
     def claim(self, entries, present=None, now=None):
         """As `Memory.claim`, on the file under its flock. `present`: the (item id, signal) keys on the board this
-        round (None: unknown, nothing is dropped). The lines are built after the flock (an innermost lock)."""
+        round (None: unknown, nothing is dropped). The lines are built after the flock (an innermost lock). Any failure
+        of the file: `Memory.claim` over the keys known so far, so the events still print."""
         now = time.time() if now is None else now
+        entries = list(entries)
+        try:
+            new = self._claim(entries, present, now)
+        except Exception:  # noqa: BLE001 - no cursor beats no event
+            self.unsaved.update(key for key, _c, _line in entries if key not in self.keys)
+            return super().claim(entries)
+        return [x for x in (line() if callable(line) else line for line in new) if x]
+
+    def _claim(self, entries, present, now):
+        """The lines (not built yet) of the keys new to the file and to this process; the file updated."""
         new = []
         with jobs.locked(self.lock):
             keys = self._load()
+            self.keys = set(keys) | self.unsaved        # what `Memory.claim` goes by if the write fails
             before = {k: dict(v) for k, v in keys.items()}
             for key, c, line in entries:
                 if key in keys:
                     continue
                 keys[key] = {"at": now, "c": c, "gone": None}
-                new.append(line)
+                if key not in self.unsaved:
+                    new.append(line)
             if present is not None:
                 for key, v in list(keys.items()):
                     if not key.startswith("s\t"):
@@ -95,8 +114,8 @@ class File(Memory):
                 keys = dict(sorted(keys.items(), key=lambda kv: _num(kv[1].get("at")))[-KEEP_MAX:])
             if keys != before or self.stale:
                 jobs.write_json(self.path, {"v": 1, "conv": self.conv, "keys": keys})
-        self.keys = set(keys)
-        return [x for x in (line() if callable(line) else line for line in new) if x]
+        self.keys, self.unsaved = set(keys), set()
+        return new
 
 
 def _num(v):
@@ -121,23 +140,41 @@ def item_key(item, sig):
     return sig_key(item["id"], sig)
 
 
+def owner_eureka(d, tag):
+    """The cursor identity of the per-owner Eureka pane whose dir is `d` (its host's kill tag: `tag`), or None: another
+    pane, a dir whose name is not the hash of the repo and owner it records (`eureka_role`), or a worker above us. No
+    address: `whoami` stays `unknown`. It holds the real repo path, which no address does: never shared with one."""
+    from . import eureka_ids, eureka_role, orch_ident
+    role, repo, owner = eureka_role._pane_role_owner(d)
+    if role != "eureka" or not repo or owner is None or orch_ident.worker_above(tag):
+        return None
+    return f"{repo}#{eureka_ids.of_owner(owner)}"
+
+
 def conversation():
     """-> (identity, conversation) of the pane above this process, or None (no pane: no cursor). By ancestry only."""
     from . import orch_base, orch_ident, termctx
     me, _repo, src = orch_ident.whoami()
-    if src != "pane" or not orch_ident.valid(me):
+    if src == "pane" and not orch_ident.valid(me):
         return None
     tag = orch_base.pane_host_ancestor()
     hits = [(d, start) for d, t, start in orch_base._known_pane_hosts().values() if tag and t == tag]
     if len(hits) != 1:
         return None
     d, start = hits[0]
+    owned = src != "pane"
+    if owned:
+        me = owner_eureka(d, tag)
+        if me is None:
+            return None
     rec = jobs.read_json(d / "started.json", {})
     rec = rec if isinstance(rec, dict) else {}
     act = jobs.read_json(d / "activity.json", {})       # the pane's own SessionStart hook: /clear gives a new sid
     sid = act.get("sid") if isinstance(act, dict) and isinstance(act.get("sid"), str) else None
     if not sid and isinstance(rec.get("repo"), str) and rec.get("pane") is not None:
         sid = termctx._sessions().get(f"{rec['repo']}#{rec['pane']}")
+    if sid and owned:                       # the host too: a restart with --resume prints the standing lines again
+        return me, f"s:{sid}:{tag}"
     return me, (f"s:{sid}" if sid else f"h:{tag}:{start}")
 
 
@@ -145,6 +182,6 @@ def for_caller():
     """The cursor of this caller: `File` for a pane, else `Memory` (app chats, unknown: today's behaviour)."""
     try:
         hit = conversation()
+        return File(*hit) if hit else Memory()
     except Exception:  # noqa: BLE001 - no cursor beats no watch
-        hit = None
-    return File(*hit) if hit else Memory()
+        return Memory()

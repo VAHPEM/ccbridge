@@ -3,6 +3,7 @@
 a real board server on a thread, a temp CCBRIDGE_HOME with the eureka files and task.json fixtures written by hand
 (docs/design/EUREKA.md schemas)."""
 import json
+import time
 import subprocess
 import unittest
 from unittest import mock
@@ -77,7 +78,7 @@ class TestDoc(EurekaBase):
                                            "locked_at": "2026-11-30T11:00:00+0100", "exit": None})
         r = doc["reqs"][0]
         self.assertEqual(set(r), {"id", "repo", "project", "kind", "question", "state", "verdict", "created", "updated",
-                                  "budget", "usage", "tasks", "waiting_tasks", "ack", "needs_ack", "owner", "title"})
+                                  "budget", "usage", "tasks", "waiting_tasks", "ack", "needs_ack", "owner", "title", "sleep", "plan"})
         self.assertEqual(len(r["question"]), 200)
         self.assertEqual((r["project"], r["state"], r["verdict"], r["needs_ack"]), ("trial-repo", "completed", "adopt", False))
         self.assertEqual(r["ack"], {"task": "t-x", "none": False, "at": "2026-11-30T12:00:00+0100"})
@@ -345,6 +346,69 @@ class TestHttp(EurekaBase):
         self.job("j-old", "done")
         self.task("t-wait", after_req="REQ-2", status="waiting_req", jobs=["j-old"])
         self.assertEqual(self.runs_json()["runs"][0]["status"], "waiting_req")
+
+class TestSleepAsleepLabel(EurekaBase):
+    def sleep(self, **kw):
+        s = {"at": "2026-12-17T10:00:00+0100", "ts": time.time() - 60, "until": None, "until_ts": None, "why": "ci green",
+             "handoff": "handoffs/1.md", "by": "req sleep", "seen": [], "seen_ts": None, "woke": None, "resumed": None}
+        s.update(kw)
+        return s
+
+    def test_asleep_label_with_a_time(self):
+        until = "2026-12-19T06:10:00+0100"
+        self.reqdoc("REQ-1", sleep=self.sleep(until=until, until_ts=time.time() + 3600))
+        r = self.reqs()["REQ-1"]
+        self.assertEqual(r["state"], "working")
+        self.assertEqual(r["sleep"]["until"], until)
+        self.assertTrue(r["sleep"]["text"].startswith("asleep since "), r["sleep"])
+
+    def test_asleep_label_without_a_time(self):
+        self.reqdoc("REQ-1", sleep=self.sleep())
+        r = self.reqs()["REQ-1"]
+        self.assertIsNone(r["sleep"]["until"])
+        self.assertIn("ci green", r["sleep"]["text"])
+
+    def test_asleep_label_gone_when_awake_by_time_and_etag_moves(self):
+        self.reqdoc("REQ-1", sleep=self.sleep(until="x", until_ts=time.time() + 2))
+        st, h, _ = self.req("/api/eureka.json")
+        self.assertIsNotNone(self.reqs()["REQ-1"]["sleep"])
+        time.sleep(2.2)                               # no file changed
+        st2, h2, _ = self.req("/api/eureka.json")
+        self.assertIsNone(self.reqs()["REQ-1"]["sleep"])
+        self.assertNotEqual(h.get("etag"), h2.get("etag"))
+
+    def test_live_work_marks_a_sleeping_req_whose_worker_runs_or_is_queued(self):
+        import types
+        from unittest import mock
+        from ccbridge import tasks
+        self.reqdoc("REQ-1", sleep=self.sleep())
+        self.reqdoc("REQ-2", sleep=self.sleep())
+        self.reqdoc("REQ-3", sleep=self.sleep())
+        self.reqdoc("REQ-4")
+        from ccbridge import config
+        for rid, st, tid in (("REQ-1", "running", "t-1"), ("REQ-2", "queued", "t-2"), ("REQ-4", "running", "t-4")):
+            self.reqdoc(rid, sleep=self.sleep() if rid != "REQ-4" else None, tasks=[tid])
+            (config.tasks_dir() / tid).mkdir(parents=True, exist_ok=True)
+            (config.tasks_dir() / tid / "task.json").write_text(json.dumps({"id": tid, "req": rid, "want": st}))
+        with mock.patch.object(tasks.Task, "status", lambda t: t.data["want"]), \
+                mock.patch.object(tasks, "all_tasks", side_effect=AssertionError("all_tasks")):
+            got = self.reqs()
+            (config.tasks_dir() / "t-1" / "task.json").write_text(json.dumps({"id": "t-1", "req": "REQ-1", "want": "done"}))
+            again = self.reqs()                       # the job ends between two reads
+        self.assertEqual([got[r]["sleep"]["live"] for r in ("REQ-1", "REQ-2", "REQ-3")], ["working", "queued", None])
+        self.assertEqual(got["REQ-1"]["sleep"]["running"], ["REQ-1 · t-1"])
+        self.assertIsNone(got["REQ-4"]["sleep"])
+        self.assertIsNone(again["REQ-1"]["sleep"]["live"])
+
+    def test_asleep_label_null_never_slept_unreadable_or_closed(self):
+        self.reqdoc("REQ-1")
+        self.reqdoc("REQ-2", sleep="junk")
+        self.reqdoc("REQ-3", sleep=self.sleep(handoff="../x"))
+        self.reqdoc("REQ-4", state="completed", sleep=self.sleep())
+        got = self.reqs()
+        for rid in got:
+            self.assertIn("sleep", got[rid])
+            self.assertIsNone(got[rid]["sleep"], rid)
 
 
 if __name__ == "__main__":

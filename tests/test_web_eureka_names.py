@@ -46,6 +46,21 @@ class EurekaTab(unittest.TestCase):
         self.assertEqual(out["toggle2"], "show or hide the terminal of Eureka P17 · ✓ REQ-43: Follow-up of REQ-42")
         self.assertEqual(out["after"][1][:3], ["Eureka P17 · ✓ REQ-43: Follow-up of REQ-42"] * 2 + ["Current: none"])
 
+    def test_eureka_names_req_plan_queue_and_hover_start_with_the_plan(self):
+        out = run_node(EJS + """
+          const r = row({pid: "e:mast/p1", owner: "mast/p1", label: "pane 1", name: "Eureka P17: REQ-1: a",
+            reqs: [Object.assign(q("REQ-1", "working", "a q"), {plan: "P17"}), Object.assign(q("REQ-2", "submitted", "b q"), {plan: "P17"}),
+                   Object.assign(q("REQ-3", "submitted", "c q"), {plan: 5})],
+            current: "REQ-1", current_label: "P17: REQ-1: a"});
+          const t = await boot([r]);
+          await t.go("#/eureka/mast");
+          const c = t.ecards()[0];
+          return [txt(c.byClass("ecv")[0]), c.byClass("ecv")[0].getAttribute("title"),
+                  c.byClass("equeue")[0].childNodes.map((x) => txt(x))];
+        """)
+        self.assertEqual(out, ["P17: REQ-1: a", "P17: REQ-1 · working · a q",
+                               ["P17: REQ-2 · submitted · b q", "REQ-3 · submitted · c q"]])
+
     def test_eureka_names_ui_header_cut_on_screen(self):
         css = read("eureka_tab.css")
         rule = re.search(r"\.ecard \.tch \.tt\{([^}]*)\}", css)

@@ -65,6 +65,8 @@ def _req(rsub):
     p.add_argument("--decision", required=True, help="the decision the answer feeds")
     p.add_argument("--goal", metavar="G")
     p.add_argument("--from-task", metavar="T")
+    p.add_argument("--plan", metavar="P", help="the plan this REQ belongs to (its name starts with it: P21: REQ-57: ..); "
+                   "a follow-up inherits its REQ's plan")
     p.add_argument("--base", metavar="COMMIT", help="default: the repo's HEAD")
     p.add_argument("--budget-sessions", type=int, metavar="N", help="default: config eureka_budget_sessions (6)")
     p.add_argument("--budget-usd", type=float, metavar="X", help="default: config eureka_budget_usd (20.0)")

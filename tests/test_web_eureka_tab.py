@@ -9,13 +9,14 @@ for the tab injected here and /api/term/eurekas + /api/term/eureka answered by a
 import json
 import os
 import re
+import time
 import types
 import unittest
 from unittest import mock
 
 from term_helpers import ServerBase
 
-from ccbridge import bootinfo, eureka_ids, eureka_pane, termsess, webterm, webterm_eurekas
+from ccbridge import bootinfo, eureka_ids, eureka_pane, tasks, termsess, webterm, webterm_eurekas
 from test_web_board import NODE
 from test_web_terminal import run_node
 
@@ -58,6 +59,96 @@ class EurekaTab(ServerBase):
         return st, json.loads(b) if b else None
 
     # ------------------------------------------------------------------ rows
+    def sleep_req(self, owner, until_ts, state="working"):
+        rid = self.write_req(owner, state)
+        f = self.home / "eureka" / "reqs" / rid / "req.json"
+        d = json.loads(f.read_text())
+        d["sleep"] = {"at": "x", "ts": time.time() - 60, "until": "x", "until_ts": until_ts, "why": "ci", "handoff": "handoffs/1.md",
+                      "by": "req sleep", "seen": [], "seen_ts": None, "woke": None, "resumed": None}
+        f.write_text(json.dumps(d))
+        return rid
+
+    def test_asleep_label_row_field_only_when_every_open_req_sleeps(self):
+        self.sleep_req("app:a", time.time() + 3600)
+        self.sleep_req("app:b", time.time() + 3600)
+        self.write_req("app:b", "working")                           # one awake REQ: a plain wait
+        self.sleep_req("app:c", time.time() + 3600)
+        self.sleep_req("app:d", time.time() - 5)                     # awake again by time, file unchanged
+        self.write_req("app:e")                                      # never slept
+        sched = types.SimpleNamespace(why=lambda cfg, rp, owner: "limit 6/6")
+        with mock.patch.object(webterm_eurekas, "eureka_sched", sched):
+            st, doc = self.get(f"?repo={self.key}")
+        rows = {r["owner"]: r for r in doc["eurekas"]}
+        self.assertEqual({o: r["asleep"] for o, r in rows.items() if o != None},
+                         {"app:a": True, "app:b": False, "app:c": True, "app:d": False, "app:e": False})
+        self.assertTrue(all(r["state"] == "waiting" for r in rows.values()))
+        self.assertIn("asleep since", rows["app:a"]["waiting"])
+        self.assertEqual(rows["app:d"]["waiting"], "limit 6/6")
+
+    def fake_task(self, rid, status, tid="T-1"):
+        """A task dir listed by the REQ's req.json `tasks` (the only place `req_live` looks); its status: `want`."""
+        from ccbridge import config
+        d = config.tasks_dir() / tid
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "task.json").write_text(json.dumps({"id": tid, "req": rid, "want": status, "repo": self.real}))
+        f = self.home / "eureka" / "reqs" / rid / "req.json"
+        if f.exists():
+            doc = json.loads(f.read_text())
+            doc["tasks"] = sorted(set(doc.get("tasks") or []) | {tid})
+            f.write_text(json.dumps(doc))
+        return tid
+
+    def patch_status(self):
+        p = mock.patch.object(tasks.Task, "status", lambda t: t.data["want"])
+        p.start()
+        self.addCleanup(p.stop)
+
+    def test_live_work_marks_all_four_the_mixed_owner_and_a_job_that_ends(self):
+        a = self.sleep_req("app:a", time.time() + 3600)                  # its worker runs
+        b = self.sleep_req("app:b", time.time() + 3600)                  # only a queued job
+        self.sleep_req("app:c", time.time() + 3600)                      # nothing runs
+        self.write_req("app:d")                                          # never slept: waits for its pane
+        e1 = self.sleep_req("app:e", time.time() + 3600)                 # mixed: one runs, one awake
+        self.write_req("app:e", "working")
+        self.sleep_req("app:f", time.time() + 3600)                      # mixed: asleep + awake -> waiting
+        self.write_req("app:f", "working")
+        self.patch_status()
+        ts = [self.fake_task(a, "running", "t-a"), self.fake_task(b, "queued", "t-b"),
+              self.fake_task(e1, "running", "t-e"), self.fake_task("REQ-99", "running", "t-x")]
+        sched = types.SimpleNamespace(why=lambda cfg, rp, owner: "limit 6/6")
+        with mock.patch.object(webterm_eurekas, "eureka_sched", sched):
+            st, doc = self.get(f"?repo={self.key}")
+            self.fake_task(a, "done", "t-a")                             # a's job ends between two polls
+            st2, doc2 = self.get(f"?repo={self.key}")
+        rows = {r["owner"]: r for r in doc["eurekas"]}
+        self.assertEqual({o: r["mark"] for o, r in rows.items()},
+                         {"app:a": "working", "app:b": "queued", "app:c": "asleep", "app:d": "waiting",
+                          "app:e": "working", "app:f": "waiting"})
+        self.assertEqual(rows["app:a"]["running"], [f"{a} · t-a"])
+        self.assertEqual(rows["app:b"]["running"], [f"{b} · t-b"])        # a queued card names what is queued
+        self.assertEqual(rows["app:c"]["running"], [])
+        self.assertTrue(all(r["state"] == "waiting" for r in rows.values()))       # the state code reads stays
+        self.assertEqual({r["owner"]: r["mark"] for r in doc2["eurekas"]}["app:a"], "asleep")
+        self.assertNotEqual(doc["v"], doc2["v"])
+
+    def test_live_work_queued_row_names_the_task(self):
+        rid = self.sleep_req("app:a", time.time() + 3600)
+        self.patch_status()
+        self.fake_task(rid, "queued", "t-q")
+        sched = types.SimpleNamespace(why=lambda cfg, rp, owner: None)
+        with mock.patch.object(webterm_eurekas, "eureka_sched", sched):
+            st, doc = self.get(f"?repo={self.key}")
+        self.assertEqual((doc["eurekas"][0]["mark"], doc["eurekas"][0]["running"]), ("queued", [f"{rid} · t-q"]))
+
+    def test_live_work_could_not_look_is_never_asleep(self):
+        rid = self.sleep_req("app:a", time.time() + 3600)
+        self.fake_task(rid, "running", "t-1")
+        sched = types.SimpleNamespace(why=lambda cfg, rp, owner: None)
+        with mock.patch.object(webterm_eurekas, "eureka_sched", sched), mock.patch.object(
+                tasks.Task, "status", side_effect=OSError("no")):
+            st, doc = self.get(f"?repo={self.key}")
+        self.assertEqual([r["mark"] for r in doc["eurekas"]], ["waiting"])
+
     def test_rows_shared_two_owners_and_a_waiting_owner_with_reason(self):
         self.live(None, turn=1_700_000_500)
         self.live("repo/p2")
@@ -86,7 +177,7 @@ class EurekaTab(ServerBase):
                          (None, "shared", "exited", None, r1, 1_700_000_500))
         self.assertEqual(sh["launched"], 1_700_000_100)
         self.assertEqual(sh["reqs"], [{"id": r1, "state": "working", "question": "shared question",
-                                       "title": "shared question", "created": "2026-12-11T10:01:00+0100"}])
+                                       "title": "shared question", "created": "2026-12-11T10:01:00+0100", "plan": None}])
         p2 = rows["e:repo/p2"]
         self.assertEqual((p2["owner"], p2["label"], p2["current"]), ("repo/p2", "pane 2", r3))
         self.assertEqual([q["id"] for q in p2["reqs"]], [r2, r3])            # oldest first
@@ -267,6 +358,40 @@ class EurekaTabUI(unittest.TestCase):
         self.assertEqual(out["picked"], [["Eureka3", "#/eureka/mast", "on", "page"], "mast"])
         self.assertEqual(out["back"], ["Eureka3", "#/eureka/mast", "", None])       # the tab keeps the last repo
         self.assertEqual(out["routes"], [["eureka", None, "#/eureka"], ["eureka", "mast", "#/eureka/mast"], ["home", None, "#/"]])
+
+    def test_asleep_label_card_says_asleep_only_by_the_flag(self):
+        out = run_node(EJS + """
+          const a = row({pid: "e:app:a", owner: "app:a", label: "app: a", state: "waiting", launched: null,
+            waiting: "REQ-4 asleep since x, wakes on ci", asleep: true, reqs: [q("REQ-4", "working")]});
+          const b = row({pid: "e:app:b", owner: "app:b", label: "app: b", state: "waiting", launched: null,
+            waiting: "asleep since looks like it but no flag", reqs: [q("REQ-5", "working")]});
+          const t = await boot([a, b, ROWS.carol]);
+          await t.go("#/eureka/mast");
+          return t.ecards().map((c) => c.byClass("ewait").map(txt));
+        """)
+        self.assertEqual(out, [["asleep: REQ-4 asleep since x, wakes on ci"],
+                               ["waiting: asleep since looks like it but no flag"],
+                               ["waiting: memory low: swap free 900 MB < 2048 MB"]])
+
+    def test_live_work_page_marks_counts_and_lines(self):
+        out = run_node(EJS + """
+          const w = row({pid: "e:app:w", owner: "app:w", label: "app: w", state: "waiting", launched: null, mark: "working",
+            running: ["REQ-57 · T2"], waiting: "REQ-57 asleep since x", asleep: true, reqs: [q("REQ-57", "working")]});
+          const u = row({pid: "e:app:u", owner: "app:u", label: "app: u", state: "waiting", launched: null, mark: "asleep",
+            waiting: "REQ-30 asleep since y", asleep: true, reqs: [q("REQ-30", "working")]});
+          const bad = row({pid: "e:app:x", owner: "app:x", label: "app: x", state: "waiting", launched: null, mark: "bogus",
+            waiting: "slot", reqs: [q("REQ-5", "working")]});
+          const t = await boot([w, u, bad, ROWS.shared]);
+          await t.go("#/eureka/mast");
+          return {head: txt(t.page().byClass("elive")[0]), chips: t.ecards().map((c) => txt(c.byClass("echip")[0])),
+            dots: t.ecards().map((c) => c.byClass("tdot")[0].className), waits: t.ecards().map((c) => c.byClass("ewait").map(txt))};
+        """)
+        self.assertEqual(out["head"], "1/6 live · 1 working · 1 asleep · memory ok")
+        self.assertEqual(out["chips"], ["working", "asleep", "waiting", "running"])
+        self.assertEqual(out["dots"], ["tdot s-working", "tdot s-asleep", "tdot s-waiting", "tdot s-running"])
+        self.assertEqual(out["waits"][0], ["working: REQ-57 · T2 (Eureka asleep, wakes when it ends)"])
+        self.assertEqual(out["waits"][1], ["asleep: REQ-30 asleep since y"])
+        self.assertEqual(out["waits"][2], ["waiting: slot"])
 
     def test_cards_show_owner_reqs_state_and_wait_reason(self):
         out = run_node(EJS + """

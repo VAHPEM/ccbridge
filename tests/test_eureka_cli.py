@@ -138,7 +138,9 @@ def test_req_new_discovery_needs_a_locked_goal(env, capsys):
     run(capsys, "goal", "brief", "G-1", "--file", _file(env, "b.md", BRIEF))
     run(capsys, "goal", "lock", "G-1", "--approved-by", "ve", "--words", "ok", "--exit", "research")
     code, out, _ = run(capsys, *base, "--goal", "G-1")
-    assert code == 0 and out.splitlines() == ["REQ-1 created (submitted)", "Eureka pane of repo: running"]
+    lines = out.splitlines()
+    assert code == 0 and lines[:2] == ["REQ-1 created (submitted)", "Eureka pane of repo: running"]
+    assert len(lines) == 3 and "REQ-1 has no plan in its name" in lines[2]
     d = store.read_req("REQ-1")
     assert (d["state"], d["goal"], d["base"], d["budget"]) == ("submitted", "G-1", env.head,
                                                                {"sessions": 6, "usd": 20.0})

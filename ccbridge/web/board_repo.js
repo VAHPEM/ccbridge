@@ -254,7 +254,13 @@
         const row = keyed(el("div", "eur req"), "eu:" + q.id);
         if (q.question) row.setAttribute("title", q.question);
         const use = el("span", "euu", budgetText(q));
-        add(row, el("span", "id", q.id), el("span", "eut", q.kind), eurekaChip(q.state),
+        let chip = eurekaChip(q.state);
+        if (q.sleep) {                       // asleep by design: a neutral chip, its full text on hover
+          chip = el("span", "chip" + (q.sleep.live === "working" ? " t-run" : ""), B.sleepLabel(q.sleep));
+          chip.setAttribute("title", q.sleep.text);
+        }
+        add(row, el("span", "id", (q.plan ? q.plan + ": " : "") + q.id), q.title ? el("span", "eut", q.title) : null,
+          el("span", "eut", q.kind), chip,
           q.verdict ? el("span", "euv", words(q.verdict)) : null, use);
         if (q.waiting_tasks.length) {
           const w = el("span", "euw", "waiting:");

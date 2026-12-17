@@ -289,7 +289,7 @@
   }
   function stateWord(p) {
     if (p.state === "exited") return p.exitCode === null ? "exited" : "exited (" + p.exitCode + ")";
-    return p.state;
+    return p.state === "waiting" && p.mark ? p.mark : p.state;     // an Eureka card with no pane: working | queued | asleep
   }
   /** xterm.js's documented API behind a small interface; null when the library is not loaded. */
   function makeAdapter(win) {

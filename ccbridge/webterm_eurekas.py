@@ -5,10 +5,14 @@ or no Origin, the login cookie, `X-CCB-Token`. With `repo` (a key of the Termina
 {"repo": K, "max", "memory": {"ok": bool|null, "why"}, "eurekas": [row], "v"}; without: the same rows for every
 Terminal repo plus every repo with a live Eureka or open REQs (an app-owned Eureka of a repo never opened in the
 Terminal tab), "repo": null. Row: {"repo": key, "pid": 7|"e:<owner>", "owner", "label", "state": running | exited |
-stopped | waiting, "waiting": reason|null, "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
-(60 chars, after `eureka_sleep.text` of one that sleeps), "created"}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
-input_required and not asleep, or null, "name": the card's title (`eureka_names.name`), "current_label": "REQ-<n>: <title>" of
-`current`, or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
+stopped | waiting, "waiting": reason|null, "asleep": true only where "waiting" is `_asleep`'s reason (every open REQ of the
+owner sleeps; the state stays "waiting"; the page never parses the reason), "mark" (a row with no pane: working | queued |
+waiting | asleep by `req_live`: a sleeping Eureka whose `--req` task or `req bg` run runs is "working", only queued
+jobs "queued", nothing running "asleep", an awake one "waiting"; several REQs: working > queued > waiting > asleep; null
+with a pane), "running" (names of what runs: "REQ-57 · T2", "REQ-57 · run <name>"), "launched", "turn" (epochs|null), "reqs": [{"id", "state", "question"
+(60 chars, after `eureka_sleep.text` of one that sleeps), "title", "created", "plan": `req_plan` short name ("P21", a goal id) or null}] (the owner's open REQs of that repo, oldest first), "current": the REQ working /
+input_required and not asleep, or null, "name": the card's title (`eureka_names.name`), "current_label": "P21: REQ-<n>: <title>" of
+`current` (no "P21: " without a plan or goal), or null}. Rows: every live Eureka pid (`eureka_ids.live`: role.json identity, dir named by it) plus
 every owner with open REQs and no live pid (state "waiting", reason `eureka_sched.why(cfg, repo, owner)`; that
 module is wave 2's: until it lands the reason is null). "v": a hash of the rows (the page skips an equal re-render).
 
@@ -20,7 +24,7 @@ import json
 import os
 from urllib.parse import parse_qs, urlsplit
 
-from . import config, eureka_ids, eureka_names, eureka_sleep, req_titles, termsess
+from . import config, eureka_ids, eureka_names, eureka_sleep, req_live, req_plan, req_titles, termsess
 
 try:
     from . import eureka_sched                     # G-13 wave 2 (the scheduler); absent: no wait reason yet
@@ -110,11 +114,12 @@ def _num(rid):
     return int(tail) if tail.isdigit() else 0
 
 
-def _req_row(r):
+def _req_row(r, plans=None):
     q = (r.get("question") if isinstance(r.get("question"), str) else "")[:QUESTION_MAX]
     sleep = eureka_sleep.text(r)
     return {"id": r["id"], "state": r["state"], "question": f"{sleep} · {q}" if sleep else q,
-            "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None}
+            "title": req_titles.req_title(r), "created": r.get("created") if isinstance(r.get("created"), str) else None,
+            "plan": plans.name(r) if plans else None}
 
 
 def _state(d):
@@ -130,14 +135,16 @@ def _state(d):
     return "stopped" if st.get("state") == "stopped" else "exited"
 
 
-def rows(cfg, key, rp, reqs):
-    """The rows of one repo (key, path); `reqs` = `open_reqs()`; the scheduler gets the real path (as REQs hold)."""
+def rows(cfg, key, rp, reqs, found=None):
+    """The rows of one repo (key, path); `reqs` = `open_reqs()`; the scheduler gets the real path (as REQs hold);
+    `found` = `req_live.scan` of the open REQs (one per answer; None: scanned here)."""
     real, out = os.path.realpath(rp), []
     mine = reqs.get(real, {})
     try:
         rs_all = eureka_names.all_reqs()           # the names' REQs (finished ones too), each read once per change
     except Exception:  # noqa: BLE001 - names then fall back to the labels
         rs_all = []
+    plans = req_plan.Plans(rs_all)                 # one per view: the plan of a REQ (`req_plan`)
     live = eureka_ids.live(key, rp)
     for pid in sorted(live, key=lambda p: (p != eureka_ids.SHARED, str(p))):
         owner = eureka_ids.owner_of_pid(pid)
@@ -147,12 +154,18 @@ def rows(cfg, key, rp, reqs):
             launched = _time(termsess.read_state(d).get("started")) or os.stat(role).st_mtime
         except OSError:
             launched = None
-        out.append(_named(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, [])),
-                          real, owner, rs_all))
+        out.append(_named(_row(key, pid, owner, _state(d), None, launched, _time(act.get("turn")), mine.get(owner, []),
+                          plans), real, owner, rs_all, plans, found))
     for owner, rs in sorted(mine.items(), key=lambda kv: (kv[0] is not None, kv[0] or "")):
         if eureka_ids.of_owner(owner) not in live:
-            out.append(_named(_row(key, eureka_ids.of_owner(owner), owner, "waiting", _asleep(rs) or why(
-                cfg, real, owner), None, None, rs), real, owner, rs_all))
+            sl = _asleep(rs)
+            row = _row(key, eureka_ids.of_owner(owner), owner, "waiting", sl or why(cfg, real, owner), None, None, rs,
+                       plans)
+            row["asleep"] = bool(sl)
+            if found is None:
+                found = req_live.scan([r for o in mine.values() for r in o])
+            row["mark"], row["running"] = req_live.owner_mark(rs, found)
+            out.append(_named(row, real, owner, rs_all, plans, found))
     return out
 
 
@@ -163,19 +176,20 @@ def _asleep(rs):
     return "; ".join(f"{r['id']} {eureka_sleep.text(r)}" for r in rs)
 
 
-def _row(key, pid, owner, state, waiting, launched, turn, rs):
+def _row(key, pid, owner, state, waiting, launched, turn, rs, plans=None):
     cur = next((r["id"] for r in rs if r.get("state") in CURRENT and not eureka_sleep.waits(r)), None)
     return {"repo": key, "pid": pid, "owner": owner, "label": label(owner), "state": state, "waiting": waiting,
-            "launched": launched, "turn": turn, "reqs": [_req_row(r) for r in rs], "current": cur}
+            "launched": launched, "turn": turn, "reqs": [_req_row(r, plans) for r in rs], "current": cur,
+            "asleep": False, "mark": None, "running": []}
 
 
-def _named(row, real, owner, rs_all):
-    """+ "name" (`eureka_names.name`: the card's title) and "current_label" ("REQ-<n>: <title>" of `current`, or
+def _named(row, real, owner, rs_all, plans=None, found=None):
+    """+ "name" (`eureka_names.name`: the card's title) and "current_label" ("P21: REQ-<n>: <title>" of `current`, or
     null); a names failure: the label and no current label (the page then words it itself)."""
     try:
-        row["name"] = eureka_names.name(real, owner, rs_all)
+        row["name"] = eureka_names.name(real, owner, rs_all, found, plans)
         work = next((r for r in rs_all if r.get("id") == row["current"]), None) if row["current"] else None
-        row["current_label"] = eureka_names.req_label(work) if work else None
+        row["current_label"] = req_plan.label(work, plans) if work else None
     except Exception:  # noqa: BLE001 - a GET never fails on a name
         row.setdefault("name", row["label"])
         row["current_label"] = None
@@ -205,7 +219,8 @@ def answer(cfg, key, listed):
         if rp is None:
             return 404, {"error": "unknown repo"}
         repos, repo = [(key, rp)], key
-    out = [row for k, rp in repos for row in rows(cfg, k, rp, reqs)]
+    found = req_live.scan([r for owners in reqs.values() for rs in owners.values() for r in rs])
+    out = [row for k, rp in repos for row in rows(cfg, k, rp, reqs, found)]
     v = hashlib.sha256(json.dumps(out, sort_keys=True).encode()).hexdigest()[:16]
     return 200, {"repo": repo, "max": max_of(cfg), "memory": memory(cfg), "eurekas": out, "v": v}
 

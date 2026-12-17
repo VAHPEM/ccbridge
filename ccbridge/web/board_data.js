@@ -9,6 +9,24 @@
   function reqId(x) { return isStr(x) && REQ_ID_RE.test(x) ? x : null; }
   /** eureka.json -> {goals, reqs, ideas}; null for any other shape (the panel is then hidden). `ideas` and a
    *  goal's `exit` may be missing. Idempotent. */
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  /** A REQ's `sleep` -> {until, text} (until: an ISO date string or null), or null for no sleep and for a malformed one
+   *  (a non-string text, an `until` that is no date); `live`: working | queued | unsure | null. Idempotent. */
+  function normSleep(s) {
+    if (!isObj(s) || !isStr(s.text)) return null;
+    const live = ["working", "queued", "unsure"].includes(s.live) ? s.live : null;     // req_live: what runs meanwhile
+    if (s.until == null) return { until: null, text: s.text, live };
+    return isStr(s.until) && Number.isFinite(new Date(s.until).getTime()) ? { until: s.until, text: s.text, live } : null;
+  }
+  /** "asleep until 19 Dec 06:10" (local time), or "asleep until an event" without `until`. */
+  function sleepLabel(sl) {
+    if (sl.live === "working") return "worker running";
+    if (sl.live === "queued") return "worker queued";
+    if (sl.live === "unsure") return "worker not seen";
+    if (sl.until == null) return "asleep until an event";
+    const t = new Date(sl.until), p2 = (n) => String(n).padStart(2, "0");
+    return `asleep until ${t.getDate()} ${MONTHS[t.getMonth()]} ${p2(t.getHours())}:${p2(t.getMinutes())}`;
+  }
   function normalizeEureka(doc) {
     if (!isObj(doc) || !Array.isArray(doc.goals) || !Array.isArray(doc.reqs)) return null;
     const rows = (list, re) => list.filter((x) => isObj(x) && isStr(x.id) && re.test(x.id) && validProject(x.project));
@@ -17,11 +35,12 @@
       goals: rows(doc.goals, GOAL_ID_RE).map((g) => ({ id: g.id, project: g.project, title: str(g.title) || g.id,
         state: str(g.state) || "unknown", exit: GOAL_EXITS.includes(g.exit) ? g.exit : null })),
       reqs: rows(doc.reqs, REQ_ID_RE).map((r) => ({ id: r.id, project: r.project, kind: str(r.kind),
+        title: str(r.title) || null, plan: isStr(r.plan) && r.plan ? str(r.plan) : null,
         state: str(r.state) || "unknown", verdict: str(r.verdict) || null, question: str(r.question),
         budget: { sessions: count(pair(r.budget).sessions), usd: num(pair(r.budget).usd) },
         usage: { sessions: count(pair(r.usage).sessions) || 0, usd: num(pair(r.usage).usd) || 0 },
         waiting_tasks: (Array.isArray(r.waiting_tasks) ? r.waiting_tasks : []).filter(validRunId),
-        needs_ack: r.needs_ack === true })),
+        needs_ack: r.needs_ack === true, sleep: normSleep(r.sleep) })),
       ideas: rows(Array.isArray(doc.ideas) ? doc.ideas : [], IDEA_ID_RE).filter((i) => IDEA_STATES.includes(i.state))
         .map((i) => ({ id: i.id, project: i.project, text: str(i.text), state: i.state, req: reqId(i.req) })),
     };
@@ -284,6 +303,6 @@
     return { steps, warnings, count };
   }
 
-  Object.assign(B, { normalizeEureka, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, applyDelta, normalizeRuns,
+  Object.assign(B, { normalizeEureka, sleepLabel, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, applyDelta, normalizeRuns,
     normalizeGraph, normDecisions });
 })();

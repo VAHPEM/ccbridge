@@ -653,7 +653,7 @@ class TestHeaders(WebBase):
         self.assertEqual((st, h.get("content-encoding"), h.get("vary")), (200, None, None))
 
     def test_api_unchanged_board_keeps_etag(self):
-        self.task("t-a", status="queued")
+        self.task("t-a", status="queued", created_ts=time.time() - 30)    # not near a whole-minute step of its age
         _, h1, _ = self.req("/api/runs.json")
         time.sleep(0.01)
         _, h2, _ = self.req("/api/runs.json")

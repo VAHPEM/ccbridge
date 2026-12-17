@@ -314,12 +314,12 @@ def ensure_runner(name):
     """A runner for `name` when its queue holds work and none runs (also a batch whose runner died, Mac restart
     included: the new runner re-runs it from the start). Two callers at once: the second runner finds the lock
     held and exits. -> output lines."""
-    from . import stopall
+    from . import pause, stopall
     st = read(name)
     if not needs_runner(st) or not runner_free(name):
         return []
-    if stopall.stopped():                       # Stop all: the queue keeps its work, no runner until Restart all
-        return [f"merge queue {name}: no runner: {stopall.line()}"]
+    if pause.no_merge():                        # Stop all, a pause, an open app: the queue keeps its work, no runner
+        return [f"merge queue {name}: no runner: {stopall.line() or pause.line()}"]
     pid = spawn(name)
     lost = st.get("running")
     ff = (lost or {}).get("ff")

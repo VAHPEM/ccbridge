@@ -42,6 +42,7 @@ from .cli_board import (  # noqa: F401
     cmd_resources, cmd_board, cmd_tick, _tick_baseline, cmd_recover
 )
 from .cli_stopall import cmd_stop_all, cmd_restart_all  # noqa: F401
+from .cli_pause import cmd_pause  # noqa: F401
 from .cli_admin import (  # noqa: F401
     cmd_cleanup, cmd_window_internal, cmd_run_config, cmd_config, cmd_doctor
 )

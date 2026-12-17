@@ -82,10 +82,10 @@ DEFAULTS = {
     # Log tab (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
-    "merge_batch": 3,                   # tasks tested together in one suite run
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
-    "mergeq_restore_wait_max_min": 20,  # mergeq_yield: minutes per boot a new batch waits for a pending pane restore
+    "pause_apps": [], "pause_app_quiet_min": 10,     # pause.py: [{"name", "path"}]: no new work while one is open + min
+    "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120,     # reminders; auto round

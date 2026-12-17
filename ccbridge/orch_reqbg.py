@@ -124,9 +124,9 @@ def gate_control(rid, r, what):
 
 # --- commands ---------------------------------------------------------------------------------------------------------
 def _refuse_stopped():
-    """Nothing starts while ccbridge is stopped (Stop all until Restart all)."""
+    """No run starts while ccbridge is stopped (Stop all until Restart all), paused or held by an open app."""
     from . import stopall
-    stopall.refuse()
+    stopall.refuse(bare=True)
 
 
 def _spawn(rid, name, rec):
@@ -144,7 +144,7 @@ def _spawn(rid, name, rec):
 
 def start(ref, name, argv, cwd=None):
     """`req bg start`. -> the record."""
-    from . import reqbg_proc
+    from . import reqbg_proc, resources
     rid = store.resolve_req(ref)
     r = store.read_req(rid)
     who = gate_start(rid, r)
@@ -173,7 +173,9 @@ def start(ref, name, argv, cwd=None):
         event(rec, "start", who)
         runs[name] = rec
         return dict(rec)
-    rec = store.update_bg(rid, change)
+    with resources.lock():               # as `_resume`
+        _refuse_stopped()
+        rec = store.update_bg(rid, change)
     after(rid, name, "start", who, " ".join(argv)[:120], actor="eureka")
     return rec
 
@@ -188,9 +190,9 @@ def _names(rid, runs, name):
     return sorted(runs)
 
 
-def control(ref, what, name=None, why="", ve_words="", by=None, actor=None):
+def control(ref, what, name=None, why="", ve_words="", by=None, actor=None, shown=None):
     """`req bg pause|resume|stop`; without `name` every run of the REQ. `by` / `actor` given: Stop all's own call
-    (no caller gate). -> [(name, result text)]."""
+    (no caller gate); `shown`: who the lines name instead of `by` (a pause). -> [(name, result text)]."""
     from . import reqbg_proc
     if what not in ("pause", "resume", "stop"):
         raise ValueError(what)
@@ -207,7 +209,7 @@ def control(ref, what, name=None, why="", ve_words="", by=None, actor=None):
     for name in _names(rid, store.read_bg(rid), name):
         if what == "resume":
             try:
-                out.append((name, _resume(rid, name, by, why, ve_words)))
+                out.append((name, _resume(rid, name, by, why, ve_words, shown)))
             except OrchestratorError as e:
                 if not every:            # one named run: its refusal is the answer
                     raise
@@ -221,6 +223,10 @@ def control(ref, what, name=None, why="", ve_words="", by=None, actor=None):
             if st in LIVE:
                 rec["state"] = "pausing" if what == "pause" else "stopping"
                 return st, rec.get("token")
+            from .pause import HOLD_BY
+            if what == "pause" and st == "paused" and by != HOLD_BY and (rec.get("events") or [{}])[-1].get("by") == HOLD_BY:
+                rec["why"] = why        # an open app's hold paused it, now its owner does: not resumed after the app
+                event(rec, what, by, why, ve_words)
             # stop makes a paused run (or one Stop all stopped) final; anything else is left as it is
             stoppable = st == "paused" or (st == "stopped" and rec.get("stopped_by") == STOPALL)
             return (st, rec.get("token")) if what == "stop" and stoppable and by != STOPALL else None
@@ -245,19 +251,19 @@ def control(ref, what, name=None, why="", ve_words="", by=None, actor=None):
             if rec.get("token") != token or rec.get("state") != marked:
                 return rec.get("state")      # P7: resumed / started again meanwhile: that start's record stands
             rec.update(state=final, why=why, stopped_at=now_iso(), stopped_by=STOPALL if by == STOPALL else None)
-            event(rec, what if by != STOPALL else "stopall", by, why, ve_words)
+            event(rec, what if by != STOPALL else "stopall", shown or by, why, ve_words)
         other = store.update_bg(rid, done)
         if other is not None:
             out.append((name, f"not {final}: " + ("it was started again meanwhile" if other == "running" else
                                                    f"another call made it {other} meanwhile")))
             continue
-        after(rid, name, what, by, why, ve_words, actor)
+        after(rid, name, what, shown or by, why, ve_words, actor)
         out.append((name, final + ("" if signalled or was not in LIVE else " (its process was gone already)")))
     return out
 
 
-def _resume(rid, name, by, why, ve_words):
-    from . import reqbg_proc
+def _resume(rid, name, by, why, ve_words, shown=None):
+    from . import reqbg_proc, resources
 
     def change(runs):
         rec = runs[name]
@@ -274,12 +280,14 @@ def _resume(rid, name, by, why, ve_words):
             raise OrchestratorError(f"refused: run {name}'s folder is gone: {rec.get('cwd')}")
         _spawn(rid, name, rec)
         rec.update(why=why, stopped_by=None)
-        event(rec, "restart" if by == RESTARTALL else "resume", by, why, ve_words, pid=rec["pid"])
+        event(rec, "restart" if by == RESTARTALL else "resume", shown or by, why, ve_words, pid=rec["pid"])
         return rec["pid"]
-    pid = store.update_bg(rid, change)
+    with resources.lock():               # the start lock: `pause on` finds the record, or this finds the pause
+        _refuse_stopped()
+        pid = store.update_bg(rid, change)
     if pid is None:
         return "already running"
-    after(rid, name, "resume", by, why, ve_words)
+    after(rid, name, "resume", shown or by, why, ve_words)
     return f"running (pid {pid})"
 
 

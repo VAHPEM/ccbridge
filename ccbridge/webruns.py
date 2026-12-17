@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import billing, config, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
+from . import billing, config, pause, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
@@ -231,9 +231,9 @@ def _cut(s):
     return s if len(s) <= TEXT_MAX else s[:TEXT_MAX - 1] + "…"
 
 
-def needs_of(run, g, t):
+def needs_of(run, g, t, held=None):
     """The items of one open run waiting for someone (Contract B v2 NEED): `who` "ve" only for the decision
-    `ccbridge task ask-ve` flags in task.json `needs_ve`; every other kind is the orchestrator's queue."""
+    `ccbridge task ask-ve` flags in task.json `needs_ve`; every other kind is the orchestrator's queue. `held`: `pause.board_view()`."""
     if not run["open"]:
         return []
     base = {"run": run["id"], "project": run["project"]}
@@ -264,7 +264,7 @@ def needs_of(run, g, t):
     if not any(n["who"] == "orchestrator" for n in out) and (st == "review" or (st in ("plan", "needs_orchestrator") and settled)):
         out.append(dict(base, kind="finish", node=None,
                         text="all problems settled: check the work, then `ccbridge task finish " + run["id"] + "`"))
-    elif st in ("needs_orchestrator", "failed_to_start"):
+    elif st in ("needs_orchestrator", "failed_to_start") and not pause.stops(t["jid"], t["jst"], held):
         why = ""
         if t["jid"]:
             res = read_json(str(config.jobs_dir() / t["jid"] / "result.json")) or {}
@@ -402,7 +402,7 @@ def _runs_doc(root, board, now):
         if run["kind"] == "plan":
             for tid in run["links"].values():
                 member.setdefault(tid, run["id"])
-    runs, helpers, needs = [], {}, []
+    runs, helpers, needs, held = [], {}, [], pause.board_view()
     views = plan_views() if any(run["kind"] == "plan" for run, _, _ in rows) else None
     board.names.start()
     for run, g, t in rows:
@@ -423,7 +423,7 @@ def _runs_doc(root, board, now):
         run["labels"], run["links"] = list(run["labels"]), dict(run["links"])
         runs.append(run)
         helpers[run["id"]] = h
-        needs += needs_of(run, g, t)
+        needs += needs_of(run, g, t, held)
     repos = repos_of(runs, helpers, needs, now, registry())
     ps = {}                               # a project's plans in `names.plans_order`, per folder newest first
     for r in runs:

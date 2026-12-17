@@ -106,8 +106,8 @@ def start_job(x, cfg, by, when):
             return "skipped", f"task {t.id} has run job {lj.id} since"
         if t.status() in tasks.FINAL or t.status() == "running":
             return "skipped", f"task {t.id} is {t.status()}"
-        with orch_trigger.given(TRIGGER, by=str(by), job=x["job"]):
-            job, lines = orchestrator.continue_task(t, cfg, note=NOTE, window=False)
+        with orch_trigger.given(x.get("trigger") or TRIGGER, by=str(by), job=x["job"]):
+            job, lines = orchestrator.continue_task(t, cfg, note=x.get("note") or NOTE, window=False)
         return "started", (f"job {job.id}" if job is not None else "; ".join(lines))
     j = jobs.Job(config.jobs_dir() / x["job"])
     if j.meta.get("kind") != "claude" or not j.meta.get("session_id"):

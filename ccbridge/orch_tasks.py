@@ -5,7 +5,7 @@ import json
 import os
 import time
 
-from . import ab_experiment, billing, config, ext, jobs, ledgerio, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, billing, config, ext, jobs, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from . import watch_round, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
@@ -177,6 +177,9 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
     blocked, full = look()
     if why := orch_reqtasks.start_refusal(d):
         raise OrchestratorError(why)
+    if held := pause.line(cfg):      # paused, or an app of `pause_apps` is open: every task start ends here
+        _queue(t, held)
+        return None, f"queued: {held}"
     if not blocked and not full and watch_round.on():     # it would start: from a new look, not the round's
         with watch_round.anew():
             blocked, full = look()
@@ -205,8 +208,7 @@ def start_task(t, cfg, window=True):
     _mast(t)                     # FAIL CLOSED: before any job exists
     bhome, bpy = beacon_paths(cfg)
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
-    d = t.data
-    wd, run = d["workdir"], d["beacon_run"]
+    wd, run = t.data["workdir"], t.data["beacon_run"]
     with resources.lock():       # the start lock: from the checks until the new job's meta is written
         d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
         job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
@@ -220,8 +222,7 @@ def start_task(t, cfg, window=True):
     try:
         if d.get("worktree") and os.path.isdir(wd):
             # links are removed before a commit (task finish); a task continued after a refused merge needs them back
-            relinked = worktree.link(d["repo"], wd, d.get("linked") or [])
-            if relinked:
+            if relinked := worktree.link(d["repo"], wd, d.get("linked") or []):
                 t.note(f"relinked {', '.join(relinked)} into the worktree")
         note = d.get("pending_note") or ""     # `task continue --note`: for this session, then cleared
         hand = orch_problems.handoff_status(cfg, t)
@@ -260,8 +261,7 @@ def start_task(t, cfg, window=True):
         elif d.get("allow_labhand"):
             warn = _mast_hook("--allow-labhand", "direct_denied_warning", wd) if ext.mast() else None
             out += [warn] if warn else []
-        url = write_graph(cfg, t)
-        if url:
+        if url := write_graph(cfg, t):
             t.update(graph_url=url)
         job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
         pid = jobs.spawn_runner(job)
@@ -376,7 +376,7 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
         t.update(change)
         if added:
             t.note(note)
-    if len(jobs.active_jobs()) >= cfg["max_parallel"]:
+    if len(jobs.active_jobs()) >= cfg["max_parallel"] and not pause.line(cfg):
         _queue(t)
         return trig.log(None, [f"queued: {cfg['max_parallel']} job(s) running (`ccbridge tick` starts it)"])
     return trig.log(*start_task(t, cfg, window=window))

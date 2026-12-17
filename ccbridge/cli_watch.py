@@ -38,7 +38,7 @@ import os
 import sys
 import time
 
-from . import config, eureka_sleep, eureka_store as store, jobtokens, orchestrator, stopall, tasks, termsess, \
+from . import config, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, stopall, tasks, termsess, \
     watch_cursor as wc, watch_round
 
 LINE_MAX = 240
@@ -234,7 +234,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     else:       # `tick_items` left out the --req tasks' items that are Eureka's
         items += orchestrator.eureka_items(cfg, "factory")
     present = {wc.item_key(i, s) for i in items for s in i.get("signals") or ()}   # on the board now
-    halt = stopall.line()                       # Stop all: one line, once per Stop all (tick_items started nothing)
+    halt = stopall.line() or pause.line(cfg)    # Stop all / a pause: one line, once for each (nothing was started)
     if halt:
         present.add(wc.sig_key("stopall", halt))
         entries.append((wc.sig_key("stopall", halt), "sig", _cut(halt)))

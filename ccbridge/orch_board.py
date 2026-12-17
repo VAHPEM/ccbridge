@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, resources, review_need, stopall, stream, tasks, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -151,7 +151,7 @@ def signals(v):
     out = {f"q:{q['id']}" for q in v["questions"]}
     out |= {f"v:{p['id']}" for p in v["pending"]}
     out |= {f"p:{p['id']}" for p in v.get("proposed") or []}
-    if v["status"] != "running":
+    if v["status"] not in ("running", "paused"):
         out.add(f"state:{v['status']}:{v['job']}:{v['error'] or ''}")
     if v.get("usage"):           # one token per wait: tick signals when a job enters it, not while it lasts
         out.add(f"usage:{v['job']}:{int(v['usage']['until'])}")
@@ -252,9 +252,10 @@ def _board_items(cfg, include_done, factory):
     todo, items = [], []
     states = _req_states() if any(t.data.get("req") for t in live) else {}
     eurekas = None                             # computed once, and only if a --req task needs somebody
-    rcache = {}                                # the REQ store, read at most once per board (decision markers)
+    rcache, pview = {}, pause.board_view(cfg)  # the REQ store, read at most once per board (decision markers)
     for t in live:
         v = task_view(cfg, t, held, queued, sts[t.id], info)
+        pause.mark(v, pview)
         v["req_state"] = states.get(v["req"])
         if v.get("usage"):
             limited.append(v)
@@ -288,12 +289,10 @@ def _board_items(cfg, include_done, factory):
     if limited:
         lines.append(usage_warning(limited))
     from .jobstray import summary
-    left = summary()    # pol-rev5 F4: started while a job ran, outside its dir, alive after it: count + where to look
-    lines += [left] if left else []
+    lines += filter(None, [summary()])   # pol-rev5 F4: started while a job ran, outside its dir, alive after it
     lines += rows if show_rows else []
-    for t in orch_quiet.done_rows(fin, include_done):
-        lines.append(f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
-                     f"finished {t.data.get('finished', '')}")
+    lines += [f"  {named(t.id):<34} {sts[t.id]:<18} {os.path.basename(t.data.get('repo') or '')} · "
+              f"finished {t.data.get('finished', '')}" for t in orch_quiet.done_rows(fin, include_done)]
     for j in [j for j in act if show_rows and not j.meta.get("task")]:
         lines.append(f"  (job {j.id} · {j.meta.get('kind')} · {j.status()} · no task)")
     lines.append("")
@@ -377,21 +376,22 @@ def tick_items(cfg, window=True, only=None):
 
 
 def _tick_items(cfg, window, only=None, factory=True):
-    started, extra = [], []
+    started, extra, held = [], [], pause.line(cfg)
+    pause_step.nudge(cfg)
     if factory:
         from .recover import tick_run
         started += tick_run(cfg)            # after a Mac restart: lost jobs resume once (one boot.json read if settled)
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick
-        started += merge_tick()             # a runner for each merge queue with work (a lost batch re-runs)
+        started += [] if held else merge_tick()     # a runner for each merge queue with work (a lost batch re-runs)
         from .orch_auto import auto_round
         more, extra = auto_round(cfg, window)       # REQ-16: config auto_round (off by default); `auto:` items
         started += more
     # a live job waiting for the usage limit: a job started now would hit the same wall, so start none
     limited = usage_waits(cfg)
     wall = digest.usage_text(max((w["usage"] for w in limited), key=lambda u: u["until"])) if limited else None
-    for t in resources.queued_ordered(cfg=cfg):      # the arbiter's order; each start re-checks under the lock
+    for t in [] if held else resources.queued_ordered(cfg=cfg):     # arbiter's order; a start re-checks under the lock
         if t.status() != "queued" or (only is not None and not only(t)):
             continue
         if wall:
@@ -417,7 +417,7 @@ def _tick_items(cfg, window, only=None, factory=True):
     orch_headsup.step(cfg)      # heads-ups between orchestrators: after the starts, outside the lock, never raises
     if factory:
         started += orch_reqtasks.reap_panes(cfg)
-        started += token_audit_step(cfg)             # token audit: at most one step (README "Token audit")
+        started += [] if held else token_audit_step(cfg)     # token audit: at most one step (README "Token audit")
     text, items = board_items(cfg, factory=factory)
     if factory and extra:       # a --req task's `started:` item: the same rule as its attention
         eurekas = _eurekas(_req_states())
@@ -430,7 +430,7 @@ def _tick_items(cfg, window, only=None, factory=True):
     shown = [ln for i in items for ln in (i.get("decisions") or {}).values()]     # tick: each warning's line
     if shown:
         text = text.rstrip("\n") + "".join(f"\n    {ln}" for ln in shown) + "\n"
-    return ("\n".join(started) + "\n\n" if started else "") + text, items + extra + reqs
+    return ("\n".join(([held] if held else []) + started + ["", ""]) if held or started else "") + text, items + extra + reqs
 
 
 # tick only: watch's line is cut at `cli_watch.LINE_MAX`, so the whole action of a req_done does not fit in it

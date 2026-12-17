@@ -242,6 +242,8 @@ def cmd_doctor(args):
     doctor_rows(row)
     _coach_row(cfg, row)
     from .cli_stray import stray_rows
+    from .cli_pause import doctor_row
+    doctor_row(row)
     stray_rows(row)     # pol-rev5 F4: started while a job ran, outside its dir, alive after it ended
     waits = orchestrator.usage_waits(cfg)
     if waits:

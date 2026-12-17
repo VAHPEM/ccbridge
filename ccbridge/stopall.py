@@ -32,7 +32,7 @@ import os
 import sys
 import time
 
-from . import config, launchlog
+from . import config, launchlog, pause
 
 NAME, LOCK, BUSY = "stopall.json", "stopall.lock", "restartall.lock"
 STATES = ("running", "stopping", "stopped", "restarting")
@@ -110,11 +110,11 @@ def stopped():
 
 
 def cutting():
-    """True when running work is cut now: stopped, a Stop now, or a safe stop past its deadline (`halting`)."""
+    """Running work is cut now: stopped, a Stop now, a safe stop past its deadline, a pause / app hold (`halting`)."""
     from . import stopall_safe
     d = read()
-    return d["state"] == "stopped" or d["state"] == "stopping" and (not isinstance(d.get("safe"), dict)
-                                                                     or stopall_safe.expired(d))
+    return d["state"] == "stopped" or pause.line() is not None or d["state"] == "stopping" and (
+        not isinstance(d.get("safe"), dict) or stopall_safe.expired(d))
 
 
 def _hhmm(d):
@@ -137,9 +137,9 @@ def line(expire=False):
             "`ccbridge restart-all` resumes")
 
 
-def refuse():
-    """Raise ccbridge's refusal (OrchestratorError: nothing changed, exit 2) while stopped."""
-    msg = line()
+def refuse(bare=False):
+    """Raise ccbridge's refusal (OrchestratorError: nothing changed, exit 2) while stopped; `bare`: also while paused."""
+    msg = line() or (pause.line() if bare else None)
     if msg:
         from .orch_base import OrchestratorError
         raise OrchestratorError(msg)
@@ -147,11 +147,12 @@ def refuse():
 
 def halting(fn, *a):
     """`fn(*a)` (the merge runner's suite) between two looks at the lock: cut before or after -> Halt (a safe stop
-    lets a running batch finish inside its window: `cutting`)."""
+    lets a running batch finish inside its window: `cutting`); `seq`: a pause that came and ended meanwhile cut it too."""
+    seq = pause.read()["seq"]
     if cutting():
         raise Halt()
     out = fn(*a)
-    if cutting():
+    if cutting() or pause.read()["seq"] != seq:
         raise Halt()
     return out
 
@@ -380,13 +381,15 @@ def restart_all(by, *, dry_run=False):
     """-> {"started": {jobs, panes, merge, vms}, "skipped": [{what, why}], "errors": [str]}. `dry_run`: what it
     would start; changes nothing. During a safe Stop all's wait (`stopping`) it CANCELS that stop: what it stopped
     starts again, what it had not stopped yet runs on ("cancelled": True)."""
-    from . import stopall_safe
+    from . import pause_back, stopall_safe
     p, cfg = _parts(), config.load()
     started, skipped = _empty(), []
     if dry_run:
-        plan, errors = p.plan(read(), cfg)
+        plan, errors = p.plan(pause_back.give(read()), cfg)
+        why = pause.app_hold(cfg) and "an app of pause_apps is open: it starts by itself after it"
+        skipped = [{"what": p.label(k, x), "why": why} for k, x in plan if why and k in pause.KINDS]
         for kind, x in plan:
-            started[kind].append(p.public(kind, x))
+            started[kind] += [] if why and kind in pause.KINDS else [p.public(kind, x)]
         return {"started": started, "skipped": skipped, "errors": errors}
     with _flock(BUSY, block=False) as mine:
         if not mine:
@@ -396,9 +399,10 @@ def restart_all(by, *, dry_run=False):
         def go(d):
             go.cancelled = d["state"] == "stopping"
             d.pop("safe", None)
-            d.update(state="restarting", since=_iso(t), since_ts=t, by=str(by))
-        with stopall_safe.driving(True):           # no safe-stop step in flight: the driver sees `restarting`, ends
+            pause_back.give(d).update(state="restarting", since=_iso(t), since_ts=t, by=str(by))     # a pause ends too
+        with pause_back.handover(), stopall_safe.driving(True):     # no safe-stop step, pause or its start in flight
             seq0 = _seq(_update(go))
+            pause_back.ended()
         plan, errors = p.plan(read(), cfg)
         gone, last, low, when = _empty(), None, None, _iso(t)
         spacing = float(cfg.get("restart_all_spacing_s", SPACING_S))
@@ -406,24 +410,22 @@ def restart_all(by, *, dry_run=False):
             what = p.label(kind, x)
             if stopped():                          # a Stop all came in meanwhile: the rest stays stopped
                 low = low or "Stop all came in while Restart all ran"
-            if low is None and last is not None:
+            held = pause_back.held(kind, cfg)      # an app is open or a new pause: `begin` lists it, nothing starts
+            if low is None and last is not None and not held:
                 _sleep(max(0.0, last + spacing - _now()))
-            if low is None:
+            if low is None and not held:
                 low = _memory(cfg)
-            if low is not None:
+            if low is not None and not held:
                 skipped.append({"what": what, "why": low})
                 continue
             try:
-                state, why = p.start(kind, x, cfg, by, when)
+                state, why = pause_back.begin(p, kind, x, cfg, by, when)
             except Exception as e:  # noqa: BLE001 - one start failing never keeps the others stopped
                 state, why = "failed", f"{type(e).__name__}: {e}"
-            if state == "failed":
-                errors.append(f"{what}: {why}"[:300])
+            if state in ("failed", "kept"):        # kept: not started, not failed (macOS Automation): the next one tries
+                (errors.append(f"{what}: {why}"[:300]) if state == "failed" else skipped.append({"what": what, "why": why}))
                 continue
-            if state == "kept":                    # not started, not failed (macOS Automation): the next one tries
-                skipped.append({"what": what, "why": why})
-                continue
-            gone[kind].append(_ident(x))           # started, or nothing to start: no longer Stop all's to bring back
+            gone[kind].append(_ident(x))           # started, nothing to start or the pause's: not Stop all's any more
             if state == "started":
                 started[kind].append(p.public(kind, x))
                 last = _now()

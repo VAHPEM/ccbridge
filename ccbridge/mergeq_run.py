@@ -15,7 +15,7 @@ import sys
 import time
 import traceback
 
-from . import config, jobs, mergeq, mergeq_yield, orchestrator, resources, stopall, tasks, worktree
+from . import config, jobs, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
 from . import mergeq_patch as mp
 from .orch_base import identity
 
@@ -368,7 +368,7 @@ def main(name):
         finally:
             mergeq.update(name, lambda st: st.update(runner=None))
             os.close(fd)
-        if stopall.stopped() or not mergeq.needs_runner(mergeq.read(name)):
+        if pause.no_merge() or not mergeq.needs_runner(mergeq.read(name)):
             return 0
         start = mergeq.exec_runner(name, stale, start)  # stale: a fresh process; back: not, or exec failed
 
@@ -376,7 +376,7 @@ def main(name):
 def _work(name, start=None):
     mergeq.claim_runner(name)
     run = None
-    while not stopall.stopped():            # Stop all: no batch starts until Restart all
+    while not pause.no_merge():             # Stop all, a pause, an open app of `pause_apps`: no batch starts
         if mergeq.own_code(getattr(run, "ff", None)) or mergeq.code_changed(start):
             return True                     # its batch moved its code, or ccbridge / a plugin changed since start
         cfg = config.load()

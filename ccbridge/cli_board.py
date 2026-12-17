@@ -35,10 +35,10 @@ def cmd_board(args):
 
 
 def _board(args):
-    from . import stopall
+    from . import pause, stopall
     with orch_quiet.view(quiet=not getattr(args, "all", False)):
         text, _ = orchestrator.board(config.load(), include_done=args.done)
-    halt = stopall.line()               # Stop all: one line first
+    halt = stopall.line() or pause.line()               # Stop all / a pause: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
     try:                                # API spend (`billing`): today and 7 days, never the key
@@ -135,8 +135,9 @@ def add_recover_parser(sub):
     g.add_argument("--hold", action="store_true", help="keep this boot's lost jobs and panes stopped")
     g.add_argument("--go", action="store_true", help="clear this boot's hold and guards, start now")
     p.set_defaults(fn=cmd_recover)
-    from .cli_stopall import add_parsers
-    add_parsers(sub)                    # `stop-all`, `restart-all`: right after `recover` in the help
+    from . import cli_pause, cli_stopall
+    cli_stopall.add_parsers(sub)        # `stop-all`, `restart-all`, `pause`: right after `recover` in the help
+    cli_pause.add_parsers(sub)
 
 
 def cmd_recover(args):

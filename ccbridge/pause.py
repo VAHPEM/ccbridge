@@ -1,0 +1,386 @@
+# -*- coding: utf-8 -*-
+"""`ccbridge pause` and the hold while an app of config `pause_apps` is open (prior art: BOINC's `<exclusive_app>`).
+
+- **State** `<home>/pause.json` (0600; atomic writes under `pause.lock`; this module is its one writer) {"paused", "since",
+  "since_ts", "by", "words", "seq", "stopped": {kind: [entry]}, "owed", "app"}. An entry: {"item" (`stopall_parts`' own),
+  "name", "n" (the `seq` that listed it), "why" / "next_ts" after a start that failed}. Kinds: `KINDS` (what `pause`
+  stopped) and "runs" (REQ background runs the app hold paused). "owed": a hold began, so what it queued is started
+  without an orchestrator (`pause_step`). "app": {"name", "path", "open", "since_ts", "seen_ts" (last seen open)}.
+- **`line()`** = why nothing new starts (None: free). Every start path asks it (docs/ARCHITECTURE.md "Pause" lists them):
+  a task is queued with it (`orch_tasks._new_task_job`), a bare job / `req bg` start refused (`refuse`), no merge batch
+  (`no_merge`, `stopall.cutting`), recover and the token audit wait. Panes, the board and VMs are never touched.
+- **`pause(by)`**: the state first, under the start lock (a start past its check has its meta: it is seen), what runs is
+  listed, then stopped through `stopall_parts.stop_everything`; all of it under `pause-on.lock`, so a Continue, a Restart
+  all or a second pause waits until everything is stopped (a "bg" item is noted `stopping` until then, for a pause that
+  is cut off). **`resume(by)`**: the state cleared, then `pause_back`.
+- **The app**: `/bin/ps -axo pid=,comm=` only (the executable's path, NEVER the arguments: a game's hold login tokens),
+  at most every `LOOK_S` per process. A failed `ps` keeps what the last look said. Standard library only."""
+import subprocess
+import sys
+import time
+
+from . import config
+
+NAME, LOCK, ON = "pause.json", "pause.lock", "pause-on.lock"
+KINDS = ("jobs", "bg", "merge")                 # in `pause_back`'s order
+ALL = KINDS + ("runs",)
+LOOK_S, QUIET_MIN, RETRY_S = 10.0, 10, 300.0    # s between two `ps`; config pause_app_quiet_min; a failed start again
+PS = ["/bin/ps", "-axo", "pid=,comm="]
+HOLD_BY = "ccbridge (an app of pause_apps is open)"      # who paused / resumed a REQ run, in its record
+WHY, SHOWN = "paused by hand; it starts again when the pause ends", "the pause"      # a REQ run's record: why, by whom
+_now, _mono = time.time, time.monotonic
+_last = {"t": None, "at": 0.0, "comms": None}   # this process's last look
+
+
+# --- the state file ---------------------------------------------------------------------------------------------------
+def path():
+    return config.home() / NAME
+
+
+def read():
+    """The state, well-formed (a missing or broken file: free, nothing listed). Never writes, never raises."""
+    from .jobs import read_json
+    try:
+        d = read_json(path(), {})
+    except Exception:  # noqa: BLE001 - unreadable: as a missing one
+        d = {}
+    d = d if isinstance(d, dict) else {}
+    st = d.get("stopped") if isinstance(d.get("stopped"), dict) else {}
+    d["stopped"] = {k: [e for e in (st.get(k) if isinstance(st.get(k), list) else [])
+                        if isinstance(e, dict) and isinstance(e.get("item"), dict)] for k in ALL}
+    d["paused"] = d.get("paused") is True
+    d["seq"] = d["seq"] if isinstance(d.get("seq"), int) else 0
+    app = d.get("app")
+    d["app"] = app if isinstance(app, dict) and isinstance(app.get("seen_ts"), (int, float)) else None
+    return d
+
+
+def update(fn):
+    from . import stopall
+    from .stopall_bg import write_private                # 0600: background work's argv / cwd / env
+    with stopall._flock(LOCK):
+        d = read()
+        fn(d)
+        write_private(path(), d)
+        return d
+
+
+def _iso(ts):
+    from . import stopall
+    return stopall._iso(ts) if isinstance(ts, (int, float)) else None
+
+
+def _hhmm(ts):
+    return time.strftime("%H:%M", time.localtime(ts)) if isinstance(ts, (int, float)) else "?"
+
+
+def _log(cfg, text, level="info"):
+    from . import stopall
+    stopall._log(cfg, text, level)
+
+
+# --- the app ------------------------------------------------------------------------------------------------------------
+def apps(cfg):
+    """Config `pause_apps`, the usable entries: {"name", "path"} with an absolute path (an empty one fits everything)."""
+    got = cfg.get("pause_apps")
+    return [a for a in (got if isinstance(got, list) else []) if isinstance(a, dict) and isinstance(a.get("path"), str)
+            and a["path"].startswith("/") and len(a["path"]) > 1]
+
+
+def _quiet_s(cfg):
+    try:
+        return max(0.0, float(cfg.get("pause_app_quiet_min", QUIET_MIN))) * 60.0
+    except (TypeError, ValueError):
+        return QUIET_MIN * 60.0
+
+
+def _ps():
+    """The executable's path of every process, or None: could not look."""
+    try:
+        r = subprocess.run(PS, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    rows = [ln.split(None, 1) for ln in r.stdout.decode("utf-8", "replace").splitlines()]
+    return ([x[1].strip() for x in rows if len(x) == 2] or None) if r.returncode == 0 else None
+
+
+def _look():
+    t = _mono()
+    if _last["t"] is None or t - _last["t"] >= LOOK_S:
+        _last.update(t=t, at=_now(), comms=_ps())
+    return _last["comms"]
+
+
+def _until(app, cfg):
+    """When the hold of a closed app ends."""
+    return float(app["seen_ts"]) + _quiet_s(cfg)
+
+
+def _clock_back(d):
+    """A "last seen" later than now (the clock was set back): now, written once, so the quiet time runs from here."""
+    if d["app"] and d["app"]["seen_ts"] > _now():
+        d["app"]["seen_ts"] = _now()
+
+
+def app_hold(cfg=None):
+    """Look, write down what changed. -> the app's record while it holds new work, else None."""
+    cfg = config.load() if cfg is None else cfg
+    mine, cur = apps(cfg), read()["app"]
+    if not mine and cur is None:
+        return None
+    if cur and cur["seen_ts"] > _now():
+        cur = update(_clock_back)["app"]
+    comms = _look() if mine else []
+    if comms is None:                           # could not look: what the last look said, never "closed"
+        return cur if cur and (cur.get("open") or _now() < _until(cur, cfg)) else None
+    hit = next((a for a in mine if any(c.startswith(a["path"]) for c in comms)), None)
+    if cur is None and hit is None:
+        return None
+    if cur and not hit and not cur.get("open") and mine and _now() < _until(cur, cfg):
+        return cur                              # closed, still quiet time: nothing to write
+    at = min(float(_last["at"]), _now()) if mine else _now()
+    if cur and mine and cur.get("open") and cur["seen_ts"] >= at:
+        return cur                              # seen open after (or at) this process's look: nothing newer to say
+    said = []
+
+    def change(d):
+        a, t = d["app"], _now()
+        if a and not hit and a.get("open") and mine and a["seen_ts"] >= at:
+            return                              # another process saw it open since
+        if hit:
+            if not a or (not a.get("open") and t >= _until(a, cfg)):
+                name = str(hit.get("name") or hit["path"].rstrip("/").rsplit("/", 1)[-1])
+                a = {"name": name[:80], "path": hit["path"], "since_ts": t}
+                d["owed"] = True
+                said.append(f"{a['name']} is open: new jobs, merges and background runs wait until it has been closed "
+                            f"for {_quiet_s(cfg) / 60:g} min")
+            if a.get("path") != hit["path"]:    # another app of the list now holds
+                a = dict(a, name=str(hit.get("name") or hit["path"])[:80], path=hit["path"])
+            d["app"] = dict(a, open=True, seen_ts=at)
+        elif a:
+            a["open"] = False
+            if not mine or t >= _until(a, cfg):
+                d["app"] = None
+                said.append(f"{a.get('name')} is closed: the work that waited for it may start again")
+    d = update(change)
+    for text in said:
+        _log(cfg, text)
+    return d["app"]
+
+
+# --- what every start path asks ---------------------------------------------------------------------------------------
+def line(cfg=None):
+    """The one line why nothing new starts, the same text for a whole pause / hold; None: free."""
+    cfg = config.load() if cfg is None else cfg
+    app = app_hold(cfg)                         # also under a pause by hand: "last seen open" stays true
+    d = read()
+    if d["paused"]:
+        return (f"ccbridge is paused since {_hhmm(d.get('since_ts'))} (by {d.get('by') or '?'}): nothing new starts; "
+                "`ccbridge pause off` continues")
+    if app:
+        return (f"paused since {_hhmm(app.get('since_ts'))} for {app.get('name')}: new work starts by itself once it "
+                f"has been closed for {_quiet_s(cfg) / 60:g} min")
+    return None
+
+
+def refuse():
+    msg = line()
+    if msg:
+        from .orch_base import OrchestratorError
+        raise OrchestratorError(msg)
+
+
+def no_merge():
+    """The merge runner's question: stopped by Stop all, paused or held: no batch starts."""
+    from . import stopall
+    return stopall.stopped() or line() is not None
+
+
+def status():
+    """The contract with the board (docs/ARCHITECTURE.md "Pause"); never raises for a missing / broken state."""
+    try:
+        cfg = config.load()
+        held, d = line(cfg), read()
+        app = d["app"] and {"name": d["app"].get("name"), "open": bool(d["app"].get("open")),
+                            "until": None if d["app"].get("open") else _iso(_until(d["app"], cfg))}
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - a broken config: the state itself is still shown
+        print(f"pause: {type(e).__name__}: {e}", file=sys.stderr)
+        d, app = read(), None
+        held = "ccbridge is paused: nothing new starts; `ccbridge pause off` continues" if d["paused"] else None
+    st = d["stopped"]
+    return {"paused": d["paused"], "since": d.get("since") if d["paused"] else None,
+            "by": d.get("by") if d["paused"] else None, "words": d.get("words") if d["paused"] else None,
+            "stopped": {"jobs": [{"job": e["item"].get("job"), "task": e["item"].get("task"), "name": e.get("name")}
+                                 for e in st["jobs"]],
+                        "merge": [{"repo": e["item"].get("repo"), "name": e.get("name")} for e in st["merge"]],
+                        "bg": [{"name": e.get("name")} for e in st["bg"]]},
+            "app": app, "held": held}
+
+
+def board_view(cfg=None):
+    """What `mark` needs, read once per board: (held, {jobs a pause stopped that start again by themselves})."""
+    try:
+        return line(cfg) is not None, {e["item"].get("job") for e in read()["stopped"]["jobs"] if not e.get("why")}
+    except Exception:  # noqa: BLE001 - the board shows the rest
+        return False, set()
+
+
+def stops(job_id, job_status=None, view=None):
+    """This job starts again by itself (the board's `needs_of` asks nobody to): a pause stopped it, or a restart lost it
+    while new work is held. `view`: `board_view()`, read once per board."""
+    held, stopped = board_view() if view is None else view
+    return job_id in stopped or (held and job_status == "lost")
+
+
+def mark(v, view):
+    """A task the pause stopped (or a restart lost while held) is `paused` on the board, nobody is asked to continue it;
+    a queued one waits for the pause, not for a free slot."""
+    if v["status"] == "needs_orchestrator" and stops(v["job"], v["job_status"], view):
+        v["status"] = "paused"
+    elif view[0] and v["status"] == "queued":
+        v["waiting"] = v["waiting"] or "paused"
+
+
+# --- pause by hand ------------------------------------------------------------------------------------------------------
+def _entry(p, kind, x, n):
+    x = dict(p.public(kind, x, keep=True), **({"stopping": x["stopping"]} if "stopping" in x else {}))
+    name = x.get("name")
+    if kind == "jobs":
+        from . import jobs, tasks
+        try:
+            name = (tasks.resolve(x["task"]).data if x.get("task") else jobs.Job(config.jobs_dir() / x["job"]).meta
+                    ).get("title")
+        except (LookupError, OSError):
+            name = None
+        name = name or x["job"]
+    elif kind == "bg":
+        name = p.label(kind, x)
+    return {"item": x, "name": str(name or "?"), "n": n}
+
+
+def _ident(x):
+    from . import stopall
+    return stopall._key(x)
+
+
+def _key(e):
+    return _ident(e["item"])
+
+
+def _find(p, cfg):
+    found, errors = {}, []
+    for k in KINDS:
+        got, errs = p.find(cfg, only=k)
+        found[k] = list(got.get(k) or [])
+        errors += errs
+    return found, errors
+
+
+def _add(d, p, found):
+    """List `found` (an item listed before: its new entry, so that a Continue under way does not drop it)."""
+    for k in found:
+        new = [_entry(p, k, x, d["seq"]) for x in found[k]]
+        keys = {_key(e) for e in new}
+        d["stopped"][k] = [e for e in d["stopped"][k] if _key(e) not in keys] + new
+
+
+def pause(by, words=None, dry_run=False):
+    """Everything that starts work waits and what runs stops, until `resume`. -> {"counts", "errors", "pause"} (+ "note")."""
+    from . import stopall
+    cfg, p = config.load(), stopall._parts()
+    if dry_run:
+        found, errors = _find(p, cfg)
+        return {"counts": {k: len(found[k]) for k in ("jobs", "merge", "bg")}, "errors": errors, "pause": status()}
+    with stopall._flock(ON):
+        return _pause(p, cfg, by, words)
+
+
+def _ended(p, kind, x, errs):
+    """Its stop found nothing to stop and did not fail: it ended by itself, nothing to bring back. A job another caller
+    stopped meanwhile did not."""
+    if any(e.startswith(p.label(kind, x)) for e in errs):
+        return False
+    from . import jobs
+    return kind != "jobs" or jobs.Job(config.jobs_dir() / x["job"]).status() != "stopped"
+
+
+def _pause(p, cfg, by, words):
+    from . import resources
+    was = []
+
+    def on(d):
+        was.append(d["paused"])
+        if not d["paused"]:
+            t = _now()
+            d.update(paused=True, since_ts=t, since=_iso(t), by=str(by), words=None)
+        d.update(seq=d["seq"] + 1, owed=True, words=str(words)[:500] if words else d.get("words"))
+    with resources.lock():                      # no start is between its check and its meta now: every one is seen
+        update(on)
+    counts, errors, seen = dict.fromkeys(("jobs", "merge", "bg"), 0), [], set()
+    for _ in range(2):                          # twice: a start that raced the first look
+        found, errs = _find(p, cfg)
+        errors += [e for e in errs if e not in errors]
+        found = {k: [x for x in v if (k, _ident(x)) not in seen] for k, v in found.items()}
+        if not any(found.values()):
+            break
+        seen |= {(k, _ident(x)) for k, v in found.items() for x in v}
+        listing = dict(found, bg=[dict(x, stopping=_now()) for x in found["bg"]])
+        update(lambda d, f=listing: _add(d, p, f))       # listed before it is stopped: the Mac may die in between
+        got, errs = p.stop_everything(cfg, found={k: [dict(x, why=WHY, by=SHOWN) if x.get("kind") == "reqbg" else x for x in v]
+                                                  for k, v in found.items()})
+        errors += errs
+        ok = {(k, _ident(x)) for k in KINDS for x in got.get(k) or []}
+        gone = {(k, _ident(x)) for k, v in found.items() for x in v
+                if (k, _ident(x)) not in ok and _ended(p, k, x, errs)}
+
+        def after(d, g=gone):
+            d["stopped"].update({k: [e for e in d["stopped"][k] if (k, _key(e)) not in g] for k in KINDS})
+            for e in d["stopped"]["bg"]:
+                e["item"].pop("stopping", None)
+        update(after)
+        for k in counts:
+            counts[k] += sum(1 for kind, _ in ok if kind == k)
+    note = "paused already" if was[0] else None
+    if not note or any(counts.values()):
+        _log(cfg, f"Pause by {by}: {counts['jobs']} jobs, {counts['merge']} merge batches, {counts['bg']} background runs "
+             "stopped; nothing new starts until Continue" + (f"; {len(errors)} error(s)" if errors else ""),
+             "warn" if errors else "info")
+    return dict({"counts": counts, "errors": errors, "pause": status()}, **({"note": note} if note else {}))
+
+
+# --- continue -----------------------------------------------------------------------------------------------------------
+def listed(d, due=False, kinds=ALL):
+    t = _now()                      # a `next_ts` further away than RETRY_S: the clock was set back, so it is due
+    return [(k, e) for k in kinds for e in d["stopped"][k]
+            if not due or not t < float(e.get("next_ts") or 0) <= t + RETRY_S]
+
+
+def _label(kind, e):
+    return f"{'merge queue ' if kind == 'merge' else ''}{e.get('name')}"
+
+
+def resume(by, dry_run=False):
+    """End the pause by hand, start what it stopped. -> {"started", "waiting", "errors", "pause"} (+ "note")."""
+    from . import pause_back, pause_step, stopall
+    cfg, out = config.load(), {"started": [], "waiting": [], "errors": []}
+    if dry_run:
+        d = read()
+        names = [_label(k, e) for k, e in listed(d, kinds=KINDS)]
+        return dict(out, started=names, pause=status(), **({} if d["paused"] or names else {"note": "not paused"}))
+    with stopall._flock(ON):                    # a pause under way stops everything first, then it ends
+        d = read()
+        if d["paused"]:
+            update(lambda d: d.update(paused=False, owed=True))
+    if not d["paused"] and not listed(d, kinds=KINDS):
+        return dict(out, pause=status(), note="not paused")
+    out = pause_back.bring_back(cfg, by)
+    if d["paused"]:
+        _log(cfg, f"Continue by {by}: {len(out['started'])} started, {len(out['waiting'])} waiting"
+             + (f"; {len(out['errors'])} error(s)" if out["errors"] else ""), "warn" if out["errors"] else "info")
+    pause_step.nudge(cfg)                       # what was queued meanwhile, also without an orchestrator
+    return dict(out, pause=status())
+
+
+def blocked(cfg):
+    from . import stopall
+    return stopall.line() or line(cfg)

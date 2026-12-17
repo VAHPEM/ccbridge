@@ -992,6 +992,18 @@ at most `recover_interrupt_window_s` (600 s) before the boot. The recover pass r
   (not held), re-checking every 30 s for at most `mergeq_restore_wait_max_min` (20) min (then it starts, logged);
   `merge status` says `waiting for pane restore (N pending, up to M min)`; a running batch is never paused.
 
+## Pause, and while a game is open
+
+`ccbridge pause on` stops every running job, the merge queue's batch and background runs at once and keeps new work from
+starting, also after a Mac restart; panes, the board and VMs stay. Tasks asked for meanwhile are queued; `run`, `resume`
+and `req bg start` are refused. `ccbridge pause off` starts again exactly what was stopped, then the queue.
+`ccbridge pause status` says paused, held or free.
+
+The same hold by itself while a program runs: `~/.ccbridge/config.json`
+`"pause_apps": [{"name": "Teamfight Tactics", "path": "/Applications/Teamfight Tactics.app/"}]` (the start of its
+executable's path; arguments are never read). It ends `pause_app_quiet_min` (10) minutes after the app was last open.
+Worker jobs already running go on; a merge batch goes back to the queue, REQ background runs pause and resume.
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode
@@ -1026,6 +1038,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
 | `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
+| `pause on [--ve-words W] [--dry-run]` / `pause off [--dry-run]` / `pause status` | pause all work until `off`, also over a restart (panes, board and VMs stay) / start it again / paused, held by an open app (`pause_apps`) or free |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |

@@ -38,9 +38,9 @@ def pending(cfg):
 
 
 def _stopped():
-    from . import stopall                   # lazy: stopall imports the merge queue
+    from . import pause                     # lazy: it imports the merge queue
     try:
-        return stopall.stopped()
+        return pause.no_merge()
     except Exception:  # noqa: BLE001 - unreadable lock: the runner's own check decides
         return False
 

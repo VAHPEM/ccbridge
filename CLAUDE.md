@@ -14,9 +14,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 |---|---|
 | `__init__.py` / `__main__.py` | `__version__` / `python -m` |
 | `cli.py` | facade: `main` (exit 1 failed/2 refused/3 running), re-exports `cli_*` |
-| `cli_parser.py` | `build_parser`: every command's argparse, help order |
+| `cli_parser.py` | `build_parser`: argparse, help order |
 | `cli_base.py` | helpers |
-| `cli_jobs.py` | single jobs and job readers |
+| `cli_jobs.py` | single jobs, readers |
 | `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
@@ -27,7 +27,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
 | `cli_autostart.py` | `serve`, `autostart` (login LaunchAgent) |
 | `orchestrator.py` | facade: every `orch_*` name |
-| `orch_base.py` | shared: errors, `refuse_inside_worker`, `ledger_op` |
+| `orch_base.py` | `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | lifecycle |
 | `orch_finish.py` / `orch_trailers.py` | finish, abandon, teardown / trailers |
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` | plans, config, decisions; orphans, adopt/next/handoff |
@@ -37,12 +37,12 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_review.py`/`cli_review.py`/`review_check.py`/`review_snap.py`/`review_need.py`/`review_delta.py` | `review *` |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` | REQ-16: auto round / logged `continue` / verify lint |
 | `resources.py` | `--hold` resources, THE start lock `lock()`, `arbiter_order` |
-| `tasks.py` | task dossier (`task.json`, spec, checklist), locked updates |
+| `tasks.py` | task dossier (`task.json`, spec, checklist) |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
 | `boardserver.py` | `ensure_server`: LaunchAgent/direct |
 | `proctree.py` | kills helper trees |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
-| `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` | Stop/Restart all |
+| `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `cli_pause.py` | Stop/Restart all, pause |
 | `worktree.py` | git: commit, merge, backups |
 | `graphserver.py` | board server: `/`, `/web/*`, `/api/*` |
 | `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | Terminal: PTY host, DEC modes, WebSocket, last frame |

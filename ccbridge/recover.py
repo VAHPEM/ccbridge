@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 
-from . import bootinfo, config, stopall, tasks
+from . import bootinfo, config, pause, stopall, tasks
 from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
@@ -124,7 +124,9 @@ def run(cfg=None, source="cli", dry_run=False):
     bt = bootinfo.boot_ts()
     if bt is None:
         return ["recover: boot time unknown (sysctl failed): nothing done"] if source == "cli" else []
-    if source in ("tick", "watch") and settled(bootinfo.read(), bt):
+    if source in ("tick", "watch", "step") and settled(bootinfo.read(), bt):
+        return []
+    if source in ("tick", "watch") and pause.line(cfg):      # held: the round says so once; `pause_step` comes back
         return []
     if dry_run:
         return _dry(cfg, bt)
@@ -202,6 +204,8 @@ def _gate(cfg, bt, source, resumed):
     -> why or None."""
     t0 = _now()
     while True:
+        if held := pause.line(cfg):         # also with --go, and when it began during this wait
+            return held
         d, t = bootinfo.read(), _now()
         why, go = hold_state(d, bt, t)
         wait = POLL_S
@@ -361,7 +365,7 @@ def board_items(ts=None):
                 hold = w.split(":")[0]
                 out.append(_item("waits", f"{e['task']}:{hold}", f"recover:waits:{e['task']}:{hold}:{int(bt)}",
                                  f"{e['task']}: waits for {hold} ({w[len(hold) + 2:]}) before resuming"))
-            elif not w.startswith(("hold window", "spacing")):
+            elif not w.startswith(("hold window", "spacing", "paused since", "ccbridge is paused")):
                 guards.add(w.split(";")[0])
         if guards:
             g = "; ".join(sorted(guards))

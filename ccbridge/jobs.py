@@ -254,7 +254,7 @@ class Job:
 
 
 def new_job(title, kind, **meta):
-    stopall.refuse()            # Stop all: no job of any kind starts until Restart all
+    stopall.refuse(bare=not meta.get("task"))     # Stop all: no job of any kind; a pause: no bare job (a task queues)
     root = config.jobs_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     base = time.strftime("%Y%m%d-%H%M%S") + "-" + slug(title)

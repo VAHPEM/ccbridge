@@ -230,10 +230,16 @@ def on_copy(demo, tree):
             f'{{ rm -rf "$c"; exit 2; }}; {shlex.quote(demo)} "$c"; r=$?; rm -rf "$c"; exit $r')
 
 
+# sh, run inside the candidate when the check runs: $py = its .venv / venv python that can run pytest, else python3
+REPO_PYTHON = ("py=python3; for v in .venv venv; do "
+               "if $v/bin/python -m pytest --version >/dev/null 2>&1; then py=$v/bin/python; break; fi; done")
+
+
 def verify_cmd(demo, tests):
     cmd = f"( {on_copy(demo, CANDIDATE)} ) | grep -q '^FIXED'"
     if tests:
-        cmd += f" && cd {CANDIDATE} && python3 -m pytest -q -p no:cacheprovider " + " ".join(map(shlex.quote, tests))
+        cmd += (f" && cd {CANDIDATE} && {{ {REPO_PYTHON}; $py -m pytest -q -p no:cacheprovider "
+                + " ".join(map(shlex.quote, tests)) + "; }")
     return cmd
 
 

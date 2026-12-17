@@ -1755,3 +1755,6 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** in review: with a full disk the watch printed an error line instead of the event.
 - **Now:** `File.claim` answers that round from memory (`test_owner_eureka_cursor_write_failure_still_prints`): a repeat
   is cheaper than a lost event.
+- **Trap:** a generated check that fails because of its interpreter looks like a good "fails on the base" check:
+  `review apply` ran named tests with the system `python3`, which cannot collect them in a repo with its own venv, so
+  no candidate could pass. Now the check picks the interpreter when it runs (`test_rl_repo_python_own_environment`).

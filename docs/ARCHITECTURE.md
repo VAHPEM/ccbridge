@@ -542,7 +542,8 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   spec's excludes; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check`,
   `DEMO_TIMEOUT` 600 s, its process group killed): `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
   <title>`, rationale from `F<n>.md`, verify `<demo copy> <rsync copy of "${BEACON_CANDIDATE:-$PWD}"> | grep -q '^FIXED'` then
-  `python3 -m pytest` of its named tests in the candidate; `add_problem`'s pre-run must see it fail now; logged in
+  `-m pytest` of its named tests in the candidate, by its `.venv/bin/python`, else `venv/bin/python`, if that one can
+  run pytest, else `python3` (chosen when the check runs); `add_problem`'s pre-run must see it fail now; logged in
   decisions.md); otherwise listed as not reproduced, no problem; a skipped one is recorded with its why. Each handled
   finding is recorded at once (a crash leaves the applied ones applied; an `add_problem` failure is reported and
   retried by the next apply; a problem already in the ledger under the finding's title, e.g. partly added when the

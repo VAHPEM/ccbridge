@@ -193,6 +193,41 @@ class TestReviewApply(ReviewBase):
         (tree / "tests" / "test_t.py").write_text("def test_a():\n    assert True\n")
         self.assertEqual(run(), 0)
 
+    def _picked(self, envs, code=0):
+        """Run verify_cmd's check in a candidate (a space in its path) with stub interpreters. envs: {dir: has
+        pytest}; "python3" comes from PATH. -> (which of them ran the named test, the check's exit code)."""
+        root = Path(self.tmp, f"pick{len(list(self.tmp.glob('pick*')))}")
+        cand, log = root / "cand dir", root / "ran"
+        cand.mkdir(parents=True)
+
+        def stub(path, name, has):
+            path.parent.mkdir(parents=True)
+            run = f'[ "$3" = --version ] && exit 0; echo {name} >> "{log}"; exit {code}' if has else "exit 1"
+            path.write_text(f"#!/bin/sh\n{run}\n")
+            path.chmod(0o755)
+        for env, has in envs.items():
+            stub(cand / env / "bin" / "python", env, has)
+        stub(root / "path" / "python3", "python3", True)
+        demo = root / "F1_demo.sh"
+        demo.write_text(NOT_REPRO)
+        demo.chmod(0o755)
+        r = subprocess.run(["/bin/sh", "-c", verify_cmd(str(demo), ["tests/test_t.py::test_a"])], cwd=str(root),
+                           env=dict(os.environ, BEACON_CANDIDATE=str(cand),
+                                    PATH=f"{root / 'path'}{os.pathsep}{os.environ['PATH']}"), capture_output=True)
+        return log.read_text().split() if log.exists() else [], r.returncode
+
+    def test_rl_repo_python_own_environment(self):
+        self.assertEqual(self._picked({".venv": True}), ([".venv"], 0))
+        self.assertEqual(self._picked({"venv": True}), (["venv"], 0))
+        self.assertEqual(self._picked({".venv": True, "venv": True}), ([".venv"], 0))
+        self.assertEqual(self._picked({".venv": True}, code=3), ([".venv"], 3))        # the tests' exit code
+
+    def test_rl_repo_python_none_or_without_pytest(self):
+        self.assertEqual(self._picked({}), (["python3"], 0))
+        self.assertEqual(self._picked({}, code=3), (["python3"], 3))
+        self.assertEqual(self._picked({".venv": False}), (["python3"], 0))
+        self.assertEqual(self._picked({".venv": False, "venv": True}), (["venv"], 0))
+
     def test_rl_apply_not_reproduced_only_lists(self):
         impl, rev = self.reviewed([finding("F1")], demos={"F1": NOT_REPRO})
         jobs_before = len(impl.data["jobs"])

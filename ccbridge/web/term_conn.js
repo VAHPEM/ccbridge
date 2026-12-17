@@ -66,14 +66,21 @@
       setMsg(p, "Connection lost; reconnecting in " + Math.max(1, Math.round(d / 1000)) + " s.");
       p.timer = env.setTimeout(() => { p.timer = null; reconnect(p); }, d);
     }
-    /** After a dropped socket: the pane's state again (the board server may have restarted), a start when the
-     *  server no longer has it (an exited pane stays exited), then a new socket. */
+    /** After a dropped socket: the pane's state again (the board server may have restarted), a start when it does not
+     *  run (an exited pane stays exited; one closed elsewhere loses its card, never a start), then a new socket. */
     async function reconnect(p) {
       if (!alive(p)) return;
-      let st;                                        // an Eureka card: its row of the Eureka tab's list (A.eurekaState)
-      try { st = p.def.kind === "eureka" ? await A.eurekaState(p) : paneState(normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key))), p.def.pane); }
-      catch (e) { if (alive(p)) scheduleReconnect(p); return; }
+      let st, gone = false;                          // an Eureka card: its row of the Eureka tab's list (A.eurekaState)
+      try {
+        if (p.def.kind === "eureka") st = await A.eurekaState(p);
+        else {
+          const list = normalizePanes(await api("GET", "/api/term/panes?repo=" + encodeURIComponent(p.key)));
+          st = paneState(list, p.def.pane);
+          gone = p.def.kind === "claude" && !list.some((x) => x.pane === p.def.pane);
+        }
+      } catch (e) { if (alive(p)) scheduleReconnect(p); return; }
       if (!alive(p) || p.busy) return;
+      if (gone) { A.removePane(p); return; }
       if (st.state === "exited") { p.state = "exited"; p.exitCode = st.exit_code; setMsg(p, ""); A.paint(p); return; }
       if (st.state !== "running" && p.def.kind === "eureka") { p.state = st.state; setMsg(p, ""); A.paint(p); return; }  // ccbridge's
       if (st.state !== "running" && p.def.kind === "shell") { A.removePane(p); return; }   // stopped meanwhile: only "+" starts one
@@ -242,6 +249,7 @@
         await api("POST", "/api/term/start", { repo: p.key, pane: p.def.pane, fresh: !!fresh });
         if (!alive(p)) return false;
         p.state = "running";
+        p.known = true;
         p.exitCode = null;
         setMsg(p, "");
         p.started = undefined;

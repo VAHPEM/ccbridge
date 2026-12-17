@@ -471,8 +471,8 @@ menu; so does a click outside it. The view splits by itself: **1 pane** fills th
 (one Terminal + 3 Claude Code): a choice at its limit is greyed out and says why, and **+** itself is when neither
 is possible. The Terminal's card shows only while its shell runs: **Stop** (or **x**, which asks first) ends it and
 removes the card; after `exit` the card stays with its last output until you close it or leave the repo. A shell
-that was already running before this change stays until you stop it. An **Eureka** pane can appear besides them (see "Eureka" below). Claude Code 2 and 3 have a **x** in their header: it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
-forgets it (its number becomes free again) and the layout shrinks back. Every layout change resizes the terminals to
+that was already running before this change stays until you stop it. An **Eureka** pane can appear besides them (see "Eureka" below). Every Claude Code pane, the first included, has a **x** in its header while the repo has another one (the last one cannot be closed): it asks first (in the page; the question names a model / effort choice that goes with the pane), then stops that pane,
+forgets it (its number becomes free again: **+** takes the lowest free one) and the layout shrinks back. Every layout change resizes the terminals to
 fit. Opening the repo again shows every Claude Code pane 1-3 that runs or has exited and was not closed with **x**.
 (Panes 4-6 from the older six-tab layout are not shown and the server refuses to start them; one still running when
 the repo opens is stopped, and a one-line notice beside the repo's name says so, with a **Stop** button if the stop

@@ -8,7 +8,7 @@
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { stateWord, paneState, normalizePanes, ctxLevel, fmtTokens, CTX_TIP, cards, layoutClass, MODELS, EFFORTS,
-    NOT_INSTALLED, isStr } = L;
+    NOT_INSTALLED, isStr, closable } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -60,6 +60,21 @@
       p.ctxEl.className = "tctx" + (lv ? " " + lv : "") + (text ? "" : " hidden");
       p.ctxEl.setAttribute("title", tip);
     }
+    /** The header's x, in place only while the pane can be closed: a Claude pane needs another one, a card here or a
+     *  pane the server lists (`S.listed`). The server enforces the rule; an Eureka card has none. */
+    function paintClose(p) {
+      if (!p.bClose) return;
+      const on = closable(p.def.pane, S.listed.concat(S.panes.map((q) => q.def.pane)));
+      if (on && !p.bClose.parentNode) p.hd.append(p.bClose);
+      else if (!on && p.bClose.parentNode) p.hd.removeChild(p.bClose);
+    }
+    /** No card: why (the list is being read, could not be, or no shown pane is open). */
+    function paintNote(empty) {
+      if (!S.note) S.note = el("div", "tempty");
+      S.note.textContent = S.ready ? "No pane is open: + adds one." : S.readErr || "Loading…";
+      if (empty && S.note.parentNode !== S.grid) S.grid.append(S.note);
+      else if (!empty && S.note.parentNode) S.note.parentNode.removeChild(S.note);
+    }
     /** The layout: the cards `cards()` shows (the shell's card is only hidden, its pane untouched), grid class by
      *  their count (n2 / n3 / n4), a maximized pane alone; "+" state; every shown terminal refit. */
     function paintGrid() {
@@ -74,6 +89,8 @@
         p.bMax.textContent = on ? "Restore" : "Maximize";
         p.bMax.setAttribute("aria-label", (on ? "restore " : "maximize ") + p.def.title);
       }
+      for (const p of S.panes) paintClose(p);
+      paintNote(!shown.length);
       paintPlus();
       for (const p of S.panes) if (shown.includes(p.def.pane)) scheduleFit(p);
     }
@@ -99,7 +116,7 @@
     async function onNew(p) {
       if (p.busy) return;
       if (p.state === "running") {
-        if (!(await ask("Stop " + p.def.title + " and start a new conversation?", "New conversation")) || !alive(p)) return;
+        if (!(await ask("Stop " + p.def.title + " and start a new conversation?", "New conversation", p)) || !alive(p)) return;
         if (p.busy || !(await doStop(p)) || !alive(p)) return;
       }
       if (await doStart(p, true)) reattach(p);
@@ -111,14 +128,14 @@
       if (p.term) p.term.focus();
     }
     async function onClose(p) {
-      if (p.busy || !alive(p) || !p.bClose) return;
+      if (p.busy || !alive(p) || !p.bClose || !p.bClose.parentNode) return;
       const sh = p.def.kind === "shell";
       const lost = [["model", p.model], ["effort", p.effort]].filter((x) => x[1]);       // Close drops them
       const gone = lost.length ? " Its " + lost.map((x) => x[0] + " choice (" + x[1] + ")").join(" and ")
         + (lost.length > 1 ? " are" : " is") + " forgotten." : "";
       const text = sh ? "Close Terminal? Its shell and everything it runs are stopped."
         : "Close " + p.def.title + "? Its session is stopped and the layout shrinks." + gone;
-      if (!(sh && p.state !== "running") && (!(await ask(text, "Close")) || !alive(p) || p.busy)) return;   // an ended shell: at once
+      if (!(sh && p.state !== "running") && (!(await ask(text, "Close", p)) || !alive(p) || p.busy)) return;   // an ended shell: at once
       p.busy = true;
       if (p.timer !== null) { env.clearTimeout(p.timer); p.timer = null; }
       closeWs(p);
@@ -142,7 +159,7 @@
       const v = sel.value === "default" ? null : sel.value;
       const before = p[what];
       const n = ++p.choices;
-      if (S.dlg && S.dlg.owner === p) S.dlg.done(false);    // an open restart question of this pane is outdated
+      if (S.dlg && S.dlg.owner === p) S.dlg.done(false);    // an open question of this pane is outdated
       p[what] = v;
       const body = { repo: p.key, pane: p.def.pane, model: p.model, effort: p.effort };
       const post = () => api("POST", "/api/term/prefs", body);
@@ -171,8 +188,7 @@
       if (s ? s.effort !== p.effort : what === "effort") parts.push(p.effort ? "effort " + p.effort : "the default effort");
       if (p.hint) p.hint.className = "thint hidden";
       const asked = p.startSeq;
-      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart");
-      S.dlg.owner = p;
+      const answer = ask("Restart " + p.def.title + " with " + parts.join(" and ") + "? The conversation continues.", "Restart", p);
       const ok = await answer;
       if (!alive(p) || n !== p.choices) return;
       if (p.state !== "running") { showHint(p, word + " saved: applies at the next start."); return; }   // it ended meanwhile
@@ -198,7 +214,7 @@
       return s;
     }
     function buildPane(def, key, gen) {
-      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, checking: false, rules: null, ws: null, view: null, opened: false, retries: 0, seq: 0,
+      const p = { def, key, gen, state: "stopped", exitCode: null, busy: true, known: false, checking: false, rules: null, ws: null, view: null, opened: false, retries: 0, seq: 0,
         timer: null, fitTimer: null, term: null, offData: null, ro: null, last: null, dead: false, follow: null, px: null,
         model: null, effort: null, ctx: null, today: 0,
         started: undefined, startSeq: 0, choices: 0, pending: 0, saving: Promise.resolve() };
@@ -242,10 +258,9 @@
         hd.append(p.bMax);
       }
       p.hd = hd;
-      if (def.pane !== 1 && def.kind !== "eureka") {   // the extra panes close (1 always stays; Eureka: ccbridge)
+      if (def.kind !== "eureka") {               // put into the header by paintClose (Eureka: ccbridge closes it)
         p.bClose = button("tx", "×", "close " + def.title, () => { onClose(p); });
         p.bClose.setAttribute("title", "Close " + def.title);
-        hd.append(p.bClose);
       }
       p.msg = el("div", "tmsg hidden");
       p.msg.setAttribute("role", "status");
@@ -258,6 +273,7 @@
     }
     /** A pane into S.panes and its card into the grid, both in pane order; the layout follows the count. */
     function addPane(p) {
+      S.paneSeq++;
       const after = S.panes.find((q) => q.def.pane > p.def.pane) || null;
       S.panes.splice(after ? S.panes.indexOf(after) : S.panes.length, 0, p);
       S.grid.insertBefore(p.card, after ? after.card : null);
@@ -295,7 +311,10 @@
     }
     function removePane(p) {
       dispose(p);
+      if (S.dlg && S.dlg.owner === p) S.dlg.done(false);   // its question went with it (closed elsewhere)
+      S.paneSeq++;                                    // a list read before this is outdated (term_poll.syncPanes)
       S.panes = S.panes.filter((q) => q !== p);
+      S.listed = S.listed.filter((n) => n !== p.def.pane);
       if (p.card.parentNode) p.card.parentNode.removeChild(p.card);
       if (S.max === p.def.pane) S.max = null;
       paintGrid();
@@ -336,6 +355,6 @@
 
     // the Eureka tab (eureka_tab.js) replaces this; the Terminal tab has no Eureka card
     const onEurekaRestart = () => {};
-    Object.assign(A, { onEurekaRestart, paintName, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintGrid });
+    Object.assign(A, { onEurekaRestart, paintName, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintClose, paintGrid });
   });
 })();

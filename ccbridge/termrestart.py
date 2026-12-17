@@ -315,8 +315,8 @@ def after_rename(stopped, spellings, dest):
             asked = _asked(d)
             armed = pane and any((p / REARM).exists() for p in (d, termsess.pane_path(key, pane)))
             spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked)} if armed else None
-            got = termsess.start(nk, dest, pane, prelude=termsess.replay(nk, pane) + _sep(reason, "in the new path"),
-                                 restart=spec, asked=asked)
+            old = termsess.replay(nk, pane) + _sep(reason, "in the new path")
+            got = termsess.start(nk, dest, pane, prelude=old, restart=spec, asked=asked)
         except Exception as e:  # noqa: BLE001 - one pane failing must not keep the others stopped
             got = f"{type(e).__name__}: {e}"
         if pane:

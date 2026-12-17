@@ -331,7 +331,7 @@ class Panes(unittest.TestCase):
         """)
         self.assertEqual(out["titles"], ["Terminal", "Claude Code 1", "Claude Code 2", "Claude Code 3"])
         self.assertEqual(out["buttons"][0], ["Start", "Stop", "Maximize", "×"])
-        self.assertEqual(out["buttons"][1], ["Copy /compact", "Start", "Stop", "New conversation", "Maximize"])
+        self.assertEqual(out["buttons"][1], ["Copy /compact", "Start", "Stop", "New conversation", "Maximize", "×"])
         self.assertEqual(out["selects"], [0, 2, 2, 2])
         # panes 0 and 1 run (1 was restarted); 2 (stopped) and 3 (running) were left as they were
         self.assertEqual([s[1] for s in out["states"]], ["running", "running", "stopped", "running"])
@@ -445,13 +445,13 @@ class SplitLayout(unittest.TestCase):
                   starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
         """)
         self.assertEqual(out["three"]["layout"], "tgrid n3")              # Terminal left, Claude 1 / 2 stacked right
-        self.assertEqual(out["three"]["split"], [["pane0", "tcard tterm", True], ["pane1", "tcard", False], ["pane2", "tcard", True]])
+        self.assertEqual(out["three"]["split"], [["pane0", "tcard tterm", True], ["pane1", "tcard", True], ["pane2", "tcard", True]])
         self.assertEqual(out["three"]["start"], {"repo": "mast", "pane": 2, "fresh": False})
         self.assertEqual(out["three"]["ws"], "pane=2")
         self.assertTrue(out["three"]["focused"])
         self.assertIsNone(out["three"]["plus"])
         self.assertEqual(out["four"]["layout"], "tgrid n4")               # 2x2
-        self.assertEqual(out["four"]["split"], [["pane0", True], ["pane1", False], ["pane2", True], ["pane3", True]])
+        self.assertEqual(out["four"]["split"], [["pane0", True], ["pane1", True], ["pane2", True], ["pane3", True]])
         self.assertEqual(out["four"]["plus"], "")                         # at most 4 panes (Terminal + 3 Claude)
         self.assertEqual((out["after"], out["xterms"]), (4, 4))
         self.assertEqual(out["starts"], [1, 2, 3])
@@ -640,8 +640,8 @@ class SplitLayout(unittest.TestCase):
           return {held, during, after, cards: t.split().map((x) => x.k), xterms: t.xt().length, live: t.liveX().length,
                   starts: t.ts.log.filter((l) => l.path === "/api/term/start").map((l) => l.body.pane)};
         """)
-        self.assertEqual(out["held"], ["", 1])
-        self.assertEqual(out["during"], ["pane1"])              # the shell once the list says it runs
+        self.assertEqual(out["held"], ["", 0])
+        self.assertEqual(out["during"], [])                     # no card before the list (pane 1 may be closed)
         self.assertEqual(out["after"], {"cards": ["pane0", "pane1", "pane2"], "plus": None, "xterms": 3})
         self.assertEqual(out["cards"], ["pane0", "pane1", "pane2", "pane3"])
         self.assertEqual((out["xterms"], out["live"]), (4, 4))

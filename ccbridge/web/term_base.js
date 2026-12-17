@@ -34,7 +34,7 @@
   }
   const PLUS_KINDS = [["claude", "Claude Code"], ["shell", "Terminal"]];
   const PLUS_FULL = "Every pane is open (Terminal and " + MAX_SHOWN + " Claude Code): close one first";
-  const AUTOSTART = [1];                 // opening a repo starts these (when not running); the rest only via "+"
+  const AUTOSTART = [1];                 // opening a repo starts these (when listed and not running); the rest only via "+"
   const PANES = AUTOSTART.map(paneDef);
   const MODELS = ["default", "opus", "sonnet", "haiku", "fable"];
   const EFFORTS = ["default", "low", "medium", "high", "xhigh", "max"];
@@ -219,10 +219,10 @@
     return !b ? "" : b === "waiting for Ve's answer" ? "it waits for your answer"
       : b === "process list unavailable" ? "the process list could not be read, so a command may be running" : b;
   }
-  /** The server's pane list -> entries for pane 1 and every other listed pane (0, 2..6; never 7: the Eureka tab's), in
-   *  pane order. */
+  /** The server's pane list -> entries of the listed panes (0..6; never 7: the Eureka tab's), in pane order; pane 1 too
+   *  when no Claude pane is listed (a closed pane 1 is not: another one exists then, termclose.listed). */
   function normalizePanes(j) {
-    const by = new Map(AUTOSTART.map((n) => [n, blankPane(n)]));
+    const by = new Map();
     for (const x of (j && Array.isArray(j.panes) ? j.panes : []).slice(0, 64)) {
       if (!x || !Number.isInteger(x.pane) || x.pane < 0 || x.pane > MAX_CLAUDE) continue;
       const e = { pane: x.pane, state: STATES.includes(x.state) ? x.state : "stopped",
@@ -238,6 +238,7 @@
       }
       by.set(x.pane, e);
     }
+    if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));
     return Array.from(by.values()).sort((a, b) => a.pane - b.pane);
   }
   /** The panes answer's `plan_labels` (termpoll.plan_labels, names.plans_order): [{id, label}], at most 200, or null. */
@@ -246,6 +247,8 @@
     return j.plan_labels.filter((x) => x && isStr(x.id) && x.id && x.id.length <= 128 && isStr(x.label) && x.label)
       .slice(0, 200).map((x) => ({ id: x.id, label: str200(x.label) }));
   }
+  /** Pane `n` can be closed: the shell always, a Claude pane while another one is in `nums` (the server decides). */
+  function closable(n, nums) { return n === 0 || nums.some((m) => m !== n && m > 0 && m <= MAX_CLAUDE); }
   function paneState(list, n) { return list.find((x) => x.pane === n) || blankPane(n); }
   function fmtTokens(n) {
     if (!Number.isFinite(n) || n < 0) return "";
@@ -339,6 +342,6 @@
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
-  Object.assign(L, LOGIC, { LOGIC, planLabels, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+  Object.assign(L, LOGIC, { LOGIC, closable, planLabels, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, AUTO_STOP_HIDDEN });
 })();

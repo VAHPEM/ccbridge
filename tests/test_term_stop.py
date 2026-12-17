@@ -282,6 +282,7 @@ class TestStopApi(_Stuck, ServerBase):
 
     def test_stop_api_truth_host_survives(self):
         _, host, _ = self.stuck_host(self.key)
+        self.post("/api/term/start", {"repo": self.key, "pane": 1})      # pane 2 is not the last Claude pane
         with self.unkillable():
             st, doc = self.post("/api/term/stop", {"repo": self.key, "pane": 2})
             self.assertEqual(st, 500, doc)

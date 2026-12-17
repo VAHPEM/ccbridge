@@ -62,20 +62,21 @@ class TestPaneRange(V2Base):
             termlaunch.pane_command(str(self.repo), 8)
 
     def test_pane_range_list_is_dynamic(self):
-        self.assertEqual(self.ids(), [1])                     # pane 1 even before any start
+        self.assertEqual(self.ids(), [1])                     # no Claude pane yet: pane 1
         self.post("/api/term/start", {"repo": self.key, "pane": 3})
-        self.assertEqual(self.ids(), [1, 3])
+        self.assertEqual(self.ids(), [3])
         self.post("/api/term/stop", {"repo": self.key, "pane": 3})
         self.assertTrue(wait_until(lambda: termsess.status(self.key, 3)["state"] != "running", timeout=10))
         p = self.panes()
-        self.assertEqual([(x["pane"], x["state"]) for x in p], [(1, "stopped"), (3, "stopped")])
+        self.assertEqual([(x["pane"], x["state"]) for x in p], [(3, "stopped")])
         self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 5})[0], 200)   # never started
-        self.assertEqual(self.ids(), [1, 3])
+        self.assertEqual(self.ids(), [3])
 
 
 class TestClosePane(V2Base):
     def test_close_pane_stops_tree_and_forgets(self):
-        self.post("/api/term/start", {"repo": self.key, "pane": 3})
+        for pane in (1, 3):
+            self.post("/api/term/start", {"repo": self.key, "pane": pane})
         d = termsess.pane_path(self.key, 3)
         child = json.loads((d / "state.json").read_text())["child_pid"]
         self.assertTrue(alive(child))
@@ -107,7 +108,7 @@ class TestClosePane(V2Base):
         self.assertEqual(st, 403)
         st, _, _ = self.req("/api/term/close", headers=self.auth())
         self.assertEqual(st, 405)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError):                    # the last (here: only listed) Claude pane
             termsess.forget(self.key, 1)
 
 

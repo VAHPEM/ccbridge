@@ -1,8 +1,9 @@
 /* ccbridge run board, Terminal tab (#/terminal[/<repo key>]): a repo column on the left ("+ New" creates a repository),
    then a split view of up to 4 cards (no tab strip): 1 card fills the area, 2 are side by side, 3 = the first on the
-   left and two stacked on the right, 4 = a 2x2 grid. Opening a repo starts Claude Code 1 (pane 1) only; "+" (title
-   row) adds panes. The shell's card shows only while its pane runs (or ended by itself with the page open): Stop or x
-   removes it. An extra pane's header x closes it after an in-page confirm and the layout shrinks; Maximize works per
+   left and two stacked on the right, 4 = a 2x2 grid. Opening a repo starts Claude Code 1 (pane 1) only, and only
+   when the server lists it (a closed one is not); "+" (title row) adds panes. The shell's card shows only while its
+   pane runs (or ended by itself with the page open): Stop or x removes it. A pane's header x closes it after an
+   in-page confirm and the layout shrinks (a Claude pane's only while the repo has another one); Maximize works per
    pane; every layout change refits the terminals. Panes 4-6 (left over from the 6-pane era) are never shown nor
    started. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka tab (eureka_tab.js) shows
    them, with these parts (L.parts) as its card chrome and connection.
@@ -25,13 +26,12 @@
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
-    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, MAX_CLAUDE, paneState, AUTOSTART,
+    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, MAX_CLAUDE,
       AUTO_STOP_HIDDEN, OPEN_CMD, LOCKED, validKey } = L;
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
-      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setMsg, paint, apply, doStart, attach, view,
-      schedulePoll, copyText, loadRepos, getToken, login, host, plansChanged } = A;
+      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, copyText, loadRepos, getToken, login, host, plansChanged } = A;
 
     function closeRepo() {
       S.gen++;
@@ -45,6 +45,9 @@
       S.open = null;
       S.max = null;
       S.ready = false;
+      S.listed = [];
+      S.readErr = "";
+      S.retry = null;
     }
     function openRepo(repo) {
       closeRepo();
@@ -59,44 +62,37 @@
       S.plus.setAttribute("aria-expanded", "false");
       const plusBox = el("span", "tplusw");                   // the menu opens under "+", inside this box
       plusBox.append(S.plus);
-      S.panes = [];
-      addPane(buildPane(paneDef(1), repo.key, gen));
       const title = el("div", "ttitle");
       title.append(el("h1", null, repo.name), el("span", "pill", shortPath(repo.path)), el("span", "sp"), plusBox);
       main.replaceChildren(title, grid);
       paintGrid();
+      readPanes(repo, gen, title);
+    }
+    /** The opened repo's pane list, then its cards (none before: a closed pane 1 is never drawn, let alone started).
+     *  A read that fails says so and is tried again by the next poll (term_poll.poll). */
+    function readPanes(repo, gen, title) {
+      S.retry = null;
       const panesP = api("GET", "/api/term/panes?repo=" + encodeURIComponent(repo.key))
         .then((j) => { if (gen === S.gen) { reposVersion(j && j.repos_version); gotWaiting(j); } return normalizePanes(j); }, (e) => ({ error: e }));
       Promise.all([ensureAdapter(), panesP]).then(([ad, st]) => {
         if (gen !== S.gen) return;
-        if (!st.error) {      // every shown Claude pane (2..3) the server still knows (running or exited) gets its card;
-          // panes 4-6 (the 6-pane era) are neither shown nor started; the shell only while it runs
-          if (st.some((s) => s.pane === 0 && s.state === "running")) addPane(buildPane(paneDef(0), repo.key, gen));
-          for (const s of st) if (s.pane >= 2 && s.pane <= MAX_SHOWN && !paneBy(s.pane)) addPane(buildPane(paneDef(s.pane), repo.key, gen));
-          // never the shell: only the 6-pane era's 4..6 (an Eureka pane is not in the list: normalizePanes)
-          hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.pane <= MAX_CLAUDE && s.state === "running").map((s) => s.pane));
-        }
-        const panes = S.panes.slice();
-        for (const p of panes) mount(p, ad);
-        S.ready = true;
-        paintGrid();
-        if (gen === S.gen) focusWanted();
         if (st.error) {
-          for (const p of panes) { p.busy = false; setMsg(p, "Could not read the panes: " + String(st.error.message || st.error)); paint(p); }
+          S.readErr = "Could not read the panes: " + String(st.error.message || st.error) + " (trying again)";
+          S.retry = () => { if (gen === S.gen) readPanes(repo, gen, title); };
+          paintGrid();
+          schedulePoll();
           return;
         }
-        for (const p of panes) {
-          const s = paneState(st, p.def.pane);
-          p.state = s.state;
-          p.exitCode = s.exit_code;
-          p.busy = false;
-          if (p.def.kind !== "shell") apply(p, s);
-          paint(p);
-          // pane 1 starts when it does not run; others (0, 2-3) only via "+" or their own Start, and show their last screen
-          const go = p.state === "running" ? Promise.resolve(true)
-            : AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
-          go.then((ok) => { if (ok) attach(p); else view(p); });
-        }
+        setListed(st);
+        // every shown Claude pane (1..3) the server still knows (running or exited) gets its card; panes 4-6 (the
+        // 6-pane era) are neither shown nor started; the shell only while it runs
+        const shown = st.filter((s) => (s.pane === 0 ? s.state === "running" : s.pane <= MAX_SHOWN));
+        const panes = shown.map((s) => { const p = buildPane(paneDef(s.pane), repo.key, gen); addPane(p); mount(p, ad); return p; });
+        hiddenPanes(title, repo.key, gen, st.filter((s) => s.pane > MAX_SHOWN && s.pane <= MAX_CLAUDE && s.state === "running").map((s) => s.pane));
+        S.ready = true;
+        paintGrid();
+        focusWanted();
+        panes.forEach((p, i) => settle(p, shown[i], true));
         schedulePoll();
       });
     }

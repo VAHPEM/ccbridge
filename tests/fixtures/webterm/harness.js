@@ -53,6 +53,7 @@ function makeTermServer(opts) {
       return answer(403, { error: "bad token" });
     }
     if (u.pathname === "/api/term/panes") {
+      if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       const key = u.searchParams.get("repo");
       if (!key && u.searchParams.get("markers")) return answer(200, { repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running });
       if (!ts.panes[key]) return answer(404, { error: "unknown repo", repos_version: ts.reposVersion });
@@ -68,6 +69,7 @@ function makeTermServer(opts) {
         if (x.plans !== undefined) e.plans = x.plans;
         out.push(e);
       });
+      if (!out.some((e) => e.pane >= 1 && e.pane <= 6)) out.push({ pane: 1, kind: "claude", state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 });   // termclose.listed
       const doc = { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running };
       if (ts.planLabels[key] !== undefined) doc.plan_labels = ts.planLabels[key];         // termpoll.plan_labels
       return answer(200, doc);
@@ -94,7 +96,8 @@ function makeTermServer(opts) {
       if (!body || !ts.panes[body.repo]) return answer(404, { error: "unknown repo" });
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       if (u.pathname.endsWith("close")) {
-        if (body.pane === 1 || !(body.pane >= 0 && body.pane <= 6)) return answer(400, { error: "pane cannot be closed" });
+        if (!(body.pane >= 0 && body.pane <= 6)) return answer(400, { error: "pane cannot be closed" });
+        if (body.pane && !ts.panes[body.repo].some((x, i) => x && i >= 1 && i <= 6 && i !== body.pane)) return answer(400, { error: "the last Claude pane" });
         ts.panes[body.repo][body.pane] = null;
         return answer(200, { pane: body.pane, state: "forgotten" });
       }

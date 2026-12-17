@@ -65,7 +65,7 @@ class Ids(unittest.TestCase):
                 eureka_ids.owner_of_pid(p)
 
     def test_eureka_ids_closable_slug_label_session_split(self):
-        self.assertEqual([p for p in range(8) if eureka_ids.closable(p)], [0, 2, 3, 4, 5, 6, 7])
+        self.assertEqual([p for p in range(8) if eureka_ids.closable(p)], list(range(8)))   # the last Claude pane: termclose
         self.assertTrue(eureka_ids.closable("e:app:bob"))
         self.assertFalse(eureka_ids.closable("e:../x"))
         self.assertTrue(eureka_ids.slug("repo/p2").startswith("repo-p2-"))

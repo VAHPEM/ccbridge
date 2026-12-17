@@ -10,8 +10,8 @@ is kept in memory: after a board server restart a pane whose socket accepts a co
 one whose host is gone reads its state.json; a host that died without recording its end reads as "exited" with
 exit code null. `start` is idempotent (a running pane is left alone, `fresh` ignored); the child's command always
 comes from `termlaunch.pane_command` (`fresh` passed, and the pane's remembered model / effort); a launcher that
-does not import is a TermError, not a shell. `listed(key)`: pane 1 always, the others only while they have a
-state.json (started once and not forgotten); `forget(key, pane)` (any pane but 1): stop, then remove the pane's directory.
+does not import is a TermError, not a shell. `listed(key)` / `forget(key, pane)` (stop, then remove the
+pane's directory): `termclose`, with the rule that a repo keeps its last Claude pane.
 `prefs` / `set_prefs`: the pane's model / effort choice in its `prefs.json` (kept across starts, gone on forget).
 `started`: the --model / --effort the running host was started with (`started.json`, from its argv; it also keeps
 the pane's key, repo, number and `termrestart.fingerprint` of the rules it loaded). `prelude` / `restart`: see start.
@@ -32,11 +32,10 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, eureka_ids, proctree, ptyhost, termframe, termrecord, watch_round
+from . import config, eureka_ids, proctree, ptyhost, termclose, termframe, termrecord, watch_round
 
 PANES = range(8)                   # pane 0 the shell, 1-6 Claude Code, 7 the Eureka orchestrator
 EUREKA_PANE = 7                    # one per repo (its dir is pane_path(key, 7)); docs/design/EUREKA.md "Pane plan"
-ALWAYS = (1,)                      # listed even before its first start, never closed
 SOCK_MAX = 103                     # macOS sun_path: 104 bytes with the terminating NUL
 START_WAIT = 10.0
 STOP_WAIT = 15.0
@@ -53,6 +52,7 @@ class TermError(Exception):
     pass
 
 
+listed, forget = termclose.listed, termclose.forget
 kind = eureka_ids.kind             # "shell" (0), "eureka" (7 and every `e:<owner>` pid), else "claude"
 
 
@@ -185,7 +185,8 @@ def status(key, pane):
 
 def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, prelude=None, restart=None, asked=None):
     """Start the pane's host unless one runs. -> "running". TermError when the host does not come up, or while a
-    `repo rename` owns the repo (review R2 B04). `termrestart` gives `prelude` (bytes shown before the new output)
+    `repo rename` owns the repo (review R2 B04). `termrestart` gives `prelude` (bytes shown before the new output;
+    a start-again's only: refused when that pane was closed since its stop)
     and `restart` (passed to the launcher), and `asked`: when the old session asked Ve what he has not answered yet
     (started.json `asked_at`: the new session's first hook takes it over, `termhook`). started.json `own_turn`: the
     session begins with a message of ccbridge's own (`restart`): that turn is no news for Ve (`termidle`)."""
@@ -209,6 +210,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 return _same_repo(old, repo_path)
             if old.get("state") == "running" and not kill_leftovers(old):   # unrecorded death: its tree first (R1 F6)
                 raise TermError("not started: `ps` failed, so what the dead host left was not looked for")
+            if prelude is not None and kind(pane) == "claude" and termclose.closed(d):
+                raise TermError("the pane was closed meanwhile: not started again")
             sock = sock_path(d)
             choice = {k: v for k, v in prefs_in(d).items() if v}     # only what was chosen (fakes take no kwargs)
             choice.update({"restart": restart} if restart else {})
@@ -218,7 +221,8 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 fp = termrestart.fingerprint(os.path.realpath(str(repo_path)), eureka_ids.norm(pane))
             cmd = (command or pane_command)(str(repo_path), eureka_ids.norm(pane), fresh=bool(fresh), **choice)
             _drop_fork(d)
-            for name in ("state.json", "s", "replay.bin", "started.json", "role.json", "activity.json", "input.json",
+            # started.json stays until it is replaced: without state.json it says "not closed" (`termclose.closed`)
+            for name in ("state.json", "s", "replay.bin", "role.json", "activity.json", "input.json",
                          "restart.json", "rearm.json"):
                 try:
                     os.unlink(d / name)
@@ -376,42 +380,6 @@ def attach(key, pane, repo_path=None):
         except TermError:
             return None
     return connect(d)
-
-
-def listed(key):
-    """Pane 1, and every other pane with a state.json (started, not forgotten); the page shows pane 0 only running."""
-    return [p for p in PANES if p in ALWAYS or (pane_path(key, p) / "state.json").exists()]
-
-
-def forget(key, pane, keep=None):
-    """Close a pane other than 1: stop its whole tree, then remove its directory (state, replay, prefs). -> "forgotten".
-    `keep()` (optional) is asked under the pane's lock right before the stop: true -> nothing changes, "kept"."""
-    if not eureka_ids.closable(pane):
-        raise ValueError(f"only panes 0, 2..{PANES[-1]} and e:<owner> can be closed, got {pane!r}")
-    with _lock(key, pane):
-        if keep is not None and keep():
-            return "kept"
-        stop(key, pane)
-        d = pane_path(key, pane)
-        if d.is_dir():
-            with _Flock(d), watch_round.fresh():
-                if connect(d) is not None:            # started again meanwhile (another client): keep it
-                    raise TermError("the pane was started again; close it again")
-                for name in os.listdir(d):
-                    if name != "lock":
-                        _remove(d / name)
-            _remove(d)
-    return termrecord.note("drop", key, None, pane, "forgotten")     # closed on purpose: not restored
-
-
-def _remove(p):
-    try:
-        if os.path.isdir(p) and not os.path.islink(p):
-            shutil.rmtree(p)
-        else:
-            os.unlink(p)
-    except FileNotFoundError:
-        pass
 
 
 def prefs_in(d, name="prefs.json"):

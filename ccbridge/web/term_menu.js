@@ -66,8 +66,9 @@
       doc.addEventListener("keydown", dlgKey, true);
       doc.addEventListener("mousedown", menuPress, true);
     }
-    /** The in-page confirm (never window.confirm): one at a time, a newer one or closing the repo answers false. */
-    function ask(text, okLabel) {
+    /** The in-page confirm (never window.confirm): one at a time, a newer one or closing the repo answers false; with
+     *  `owner` (a pane) also when its card goes. */
+    function ask(text, okLabel, owner) {
       dropAsk();
       return new Promise((resolve) => {
         const box = el("div", "tconfirm");
@@ -81,7 +82,7 @@
         const line = el("p", null, text);
         box.append(line, row);
         const say = (t) => { if (line.textContent !== t) { line.textContent = t; box.setAttribute("aria-label", t); } };
-        const d = { box, done, say, cancel: () => done(false) };     // say: the question's text, changed in place
+        const d = { box, done, say, owner, cancel: () => done(false) };     // say: the question's text, changed in place
         S.dlg = d;
         main.append(box);
         try { if (no.focus) no.focus(); } catch (e) { /* no focus in this DOM */ }
@@ -89,7 +90,7 @@
     }
     function dropAsk() { if (S.dlg) S.dlg.done(false); }
     function freePane() {
-      for (let n = 2; n <= MAX_SHOWN; n++) if (!paneBy(n)) return n;
+      for (let n = 1; n <= MAX_SHOWN; n++) if (!paneBy(n)) return n;
       return null;
     }
     const openNums = () => S.panes.map((p) => p.def.pane);

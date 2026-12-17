@@ -131,7 +131,7 @@ class TestWebSocketEndToEnd(ServerBase):
         self.assertEqual(st, 401)                                    # R2 A02: a login is bound to its port
         self.cookie = f"{termauth.cookie_name(port)}={termauth.new_login(port, self.secret)}"
         st, _, body = self.req(f"/api/term/panes?repo={self.key}", headers=self.auth())
-        self.assertEqual(json.loads(body)["panes"][1]["state"], "running")
+        self.assertEqual(json.loads(body)["panes"][0]["state"], "running")
         c2 = self.ws(f"/api/term/ws?repo={self.key}&pane=2&token={self.token}")
         self.addCleanup(c2.close_sock)
         out, _ = c2.read_until(lambda o: o.count(b"kept") >= 2)

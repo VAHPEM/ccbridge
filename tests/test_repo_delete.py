@@ -75,7 +75,7 @@ class TestRepoDelete(DeleteBase):
         self.assertIsNone(termrepos.rename_status(self.path))
         again = termrepos.create(str(self.work))                 # a later repo at the same path starts fresh
         self.assertEqual(again["path"], self.path)
-        self.assertEqual(termsess.listed(key), list(termsess.ALWAYS))
+        self.assertEqual(termsess.listed(key), [1])
         self.assertFalse(termrepos.pane_dir_path(key, 6).exists())
         self.assertNotIn(f"{self.path}#1", termrepos._sessions())
         self.assertFalse(termrepos.renaming(self.path))

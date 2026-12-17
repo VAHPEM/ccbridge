@@ -10,13 +10,14 @@ POST /api/term/login {"secret"}          Origin REQUIRED and own: the secret of 
                                          fragment) -> 200 + Set-Cookie `ccb_term_<port>` (64 random hex, never
                                          derived from the secret); wrong: 403
 GET  /api/term/token                     cookie + token rule: {"token"}; no-store
-GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (1, and 0,
-                                         2-6 while not forgotten): kind / state / exit code; a claude pane also
+GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `termsess.listed` panes (0-6 until
+                                         forgotten; else pane 1): kind / state / exit code; a claude pane also
                                          model / effort (`termsess.prefs`), context_tokens / tokens_today (usage);
                                          + `repos_version` (also on its 404): `termpoll`
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
                                          pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
-POST /api/term/stop|close {"repo","pane"} same rules: `termsess.stop` (whole tree) | 0, 2..6: `termsess.forget`
+POST /api/term/stop|close {"repo","pane"} same rules: `termsess.stop` (whole tree) | `termsess.forget`
+                                         (the repo's last Claude pane: 400, `termclose`)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
 POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 / e:<owner>; GET /api/term/eurekas
 GET|POST /api/term/control {"action"}    same rules: Stop all / Restart all, ?preview=, orphans (`webterm_control`)
@@ -47,7 +48,8 @@ import os
 import threading
 from urllib.parse import parse_qs, urlsplit
 
-from . import termauth, termframe, termpoll, termsess, termguard, termws, webremote, webruns, webterm_eurekas
+from . import (termauth, termclose, termframe, termpoll, termsess, termguard, termws, webremote, webruns,
+               webterm_eurekas)
 
 JSON_TYPE = "application/json; charset=utf-8"
 BODY_MAX = 4096
@@ -254,9 +256,6 @@ def pane_post(h, path, doc):
     if path == "/api/term/start" and pane > PAGE_MAX:     # review R3 F8: the page shows panes 0..3 only
         send_json(h, 400, {"error": f"pane {pane}: the Terminal tab starts panes 0..{PAGE_MAX} only"})
         return True
-    if path == "/api/term/close" and pane in termsess.ALWAYS:
-        send_json(h, 400, {"error": f"pane {pane} cannot be closed"})
-        return True
     choice = {k: doc.get(k) for k in ("model", "effort")}
     if path == "/api/term/prefs" and (termsess.kind(pane) != "claude" or
                                       not all(v is None or isinstance(v, str) for v in choice.values())):
@@ -277,6 +276,9 @@ def pane_post(h, path, doc):
             state = termsess.forget(key, pane)
         else:
             state = termrestart.page_stop(key, pane)
+    except termclose.LastPane as e:                        # nothing changed
+        send_json(h, 400, {"error": str(e)})
+        return True
     except ValueError as e:
         send_json(h, 400 if path == "/api/term/prefs" else 500, {"error": f"{type(e).__name__}: {e}"[:300]})
         return True

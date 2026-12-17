@@ -5,11 +5,12 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr } = L;
+  const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
-    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win } = A;
+    const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win, attach, view,
+      buildPane, addPane, removePane, mount, paintClose, ensureAdapter, paneBy } = A;
 
     /** What a restart of `p` would cut off, from what the page knows now. */
     function cutsOf(p) {
@@ -50,9 +51,8 @@
       try {
         for (let first = true; ; first = false) {
           let asked = cutsOf(p);
-          const answer = ask(restartText(p, asked), "Restart");
+          const answer = ask(restartText(p, asked), "Restart", p);
           const d = S.dlg;
-          d.owner = p;
           d.rules = true;                                   // dropped once the session it is about is gone (paintRules)
           if (first) {
             reread(p, () => same() && S.dlg === d).then((ok) => {
@@ -129,6 +129,41 @@
         if (!p.bRules.parentNode) p.rulesEl.parentNode.insertBefore(p.bRules, p.bCompact);
       } else if (p.bRules.parentNode) p.bRules.parentNode.removeChild(p.bRules);
     }
+    /** The Claude panes (1..6) of a normalized list: what the Close buttons go by. */
+    function setListed(st) {
+      S.listed = st.filter((s) => s.pane > 0 && s.pane <= MAX_CLAUDE).map((s) => s.pane);
+      for (const p of S.panes) paintClose(p);
+    }
+    /** The server's entry onto a mounted card, then its socket or last screen; `first`: the repo was just opened, so
+     *  pane 1 starts when it does not run (others only via "+" or their own Start). */
+    function settle(p, s, first) {
+      p.known = true;
+      p.state = s.state;
+      p.exitCode = s.exit_code;
+      p.busy = false;
+      if (p.def.kind !== "shell") apply(p, s);
+      paint(p);
+      const go = p.state === "running" ? Promise.resolve(true)
+        : first && AUTOSTART.includes(p.def.pane) ? doStart(p, false) : Promise.resolve(false);
+      go.then((ok) => { if (ok) attach(p); else view(p); });
+    }
+    /** The poll's list onto the cards: a Claude pane closed elsewhere loses its card, one started elsewhere gets it
+     *  (never a start). Not for a list read before a card came or went here (`paneSeq`). */
+    function syncPanes(st, paneSeq, seen) {
+      if (paneSeq !== S.paneSeq) return;
+      setListed(st);
+      for (const p of S.panes.slice()) {
+        if (p.def.kind !== "claude") continue;
+        if (S.listed.includes(p.def.pane)) p.known = true;
+        else if (p.known && !p.busy && (seen.get(p) || [])[1] === p.startSeq) removePane(p);
+      }
+      for (const s of st) {
+        if (s.pane < 1 || s.pane > MAX_SHOWN || paneBy(s.pane)) continue;
+        const p = buildPane(paneDef(s.pane), S.open, S.gen);
+        addPane(p);
+        ensureAdapter().then((ad) => { if (alive(p)) { mount(p, ad); settle(p, s, false); } });
+      }
+    }
     /** Every POLL_MS while the Terminal tab is shown and the page visible: the context meters (and remembered choices)
      *  of the open repo again, without one the repo list's markers. */
     function schedulePoll() {
@@ -141,18 +176,21 @@
     function poll() {
       const gen = S.gen;
       if (S.open === null) { pollMarkers(); return; }
+      if (!S.ready) { if (S.retry) S.retry(); return; }     // its first list could not be read: that again (term.js)
       if (doc.hidden || S.pollGen === gen) return;
       S.pollGen = gen;
       const seen = new Map(S.panes.map((p) => [p, [p.choices, p.startSeq]]));
+      const paneSeq = S.paneSeq;
       const next = () => { if (gen === S.gen) { S.pollGen = null; schedulePoll(); } };
       api("GET", "/api/term/panes?repo=" + encodeURIComponent(S.open)).then((j) => {
         if (gen !== S.gen) return;
         reposVersion(j && j.repos_version);
         gotWaiting(j);
         const st = normalizePanes(j);
+        syncPanes(st, paneSeq, seen);
         for (const p of S.panes) {
-          if (p.def.kind === "shell") continue;
-          const was = seen.get(p) || [];
+          const was = seen.get(p);
+          if (p.def.kind === "shell" || !was) continue;       // !was: its card came meanwhile
           const s = paneState(st, p.def.pane);
           apply(p, s, p.pending > 0 || was[0] !== p.choices, was[1] !== p.startSeq);
           if (p.def.kind === "claude" && s.state === "running" && p.state !== "running" && !p.busy && p.term) {
@@ -195,11 +233,11 @@
       if (!S.shown || S.locked) return;
       loadRepos();
       if (S.open === null) pollMarkers();
-      else if (S.ready && S.pollTimer === null) poll();
+      else if (S.pollTimer === null) poll();
     }
     if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
     if (win.addEventListener) win.addEventListener("focus", onVisible);
 
-    Object.assign(A, { paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, pollMarkers });
+    Object.assign(A, { setListed, settle, paintRules, onRulesRestart, paintWait, reposVersion, gotWaiting, schedulePoll, pollMarkers });
   });
 })();

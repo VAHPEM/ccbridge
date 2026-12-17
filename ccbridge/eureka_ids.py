@@ -19,7 +19,6 @@ from . import watch_round
 OVERVIEW = "ov"                    # the one Overview pane of this Mac (`overview_ids`): kind "overview"
 SHARED = 7                         # the shared Eureka (REQs without an owner): pane 7, its dir name unchanged
 PANES = range(8)                   # = termsess.PANES: the int panes
-ALWAYS = (1,)                      # = termsess.ALWAYS: listed even before its first start, never closed
 # a pane orchestrator `<repo-name>/p<N>` (no control character, no "/", no "#": the sessions.json key separator, in
 # the name) or an app chat `app:<name>`
 OWNER_RE = re.compile(r"[^\s/#\x00-\x1f\x7f][^/#\x00-\x1f\x7f]{0,199}/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39}")
@@ -87,8 +86,8 @@ def gate_ready():
 
 
 def closable(pid):
-    """`termsess.forget` may close it: an int pane but 1, or an `e:` Eureka."""
-    return valid(pid) and pid not in ALWAYS
+    """A pane id `termsess.forget` takes: any valid one (a repo's last Claude pane is refused there: `termclose`)."""
+    return valid(pid)
 
 
 def slug(owner):

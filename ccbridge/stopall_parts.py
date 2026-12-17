@@ -226,7 +226,7 @@ def first_message(pane, when, armed, mid, asked=None):
 
 
 def start_pane(x, cfg, by, when):
-    from . import termrestart, termsess
+    from . import termclose, termrestart, termsess
     key, repo, pane = x["key"], x["repo"], x["pane"]
     if not os.path.isdir(repo):
         return "skipped", "its folder is gone"
@@ -234,6 +234,8 @@ def start_pane(x, cfg, by, when):
     lives = termsess._lives(termsess._host(termsess.read_state(d)), d)
     if lives is not False:
         return "skipped", "already running" if lives else "ps could not tell whether its host runs"
+    if termsess.kind(pane) == "claude" and termclose.closed(d):
+        return "skipped", "it was closed"      # Ve's Close since Stop all
     if x.get("boot"):                          # a recorded pane the boot did not bring back: the boot restore's way
         from . import bootinfo, termrestore
         item = {"key": key, "repo": repo, "pane": pane, "watch": bool(x.get("watch"))}

@@ -199,6 +199,8 @@ def test_pane_restore_record_start_adds_stop_drops(env, monkeypatch, no_host):
     termsess.start(k, rp, 2)
     assert rec_ids() == [f"{k}#2"]
     no_host.hosts.clear()
+    other = termsess.pane_dir(k, 3)                     # another Claude pane: 2 is not the last one
+    (other / "state.json").write_text("{}")
     termsess.forget(k, 2)                               # the page's Close / Eureka close
     assert rec_ids() == []
 

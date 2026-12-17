@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """What every headless Claude Code session started by ccbridge is told (--append-system-prompt)."""
 
+import os
 from pathlib import Path
 
 # Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a
@@ -170,7 +171,13 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
     return out
 
 
-def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast=""):
+_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin")
+PAUSE_WAIT_RULE = ("A script of yours that loads the CPU or GPU for more than about 2 minutes calls `{path}/ccbridge pause wait` "
+                   "between two items (files, batches) and saves its progress after each, so that a game on this Mac stops "
+                   "it without losing anything.")
+
+
+def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=()):
     """The contract + spec appended to a task session; then `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
@@ -179,6 +186,8 @@ def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=Fal
         spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
+    if holds:
+        out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
     if (mast or "").strip():
         out = out.replace(LOG_RULE, LOG_RULE + MAST_LOG_LINE, 1)
         out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"

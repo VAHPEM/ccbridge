@@ -10,4 +10,6 @@ while [ -h "$self" ]; do
   esac
 done
 here="$(cd "$(dirname "$self")/.." && pwd -P)"
-PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec "${CCBRIDGE_PYTHON:-python3}" -m ccbridge "$@"
+# Python >= 3.11 keeps the current folder off sys.path (so a repo with its own ccbridge/ or json.py never shadows ours);
+# __main__ removes the variable again when it is exactly "ccbridge", so no child inherits it. 3.9 ignores it.
+PYTHONSAFEPATH="${PYTHONSAFEPATH:-ccbridge}" PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}" exec "${CCBRIDGE_PYTHON:-python3}" -m ccbridge "$@"

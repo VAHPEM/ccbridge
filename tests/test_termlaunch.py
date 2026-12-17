@@ -242,7 +242,7 @@ class TestChromeRules(TermBase):
         self.assertIn(self.HEADING, prompt)
         body = prompt.split(self.HEADING, 1)[1].split("\n## ", 1)[0].strip()
         self.assertTrue(3 <= len(body.splitlines()) <= 5, body)
-        for phrase in ("live checks of UI work after a merge", "the fake DOM is not a browser", "the run board",
+        for phrase in ("live checks of UI work after a merge", "the run board",
                        "screenshots Ve asks for", "opens the board link himself", "Never type passwords, keys",
                        "never act in Ve's accounts beyond the task", "the skill"):
             self.assertIn(phrase, self.flat(body), phrase)

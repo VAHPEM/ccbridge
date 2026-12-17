@@ -81,6 +81,8 @@ exit 1) and require each demo's own FIXED line, not only `test $? -eq 1`. Close 
 
 Load tests: the spec stops load in a `finally`; then `pgrep -f multiprocessing.spawn`, kill only orphans whose cwd is
 that task's worktree.
+- A resumed session keeps its old model unless `--model` is passed. Keep reasoning in notes, `task note`, the plan ledger, not the conversation.
+- A test list from a glob: zsh `setopt nullglob`, and refuse an empty list (pytest given none runs the WHOLE suite).
 
 ## 8. Single jobs (no beacon)
 A brief (Goal / Context / Scope / Targets / Done when / Hints) and

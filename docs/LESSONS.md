@@ -1777,3 +1777,31 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a changed output line of a command. The new `req new` output broke `tests/test_eureka_cli.py`, which was not
   among the touched files. Rule: run every test that calls the command (`rg -l`), not only the touched files.
 - **Review demos:** a demo that patches an internal function goes stale; see "Review rounds." above.
+
+## Pause, and work held while a game is open (P72, 17 Dec 2026)
+- **Trap:** work that a restart brings back by itself, without asking why it stopped. After a reset the recovery and
+  the merge queue started again while Ve was playing: they knew only Stop all.
+- **Now:** every start path asks `pause.line()`; the table in `docs/ARCHITECTURE.md` "Pause" lists each one
+  (`test_start_paths_recover_waits_also_by_hand`, `test_start_paths_merge_queues_but_no_batch`).
+- **Trap:** a switch with two directions, tested only one click at a time.
+- **Showed up:** `pause off` during a `pause on` lost a job for good. The first review found it; 45 green tests had not.
+- **Now:** `pause-on.lock`: `off`, Restart all and a second `on` wait for a whole `on`
+  (`test_pause_off_while_pause_on_still_stops`, `test_restart_all_waits_for_a_pause_under_way`).
+- **Trap:** a list of things to bring back, with no decision for a kill at each line between "listed", "stopped",
+  "started" and "dropped". Two reviews found five such cases.
+- **Now:** each has a test: `test_pause_off_after_a_cut_off_pause_on`, `test_pause_off_req_run_whose_stop_was_cut_off`,
+  `test_pause_off_before_the_merge_runner_looked_again`, `test_pause_off_crash_after_a_detached_start`,
+  `test_restart_all_cut_off_leaves_one_list`. Rule: for a list, ask "killed here, what happens?" at every line.
+- **Trap:** "everything that starts work" forgot the button that restarts everything.
+- **Showed up:** Restart all during the hold started background work.
+- **Now:** under a hold it starts panes and VMs only; the rest joins the pause's list
+  (`test_restart_all_under_an_app_hold_starts_no_background_work`).
+- **Trap:** a stand-in program for a live test, copied from a system binary (`/bin/sleep`): macOS kills the copy
+  (exit 137), so the test "showed" that detection failed.
+- **Now:** compile a three-line C program instead (a loop that sleeps) and run that.
+- **Trap:** queueing several tasks for one merge run and expecting one batch.
+- **Now:** the first `merge enqueue` starts the repo's runner at once, and `take` fills a batch from what is queued at
+  that moment: the first task runs alone, the ones enqueued after it wait for the next batch (up to `merge_batch`).
+  While paused or held no runner starts, so tasks queued then do go into one batch afterwards.
+- **Trap:** text of the rules, the skill and the docs is also pinned by tests in the plugin repos, which only the merge run
+  executes. **Now:** when such text changes, run them: `CCBRIDGE_SRC=<tree> python3 -m pytest -q tests` in `~/ccbridge-tokaudit` (and `~/ccbridge-mast`).

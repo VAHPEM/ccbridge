@@ -25,7 +25,7 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .navline{display:flex;align-items:flex-end;gap:16px}.navline .nav{flex:1;min-width:0}
 .navbtn{display:none}   /* a phone's tabs menu (mobile.css) */
 .ctl{display:flex;align-items:center;gap:8px;padding-bottom:6px;font-size:12px}.ctlstate{color:var(--mu)}
-.ctl.stopped .ctlstate{color:var(--bad);font-weight:600}
+.ctl.stopped .ctlstate{color:var(--bad);font-weight:600}.ctl.paused .ctlstate{color:var(--fg);font-weight:600}.ctl.held .ctlstate{color:var(--mu);font-style:italic}
 .dev{position:relative;padding-bottom:6px;font-size:12px}.devwait .devtoggle{background:var(--bad);color:#fff;font-weight:600}
 .devpanel{position:absolute;right:0;top:100%;z-index:20;width:min(460px,92vw);max-height:60vh;overflow:auto;background:var(--bg);border:1px solid var(--bd);border-radius:8px;padding:10px 12px}
 .devtitle{font-weight:600;margin-bottom:6px}.devlist{list-style:none;margin:0;padding:0}.devrow{padding:6px 0;border-top:1px solid var(--bd)}

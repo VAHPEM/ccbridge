@@ -49,7 +49,8 @@ class ControlApi(ServerBase):
     def setUp(self):
         super().setUp()
         self.sa, self.oh = fake_modules()
-        for p in (mock.patch.dict(sys.modules, {"ccbridge.stopall": self.sa, "ccbridge.orch_handoff": self.oh}),
+        for p in (mock.patch.dict(sys.modules, {"ccbridge.stopall": self.sa, "ccbridge.orch_handoff": self.oh,
+                                                  "ccbridge.pause": None}),
                   mock.patch.object(orch_base, "refuse_inside_worker", lambda: None)):
             p.start()
             self.addCleanup(p.stop)
@@ -277,7 +278,7 @@ class ControlPage(unittest.TestCase):
         """)
         for tab in ("home", "term", "logs"):
             r = out[tab]
-            self.assertEqual(r["kids"], ["SPAN:", "BUTTON:Stop all", "BUTTON:Restart all (2)"], tab)
+            self.assertEqual(r["kids"], ["SPAN:", "BUTTON:Pause", "BUTTON:Stop all", "BUTTON:Restart all (2)"], tab)
             self.assertEqual((r["stop"], r["restart"]), (False, False), tab)   # the header's place: index_html test
             self.assertEqual(r["title"], "Waiting for a restore:\nccbridge pane 1: memory guard\nmast pane 2: not running after the boot")
 

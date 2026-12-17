@@ -9,12 +9,17 @@ GET's "stopping" has the deadline and what still runs); {"action": "restart", "a
 `handoff(p, BY)` per adopted plan, answered as "handoffs". Every adopted id must be listed by `orphans()` (checked
 before anything runs: else 400, nothing done); an unknown action or field: 400. POST is refused inside a worker
 (`refuse_inside_worker`: 403). `stopall` (T1) and `orch_handoff` (T2) are imported inside the handler (they may not be
-there yet: 503). A failing call: 500 {"error"}, never a traceback. Standard library only."""
+there yet: 503). A failing call: 500 {"error"}, never a traceback.
+Pause / Continue (`ccbridge.pause`, imported inside the handler, optional): GET adds `"pause": pause.status()` (the key
+is left out when the module is missing or fails: Stop all / Restart all go on), `?preview=pause` adds `"preview":
+pause.pause(BY, dry_run=True)`; POST {"action": "pause"} -> `pause.pause(BY)`, {"action": "continue"} ->
+`pause.resume(BY)` (no other field; same guards; no module: 503). Standard library only."""
 import importlib
 
 BY = "board"
-ACTIONS = ("stop", "restart")
-PREVIEWS = ("stop", "restart")
+ACTIONS = ("stop", "restart", "pause", "continue")
+PREVIEWS = ("stop", "restart", "pause")
+PAUSE_ACTIONS = ("pause", "continue")
 ADOPT_MAX = 100
 FIELDS = ("action", "adopt", "mode")
 MODES = ("safe", "now")
@@ -46,7 +51,10 @@ def route(h, method):
             return True
         act, adopt = doc.get("action"), doc.get("adopt", [])
         if not isinstance(act, str) or act not in ACTIONS:
-            send(h, 400, {"error": "action: stop | restart"})
+            send(h, 400, {"error": "action: stop | restart | pause | continue"})
+            return True
+        if act in PAUSE_ACTIONS and set(doc) != {"action"}:
+            send(h, 400, {"error": "pause / continue take no other field"})
             return True
         if act == "stop" and "adopt" in doc or not isinstance(adopt, list) or len(adopt) > ADOPT_MAX or \
                 not all(isinstance(p, str) and p for p in adopt):
@@ -65,8 +73,10 @@ def route(h, method):
         q = parse_qs(urlsplit(h.path).query)
         preview = (q.get("preview") or [None])[-1]
         if preview is not None and preview not in PREVIEWS:
-            send(h, 400, {"error": "preview: stop | restart"})
+            send(h, 400, {"error": "preview: stop | restart | pause"})
             return True
+    if doc is not None and doc["action"] in PAUSE_ACTIONS:
+        return _pause_post(h, doc["action"])
     try:
         stopall, handoffs = _mods()
     except ImportError as e:
@@ -83,6 +93,7 @@ def route(h, method):
                 out["preview"] = stopall.stop_all(BY, dry_run=True)
             elif preview == "restart":
                 out["preview"] = stopall.restart_all(BY, dry_run=True)
+            _pause_get(out, preview == "pause")
         elif doc["action"] == "stop":
             out = dict(stopall.stop_all(BY, **({"mode": doc["mode"]} if "mode" in doc else {})))   # default: safe
         else:
@@ -97,6 +108,41 @@ def route(h, method):
             out["handoffs"] = [_handoff(handoffs, p) for p in adopt]
     except Exception as e:  # noqa: BLE001 - never a traceback page
         send(h, 500, {"error": f"stop / restart all: {type(e).__name__}"}, store=True)
+        return True
+    send(h, 200, out, store=True)
+    return True
+
+
+def _pause_get(out, preview):
+    """Adds "pause" (and the dry-run "preview" for ?preview=pause) to a GET answer; any failure leaves them out."""
+    try:
+        mod = importlib.import_module("ccbridge.pause")
+        st = dict(mod.status())
+    except Exception:  # noqa: BLE001 - the pause core is optional here: Stop all / Restart all go on
+        return
+    out["pause"] = st
+    if preview:
+        try:
+            out["preview"] = mod.pause(BY, dry_run=True)
+        except Exception as e:  # noqa: BLE001 - a failed look must not read as "nothing runs"
+            out["preview"] = {"errors": [f"could not look: {type(e).__name__}"]}
+
+
+def _pause_post(h, action):
+    from . import webterm
+    send = webterm.send_json
+    try:
+        mod = importlib.import_module("ccbridge.pause")
+    except ImportError as e:
+        send(h, 503, {"error": f"Pause / Continue is not installed yet ({e.name or 'import'})"}, store=True)
+        return True
+    except Exception as e:  # noqa: BLE001
+        send(h, 500, {"error": f"pause: cannot load ({type(e).__name__})"}, store=True)
+        return True
+    try:
+        out = dict(mod.pause(BY) if action == "pause" else mod.resume(BY))
+    except Exception as e:  # noqa: BLE001 - never a traceback page
+        send(h, 500, {"error": f"{action}: {type(e).__name__}"}, store=True)
         return True
     send(h, 200, out, store=True)
     return True

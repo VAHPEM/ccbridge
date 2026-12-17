@@ -207,6 +207,12 @@ def refuse():
         raise OrchestratorError(msg)
 
 
+def cut_by():
+    """What cut a batch (the runner's event line): "Stop all", "a pause", else "stopped" (it was over by now)."""
+    from . import stopall
+    return "Stop all" if stopall.stopped() else "a pause" if read()["paused"] else "stopped"
+
+
 def no_merge():
     """The merge runner's question: stopped by Stop all, paused or held: no batch starts."""
     from . import stopall
@@ -377,9 +383,10 @@ def _label(kind, e):
 
 
 def resume(by, dry_run=False):
-    """End the pause by hand, start what it stopped. -> {"started", "waiting", "errors", "pause"} (+ "note")."""
+    """End the pause by hand, start what it stopped. -> {"started", "waiting", "errors", "running", "pause"} (+ "note");
+    `running`: labels of items that needed no start, they run again already."""
     from . import pause_back, pause_step, stopall
-    cfg, out = config.load(), {"started": [], "waiting": [], "errors": []}
+    cfg, out = config.load(), {"started": [], "waiting": [], "errors": [], "running": []}
     if dry_run:
         d = read()
         names = [_label(k, e) for k, e in listed(d, kinds=KINDS)]
@@ -393,6 +400,7 @@ def resume(by, dry_run=False):
     out = pause_back.bring_back(cfg, by)
     if d["paused"]:
         _log(cfg, f"Continue by {by}: {len(out['started'])} started, {len(out['waiting'])} waiting"
+             + (f", {len(out['running'])} running already" if out["running"] else "")
              + (f"; {len(out['errors'])} error(s)" if out["errors"] else ""), "warn" if out["errors"] else "info")
     pause_step.nudge(cfg)                       # what was queued meanwhile, also without an orchestrator
     return dict(out, pause=status())

@@ -395,7 +395,7 @@ def _work(name, start=None):
             run_batch(run, entries)
         except stopall.Halt:                # Stop all killed its suite: back to the queue's front, main unchanged
             requeue_front(name, mergeq.in_batch(mergeq.read(name)))
-            run.note("Stop all: back to the queue's front")
+            run.note(f"{pause.cut_by()}: back to the queue's front")
             return
         except Exception as ex:  # noqa: BLE001 - a broken batch must not loop the runner forever
             traceback.print_exc()

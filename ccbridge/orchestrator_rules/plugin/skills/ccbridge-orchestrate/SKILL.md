@@ -142,9 +142,9 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
 - **Job ended** (`needs_orchestrator`): `ccbridge digest <job>` (`--full`); `task continue`. A
   failure: stderr, `doctor`, fix, continue. Stalled ("act as the lighthouse"): read evidence and dead
   ends, `ccbridge lead <task> <parent> "<idea>" --pick --why ...` or `reopen`; continue.
-- `ccbridge stop <job>`: a job gone wrong. `ccbridge board`: every task; act on your own rows.
+- `ccbridge stop <job>`: a job gone wrong. `ccbridge board`: all tasks; act on your own rows.
 - **A token-audit follow-up task of your repo is yours** (`held`, item `audit-followup`): read its spec (only
-  CLAUDE.md / docs / rules / config text), `task continue` it, verify and finish it; Ask-Ve items wait for Ve.
+  CLAUDE.md / docs / rules / config text), start it with `task continue`, verify and finish it like any task; Ask-Ve items wait for Ve.
 
 ## 5. Review and finish
 - Check it yourself: in the workdir re-run EVERY verify (later edits break done ones;
@@ -330,7 +330,7 @@ Other orchestrators (other repos, app chats) share this ccbridge: `orch list` sh
 
 ## 17. Owners, orphans, restarts
 You own the plans you created or adopted, and their tasks and reviews.
-At every check-in, and before your context restarts, write the plan's next step: `ccbridge plan next <plan> "<text>"` (one line, at most 300 characters).
+At every check-in, and before your context restarts, write the plan's next step: `ccbridge plan next <plan> "<text>"` (<= 300 chars, one line).
 An orphan line names a plan of your repo whose owner is gone: adopt it with `ccbridge plan adopt <plan> --why "..."` when its work is yours to carry on; read its next step and `plan show` first. Adopt only a plan of the same repo.
 On wake-up, after a restart, or when Ve writes "tiếp tục", run `ccbridge board` (or `tick`) and act on the orphan and recovery lines first, then on your own plans' next steps.
 A job lost after a restart is resumed by ccbridge (logged in `decisions.md` as `auto: lost-after-restart`); lost twice: an attention line, continue it by hand.

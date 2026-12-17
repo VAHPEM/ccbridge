@@ -1803,3 +1803,5 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** the first `merge enqueue` starts the repo's runner at once, and `take` fills a batch from what is queued at
   that moment: the first task runs alone, the ones enqueued after it wait for the next batch (up to `merge_batch`).
   While paused or held no runner starts, so tasks queued then do go into one batch afterwards.
+- **Trap:** text of the rules, the skill and the docs is also pinned by tests in the plugin repos, which only the merge run
+  executes. **Now:** when such text changes, run them: `CCBRIDGE_SRC=<tree> python3 -m pytest -q tests` in `~/ccbridge-tokaudit` (and `~/ccbridge-mast`).

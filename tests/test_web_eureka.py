@@ -54,6 +54,50 @@ def boot_route(body, route, hash_=REPO):
 
 
 @unittest.skipIf(wb.NODE is None, "node not installed")
+class AsleepLabel(unittest.TestCase):
+    def chips(self, **sleeps):
+        reqs = [req(rid, sleep=sl) for rid, sl in sleeps.items()]
+        doc = dict(EUREKA, reqs=reqs)
+        return boot("""
+          return rows().filter((r) => r.getAttribute("class").includes("req")).map((r) => {
+            const c = r.byClass("chip")[0];
+            return [txt(r.childNodes[0]), txt(c), c.className, c.getAttribute("title")];
+          });
+        """, doc)
+
+    def test_asleep_label_with_a_time_and_without(self):
+        out = self.chips(**{"REQ-1": {"until": "2026-12-19T06:10:00", "text": "asleep since x, wakes on ci"},
+                            "REQ-2": {"until": None, "text": "asleep since y"}})
+        self.assertEqual(out[0], ["REQ-1", "asleep until 19 Dec 06:10", "chip", "asleep since x, wakes on ci"])
+        self.assertEqual(out[1], ["REQ-2", "asleep until an event", "chip", "asleep since y"])
+
+    def test_asleep_label_absent_or_malformed_is_the_plain_chip(self):
+        out = self.chips(**{"REQ-1": None, "REQ-2": "junk", "REQ-3": {"until": "nope", "text": "t"},
+                            "REQ-4": {"until": 5, "text": "t"}, "REQ-5": {"until": None, "text": 7}})
+        for row in out:
+            self.assertEqual(row[1:], ["working", "chip t-run", None], row)
+
+    def test_live_work_chip_worker_running_is_run_tone_queued_is_neutral(self):
+        out = self.chips(**{"REQ-1": {"until": "2026-12-19T06:10:00", "text": "t", "live": "working"},
+                            "REQ-2": {"until": None, "text": "t", "live": "queued"},
+                            "REQ-3": {"until": None, "text": "t", "live": "unsure"},
+                            "REQ-4": {"until": None, "text": "t", "live": "junk"}})
+        self.assertEqual([r[1:3] for r in out], [["worker running", "chip t-run"], ["worker queued", "chip"],
+                                                 ["worker not seen", "chip"], ["asleep until an event", "chip"]])
+
+    def test_req_plan_row_shows_plan_id_and_title_only_when_given(self):
+        reqs = [req("REQ-1", plan="P21", title="Does x help?"), req("REQ-2", plan=7), req("REQ-3")]
+        out = boot("""
+          return rows().filter((r) => r.getAttribute("class").includes("req")).map((r) => txt(r.childNodes[0]));
+        """, dict(EUREKA, reqs=reqs))
+        self.assertEqual(out, ["P21: REQ-1", "REQ-2", "REQ-3"])
+
+    def test_asleep_label_text_is_never_markup(self):
+        out = self.chips(**{"REQ-1": {"until": None, "text": "<img src=x onerror=alert(1)>"}})
+        self.assertEqual(out[0][3], "<img src=x onerror=alert(1)>")
+
+
+@unittest.skipIf(wb.NODE is None, "node not installed")
 class Panel(unittest.TestCase):
     def test_panel_on_repo_page_above_the_runs_list(self):
         out = boot("""

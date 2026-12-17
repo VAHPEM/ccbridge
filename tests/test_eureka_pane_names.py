@@ -339,3 +339,16 @@ class Sites(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReqPlan(Base):
+    def test_eureka_names_req_plan_in_front_of_the_req(self):
+        t = self.plan("eureka", "ccbridge/p2")
+        self.req("ccbridge/p1", "working", title="w")
+        eureka_store.update_req("REQ-1", lambda d: d.update(plan=t.id))
+        self.assertEqual(self.name("ccbridge/p1"), "Eureka P1: REQ-1: w")      # its plan, not its owner's
+        self.req("ccbridge/p1", "completed", title="old")
+        eureka_store.update_req("REQ-1", lambda d: d.update(state="completed"))
+        eureka_store.update_req("REQ-2", lambda d: d.update(plan=t.id))
+        self.assertIn("✓ REQ-", self.name("ccbridge/p1"))
+        self.assertTrue(self.name("ccbridge/p1").startswith("Eureka P1: "))

@@ -17,6 +17,6 @@
 .ecur,.eq,.ewhen{overflow-wrap:anywhere}
 .equeue{margin:2px 0 0 18px;padding:0}
 .ewhen{color:var(--mu);font:12px var(--m)}
-.tdot.s-waiting{background:var(--run)}
+.tdot.s-waiting,.tdot.s-queued{background:var(--run)}.tdot.s-working{background:var(--ok)}.tdot.s-asleep{background:var(--mu)}
 .echip{border:1px solid var(--bd);border-radius:10px;padding:0 6px;font-size:12px}
 .ecard .tch .tt{overflow:hidden;text-overflow:ellipsis;min-width:0;max-width:100%;flex:0 1 auto}

@@ -25,7 +25,7 @@ SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
 DESIGN = ROOT / "docs" / "design" / "EUREKA.md"
 EUREKA_MAX = 9216
 # the shared names Ve agreed on 30 Nov (spec "Round 2"; another task adds them to the doc's Contracts and the CLI)
-ROUND2 = {"goal lock": {"--exit"}, "req result": {"--evidence"}, "req new": {"--follow-up", "--title"},
+ROUND2 = {"goal lock": {"--exit"}, "req result": {"--evidence"}, "req new": {"--follow-up", "--title", "--plan"},
           "idea park": set(), "idea list": set(), "idea show": set(), "idea promote": set(), "idea drop": set()}
 # the repo / lab specifics the always-loaded rules must not name (as test_orchestrator_rules_lean.TestRepoAgnostic)
 SPECIFIC = (r"trafficforge", r"runpod", r"kali", r"colima", r"\butm", r"-1743", r"(~|\$HOME|/Users/\w+)/labhand",

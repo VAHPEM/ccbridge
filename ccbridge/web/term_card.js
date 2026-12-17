@@ -17,7 +17,7 @@
 
     function paint(p) {
       const run = p.state === "running";
-      p.dot.className = "tdot s-" + p.state;
+      p.dot.className = "tdot s-" + stateWord(p).split(" ")[0];
       p.word.textContent = stateWord(p);
       if (p.bStart) { setDisabled(p.bStart, run || p.busy); setDisabled(p.bStop, !run || p.busy); }
       if (p.bNew) setDisabled(p.bNew, p.busy);

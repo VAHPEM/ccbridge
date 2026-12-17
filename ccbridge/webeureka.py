@@ -9,14 +9,19 @@ files of their beacon runs, without those that ended on a usage / rate limit. us
 `total_cost_usd` (also known while a job runs): a resumed session reports its conversation's running total, so the
 largest per session id counts, once. A run's jobs' `result.json` `cost_usd` (written when a job ends) may repeat a
 resumed session too, so it is not added on top: the run costs the larger of its sessions' sum and its largest job's
-cost, and the sum of its jobs' costs only when no session file holds a cost."""
+cost, and the sum of its jobs' costs only when no session file holds a cost.
+
+A REQ row's `plan` is `req_plan`'s short name of its plan ("P21"; its goal id when no plan is found), or null. Its `sleep` is null, or {"until": str | null (the record's `until`; null: it waits for an event only), "text":
+`eureka_sleep.text`, "live": "working" | "queued" | "unsure" | null (`req_live`: a `--req` task or `req bg` run runs / only queued /
+could not look / nothing runs), "running": [names]} while `eureka_sleep.asleep`. A wake by time changes no file: eureka.json is built per request and its
+ETag follows the body (`webapi._stable_body`), so the wake shows on the next poll."""
 import json
 import math
 import os
 import re
 import threading
 
-from . import config, jobs, req_titles, termalias, webruns
+from . import config, eureka_sleep, jobs, req_live, req_plan, req_titles, termalias, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -198,7 +203,29 @@ def _goal(gid, d):
             "exit": d.get("exit") if d.get("exit") in GOAL_EXITS else None}
 
 
-def _req(rid, d, own, waiting):
+def _sleep(d, found=None):
+    """null, or {"until": str | null, "text", "live", "running"} while `eureka_sleep.asleep(d)`; a record it cannot read
+    is none (awake). `found` = `req_live.scan`."""
+    try:
+        if not eureka_sleep.asleep(d):
+            return None
+        until = (d.get("sleep") or {}).get("until")
+        f = (found or {}).get(d.get("id")) or {"running": [], "queued": [], "unsure": False}
+        live = "working" if f["running"] else "unsure" if f["unsure"] else "queued" if f["queued"] else None
+        return {"until": until if isinstance(until, str) and until else None, "text": eureka_sleep.text(d),
+                "live": live, "running": list(f["running"])}
+    except (TypeError, ValueError, AttributeError, KeyError, OverflowError):
+        return None
+
+
+def _plan(d, plans):
+    try:
+        return _text(plans.name(d)) if plans is not None else None
+    except Exception:  # noqa: BLE001 - a name never fails the board read
+        return None
+
+
+def _req(rid, d, own, waiting, plans=None, found=None):
     repo, state, kind = _text(d.get("repo")), d.get("state"), _text(d.get("kind"))
     if repo is None or kind is None or state not in OPEN_STATES + TERMINAL_STATES:
         return None
@@ -214,7 +241,9 @@ def _req(rid, d, own, waiting):
             "budget": {"sessions": _number(budget.get("sessions")), "usd": _number(budget.get("usd"))},
             "usage": _usage(tasks), "tasks": [tid for tid, _ in tasks], "waiting_tasks": waiting.get(rid, []),
             "ack": ack, "needs_ack": state in TERMINAL_STATES and ack is None,
-            "owner": _text(d.get("owner"))}       # null: the shared Eureka (and every REQ older than the field)
+            "owner": _text(d.get("owner")),       # null: the shared Eureka (and every REQ older than the field)
+            "plan": _plan(d, plans),              # "P21" (`req_plan`: the plan, else the goal id), or null
+            "sleep": _sleep(dict(d, id=rid), found)}                   # null unless it sleeps; `state` stays (store, gates, CLI read it)
 
 
 def _idea(iid, d):
@@ -243,7 +272,12 @@ def eureka_doc(root):
     run dir; it is taken so this reads like `webruns.runs_doc`."""
     reqs = _docs("reqs", REQ_ID, "req.json")
     own, waiting = _tasks() if reqs else ({}, {})
+    plans = req_plan.Plans([dict(d, id=rid) for _, rid, d in reqs if isinstance(d, dict)])
+    try:
+        found = req_live.scan([dict(d, id=rid) for _, rid, d in reqs if isinstance(d, dict)])
+    except Exception:  # noqa: BLE001 - could not look: every sleeping REQ is "unsure", never plain asleep
+        found = {rid: {"running": [], "queued": [], "unsure": True} for _, rid, d in reqs if isinstance(d, dict)}
     return {"generated": jobs.now_iso(),
             "goals": _each(_docs("goals", GOAL_ID, "goal.json"), _goal),
-            "reqs": _each(reqs, lambda rid, d: _req(rid, d, own, waiting)),
+            "reqs": _each(reqs, lambda rid, d: _req(rid, d, own, waiting, plans, found)),
             "ideas": _each(_docs("ideas", IDEA_ID, "idea.json"), _idea)}

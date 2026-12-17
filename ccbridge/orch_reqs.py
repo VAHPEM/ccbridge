@@ -10,8 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, req_titles, tasks
-from . import worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -57,7 +56,7 @@ def _number(value, what, kind):
 
 def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base=None, budget_sessions=None,
             budget_usd=None, default=None, blocks=(), follow_up=None, approved_by=None, words=None, claimed=None,
-            title=None):
+            title=None, plan=None):
     """-> (req.json, created, lines). An existing REQ with the same key (not canceled) is returned instead.
     `follow_up`: the inconclusive REQ followed (`orch_reqchain`); then `title` may be None (`req_titles.new_title`).
     `claimed`: `--owner` / `--as` (refused under a pane); the owner is the caller's identity, not in the key."""
@@ -86,7 +85,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                        "--budget-sessions", int)
     usd = _number(cfg.get("eureka_budget_usd", 20.0) if budget_usd is None else budget_usd, "--budget-usd", float)
     prev, need, words = orch_reqchain.follow_up(follow_up, real, sessions, usd, cfg, approved_by, words, _number)
-    title = req_titles.new_title(title, prev)
+    title, plan, asked = req_titles.new_title(title, prev), req_plan.for_new(plan, real, prev), plan
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
     key = req_key(kind, real, (tid or gid or "") + (f"+follow-up:{prev}" if prev else ""), question, sha)
@@ -102,14 +101,14 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",
                                 "pane": _label()}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
-                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner}
+                   "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner, "plan": plan}
             store.create_req(doc)
     held = eureka_owner.owner_of(found) if found is not None else owner    # the first owner keeps a found REQ
     pane = _open_pane(cfg, real, owner=held)
     if found is not None:
         by = f", owner {held}" if held else ""
-        return found, False, [f"existing {found['id']} ({found['state']}{by})", pane]
-    return doc, True, [f"{doc['id']} created (submitted)", pane]
+        return found, False, [f"existing {found['id']} ({found['state']}{by})", pane, *req_plan.existing(found, plan, asked)]
+    return doc, True, [f"{doc['id']} created (submitted)", pane, *req_plan.hint(doc)]
 
 
 def _open_pane(cfg, repo, owner=None) -> str:

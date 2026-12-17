@@ -2,9 +2,15 @@
 """THE name of an Eureka pane (Ve, 11 Dec 2026: "các eureka chưa được đặt tên"), the one function every view calls
 (Terminal pane API, Eureka tab, Log tab, Stop all / Restart all):
 
-- working a REQ (state working / input_required): "Eureka <owner> · REQ-<n>: <title>";
-- none in hand, but it finished one (a REQ it took that reached a final state): "Eureka <owner> · ✓ REQ-<n>: <title>",
+Order: working, asleep, finished. The REQ's plan (`req_plan`, else its goal) stands in front of it and replaces the
+owner part (Ve, 17 Dec 2026: "P1: REQ..."):
+- working a REQ (state working / input_required, awake): "Eureka P21: REQ-<n>: <title>";
+- none in hand, but one sleeps (`eureka_sleep.asleep`): "Eureka P21: REQ-<n>: <title> (asleep)"
+  (`req_live`: no suffix while its worker task or `req bg` run is running or queued: it is at work);
+- none of those, but one woke (time or event) and still waits for its pane: named like a working one;
+- none of those, but it finished one (a REQ it took that reached a final state): "Eureka P18: ✓ REQ-<n>: <title>",
   the last one, kept until it takes a new REQ;
+- a REQ with neither plan nor goal: "Eureka <owner> · REQ-<n>: <title>" (also "· ✓ ..", "(asleep)");
 - never had one: "Eureka <owner>".
 
 `<owner>`: the owning pane's open plans as plan panes show them ("P17", "P3 + P4", `names.open_plans`), an owning pane
@@ -18,7 +24,7 @@ import json
 import os
 import threading
 
-from . import config, eureka_sleep, names
+from . import config, eureka_sleep, names, req_live, req_plan
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -101,13 +107,24 @@ def _ended(r):
 def reqs_of(repo, owner, reqs=None):
     """(the REQ it works, the last REQ it finished) of the Eureka of `owner` (None: shared) in `repo` (path or name);
     either None. Working: the oldest by creation (`webterm_eurekas` "current")."""
+    work, _sleeping, _woken, done = reqs_state(repo, owner, reqs)
+    return work, done
+
+
+def reqs_state(repo, owner, reqs=None):
+    """(working, asleep, woken, last finished) REQs of that Eureka, each a doc or None; asleep: the oldest that sleeps;
+    woken: the oldest that woke (by time or event) and still waits for its pane."""
     same = _repo_match(repo)
     mine = [r for r in (all_reqs() if reqs is None else reqs)
             if (r.get("owner") or None) == owner and same(r.get("repo"))]
-    work = sorted((r for r in mine if r.get("state") in WORKING and not eureka_sleep.waits(r)),
-                  key=lambda r: (r.get("created_ts") if isinstance(r.get("created_ts"), (int, float)) else 0, _num(r)))
+    order = lambda r: (r.get("created_ts") if isinstance(r.get("created_ts"), (int, float)) else 0, _num(r))  # noqa: E731
+    work = sorted((r for r in mine if r.get("state") in WORKING and not eureka_sleep.waits(r)), key=order)
+    sleeping = sorted((r for r in mine if r.get("state") in WORKING and eureka_sleep.asleep(r)), key=order)
+    woken = sorted((r for r in mine if r.get("state") in WORKING and eureka_sleep.waits(r)
+                    and not eureka_sleep.asleep(r)), key=order)
     done = [r for r in mine if r.get("state") in FINAL and _taken(r)]
-    return (work[0] if work else None), (max(done, key=lambda r: (_ended(r), _num(r))) if done else None)
+    return ((work[0] if work else None), (sleeping[0] if sleeping else None), (woken[0] if woken else None),
+            (max(done, key=lambda r: (_ended(r), _num(r))) if done else None))
 
 
 # --- the name ---------------------------------------------------------------------------------------------------
@@ -139,18 +156,23 @@ def owner_part(repo, owner):
     return f"pane {n}" if orepo == here else f"{orepo} · pane {n}"
 
 
-def name(repo, owner=None, reqs=None):
+def name(repo, owner=None, reqs=None, found=None, plans=None):
     """THE Eureka pane name (module doc). `repo`: its path (or folder name); `owner`: None (shared), `<repo>/p<N>`,
-    `app:<name>`; `reqs`: `all_reqs()` when the caller already has it."""
+    `app:<name>`; `reqs`: `all_reqs()` when the caller already has it; `found`: the answer's `req_live.scan` (None: scanned here); `plans`: a `req_plan.Plans` of the view."""
     head = "Eureka " + owner_part(repo, owner)
     try:
-        work, done = reqs_of(repo, owner, reqs)
+        work, sleeping, woken, done = reqs_state(repo, owner, reqs)
+        plans = plans or req_plan.Plans(reqs)
+        for r, mark, tail in ((work, "", ""), (sleeping, "", " (asleep)"), (woken, "", ""), (done, "✓ ", "")):
+            if r is not None:
+                if tail:
+                    f = req_live.scan([r]) if found is None else found
+                if tail and req_live.mark(r, f) != "asleep":
+                    tail = ""                      # its worker runs (or is queued): at work, not asleep
+                lab = plans.label(r, mark)
+                return ("Eureka " + lab if plans.name(r) else head + SEP + lab) + tail
     except Exception:  # noqa: BLE001 - a broken REQ: the owner alone
-        return head
-    if work is not None:
-        return head + SEP + req_label(work)
-    if done is not None:
-        return head + SEP + "✓ " + req_label(done)
+        pass
     return head
 
 

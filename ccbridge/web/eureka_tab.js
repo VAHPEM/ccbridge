@@ -18,6 +18,7 @@
   const POLL_MS = 3000;
   const COLLAPSE_OVER = 2;                          // more cards than this: terminals collapsed by default
   const STATES = ["running", "exited", "waiting", "stopped"];
+  const MARKS = ["working", "queued", "waiting", "asleep"];       // a pane-less row's shown mark (server: req_live)
   // = eureka_ids.OWNER_RE: `<repo-name>/p<1-6>` (any name without "/", "#", control chars) or `app:<name>`
   const PID_RE = /^e:(?:[^\s\/#\x00-\x1f\x7f][^\/#\x00-\x1f\x7f]{0,199}\/p[1-6]|app:[a-z0-9][a-z0-9-]{0,39})$/;
   const isStr = (x) => typeof x === "string";
@@ -32,13 +33,16 @@
       const repo = isStr(x.repo) && x.repo ? str(x.repo, 200) : str(j.repo, 200);
       if (!repo) continue;
       const reqs = (Array.isArray(x.reqs) ? x.reqs : []).slice(0, 50).filter((q) => q && isStr(q.id))
-        .map((q) => ({ id: str(q.id, 40), state: str(q.state, 40), question: str(q.question, 200), created: str(q.created, 40) }));
+        .map((q) => ({ id: str(q.id, 40), state: str(q.state, 40), question: str(q.question, 200), created: str(q.created, 40),
+          plan: isStr(q.plan) && q.plan ? str(q.plan, 80) : null }));
       const row = { repo, pid: x.pid, owner: isStr(x.owner) ? str(x.owner, 200) : null,
         label: str(x.label, 120) || (isStr(x.owner) ? str(x.owner, 120) : "shared"),
         name: "", current_label: isStr(x.current_label) && x.current_label ? str(x.current_label, 200) : null,
-        state: STATES.includes(x.state) ? x.state : "exited", waiting: isStr(x.waiting) ? str(x.waiting, 1000) : null,
+        state: STATES.includes(x.state) ? x.state : "exited", waiting: isStr(x.waiting) ? str(x.waiting, 1000) : null, asleep: x.asleep === true,
+        mark: x.state === "waiting" && MARKS.includes(x.mark) ? x.mark : null,
+        running: (Array.isArray(x.running) ? x.running : []).filter(isStr).slice(0, 20).map((n) => str(n, 120)),
         launched: num(x.launched), turn: num(x.turn), reqs, current: isStr(x.current) ? str(x.current, 40) : null };
-      row.name = isStr(x.name) && x.name.trim() ? str(x.name, 300) : row.label;   // eureka_names: "Eureka P17 · REQ-43: …"
+      row.name = isStr(x.name) && x.name.trim() ? str(x.name, 300) : row.label;   // eureka_names: "Eureka P17: REQ-43: …"
       rows.push(row);
     }
     const m = j && j.memory && typeof j.memory === "object" ? j.memory : {};
@@ -51,14 +55,22 @@
   function headLine(rows, max, memory) {
     const mem = memory.ok === true ? "memory ok" : memory.ok === false ? "memory low: " + (memory.why || "no reason given")
       : "memory: " + (memory.why || "unknown");
-    return rows.filter(isLive).length + "/" + max + " live · " + mem;
+    const counts = MARKS.map((m) => [m, rows.filter((r) => r.mark === m).length]).filter(([, n]) => n > 0).map(([m, n]) => n + " " + m);
+    return [rows.filter(isLive).length + "/" + max + " live"].concat(counts, [mem]).join(" · ");
   }
   const two = (n) => (n < 10 ? "0" : "") + n;
   function fmtTime(ts) {
     const d = new Date(ts * 1000);
     return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " + two(d.getHours()) + ":" + two(d.getMinutes());
   }
-  function reqLine(q) { return q.id + " · " + q.state + (q.question ? " · " + q.question : ""); }
+  /** The line of a pane-less card: its mark (server `mark`), what runs, else the wait reason. */
+  function waitLine(r) {
+    if (r.mark === "working" || r.mark === "queued") {
+      return r.mark + ": " + (r.running.length ? r.running.join(", ") : "its worker") + " (Eureka asleep, wakes when it ends)";
+    }
+    return (r.mark === "asleep" || (r.mark === null && r.asleep) ? "asleep: " : "waiting: ") + (r.waiting || "no reason given");
+  }
+  function reqLine(q) { return (q.plan ? q.plan + ": " : "") + q.id + " · " + q.state + (q.question ? " · " + q.question : ""); }
 
   function create(L, env) {
     const A = { env };
@@ -183,16 +195,17 @@
           if (p.term) reattach(p);
         } else if (r.state !== p.state && !p.ws) { p.state = r.state; paint(p); if (p.term) view(p); }
       }
+      p.mark = r.mark;                                // the header word and dot of a pane-less card (`stateWord`)
       paint(p);
       paintName(p, { name: r.name });                 // the header (cut on screen) and its hover: the whole name
       c.toggle.setAttribute("aria-label", "show or hide the terminal of " + r.name);
       p.card.className = "tcard teureka ecard s-" + r.state;
       const kids = [];
       if (!E.key) kids.push(el("div", "erepo", repoName(r.repo)));
-      if (r.state === "waiting") kids.push(el("div", "ewait", "waiting: " + (r.waiting || "no reason given")));
+      if (r.state === "waiting") kids.push(el("div", "ewait", waitLine(r)));
       const cur = r.current ? r.reqs.find((q) => q.id === r.current) || { id: r.current, state: "", question: "" } : null;
       const cl = el("div", "ecur");
-      const cv = el("span", "ecv", cur ? r.current_label || reqLine(cur) : "none");   // "REQ-43: <short title>"
+      const cv = el("span", "ecv", cur ? r.current_label || reqLine(cur) : "none");   // "P17: REQ-43: <short title>"
       if (cur) cv.setAttribute("title", reqLine(cur));
       cl.append(el("span", "elab", "Current: "), cv);
       kids.push(cl);

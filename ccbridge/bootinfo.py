@@ -26,6 +26,7 @@ SYSCTL, LAST, PS = "/usr/sbin/sysctl", "/usr/bin/last", "/bin/ps"
 DIAG_DIR = "/Library/Logs/DiagnosticReports"
 RUN_TIMEOUT, CACHE_S = 5.0, 60.0
 BOOTS_KEEP = 5
+SAME_BOOT_S = 60.0       # two readings of kern.boottime this close are one boot
 API_HOST = "api.anthropic.com"
 DEFAULTS = {"boot_min_gap_min": 30, "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15}
 LAST_MATCH_S = 180       # `last` has minute resolution: this boot's `reboot time` line within 3 min of boot_ts()
@@ -132,7 +133,7 @@ def record_boot(ts, clean):
     `BOOTS_KEEP`, oldest first. A boot already listed gets its `clean` updated."""
     def put(d):
         boots = [b for b in (d.get("boots") or []) if isinstance(b, dict) and _num(b.get("boot_ts")) is not None]
-        same = [b for b in boots if abs(_num(b["boot_ts"]) - ts) < 1]
+        same = [b for b in boots if same_boot(b["boot_ts"], ts)]
         if same:
             same[0]["clean"] = clean
         else:
@@ -144,6 +145,21 @@ def record_boot(ts, clean):
 
 def _num(x):
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def same_boot(a, b):
+    """True when boot times `a` and `b` are the same boot: both numbers, < `SAME_BOOT_S` apart (macOS moves
+    `kern.boottime` by fractions of a second when it adjusts the clock; two real boots are never that close)."""
+    a, b = _num(a), _num(b)
+    return a is not None and b is not None and abs(a - b) < SAME_BOOT_S
+
+
+def stable_boot(ts):
+    """The boot time recorded in boot.json for the boot of `ts` (it does not move), else `ts`."""
+    for b in (read().get("boots") or []):
+        if isinstance(b, dict) and same_boot(b.get("boot_ts"), ts):
+            return b["boot_ts"]
+    return ts
 
 
 def net_ok(timeout=5):
@@ -188,7 +204,7 @@ def prev_boot(now, d=None):
     """The newest boot in boot.json `boots` before `now`, or None."""
     d = read() if d is None else d
     olds = [_num(b.get("boot_ts")) for b in (d.get("boots") or []) if isinstance(b, dict)]
-    olds = [b for b in olds if b is not None and b < now - 1]
+    olds = [b for b in olds if b is not None and b < now and not same_boot(b, now)]
     return max(olds) if olds else None
 
 
@@ -273,9 +289,9 @@ def clean_stop_unclean(prev, now):
     if prev is None:
         return None, "clean_stop: previous boot unknown"
     b = _num(cs["boot_ts"])
-    if abs(b - prev) < 1:
+    if same_boot(b, prev):
         return False, "clean_stop: previous boot stopped cleanly"
-    if abs(b - now) < 1:
+    if same_boot(b, now):
         return None, "clean_stop: written in this boot"
     return True, "clean_stop: the previous boot left no clean-stop marker"
 

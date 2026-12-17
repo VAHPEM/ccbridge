@@ -208,6 +208,10 @@ def cmd_doctor(args):
     if os.environ.get("ANTHROPIC_API_KEY"):
         row("WARN", "ANTHROPIC_API_KEY is set", "Claude Code will bill the API instead of the subscription")
     row(*billing.doctor_row(cfg))
+    from . import ntfy
+    nrow = ntfy.doctor_row()
+    if nrow:
+        row(nrow[0], "phone notices", nrow[1])
     row("OK", "permission mode", cfg["permission_mode"] or "Claude Code default")
     row("OK", "parallel jobs", f"at most {cfg['max_parallel']}")
     try:

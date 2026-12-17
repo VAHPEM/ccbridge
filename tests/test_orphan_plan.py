@@ -226,3 +226,19 @@ def test_orphan_line_watch(home):
     cli_watch.watch(config.load(), plan_ids=["t-other"], rounds=1, window=False, out=lines.append,
                     sleep=lambda s: None)
     assert not [ln for ln in lines if "orphan plan" in ln]
+
+
+def test_orphan_signal_kept_when_boot_time_moves(home, monkeypatch):
+    from ccbridge import bootinfo
+    o = {"plan": "t1", "title": "x", "repo": "/nowhere", "owner": "app:old", "last_seen": 1.0, "next": "", "why": "w"}
+    monkeypatch.setattr(orch_owner, "orphans", lambda cfg, **k: [dict(o)])
+    monkeypatch.setattr(orch_owner, "caller_repos", lambda: None)
+    a, b = 1797505579.98, 1797505580.04          # one boot, 60 ms apart over a second's edge
+    bootinfo.record_boot(a, None)
+
+    def sig(bt):
+        monkeypatch.setattr(orch_owner, "boot_ts", lambda: bt)
+        return orch_owner.board_items({})[0]["signals"]
+    assert sig(a) == sig(b)
+    bootinfo.record_boot(b + 780, None)
+    assert sig(b + 780) != sig(a)

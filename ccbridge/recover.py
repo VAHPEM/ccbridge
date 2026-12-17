@@ -71,21 +71,21 @@ def _first_sight(cfg, bt, t):
     """This boot's `recover` record and, when nobody set it yet, the shared `hold_until` (termrestore's rule)."""
     def fn(d):
         r = d.get("recover")
-        if not (isinstance(r, dict) and r.get("boot_ts") == bt):
+        if not (isinstance(r, dict) and bootinfo.same_boot(r.get("boot_ts"), bt)):
             d["recover"] = {"boot_ts": bt, "jobs": [], "orphans": [], "summary_done": False}
         hu = _num(d.get("hold_until"))
         if hu is None or hu < bt:
             go = _this_boot(d.get("go"), bt)
             d["hold_until"] = go["ts"] if go else t + float(cfg.get("boot_hold_min", HOLD_MIN)) * 60
     d = bootinfo.update(fn)
-    if not [b for b in d.get("boots") or [] if isinstance(b, dict) and abs((_num(b.get("boot_ts")) or 0) - bt) < 1]:
+    if not [b for b in d.get("boots") or [] if isinstance(b, dict) and bootinfo.same_boot(b.get("boot_ts"), bt)]:
         bootinfo.record_boot(bt, None)
     return d
 
 
 def _mine(d, bt):
     r = d.get("recover")
-    return r if isinstance(r, dict) and r.get("boot_ts") == bt else None
+    return r if isinstance(r, dict) and bootinfo.same_boot(r.get("boot_ts"), bt) else None
 
 
 def settled(d, bt):
@@ -353,7 +353,7 @@ def board_items(ts=None):
         r = d.get("recover") if isinstance(d.get("recover"), dict) else {}
         bt = r.get("boot_ts")
         waiting = any(str(e.get("result", "")).startswith("waiting") for e in r.get("jobs") or [])
-        if not waiting or bt is None or bt != bootinfo.boot_ts():       # sysctl only while something waits
+        if not waiting or not bootinfo.same_boot(bt, bootinfo.boot_ts()):       # sysctl only while something waits
             return out
         guards = set()
         for e in r.get("jobs") or []:

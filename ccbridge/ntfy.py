@@ -5,7 +5,9 @@ number and a fixed phrase (never Claude's output, task text, code or secrets), a
 when config `remote_host` is set. The POST runs in a daemon thread (timeout `TIMEOUT` s): a slow or dead network never
 holds a round; a failure is printed at most once per `LOG_EVERY` s, never raised. Standard library only."""
 import atexit
+import os
 import secrets
+import ssl
 import sys
 import threading
 import time
@@ -15,7 +17,8 @@ from . import config
 
 TIMEOUT = 5.0
 LOG_EVERY = 60.0
-_open = urllib.request.urlopen          # tests replace it
+FALLBACK_CA = "/etc/ssl/cert.pem"       # macOS's CA list, for a Python (python.org build) that has none of its own
+_verify_paths = ssl.get_default_verify_paths    # tests replace it
 _last_log = [float("-inf")]
 _threads = []
 
@@ -28,6 +31,44 @@ def _drain():
 
 drain = _drain
 atexit.register(_drain)
+
+
+def _has_entries(d):
+    try:
+        return bool(os.listdir(d))
+    except OSError:
+        return False
+
+
+def ca_source():
+    """Where certificates are verified from: "default" (Python's own CA file / folder exists), `FALLBACK_CA`, or None
+    (no CA list found: every POST would fail)."""
+    vp = _verify_paths()
+    if (vp.cafile and os.path.isfile(vp.cafile)) or (vp.capath and _has_entries(vp.capath)):
+        return "default"
+    return FALLBACK_CA if os.path.isfile(FALLBACK_CA) else None
+
+
+def ssl_context():
+    """A context that always verifies (CERT_REQUIRED, check_hostname); loads `FALLBACK_CA` when Python has no CA list."""
+    ctx = ssl.create_default_context()
+    if ca_source() == FALLBACK_CA:
+        ctx.load_verify_locations(cafile=FALLBACK_CA)
+    return ctx
+
+
+def _open(req, timeout=None):
+    return urllib.request.urlopen(req, timeout=timeout, context=ssl_context())     # tests replace it
+
+
+def doctor_row():
+    """-> (level, text) for `ccbridge doctor`, or None without a topic. No network call; never names the topic."""
+    if not str(_cfg().get("ntfy_topic") or "").strip().strip("/"):
+        return None
+    src = ca_source()
+    if src is None:
+        return "WARN", "phone notices cannot leave the Mac: no CA list found (Python has none, " + FALLBACK_CA + " is missing)"
+    return "OK", "phone notices verify against " + ("Python's CA list" if src == "default" else FALLBACK_CA)
 
 
 def random_topic():

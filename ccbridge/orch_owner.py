@@ -296,12 +296,14 @@ def board_items(cfg):
         if not found:
             return []
         mine, boot = caller_repos(), boot_ts()
+        from . import bootinfo
+        stable = bootinfo.stable_boot(boot)     # the boot's recorded time: a clock adjustment moves the live one
         out = []
         for o in found:
             if mine is not None and os.path.realpath(o["repo"]) not in mine:
                 continue
             line = orphan_line(o)
-            sig = f"plan:orphan:{o['plan']}:{o['owner']}:{int(boot or 0)}"
+            sig = f"plan:orphan:{o['plan']}:{o['owner']}:{int(stable or 0)}"
             out.append({"id": f"plan:orphan:{o['plan']}", "kind": "orphan", "plan": o["plan"], "status": "orphan",
                         "attention": line, "waits_for_finish": False, "signals": [sig], "lines": {sig: line}})
         return out

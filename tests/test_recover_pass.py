@@ -436,3 +436,19 @@ def test_boot_guard_memory_one_start_at_a_time_with_spacing(env, monkeypatch):
     monkeypatch.setattr(recover, "_sleep", lambda s: (slept.append(s), clock.__setitem__("t", clock["t"] + s)))
     run(env, "boot")                                  # the boot pass waits the spacing out, then starts the next
     assert len(env["starts"]) == 2 and slept and 100 < sum(slept) <= 120
+
+
+def test_same_boot_recover_record_kept_when_boot_time_moves(env):
+    t = task(env)
+    lost(env, t)
+    run(env)
+    first = bootinfo.read()["recover"]
+    n_log = len(env["log"])
+    for d in (0.06, 0.12):                               # kern.boottime moved by a fraction of a second
+        env["boot"] += d
+        run(env)
+        assert bootinfo.read()["recover"] == first and len(env["starts"]) == 1
+    assert len(env["log"]) == n_log and len(bootinfo.read().get("boots") or []) == 1
+    env["boot"] += 20 * 60                               # a real new boot is a new record
+    run(env)
+    assert bootinfo.read()["recover"]["boot_ts"] == env["boot"]

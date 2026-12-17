@@ -113,7 +113,7 @@ def _queue(bt):
 
 def _mine(d, bt):
     p = d.get("panes")
-    return p if isinstance(p, dict) and bt is not None and p.get("boot_ts") == bt else None
+    return p if isinstance(p, dict) and importlib.import_module("ccbridge.bootinfo").same_boot(p.get("boot_ts"), bt) else None
 
 
 def _this_boot(x, bt):
@@ -248,7 +248,7 @@ def _first_sight(cfg, bi, bt):
         made["hu"] = d["hold_until"]
     bi.update(fn)
     if getattr(bi, "record_boot", None) and not [b for b in bi.read().get("boots") or [] if isinstance(b, dict)
-                                                  and abs((_num(b.get("boot_ts")) or 0) - bt) < 1]:
+                                                  and bi.same_boot(b.get("boot_ts"), bt)]:
         bi.record_boot(bt, None)                    # once: record_boot overwrites a listed boot's `clean`
     if not made.get("n"):
         return None
@@ -412,7 +412,7 @@ def start_once(cfg=None):
 
 # --- the command's contract ---------------------------------------------------------------------------------------
 def status():
-    """-> {"boot_ts", "hold_until", "held", "waiting", "queue": [{repo, pane, state, why}], "started"}."""
+    """-> {"boot_ts", "hold_until", "held", "waiting", "queue": [{repo, pane, state, why}], "started", "loop"}."""
     bi = _bi()
     bt = bi.boot_ts()
     d = bi.read()
@@ -420,7 +420,8 @@ def status():
     allq = p.get("queue", [])                           # running now (the page started it): no news; ps unsure: kept
     q = [{k: x.get(k) for k in ("repo", "pane", "state", "why")} for x in allq if not runs(x, False)]
     return {"boot_ts": bt, "hold_until": _hold_until(d, bt), "held": _this_boot(d.get("held"), bt),
-            "waiting": p.get("waiting"), "queue": q, "started": sum(x.get("state") == "started" for x in allq)}
+            "waiting": p.get("waiting"), "queue": q, "started": sum(x.get("state") == "started" for x in allq),
+            "loop": None if _this_boot(d.get("go"), bt) else p.get("loop")}   # loop guard, no `go`: only `go` starts
 
 
 def hold(by):

@@ -583,7 +583,7 @@ def test_pane_restore_cli_hold_go_refused_in_worker(env, monkeypatch):
 
 
 def test_pane_restore_cli_status_keys(env, capsys):
-    keys = {"boot_ts", "hold_until", "held", "waiting", "queue", "started"}
+    keys = {"boot_ts", "hold_until", "held", "waiting", "queue", "started", "loop"}
     assert set(termrestore.status()) == keys
     assert set(termrestore.hold("cli")) == keys and set(termrestore.go("cli")) == keys
     assert cli.main(["term", "restore", "--status"]) == 0
@@ -705,3 +705,38 @@ def test_pane_restore_record_seed_vs_stop(env, monkeypatch):
     monkeypatch.setattr(termrepos, "known_paths", lambda: {rp})
     monkeypatch.setattr(termsess, "PANES", [3])
     assert termrecord.seed() == [] and rec_ids() == []
+
+
+# --- one boot read three ways (kern.boottime moved by fractions of a second, 17 Dec 2026) -------------------------
+READS = (1797505579.789215, 1797505579.84978, 1797505579.906646)
+
+
+def test_same_boot_second_board_start_is_no_new_boot(env):
+    rp = repo(env)
+    pane(env, rp, 1)
+    env.boot.loop = (True, "boot loop")                  # crash-loop guard: nothing starts without `go`
+    env.boot.bt = READS[0]
+    env.clock["max"] = 3
+    with pytest.raises(Stop):
+        run(env)
+    first = (len(env.notes), len(env.lines))
+    assert first[0] + first[1] >= 1 and env.calls == []
+    for bt in READS[1:]:
+        env.boot.bt = bt
+        with pytest.raises(Stop):
+            run(env)
+    assert (len(env.notes), len(env.lines)) == first     # no second "Mac restarted"
+    assert env.calls == [] and termrestore.status()["boot_ts"] == READS[2]
+    assert termrestore.status()["loop"]
+
+
+def test_same_boot_started_pane_not_started_again_and_real_new_boot_seen(env):
+    rp = repo(env)
+    pane(env, rp, 1)
+    env.boot.bt = READS[0]
+    assert run(env) == "done" and len(env.calls) == 1
+    env.boot.bt = READS[2]
+    assert run(env) == "done" and len(env.calls) == 1    # same boot: nothing again
+    env.boot.bt = READS[0] + 20 * 60                      # a real restart minutes later
+    pane(env, rp, 1, started=env.boot.bt - 600, ended=env.boot.bt - 15)
+    assert run(env) == "done" and len(env.calls) == 2

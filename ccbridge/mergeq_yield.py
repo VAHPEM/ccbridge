@@ -10,7 +10,7 @@ starts anyway, logged, and this boot never waits again. A running batch is never
 The state's `restore_wait` {boot_ts, since, over, text}: `text` is shown by `merge status` while it waits."""
 import time
 
-from . import mergeq, termrestore
+from . import bootinfo, mergeq, termrestore
 
 POLL_S = 30
 KEY = "restore_wait"
@@ -30,7 +30,7 @@ def pending(cfg):
         return 0, None
     try:
         s = termrestore.status()
-        if s.get("held") or not s.get("boot_ts"):
+        if s.get("held") or s.get("loop") or not s.get("boot_ts"):   # loop guard: only `go` starts them
             return 0, None
         return sum(q.get("state") in ("pending", "starting") for q in s.get("queue") or []), s["boot_ts"]
     except Exception:  # noqa: BLE001 - could not read: never block the queue
@@ -76,7 +76,7 @@ def _loop(name, cfg, w):
             n, bt = pending(cfg)
             if not n:
                 return said is not None
-            if w.get("boot_ts") != bt:
+            if not bootinfo.same_boot(w.get("boot_ts"), bt):
                 w = {"boot_ts": bt, "since": _now()}
             if w.get("over"):
                 return said is not None     # the cap was reached earlier this boot

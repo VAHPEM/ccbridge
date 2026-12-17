@@ -6,8 +6,8 @@
   waits for the one start under way and never starts that entry too.
 - `begin`: each of Restart all's starts. While new work is held the item joins the pause's list, so it starts by itself.
 - A detached process has no record of its own: its entry is marked `starting` before the spawn, and it is spawned under
-  the start lock after a last look at the pause. An entry found marked was cut off in between: its process is looked for,
-  never started again unasked.
+  the start lock after a last look at the pause. An entry found marked was cut off in between: its process is
+  looked for, never started again unasked.
 - What still ends (`pause on` was cut off, its signals were not: `_ending`) stays listed and is looked at again after
   `WAIT_S`. An item leaves `stopall.json` before the pause starts it and once the pause lists it (`_drop`), so that a
   Restart all that was cut off never leaves it startable from both lists. Standard library only."""
@@ -19,14 +19,17 @@ BUSY, ITEM = "pause-start.lock", "pause-item.lock"
 WAIT_S = 30.0                                   # s until an item that still ends is looked at again
 ENDING = "its stop is still under way: it starts by itself once it has ended"
 NOTE = "The pause is over: go on where you stopped (your uncommitted edits are still there)."
+RUNS = ("a runner runs already", "it runs already, or is listed anew")     # `skipped` whys meaning: nothing to start
 CUT = "its last start was cut off, it may have run already: not started again by itself; `ccbridge pause off` starts it"
 
 
 def bring_back(cfg, by, due=False):
     """Start the listed entries again, spaced and memory-checked as Restart all; each leaves the list once it started or
-    has nothing to start. `due`: not yet those that failed lately. -> {"started", "waiting", "errors"}."""
+    has nothing to start. `due`: not yet those that failed lately.
+    -> {"started", "waiting", "errors", "running"}; `running`: labels of items that run again already."""
     from . import stopall
-    out, p, when, last = {"started": [], "waiting": [], "errors": []}, stopall._parts(), pause._iso(pause._now()), None
+    out = {"started": [], "waiting": [], "errors": [], "running": []}
+    p, when, last = stopall._parts(), pause._iso(pause._now()), None
     with stopall._flock(BUSY, block=False) as mine:
         for kind, e in pause.listed(pause.read(), due) if mine else []:
             if last is not None:
@@ -80,6 +83,8 @@ def _one(p, kind, e, cfg, by, when, out):
         _set(kind, e)
         if state == "started":
             out["started"].append(f"{name}: {why}")
+        elif state == "skipped" and why in RUNS:    # nothing to start, and Continue says so
+            out["running"].append(name)
         elif state == "hand":                   # off the list, so it is said: in the answer and in the Log
             out["errors"].append(f"{name}: not started: {why}")
             pause._log(cfg, f"The pause is over, but {name} was not started: {why}", "warn")
@@ -173,6 +178,7 @@ def _start(p, kind, e, cfg, by, when):
         x.update(note=NOTE, trigger="pause off")
     elif kind == "jobs":
         j = jobs.Job(config.jobs_dir() / x["job"])
+        x["note"] = NOTE                        # a bare job's prompt speaks of the pause, not of Stop all
         if j.meta.get("kind") != "claude" or not j.meta.get("session_id"):
             return "hand", f"a {j.meta.get('kind')} job without a session to resume: start it again by hand"
         if any(c.meta.get("parent") == x["job"] and _ran(c) for c in jobs.all_jobs()):
@@ -180,7 +186,7 @@ def _start(p, kind, e, cfg, by, when):
     return p.start(kind, x, cfg, by, when)
 
 
-# --- Restart all --------------------------------------------------------------------------------------------------------
+# --- Restart all ------------------------------------------------------------------------------------------------
 @contextlib.contextmanager
 def handover():
     """While Restart all takes the list over: no start of `bring_back` and no `pause on` under way."""
@@ -215,8 +221,8 @@ def held(kind, cfg):
 
 
 def _hand(p, kind, x, cfg, why=None):
-    """Held (or `why`): the item joins the pause's list. -> ("held", why) or None. A merge queue keeps its entries itself
-    and `recover` finds a lost job (`_c`) again: for both `owed` is enough."""
+    """Held (or `why`): the item joins the pause's list. -> ("held", why) or None. A merge queue keeps its entries
+    itself and `recover` finds a lost job (`_c`) again: for both `owed` is enough."""
     why = why or held(kind, cfg)
     if why is None:
         return None

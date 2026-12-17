@@ -112,15 +112,15 @@ def start_job(x, cfg, by, when):
     j = jobs.Job(config.jobs_dir() / x["job"])
     if j.meta.get("kind") != "claude" or not j.meta.get("session_id"):
         return "skipped", f"job {j.id} ({j.meta.get('kind')}) has no session to resume: start it again by hand"
-    return _resume_bare(j)
+    return _resume_bare(j, x.get("note") or BARE_PROMPT)
 
 
-def _resume_bare(j):
+def _resume_bare(j, prompt=BARE_PROMPT):
     import argparse
     import contextlib
     import io
     from . import cli_jobs, jobs
-    ns = argparse.Namespace(job=j.id, prompt=BARE_PROMPT, brief=None, title=None, permission_mode=None, model=None,
+    ns = argparse.Namespace(job=j.id, prompt=prompt, brief=None, title=None, permission_mode=None, model=None,
                             max_budget_usd=None, no_contract=False, no_window=True, wait=None, billing=None)
     with contextlib.redirect_stdout(io.StringIO()):
         cli_jobs.cmd_resume(ns)

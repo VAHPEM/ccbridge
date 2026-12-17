@@ -375,6 +375,8 @@
         const st = arr(r.started).map((x) => cut(String(x), 300)), wa = arr(r.waiting).map((x) => cut(String(x), 300));
         out.append(el("p", null, "Started: " + (st.length ? st.length : "nothing") + "."));
         if (st.length) out.append(list(st));
+        const ru = arr(r.running).map((x) => cut(String(x), 300));
+        if (ru.length) out.append(el("p", "ctlmu", "Running already:"), list(ru, "ctllist ctlmu"));
         if (wa.length) out.append(el("p", "ctlmu", "Waiting:"), list(wa, "ctllist ctlmu"));
         if (cut(r.note, 300)) out.append(el("p", "ctlmu", cut(r.note, 300)));
         errLines(r.errors, out);

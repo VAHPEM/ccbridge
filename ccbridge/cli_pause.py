@@ -43,6 +43,7 @@ def cmd_pause(args):
     else:
         res = pause.resume("cli", dry_run=args.dry_run)
         lines = [f"{'would start' if args.dry_run else 'started'} {x}" for x in res["started"]]
+        lines += [f"running already: {x}" for x in res.get("running", [])]
         lines += [f"waiting: {x}" for x in res["waiting"]]
     lines += [res["note"]] if res.get("note") else []
     lines += [f"error: {e}" for e in res["errors"]]

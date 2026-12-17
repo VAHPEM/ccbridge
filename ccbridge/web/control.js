@@ -1,4 +1,4 @@
-/* ccbridge board header: "Stop all" and "Restart all" at the top right of every tab (Repositories, Terminal, Log),
+/* ccbridge board header: "Stop all", "Restart all" and "Pause" / "Continue" at the top right of every tab (Repositories, Terminal, Log),
    on the tabs' line (index.html's #ctl), fed by GET /api/term/control (`webterm_control`: stopall.status() + the
    orphan plans). Restart carries the count of panes waiting for a restore ("Restart all (3)"), the list on hover
    (title). Stopped: Stop all disabled, "Stopped since HH:MM"; stopping / restarting: both disabled, the state said.
@@ -77,14 +77,17 @@
     if (!st || typeof st !== "object") {
       const why = err === "locked" ? "The Terminal login is needed first: run " + RD.OPEN_CMD + " and open its link"
         : err ? "Stop all / Restart all: " + err : "Reading the state…";
-      return { label: "", cls: "ctl", stop: false, restart: false, restartText: "Restart all", stopTitle: why, restartTitle: why };
+      return { label: "", cls: "ctl", stop: false, restart: false, restartText: "Restart all", stopTitle: why, restartTitle: why,
+        pause: false, pauseText: "Pause", pauseTitle: why };
     }
     const state = isStr(st.state) ? st.state : "running";
     const wait = waitingLines(st);
     const view = { label: "", cls: "ctl", stop: true, restart: true, restartText: wait.length ? "Restart all (" + wait.length + ")" : "Restart all",
       stopTitle: "Stop every job, Claude Code and Eureka pane, merge batch, lab VM and detached background work, keeping their work; nothing starts until Restart all",
       restartTitle: wait.length ? "Waiting for a restore:\n" + wait.slice(0, SHOW_MAX).join("\n") + (wait.length > SHOW_MAX ? "\n…" : "")
-        : "Start again what Stop all stopped and what did not come back after a boot" };
+        : "Start again what Stop all stopped and what did not come back after a boot",
+      pause: true, pauseText: "Pause", pauseTitle: "Pause all work: jobs, merge runs and background work stop, panes stay open; Continue brings it back" };
+    pauseView(st, view);
     if (state === "stopped") {
       const at = hhmm(st.since);
       Object.assign(view, { label: at ? "Stopped since " + at : "Stopped", cls: "ctl stopped", stop: false,
@@ -98,10 +101,42 @@
     } else if (state === "stopping" || state === "restarting") {
       Object.assign(view, { label: state === "stopping" ? "Stopping…" : "Restarting…", cls: "ctl busy", stop: false, restart: false });
     }
+    if (state !== "running") {                         // Stop all / Restart all own these states: Pause waits
+      view.pause = false;
+      view.pauseTitle = state === "stopped" ? "Stopped by Stop all: Restart all starts again" : "Wait for the stop / restart to end";
+    }
     const nr = notrecLines(st);
     if (nr.length) view.stopTitle += "\n" + NOTREC_HELP + "\n" + nr.slice(0, SHOW_MAX).join("\n") + (nr.length > SHOW_MAX ? "\n…" : "");
     if (err) view.label = (view.label ? view.label + " · " : "") + (err === "locked" ? "login needed" : "state not read");
     return view;
+  }
+
+  /** What a pause brings back (pause.status().stopped) -> ["job j (task t)", "merge repo", ...]. */
+  function pausedLines(p) {
+    const s = p && p.stopped && typeof p.stopped === "object" ? p.stopped : {};
+    const o = (x) => (x && typeof x === "object" ? x : {});
+    return arr(s.jobs).map((j) => "job " + cut(o(j).name || o(j).job, 120) + (cut(o(j).task, 120) ? " (task " + cut(o(j).task, 120) + ")" : ""))
+      .concat(arr(s.merge).map((m) => "merge run " + cut(o(m).name || repoName(o(m).repo), 120)))
+      .concat(arr(s.bg).map((b) => cut(o(b).name, 160) || "background work"));
+  }
+  /** The pause part of the header (st.pause; missing: Pause stays, nothing said). A pause by hand wins over a game's hold. */
+  function pauseView(st, view) {
+    const p = st.pause && typeof st.pause === "object" ? st.pause : null;
+    if (!p) { view.pause = false; view.pauseTitle = "Pause is not available on this board"; return; }
+    const app = p.app && typeof p.app === "object" ? p.app : null;
+    if (p.paused === true) {
+      const at = hhmm(p.since), lines = pausedLines(p);
+      view.pauseText = "Continue";
+      if (!view.label) view.label = at ? "Paused since " + at : "Paused";
+      view.cls = "ctl paused";
+      view.pauseTitle = "Paused" + (isStr(p.by) && p.by ? " by " + cut(p.by, 60) : "") + (at ? " since " + at : "") + ". Continue brings back:\n" +
+        (lines.length ? lines.slice(0, SHOW_MAX).join("\n") + (lines.length > SHOW_MAX ? "\n…" : "") : "nothing was running");
+    } else if (app && cut(app.name, 80)) {
+      const until = hhmm(app.until);
+      if (app.open === true) view.label = "Held: " + cut(app.name, 80) + " is open";
+      else if (until) view.label = "Held until " + until;
+      if (view.label) { view.cls = "ctl held"; view.pauseTitle += "\n" + (cut(p.held, 300) || "Held while " + cut(app.name, 80) + " is open"); }
+    }
   }
 
   /** {jobs, panes, merge, vms} -> ["2 jobs", "3 Claude Code / Eureka panes", ...] (zero counts left out). */
@@ -164,9 +199,10 @@
     };
     const host = env.host || null;
     const label = el("span", "ctlstate");
+    const bPause = button("ctlb", "Pause", (b) => (S.st && S.st.pause && S.st.pause.paused === true ? runContinue(b) : openDialog("pause", b)));
     const bStop = button("ctlb", "Stop all", (b) => openDialog("stop", b));
     const bRestart = button("ctlb", "Restart all", (b) => openDialog("restart", b));
-    if (host) host.replaceChildren(label, bStop, bRestart);
+    if (host) host.replaceChildren(label, bPause, bStop, bRestart);
 
     function paint() {
       if (!host) return;
@@ -174,6 +210,10 @@
       if (host.className !== v.cls) host.className = v.cls;
       if (label.textContent !== v.label) label.textContent = v.label;
       if (bRestart.textContent !== v.restartText) bRestart.textContent = v.restartText;
+      if (bPause.textContent !== v.pauseText) bPause.textContent = v.pauseText;
+      bPause.disabled = !v.pause;
+      bPause.setAttribute("title", v.pauseTitle);
+      bPause.setAttribute("aria-label", v.pauseText + (v.label ? ". " + v.label : ""));
       bStop.disabled = !v.stop;
       bRestart.disabled = !v.restart;
       bStop.setAttribute("title", v.stopTitle);
@@ -232,20 +272,20 @@
     }
     async function openDialog(kind, opener) {
       if (S.dlg) closeDlg();
-      const stop = kind === "stop";
+      const stop = kind === "stop", pz = kind === "pause";
       const bk = el("div", "dlgbk ctlbk");
       const box = el("div", "dlg ctldlg");
       box.setAttribute("role", "dialog");
       box.setAttribute("aria-modal", "true");
-      const title = stop ? "Do you want to stop all?" : "Restart all?";
+      const title = stop ? "Do you want to stop all?" : pz ? "Pause all work?" : "Restart all?";
       box.setAttribute("aria-label", title);
       const body = el("div", "ctlbody");
-      body.append(el("p", "ctlmu", "Reading what it would " + (stop ? "stop" : "start") + "…"));
+      body.append(el("p", "ctlmu", "Reading what it would " + (stop || pz ? "stop" : "start") + "…"));
       const row = el("div", "trow ctlrow");
       const d = { kind, bk, box, opener, body, checks: [] };
       const no = button("tb", "Cancel", () => { if (S.dlg === d) closeDlg(); });
       const safe = stop && safeOf(S.st);                  // a safe stop waits already: only Stop now is left
-      const ok = button("tb " + (stop ? "tok ctldanger" : "tok"), stop ? (safe ? "Stop now" : "Stop all (safe, up to 5 min)") : "Restart all",
+      const ok = button("tb " + (stop ? "tok ctldanger" : "tok"), pz ? "Pause now" : stop ? (safe ? "Stop now" : "Stop all (safe, up to 5 min)") : "Restart all",
         () => send(d, safe ? "now" : "safe"));
       const nowB = stop && !safe ? button("tb ctldanger", "Stop now", () => send(d, "now")) : null;
       ok.disabled = true;
@@ -258,13 +298,16 @@
       bk.append(box);
       S.dlg = d;
       doc.body.append(bk);
-      try { no.focus(); } catch (e) { /* no focus */ }
+      try {
+        if (pz) { box.setAttribute("tabindex", "-1"); box.focus(); }   // an Enter before the preview is in must not hit Cancel
+        else no.focus();
+      } catch (e) { /* no focus */ }
       let j = null;
       try { j = await api("GET", URL + "?preview=" + kind); } catch (e) {
         if (S.dlg !== d) return d;
         body.replaceChildren(el("p", "ctlerr", errOf(e) === "locked"
           ? "The Terminal login is needed first: in a terminal on this Mac run " + RD.OPEN_CMD + " and open the link it prints."
-          : "Could not read what it would " + (stop ? "stop" : "start") + ": " + errOf(e)));
+          : "Could not read what it would " + (stop || pz ? "stop" : "start") + ": " + errOf(e)));
         no.textContent = "Close";
         return d;
       }
@@ -272,11 +315,71 @@
       if (j && typeof j === "object") { S.st = j; S.err = ""; paint(); }
       const pre = j && j.preview && typeof j.preview === "object" ? j.preview : {};
       body.replaceChildren();
-      if (stop) fillStop(d, pre, safeOf(j)); else fillRestart(d, pre, j);
+      if (pz) fillPause(d, pre); else if (stop) fillStop(d, pre, safeOf(j)); else fillRestart(d, pre, j);
       const g = typeof pre.grace_min === "number" && isFinite(pre.grace_min) && pre.grace_min >= 0 ? Math.round(pre.grace_min * 10) / 10 : 5;
       if (stop && !safe) ok.textContent = "Stop all (safe, up to " + g + " min)";
+      const blocked = pz ? headView(S.st, "", now()) : null;
+      if (blocked && !blocked.pause) {                     // stopped meanwhile (another tab, phone, CLI): nothing to pause
+        d.body.append(el("p", "ctlerr", blocked.pauseTitle));
+        return d;
+      }
       ok.disabled = false;
       if (nowB) nowB.disabled = false;
+      if (pz) { try { ok.focus(); } catch (e) { /* no focus */ } }   // Pause now: click, Enter
+      return d;
+    }
+    /** {jobs, merge, bg} counts -> ["2 jobs", "1 merge run", "3 background jobs"] (zero left out). */
+    function pauseCounts(c) {
+      c = c && typeof c === "object" ? c : {};
+      const n = (k) => (Number.isInteger(c[k]) && c[k] > 0 ? c[k] : 0);
+      const out = [];
+      if (n("jobs")) out.push(plural(n("jobs"), "job", "jobs"));
+      if (n("merge")) out.push(plural(n("merge"), "merge run", "merge runs"));
+      if (n("bg")) out.push(plural(n("bg"), "background job", "background jobs"));
+      return out;
+    }
+    function fillPause(d, pre) {
+      const c = pauseCounts(pre.counts), k = pre.counts, errs = arr(pre.errors).length > 0;
+      const known = k && typeof k === "object" && ["jobs", "merge", "bg"].every((x) => Number.isInteger(k[x]));
+      d.body.append(el("p", null, c.length ? "It pauses " + c.join(", ") + ", keeping their work." :
+        known && !errs ? "Nothing runs now." : "Could not read what it would pause."),
+        el("p", "ctlmu", "Panes stay open. Continue brings everything back."));
+      if (cut(pre.note, 300)) d.body.append(el("p", "ctlmu", cut(pre.note, 300)));
+      errLines(pre.errors, d.body);
+    }
+    /** Continue: no question, the result in a dialog the way Restart all shows it. */
+    async function runContinue(opener) {
+      if (S.dlg) closeDlg();
+      const bk = el("div", "dlgbk ctlbk"), box = el("div", "dlg ctldlg"), body = el("div", "ctlbody"), row = el("div", "trow ctlrow");
+      box.setAttribute("role", "dialog");
+      box.setAttribute("aria-modal", "true");
+      box.setAttribute("aria-label", "Continue");
+      const d = { kind: "continue", bk, box, opener, body, checks: [], ok: null, now: null };
+      d.no = button("tb", "Close", () => { if (S.dlg === d) closeDlg(); });
+      body.append(el("p", "ctlmu", "Continuing…"));
+      row.append(d.no);
+      box.append(el("h2", "ctlt", "Continue"), body, row);
+      bk.append(box);
+      S.dlg = d;
+      doc.body.append(bk);
+      try { d.no.focus(); } catch (e) { /* no focus */ }
+      let r = null, err = "";
+      try { r = await api("POST", URL, { action: "continue" }); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is needed (" + RD.OPEN_CMD + ")" : errOf(e); }
+      S.at = -Infinity;
+      tick(true);
+      if (S.dlg !== d) return d;
+      const out = el("div", "ctlres");
+      if (err) out.append(el("p", "ctlerr", "Continue failed: " + err));
+      else {
+        r = r || {};
+        const st = arr(r.started).map((x) => cut(String(x), 300)), wa = arr(r.waiting).map((x) => cut(String(x), 300));
+        out.append(el("p", null, "Started: " + (st.length ? st.length : "nothing") + "."));
+        if (st.length) out.append(list(st));
+        if (wa.length) out.append(el("p", "ctlmu", "Waiting:"), list(wa, "ctllist ctlmu"));
+        if (cut(r.note, 300)) out.append(el("p", "ctlmu", cut(r.note, 300)));
+        errLines(r.errors, out);
+      }
+      body.replaceChildren(out);
       return d;
     }
     function fillStop(d, pre, sf) {
@@ -329,13 +432,13 @@
     }
     async function send(d, mode) {
       if (S.dlg !== d) return;
-      const stop = d.kind === "stop";
-      const body = !stop ? { action: "restart", adopt: d.checks.filter((x) => x.cb.checked).map((x) => x.plan) }
+      const stop = d.kind === "stop", pz = d.kind === "pause";
+      const body = pz ? { action: "pause" } : !stop ? { action: "restart", adopt: d.checks.filter((x) => x.cb.checked).map((x) => x.plan) }
         : mode === "now" ? { action: "stop", mode: "now" } : { action: "stop" };
       d.ok.disabled = true;
       if (d.now) d.now.disabled = true;
       for (const x of d.checks) x.cb.disabled = true;
-      d.ok.textContent = stop ? "Stopping…" : "Restarting…";
+      d.ok.textContent = pz ? "Pausing…" : stop ? "Stopping…" : "Restarting…";
       try { d.no.focus(); } catch (e) { /* no focus */ }
       let r = null, err = "";
       try { r = await api("POST", URL, body); } catch (e) { err = errOf(e) === "locked" ? "the Terminal login is needed (" + RD.OPEN_CMD + ")" : errOf(e); }
@@ -346,9 +449,17 @@
       if (d.now && d.now.parentNode) d.now.parentNode.removeChild(d.now);
       d.no.textContent = "Close";
       const out = el("div", "ctlres");
-      if (err) out.append(el("p", "ctlerr", (stop ? "Stop all failed: " : "Restart all failed: ") + err));
+      if (err) out.append(el("p", "ctlerr", (pz ? "Pause failed: " : stop ? "Stop all failed: " : "Restart all failed: ") + err));
+      else if (pz) showPaused(out, r || {});
       else showResult(out, r || {}, stop, d.checks);
       d.body.replaceChildren(out);
+    }
+    function showPaused(out, r) {
+      const c = pauseCounts(r.counts), errs = arr(r.errors).length > 0;
+      if (!r.pause || r.pause.paused !== true) out.append(el("p", "ctlerr", "Not paused" + (c.length ? " (" + c.join(", ") + " stopped)" : "") + "."));
+      else out.append(el("p", null, "Paused: " + (c.length ? c.join(", ") : errs ? "nothing could be stopped" : "nothing running") + "."));
+      if (cut(r.note, 300)) out.append(el("p", "ctlmu", cut(r.note, 300)));
+      errLines(r.errors, out);
     }
     function showResult(out, r, stop, checks) {
       const what = stop ? r.stopped : r.started;
@@ -378,6 +489,6 @@
     return { tick, key, paint, open: openDialog, close: closeDlg, state: S, host };
   }
 
-  const mod = { createControl, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, runningLines, notrecLines, NOTREC_HELP, CONTROL_MS, URL };
+  const mod = { createControl, pausedLines, headView, countLines, itemLines, waitingLines, orphanLine, hhmm, runningLines, notrecLines, NOTREC_HELP, CONTROL_MS, URL };
   if (node) module.exports = mod; else window.ccbControl = mod;
 })();

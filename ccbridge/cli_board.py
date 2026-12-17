@@ -35,10 +35,10 @@ def cmd_board(args):
 
 
 def _board(args):
-    from . import pause, stopall
+    from . import cli_pause, stopall
     with orch_quiet.view(quiet=not getattr(args, "all", False)):
         text, _ = orchestrator.board(config.load(), include_done=args.done)
-    halt = stopall.line() or pause.line()               # Stop all / a pause: one line first
+    halt = stopall.line() or cli_pause.line_with_count()               # Stop all / a pause: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
     try:                                # API spend (`billing`): today and 7 days, never the key

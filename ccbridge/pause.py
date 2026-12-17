@@ -177,9 +177,26 @@ def line(cfg=None):
     if d["paused"]:
         return (f"ccbridge is paused since {_hhmm(d.get('since_ts'))} (by {d.get('by') or '?'}): nothing new starts; "
                 "`ccbridge pause off` continues")
-    if app:
-        return (f"paused since {_hhmm(app.get('since_ts'))} for {app.get('name')}: new work starts by itself once it "
-                f"has been closed for {_quiet_s(cfg) / 60:g} min")
+    return _app_text(app, cfg) if app else None
+
+
+def _app_text(app, cfg):
+    return (f"paused since {_hhmm(app.get('since_ts'))} for {app.get('name')}: new work starts by itself once it "
+            f"has been closed for {_quiet_s(cfg) / 60:g} min")
+
+
+def peek(cfg=None):
+    """`line` that writes nothing (`pause wait` when a write or the config failed; `cfg` None: config unreadable): the
+    pause, else an app open now by a look (or recorded open / in its quiet time), else None. Never raises on files."""
+    d, cfg0 = read(), cfg or {}
+    if d["paused"]:
+        return f"ccbridge is paused since {_hhmm(d.get('since_ts'))} (by {d.get('by') or '?'}): nothing new starts"
+    app, comms = d["app"], (_look() if cfg and apps(cfg) else None)
+    hit = next((a for a in apps(cfg) if comms and any(c.startswith(a["path"]) for c in comms)), None) if cfg else None
+    if hit:
+        return _app_text(app or {"name": hit.get("name") or hit["path"], "since_ts": _now()}, cfg0)
+    if app and (comms is None and app.get("open") or _now() < _until(app, cfg0)):
+        return _app_text(app, cfg0)
     return None
 
 

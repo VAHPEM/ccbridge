@@ -681,12 +681,19 @@ REQ-19 could not decide on existing data whether restarting long panes saves mon
 
 ## Pause
 
-`ccbridge pause on [--ve-words W] | off | status` (Ve, 17 Dec 2026: "pause all tasks for now, I am playing a game"; prior
+`ccbridge pause on [--ve-words W] | off | status | wait [--max-min N]` (Ve, 17 Dec 2026: "pause all tasks for now, I am playing a game"; prior
 art for the app hold: BOINC's `<exclusive_app>`). Unlike Stop all it never touches a pane, a pane's own helpers (its
 `ccbridge watch`), the board or a VM, and it needs no Restart all.
 
 - **State.** `<home>/pause.json` (0600, one writer `pause.py`, atomic under `pause.lock`), so it survives a Mac and a
   board restart. Missing or broken: free. `on` / `off` pass `refuse_inside_worker`; `status` is open.
+- **`wait`** (`cli_pause.py`): a running job is never stopped or frozen by a hold (a freeze would fire the tools'
+  timeouts), so a worker's heavy script waits itself: `pause wait` returns 0 at once when nothing holds work (no output),
+  else prints the hold's line once, looks every `LOOK_S` (10 s) and returns 0 when it is over; `--max-min N` gives up
+  with exit 3 (`--max-min`: a finite number >= 0, else exit 2). A Stop all in force is waited for like a pause. It keeps the hold's record up to date like any look (no pause on/off), so a worker may run it. It never exits 1: when it could not look (`pause.json` or its lock not writable, `config.json` broken, `ps` failed) it keeps waiting once a hold was seen (`pause.peek`: reads only), else says so once on stderr and returns 0 after 1 minute. `bin/ccbridge` sets `PYTHONSAFEPATH=ccbridge` (Python >= 3.11; 3.9 ignores it, so there a folder with its own `ccbridge/` or `json.py` still shadows the bridge) so `-m ccbridge` runs its own code; `__main__` removes it again, so no child inherits it. A task with `--hold` resources gets one sentence in its contract
+  (`contract.PAUSE_WAIT_RULE`: call it between two items, save progress after each); one without: byte-identical.
+  `board` and `pause status` add "N running job(s) that hold gpu go(es) on" to the hold's line (`line_with_count`);
+  `pause.line()` itself never has it, so `watch`'s one line per hold does not repeat when the count changes.
 - **Locks.** `pause-on.lock`: a whole `on` (up to about a minute: jobs get their grace time); `off`, Restart all and a
   second `on` wait for it. `pause-start.lock`: one `bring_back`. `pause-item.lock`: one entry's start, from "still listed"
   to "off the list"; Restart all takes the list over under it. Order: item, on, start lock, `pause.lock`.

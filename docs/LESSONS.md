@@ -1274,7 +1274,9 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   gets a live look in Chrome.
 - **Review rounds.** A later fix can legitimately change output a previous review demo pinned (the demo then prints
   DEFECT though the behaviour is right): note it and rely on the test that replaced it. A small low-severity fix on a
-  risk path after two reviews: `ccbridge review skip <task> --why "..."`, not a third review.
+  risk path after two reviews: `ccbridge review skip <task> --why "..."`, not a third review. A demo drives the public
+  entry point, not an internal function (a fix that stops using it turns the demo stale); a demo that must change is shown
+  to print DEFECT on the review's snapshot and FIXED on the new code.
 - **Orchestrators negotiated for real once the rule asked for replies:** another pane answered a collision heads-up
   first, proposed an order and messaged when its task merged.
 - **Stop all / Restart all (P51, 11 Dec): five traps.**
@@ -1758,3 +1760,20 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a generated check that fails because of its interpreter looks like a good "fails on the base" check:
   `review apply` ran named tests with the system `python3`, which cannot collect them in a repo with its own venv, so
   no candidate could pass. Now the check picks the interpreter when it runs (`test_rl_repo_python_own_environment`).
+
+## The board says what a REQ is doing (P70, 17 Dec 2026)
+- **Trap:** a view the board polls, measured only on the tests' small home.
+- **Showed up:** the Eureka tab's new marks called `tasks.all_tasks()`: fine in tests, but 75 -> about 1,200 ms per poll
+  on the real home (over 1,000 task dirs). The orchestrator's timing found it before the merge, not a test.
+- **Now:** `req_live.py` reads only the tasks a sleeping REQ lists; `test_live_cost_no_all_tasks_one_scan_for_several_owners`
+  fails if `all_tasks` is called. Rule: time a polled view on the real home (read only), old code against new, before merge.
+- **Trap:** `id(obj)` as a cache stamp: a freed object's address can come back for a new one, so a changed file could
+  look unchanged.
+- **Now:** `req_plan.py` numbers each read (`_serial`); `test_req_plan_kept_markers_do_not_depend_on_addresses`.
+- **Trap:** one state word for two facts: "waiting" meant "asleep on purpose until a date" and "waiting for a pane",
+  even while a worker ran. Ve asked about it three times in one day.
+- **Now:** four marks (working / queued / waiting / asleep); "could not look" is never shown as asleep. Rule: a status
+  word says what happens next and when.
+- **Trap:** a changed output line of a command. The new `req new` output broke `tests/test_eureka_cli.py`, which was not
+  among the touched files. Rule: run every test that calls the command (`rg -l`), not only the touched files.
+- **Review demos:** a demo that patches an internal function goes stale; see "Review rounds." above.

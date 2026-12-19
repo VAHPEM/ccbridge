@@ -84,16 +84,18 @@ def live_jobs():
 
 def stop_job(x):
     """Like `ccbridge stop`: the job's tree, its state `stopped`; the worktree and the Claude session stay."""
-    from . import jobs
+    from . import jobs, jobtokens, pause
     j = jobs.Job(config.jobs_dir() / x["job"])
     if j.status() not in jobs.ACTIVE:
         return None
     jobs.stop(j)
+    jobtokens.mark_cut(j, pause.cut_by())       # a REQ's budget does not count the session it cut
     return x
 
 
 def start_job(x, cfg, by, when):
-    from . import jobs, orch_trigger, orchestrator, recover_jobs, tasks
+    from . import jobs, jobtokens, orch_trigger, orchestrator, recover_jobs, tasks
+    jobtokens.mark_cut(jobs.Job(config.jobs_dir() / x["job"]), by="Restart all", bt=x.get("bt"))   # unless noted already
     if x.get("_c") is not None:                 # a job a restart lost: recover's own claim and continue
         c = x["_c"]
         res = recover_jobs.health_wait(c, cfg) or (recover_jobs.resume_task(c, cfg, x["bt"]) if c["kind"] == "task"

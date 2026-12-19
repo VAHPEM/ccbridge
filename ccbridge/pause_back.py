@@ -150,7 +150,7 @@ def _cut_off(e, by):
 
 def _start(p, kind, e, cfg, by, when):
     """-> ("started" | "skipped" | "failed" | "kept" | "hand" | "held" | "wait", why). "hand": only a person can."""
-    from . import jobs, pause_step, resources, tasks
+    from . import jobs, jobtokens, pause_step, resources, tasks
     x = dict(e["item"])
     if kind == "runs":
         return pause_step.resume_run(x)
@@ -164,6 +164,7 @@ def _start(p, kind, e, cfg, by, when):
                 _set(kind, e, starting=True)
             return p.start(kind, x, cfg, by, when)
     if kind == "jobs" and x.get("task"):
+        jobtokens.mark_cut(jobs.Job(config.jobs_dir() / x["job"]), "a pause")    # listed before its stop noted it
         try:
             t = tasks.resolve(x["task"])
             st = t.status()

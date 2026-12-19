@@ -148,6 +148,7 @@ def cmd_req_list(args):
 def cmd_req_show(args):
     d = orchestrator.req_show(args.req)
     d["title"] = req_titles.req_title(d)
+    d["usage"] = orchestrator.usage(d["id"])
     if args.json:
         print(json.dumps(d, indent=2, ensure_ascii=False))
         return
@@ -161,7 +162,8 @@ def cmd_req_show(args):
     for k in ("owner", "goal", "from_task", "default", "verdict", "rule_sha256", "analysis_sha256"):
         if d.get(k):
             print(f"{k.replace('_', ' ')}: {d[k]}")
-    print(f"base {d['base']} · budget {b.get('sessions')} sessions, {b.get('usd')} USD")
+    print(f"base {d['base']} · budget {b.get('sessions')} sessions, {b.get('usd')} USD · used: "
+          f"sessions {d['usage']['sessions']}/{b.get('sessions')} usd {d['usage']['usd']:.2f}/{float(b.get('usd') or 0):.2f}")
     if d.get("blocks"):
         print("blocks: " + ", ".join(d["blocks"]))
     if d.get("tasks"):

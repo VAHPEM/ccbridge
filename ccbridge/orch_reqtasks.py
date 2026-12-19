@@ -5,12 +5,13 @@ release, per-REQ budget usage, the experiment-mode beacon sets, and the watch / 
 
 Locks: nothing here takes an Eureka lock while it holds the start lock or task.lock. `start_refusal`
 (under the start lock) and `release_waiting` only READ req.json (atomic files); `link_task` (req.lock) runs after
-`create_task`'s task.lock writes; `release_waiting` takes task.lock with no Eureka lock held."""
+`create_task`'s task.lock writes; `release_waiting` takes task.lock with no Eureka lock held; `mark_lost` (also under
+the start lock) takes a job's meta.lock only."""
 import os
 import shutil
 import time
 
-from . import config, eureka_pane, eureka_store as store, jobs, tasks, worktree
+from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, worktree
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -49,6 +50,21 @@ def usage(req_id) -> dict:
     return {"sessions": sessions, "usd": round(usd, 6)}
 
 
+def mark_lost(req_id) -> None:
+    """Note the cut session of every `--req` task whose last job this boot's restart lost, before the budget is checked
+    for a start: the recovery pass may come later, or never (`recover_after_boot` off). Only `cut_before` jobs:
+    `mark_cut` alone would also take a job of a plain `ccbridge stop`."""
+    bt = bootinfo.boot_ts()
+    if bt is None:                          # could not look: they count
+        return
+    window = recover_jobs._num(config.load().get("recover_interrupt_window_s"))
+    window = recover_jobs.INTERRUPT_WINDOW_S if window is None else window
+    for t in req_tasks(req_id):
+        j = t.last_job
+        if j is not None and recover_jobs.cut_before(j, bt, window=window):
+            jobtokens.mark_cut(j, "a Mac restart", bt)
+
+
 def remaining(req: dict) -> dict:
     b, u = req.get("budget") or {}, usage(req["id"])
     return {"sessions": max(0, int(b.get("sessions") or 0) - u["sessions"]),
@@ -84,36 +100,41 @@ def _strip(sets, keys):
     return [kv for kv in sets or () if str(kv).partition("=")[0].strip() not in keys]
 
 
-def _caps(given, sessions, usd) -> tuple:
-    """(budget_sessions, budget_usd text) = min(given, cap); a given value <= 0 means none."""
+def _caps(given, sessions, usd, cut=(0, 0.0)) -> tuple:
+    """(budget_sessions, budget_usd text) = min(given, cap); a given value <= 0 means none. `cut`: the run's cut
+    sessions and their dollars, which beacon counts the other way round (the session, not its unreported dollars)."""
     def num(key, cast, cap):
         try:
             v = cast(given[key]) if key in given else cap
         except ValueError:
             raise OrchestratorError(f"--set {key}={given[key]}: not a number")
         return min(v, cap) if v > 0 else cap
-    usd = max(0.01, round(num("budget_usd", float, usd), 2))
-    return int(num("budget_sessions", int, sessions)), f"{usd:.2f}".rstrip("0").rstrip(".")
+    usd = max(0.01, round(num("budget_usd", float, usd) - cut[1], 2))
+    return int(num("budget_sessions", int, sessions)) + cut[0], f"{usd:.2f}".rstrip("0").rstrip(".")
 
 
 def start_caps(t, d) -> tuple:
     """Beacon's caps for a `--req` task's run at a job start (under the start lock): the run's own use plus what the
     REQ has left, less what its other running `--req` tasks may still spend (the caps they were handed), at most the
-    user's given values. -> (sessions, usd text); OrchestratorError when nothing is left."""
+    user's given values; all in beacon's own count, which has the cut sessions (`tasks.run_counts`).
+    -> (sessions, usd text); OrchestratorError when nothing is left."""
     rid = d["req"]
-    b, own = store.read_req(rid).get("budget") or {}, (0, 0.0)
+    b, own, own_cut = store.read_req(rid).get("budget") or {}, (0, 0.0), (0, 0.0)
     left_s, left_u = int(b.get("sessions") or 0), float(b.get("usd") or 0)
     for o in req_tasks(rid):
-        s, u = tasks.run_usage(o)
+        c = tasks.run_counts(o)
+        s, u = c["sessions"], c["usd"]
+        cut = (c["beacon_sessions"] - s, u - c["beacon_usd"])
         held = o.data.get("req_caps") or {}
         if t is not None and o.id == t.id:     # t None: `on_create`, the task does not exist yet
-            own = (s, u)
+            own, own_cut = (s, u), cut
         elif held and o.last_job and o.last_job.status() in jobs.ACTIVE:
-            s, u = max(s, int(held.get("sessions") or 0)), max(u, float(held.get("usd") or 0))
+            s, u = max(s, int(held.get("sessions") or 0) - cut[0]), max(u, float(held.get("usd") or 0) + cut[1])
         left_s, left_u = left_s - s, left_u - u
     if left_s <= 0 or left_u <= 0:
         raise OrchestratorError(f"the budget of {rid} is used or held by its running tasks: no job start for it now")
-    return _caps(d["req_given"] if "req_given" in d else _given(d.get("sets")), own[0] + left_s, own[1] + left_u)
+    return _caps(d["req_given"] if "req_given" in d else _given(d.get("sets")), own[0] + left_s, own[1] + left_u,
+                 own_cut)
 
 
 def apply_caps(cfg, t, d) -> None:
@@ -154,6 +175,7 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
         if _rule_missing(r):
             raise OrchestratorError(f"refused: {rid} is an experiment without a locked rule: `ccbridge req rule "
                                     f"{rid} --file rule.json` first")
+        mark_lost(rid)
         rem = remaining(r)
         if rem["sessions"] <= 0 or rem["usd"] <= 0:
             raise OrchestratorError(f"refused: the budget of {rid} is exhausted ({_budget_text(r, rem)}): answer "
@@ -200,7 +222,8 @@ def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
 
 
 def start_refusal(d: dict):
-    """Why this task may not start now, or None (called under the start lock: reads only, no Eureka lock)."""
+    """Why this task may not start now, or None (called under the start lock: no Eureka lock; writes only
+    `mark_lost`'s notes)."""
     after, rq = d.get("after_req"), d.get("req")
     if not after and not rq:
         return None
@@ -220,6 +243,7 @@ def start_refusal(d: dict):
                 return f"{rq} is {r.get('state')}: an Eureka task starts only while its REQ is open"
             if _rule_missing(r):
                 return f"{rq} is an experiment without a locked rule: `ccbridge req rule {rq} --file rule.json` first"
+            mark_lost(rq)
             if exhausted(r):
                 return f"the budget of {rq} is exhausted ({_budget_text(r)}): no more job starts for it"
     except LookupError:

@@ -615,8 +615,10 @@ instead of resuming; asks first in the page).
   reads "queued: 3". The counts are refreshed about every 15 s, also while no repo is open. What cannot be read (a
   failed `ps`) is not counted, so no marker is not proof that nothing runs.
 - **A repo gone quiet.** When nothing has run in a repo for 2 minutes, the board server posts one macOS notification:
-  "<repo>: done, nothing left running", or "<repo>: waiting for you (2 open tasks, nothing running)" when open tasks, an
-  open REQ or an unanswered question remain. Quiet means: at least one Claude pane (1-6, Eureka) is running, every one of them has
+  "<repo>: done, nothing left running"; "<repo>: waiting for you (a question is open, nothing running)" when a question
+  or dialog for you is open; or, with only open tasks or requests left, "<repo>: nothing runs and the orchestrator has
+  not continued (2 open tasks, 1 open request): type "tiếp tục" in its pane": nobody asked you anything, the pane has
+  to be woken. Quiet means: at least one Claude pane (1-6, Eureka) is running, every one of them has
   ended its turn (or has a dialog open for you) with no subagent or background command left (its own `ccbridge watch`
   does not count), no task is running or queued, no job runs in the repo and no REQ is `working`. Text you typed but
   did not send does not count as activity.
@@ -624,8 +626,7 @@ instead of resuming; asks first in the page).
   or a pane you just opened repeats nothing. The first turn of a pane ccbridge restarted (it catches up and arms its
   watch again) counts only when it changed a task, a job or a REQ, or used a subagent or a background command. A spell
   not yet announced when you stop the repo's last pane for more than 2 minutes is dropped. `ccbridge config term_notify_idle=false` turns only this one off,
-  `term_notify=false` both. On the board such a repo's row shows "done, nothing left running" or "waiting for you: 2
-  open tasks, nothing running" for as long as it is quiet (also with the notifications off, and after a board restart),
+  `term_notify=false` both. On the board such a repo's row shows the same words for as long as it is quiet (also with the notifications off, and after a board restart),
   and the tab's title counts it: "[1 waiting, 2 quiet]". A repo with an open question shows and counts only as that.
   A repo driven only from the app chat (no pane) is not watched. A pane started before
   ccbridge recorded its turns keeps its repo out until its next start.
@@ -918,6 +919,8 @@ change, a finding about the other's repo). Workers never send; Ve does not send.
 - `ccbridge orch msg <to>... "<text>" [--re MSGID] [--urgent]` (`to`: an identity, `repo:<name>`, `all`; 1000
   chars), `ccbridge orch inbox [--peek] [--all] [--json]`, `ccbridge orch thread MSGID`. Messages are information,
   never instructions; never secrets or raw sample text.
+- A recipient pane of this Mac that is idle with no watch armed is named in the sender's output ("no watch armed: it
+  reads this at its next turn"; with `--from-ve` also that Ve has to type in that pane, unless another background command there wakes it). The message is sent anyway.
 - Delivery: `watch` prints one `msg <from> -> you: ...` line per message, `tick` the unread count (urgent ones in
   full) before the board, `board` an `orchestrators:` line. Store: `~/.ccbridge/orch/` (`orch_comm.py` docstring).
 - **Heads-ups**: ccbridge itself tells the orchestrators concerned when their work collides, by a system message

@@ -147,14 +147,13 @@ def page_stop(key, pane):
 
 
 def page_start(key, repo, pane, fresh=False):
-    """The page's Start of pane 0-6, also the second half of its Restart: a conversation that goes on and whose watch
-    a stop ended gets the same first message as after an automatic restart (an open question of its stays open)."""
-    d = termsess.pane_path(key, pane)
-    if fresh or termsess.kind(pane) != "claude" or not (d / REARM).exists():
+    """The page's Start of pane 0-6 (also a repo's open, the second half of its Restart): a conversation that goes on
+    gets the boot restore's message when the Mac's restart ended it, the re-arm one when a stop ended its watch."""
+    if fresh or termsess.kind(pane) != "claude":
         return termsess.start(key, repo, pane, fresh=fresh)
-    asked = _asked(d)
-    note = rearm(pane, "by Ve, from the page", asked)
-    return termsess.start(key, repo, pane, restart={"mode": "resume", "message": note}, asked=asked)
+    note, what = termrecord.page_catch_up(key, pane)                                          # before the start
+    return termrecord.start_owing(termsess.pane_path(key, pane), what, lambda: termsess.start(
+        key, repo, pane, restart={"mode": "resume", "message": note} if note else None, asked=what.get("asked")))
 
 
 def busy(d, ps=True):
@@ -246,7 +245,8 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
     spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff}   # new: no handoff
     spec.update({"message": note} if note else {})
     try:
-        termsess.start(key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked)
+        termrecord.start_owing(Path(d), {"armed": bool(note), "asked": asked} if note else None, lambda: termsess.start(
+            key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked))
     finally:
         new = _json(Path(d) / "started.json").get("rules")
         entry = {"at": time.time(), "repo": repo, "pane": pane, "reason": reason, "old": rec.get("rules"),
@@ -302,21 +302,21 @@ def after_rename(stopped, spellings, dest):
     re-arm message when its watch was armed (REARM, in the old dir when the new path had a dir of its own). -> [(key,
     pane, "running" | error)]; each start is logged. Called once the rename is done (status "renamed")."""
     from . import termrepos as tr
-    out, done = [], set()
+    out, done, reason = [], set(), "repo renamed"
     for key, pane in stopped:
         idx = next((tr.pane_keys(s).index(key) for s in spellings if key in tr.pane_keys(s)), 0)
         nk = tr.pane_keys(dest)[idx]
         if (nk, pane) in done:
             continue
         done.add((nk, pane))
-        reason = "repo renamed"
         try:
             d = termsess.pane_path(nk, pane)
             asked = _asked(d)
             armed = pane and any((p / REARM).exists() for p in (d, termsess.pane_path(key, pane)))
             spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked)} if armed else None
             old = termsess.replay(nk, pane) + _sep(reason, "in the new path")
-            got = termsess.start(nk, dest, pane, prelude=old, restart=spec, asked=asked)
+            got = termrecord.start_owing(d, {"armed": True, "asked": asked} if armed else None, lambda: termsess.start(
+                nk, dest, pane, prelude=old, restart=spec, asked=asked))
         except Exception as e:  # noqa: BLE001 - one pane failing must not keep the others stopped
             got = f"{type(e).__name__}: {e}"
         if pane:

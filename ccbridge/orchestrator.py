@@ -74,7 +74,8 @@ from .orch_comm import (  # noqa: F401,E402
 )
 from .orch_aware import (  # noqa: F401,E402
     gather as orch_gather, text as orch_list_text, summary as orch_summary, pending as orch_pending,
-    reply_line as orch_reply_line, named as orch_named, named_text as orch_named_text
+    reply_line as orch_reply_line, named as orch_named, named_text as orch_named_text,
+    unarmed as orch_unarmed, unarmed_line as orch_unarmed_line
 )
 from .orch_owner import (  # noqa: F401,E402
     adopt as plan_adopt, plan_next, show_lines as plan_show_lines, orphans as orphan_plans, refuse_not_owner,

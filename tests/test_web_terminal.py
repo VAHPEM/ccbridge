@@ -1516,12 +1516,12 @@ class RepoIdleBadge(unittest.TestCase):
         none = [["ccbridge", []], ["mast", []], ["labhand", []]]
         done = ["ccbridge", ["tquiet done: done, nothing left running"]]
         self.assertEqual(out["before"], [none, "(2) ccbridge"])
-        self.assertEqual(out["quiet"], [[done, ["mast", ["tquiet waiting: waiting for you: 2 open tasks, nothing running"]],
+        self.assertEqual(out["quiet"], [[done, ["mast", ['tquiet waiting: nothing runs and the orchestrator has not continued (2 open tasks): type "tiếp tục" in its pane']],
                                          ["labhand", []]], "[2 quiet] (2) ccbridge"])
         self.assertEqual(out["delays"], [])                              # no new timer
         self.assertEqual(out["asked"], [[done, ["mast", ["twait: waiting for you: pane 1 question"]], ["labhand", []]],
                                         "[1 waiting, 1 quiet] (2) ccbridge"])    # a question: one marker, counted once
-        self.assertEqual(out["fewer"], [[["ccbridge", []], ["mast", ["tquiet waiting: waiting for you: 1 open task, nothing running"]],
+        self.assertEqual(out["fewer"], [[["ccbridge", []], ["mast", ['tquiet waiting: nothing runs and the orchestrator has not continued (1 open task): type "tiếp tục" in its pane']],
                                          ["labhand", []]], "[1 quiet] (2) ccbridge"])
         self.assertEqual(out["home"], "(2) ccbridge")                    # the title follows on every tab
         self.assertEqual(out["after"], [none, "(2) ccbridge"])
@@ -1540,8 +1540,10 @@ class RepoIdleBadge(unittest.TestCase):
                   bad: [null, [], "x", 3].map((x) => T.normalizeQuiet(x).size), kept: rows(t)[1],
                   t0: B.tabTitle([], 0, 0), t1: B.tabTitle([], null, null), t2: B.tabTitle([1], 2, 3), t3: B.tabTitle([], 0, 1)};
         """)
-        self.assertEqual(out["m"], [["a", {"kind": "done", "tasks": 0}], ["b", {"kind": "waiting", "tasks": 0}]])
-        self.assertEqual((out["text"], out["none"], out["bad"]), ("waiting for you: nothing running", "", [0, 0, 0, 0]))
+        self.assertEqual(out["m"], [["a", {"kind": "done", "tasks": 0, "reqs": 0, "asks": False}],
+                                    ["b", {"kind": "waiting", "tasks": 0, "reqs": 0, "asks": False}]])
+        self.assertEqual((out["text"], out["none"], out["bad"]), ('nothing runs and the orchestrator has not continued: type "tiếp tục" in its pane',
+                                                                 "", [0, 0, 0, 0]))
         self.assertEqual(out["kept"], ["mast", ["tquiet done: done, nothing left running"]])
         self.assertEqual([out["t0"], out["t1"], out["t2"], out["t3"]],
                          ["ccbridge", "ccbridge", "[2 waiting, 3 quiet] (1) ccbridge", "[1 quiet] ccbridge"])

@@ -10,6 +10,7 @@ whether it is orphaned (`orch_owner.orphans`, computed once per call), each iden
 text starts with an `orphan plans` block. Read-only."""
 import os
 import re
+import sys
 import time
 
 from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, resources, tasks
@@ -336,3 +337,43 @@ def reply_line(p):
     r = p.get("reminders") or 0
     return (f"reply needed: {p['subject']}" + (f" (reminded {r} time{'s' if r > 1 else ''})" if r else "")
             + f" - ccbridge orch thread {p['root']}")
+
+
+def unarmed(to):
+    """The recipients `to` of a message (identities, `repo:<name>`, `all`) that are a running, idle Claude pane of this
+    Mac with no watch armed: the message does not wake it. -> {identity: does another background command run there,
+    whose end wakes it?}, never the caller's own.
+    Ask BEFORE the send: an armed `watch --once` ends as it prints the message. What cannot be read (no hook record, a
+    failed `ps`) is left out. Never raises: a message never waits for it."""
+    try:
+        from . import orch_base, termrestart, termscan
+        to, out = [to] if isinstance(to, str) else list(to or ()), {}
+        if not any(t in ("all", orch_ident.OVERVIEW) or orch_ident.PANE_RE.match(t) or t.startswith("repo:") for t in to):
+            return {}                                       # app chats only: no process is looked at
+        with termscan.one_table():
+            for d, _tag, _start in orch_base._known_pane_hosts().values():
+                ident, repo = orch_ident.pane_of_dir(d) or (None, "")
+                if not ident or not ({ident, "all", f"repo:{os.path.basename(repo)}"} & set(to)):
+                    continue
+                act = jobs.read_json(d / "activity.json", {})
+                if not (isinstance(act, dict) and act) or termrestart._turn(act):
+                    continue
+                got = termscan.scan(d)
+                if got is not None and termscan.armed(d) is False:
+                    out[ident] = bool(got["shells"])
+        me = orch_ident.identity() if out else None
+        return {k: out[k] for k in sorted(out) if k != me}
+    except Exception as e:  # noqa: BLE001
+        print(f"orch msg: watch check: {type(e).__name__}: {e}", file=sys.stderr)
+        return {}
+
+
+def unarmed_line(who, from_ve=False):
+    """The one line `orch msg` adds for `unarmed` recipients `who` ("" when there are none); `from_ve`: Ve has to type
+    in those that nothing else wakes."""
+    if not who:
+        return ""
+    it, stuck = "it reads" if len(who) == 1 else "they read", [k for k, wakes in who.items() if not wakes]
+    pane = ", ".join(stuck) if len(stuck) < len(who) else "that pane" if len(who) == 1 else "those panes"
+    return (f"{', '.join(who)}: no watch armed: {it} this at {'its' if len(who) == 1 else 'their'} next turn"
+            + (f"; Ve has to type in {pane}" if from_ve and stuck else ""))

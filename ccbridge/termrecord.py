@@ -11,15 +11,19 @@ be running, read by `termrestore` after a Mac restart. `<home>/term/intended.jso
   (`drop_repo`, once the folder moved) and `repo forget`. `repo rename` moves its entries (`move`).
 - Left by a rules restart (stop + start) and by a host that dies (shutdown signal, crash, power loss).
 - `seed()` (board start) adds the panes running then; `save_watch()` keeps each Claude pane's "watch armed" flag
-  (no process is left to scan after a crash). Every writer here never raises. Standard library only."""
+  (no process is left to scan after a crash). Every writer here never raises.
+- `catch_up()`: the first message of a pane the Mac's restart ended, for the restore (`termrestore._claude`) and the
+  page's Start before it (`page_catch_up`); owed until a start succeeded (`start_owing`). Standard library only."""
 import json
 import os
+import stat
 import sys
 import time
 
 from . import config
 
 NAME, LOCK = "intended.json", "intended.lock"
+LEFT_MAX = 4096                     # bytes of a `rearm.json` that are read: ccbridge writes about 100
 OVERVIEW = "ov"                     # = eureka_ids.OVERVIEW: recorded and restored like a Claude pane
 _now = time.time
 
@@ -167,7 +171,9 @@ def save_watch():
     with termscan.one_table():
         for k, e in rec.items():
             d = termsess.pane_path(e["key"], e["pane"])
-            if termsess.kind(e["pane"]) in ("claude", "overview") and termsess.read_state(d).get("state") == "running":
+            st = termsess.read_state(d)
+            if termsess.kind(e["pane"]) in ("claude", "overview") and st.get("state") == "running" \
+                    and termsess._lives(termsess._host(st), d) is True:       # gone (a crash) or unknown: kept
                 got = termscan.scan(d)
                 if got is not None:
                     flags[k] = bool(got["watch"])
@@ -188,3 +194,110 @@ def owns_open(d):
     except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the restore goes on
         _warn("owners", e)
         return False
+
+
+def _num(x):
+    return x if type(x) in (int, float) and 0 <= x < 1e11 else None       # a time; not NaN, not an overflow
+
+
+def _left(d):
+    """THE reader of `rearm.json` in pane dir `d`: its content, {} when the file is there but says nothing readable,
+    None when there is none, or when a host of the pane ran after the failed start that left it (`start_owing`):
+    told by now. The pane can write the file: a regular one of at most `LEFT_MAX` bytes, never a block,
+    never an exception."""
+    from . import termrestart, termsess
+    try:
+        fd = os.open(str(d / termrestart.REARM), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return {}
+    try:
+        raw = os.read(fd, LEFT_MAX + 1) if stat.S_ISREG(os.fstat(fd).st_mode) else b""
+        doc = json.loads(raw) if len(raw) <= LEFT_MAX else {}
+    except (OSError, ValueError, RecursionError):
+        doc = {}
+    finally:
+        os.close(fd)
+    doc = doc if isinstance(doc, dict) else {}
+    at = _num(doc.get("at"))
+    if at is not None and (doc.get("owed") is True or "boot" in doc):       # a stop's file has neither: it stays
+        st = termsess.read_state(d)
+        if any((_num(st.get(k)) or 0) > at for k in ("started", "ended")):
+            return None
+    return doc
+
+
+def watch_left(d):
+    """-> (does `rearm.json` say that the watch of the pane in dir `d` ended with its session?, when the question was
+    asked that a failed start left open, or None)."""
+    doc = _left(d)
+    return (False, None) if doc is None else (doc.get("armed") is not False, _num(doc.get("asked")))
+
+
+def owed(d):
+    """What the Mac's restart still owes the pane in dir `d`, as `start_owing` left it: {"boot", "armed", "mid", "owns",
+    "asked"}; None: nothing, or a host of the pane ran since. Only times and yes / no are taken from the file."""
+    doc = _left(d) or {}
+    boot = _num(doc.get("boot"))
+    if boot is None or _num(doc.get("at")) is None:
+        return None
+    return dict({k: doc.get(k) is True for k in ("armed", "mid", "owns")}, boot=boot, asked=_num(doc.get("asked")))
+
+
+def catch_up(d, pane, bt, watch):
+    """-> (first message or None, what it was made from, for `start_owing`; its "asked": when the unanswered question
+    was asked or None) of the Claude pane in dir `d` that the restart at `bt` ended (`termrestore.classify`: pending),
+    or that a failed start still owes it (`owed`); `watch`: the record's flag. Read before the start."""
+    from . import termrestart, termrestore
+    o = owed(d)
+    if o is None:
+        act, asked = termrestart._json(d / "activity.json"), termrestart._asked(d)
+        armed = bool(watch) or watch_left(d)[0]
+        mid = bool(act) and bool(termrestart._turn(act))
+        o = {"boot": bt, "armed": armed, "mid": mid, "asked": asked, "owns": not (armed or mid) and owns_open(d)}
+    return termrestore.first_message(pane, o["boot"], o["armed"], o["mid"], o["asked"], o["owns"]), o
+
+
+def page_catch_up(key, pane):
+    """The page's Start: `catch_up` of a pane still recorded as running (Ve's Stop drops it) that the restore would
+    start now, or whose start failed since; a host started since this boot is no such pane, so it is told once,
+    whichever path comes first. Else (also when the boot time or `ps` cannot tell) the re-arm message when a stop
+    left `rearm.json`, else (None, {}). Never raises: the start goes on."""
+    from . import termrestart, termrestore, termsess
+    d = termsess.pane_path(key, pane)
+    try:
+        e = read_record().get(rid(key, pane))
+        bt = termrestore._bi().boot_ts() if e else None
+        if e and (owed(d) or bt is not None and termrestore.classify(e, bt)[0] == "pending"):
+            return catch_up(d, pane, bt, e.get("watch"))
+    except Exception as e:  # noqa: BLE001
+        _warn(f"catch up pane {pane}", e)
+    doc = _left(d)
+    if doc is None or _num(doc.get("boot")) is not None:            # "boot": the restart's, and Ve stopped it since
+        return None, {}
+    asked = termrestart._asked(d) or _num(doc.get("asked"))
+    armed = doc.get("armed") is not False           # False: a failed start left only the open question
+    return termrestart.rearm(pane, "by Ve, from the page", asked) if armed else None, {"armed": armed, "asked": asked}
+
+
+def start_owing(d, what, go):
+    """`go()`, a `termsess.start` of the pane in dir `d` whose first message was made from `what` (`page_catch_up`).
+    When it failed after the pane's files went, or its child ended at once, nobody read that message: `rearm.json`
+    (marked "owed") says so until a host of the pane ran (`_left`). A start refused before that changes nothing.
+    -> `go`'s result."""
+    from . import ptyhost, termrestart, termsess
+
+    def files():
+        return termsess.read_state(d).get("started"), (d / termrestart.REARM).exists()
+    before, got = files(), None
+    try:
+        got = go()
+        return got
+    finally:
+        if (got == "exited" or got is None and files() != before) and any(
+                (what or {}).get(k) for k in ("armed", "mid", "owns", "asked")):
+            try:
+                ptyhost.write_json(str(d / termrestart.REARM), dict(what, at=time.time(), owed=True))
+            except OSError as e:
+                _warn("owed message", e)

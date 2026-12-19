@@ -226,7 +226,7 @@ def first_message(pane, when, armed, mid, asked=None):
 
 
 def start_pane(x, cfg, by, when):
-    from . import termclose, termrestart, termsess
+    from . import termclose, termrecord, termrestart, termsess
     key, repo, pane = x["key"], x["repo"], x["pane"]
     if not os.path.isdir(repo):
         return "skipped", "its folder is gone"
@@ -240,10 +240,11 @@ def start_pane(x, cfg, by, when):
         from . import bootinfo, termrestore
         item = {"key": key, "repo": repo, "pane": pane, "watch": bool(x.get("watch"))}
         return termrestore.start_pane(cfg, item, bootinfo.boot_ts() or _now())
-    asked = termrestart._asked(d)
+    left, asked = termrecord.watch_left(d)
+    asked = termrestart._asked(d) or asked
     eureka = termsess.kind(pane) == "eureka"
-    note = first_message(pane, when, eureka or x.get("armed") or (d / termrestart.REARM).exists(), x.get("mid"),
-                         asked)
+    armed = bool(eureka or x.get("armed") or left)
+    note = first_message(pane, when, armed, x.get("mid"), asked)
     spec = dict({"mode": "resume"}, **({"message": note} if note else {}))
     sep = termrestart._sep("Restart all", "same conversation")
     if eureka:                                 # its open path's guard: never into a checkout with worker wiring
@@ -254,8 +255,10 @@ def start_pane(x, cfg, by, when):
                 return "skipped", f"Eureka pane waits: {eureka_pane.mark_waiting(repo, why)}"[:300]
             got = termsess.start(key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked)
             eureka_pane.clear_waiting(repo)
-    else:
-        got = termsess.start(key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked)
+    else:                                      # a start that fails: the page's next Start arms the watch again
+        what = {"armed": armed, "asked": asked} if termsess.kind(pane) == "claude" else None
+        got = termrecord.start_owing(d, what, lambda: termsess.start(
+            key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked))
     termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Restart all", "mode": "resume",
                      "context_tokens": None, "result": got})
     return ("started" if got == "running" else "failed"), f"resume: {got}"

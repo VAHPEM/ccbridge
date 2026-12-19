@@ -84,7 +84,8 @@ class TestQuiet(IdleBase):
         self.assertEqual(self.wait(120), [])                    # quiet since the first look after the stop
         self.assertIsNone(self.state())
         self.assertEqual(self.step(), ["my-repo: done, nothing left running"])
-        self.assertEqual(self.state(), {"kind": "done", "since": self.wall[0] - 120, "open_tasks": 0})
+        self.assertEqual(self.state(), {"kind": "done", "since": self.wall[0] - 120, "open_tasks": 0,
+                                        "open_reqs": 0, "asks": False})
         self.assertEqual(self.wait(3600), [])
         self.assertEqual(self.calls, [termnotify.argv("my-repo: done, nothing left running")])
 
@@ -97,9 +98,9 @@ class TestQuiet(IdleBase):
         self.task("new", mode="plan")
         self.task("held", repo=self.make_repo("other"))
         self.turn(d)
-        self.assertEqual(self.wait(), ["my-repo: waiting for you (2 open tasks, nothing running)"])
+        self.assertEqual(self.wait(), ['my-repo: nothing runs and the orchestrator has not continued (2 open tasks): type "tiếp tục" in its pane'])
         self.assertEqual((self.state()["kind"], self.state()["open_tasks"]), ("waiting", 2))
-        self.assertEqual(termidle.text("r", "waiting", 1), "r: waiting for you (1 open task, nothing running)")
+        self.assertEqual(termidle.text("r", "waiting", 1), 'r: nothing runs and the orchestrator has not continued (1 open task): type "tiếp tục" in its pane')
 
     def test_not_quiet_while_anything_runs(self):
         d, d2 = self.open(1), self.open(7)
@@ -131,14 +132,14 @@ class TestQuiet(IdleBase):
         with mock.patch.object(eureka_store, "all_reqs", lambda **_: [req]):
             self.assertEqual(self.wait(300), [])
             req["state"] = "completed"
-            self.assertEqual(self.wait(), ["my-repo: waiting for you (1 open task, nothing running)"])
+            self.assertEqual(self.wait(), ['my-repo: nothing runs and the orchestrator has not continued (1 open task): type "tiếp tục" in its pane'])
 
     def test_dead_job_recorded_running_is_not_activity(self):
         d = self.open()
         t = self.task("new", job="running")
         t.last_job.update(runner_pid=2 ** 22 + 5, created_ts=1.0)
         self.turn(d)
-        self.assertEqual(self.wait(), ["my-repo: waiting for you (1 open task, nothing running)"])
+        self.assertEqual(self.wait(), ['my-repo: nothing runs and the orchestrator has not continued (1 open task): type "tiếp tục" in its pane'])
 
     def test_no_hook_record_and_unreadable_process_list_are_unknown(self):
         d = self.open(1)
@@ -463,13 +464,13 @@ class TestReview(IdleBase):
         for state in ("submitted", "input_required"):
             self.req(state)
             self.turn(d)
-            self.assertEqual(self.wait(), ["my-repo: waiting for you (1 open request, nothing running)"])
+            self.assertEqual(self.wait(), ['my-repo: nothing runs and the orchestrator has not continued (1 open request): type "tiếp tục" in its pane'])
             self.assertEqual((self.state()["kind"], self.state()["open_tasks"]), ("waiting", 0))
         self.req("completed")
         self.turn(d)
         self.assertEqual(self.wait(), ["my-repo: done, nothing left running"])
         self.assertEqual(termidle.text("r", "waiting", 2, 1),
-                         "r: waiting for you (2 open tasks, 1 open request, nothing running)")
+                         'r: nothing runs and the orchestrator has not continued (2 open tasks, 1 open request): type "tiếp tục" in its pane')
 
     def test_f4_agent_needs_input_is_an_open_dialog_until_answered(self):
         d = self.open()
@@ -592,7 +593,8 @@ class TestPollState(IdleBase):
         self.hook(d2, "prompt")
         self.turn(d)
         self.wait()
-        self.assertEqual(self.poll(), {key: {"kind": "waiting", "since": self.wall[0] - 135, "open_tasks": 1},
+        self.assertEqual(self.poll(), {key: {"kind": "waiting", "since": self.wall[0] - 135, "open_tasks": 1,
+                                             "open_reqs": 0, "asks": False},
                                        key_of(other): None})
         self.hook(d, "prompt")
         self.step()

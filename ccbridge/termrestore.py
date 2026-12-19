@@ -160,10 +160,7 @@ def _claude(cfg, item, bt):
     from . import termctx, termhandoff, termrestart, termsess
     key, repo, pane = item["key"], item["repo"], item["pane"]
     d = termsess.pane_path(key, pane)
-    act = termrestart._json(d / "activity.json")
-    asked = termrestart._asked(d)
-    armed, mid = item.get("watch") or (d / termrestart.REARM).exists(), bool(act) and bool(termrestart._turn(act))
-    note_ = first_message(pane, bt, armed, mid, asked, not (armed or mid) and termrecord.owns_open(d))
+    note_, what = termrecord.catch_up(d, pane, bt, item.get("watch"))      # the page's Start sends the same
     tokens = termctx.usage(repo, pane).get("context_tokens")
     spec, how = {"mode": "resume"}, "resume"
     if isinstance(tokens, int) and tokens >= int(cfg.get("pane_resume_max_tokens", 150000)):
@@ -179,7 +176,8 @@ def _claude(cfg, item, bt):
         spec["message"] = note_
     sep = termrestart._sep("Mac restarted", "same conversation" if spec["mode"] == "resume" else
                            "new conversation with a handoff summary")
-    got = termsess.start(key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=asked)
+    got = termrecord.start_owing(d, what, lambda: termsess.start(
+        key, repo, pane, prelude=termsess.replay(key, pane) + sep, restart=spec, asked=what["asked"]))
     termrestart.log({"at": _now(), "repo": repo, "pane": pane, "reason": "Mac restarted", "mode": spec["mode"],
                      "context_tokens": tokens, "result": got})
     return got, how

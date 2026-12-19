@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Terminal: a repo that has gone **quiet** (done, or only waiting for Ve): one macOS notification per episode, and
-each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what **runs** per repo (`running()`).
+"""Terminal: a repo that has gone **quiet** (done, waiting for Ve, or stopped with open work): one macOS
+notification per episode, and each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what **runs**
+per repo (`running()`).
 
 - **Running**: counts only: `turns` (panes whose turn runs), `background` (panes with a subagent / background command,
   no turn), `jobs` (running), `queued` (tasks), `reqs` (working). Also for a repo without a pane: the counts are kept
@@ -15,7 +16,8 @@ each repo's state for the Terminal tab's poll (`termpoll`: `states()`), and what
   none of its REQs is `working`. A pane without a hook record, or
   a process list that could not be read, is unknown: not quiet.
 - **Kind**: "waiting" with an open task (plans are none: `tasks.open_tasks_on`), an open REQ (`eureka_store.OPEN`) or
-  an unanswered question of a pane ("done" would be wrong then), else "done".
+  an unanswered question of a pane ("done" would be wrong then), else "done". Only a question (`asks`) waits for Ve;
+  open tasks and REQs wait for the orchestrator, so `words` then says it has not continued and what Ve can do.
 - **Episode**: a repo is *armed* by activity seen (something runs, or a turn / a job started since the last round);
   its next quiet spell posts one notification and disarms it. So a pane that restarts, a failed `ps`, or a repo first
   seen quiet (the board server's start, a pane just opened) posts nothing. The turn a session begins with when ccbridge
@@ -53,8 +55,9 @@ _running = {}                   # folder identity -> {a COUNTS key: n > 0, ...}:
 
 
 def states():
-    """{repo key: None | {"kind": "done"|"waiting", "since": unix time, "open_tasks": n}} of the repos with a running
-    Claude pane, as of the last look ({} without the board server's loop)."""
+    """{repo key: None | {"kind": "done"|"waiting", "since": unix time, "open_tasks": n, "open_reqs": n,
+    "asks": a question for Ve is open}} of the repos with a running Claude pane, as of the last look ({} without the
+    board server's loop). A page from before `asks` reads `kind` and `open_tasks` only."""
     return dict(_states)
 
 
@@ -76,13 +79,21 @@ def quiet_count():
     return len(quiet - set(termwait.all_waiting(ps=False))) if quiet else 0
 
 
-def text(name, kind, open_tasks, open_reqs=0):
-    name = termnotify.clean(name)
+def words(kind, open_tasks, open_reqs=0, asks=False):
+    """What a quiet repo's state means for Ve: the notification's words, and the page's (`term_base.js` quietText)."""
     if kind == "done":
-        return f"{name}: done, nothing left running"
+        return "done, nothing left running"
     counts = ((int(open_tasks), "task"), (int(open_reqs), "request"))
-    what = ", ".join(f"{n} open {w}{'' if n == 1 else 's'}" for n, w in counts if n)
-    return f"{name}: waiting for you ({what or 'a question is open'}, nothing running)"
+    what = ", ".join((["a question is open"] if asks else []) +
+                     [f"{n} open {w}{'' if n == 1 else 's'}" for n, w in counts if n])
+    if asks:
+        return f"waiting for you ({what}, nothing running)"
+    return ("nothing runs and the orchestrator has not continued" + (f" ({what})" if what else "") +
+            ': type "tiếp tục" in its pane')
+
+
+def text(name, kind, open_tasks, open_reqs=0, asks=False):
+    return f"{termnotify.clean(name)}: {words(kind, open_tasks, open_reqs, asks)}"
 
 
 def identity(path):
@@ -365,9 +376,10 @@ class Watcher:
             elif r.since is None or began or turns:
                 r.since = (now, self.clock())
             if r.since and now - r.since[0] >= QUIET_FOR:
-                state = {"kind": "waiting" if n or reqs or asks else "done", "since": r.since[1], "open_tasks": n}
+                state = {"kind": "waiting" if n or reqs or asks else "done", "since": r.since[1],
+                         "open_tasks": n, "open_reqs": reqs, "asks": bool(asks)}
                 if r.armed and now - r.sent >= termnotify.PER_REPO:
-                    msg = text(name, state["kind"], n, reqs)
+                    msg = text(name, state["kind"], n, reqs, asks)
                     r.armed, r.sent = False, now
                     termnotify.post(self.run, msg, panes[0][1].get("key"))
                     sent.append(msg)

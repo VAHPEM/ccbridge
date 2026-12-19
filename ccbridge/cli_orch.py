@@ -94,7 +94,9 @@ def cmd_orch_msg(args):
     if not to:
         from .cli_base import UsageError
         raise UsageError("give at least one recipient and the text: orch msg <to>... \"<text>\"")
-    if not getattr(args, "from_ve", False):
+    from_ve = bool(getattr(args, "from_ve", False))
+    asleep = orchestrator.orch_unarmed(to)          # before the send: the message itself ends an armed watch
+    if not from_ve:
         m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent)
         print(f"{m['id']} sent to {', '.join(m['to'])}")
     else:
@@ -102,6 +104,8 @@ def cmd_orch_msg(args):
         m = orchestrator.orch_send(to, text, re=args.re, urgent=args.urgent, from_ve=True, why=why)
         print(f"{m['id']} sent to {', '.join(m['to'])}" + ("; marked as Ve's words" if m.get("ve_relay") else
                                                             f"; not marked as Ve's: {why.get('why') or 'guard failed'}"))
+    if asleep:
+        print(orchestrator.orch_unarmed_line(asleep, from_ve))
     warns = plain_warnings(text)
     for w in warns:
         print(f"warning: {w}", file=sys.stderr)

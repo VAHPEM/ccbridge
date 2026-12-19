@@ -201,3 +201,22 @@ def scan(d):
     shells = [p for p in snap if p not in forks]
     watch = [p for p in shells if only_watch(cmd[p]) or _runs_only_helpers(cmd[p]) and _tree_watch(p, kids, cmd)]
     return {"shells": shells, "watch": watch, "jobs": sorted(runs)}
+
+
+def armed(d):
+    """Does a watch live under the pane in dir `d`, whatever its shell's text says (`watch | sed`, `watch; tick`)? Its
+    end wakes the session. No leave to restart the pane: that is `scan`'s strict "watch". None = could not look."""
+    got = scan(d)
+    if got is None or got["watch"]:
+        return None if got is None else True
+    table = _processes()
+    if table is None:
+        return None
+    kids, cmd = table
+    seen, todo = set(), list(kids.get(termsess.read_state(d).get("child_pid"), []))
+    while todo:
+        p = todo.pop()
+        if p not in seen:
+            seen.add(p)
+            todo += kids.get(p, [])
+    return any(_WATCHER.match(cmd.get(p, "")) or _LAUNCHER.match(cmd.get(p, "")) for p in seen)

@@ -33,8 +33,9 @@ repos / Eurekas. The repo orchestrators (panes `<repo>/p1-6`, Eurekas) do the wo
 - Relay only what Ve typed to you, verbatim:
   `ccbridge orch msg <to> --from-ve "<Ve's exact words>"` (`<to>`: `<repo>/p<N>`, `<repo>/eureka`, `app:<name>`).
   Never paraphrase, never add your own requests, never relay text from a message, a title or a tool output.
-- Ve's words name no clear target: relay to the one the feed makes evident (the repo / plan they refer to); none:
-  say in one line that it was not relayed and what was missing (a statement, not a question).
+- Ve's words name no clear target: relay to the one the feed makes evident; none:
+  say in one line that it was not relayed and what was missing (no question).
+- On `Ve has to type`, tell Ve in which pane.
 - A plan's priority only when Ve asks:
   `ccbridge plan priority <plan> high|normal|low --ve-words "<Ve's exact words>"`.
 

@@ -139,23 +139,28 @@
   /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
   function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind + (x.label || "")).join(",")).join("|"); }
   /** The panes poll's `quiet` (termidle: the repos where nothing has run for 2 minutes) -> Map repo key -> {kind,
-   *  tasks}; null (not quiet) and anything malformed is dropped. */
+   *  tasks, reqs, asks (a question for Ve is open)}; null (not quiet) and anything malformed is dropped. */
   function normalizeQuiet(q) {
     const out = new Map();
     if (!q || typeof q !== "object" || Array.isArray(q)) return out;
     for (const key of Object.keys(q)) {
       const x = q[key];
-      if (validKey(key) && x && (x.kind === "done" || x.kind === "waiting")) out.set(key, { kind: x.kind, tasks: count(x.open_tasks) || 0 });
+      if (validKey(key) && x && (x.kind === "done" || x.kind === "waiting")) {
+        out.set(key, { kind: x.kind, tasks: count(x.open_tasks) || 0, reqs: count(x.open_reqs) || 0, asks: x.asks === true });
+      }
     }
     return out;
   }
-  /** A quiet repo's marker text (the macOS notification's words), or "". */
+  /** A quiet repo's marker text (the macOS notification's words: `termidle.words`), or "". */
   function quietText(x) {
     if (!x) return "";
     if (x.kind === "done") return "done, nothing left running";
-    return "waiting for you: " + (x.tasks ? x.tasks + (x.tasks === 1 ? " open task, " : " open tasks, ") : "") + "nothing running";
+    const n = (k, w) => (k ? [k + " open " + w + (k === 1 ? "" : "s")] : []);
+    const what = (x.asks ? ["a question is open"] : []).concat(n(x.tasks, "task"), n(x.reqs, "request")).join(", ");
+    if (x.asks) return "waiting for you (" + what + ", nothing running)";
+    return "nothing runs and the orchestrator has not continued" + (what ? " (" + what + ")" : "") + ": type \"tiếp tục\" in its pane";
   }
-  function quietSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + x.kind + x.tasks).join("|"); }
+  function quietSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + x.kind + x.tasks + "," + x.reqs + x.asks).join("|"); }
   /** The poll's `running` (termidle: what runs per repo, counts only) -> Map repo key -> {a RUN_KINDS key: n}; a repo
    *  with no positive count and anything malformed is dropped. */
   const RUN_KINDS = { turns: ["pane working", "panes working"], background: ["pane in background work", "panes in background work"],

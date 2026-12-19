@@ -702,7 +702,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   canceled REQ and the Factory's rules forbid finishing `--req` tasks, so nobody would ever close it: the repo showed
   "waiting for you (1 open task)" for days (`termidle`: kind `waiting` = an open task from `tasks.open_tasks_on`, an
   open REQ (`eureka_store.OPEN`) or a pane's open question).
-- **Diagnose a stale "waiting for you"** in this order: `tasks.open_tasks_on(repo)`, then open REQs
+- Since 19 Dec 2026 "waiting for you" is said only for a question or dialog of Ve's (`asks`); open tasks / REQs read
+  "the orchestrator has not continued" (a REQ in `input_required` waits for the orchestrator, not for Ve).
+- **Diagnose a stale mark** in this order: `tasks.open_tasks_on(repo)`, then open REQs
   (`eureka_store.OPEN`), then the panes' asks.
 - **Rule:** when a parent ends, its own open children end with it, by code. `req cancel` abandons the
   REQ's own open tasks (`orch_reqclose.abandon_req_tasks`; work kept in their worktrees); the Factory's `tick` / `watch`
@@ -1805,3 +1807,15 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   While paused or held no runner starts, so tasks queued then do go into one batch afterwards.
 - **Trap:** text of the rules, the skill and the docs is also pinned by tests in the plugin repos, which only the merge run
   executes. **Now:** when such text changes, run them: `CCBRIDGE_SRC=<tree> python3 -m pytest -q tests` in `~/ccbridge-tokaudit` (and `~/ccbridge-mast`).
+
+## A start that nobody told
+- **Showed up (18 Dec 2026):** after a Mac restart Ve opened a repo inside the restore's hold window; the page's start
+  resumed the pane with no message (only a stop writes `rearm.json`), the restore then found it "already running", and
+  the orchestrator slept 20 hours with no `ccbridge watch`.
+- **Rule:** every path that starts a pane which the Mac's restart ended asks `termrecord.catch_up`, before
+  `termsess.start` deletes the pane's files. Two paths that can win the same race need one rule, not two.
+- **Trap:** a message handed to a start that fails is lost with the files that start deleted: it stays owed
+  (`termrecord.start_owing`) until a host runs. That host may come up after the start gave up: compare its times.
+- **Trap:** a file in the pane's dir is the pane's to write: a named pipe hangs a plain `open`, deep JSON raises
+  `RecursionError`. Read it as `termrecord._left` does (regular file, no block, a few KB, any parsing error = {}).
+- **Trap:** an armed `watch --once` ends as it prints a message: look for it before `orch msg` sends, not after.

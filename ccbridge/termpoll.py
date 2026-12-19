@@ -3,7 +3,7 @@
 plus `repos_version`, a cheap fingerprint of the repo registry files, so the page re-reads the repo list only when a
 pane created, renamed or deleted a repo (no poll of its own: Ve does not want a fast timer), `waiting`, every
 repo's Claude panes that wait for Ve's answer (`termwait.all_waiting`: {key: [{pane, kind, at}]}), and `quiet`, each
-repo's quiet state as of `termidle`'s last look: {key: null | {"kind": "done"|"waiting", "since", "open_tasks"}} for
+repo's quiet state as of `termidle`'s last look: {key: null | {"kind": "done"|"waiting", "since", "open_tasks", "open_reqs", "asks"}} for
 the asked repo and every one with a running Claude pane (a key not in it: null), and `running`, what runs per repo of
 the repo list (`termidle.running`: {key: counts}; a key not in it: nothing known to run).
 

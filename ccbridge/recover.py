@@ -29,7 +29,7 @@ import subprocess
 import sys
 import time
 
-from . import bootinfo, config, pause, stopall, tasks
+from . import bootinfo, config, jobs, jobtokens, pause, stopall, tasks
 from .recover_jobs import collect, iso as _iso, resume_bare, resume_task, health_wait as _health
 
 TICK_GAP_S = 60.0          # tick / watch: at most one pass per process this often
@@ -167,6 +167,8 @@ def _pass(cfg, bt, source):
         out += orch_merge.merge_tick()          # an interrupted merge batch gets its runner now
     d = _first_sight(cfg, bt, _now())
     cands, done = collect(bt, cfg)
+    for jid in [c["job"].id for c in cands] + [e["lost_job"] for e in done]:     # also one nobody resumes by itself
+        jobtokens.mark_cut(jobs.Job(config.jobs_dir() / jid), "a Mac restart", bt)
     cands = _order(cands, cfg)
     results = {e["task"]: e for e in done}
     resumed = sum(1 for e in (_mine(d, bt) or {}).get("jobs") or [] if _counts(e.get("result")))

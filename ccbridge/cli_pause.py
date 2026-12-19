@@ -130,9 +130,25 @@ def _status_lines(st):
     app = st["app"]
     if app:
         out.append(f"{app['name']}: " + ("open" if app["open"] else f"closed; new work from {str(app['until'])[11:16]}"))
+    return out + [_failed_line(n, x, st) or f"starts again: {n}" for n, x in _listed(st)]
+
+
+def _listed(st):
     s = st["stopped"]
-    return out + [f"starts again: {n}" for n in [x["name"] for x in s["jobs"] + s["bg"]]
-                  + [f"merge queue {x['name']}" for x in s["merge"]]]
+    return [(x["name"], x) for x in s["jobs"] + s["bg"]] + [(f"merge queue {x['name']}", x) for x in s["merge"]]
+
+
+def _failed_line(name, x, st):
+    """An entry whose last start failed: its reason and the next try, never a promise; else None."""
+    if not x.get("why"):
+        return None
+    if st["held"]:
+        when = "tried again when new work may start"
+    elif not x.get("next"):
+        when = "not tried again by itself"
+    else:
+        when = f"tried again about {max(x['next'], pause._iso(pause._now()))[11:16]}"
+    return f"{name}: not started yet: {x['why']}; {when}"
 
 
 def cmd_pause(args):
@@ -151,9 +167,11 @@ def cmd_pause(args):
         res = pause.resume("cli", dry_run=args.dry_run)
         lines = [f"{'would start' if args.dry_run else 'started'} {x}" for x in res["started"]]
         lines += [f"running already: {x}" for x in res.get("running", [])]
-        lines += [f"waiting: {x}" for x in res["waiting"]]
+        left = [] if args.dry_run else _listed(res["pause"])
+        lines += [_failed_line(n, x, res["pause"]) or f"waiting: {n}" for n, x in left]
+        told = [f"{n}: {x['why']}" for n, x in left if x.get("why")]        # its line has the reason already
     lines += [res["note"]] if res.get("note") else []
-    lines += [f"error: {e}" for e in res["errors"]]
+    lines += [f"error: {e}" for e in res["errors"] if args.what == "on" or e not in told]
     if not args.dry_run:
         lines += [res["pause"]["held"] or "free: new work may start"]
     print("\n".join(lines) or "nothing to start")

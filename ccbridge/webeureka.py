@@ -5,7 +5,8 @@ parsed once per (mtime_ns, size) (`webread`), session files read incrementally; 
 malformed or half-written file is skipped and never raises: `eureka_store` owns every write.
 
 A REQ's usage is what its `--req` tasks spent, counted the way beacon's budget counts it. sessions = the session
-files of their beacon runs, without those that ended on a usage / rate limit. usd = per run the finished sessions'
+files of their beacon runs, without those that ended on a usage / rate limit and the cut sessions (`jobtokens.mark_cut`:
+a pause, Stop all or a Mac restart cut them; what they spent is added). usd = per run the finished sessions'
 `total_cost_usd` (also known while a job runs): a resumed session reports its conversation's running total, so the
 largest per session id counts, once. A run's jobs' `result.json` `cost_usd` (written when a job ends) may repeat a
 resumed session too, so it is not added on top: the run costs the larger of its sessions' sum and its largest job's
@@ -21,7 +22,7 @@ import os
 import re
 import threading
 
-from . import config, eureka_sleep, jobs, req_live, req_plan, req_titles, termalias, webruns
+from . import config, eureka_sleep, jobs, jobtokens, req_live, req_plan, req_titles, termalias, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -104,11 +105,11 @@ def _tasks():
 
 class _Session:
     """What one session file says about the budget, read on from the last whole line as it grows."""
-    __slots__ = ("stamp", "offset", "sid", "usd", "limited")
+    __slots__ = ("stamp", "offset", "sid", "usd", "limited", "ended")
 
     def __init__(self):
         self.stamp, self.offset = None, 0
-        self.sid, self.usd, self.limited = None, None, False
+        self.sid, self.usd, self.limited, self.ended = None, None, False, False
 
     def feed(self, line):
         if (self.sid is not None and b'"result"' not in line) or len(line) > LINE_MAX:
@@ -122,6 +123,7 @@ class _Session:
         self.sid = _text(e.get("session_id")) or self.sid
         if e.get("type") != "result":
             return
+        self.ended = True
         usd = _number(e.get("total_cost_usd"))
         if usd is not None:
             self.usd = max(usd, self.usd or 0.0)
@@ -157,8 +159,8 @@ def _session(path):
 
 
 def _run_usage(d):
-    """(sessions, usd) of one `--req` task (task.json data)."""
-    sessions, per_id = 0, {}
+    """(sessions, usd) of one `--req` task (task.json data), by `jobtokens.tally` as `tasks.run_counts`."""
+    rows, metas, costs = [], [], []
     run = d.get("beacon_run")
     if isinstance(run, str) and run:
         folder = os.path.join(run, "sessions")
@@ -168,19 +170,15 @@ def _run_usage(d):
             names = []
         for n in names:
             s = _session(os.path.join(folder, n))
-            sessions += not s.limited
-            if s.usd is not None:
-                key = s.sid or n                    # no id: a session of its own
-                per_id[key] = max(s.usd, per_id.get(key, 0.0))
-    costs = []
+            rows.append((n, s.sid, s.usd, s.limited, s.ended))
     jl = d.get("jobs")
     for jid in jl if isinstance(jl, list) else []:
         if isinstance(jid, str) and webruns.RUN_ID.fullmatch(jid):
             res = read_json(str(config.jobs_dir() / jid / "result.json"))
             costs.append(_number((res or {}).get("cost_usd")) or 0.0)
-    if not per_id:
-        return sessions, sum(costs)
-    return sessions, max(sum(per_id.values()), max(costs, default=0.0))
+            metas.append(read_json(str(config.jobs_dir() / jid / "meta.json")))
+    c = jobtokens.tally(rows, metas, costs)
+    return c["sessions"], c["usd"]
 
 
 def _usage(tasks):

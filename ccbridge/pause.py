@@ -231,12 +231,16 @@ def status():
         d, app = read(), None
         held = "ccbridge is paused: nothing new starts; `ccbridge pause off` continues" if d["paused"] else None
     st = d["stopped"]
+
+    def failed(e):                              # its last start failed; `next` None: nothing tries it by itself
+        nxt = None if e.get("starting") else _iso(e.get("next_ts"))
+        return {"why": str(e["why"]), "next": nxt} if e.get("why") else {}
     return {"paused": d["paused"], "since": d.get("since") if d["paused"] else None,
             "by": d.get("by") if d["paused"] else None, "words": d.get("words") if d["paused"] else None,
-            "stopped": {"jobs": [{"job": e["item"].get("job"), "task": e["item"].get("task"), "name": e.get("name")}
-                                 for e in st["jobs"]],
-                        "merge": [{"repo": e["item"].get("repo"), "name": e.get("name")} for e in st["merge"]],
-                        "bg": [{"name": e.get("name")} for e in st["bg"]]},
+            "stopped": {"jobs": [{"job": e["item"].get("job"), "task": e["item"].get("task"), "name": e.get("name"),
+                                  **failed(e)} for e in st["jobs"]],
+                        "merge": [{"repo": e["item"].get("repo"), "name": e.get("name"), **failed(e)} for e in st["merge"]],
+                        "bg": [{"name": e.get("name"), **failed(e)} for e in st["bg"]]},
             "app": app, "held": held}
 
 

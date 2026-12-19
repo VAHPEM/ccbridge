@@ -205,9 +205,9 @@ def _num(v):
 
 
 def _session(path):
-    """(session id, max total_cost_usd, limited) of one beacon session file, by the board's rules (webeureka): a
-    result event with is_error and status 429 or a usage / rate-limit text ended on a limit."""
-    sid, usd, limited = None, None, False
+    """(session id, max total_cost_usd, limited, has a result) of one beacon session file, by the board's rules
+    (webeureka): a result event with is_error and status 429 or a usage / rate-limit text ended on a limit."""
+    sid, usd, limited, ended = None, None, False, False
     try:
         with open(path, "rb") as f:
             for line in f:
@@ -221,6 +221,7 @@ def _session(path):
                     sid = e["session_id"]
                 if e.get("type") != "result":
                     continue
+                ended = True
                 c = _num(e.get("total_cost_usd"))
                 if c is not None:
                     usd = max(c, usd or 0.0)
@@ -229,27 +230,22 @@ def _session(path):
                     e.get("api_error_status") == 429 or (isinstance(text, str) and LIMIT_TEXT.search(text) is not None))
     except OSError:
         pass
-    return sid, usd, limited
+    return sid, usd, limited, ended
+
+
+def run_counts(t) -> dict:
+    """One `--req` task's use of its REQ's budget, counted like beacon's budget and the board (webeureka._run_usage), by
+    `jobtokens.tally`: sessions = its run's session files minus those that ended on a usage / rate limit and the cut
+    sessions (ccbridge itself cut them off: `jobtokens.mark_cut`); usd = per session id the largest total_cost_usd (a
+    resumed session reports its running total), at least its largest job's cost_usd (the jobs' sum only when no session
+    file holds a cost), plus what the cut sessions spent. `beacon_sessions` / `beacon_usd`: what beacon counts."""
+    from . import jobtokens
+    run, js = t.data.get("beacon_run"), t.jobs
+    rows = [(n,) + _session(os.path.join(run, "sessions", n)) for n in jobtokens.session_names(run)]
+    return jobtokens.tally(rows, [j.meta for j in js], [_num((j.result or {}).get("cost_usd")) or 0.0 for j in js])
 
 
 def run_usage(t) -> tuple:
-    """(sessions, usd) of one `--req` task, counted like beacon's budget and the board (webeureka._run_usage):
-    sessions = its run's session files minus those that ended on a usage / rate limit; usd = per session id the
-    largest total_cost_usd (a resumed session reports its running total), at least its largest job's cost_usd;
-    the jobs' sum only when no session file holds a cost."""
-    sessions, per_id = 0, {}
-    run = t.data.get("beacon_run")
-    folder = os.path.join(run, "sessions") if isinstance(run, str) and run else ""
-    try:
-        names = sorted(n for n in os.listdir(folder) if n.endswith(".jsonl")) if folder else []
-    except OSError:
-        names = []
-    for n in names:
-        sid, usd, limited = _session(os.path.join(folder, n))
-        sessions += not limited
-        if usd is not None:
-            per_id[sid or n] = max(usd, per_id.get(sid or n, 0.0))
-    costs = [_num((j.result or {}).get("cost_usd")) or 0.0 for j in t.jobs]
-    if not per_id:
-        return sessions, sum(costs)
-    return sessions, max(sum(per_id.values()), max(costs, default=0.0))
+    """(sessions, usd) of `run_counts`."""
+    c = run_counts(t)
+    return c["sessions"], c["usd"]

@@ -24,12 +24,14 @@ jobs', a plan's its linked tasks'. `alerts` names the jobs / tasks past the conf
 `usage_job_ctx_max`, `usage_task_usd_max`)."""
 import math
 import os
+import sys
 import time
 
 from . import jobs, jobscan, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
+CUT_KEY = "cut_session"            # meta.json: the session ccbridge itself cut off (`mark_cut`)
 SLACK = 5.0                        # seconds around a job's start / end its transcript messages may fall in
 
 
@@ -151,6 +153,61 @@ def measure(job, m=None):
     elif not seen_usd:
         out["usd_note"] = "no session reported a cost and no message names a priced model"
     return out
+
+
+# --- cut sessions: what a REQ's budget leaves out (`tasks.run_counts`, the board's `webeureka._run_usage`) --------
+def mark_cut(job, by, bt=None):
+    """Note in the job's own meta.json the session that ran when ccbridge cut the job: {"file", "usd", "by", "at"}; `usd`
+    = what it spent that no result reports. For the callers that cut a job or start one again that was cut (a pause,
+    Stop all, the recovery of boot `bt`), never from anything a worker writes: the job ended `stopped` / `lost` with
+    `stop.requested`, or with the Mac. Never for a session that has its final result by now (or cannot be read): a
+    worker can write that file later. Written once; never raises."""
+    try:
+        m, st = job.meta, job.status()
+        if m.get("kind") != "beacon" or CUT_KEY in m or st not in ("stopped", "lost"):
+            return
+        if not job.p("stop.requested").exists():
+            if bt is None:
+                from . import bootinfo
+                bt = bootinfo.boot_ts()
+            if bt is None or (_num(m.get("started_ts")) or _num(m.get("created_ts")) or bt) >= bt:
+                return
+        paths = files(job, m, _next(job, m) if _num(m.get("ended_ts")) is None else None)
+        if not paths:
+            return
+        last, recs = paths[-1], [r for r in map(jobscan.scan, paths) if r is not None]
+        r = jobscan.scan(last)
+        if r is None or r.result:
+            return
+        sid = "sid:" + r.sid if r.sid else "file:" + last
+        u = of_job(job, st) or measure(job, m) or {}
+        usd = (u.get("usd_own_by_session") or {}).get(sid) or 0.0
+        told = [x.result[0] for x in recs if x.result and x.sid and "sid:" + x.sid == sid]
+        if told:                                # resumed inside the job: its results report a part already
+            usd -= max(0.0, max(told) - _prior(job, m).get(sid, (0.0,))[0])
+        job.update(**{CUT_KEY: {"file": os.path.basename(last), "usd": max(0.0, usd), "by": by, "at": jobs.now_iso()}})
+    except Exception as e:  # noqa: BLE001 - never keeps a stop or a start from going on; the session then counts
+        print(f"cut session of {job.id} not noted: {type(e).__name__}: {e}", file=sys.stderr)
+
+
+def tally(rows, metas, costs):
+    """What a run used: `rows` [(file name, session id, largest total_cost_usd, ended on a limit, has a result)] of its
+    session files, its jobs' `metas` and `cost_usd`. -> {"sessions", "usd"} of the REQ's budget (a cut session without
+    a result is no session, its dollars count) and {"beacon_sessions", "beacon_usd"}: beacon's own count of the run."""
+    cuts = {}
+    for m in metas:
+        c = m.get(CUT_KEY) if isinstance(m, dict) else None
+        if isinstance(c, dict) and isinstance(c.get("file"), str):
+            cuts[c["file"]] = max(0.0, _num(c.get("usd")) or 0.0)
+    n, cut, cut_usd, per_id = 0, 0, 0.0, {}
+    for name, sid, usd, limited, ended in rows:
+        n += not limited
+        if name in cuts and not ended:
+            cut, cut_usd = cut + 1, cut_usd + cuts[name]
+        if usd is not None:
+            per_id[sid or name] = max(usd, per_id.get(sid or name, 0.0))
+    base = max(sum(per_id.values()), max(costs, default=0.0)) if per_id else sum(costs)
+    return {"sessions": n - cut, "usd": base + cut_usd, "beacon_sessions": n, "beacon_usd": base}
 
 
 def stored(job):

@@ -68,9 +68,11 @@ _ANCESTOR_RE = re.compile(r"(?:^|\s)(" + "|".join(v for v in _WORKER_VARS if v !
 def worker_above(host_tag=None):
     """True when a process above us runs under a worker (F1: a worker's child that drops its environment): one `ps -E`
     walk of the ppid chain; an ancestor with a beacon run / watchdog variable, or a kill tag other than `host_tag` (the
-    pane host's, which a pane's own claude carries), counts. A failed `ps` counts too (fail closed). macOS hides the
-    environment of platform binaries (/bin/sh): `orch_base.job_linked` (a runner above, or its session / group) needs
-    none (P10)."""
+    pane host's, which a pane's own claude carries), counts. A failed `ps` counts too (fail closed), and
+    so does a process above us whose environment could not be read, or whose start time changed between the looks.
+    A hidden environment does not: macOS hides that of platform binaries (/bin/sh), Linux that of non-dumpable and
+    other users' processes (the residual): `orch_base.job_linked` (a runner above, or its session / group) needs none
+    (P10)."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
     if not withenv or plain is None or orch_base.job_linked(plain) or orch_base.reqbg_linked(plain):   # P10, req bg
         return True
@@ -79,7 +81,9 @@ def worker_above(host_tag=None):
         seen.add(pid)
         ppid, _pgid, start, text = withenv[pid]
         base = plain.get(pid)
-        env = text[len(base[3]):] if base and base[2] == start and text.startswith(base[3]) else text
+        if pid in getattr(withenv, "unread", ()) or (base and base[2] != start):
+            return True
+        env = text[len(base[3]):] if base and text.startswith(base[3]) else text
         for var, val in _ANCESTOR_RE.findall(env):
             if var != proctree.TAG_VAR or any(t and t != host_tag for t in val.split(",")):
                 return True

@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, stopall, watch_round
+from . import config, proctree, stopall, watch_round
 
 ACTIVE = ("starting", "running")
 
@@ -83,7 +83,7 @@ def read_pid(path):
 
 
 # --- one `ps` per command: `with ps_snapshot():` (board, tick) answers pid_alive / proc_start / _runner_in_ps from
-# one table. Only a process that `os.kill(pid, 0)` finds alive is looked up; a pid missing from the table (started
+# one table. Only a process that `proctree.probe` finds alive is looked up; a pid missing from the table (started
 # after it) or whose row does not match `expect` (reused since) gets its own fresh `ps` once, which replaces the row.
 _SNAP = watch_round.Snap()               # this thread's
 UNREADABLE_TRIES = 3                     # `ps -p` tries for a row whose arguments ps cannot read yet
@@ -104,15 +104,15 @@ def ps_snapshot():
 def _ps_rows(args):
     """{pid: (stat, lstart, command)} from `ps <args> -ww -o pid=,stat=,lstart=,command=`, or None when ps fails."""
     try:
-        out = subprocess.run(["/bin/ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="], capture_output=True,
-                             text=True, errors="replace", timeout=5, env={"LC_ALL": "C", "PATH": "/usr/bin:/bin"}).stdout
+        r, fix = proctree.steady(lambda: subprocess.run(["/bin/ps", *args, "-ww", "-o", "pid=,stat=,lstart=,command="],
+            capture_output=True, text=True, errors="replace", timeout=5, env=dict(proctree.PS_ENV)))
     except (OSError, subprocess.SubprocessError):
         return None
     rows = {}
-    for ln in out.splitlines():
+    for ln in r.stdout.splitlines():
         f = ln.split(None, 7)            # pid, stat, lstart (5 words: "Sat Nov 21 21:03:06 2026"), command
         if len(f) >= 7 and f[0].isdigit():
-            rows[int(f[0])] = (f[1], " ".join(f[2:7]), f[7] if len(f) > 7 else "")
+            rows[int(f[0])] = (f[1], fix(f[2:7]), f[7] if len(f) > 7 else "")
     return rows
 
 
@@ -168,13 +168,13 @@ def pid_alive(pid, expect=None, fresh=False):
     if not pid:
         return False
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except ProcessLookupError:
         return False
     except PermissionError:              # another user's process: never one of our jobs' (they run as us)
         return expect is None
     row = _row(pid, expect, fresh)
-    if row is False:                     # ps failed or cannot read its arguments: it exists, by os.kill
+    if row is False:                     # ps failed or cannot read its arguments: it exists, by `probe`
         return True
     if not row or row[0].startswith("Z"):
         return False
@@ -280,7 +280,7 @@ def spawn_runner(job):
     """Start the detached runner for `job` (new session, no inherited pipes, double fork: launchd's child); records
     runner.pid. A pane's stop kills what descends from its host or carries its tag: a job started from a pane outlives
     it, so the runner gets a tag of its own (no killer knows it; `refuse_inside_worker` still refuses) for the host's."""
-    from . import ledgerio, proctree, ptyhost, termlaunch   # here: the board server must start without them
+    from . import ledgerio, ptyhost, termlaunch   # here: the board server must start without them
     drop = termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS   # a worker can ps -E its parent
     env = {k: v for k, v in os.environ.items() if k not in drop}
     tags, host = env.get(proctree.TAG_VAR, "").split(","), os.environ.get(ptyhost.HOST_TAG_VAR)

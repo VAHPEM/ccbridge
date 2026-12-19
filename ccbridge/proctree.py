@@ -8,14 +8,16 @@ Who counts as a member of the tree:
   environment, inherited by its descendants), and their descendants: this reaches a descendant re-parented to pid 1
   before the kill (a double fork, `nohup ... &` from a shell that exits). macOS shows the environment (`ps -E`) only
   of non-platform binaries: a re-parented `/bin/sh` or `/bin/sleep` has no visible tag, nor has a process that
-  cleared its environment; such a process, once re-parented, is not found (the residual).
+  cleared its environment; such a process, once re-parented, is not found (the residual). Linux: the environment is
+  /proc/<pid>/environ (`ps` has no `-E` there).
 
-Identity is (pid, start time `ps lstart`). Nothing is killed before the kill set is decided: the tree is frozen by
-SIGSTOP in rounds of fresh `ps` snapshots (a stopped process can neither fork nor exit, so its pid stays its own),
+Identity is (pid, start time `ps lstart`, Linux: `steady`). Nothing is killed before the kill set is decided: the
+tree is frozen by SIGSTOP in rounds of fresh `ps` snapshots (a stopped process can neither fork nor exit: its pid stays),
 then one snapshot taken after every stop decides: a stopped pid whose start time is still the one it had when it was
 seen as a member is killed; any other stopped pid (gone, reused, or of unknown start time) is resumed with SIGCONT
 and never killed. A root that is already reaped (`returncode` set) is never signalled, nor walked from: its pid may
 belong to someone else now; tagged processes are still killed. Standard library only."""
+import errno
 import os
 import re
 import secrets
@@ -27,6 +29,7 @@ import time
 TAG_VAR = "CCBRIDGE_KILL_TAG"
 PS_LIMIT, PS_FLOOR = 10.0, 2.0   # one `ps`; and the least it still gets when its caller's deadline is (nearly) past
 _TAG_RE = re.compile(r"(?:^|\s)" + TAG_VAR + r"=([0-9a-f,]+)(?=\s|$)")
+PROC = "/proc"                   # Linux: a process's facts as files (tests point it at a fake folder)
 PS, PS_ENV = "/bin/ps", {"LC_ALL": "C", "PATH": "/usr/bin:/bin"}   # never the caller's PATH: a fake ps hides runners
 PS_CMD = [PS, "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]
 PS_NOENV = [PS, "-A", "-ww", "-o", "pid=,ppid=,pgid=,lstart=,command="]   # a ps without -E: no tags
@@ -51,11 +54,44 @@ def ps_timeout(until=None):
     return PS_LIMIT if until is None else min(PS_LIMIT, max(PS_FLOOR, until - time.time()))
 
 
+def _linux():
+    return sys.platform.startswith("linux")
+
+
+def steady(run):
+    """`run()` (one `ps`) -> (its result, fix): `fix(words)` = the start time to record and compare, from the words of
+    `lstart`. Linux's ps adds the start ticks to btime, so a step of the wall clock (a paused VM, NTP) moves the lstart
+    of every live process; fix gives the one by this boot's first btime (`bootinfo.first_btime`). btime is read before
+    and after: when it changed, `run()` once more. No step, nothing readable, or macOS: the words as they are."""
+    shift = 0
+    if _linux():
+        from . import bootinfo
+        now, got = bootinfo.btime(), run()
+        if bootinfo.btime() != now:
+            now, got = bootinfo.btime(), run()
+        shift = bootinfo.clock_shift(now) if now else 0
+    else:
+        got = run()
+
+    def fix(words):
+        text = " ".join(words)
+        try:
+            t = time.mktime(time.strptime(text, "%a %b %d %H:%M:%S %Y")) + shift if shift else None
+            return " ".join(time.asctime(time.localtime(t)).split()) if shift else text
+        except (ValueError, OverflowError):
+            return text
+    return got, fix
+
+
 def _ps(cmd, until=None):
-    """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails."""
+    """-> {pid: (ppid, pgid, start, command text)} of `cmd`'s output, None when ps fails. `PS_CMD` on
+    Linux, whose ps has no -E: `procenv.rows`."""
+    if cmd == PS_CMD and _linux():
+        from . import procenv
+        return procenv.rows(until)
     try:
-        r = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace",
-                           timeout=ps_timeout(until), env=dict(PS_ENV))
+        r, fix = steady(lambda: subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                                               errors="replace", timeout=ps_timeout(until), env=dict(PS_ENV)))
     except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
@@ -64,7 +100,7 @@ def _ps(cmd, until=None):
     for ln in r.stdout.splitlines():
         f = ln.split(None, 8)                    # pid ppid pgid + lstart's 5 words + command (and environment)
         if len(f) >= 8 and all(x.isdigit() for x in f[:3]):
-            rows[int(f[0])] = (int(f[1]), int(f[2]), " ".join(f[3:8]), f[8] if len(f) > 8 else "")
+            rows[int(f[0])] = (int(f[1]), int(f[2]), fix(f[3:8]), f[8] if len(f) > 8 else "")
     return rows
 
 
@@ -102,11 +138,19 @@ class Tagless(dict):
     """A `ps_table` whose kill tags could not be read: what only a tag names may be missing from it."""
 
 
+def env_text(row, base):
+    """The environment in a `PS_CMD` row: its text past `base`, the PS_NOENV row of the same process; else ""."""
+    return row[3][len(base[3]):] if base and base[2] == row[2] and row[3].startswith(base[3]) else ""
+
+
 def ps_table(until=None):
     """-> {pid: (ppid, pgid, start, tags, executable)} of every process, or None when ps fails (`until`: `ps_timeout`). tags = the kill tags
     in its ENVIRONMENT only (pol-rev5 F6): `ps -E` prints the arguments and then the environment as one text, so the
     environment is the `-E` text past the plain command line of the same process (same start time), read after it;
-    a process whose plain line is missing or does not prefix its `-E` line has no tags (never a tag from argv)."""
+    a process whose plain line is missing or does not prefix its `-E` line has no tags (never a tag from argv).
+    Linux: `_linux_table`."""
+    if _linux():
+        return _linux_table(until)
     withenv = _ps(PS_CMD, until)
     plain = _ps(PS_NOENV, until)
     tagless = withenv is None or plain is None
@@ -117,15 +161,33 @@ def ps_table(until=None):
     table = {}
     for pid, (ppid, pgid, start, text) in withenv.items():
         base = (plain or {}).get(pid)
-        env = text[len(base[3]):] if base and base[2] == start and text.startswith(base[3]) else ""
+        env = env_text(withenv[pid], base)
         exe = (base[3] if base else text).split(None, 1)
         table[pid] = (ppid, pgid, start, _tags(env), exe[0][-80:] if exe else "")   # the executable only: no env
     return (Tagless(table) if tagless else table) or None
 
 
+def _var_tags(env):
+    """The kill tags in an environment given as its NAME=value entries (bytes)."""
+    name = TAG_VAR.encode() + b"="
+    return frozenset(t for x in env if x.startswith(name) for t in _tags(x.decode("ascii", "replace")))
+
+
+def _linux_table(until=None):
+    """`ps_table` on Linux, by `procenv.listed`; `Tagless` when it could not look at one environment or more."""
+    from . import procenv
+    first, envs = procenv.listed(until)
+    table = {pid: (ppid, pgid, start, _var_tags((envs or {}).get(pid) or ()), (text.split(None, 1) or [""])[0][-80:])
+             for pid, (ppid, pgid, start, text) in (first or {}).items()}
+    return (Tagless(table) if envs is None or None in envs.values() else table) or None
+
+
 def env_tags(pid):
     """The kill tags in the environment of one process, as `ps -E` would show them, without a `ps` (macOS: sysctl
-    KERN_PROCARGS2, what `ps` itself asks); none when it is gone, not ours, or hides its environment."""
+    KERN_PROCARGS2, what `ps` itself asks; Linux: /proc/<pid>/environ); none when it is gone, not ours, or hides its environment."""
+    if _linux():
+        from . import procenv
+        return _var_tags(procenv.environ(pid) or ())
     import ctypes
     size, most = ctypes.c_size_t(ctypes.sizeof(ctypes.c_int)), ctypes.c_int(0)
     try:
@@ -140,7 +202,7 @@ def env_tags(pid):
         return frozenset()
     raw = ctypes.string_at(buf, size.value)                                 # argc, executable, padding, argv, environment
     rest = raw[4:].partition(b"\0")[2].lstrip(b"\0").split(b"\0")[int.from_bytes(raw[:4], sys.byteorder):]
-    return frozenset(t for x in rest if x.startswith(TAG_VAR.encode() + b"=") for t in _tags(x.decode("ascii", "replace")))
+    return _var_tags(rest)
 
 
 def wait_through(p, limit=60.0):
@@ -249,9 +311,38 @@ def kill_rooted(roots, tag=None, snapshot=ps_table):
     return kill_found(find, snapshot)
 
 
-def _exists(pid):
+def _thread_id(pid):
+    """Linux: is `pid` the number of a thread, not of a process (`Tgid:` in /proc/<pid>/status is another number, the
+    rule of psutil's `pid_exists`)? False when it is a process, on another system, and when /proc cannot tell."""
+    if not _linux():
+        return False
+    try:
+        with open(f"{PROC}/{pid}/status", "rb") as fh:
+            for ln in fh:
+                if ln.startswith(b"Tgid:"):
+                    return int(ln[5:]) != pid
+    except (OSError, ValueError):
+        pass
+    return False
+
+
+def probe(pid):
+    """`os.kill(pid, 0)` (same exceptions; each caller keeps its own rule for them) that asks for a PROCESS: Linux's
+    kill() also answers for a thread's number, which `ps -p` never lists. That one raises ProcessLookupError."""
     try:
         os.kill(pid, 0)
+    except PermissionError:
+        if not _thread_id(pid):
+            raise
+    else:
+        if not _thread_id(pid):
+            return
+    raise ProcessLookupError(errno.ESRCH, "a thread's number, not a process's")
+
+
+def _exists(pid):
+    try:
+        probe(pid)
     except (ProcessLookupError, PermissionError, OverflowError):  # PermissionError: another user's, not ours
         return False
     return True
@@ -283,7 +374,7 @@ def kill_host(host, tail, info_of, child, tag, until=None):
 
 def kill_orphans(child, start, tag, until=None):
     """Kill what a dead parent left: `child` (when its start time is still `start`) with its descendants, and every
-    process tagged `tag` with theirs. -> False when `ps` failed (`ps -E` alone included, with a tag to look for),
+    process tagged `tag` with theirs. -> False when `ps` failed (or the tags could not be read, with one to look for),
     so they were not (all) looked for."""
     looked = []
 

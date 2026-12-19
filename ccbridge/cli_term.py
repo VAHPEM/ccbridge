@@ -11,21 +11,78 @@ and open terminal connection ends), prints it and opens it in the default browse
 Code session (CLAUDECODE) or a run board pane (`orch_base.pane_host_ancestor`) it never prints the URL (R2 A04: a
 pane's output lands in its Claude transcript / replay): it only opens the browser, and `--print` is refused. The
 URL is handed to `osascript` on stdin (`open location`), never in an argv: `ps` shows every process's arguments to
-every local user. Guarded (a worker must not get the secret).
+every local user. Linux: `xdg-open` gets the path of a page only Ve can read that leads to the URL (`_open_linux`).
+Guarded (a worker must not get the secret).
 `term logout` revokes every login (`termauth.revoke_all`): every cookie stops working, open terminals close.
 `term restore --dry-run | --status | --hold | --go`: the panes that come back after a Mac restart (`termrestore`).
 """
+import contextlib
+import html
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
+import time
 
 from . import config, orch_base, orchestrator, termauth, termlaunch
 from .cli_base import UsageError
 
 
-def open_in_browser(url):
-    """url -> the default browser (macOS `open location`, the script on stdin) -> None or the error text."""
+PAGE_S = 15.0            # s the redirect page stays: a browser that starts cold on a slow machine must still read it
+PAGE_DIR, STALE_S = "open", 120.0      # <home>/term/open; a page older than this was left by a killed command
+
+_sleep = time.sleep      # tests swap it
+
+
+def _open_linux(url, hidden=False):
+    """url -> the default browser via `xdg-open` -> None or the error text. /proc/<pid>/cmdline shows every argv to
+    every local user, so the argv is only the path of a page (0600, in a 0700 folder of `term/`, which workers may not
+    read) that leads to the url. A loopback server would not do: its address is in the argv, so any user could ask it
+    first. This command waits for the browser to read the page, then removes it; it says so first, and what to do when
+    the browser cannot read it (a snap browser sees no hidden folder of the home folder, and xdg-open still exits 0)."""
+    opener = shutil.which("xdg-open")
+    if not opener:
+        return "no xdg-open"
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return "no display"
+    page = None
+    try:
+        d = termauth.term_dir() / PAGE_DIR
+        d.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(d, 0o700)
+        for old in d.glob("*.html"):
+            with contextlib.suppress(OSError):
+                if time.time() - old.stat().st_mtime > STALE_S:
+                    old.unlink()
+        fd, page = tempfile.mkstemp(suffix=".html", dir=d)               # mkstemp: 0600, a new file
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+                     f'<meta http-equiv="refresh" content="0;url={html.escape(url)}"><title>ccbridge</title>\n')
+        end = time.monotonic() + PAGE_S
+        p = subprocess.Popen([opener, page], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True)
+        print(f"waiting up to {PAGE_S:.0f} s for the browser to read the login page; if it shows \"file not found\", "
+              + ("run `ccbridge term open` in your own shell" if hidden else "open the URL above yourself"), flush=True)
+        with contextlib.suppress(subprocess.TimeoutExpired):             # still running: xdg-open became the browser
+            if p.wait(timeout=PAGE_S):
+                return f"xdg-open exit {p.returncode}"
+        _sleep(max(0.0, end - time.monotonic()))
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"{type(e).__name__}: {e}"
+    finally:
+        if page:
+            with contextlib.suppress(OSError):
+                os.unlink(page)
+    return None
+
+
+def open_in_browser(url, hidden=False):
+    """url -> the default browser (macOS `open location`, the script on stdin) -> None or the error text. `hidden`: the
+    URL was not shown."""
+    if sys.platform.startswith("linux"):
+        return _open_linux(url, hidden)
     script = 'open location "%s"\n' % url.replace("\\", "").replace('"', "")
     try:
         p = subprocess.run(["osascript", "-"], input=script, capture_output=True, text=True, timeout=30)
@@ -50,7 +107,7 @@ def term_open(args):
     if args.rotate:
         print("new secret: every login and open terminal ended; log in again with `ccbridge term open`")
     if not args.print:
-        err = open_in_browser(url)
+        err = open_in_browser(url, hidden)
         if err:
             print(f"could not open the browser ({err}): " + ("run `ccbridge term open` in your own shell" if hidden
                                                              else "open the URL above yourself"))
@@ -77,7 +134,7 @@ def restore_dry_run():
     bt = bi.boot_ts()
     p = tr._mine(bi.read(), bt) or {}
     done = {(q.get("key"), q.get("pane")): q for q in p.get("queue", [])}
-    lines = [f"boot {tr._iso(bt) if bt else 'unknown (sysctl failed)'}; "
+    lines = [f"boot {tr._iso(bt) if bt else 'unknown (could not be read)'}; "
              f"{'this boot was seen at ' + tr._iso(p['first_seen']) if p.get('first_seen') else 'not seen yet'}"]
     for e in sorted(termrecord.read_record().values(), key=lambda e: (e["repo"], e["pane"])):
         state, why = tr.classify(e, bt)

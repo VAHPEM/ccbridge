@@ -24,7 +24,7 @@ import os
 import threading
 import time
 
-from . import jobstray, proctree
+from . import bootinfo, jobstray, proctree
 
 WATCH_EVERY = 3.0
 
@@ -123,8 +123,12 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     """Kill every process of the job still alive; -> the lines logged."""
     tag = job.meta.get("kill_tag")
     dirs = [d for d in tuple(getattr(seen, "dirs", ())) + (job.meta.get("cwd"),) if d]
-    since = getattr(seen, "since", None) or job.meta.get("started_ts")
+    since, started = getattr(seen, "since", None), job.meta.get("started_ts")
     try:
+        if not since and started is not None:
+            # the wall clock's, while start times go by the boot's first clock (`proctree.steady`): the later of the
+            # two readings, so a process older than the job is never taken for the job's
+            since = float(started) + max(bootinfo.clock_shift(), 0)
         since = int(float(since)) if since is not None else None        # ps start times are whole seconds
     except (TypeError, ValueError):
         since = None

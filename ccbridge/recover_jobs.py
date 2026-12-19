@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import config, jobs, tasks
+from . import bootinfo, config, jobs, tasks
 
 TRIGGER = "auto: lost-after-restart"
 SESSION_PROMPT = "The Mac restarted; go on where you stopped."
@@ -98,6 +98,7 @@ def collect(bt, cfg=None):
     A task's last job counts when lost or interrupted by the shutdown (`cut_before`)."""
     from . import resources
     cfg = config.load() if cfg is None else cfg
+    bt = bootinfo.wall(bt)                  # the jobs' times are the wall clock's
     window = _num(cfg.get("recover_interrupt_window_s"))
     window = INTERRUPT_WINDOW_S if window is None else window
     cands, done, cache = [], [], {}

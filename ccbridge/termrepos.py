@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config
+from . import config, proctree
 
 BASE = "new-repository"
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -350,7 +350,7 @@ def from_pane(real, environ=None, cwd=None):
 
 
 def helper_env():
-    from . import proctree, ptyhost, termlaunch
+    from . import ptyhost, termlaunch
     env = dict(os.environ)
     for var in (proctree.TAG_VAR, ptyhost.HOST_TAG_VAR, termlaunch.TOKEN_VAR, PANE_VAR):
         env.pop(var, None)                 # the pane's kill tag would kill the helper with the pane
@@ -396,7 +396,7 @@ def set_status(where, **rec):
 
 def _alive(pid):
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except ProcessLookupError:
         return False
     except (PermissionError, OverflowError, TypeError):

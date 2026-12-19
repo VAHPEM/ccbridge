@@ -10,6 +10,8 @@
   previous run ended unclean (ccbridge's `clean_stop.json`, `last reboot shutdown`, DiagnosticReports names). A
   signal that cannot be read is "no information", never "clean".
 - `memory_ok(cfg)` (G2): False while swap free AND memory free are both low; None = a sysctl failed (wait).
+- Linux: `btime` of /proc/stat (the first one of a boot: `first_btime`) and /proc/meminfo instead of the sysctls; a
+  file that cannot be read is None too.
 
 Every command runs by absolute path (a LaunchAgent's PATH is short), without a shell, with a timeout. Config keys
 are read with `cfg.get(key, DEFAULT)` from the constants below. Standard library only."""
@@ -17,12 +19,14 @@ import os
 import re
 import socket
 import subprocess
+import sys
 import threading
 import time
 
-from . import config, jobs
+from . import config, jobs, watch_round
 
 SYSCTL, LAST, PS = "/usr/sbin/sysctl", "/usr/bin/last", "/bin/ps"
+PROC = "/proc"           # Linux: the kernel's facts as files (tests point it at a fake folder)
 DIAG_DIR = "/Library/Logs/DiagnosticReports"
 RUN_TIMEOUT, CACHE_S = 5.0, 60.0
 BOOTS_KEEP = 5
@@ -43,6 +47,7 @@ _clock = time.monotonic          # the cache's clock (tests inject one)
 _now = time.time                 # wall clock: the year of `last`'s dates
 _listdir = os.listdir
 _cache = {"ts": None, "at": None}
+_mine = threading.local()       # .held: this thread is inside `update`
 
 
 def _run(argv, timeout=None):
@@ -56,6 +61,25 @@ def _run(argv, timeout=None):
     if r.returncode != 0:
         return None
     return r.stdout.decode("utf-8", "replace")
+
+
+def _linux():
+    return sys.platform.startswith("linux")
+
+
+def _proc(name):
+    """The text of /proc/<name>, or None when it cannot be read."""
+    try:
+        with open(f"{PROC}/{name}", encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return None
+
+
+def parse_btime(text):
+    """`btime <epoch seconds>` of /proc/stat, or None."""
+    m = re.search(r"^btime\s+(\d+)\s*$", text or "", re.M)
+    return float(m.group(1)) if m and int(m.group(1)) > 0 else None
 
 
 def parse_boottime(text):
@@ -85,13 +109,66 @@ def _ctypes_boottime():
 _sysctl_boottime = _ctypes_boottime   # tests swap it out to drive the `sysctl` fallback
 
 
+def _kept_btime(boot_id):
+    """The btime boot.json keeps for the boot `boot_id`, or None. Raises when the file is there but cannot be read."""
+    try:
+        d = watch_round.load(path())
+    except FileNotFoundError:
+        return None
+    if not isinstance(d, dict):
+        raise ValueError("boot.json is not an object")
+    b = d.get("linux_boot")
+    return _num(b.get("btime")) if isinstance(b, dict) and b.get("boot_id") == boot_id else None
+
+
+def btime():
+    """Linux: the boot time by the wall clock as it is now, or None."""
+    return parse_btime(_proc("stat"))
+
+
+def first_btime(ts):
+    """Linux: the first btime seen in this boot (boot.json `linux_boot` {boot_id, btime}). btime is the wall clock minus
+    the time since boot, so a step of the clock (NTP, a paused VM) moves it; the kernel's boot_id stays. `ts` itself
+    when boot_id or boot.json cannot be read or written: a damaged boot.json is never written over from here. Inside
+    `update` nothing is written (a `ps` in its `fn` asks too: `proctree.steady`): the lock is already this thread's."""
+    boot_id = (_proc("sys/kernel/random/boot_id") or "").strip()
+    if ts is None or not boot_id:
+        return ts
+
+    def put(d):
+        if _kept_btime(boot_id) is None:         # another process may have been first
+            d["linux_boot"] = {"boot_id": boot_id, "btime": ts}
+    try:
+        kept = _kept_btime(boot_id)              # no lock once it is kept
+        if kept is None and not getattr(_mine, "held", False):
+            kept = update(put)["linux_boot"]["btime"]
+        return ts if kept is None else kept
+    except (OSError, ValueError):
+        return ts
+
+
+def clock_shift(now=None):
+    """Linux: seconds from the wall clock to the one of this boot's first btime (`first_btime`), which start times go by
+    (`proctree.steady`): > 0 once the clock was set back. 0: no step, nothing readable, macOS (no read there)."""
+    if not _linux():
+        return 0
+    now = btime() if now is None else now
+    return int(first_btime(now) - now) if now else 0
+
+
+def wall(bt):
+    """Boot time `bt` (`boot_ts`) to compare with times written by the wall clock ("in this boot?"): never later than
+    the boot by the clock as it is now. The boot's name stays `bt` (`same_boot`)."""
+    return None if bt is None else bt - max(clock_shift(), 0)
+
+
 def boot_ts():
     """This boot's time (epoch seconds) or None = could not look. A value is cached `CACHE_S`; a failure is not."""
     at = _cache["at"]
     if _cache["ts"] is not None and at is not None and 0 <= _clock() - at < CACHE_S:
         return _cache["ts"]
-    ts = _sysctl_boottime()
-    if ts is None:
+    ts = first_btime(btime()) if _linux() else _sysctl_boottime()
+    if ts is None and not _linux():
         ts = parse_boottime(_run([SYSCTL, "-n", "kern.boottime"]))
     if ts is not None:
         _cache.update(ts=ts, at=_clock())
@@ -121,11 +198,15 @@ def update(fn):
     -> the dict written."""
     config.home().mkdir(parents=True, exist_ok=True)
     with jobs.locked(_lock_path()):
-        d = read()
-        out = fn(d)
-        d = d if out is None else out
-        jobs.write_json(path(), d)
-        return d
+        _mine.held = True
+        try:
+            d = read()
+            out = fn(d)
+            d = d if out is None else out
+            jobs.write_json(path(), d)
+            return d
+        finally:
+            _mine.held = False
 
 
 def record_boot(ts, clean):
@@ -301,7 +382,7 @@ def loop_guard(cfg):
     time counts as a loop (the safe side: nothing starts by itself)."""
     now = boot_ts()
     if now is None:
-        return True, "boot time unknown (sysctl failed)"
+        return True, "boot time unknown (could not be read)"
     prev = prev_boot(now)
     gap_min = _cfg(cfg, "boot_min_gap_min")
     if prev is not None and now - prev < gap_min * 60:
@@ -327,9 +408,26 @@ def parse_swap_free_mb(text):
     return float(m.group(1)) * _UNIT_MB[m.group(2)] if m else None
 
 
+def _meminfo_ok(cfg):
+    """`memory_ok` on Linux: MemAvailable as a share of MemTotal, and SwapFree. A machine without swap is not "low on
+    swap": it has no swap to judge, so its memory alone decides (nothing else would ever hold a start back there)."""
+    kb = {k: int(v) for k, v in re.findall(r"^(\w+):\s+(\d+) kB\s*$", _proc("meminfo") or "", re.M)}
+    total, avail, stotal, sfree = (kb.get(k) for k in ("MemTotal", "MemAvailable", "SwapTotal", "SwapFree"))
+    if not total or avail is None or stotal is None or sfree is None:
+        return None, "/proc/meminfo could not be read"
+    level, swap = avail * 100 // total, sfree / 1024
+    smin, pmin = _cfg(cfg, "boot_swap_free_min_mb"), _cfg(cfg, "boot_mem_free_min_pct")
+    what = (f"swap free {swap:.0f} MB" if stotal else "no swap") + f", memory free {level}%"
+    if level < pmin and (not stotal or swap < smin):
+        return False, f"{what} (< " + (f"{smin} MB and < " if stotal else "") + f"{pmin}%)"
+    return True, what
+
+
 def memory_ok(cfg):
     """G2. -> (True, why) start allowed; (False, why) wait: swap free < `boot_swap_free_min_mb` AND memory free <
     `boot_mem_free_min_pct`; (None, why) a sysctl failed (could not look = wait)."""
+    if _linux():
+        return _meminfo_ok(cfg)
     swap = parse_swap_free_mb(_run([SYSCTL, "vm.swapusage"]))
     if swap is None:
         return None, "sysctl vm.swapusage failed"

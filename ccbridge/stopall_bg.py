@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, proctree
 
 OWN_LABEL, SKIP_LABELS = "com.vahpem.ccbridge.", ("com.apple.", "application.")
 # ccbridge's own: `python -m ccbridge[.x]`, or the `ccbridge` command as the program or the script its interpreter
@@ -50,12 +50,14 @@ class OS:
     """The real OS layer: ps, argv / env, open files, launchctl, signals, a detached start."""
 
     def ps(self, env=True):
-        from . import proctree
-        return proctree._ps(proctree.PS_CMD if env else proctree.PS_NOENV)
+        rows = proctree._ps(proctree.PS_CMD if env else proctree.PS_NOENV)
+        return None if getattr(rows, "unread", None) else rows          # an environment not read: could not look
 
     def procargs(self, pid):
-        """-> (argv, {env}) of `pid` (sysctl KERN_PROCARGS2), None when it cannot be read."""
-        import ctypes
+        """-> (argv, {env}) of `pid` (sysctl KERN_PROCARGS2; Linux: /proc), None when it cannot be read."""
+        if proctree._linux():
+            from . import procenv
+            return procenv.args(pid)
         import ctypes.util
         try:
             libc = ctypes.CDLL(ctypes.util.find_library("c"), use_errno=True)
@@ -192,7 +194,6 @@ def clean_env(env):
     """The env a restart needs: only the allowlisted `ENV_KEEP` (paths, locale, Python / ML caches), never a name
     that looks secret nor a value holding a credential (`scheme://user:pw@`); the kill tag kept: the next Stop all
     finds the restarted work again. Session wiring (beacon, Claude Code, ccbridge's own) is not on the list."""
-    from . import proctree
     return {k: v for k, v in (env or {}).items() if isinstance(v, str) and (k == proctree.TAG_VAR or (
         ENV_KEEP.match(k) and not SECRET.search(k) and not re.search(r"://[^/\s]*@", v)))}
 
@@ -281,10 +282,9 @@ def find_launchd(table, rts):
 
 def find_procs(table, plain):
     """Tops of detached trees (parent: launchd) holding a process with a kill tag; never one through ccbridge."""
-    from . import proctree
     me, tops = os.getpid(), {}
     for pid, row in table.items():
-        if not proctree._tags(row[3]):
+        if not proctree._tags(proctree.env_text(row, plain.get(pid))):   # never from its arguments
             continue
         chain, p = [], pid
         while p in table and p > 1 and p not in chain:

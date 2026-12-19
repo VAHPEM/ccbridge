@@ -93,13 +93,13 @@ def winsize(cols, rows):
 def proc_info(pid, until=None):
     """-> (start time as `ps lstart`, command) of `pid`, or None: a host's identity (pane dir in argv + start)."""
     try:
-        r = subprocess.run([proctree.PS, "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL,
-                           capture_output=True, text=True, errors="replace", timeout=proctree.ps_timeout(until),
-                           env=dict(proctree.PS_ENV))
+        r, fix = proctree.steady(lambda: subprocess.run(
+            [proctree.PS, "-ww", "-o", "lstart=,command=", "-p", str(int(pid))], stdin=subprocess.DEVNULL, text=True,
+            capture_output=True, errors="replace", timeout=proctree.ps_timeout(until), env=dict(proctree.PS_ENV)))
     except (OSError, subprocess.SubprocessError, ValueError):
         return None
     f = r.stdout.strip().split(None, 5) if r.returncode == 0 else []
-    return (" ".join(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
+    return (fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
 
 
 def spawn(argv, cwd, env, cols, rows):

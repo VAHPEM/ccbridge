@@ -57,9 +57,9 @@ def cwds(pids=None):
 def orphans(since):
     """-> [(pid, start text, command)] of this user's processes with ppid 1 started at or after `since` (epoch)."""
     try:
-        r = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,uid=,ppid=,lstart=,command="], capture_output=True,
-                           text=True, errors="replace", timeout=10, stdin=subprocess.DEVNULL,
-                           env=dict(os.environ, LC_ALL="C"))
+        r, fix = proctree.steady(lambda: subprocess.run(
+            ["ps", "-A", "-ww", "-o", "pid=,uid=,ppid=,lstart=,command="], capture_output=True, text=True,
+            errors="replace", timeout=10, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL="C")))
     except (OSError, subprocess.SubprocessError):
         return []
     me, out = os.getuid(), []
@@ -67,7 +67,7 @@ def orphans(since):
         f = ln.split(None, 8)
         if len(f) < 9 or not all(x.isdigit() for x in f[:3]) or int(f[1]) != me or f[2] != "1":
             continue
-        st = " ".join(f[3:8])
+        st = fix(f[3:8])
         e = epoch(st)
         if e is not None and since is not None and e >= since and int(f[0]) not in (os.getpid(), 1):
             out.append((int(f[0]), st, f[8]))
@@ -152,14 +152,15 @@ def leftovers(last=50, starts=None):
 
 def environments():
     """-> {pid: (start, env)} of every process: env = the text `ps -E` adds past the plain command line, "" when
-    it adds none (a platform binary's environment is hidden, or it is empty); None when ps -E failed."""
+    it adds none (a platform binary's environment is hidden, or it is empty); None when ps -E failed.
+    Linux (`procenv.rows`): a process whose environment could not be read is left out."""
     withenv, plain = proctree._ps(proctree.PS_CMD), proctree._ps(proctree.PS_NOENV)
     if withenv is None or plain is None:
         return None
     out = {}
     for pid, row in withenv.items():
         base = plain.get(pid)
-        if base and base[2] == row[2] and row[3].startswith(base[3]):
+        if base and base[2] == row[2] and row[3].startswith(base[3]) and pid not in getattr(withenv, "unread", ()):
             out[pid] = (row[2], row[3][len(base[3]):].strip())
     return out
 

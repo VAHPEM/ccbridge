@@ -3,7 +3,7 @@
 ~/.ccbridge/tasks, its last job's meta.json / result.json, and <beacon_runs>/<run>/graph.json (beacon writes it).
 
 Each file is parsed once per (mtime_ns, size, inode) (`webread`: capped, graph.json cached slim); no subprocess and no
-`ps` per request: a job recorded as live counts as running while its runner pid exists (`os.kill(pid, 0)`). A file being
+`ps` per request: a job recorded as live counts as running while its runner pid exists (`proctree.probe`). A file being
 rewritten (partial / malformed JSON) reads as missing: that run's fields go null or it is skipped, never a 500. Times
 come from task.json (created_ts / created, updated, finished), never from file mtimes, except the end of a job that died without
 recording one (`_last_activity`). `webapi` serves the result.
@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import billing, config, pause, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
+from . import billing, config, pause, proctree, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
@@ -41,7 +41,7 @@ def _alive(pid):
     if pid <= 0:
         return False
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except OSError:               # gone, or another user's process: never one of our runners
         return False
     return True

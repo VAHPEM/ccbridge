@@ -17,6 +17,8 @@ import re
 import threading
 import time
 
+from . import proctree
+
 # decisions.md ops that are a mechanical step before a continue: an answer, a verify (accept / reject of a candidate),
 # a proposed problem accepted / rejected, an orchestrator problem, a new verify, a review round
 TRIGGERS = ("answer #", "verify", "reject", "accept problem", "reject problem", "problem add", "set verify",
@@ -192,7 +194,7 @@ def in_flight(claim, now=None):
     if (time.time() if now is None else now) - float(claim.get("ts") or 0) > IN_FLIGHT:
         return False
     try:
-        os.kill(int(claim.get("pid") or 0), 0)
+        proctree.probe(int(claim.get("pid") or 0))
     except (OSError, ValueError):
         return False
     return True
@@ -204,7 +206,7 @@ def void(claim):
     if not claim.get("manual"):
         return False
     try:
-        os.kill(int(claim.get("pid") or 0), 0)
+        proctree.probe(int(claim.get("pid") or 0))
     except ProcessLookupError:
         return True
     except (OSError, ValueError):

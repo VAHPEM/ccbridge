@@ -24,7 +24,7 @@ import os
 import threading
 import time
 
-from . import config, termrecord
+from . import bootinfo as _boot, config, termrecord
 
 HOLD_MIN, SPACING_S, WAIT_S, POLL_S, GIVE_UP_S = 3, 120, 60.0, 15.0, 30 * 60.0   # config `boot_hold_min`, ...
 HANDOFF_POLL_S, SAVE_S = 5.0, 120.0
@@ -69,7 +69,7 @@ def classify(e, bt):
         return "skipped", "already running"
     if st.get("repo") not in (None, e["repo"]):
         return "skipped", "its pane dir serves another path"
-    started, ended, code = _num(st.get("started")), _num(st.get("ended")), st.get("exit_code")
+    started, ended, code, bt = _num(st.get("started")), _num(st.get("ended")), st.get("exit_code"), _boot.wall(bt)
     if started is None or bt is None or started >= bt or (ended is not None and ended >= bt):
         return "skipped", "its host started or ended after this boot (a crash, not the restart)"
     if st.get("state") == "exited" and type(code) is int and code >= 0 and ended is not None \
@@ -117,12 +117,12 @@ def _mine(d, bt):
 
 
 def _this_boot(x, bt):
-    return x if isinstance(x, dict) and bt is not None and (_num(x.get("ts")) or 0) >= bt else None
+    return x if isinstance(x, dict) and bt is not None and (_num(x.get("ts")) or 0) >= _boot.wall(bt) else None
 
 
 def _hold_until(d, bt):
     hu = _num(d.get("hold_until"))
-    return hu if hu is not None and bt is not None and hu >= bt else None
+    return hu if hu is not None and bt is not None and hu >= _boot.wall(bt) else None
 
 
 # --- starting one pane --------------------------------------------------------------------------------------------
@@ -322,7 +322,7 @@ def _run(cfg):
         _sleep(WAIT_S)
         bt = bi.boot_ts()
     if bt is None:
-        _announce(cfg, "pane restore: the boot time stayed unknown (sysctl failed); no pane was restarted")
+        _announce(cfg, "pane restore: the boot time stayed unknown (could not be read); no pane was restarted")
         return "no boot time"
     text = _first_sight(cfg, bi, bt)
     if text:

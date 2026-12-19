@@ -212,7 +212,8 @@ def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None):
     if o in (orch_ident.UNKNOWN, LEGACY) or not orch_ident.valid(o):
         q = now - plan_activity(t)
         return q > app_s, f"no known owner ({o}); the plan quiet {age(q)}"
-    last = last_seen(o, t, seen)
+    from . import bootinfo
+    last, boot_ts = last_seen(o, t, seen), bootinfo.wall(boot_ts)
     if boot_ts is not None and (last or 0) < boot_ts and now - boot_ts <= grace:
         return False, f"owner {o} last seen before this boot; boot grace until {age(boot_ts + grace - now)} from now"
     if o.startswith("app:"):

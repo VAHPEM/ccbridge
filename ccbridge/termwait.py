@@ -13,7 +13,7 @@ import json
 import os
 import time
 
-from . import eureka_ids, ptyhost, termsess
+from . import eureka_ids, proctree, ptyhost, termsess
 
 ANSWERS = {"question": (), "permission": ("sent", "esc", "digit"), "elicitation": ("sent", "esc"), "asked": ("sent",)}
 EUREKA_OWN = ("question", "asked")      # a Eureka pane's kinds that are its orchestrator's (`req ask`), never Ve's
@@ -41,7 +41,7 @@ def alive(st, ps=True):
     if st.get("state") != "running" or not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1:
         return False
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except (OSError, OverflowError):                  # gone, or another user's process
         _ids.pop((pid, start), None)
         return False

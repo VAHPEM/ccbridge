@@ -51,7 +51,7 @@ def _num(x):
 
 # --- the boot's shared hold (termrestore's keys) -------------------------------------------------------------------
 def _this_boot(x, bt):
-    return x if isinstance(x, dict) and (_num(x.get("ts")) or 0) >= bt else None
+    return x if isinstance(x, dict) and (_num(x.get("ts")) or 0) >= bootinfo.wall(bt) else None
 
 
 def hold_state(d, bt, t):
@@ -62,7 +62,7 @@ def hold_state(d, bt, t):
     if held and not (go and float(go["ts"]) >= float(held["ts"])):
         return f"held ({held.get('why') or 'by ' + str(held.get('by'))}); `ccbridge recover --go` starts them", go
     hu = _num(d.get("hold_until"))
-    if hu is not None and hu >= bt and t < hu:
+    if hu is not None and hu >= bootinfo.wall(bt) and t < hu:
         return f"hold window until {_hhmm(hu)} (`ccbridge recover --hold` keeps them stopped)", go
     return None, go
 
@@ -74,7 +74,7 @@ def _first_sight(cfg, bt, t):
         if not (isinstance(r, dict) and bootinfo.same_boot(r.get("boot_ts"), bt)):
             d["recover"] = {"boot_ts": bt, "jobs": [], "orphans": [], "summary_done": False}
         hu = _num(d.get("hold_until"))
-        if hu is None or hu < bt:
+        if hu is None or hu < bootinfo.wall(bt):
             go = _this_boot(d.get("go"), bt)
             d["hold_until"] = go["ts"] if go else t + float(cfg.get("boot_hold_min", HOLD_MIN)) * 60
     d = bootinfo.update(fn)

@@ -7,7 +7,7 @@ keeps the worktree); a task that cannot be abandoned gets a line saying why and 
 import os
 import time
 
-from . import eureka_store as store, tasks
+from . import eureka_store as store, proctree, tasks
 
 CLAIM = "reqclose_claim"      # task.json: {"pid", "ts"} of the process abandoning the task for its canceled REQ
 # A claim older than this is a crashed holder's: an abandon takes at most ~40 s to stop a job (jobs.stop: SIGINT 20 s,
@@ -31,7 +31,7 @@ def _pid_alive(pid) -> bool:
     if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 0:
         return False                    # malformed (0 / negative would signal a process group): a dead holder
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except ProcessLookupError:
         return False
     except PermissionError:

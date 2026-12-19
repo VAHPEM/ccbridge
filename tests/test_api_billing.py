@@ -22,6 +22,7 @@ sys.path.insert(0, str(TESTS.parent))
 sys.path.insert(0, str(TESTS))
 from ccbridge import (billing, cli_admin, cli_parser, cli_review, cli_tasks, config, jobs, orch_board,  # noqa: E402
                       orch_tasks, ptyhost, runner, tasks, termlaunch, termsess, webruns)
+from mac_only import mac_branch  # noqa: E402
 from term_helpers import TermBase, key_of, wait_until  # noqa: E402
 from test_ccbridge import Base as RunBase  # noqa: E402
 from test_eureka_pane import REAL_PANE_COMMAND, FakeMixin  # noqa: E402
@@ -658,6 +659,7 @@ class TestApiBillingChoice(ChoiceBase):
         meta = (job.dir / "meta.json").read_text()
         self.assertNotIn(KEY, meta)
 
+    @mac_branch(billing)
     def test_api_billing_choice_doctor_row_never_shows_the_key(self):
         self.config(api_billing=True)
         status, name, detail = billing.doctor_row(config.load())

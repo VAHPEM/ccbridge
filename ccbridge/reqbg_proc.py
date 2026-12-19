@@ -129,7 +129,8 @@ def preflight(home=None):
     """Fail closed (P6): raise RuntimeError unless the sandbox works here (`sandbox-exec` there, the profile valid): a
     run never starts unconfined."""
     if not os.access(SANDBOX_EXEC, os.X_OK):
-        raise RuntimeError(f"no {SANDBOX_EXEC}: a REQ background run runs only in its sandbox")
+        raise RuntimeError(f"no {SANDBOX_EXEC}: a REQ background run runs only in its sandbox"
+                           + (", which exists only on macOS" if proctree._linux() else ""))
     try:
         p = subprocess.run(sandboxed(["/usr/bin/true"], home), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                            stderr=subprocess.PIPE, timeout=20)

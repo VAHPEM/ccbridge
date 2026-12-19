@@ -4,12 +4,18 @@ tag; a platform binary's environment is hidden from `ps -E` anyway), in a sessio
 the daemon is re-parented to pid 1 before the runner's watch sees it. The process table then ties it to nothing.
 
 What ccbridge does about it (`jobkill.sweep`):
-- cwd      an orphan (ppid 1) of this user that started at or after the job's child, whose working directory is
-           inside the job's directory (the child's cwd recorded by the watch, the job's `cwd`), is the job's: it is
-           added to the identity-checked kill (pid + start time, `proctree.kill_found`), but only when it leads its
-           process group or that group's leader is gone (its group is killed with it). Never: ccbridge's own
-           helpers (`-m ccbridge`: runners, the graph server), this process, the runner, a process that carries
-           another job's kill tag, and nothing at all for a job whose dir is $HOME, / or holds $HOME.
+- cwd      an orphan (ppid 1; Linux: or `procenv.adopters`) of this user that started at or after the job's child,
+           whose working directory is inside the job's directory (the child's cwd recorded by the watch, the job's
+           `cwd`), is the job's: it is added to the identity-checked kill (pid + start time,
+           `proctree.kill_found`), but only when it leads its process group or that group's leader is gone (its group
+           is killed with it). Never: ccbridge's own helpers (`-m ccbridge`: runners, the graph server), this
+           process, the runner, a process that carries another job's kill tag, and nothing at all for a job whose dir
+           is $HOME, / or holds $HOME.
+           Linux: the user's own programs are such orphans too (a terminal or an editor opened in the repo), and their
+           environment can be read (`procenv.whole`). So the rule kills only a process whose environment is empty or
+           carries this job's kill tag. One with any other environment, or one that cannot be read, is never killed,
+           only listed; under a system path (`/usr/bin/python3 server.py`, but also the user's terminal) it gets a
+           line in runner.log and nothing else: `doctor` and `board` stay quiet about it.
 - listed   every other orphan of this user started during the job, outside the system / app paths, is recorded
            in the job's meta (`stray`: pid, start, command) and logged; `doctor` and `board` list those still alive
            (same pid AND start time), so a person can look at them.
@@ -37,7 +43,10 @@ def epoch(lstart):
 
 
 def cwds(pids=None):
-    """-> {pid: cwd} of this user's processes (`lsof -d cwd`), {} when lsof fails."""
+    """-> {pid: cwd} of this user's processes (`lsof -d cwd`, Linux: /proc), {} when lsof fails."""
+    if proctree._linux():
+        from . import procenv
+        return procenv.cwds(pids or None)
     cmd = ["lsof", "-a", "-d", "cwd", "-Fpn"] + (["-p", ",".join(map(str, pids))] if pids else
                                                   ["-u", str(os.getuid())])
     try:
@@ -55,7 +64,9 @@ def cwds(pids=None):
 
 
 def orphans(since):
-    """-> [(pid, start text, command)] of this user's processes with ppid 1 started at or after `since` (epoch)."""
+    """-> [(pid, start text, command)] of this user's orphans (parent: `procenv.adopters`) started at or after `since`
+    (epoch)."""
+    from . import procenv
     try:
         r, fix = proctree.steady(lambda: subprocess.run(
             ["ps", "-A", "-ww", "-o", "pid=,uid=,ppid=,lstart=,command="], capture_output=True, text=True,
@@ -63,9 +74,11 @@ def orphans(since):
     except (OSError, subprocess.SubprocessError):
         return []
     me, out = os.getuid(), []
-    for ln in r.stdout.splitlines():
-        f = ln.split(None, 8)
-        if len(f) < 9 or not all(x.isdigit() for x in f[:3]) or int(f[1]) != me or f[2] != "1":
+    rows = [f for f in (ln.split(None, 8) for ln in r.stdout.splitlines())
+            if len(f) == 9 and all(x.isdigit() for x in f[:3])]
+    adopt = procenv.adopters({int(f[0]): (int(f[2]), f[8]) for f in rows})
+    for f in rows:
+        if int(f[1]) != me or int(f[2]) not in adopt or int(f[0]) in adopt:
             continue
         st = fix(f[3:8])
         e = epoch(st)
@@ -90,10 +103,20 @@ def _other_job_dirs(mine):
     return [d for d in dirs if d and d not in mine and not _inside(home, [d])]
 
 
-def strays(dirs, since, spare=(), tag=None):
+def _shed(pid, tag):
+    """May the directory rule kill `pid`? macOS: yes (its environment may be hidden). Linux: module docstring."""
+    if not proctree._linux():
+        return True
+    from . import procenv
+    env = procenv.whole(pid)
+    return env is not None and (not env or tag in proctree._var_tags(env))
+
+
+def strays(dirs, since, spare=(), tag=None, spared=None):
     """-> ({pid: start} to kill: orphans inside the job's dirs, [(pid, start, command)] to list: the others). Never
     a dir that is $HOME, / or holds $HOME (a job run from ~ would claim every orphan); never an orphan that carries
-    another job's kill tag in its environment."""
+    another job's kill tag in its environment. `spared` (a list) gets those that only `_shed` saved from the kill and
+    whose system path keeps them out of the second list: the caller logs them, so that none goes unsaid."""
     home = os.path.realpath(os.path.expanduser("~"))
     dirs = [d for d in (os.path.realpath(x) for x in dirs if x) if not _inside(home, [d])]
     if since is None:
@@ -110,12 +133,15 @@ def strays(dirs, since, spare=(), tag=None):
     for pid, st, cmd in found:
         pg = table[pid][1] if pid in table else None        # its group is killed with it: only a group of its own
         own_group = pg is not None and (pg == pid or pg not in table)    # or one whose leader is gone
-        if dirs and own_group and pid in where and _inside(where[pid], dirs):
+        ours = bool(dirs) and own_group and pid in where and _inside(where[pid], dirs)
+        if ours and _shed(pid, tag):
             kill[pid] = st
         elif pid in where and _inside(where[pid], others):
             continue                                        # another running job's: its own sweep decides
         elif not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]:
             listed.append((pid, st, cmd[:200]))
+        elif ours and spared is not None:
+            spared.append((pid, st, cmd[:200]))
     return kill, listed
 
 
@@ -284,6 +310,7 @@ def summary(entries=None):
     left = unacked(entries, acked)
     if not left:
         return None
-    return (f"WARNING: {len(left)} process(es) left after a job ended, not killed (outside the job's dir)"
+    why = "" if proctree._linux() else " (outside the job's dir)"
+    return (f"WARNING: {len(left)} process(es) left after a job ended, not killed{why}"
             + (f" [{problem}]" if problem else "") + ": `ccbridge stray list` shows them (pid, jobs, whether a job's "
             "kill tag ties them to it); `ccbridge stray ack PID...` marks yours")

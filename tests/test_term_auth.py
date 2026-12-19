@@ -16,6 +16,7 @@ import time
 import unittest
 from unittest import mock
 
+from mac_only import mac_branch
 from term_helpers import ServerBase, TermBase
 
 from ccbridge import cli, cli_term, graphserver, orch_base, proctree, termauth, termsess, webterm
@@ -367,6 +368,7 @@ class TestTermOpen(TermBase):
         self.assertIn(f"?k={b}", out.splitlines()[0])
         self.assertIn("new secret", out)
 
+    @mac_branch(cli_term)
     def test_term_open_opens_browser_without_secret_in_argv(self):
         runs = []
 
@@ -429,6 +431,7 @@ class TestTermOpen(TermBase):
                     if s:
                         self.assertNotIn(s, text)
 
+    @mac_branch(cli_term)
     def test_term_open_no_secret_in_pane_opens_browser_only(self):
         for claude in (True, False):
             with self.subTest(claude=claude):

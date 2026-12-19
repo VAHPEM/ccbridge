@@ -268,7 +268,7 @@ class TestRenameBoardRound3(AliasBase):
         """The folder that was renamed existed at its birth: a delete line that reads later was for the one before it."""
         now = time.time()
         os.utime(self.x, (now - 3600, now - 3600))          # macOS moves the birth time back with it
-        if abs(os.stat(self.x).st_birthtime - (now - 3600)) > 1:
+        if abs(getattr(os.stat(self.x), "st_birthtime", 0) - (now - 3600)) > 1:
             self.skipTest("cannot set a birth time here")
         self.run_at("t-deleted", self.x, created_ts=now - 7200)
         self.run_at("t-live", self.x, created_ts=now - 1800)

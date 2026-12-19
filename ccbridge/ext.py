@@ -208,8 +208,9 @@ def require_mast(reasons):
 
 def doctor_rows(row):
     """doctor: Mast FAIL when absent or broken (with why); token audit INFO. Each row names the directory it loads from."""
+    from . import proctree
     for name, what, bad in (("mast", "mast plugin", "FAIL"), ("tokaudit", "token audit plugin", "INFO")):
-        mod, why, _absent = _get(name)
+        mod, why, gone = _get(name)
         if mod is not None:               # the directory actually loaded: the one holding the package
             row("OK", what, "from " + os.path.dirname(os.path.dirname(os.path.abspath(mod.__file__))))
             continue
@@ -217,4 +218,6 @@ def doctor_rows(row):
             where = plugin_dir(name)[0]
         except (Exception, SystemExit):  # noqa: BLE001 - a bad config is already named by `why`
             where = "?"
+        if gone and proctree._linux():    # a new machine: the command, not only the folder it looked in
+            why += f": git clone https://github.com/VAHPEM/ccbridge-{name}.git {where}"
         row(bad, what, f"{why} (from {where})")

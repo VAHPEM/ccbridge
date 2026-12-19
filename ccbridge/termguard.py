@@ -6,7 +6,7 @@ and "contains" compare identities ((st_dev, st_ino) of the path and of each ance
 real paths as the fast path (`inside`). `protected()`: what a delete must neither be, contain, nor lie inside
 (ccbridge's own checkout / state, its frozen source, beacon_home, `~/.claude`); `system_folders()`: what it must
 neither be nor contain (the standard macOS user folders, `/Applications`, `/System`, `/Library`, `/Users`,
-`/Volumes`); `path_refusal(real)`: those, plus `/`, `$HOME` and its ancestors and any volume root.
+`/Volumes`; on Linux its own: `LINUX_FOLDERS`); `path_refusal(real)`: those, plus `/`, `$HOME` and its ancestors and any volume root.
 
 `owner_alive(rec)`: the process of a "renaming" / "deleting" record still runs: same pid and, when recorded, the same
 start time (`jobs.proc_start`), so a reused pid never keeps a dead owner's mark alive. `owner_fields()`: what a new
@@ -17,11 +17,15 @@ import stat
 import time
 import uuid
 
-from . import config
+from . import config, proctree
 
 USER_FOLDERS = ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public",
                 "Applications")
 SYSTEM_FOLDERS = ("/Applications", "/System", "/Library", "/Users", "/Volumes")
+LINUX_USER_FOLDERS = ("Desktop", "Documents", "Downloads", "Music", "Pictures", "Public", "Templates", "Videos",
+                      ".config", ".local")
+LINUX_FOLDERS = ("/boot", "/dev", "/etc", "/home", "/media", "/mnt", "/opt", "/proc", "/root", "/run", "/srv", "/sys",
+                 "/tmp", "/usr", "/var")
 _OWN_START = {}
 HOME_LABEL = "ccbridge's home"
 SCRATCH_OWN = ("orchestrator", "eureka")  # ccbridge's own notes in scratch: never a deletable repo
@@ -99,8 +103,26 @@ def protected():
 def system_folders():
     """[(real path, label)] a delete must neither be nor contain (inside them is fine: ~/Documents/proj)."""
     home = _real("~")
-    out = [(os.path.join(home, n), f"the macOS folder ~/{n}") for n in USER_FOLDERS]
-    return out + [(_real(p), f"the macOS folder {p}") for p in SYSTEM_FOLDERS]
+    what, users, tops = (("Linux", LINUX_USER_FOLDERS, LINUX_FOLDERS) if proctree._linux() else
+                         ("macOS", USER_FOLDERS, SYSTEM_FOLDERS))
+    out = [(os.path.join(home, n), f"the {what} folder ~/{n}") for n in users]
+    return out + [(_real(p), f"the {what} folder {p}") for p in tops]
+
+
+def linux_trash_dir():
+    """The freedesktop.org home Trash."""
+    base = os.environ.get("XDG_DATA_HOME") or ""
+    return os.path.join(base if os.path.isabs(base) else os.path.expanduser("~/.local/share"), "Trash")
+
+
+def _linux_refusal(real):
+    """What only Linux refuses: another user's home (root may move it), a folder that holds the Trash it would go to."""
+    if same(os.path.dirname(real), "/home"):
+        return f"{real} is a user's home folder"
+    trash = linux_trash_dir()
+    if any(inside(p, real) for p in (trash, os.path.join(trash, "files"), os.path.join(trash, "info"))):
+        return f"{real} holds the Trash it would be moved to ({trash})"
+    return None
 
 
 def path_refusal(real):
@@ -115,6 +137,9 @@ def path_refusal(real):
     for p, label in system_folders():
         if inside(p, real):
             return f"{real} is or contains {label} ({p})"
+    why = _linux_refusal(real) if proctree._linux() else None
+    if why:
+        return why
     for p, label in protected():  # a home entry lets go only of a repo inside ITS OWN scratch (review F1)
         if related(real, p) and not (label == HOME_LABEL and not inside(p, real) and scratch_repo(real, p)):
             return f"{real} is, contains or lies inside {label} ({p})"

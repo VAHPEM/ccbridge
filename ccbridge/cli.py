@@ -90,7 +90,16 @@ from .cli_parser import (  # noqa: F401
 )
 
 
+def _never_fail_on_a_name():
+    """A strict stdout / stderr escapes what it cannot encode (a file name that is not UTF-8): a print after a finished
+    move must not raise (UnicodeEncodeError is a ValueError: it would end as "refused, nothing was changed")."""
+    for out in (sys.stdout, sys.stderr):
+        if getattr(out, "errors", None) == "strict" and hasattr(out, "reconfigure"):
+            out.reconfigure(errors="backslashreplace")
+
+
 def main(argv=None):
+    _never_fail_on_a_name()
     ap = build_parser()
     args = ap.parse_args(argv)
     try:

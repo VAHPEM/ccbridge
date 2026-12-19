@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from ccbridge import jobs, view, windows, winprofile, winstart  # noqa: E402
+from mac_only import mac_only  # noqa: E402
 from test_windows import FakeTerminal, WinBase, tab  # noqa: E402
 
 SHELLS = ("/bin/zsh -f", "/bin/sh")
@@ -92,6 +93,7 @@ class WinStartBase(WinBase):
 
 
 class TestStrayKeystroke(WinStartBase):
+    @mac_only("Terminal windows")
     def test_stray_keystroke_broke_the_typed_start_in_a_real_shell(self):
         """The old launch, reproduced: Terminal typed `<path> ; exit;`, a stray key glued in front: never ran."""
         script, marker = self.marker_script()
@@ -101,6 +103,7 @@ class TestStrayKeystroke(WinStartBase):
             self.assertNotEqual(r.returncode, 0, sh)
             self.assertIn("o such file or directory", r.stderr, sh)
 
+    @mac_only("Terminal windows")
     def test_stray_keystroke_cannot_stop_the_job_view_window(self):
         j = self.job("view", "done")
         path = os.path.abspath(str(j.p("view.command")))
@@ -117,6 +120,7 @@ class TestStrayKeystroke(WinStartBase):
             self.assertEqual(r.returncode, 0, (sh, r.stderr))
         self.assertEqual(requests(), [])
 
+    @mac_only("Terminal windows")
     def test_stray_keystroke_cannot_stop_a_marker_script(self):
         script, marker = self.marker_script()
         for sh in SHELLS:
@@ -125,6 +129,7 @@ class TestStrayKeystroke(WinStartBase):
             r = launch(sh, f"{STRAY}{script} ; exit;\n")
             self.assertEqual((r.returncode, marker.read_text().strip()), (0, "ran"), (sh, r.stderr))
 
+    @mac_only("Terminal windows")
     def test_stray_keystroke_cannot_stop_the_cleanup_helper(self):
         rep = windows.cleanup(timeout=0.2)                       # no opener: the real launch, subprocess faked
         self.assertTrue(rep["errors"])                           # no helper ran: it never reports
@@ -344,6 +349,7 @@ class TestSharedLauncher(WinStartBase):
         self.assertEqual(p.read_bytes(), winstart.settings())
         self.assertEqual([n for n in os.listdir(p.parent) if ".tmp" in n], [])
 
+    @mac_only("Terminal windows")
     def test_shared_launcher_two_windows_run_their_own_scripts(self):
         log = self.tmp / "ran.log"
         s1, _ = self.marker_script("one", log)

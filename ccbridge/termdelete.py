@@ -185,7 +185,11 @@ def home_trash(real):
 
 
 def trash(real):
-    """Finder first; only when Finder automation is refused, `home_trash`. -> where it went."""
+    """Finder first; only when Finder automation is refused, `home_trash` (Linux: `termforget.linux_trash`). -> where
+    it went."""
+    from . import proctree, termforget
+    if proctree._linux():
+        return termforget.linux_trash(real)
     try:
         return finder_trash(real)
     except FinderRefused as e:

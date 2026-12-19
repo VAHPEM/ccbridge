@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mac_only import mac_only  # noqa: E402
 from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import boardserver, cli_autostart, config, graphserver  # noqa: E402
@@ -192,6 +193,7 @@ class TestBoardViaLaunchd(LaunchdBase):
         self.assertIn("ccbridge.graphserver", env)
         self.assertNotIn(f"XPC_SERVICE_NAME={LABEL}", env)     # panes must not look like the agent's run
 
+    @mac_only("the LaunchAgent")
     def test_board_via_launchd_doctor_row_yes(self):
         self.install()
         self.serve()
@@ -199,6 +201,7 @@ class TestBoardViaLaunchd(LaunchdBase):
         self.assertTrue(row.startswith("OK"), row)
         self.assertIn(f"board started by launchd: yes (pid {self.server_pid()})", row)
 
+    @mac_only("the LaunchAgent")
     def test_board_via_launchd_doctor_row_no_names_consequence_and_fix(self):
         self.install()
         self.serve(FAKE_LAUNCHCTL_FAIL="kickstart")
@@ -209,6 +212,7 @@ class TestBoardViaLaunchd(LaunchdBase):
         self.assertIn("-1743", row)
         self.assertIn(f"fix: `launchctl kickstart -k {self.target}`", row)
 
+    @mac_only("the LaunchAgent")
     def test_board_via_launchd_doctor_row_no_agent_fix_is_install(self):
         self.serve()
         row = self.doctor_row()
@@ -253,7 +257,8 @@ class TestBoardViaLaunchdRound2(LaunchdBase):
         self.assertTrue(what.startswith("not started (by launchd): the server exited"), what)   # EADDRINUSE
         self.assertEqual(self.server_pid(), live)
         self.assertEqual(self.start()["pid"], live)
-        self.assertTrue(self.doctor_row().startswith("WARN"))   # still the direct board, named as such
+        if sys.platform == "darwin":                            # elsewhere the row only says "Mac only"
+            self.assertTrue(self.doctor_row().startswith("WARN"))   # still the direct board, named as such
 
     def test_board_via_launchd_port_mismatch_direct_spawn_at_once(self):
         import socket

@@ -9,6 +9,7 @@ import subprocess
 import unittest
 from unittest import mock
 
+from mac_only import mac_branch
 from term_helpers import ServerBase, key_of  # noqa: F401
 from test_web_board import NODE
 from test_web_terminal import run_node
@@ -208,6 +209,7 @@ class TestDeleteDialogPage(unittest.TestCase):
         self.assertFalse(out["img"])
 
 
+@mac_branch(termdelete)
 class TestDeleteDialogEndpoint(ServerBase):
     def setUp(self):
         super().setUp()

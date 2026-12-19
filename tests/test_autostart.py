@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mac_only import mac_only  # noqa: E402
 from test_ccbridge import Base  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,6 +69,7 @@ class AutostartBase(Base):
 
 
 class TestAutostart(AutostartBase):
+    @mac_only("the LaunchAgent")
     def test_autostart_install_writes_plist_and_bootstraps(self):
         p = self.auto("install")
         self.assertIn("loaded", p.stdout)
@@ -105,12 +107,14 @@ class TestAutostart(AutostartBase):
         self.assertFalse(self.plist.exists())
         self.assertEqual(self.calls(), [])
 
+    @mac_only("the LaunchAgent")
     def test_autostart_install_again_reloads(self):
         self.auto("install")
         self.auto("install")
         ops = [c[0] for c in self.calls() if c[0] != "print"]
         self.assertEqual(ops, ["bootstrap", "bootout", "bootstrap"])
 
+    @mac_only("the LaunchAgent")
     def test_autostart_existing_log_made_0600(self):
         self.home.mkdir(parents=True, exist_ok=True)
         log = self.home / "autostart.log"
@@ -120,11 +124,13 @@ class TestAutostart(AutostartBase):
         self.assertEqual(stat.S_IMODE(os.stat(log).st_mode), 0o600)
         self.assertEqual(log.read_text(), "old\n")
 
+    @mac_only("the LaunchAgent")
     def test_autostart_bootstrap_failure_exit_1(self):
         p = self.auto("install", check=False, env={"FAKE_LAUNCHCTL_FAIL": "bootstrap"})
         self.assertEqual(p.returncode, 1)
         self.assertIn("bootstrap failed", p.stderr)
 
+    @mac_only("the LaunchAgent")
     def test_autostart_uninstall_boots_out_and_removes(self):
         self.auto("install")
         p = self.auto("uninstall")
@@ -134,6 +140,7 @@ class TestAutostart(AutostartBase):
         p = self.auto("uninstall")                                  # idempotent
         self.assertIn("nothing to remove", p.stdout)
 
+    @mac_only("the LaunchAgent")
     def test_autostart_status_reports_plist_loaded_and_board(self):
         out = self.auto("status").stdout
         self.assertIn("missing", out)

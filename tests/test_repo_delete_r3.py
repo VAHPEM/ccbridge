@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import jobs, termdelete, termguard, termlaunch, termrepos, termrename  # noqa: E402
+from mac_only import mac_branch  # noqa: E402
 from test_repo_delete import DeleteBase  # noqa: E402
 
 CHILD = r"""
@@ -135,6 +136,7 @@ class TestRepoDeleteNested(DeleteBase):
         self.assertIn("worktree", termdelete.preview(self.path)["refusal"] or "x worktree")
 
 
+@mac_branch(termguard)
 class TestRepoDeleteDenylist(DeleteBase):
     """F6: the standard macOS folders and volume roots are never deleted; folders inside them are."""
     def test_repo_delete_macos_folders_refused(self):
@@ -262,6 +264,7 @@ def osascript(result):
     return mock.patch.object(subprocess, "run", run)
 
 
+@mac_branch(termdelete)
 class TestRepoDeleteFinderTimeout(DeleteBase):
     """F10: a Finder timeout never falls back to ~/.Trash; only a fast "not allowed" failure does."""
     def assert_untouched(self):

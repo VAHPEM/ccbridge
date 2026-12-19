@@ -16,7 +16,7 @@ import sys
 import threading
 import time
 
-from . import config, eureka_ids, ntfy, stopall, termrecord, termsess, termwait
+from . import config, eureka_ids, ntfy, proctree, stopall, termrecord, termsess, termwait
 
 EVERY = 5.0                     # seconds between rounds
 PER_REPO = 60.0                 # at most one notification per repo per this many seconds
@@ -48,6 +48,8 @@ def argv(msg):
 
 
 def osascript(av):
+    if proctree._linux():
+        return                           # Mac only; ntfy (`post`) still goes out
     subprocess.run(av, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
                    check=False)
 

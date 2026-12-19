@@ -11,7 +11,7 @@ from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
     OperationFailed, OrchestratorError, WORKER_OPEN, beacon_paths, fail_job, init_steps, inside, ledger_state,
-    refuse_inside_worker, run_steps, setup_step, write_graph
+    refuse_inside_worker, refuse_mac_access, run_steps, setup_step, write_graph
 )
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
@@ -52,7 +52,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
-    allow_mac, model = bool(allow_mac), _worker_model(cfg, model)
+    allow_mac, model = refuse_mac_access(allow_mac), _worker_model(cfg, model)
     why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
     try:
         mast_info = untrusted.check_mast(cfg, mast_policy, allow_labhand, why_mast)

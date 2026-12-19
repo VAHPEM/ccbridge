@@ -11,6 +11,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from mac_only import mac_branch
+
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 from ccbridge import config, eureka_ids, orch_base, proctree, runner, termlaunch  # noqa: E402
@@ -123,6 +125,7 @@ class TestPrompt(TermBase):
 
 
 class TestArgv(TermBase):
+    @mac_branch(termlaunch)
     def test_argv_shell_pane(self):
         r = termlaunch.pane_command(str(self.repo), 0)
         self.assertEqual(r["argv"], ["/bin/zsh", "-l"])

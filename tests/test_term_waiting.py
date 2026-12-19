@@ -10,6 +10,7 @@ import sys
 import time
 from unittest import mock
 
+from mac_only import mac_branch
 from term_helpers import TermBase
 
 from ccbridge import config, termhook, termlaunch, termnotify, termsess, termwait
@@ -174,6 +175,7 @@ class TestWaitingNotify(WaitBase):
         self.assertEqual(a[8], 'evil" & do shell script "x: pane 2 is waiting for you (permission)')
         self.assertEqual(len(a), 9)                                     # the text only as an argv item
 
+    @mac_branch(termnotify)
     def test_term_waiting_notify_real_run_uses_no_shell(self):
         n = termnotify.Notifier(waiting=lambda: {})
         with mock.patch.object(subprocess, "run") as run:

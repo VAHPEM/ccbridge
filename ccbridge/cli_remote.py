@@ -19,7 +19,7 @@ import subprocess
 import threading
 import time
 
-from . import config, orchestrator, termauth, termdevice, webremote
+from . import config, orchestrator, proctree, termauth, termdevice, webremote
 
 APP_CLI = "/Applications/Tailscale.app/Contents/MacOS/Tailscale"
 INSTALL = """tailscale is not installed on this Mac. To use the board from your iPhone:
@@ -27,6 +27,10 @@ INSTALL = """tailscale is not installed on this Mac. To use the board from your 
   2. Open it and sign in.
   3. Install the Tailscale app on the iPhone (App Store) and sign in with the SAME account.
   4. Run `ccbridge remote setup` again."""
+INSTALL_LINUX = """tailscale is not installed on this machine. To use the board from your phone:
+  1. Install it: https://tailscale.com/download/linux, then `sudo tailscale up`
+  2. Install the Tailscale app on the phone and sign in with the SAME account.
+  3. Run `ccbridge remote setup` again."""
 
 
 def find_tailscale():
@@ -180,7 +184,7 @@ def remote_setup(args):
     orchestrator.refuse_inside_worker()
     port, cli = _port(args), find_tailscale()
     if not cli:
-        print(INSTALL)
+        print(INSTALL_LINUX if proctree._linux() else INSTALL)
         return 1
     name, err = dns_name(cli)
     if not name:

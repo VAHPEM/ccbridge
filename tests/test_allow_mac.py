@@ -9,6 +9,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from mac_only import mac_only  # noqa: E402
 from test_resources import ResBase, no_mast, status_read_late  # noqa: E402
 
 from ccbridge import jobs, orch_base, resources, tasks  # noqa: E402
@@ -31,6 +32,7 @@ class MacBase(ResBase):
 
 
 class TestAllowMacFlag(MacBase):
+    @mac_only("labhand-mac")
     def test_allow_mac_task_new_stores_and_passes_on_start(self):
         t, p = self.task("--allow-mac")
         self.assertIn("Mac access (labhand-mac)", p.stdout)
@@ -52,6 +54,7 @@ class TestAllowMacFlag(MacBase):
         self.wait_job(t)
         self.assertEqual(t.last_job.meta.get("holds"), None)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_independent_of_allow_labhand(self):
         for more, lab, mac in (((), False, False), (("--allow-labhand",), True, False), (("--allow-mac",), False, True),
                                (("--allow-labhand", "--allow-mac"), True, True)):
@@ -71,6 +74,7 @@ class TestAllowMacFlag(MacBase):
         self.assertEqual(orch_base.setup_step("py", "/p", False, True), base + ["--allow-mac"])
         self.assertEqual(orch_base.setup_step("py", "/p", True, True), base + ["--allow-labhand", "--allow-mac"])
 
+    @mac_only("labhand-mac")
     def test_allow_mac_passed_on_continue_after_a_refused_start(self):
         t, p = self.task("--allow-mac", env={"FAKE_BEACON_SETUP_FAIL": "1"}, check=False)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
@@ -105,6 +109,7 @@ class TestAllowMacFlag(MacBase):
         self.assertNotIn("kept", out)
         self.assertEqual(t.data["holds"], [])
 
+    @mac_only("labhand-mac")
     def test_allow_mac_queued_task_gets_the_flag_when_tick_starts_it(self):
         a, _ = self.task("--allow-mac", env={"FAKE_BEACON_WAIT_FILE": self.go("a")})
         self.assertEqual(a.status(), "running")
@@ -119,6 +124,7 @@ class TestAllowMacFlag(MacBase):
         self.assertIn(os.path.realpath(b.data["workdir"]), [os.path.realpath(x[1]) for x in self.setups()])
         self.wait_job(b)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_prewired_project_warns(self):
         d = self.dir()
         (d / MCP).write_text('{"mcpServers": {"beacon": {}}}')    # wired before the task: setup is skipped
@@ -133,6 +139,7 @@ class TestAllowMacFlag(MacBase):
 
 
 class TestAllowMacHold(MacBase):
+    @mac_only("labhand-mac")
     def test_allow_mac_well_known_and_implied_hold(self):
         self.assertIn(MAC, resources.WELL_KNOWN)
         self.assertEqual(resources.WELL_KNOWN[MAC], "the Mac's own desktop: mouse, keyboard, screen (labhand-mac tools)")
@@ -150,6 +157,7 @@ class TestAllowMacHold(MacBase):
         self.assertEqual(t2.data["holds"], [MAC])
         self.release("t")
 
+    @mac_only("labhand-mac")
     def test_allow_mac_hold_clear_keeps_mac_desktop(self):
         t, _ = self.task("--allow-mac", "--hold", "kali")
         self.wait_job(t)
@@ -176,6 +184,7 @@ class TestAllowMacBeaconJob(MacBase):
         return self.cc("beacon", "--cwd", str(self.dir()), "--checklist", str(self.ck), "--no-window", *more,
                        *no_mast(more), extra_env=env, check=check)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_beacon_job_passes_flag_and_holds(self):
         self.beacon_job("--allow-mac", env={"FAKE_BEACON_WAIT_FILE": self.go("j")})
         j = jobs.resolve()
@@ -200,6 +209,7 @@ class TestAllowMacBeaconJob(MacBase):
 
 
 class TestAllowMacShow(MacBase):
+    @mac_only("labhand-mac")
     def test_allow_mac_board_and_show_marker(self):
         t, _ = self.task("--allow-mac")
         lab, _ = self.task("--allow-labhand")
@@ -233,6 +243,7 @@ class TestAllowMacShow(MacBase):
         path.chmod(mode)
         return path
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_default_present(self):
         home = self.tmp / "fakehome"
         self.engine(home / ".local/bin/cua-driver")
@@ -244,6 +255,7 @@ class TestAllowMacShow(MacBase):
         rc_missing, _ = self.doctor_mac(home=self.tmp / "emptyhome")
         self.assertEqual(rc, rc_missing)                                # never changes doctor's exit status
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_default_missing(self):
         rc, line = self.doctor_mac(home=self.tmp / "emptyhome")
         self.assertTrue(line.startswith("INFO labhand-mac"), line)
@@ -251,6 +263,7 @@ class TestAllowMacShow(MacBase):
         self.assertIn("not found", line)
         self.assertIn("get no Mac tools", line)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_default_not_executable(self):
         home = self.tmp / "fakehome"
         self.engine(home / ".local/bin/cua-driver", mode=0o644)
@@ -265,6 +278,7 @@ class TestAllowMacShow(MacBase):
         rc_ok, _ = self.doctor_mac(json.dumps([str(self.engine(self.tmp / "eng"))]))
         self.assertEqual(rc, rc_ok)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_version_answer(self):
         eng = self.engine(self.tmp / "e" / "eng", body='[ "$1" = --version ] && echo "eng 2.0" || exit 9')
         _, line = self.doctor_mac(json.dumps([str(eng), "serve"]))
@@ -326,6 +340,7 @@ class TestAllowMacShow(MacBase):
             time.sleep(0.05)
         self.assertEqual(cli_admin.MAC_VERSION_TIMEOUT, 5)              # the real limit
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_override_valid(self):
         eng = self.engine(self.tmp / "opt" / "engine")
         rc, line = self.doctor_mac(json.dumps([str(eng), "mcp", "--stdio"]))
@@ -343,6 +358,7 @@ class TestAllowMacShow(MacBase):
         self.assertTrue(line.startswith("OK   labhand-mac"), line)
         self.assertIn("sh -c true ($LABHAND_MAC_MCP_COMMAND)", line)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_override_malformed(self):
         rcs = set()
         for value in ("not json", '{"a": 1}', "[]", '[""]', '["  "]', "[1, 2]", '["/x", 3]', '"/x/eng"', "null",
@@ -355,6 +371,7 @@ class TestAllowMacShow(MacBase):
         rcs.add(_)
         self.assertEqual(len(rcs), 1, rcs)                              # never changes doctor's exit status
 
+    @mac_only("labhand-mac")
     def test_allow_mac_doctor_override_relative_path(self):
         from ccbridge import cli_admin
         from unittest import mock
@@ -433,6 +450,7 @@ class TestAllowMacPrewired(MacBase):
         self.assertIsNone(t.data.get("error"))
         self.assertNotIn("labhand-mac", self.cc("board").stdout)      # no stale "error: ..." on the board
 
+    @mac_only("labhand-mac")
     def test_allow_mac_prewired_after_bare_job_refused(self):
         d = self.dir()
         self.cc("beacon", "--cwd", str(d), "--checklist", str(self.ck), "--no-window", "--allow-mac")
@@ -442,6 +460,7 @@ class TestAllowMacPrewired(MacBase):
         self.assert_refused(t, p, d)
         self.assertEqual(len(self.setups()), 1)
 
+    @mac_only("labhand-mac")
     def test_allow_mac_prewired_with_flag_starts(self):
         d = self.dir()
         (d / MCP).write_text(self.MAC_WIRED)
@@ -468,6 +487,7 @@ class TestAllowMacPrewired(MacBase):
         t = self.assert_refused(t, p, d)
         self.assertTrue(t.data.get("wired"))                       # its teardown still removes what it wired
 
+    @mac_only("labhand-mac")
     def test_allow_mac_prewired_single_jobs_refused(self):
         d = self.dir()
         (d / MCP).write_text(self.MAC_WIRED)

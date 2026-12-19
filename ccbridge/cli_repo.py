@@ -15,7 +15,7 @@ and `forget` write, so they are guarded like every orchestrator command that
 writes (`refuse_inside_worker`)."""
 import json
 
-from . import orchestrator, termdelete, termforget, termrepos
+from . import orchestrator, proctree, termdelete, termforget, termrepos
 from .cli_base import UsageError
 
 
@@ -53,7 +53,7 @@ def cmd_repo(args):
                 print(f"{p['name']}: {p['path']} ({p['unlisted'] or 'folder exists'}): {h['tasks']} dossier(s), "
                       f"{h['open']} open")
                 print(f"refused: {p['refusal']}" if p["refusal"] else
-                      f"would move to ~/.Trash/ccbridge history {p['name']} ...; repeat with --confirm {p['name']}")
+                      f"would move to {'the Trash: ' if proctree._linux() else '~/.Trash/'}ccbridge history {p['name']} ...; repeat with --confirm {p['name']}")
                 return 0
             r = termforget.forget(args.path, confirm_name=args.confirm)
             print(f"forgot {r['name']}: {r['moved']} item(s) moved to {r['trashed_to']}")

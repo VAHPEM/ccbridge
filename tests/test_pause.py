@@ -15,6 +15,7 @@ from ccbridge import (bootinfo, cli, cli_jobs, cli_watch, config, jobs, mergeq, 
                       orch_tasks, orchestrator, pause, pause_back, pause_step, recover, reqbg_proc, reqbg_stopall, resources, stopall,
                       stopall_bg, stopall_parts as sp, tasks, webruns)
 from ccbridge.orch_base import OrchestratorError
+from mac_only import mac_only
 from test_req_bg import bgenv, start as bg_start, state as bg_state  # noqa: F401  (bgenv: a fixture)
 from test_stopall import env  # noqa: F401  (the fixture)
 
@@ -612,6 +613,7 @@ def test_pause_off_cut_off_start_found_running_or_listed_anew(w, monkeypatch):
     assert "could not look" in pause.resume("cli")["errors"][0] and len(spawned) == 1
 
 
+@mac_only("sandbox-exec")
 def test_start_paths_req_bg_start_races_the_pause(w, bgenv, monkeypatch):  # noqa: F811
     rid = bgenv.req()
     real, on = reqbg_proc.preflight, Beside(lambda: pause.pause("cli"))
@@ -622,6 +624,7 @@ def test_start_paths_req_bg_start_races_the_pause(w, bgenv, monkeypatch):  # noq
     assert bg_state(rid, "train") == "stopped" and len(pause.status()["stopped"]["bg"]) == 1
 
 
+@mac_only("sandbox-exec")
 def test_start_paths_req_bg_checks_again_under_the_start_lock(w, bgenv, monkeypatch):  # noqa: F811
     """A pause between the first check and the start lock: start and resume are refused, nothing runs."""
     rid = bgenv.req()
@@ -638,6 +641,7 @@ def test_start_paths_req_bg_checks_again_under_the_start_lock(w, bgenv, monkeypa
     assert bg_state(rid, "old") == "paused" and len(n) == 1
 
 
+@mac_only("sandbox-exec")
 def test_attention_req_bg_line_names_the_pause(w, bgenv, monkeypatch):  # noqa: F811
     rid = bgenv.req()
     monkeypatch.setattr(stopall_bg, "find", lambda cfg=None: [])
@@ -718,6 +722,7 @@ def test_pause_off_process_that_ignores_the_signal_runs_on(w, monkeypatch):
     assert "stopping" not in pause.read()["stopped"]["bg"][0]["item"]
 
 
+@mac_only("sandbox-exec")
 def test_pause_off_req_run_whose_stop_was_cut_off(w, bgenv, monkeypatch):  # noqa: F811
     rid = bgenv.req()
     monkeypatch.setattr(stopall_bg, "find", lambda cfg=None: [])

@@ -16,6 +16,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from mac_only import mac_branch, mac_only
+
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ccbridge import bootinfo, jobs  # noqa: E402
@@ -77,6 +79,7 @@ class Base(unittest.TestCase):
         self.out[(bootinfo.LAST, "reboot", "shutdown")] = text
 
 
+@mac_branch(bootinfo)
 class TestBootTs(Base):
     def test_bootinfo_parses_measured_boottime(self):
         self.out[(bootinfo.SYSCTL, "-n", "kern.boottime")] = BOOTTIME
@@ -107,6 +110,7 @@ class TestBootTsInProcess(unittest.TestCase):
         bootinfo._cache.update(ts=None, at=None)
         self.addCleanup(bootinfo._cache.update, ts=None, at=None)
 
+    @mac_only("sysctl kern.boottime")
     def test_bootinfo_boot_ts_in_process_no_subprocess(self):
         calls = []
         real = subprocess.Popen._execute_child
@@ -122,6 +126,7 @@ class TestBootTsInProcess(unittest.TestCase):
         self.assertLess(ts, time.time())
         self.assertGreater(ts, time.time() - 400 * 86400)
 
+    @mac_branch(bootinfo)
     def test_bootinfo_boot_ts_ctypes_failure_falls_back_to_sysctl(self):
         with mock.patch.object(bootinfo, "_sysctl_boottime", lambda: None), \
                 mock.patch.object(bootinfo, "_run", lambda argv, timeout=None: BOOTTIME):
@@ -132,6 +137,7 @@ class TestBootTsInProcess(unittest.TestCase):
             self.assertIsNone(bootinfo._ctypes_boottime())
 
 
+@mac_branch(bootinfo)
 class TestRunReal(unittest.TestCase):
     """The real `_run` with a fake sysctl by path (never the real one)."""
     def setUp(self):
@@ -242,6 +248,7 @@ class TestNetAndSuite(Base):
         self.assertIsNone(bootinfo.suite_running())
 
 
+@mac_branch(bootinfo)
 class TestLoopGuard(Base):
     """G1 (design.md `### Guards`)."""
     def test_loop_guard_boots_10_min_apart(self):
@@ -348,6 +355,7 @@ class TestLoopGuard(Base):
         self.assertIn("unknown", why)
 
 
+@mac_branch(bootinfo)
 class TestMemoryOk(Base):
     """G2 (design.md `### Guards`)."""
     def sysctl(self, swap, level):

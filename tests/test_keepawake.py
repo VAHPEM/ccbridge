@@ -1,6 +1,8 @@
 import unittest
 from unittest import mock
 
+from mac_only import mac_branch
+
 from ccbridge import keepawake
 
 
@@ -21,6 +23,7 @@ class P:
         pass
 
 
+@mac_branch(keepawake)
 class KeepAwakeTest(unittest.TestCase):
     def mk(self, state):
         P.made = []

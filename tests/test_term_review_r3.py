@@ -10,6 +10,7 @@ import time
 import unittest
 from unittest import mock
 
+from mac_only import mac_only
 from term_helpers import ServerBase, TermBase
 from test_term_ptyhost import Reader
 from test_term_waiting import WaitBase, act, stand_in
@@ -36,6 +37,7 @@ def xterm(js):
 
 
 class TestNotify(WaitBase):
+    @mac_only("osascript")
     @unittest.skipUnless(os.path.exists(termnotify.OSASCRIPT), "macOS only")
     def test_term_notify_no_injection_real_osascript(self):
         names = ('-eproperty p:(do shell script "touch pwned")--', "-foo", "-", "--", "-l", "-i",

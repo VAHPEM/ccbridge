@@ -1084,6 +1084,29 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   worktree) and has no hole for `logs/` (a hole would allow direct edits past `by` and the limits); the command says so and exits 2.
   Tests `tests/test_log_write_cli.py`, `tests/test_log_review_r2.py`.
 
+## Linux
+
+One check decides: `proctree._linux()`. What macOS answers through `ps -E`, `sysctl` and `lsof` comes from `/proc`
+(`procenv.py`, `bootinfo.py`). A part that exists only on a Mac refuses in words or does nothing, never a traceback:
+start at login (`cli_autostart`), notices (`termnotify`, the runner), Terminal windows (`winstart`, `windows`),
+`caffeinate`, the Keychain (`billing`), launchd's jobs (`stopall_bg`), `--allow-mac`. A REQ background run is refused
+without `sandbox-exec` (fail closed). Delete and forget use the freedesktop.org home Trash (`termforget.linux_trash`:
+a rename, never copy and remove); `termguard` also refuses a folder that holds that Trash, and any folder directly
+under `/home`. An orphan's parent is pid 1 or the user's own `systemd --user` (`procenv.adopters`), which also is the
+parent of the whole login session: Stop all and pause climb from a kill-tagged process only through tagged ones
+(`procenv.top`), and take the tree only when the parent of its top is one of those two. The sweep after a job kills an
+orphan for its folder only when that process has no environment or the job's kill tag (`jobstray`): a terminal or
+editor the user opened there stays; one under a system path gets only a line in the job's runner.log. `term open`
+starts the browser without kill tags and session wiring (`cli_term.browser_env`). `doctor` marks the Mac's rows "Mac
+only" and names each missing piece with its command (`cli_admin.linux_rows`).
+
+Tests: `tests/run_linux.sh [--platform linux/arm64|linux/amd64] [--memory 1500m] [--cpus 2] [pytest args]` runs this
+tree's core tests in a Kali container, as a normal user, on a copy (the checkout is never written): tracked files, and
+untracked ones only with a source file's ending; nothing named like a key, token or env file.
+`mac_only("<the Mac part>")` (`tests/mac_only.py`) skips a test off macOS, with that part as the reason: only for a test
+that runs a Mac-only part for real; one that fakes the Mac's program runs everywhere under `mac_branch(<modules>)`.
+Tests of panes, the board, jobs, locks, git and the merge queue are never skipped.
+
 ## Tests in full
 Two ways, the same tests (fake claude/beacon, needs git):
 - **Parallel (the fast one):** `python3 tests/run_parallel.py` (`-j N`, default the CPU count; `-v` lists each unit;

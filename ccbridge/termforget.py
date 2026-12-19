@@ -15,12 +15,14 @@ an item that cannot be renamed is reported, never copied and removed) into ONE n
 restore is a move back); the repo's registry rows are dropped; every move goes to `~/.ccbridge/term/delete.log`.
 -> {"name", "path", "trashed_to", "moved": N}. `preview(path)` writes nothing.
 `delete` (termdelete) uses `find` before the folder moves and `move_history` after it."""
+import errno
 import json
 import os
 import time
 from pathlib import Path
+from urllib.parse import quote
 
-from . import config, jobs, resources, tasks, termguard as guard, termrecord, termrepos as tr
+from . import config, jobs, proctree, resources, tasks, termguard as guard, termrecord, termrepos as tr
 
 
 def _norm(p):
@@ -127,8 +129,57 @@ def preview(path):
             "refusal": refusal(path, items, standalone=True)}
 
 
+def _linux_slot(name, original):
+    """A free place in the freedesktop.org home Trash -> (files/<name>, info/<name>.trashinfo). The info file, made with
+    O_EXCL and naming the `original` path, is what reserves the name (the Trash specification)."""
+    trash = Path(guard.linux_trash_dir())
+    for d in (trash / "files", trash / "info"):
+        d.mkdir(mode=0o700, parents=True, exist_ok=True)
+    now = time.localtime()
+    stamp = time.strftime("%H.%M.%S", now)
+    for n in range(1000):
+        cand = name if n == 0 else f"{name} {stamp}" if n == 1 else f"{name} {stamp}-{n}"
+        info = trash / "info" / f"{cand}.trashinfo"
+        try:
+            fd = os.open(info, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            continue
+        with os.fdopen(fd, "w", encoding="ascii") as f:
+            f.write(f"[Trash Info]\nPath={quote(os.fsencode(original))}\n"
+                    f"DeletionDate={time.strftime('%Y-%m-%dT%H:%M:%S', now)}\n")
+        if not os.path.lexists(trash / "files" / cand):
+            return trash / "files" / cand, info
+        info.unlink()
+    raise OSError(f"no free name for {name} in {trash}")
+
+
+def linux_trash(real):
+    """Move the folder to the home Trash, where a file manager can restore it. Never copied and removed: a folder on
+    another file system is refused, nothing moved. -> where it went."""
+    dest, info = _linux_slot(os.path.basename(real), real)
+    try:
+        os.rename(real, dest)
+    except OSError as e:
+        info.unlink()
+        if e.errno == errno.EXDEV:
+            raise OSError(e.errno, f"{real} is on another disk than the Trash ({dest.parent}); nothing was moved: move "
+                                   "it to the Trash in the file manager") from None
+        raise
+    return str(dest)
+
+
 def _folder(name):
-    """Create a fresh `~/.Trash/ccbridge history <name> <stamp>[-N]` (never an existing one) -> Path."""
+    """Create a fresh `~/.Trash/ccbridge history <name> <stamp>[-N]` (Linux: in its Trash; never an existing one) ->
+    Path."""
+    if proctree._linux():
+        label = f"ccbridge history {name} {time.strftime('%Y-%m-%d %H.%M.%S')}"
+        d, info = _linux_slot(label, str(config.home() / label))     # Restore puts it, with its manifest, there
+        try:
+            d.mkdir(mode=0o700)
+        except OSError:
+            info.unlink()
+            raise
+        return d
     trash = Path(os.path.expanduser("~")) / ".Trash"
     trash.mkdir(mode=0o700, exist_ok=True)
     stamp = time.strftime("%Y-%m-%d %H.%M.%S")
@@ -143,7 +194,8 @@ def _folder(name):
 
 
 def _write_manifest(dest, doc):
-    with open(dest / "manifest.json", "w", encoding="utf-8") as f:
+    # a name that is not UTF-8 (Linux): its bytes become JSON's own \udcXX escapes, which read back exactly
+    with open(dest / "manifest.json", "w", encoding="utf-8", errors="backslashreplace") as f:
         json.dump(doc, f, indent=1, ensure_ascii=False)
         f.write("\n")
 

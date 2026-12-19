@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from . import __version__, billing, config, jobs, logs, orchestrator, tasks, untrusted, windows, winprofile, winstart
+from . import __version__, billing, config, jobs, logs, orchestrator, proctree, tasks, untrusted, windows, winprofile, winstart
 from .orchestrator import OrchestratorError
 from .cli_base import UsageError, _executable, find_claude
 
@@ -178,9 +178,60 @@ def _coach_row(cfg, row):
                                                     "`handoff --help` answers"))
 
 
+LINUX_PROGRAMS = (      # program (None: `proctree.PS`), the Debian / Kali package, what is missing without it: its level
+    ("git", "git", "FAIL", "tasks, worktrees and merges need it"),
+    (None, "procps", "FAIL", "ccbridge finds its jobs and panes with it"),
+    ("rsync", "rsync", "WARN", "`ccbridge refresh-frozen` needs it"),
+    ("xdg-open", "xdg-utils", "WARN", "`ccbridge term open` opens the browser with it"))
+LINUX_VENV = ("python3 -m venv ~/venvs/beacon && ~/venvs/beacon/bin/pip install 'mcp>=1.7,<3'; then "
+              "~/beacon-frozen/py runs that Python (README, Linux)")      # beacon's pyproject: the range it supports
+LINUX_CLAUDE = "curl -fsSL https://claude.ai/install.sh | bash"
+
+
+def linux_rows(row):
+    """doctor on Linux: the parts that exist only on a Mac, then each program ccbridge starts, a missing one with the
+    command that installs it."""
+    for what, why in (("Terminal windows", "Terminal.app; a job's output: `ccbridge tail JOB`, the board"),
+                      ("screen notifications", "osascript; phone notices (config `ntfy_topic`) work"),
+                      ("keep awake", "caffeinate"),
+                      ("REQ background runs", "sandbox-exec; their start is refused"),
+                      ("labhand-mac", "`--allow-mac` is refused")):
+        row("INFO", what, f"Mac only ({why})")
+    for prog, package, level, why in LINUX_PROGRAMS:
+        path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
+        row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")
+
+
+def linux_beacon_fix(error):
+    """What to run on Linux for a beacon that does not start: `error` is its Python's output or `beacon_paths`' refusal."""
+    if "no beacon package" in error or "'beacon" in error:
+        return "mkdir -p ~/beacon-frozen && ccbridge refresh-frozen (copies it from `frozen_source`, a labhand checkout)"
+    return LINUX_VENV
+
+
+def _beacon_row(cfg, row):
+    linux = proctree._linux()
+    try:
+        bhome, bpy = orchestrator.beacon_paths(cfg)
+        p = subprocess.run([bpy, "-c", "import mcp, beacon.ledger as l; print('mcp ok; orchestrator actor:', "
+                                       "'orchestrator' in getattr(l, 'HUMAN_ACTORS', ()))"],
+                           capture_output=True, text=True, timeout=60, env=dict(os.environ, PYTHONPATH=bhome))
+        out = (p.stdout or p.stderr).strip()[:160]
+        if linux and p.returncode != 0:         # the last line names the missing module, the first 160 letters do not
+            last = ((p.stderr or p.stdout).strip().splitlines() or [f"exit {p.returncode}"])[-1][:160]
+            out = f"{last}: {linux_beacon_fix(last)}" if "No module named" in last else last
+        row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
+    except OrchestratorError as e:
+        row("WARN", "beacon", f"{e}: {linux_beacon_fix(str(e))}" if linux else str(e))
+    except (OSError, subprocess.SubprocessError) as e:
+        if not linux:
+            raise
+        row("WARN", "beacon", f"{e}: {LINUX_VENV}")
+
+
 def cmd_doctor(args):
     cfg = config.load()
-    rows = []
+    rows, linux = [], proctree._linux()
 
     def row(level, what, detail=""):
         rows.append(level)
@@ -198,13 +249,14 @@ def cmd_doctor(args):
             try:
                 st = json.loads(a)
                 row("OK" if st.get("loggedIn") else "FAIL", "login",
-                    f"{st.get('authMethod')} · {st.get('subscriptionType') or ''} · expires {st.get('loginExpiresAt')}")
+                    f"{st.get('authMethod')} · {st.get('subscriptionType') or ''} · expires {st.get('loginExpiresAt')}"
+                    + (": claude auth login" if linux and not st.get("loggedIn") else ""))
             except ValueError:
                 row("WARN", "login", "could not read `claude auth status`")
         except (OSError, subprocess.SubprocessError) as e:
             row("FAIL", "claude", str(e))
     else:
-        row("FAIL", "claude", f"not found ({claude})")
+        row("FAIL", "claude", f"not found ({claude})" + (f": {LINUX_CLAUDE}" if linux else ""))
     if os.environ.get("ANTHROPIC_API_KEY"):
         row("WARN", "ANTHROPIC_API_KEY is set", "Claude Code will bill the API instead of the subscription")
     row(*billing.doctor_row(cfg))
@@ -224,15 +276,9 @@ def cmd_doctor(args):
         row(level, "Terminal windows", detail)
         level, detail = winprofile.profile_drift()
         row(level, "Terminal profile", detail)
-    try:
-        bhome, bpy = orchestrator.beacon_paths(cfg)
-        p = subprocess.run([bpy, "-c", "import mcp, beacon.ledger as l; print('mcp ok; orchestrator actor:', "
-                                       "'orchestrator' in getattr(l, 'HUMAN_ACTORS', ()))"],
-                           capture_output=True, text=True, timeout=60, env=dict(os.environ, PYTHONPATH=bhome))
-        out = (p.stdout or p.stderr).strip()[:160]
-        row("OK" if p.returncode == 0 and "True" in out else "WARN", "beacon", f"{bhome} · {out}")
-    except OrchestratorError as e:
-        row("WARN", "beacon", str(e))
+    if linux:
+        linux_rows(row)
+    _beacon_row(cfg, row)
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
     from .boardserver import launchd_row
@@ -241,7 +287,8 @@ def cmd_doctor(args):
         row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "board started by launchd", f"could not tell: {e}")
-    _mac_row(row)
+    if not linux:
+        _mac_row(row)
     from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO
     doctor_rows(row)
     _coach_row(cfg, row)

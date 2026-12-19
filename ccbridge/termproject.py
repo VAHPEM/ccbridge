@@ -108,9 +108,13 @@ class _Result:
         self.differ, self.updated = [], []                   # kept and not the same; a longer transcript took its place
 
 
+def _flags(st):
+    return getattr(st, "st_flags", 0)                        # Linux's stat has none: nothing there is locked so
+
+
 def _unlock(path):
     """Clear `path`'s lock flags (a locked file can be neither linked nor removed). -> its flags when it had any."""
-    flags = os.lstat(path).st_flags
+    flags = _flags(os.lstat(path))
     if flags & LOCKS:
         os.chflags(path, flags & ~LOCKS)
         return flags
@@ -149,7 +153,7 @@ def _outdated(a, b, rel):
         return False
     try:
         sa, sb = os.lstat(a), os.lstat(b)
-        return stat.S_ISREG(sa.st_mode) and stat.S_ISREG(sb.st_mode) and not sb.st_flags & LOCKS and _prefix(b, a)
+        return stat.S_ISREG(sa.st_mode) and stat.S_ISREG(sb.st_mode) and not _flags(sb) & LOCKS and _prefix(b, a)
     except OSError:                                          # unreadable: kept, and not known to be equal
         return False
 

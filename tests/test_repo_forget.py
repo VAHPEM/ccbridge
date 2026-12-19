@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import cli, jobs, termdelete, termforget, termrepos  # noqa: E402
+from mac_only import mac_branch  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 
@@ -69,6 +70,7 @@ class ForgetBase(Base):
         return rc, out.getvalue(), err.getvalue()
 
 
+@mac_branch(termforget)
 class TestRepoForget(ForgetBase):
     def other_job(self, jid="j-other", task="t-other"):
         j = self.home / "jobs" / jid

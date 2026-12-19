@@ -21,7 +21,7 @@ import subprocess
 import sys
 import time
 
-from . import config, graphserver, jobs
+from . import config, graphserver, jobs, proctree
 
 
 def server_url(cfg):
@@ -199,6 +199,8 @@ def launchd_row(cfg):
     """`ccbridge doctor`'s row: -> (level, detail) on whether the running board was started by launchd."""
     from . import cli_autostart as ca
     url, port = server_url(cfg), int(cfg["graph_port"])
+    if proctree._linux():
+        return "INFO", f"{ca.MAC_ONLY} (the board {'answers' if _answers(url + '/') else 'does not answer'} on {url})"
     if not _answers(url + "/"):
         return "INFO", f"no ccbridge board answers on {url}"
     pid, st = _own_server(config.home() / "graph-server.pid", port), read_start()

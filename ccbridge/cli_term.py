@@ -26,14 +26,24 @@ import sys
 import tempfile
 import time
 
-from . import config, orch_base, orchestrator, termauth, termlaunch
+from . import config, orch_base, orchestrator, proctree, termauth, termlaunch
 from .cli_base import UsageError
 
 
 PAGE_S = 15.0            # s the redirect page stays: a browser that starts cold on a slow machine must still read it
 PAGE_DIR, STALE_S = "open", 120.0      # <home>/term/open; a page older than this was left by a killed command
+WIRING = ("CCBRIDGE_", "BEACON_", "CLAUDE", "ANTHROPIC_", "AI_AGENT")    # `browser_env` drops names that begin so
 
 _sleep = time.sleep      # tests swap it
+
+
+def browser_env(env=None):
+    """Linux: the environment for a program of the user's own that outlives this command (the browser). Without the kill
+    tags (closing the pane, Stop all or a pause would end it) and whatever ccbridge, beacon or Claude Code put there;
+    everything else stays (DISPLAY, WAYLAND_DISPLAY, XAUTHORITY, DBUS_SESSION_BUS_ADDRESS, XDG_*, ...)."""
+    out = {k: v for k, v in (os.environ if env is None else env).items() if not k.startswith(WIRING)}
+    paths = termlaunch._pythonpath(out.pop("PYTHONPATH", ""))         # `bin/ccbridge` put its own folder there
+    return dict(out, PYTHONPATH=paths) if paths else out
 
 
 def _open_linux(url, hidden=False):
@@ -61,8 +71,8 @@ def _open_linux(url, hidden=False):
             fh.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
                      f'<meta http-equiv="refresh" content="0;url={html.escape(url)}"><title>ccbridge</title>\n')
         end = time.monotonic() + PAGE_S
-        p = subprocess.Popen([opener, page], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        p = subprocess.Popen([opener, page], env=browser_env(), stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         print(f"waiting up to {PAGE_S:.0f} s for the browser to read the login page; if it shows \"file not found\", "
               + ("run `ccbridge term open` in your own shell" if hidden else "open the URL above yourself"), flush=True)
         with contextlib.suppress(subprocess.TimeoutExpired):             # still running: xdg-open became the browser
@@ -81,7 +91,7 @@ def _open_linux(url, hidden=False):
 def open_in_browser(url, hidden=False):
     """url -> the default browser (macOS `open location`, the script on stdin) -> None or the error text. `hidden`: the
     URL was not shown."""
-    if sys.platform.startswith("linux"):
+    if proctree._linux():
         return _open_linux(url, hidden)
     script = 'open location "%s"\n' % url.replace("\\", "").replace('"', "")
     try:

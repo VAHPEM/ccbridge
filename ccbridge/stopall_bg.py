@@ -11,7 +11,7 @@ function to swap. An item (`kind` "bg" in `stopall`) is one of:
   make launchd start it again); started again by `launchctl submit -l <label> -- <args>` (a job from a plist:
   `launchctl bootstrap gui/<uid> <plist>`).
 - **proc** {"kind": "proc", "pid", "start", "pgid", "argv", "cwd", "env", "out", "err", "tree"}: the top of a process
-  tree re-parented to launchd (pid 1) in which a process carries a ccbridge kill tag (`proctree.TAG_VAR`: every pane
+  tree re-parented to launchd (pid 1; Linux: `procenv.top`) in which one has a ccbridge kill tag (`TAG_VAR`: each pane
   and job process tree has one, kept through nohup / setsid / re-parenting). Stopped by SIGTERM to the tree (and its
   process group when it leads one), SIGKILL at the deadline; started again detached from its argv / cwd / env (secrets
   and ccbridge's session wiring dropped from the env), stdout / stderr appended to the files it wrote to.
@@ -28,7 +28,7 @@ import subprocess
 import sys
 import time
 
-from . import config, proctree
+from . import config, procenv, proctree
 
 OWN_LABEL, SKIP_LABELS = "com.vahpem.ccbridge.", ("com.apple.", "application.")
 # ccbridge's own: `python -m ccbridge[.x]`, or the `ccbridge` command as the program or the script its interpreter
@@ -56,7 +56,6 @@ class OS:
     def procargs(self, pid):
         """-> (argv, {env}) of `pid` (sysctl KERN_PROCARGS2; Linux: /proc), None when it cannot be read."""
         if proctree._linux():
-            from . import procenv
             return procenv.args(pid)
         import ctypes.util
         try:
@@ -71,12 +70,10 @@ class OS:
         raw = buf.raw[:size.value]
         if len(raw) < 4:
             return None
-        argc, parts = int.from_bytes(raw[:4], sys.byteorder), raw[4:].split(b"\0")
-        parts = parts[1:]                                               # the exec path
+        argc, parts = int.from_bytes(raw[:4], sys.byteorder), raw[4:].split(b"\0")[1:]   # [0]: exec path
         while parts and parts[0] == b"":
             parts = parts[1:]
-        argv = [x.decode("utf-8", "replace") for x in parts[:argc]]
-        env = {}
+        argv, env = [x.decode("utf-8", "replace") for x in parts[:argc]], {}
         for x in parts[argc:]:
             if not x:
                 break
@@ -87,6 +84,8 @@ class OS:
 
     def files(self, pid):
         """-> {"cwd": path, "1": file, "2": file} (stdout / stderr only when a regular file), {} when lsof fails."""
+        if proctree._linux():
+            return procenv.files(pid)
         try:
             r = subprocess.run(["/usr/sbin/lsof", "-a", "-p", str(int(pid)), "-d", "cwd,1,2", "-Fftn"],
                                stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=10)
@@ -104,7 +103,9 @@ class OS:
         return out
 
     def launchctl(self, args):
-        """-> (exit code, stdout, stderr); (None, "", why) when it could not run."""
+        """-> (exit code, stdout, stderr); (None, "", why) when it could not run. Linux: no launchd, so no job in it."""
+        if proctree._linux():
+            return (0, "", "") if list(args) == ["list"] else (None, "", "no launchd on Linux")
         try:
             r = subprocess.run(["/bin/launchctl", *args], stdin=subprocess.DEVNULL, capture_output=True, text=True,
                                errors="replace", timeout=15)
@@ -282,10 +283,9 @@ def find_launchd(table, rts):
 
 def find_procs(table, plain):
     """Tops of detached trees (parent: launchd) holding a process with a kill tag; never one through ccbridge."""
-    me, tops = os.getpid(), {}
-    for pid, row in table.items():
-        if not proctree._tags(proctree.env_text(row, plain.get(pid))):   # never from its arguments
-            continue
+    me, tops, adopt = os.getpid(), {}, procenv.adopters(plain)
+    tagged = {p: 1 for p, row in table.items() if proctree._tags(proctree.env_text(row, plain.get(p)))}   # never argv
+    for pid in tagged:
         chain, p = [], pid
         while p in table and p > 1 and p not in chain:
             chain.append(p)
@@ -294,9 +294,9 @@ def find_procs(table, plain):
             continue                    # not re-parented to launchd (its pane's / job's tree stops it), or ours
         if any(CCB_CMD.search((plain.get(c) or (0, 0, "", ""))[3]) for c in chain):
             continue                    # a PTY host, a job runner, the board, a merge runner: ccbridge's own
-        tops.setdefault(chain[-1], None)
+        tops.setdefault(procenv.top(chain, tagged, adopt))
     out = []
-    for top in tops:
+    for top in filter(None, tops):
         ppid, pgid, start, _ = table[top]
         got = osl.procargs(top)
         argv, env = got if got else (None, {})
@@ -313,8 +313,7 @@ def find(cfg=None):
     table, plain = osl.ps(True), osl.ps(False)
     if table is None or plain is None:
         raise RuntimeError("ps failed: could not look")
-    rts = roots()
-    return find_launchd(table, rts) + find_procs(table, plain)
+    return find_launchd(table, roots()) + find_procs(table, plain)
 
 
 # --- stop / start --------------------------------------------------------------------------------------------------

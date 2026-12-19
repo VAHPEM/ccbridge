@@ -332,7 +332,7 @@ def _log(line):
 
 def _log_to(fname, line):
     try:
-        with open(term_dir() / fname, "a", encoding="utf-8") as f:
+        with open(term_dir() / fname, "a", encoding="utf-8", errors="backslashreplace") as f:
             f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {line}\n")
         os.chmod(term_dir() / fname, 0o600)
     except OSError:

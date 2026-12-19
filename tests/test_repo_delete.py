@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import cli, config, jobs, tasks, termdelete, termlaunch, termrepos, termsess  # noqa: E402
+from mac_only import mac_branch  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 
@@ -281,6 +282,7 @@ class TestRepoDeleteAliasState(DeleteBase):
         self.assertFalse(ov.exists())
 
 
+@mac_branch(termdelete)
 class TestRepoDeleteTrash(DeleteBase):
     def refuse_finder(self):
         return mock.patch.object(termdelete, "finder_trash", side_effect=termdelete.FinderRefused("not allowed"))
@@ -325,6 +327,7 @@ class TestRepoDeleteTrash(DeleteBase):
         self.assertTrue(os.path.isdir(self.path))
 
 
+@mac_branch(termdelete)
 class TestRepoDeleteCli(DeleteBase):
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()

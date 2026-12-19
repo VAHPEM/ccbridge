@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import termdelete, termlaunch, termproject, termrename, termrepos, termrestart  # noqa: E402
+from mac_only import mac_branch, mac_only  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 SID = "aaaaaaaa-2222-4333-8444-555555555555"
@@ -339,6 +340,7 @@ class TestReviewFindings(ProjectBase):
         self.assertEqual(termrepos.rename_status(self.new)["state"], "renamed")
         self.assertIsNone(termrepos.rename_status(self.old))
 
+    @mac_branch(termdelete)
     def test_rename_project_rename_back(self):
         """F03: app -> product (merge) -> app finds the current conversation and memory, not the first copies."""
         (self.home / "term").mkdir(exist_ok=True)
@@ -356,6 +358,7 @@ class TestReviewFindings(ProjectBase):
         self.assertEqual(termlaunch.session_for(self.old, 1), (SID, True))
         self.assertEqual(tree(self.trash / src.name), first)
 
+    @mac_branch(termdelete)
     def test_rename_project_rename_back_aside_name_taken(self):
         self.finder(termdelete.FinderFailed("no"))
         self.data(self.old)
@@ -426,6 +429,7 @@ class TestReviewFindings(ProjectBase):
         self.assertTrue((src / "memory" / "topic.md").exists())
         self.assertIn("in its place: memory/topic.md", self.log())
 
+    @mac_only("Finder's Locked flag (chflags)")
     def test_rename_project_locked_file(self):
         """F05: Finder's "Locked" (uchg): the copy follows, locked as well, reported, and no temp copy stays."""
         src = self.data(self.old)
@@ -439,6 +443,7 @@ class TestReviewFindings(ProjectBase):
         self.assertIn("locked, the copy too: memory/topic.md", self.log())
 
 
+@mac_branch(termdelete)
 class TestTrash(ProjectBase):
     """After a complete merge the old key folder goes to the Trash; F03 (no stale conversation) holds when it cannot."""
 
@@ -732,6 +737,7 @@ class TestPrefix(ProjectBase):
         self.assertEqual([f for f in tree(dst) if ".ccbridge-" in f], [])
         return dst, "; ".join(out["kept"])
 
+    @mac_branch(termdelete)
     def test_rename_project_prefix_newer_replaces(self):
         dst, text = self.both("1\n2\n", "1\n")
         self.assertEqual((dst / f"{SID}.jsonl").read_text(), "1\n2\n")
@@ -757,6 +763,7 @@ class TestPrefix(ProjectBase):
                 self.assertIn("not overwritten", "; ".join(out["kept"]))
                 self.assertEqual(len(self.asides(self.old)), 1)
 
+    @mac_only("Finder's Locked flag (chflags)")
     def test_rename_project_prefix_newer_not_through_a_link_nor_over_a_locked_file(self):
         self.addCleanup(lambda: [os.chflags(p, 0) for p in self.t.rglob("*") if not p.is_symlink()])
         src = self.put(self.old, **{"a.jsonl": "1\n2\n", "b.jsonl": "1\n2\n"})
@@ -794,6 +801,7 @@ class TestPrefix(ProjectBase):
         dst, _ = self.both("1\n22\n", "1\n2")
         self.assertEqual((dst / f"{SID}.jsonl").read_text(), "1\n22\n")
 
+    @mac_only("Finder's Locked flag (chflags)")
     def test_rename_project_prefix_newer_locked_source(self):
         self.addCleanup(lambda: [os.chflags(p, 0) for p in self.t.rglob("*") if not p.is_symlink()])
         src = self.put(self.old, **{f"{SID}.jsonl": "1\n2\n"})

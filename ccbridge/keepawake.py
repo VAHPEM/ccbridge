@@ -8,7 +8,7 @@ import subprocess
 import sys
 import time
 
-from . import config
+from . import config, proctree
 
 CAFFEINATE = "/usr/bin/caffeinate"
 EVERY = 15.0
@@ -49,7 +49,9 @@ class Round:
                 print(f"keepawake: {type(e).__name__}: {e}", file=sys.stderr)
 
     def round(self):
-        """One look when due; -> True when a child is held after it."""
+        """One look when due; -> True when a child is held after it. Linux has no `caffeinate`: never one."""
+        if proctree._linux():
+            return False
         now = self.clock()
         if now < self.next:
             return self.held

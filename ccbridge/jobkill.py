@@ -14,8 +14,8 @@ session ends, that shell and its children are re-parented to pid 1 and keep runn
 - tree     the descendants of all of them;
 - stray    an orphan (ppid 1) of this user started at or after the child whose cwd is inside the job's dir (the
            child's cwd, the job's `cwd`): a daemon that cleared its environment and left the session (pol-rev5 F4,
-           `jobstray`). One that also left the job's dir is not killed, only listed (meta `stray`, runner.log,
-           `doctor`, `board`): closing that gap needs root.
+           `jobstray`; Linux: only when its environment is empty). One that also left the job's dir is not killed, only
+           listed (meta `stray`, runner.log, `doctor`, `board`): closing that gap needs root.
 
 Killing is `proctree.kill_found`: frozen by SIGSTOP, then identity-checked (pid + start time) before SIGKILL, so a
 reused pid is never killed. Never killed: this process, its group, the runner, pid 0 / 1. Each kill is logged in the
@@ -115,7 +115,8 @@ def _left_lines(listed, tag, job_id, why):
                                   tags={tag: job_id} if tag else {}) if listed else []
     except Exception:     # noqa: BLE001 - the attribution is information only
         ents = [{"pid": p, "start": st, "cmd": cmd, "attr": ("unknown",)} for p, st, cmd in listed]
-    return [f"kill sweep ({why}): LEFT pid {e['pid']} (started {e['start']} while the job ran, outside its dir, not "
+    where = "" if proctree._linux() else "outside its dir, "       # Linux: it can be in the dir (`jobstray._shed`)
+    return [f"kill sweep ({why}): LEFT pid {e['pid']} (started {e['start']} while the job ran, {where}not "
             f"killed; {jobstray.attr_text(e['attr'])}): {e['cmd'][:120]}" for e in ents]
 
 
@@ -136,9 +137,9 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     if not tag and not seen and not roots:
         return []
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
-    listed = []
+    listed, spared = [], []             # spared: for the log only (Linux, `jobstray.strays`)
     try:
-        stray, listed = jobstray.strays(dirs, since, spare, tag)     # pol-rev5 F4: orphans in the job's dir
+        stray, listed = jobstray.strays(dirs, since, spare, tag, spared)     # pol-rev5 F4: orphans in the job's dir
         seen.update({p: st for p, st in stray.items() if p not in seen})
         killed = proctree.kill_found(lambda t: find(t, tag, seen, roots, spare))
     except Exception as e:      # noqa: BLE001 - a sweep never fails the stop / the job's end
@@ -146,7 +147,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     else:
         lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
         lines = lines or [f"kill sweep ({why}): no process of the job left"]
-    lines += _left_lines(listed, tag, getattr(job, "id", None) or "this job", why)
+    lines += _left_lines(listed + spared, tag, getattr(job, "id", None) or "this job", why)
     if listed and hasattr(job, "update"):
         try:
             job.update(stray=[list(x) for x in listed])

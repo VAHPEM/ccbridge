@@ -14,6 +14,7 @@ import pytest
 
 from ccbridge import (cli, cli_watch, config, eureka_role, eureka_store as store, jobs, orch_ident, orch_reqbg,
                       orchestrator, proctree, reqbg_proc, reqbg_stopall, stopall, stopall_bg)
+from mac_only import mac_only
 from test_stopall import env  # noqa: F401  (the fixture)
 
 OWNER, OTHER = "app:wag", "app:other"
@@ -88,6 +89,7 @@ def run_cli(*argv):
 
 
 # --- P1: start / list / exit ------------------------------------------------------------------------------------------
+@mac_only("sandbox-exec")
 def test_start_detached_own_session_no_launchd_output_readable(bgenv, monkeypatch):
     monkeypatch.setenv("MY_API_TOKEN", "s3cret")
     monkeypatch.setenv("HF_HOME", "/h")
@@ -122,6 +124,7 @@ def test_start_refused_unless_its_own_eureka_and_working(bgenv):
     assert store.read_bg(rid) == {} and store.read_bg(done) == {}
 
 
+@mac_only("sandbox-exec")
 def test_start_refuses_a_name_already_running(bgenv):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -130,6 +133,7 @@ def test_start_refuses_a_name_already_running(bgenv):
     assert store.read_bg(rid)["pipe"]["pid"] == rec["pid"]
 
 
+@mac_only("sandbox-exec")
 def test_exit_code_recorded_list_shows_ended_and_one_watch_line(bgenv, monkeypatch):
     rid = bgenv.req()
     start(bgenv, rid, "quick", "echo bye; exit 3")
@@ -146,6 +150,7 @@ def test_exit_code_recorded_list_shows_ended_and_one_watch_line(bgenv, monkeypat
     assert len([ln for ln in lines if "req_bg" in ln]) == 1, lines
 
 
+@mac_only("sandbox-exec")
 def test_list_gone_and_could_not_look(bgenv, monkeypatch):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -158,6 +163,7 @@ def test_list_gone_and_could_not_look(bgenv, monkeypatch):
     os.killpg(rec["pid"], signal.SIGKILL)
 
 
+@mac_only("sandbox-exec")
 def test_cli_start_prints_log_paths_and_list_reads(bgenv, monkeypatch):
     rid = bgenv.req()
     monkeypatch.setattr(eureka_role, "_role", lambda: eureka_role.with_owner(
@@ -188,6 +194,7 @@ def watch_lines(monkeypatch, role, rounds=2):
 
 
 # --- P2: pause / resume / stop / refusals ---------------------------------------------------------------------------
+@mac_only("sandbox-exec")
 def test_pause_kills_the_tree_and_resume_starts_again_from_the_record(bgenv):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 31 & sleep 32; wait")
@@ -205,6 +212,7 @@ def test_pause_kills_the_tree_and_resume_starts_again_from_the_record(bgenv):
     assert new["argv"] == rec["argv"] and new["cwd"] == rec["cwd"] and new["env"] == rec["env"] and new["runs"] == 2
 
 
+@mac_only("sandbox-exec")
 def test_stop_is_final_and_resume_refused(bgenv):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -216,6 +224,7 @@ def test_stop_is_final_and_resume_refused(bgenv):
     assert state(rid, "pipe") == "stopped"
 
 
+@mac_only("sandbox-exec")
 def test_resume_every_run_skips_a_stopped_one_and_resumes_the_paused(bgenv):
     rid = bgenv.req()
     start(bgenv, rid, "a-done", "sleep 30")
@@ -228,6 +237,7 @@ def test_resume_every_run_skips_a_stopped_one_and_resumes_the_paused(bgenv):
     assert state(rid, "a-done") == "stopped" and state(rid, "b-pipe") == "running"
 
 
+@mac_only("sandbox-exec")
 def test_pause_by_its_eureka_and_ended_not_written_for_a_paused_run(bgenv):
     rid = bgenv.req()
     start(bgenv, rid, "pipe", "sleep 30")
@@ -237,6 +247,7 @@ def test_pause_by_its_eureka_and_ended_not_written_for_a_paused_run(bgenv):
     assert rec["state"] == "paused" and rec.get("exit") is None
 
 
+@mac_only("sandbox-exec")
 def test_pause_resume_stop_refused_for_worker_other_owner_and_other_eureka(bgenv, monkeypatch):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -269,6 +280,7 @@ def test_refused_by_the_gate_for_another_owners_eureka(bgenv, monkeypatch):
     assert code == 0, err
 
 
+@mac_only("sandbox-exec")
 def test_pause_logged_in_history_log_tab_and_one_watch_line_each(bgenv, monkeypatch):
     rid = bgenv.req()
     start(bgenv, rid, "pipe", "sleep 30")
@@ -290,6 +302,7 @@ def test_pause_logged_in_history_log_tab_and_one_watch_line_each(bgenv, monkeypa
     assert not [ln for ln in watch_lines(monkeypatch, other) if "req_bg" in ln]   # another owner's Eureka: none
 
 
+@mac_only("sandbox-exec")
 def test_pause_signals_only_a_pid_whose_start_time_matches(bgenv, monkeypatch):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -323,6 +336,7 @@ def _procs_of(rid, rec):
     return [p for p, row in t.items() if f"ccbridge.reqbg_proc {rid} {rec['name']} {rec['token']} " in row[3]]
 
 
+@mac_only("sandbox-exec")
 def test_stopall_stops_through_the_record_and_restart_all_starts_exactly_one(bgenv, monkeypatch):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -342,6 +356,7 @@ def test_stopall_stops_through_the_record_and_restart_all_starts_exactly_one(bge
     assert stopall.read()["stopped"]["bg"] == []
 
 
+@mac_only("sandbox-exec")
 def test_stopall_never_lists_a_run_as_an_anonymous_proc(bgenv, monkeypatch):
     rid = bgenv.req()
     rec = start(bgenv, rid, "pipe", "sleep 30")
@@ -391,6 +406,7 @@ def _gate_result(out):
     return int(ppid), msg
 
 
+@mac_only("sandbox-exec")
 def test_escape_a_runs_child_is_refused_by_refuse_inside_worker(bgenv, tmp_path):
     rid, out = bgenv.req(), tmp_path / "gate1"
     py, script = _gate_script(out)
@@ -400,6 +416,7 @@ def test_escape_a_runs_child_is_refused_by_refuse_inside_worker(bgenv, tmp_path)
     assert msg.startswith("refused") and "REQ background run" in msg, msg
 
 
+@mac_only("sandbox-exec")
 def test_escape_scrubbed_env_child_still_refused(bgenv, tmp_path):
     rid, out = bgenv.req(), tmp_path / "gate2"
     py, script = _gate_script(out)
@@ -409,6 +426,7 @@ def test_escape_scrubbed_env_child_still_refused(bgenv, tmp_path):
     assert msg.startswith("refused") and "REQ background run" in msg, msg
 
 
+@mac_only("sandbox-exec")
 def test_escape_grandchild_in_the_runs_session_after_its_parent_exited(bgenv, tmp_path):
     rid, out = bgenv.req(), tmp_path / "gate3"
     py, script = _gate_script(out, wait=1.0)
@@ -435,6 +453,7 @@ def test_escape_wrapper_of_another_home_recognised_plain_process_passes():
     assert not orch_base.reqbg_linked(proctree._ps(proctree.PS_NOENV))
 
 
+@mac_only("sandbox-exec")
 def test_escape_daemonized_child_setsid_reparented_still_refused(bgenv, tmp_path):
     # a double fork + setsid leaves the run's session and ppid chain: the run's marker still refuses it (`env -i` on
     # top of that is refused by the run's sandbox: test_escape_fully_detached_child_refused)
@@ -450,6 +469,7 @@ def test_escape_daemonized_child_setsid_reparented_still_refused(bgenv, tmp_path
     assert ppid == 1 and msg.startswith("refused") and "REQ background run" in msg, msg
 
 
+@mac_only("sandbox-exec")
 def test_escape_fully_detached_child_refused(bgenv, tmp_path):
     # P6 (review F1): double fork + setsid + an EMPTY env (execve with {}) leaves no link and no marker variable; the
     # run's sandbox is inherited and cannot be left: still refused, and it cannot write the store either
@@ -486,6 +506,7 @@ def _user_home(tmp_path, monkeypatch, *dirs):
     return user
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_denies_store_code_claude_agents_and_launchctl(env, tmp_path, monkeypatch):  # noqa: F811
     # Round 6: an allow-list for writes: only scratch/ (not scratch/orchestrator/), logs/, temp and cache dirs
     user = _user_home(tmp_path, monkeypatch, "beacon-runs", "ccbridge-x", ".claude", "Library/LaunchAgents", "free",
@@ -512,6 +533,7 @@ def test_sandbox_denies_store_code_claude_agents_and_launchctl(env, tmp_path, mo
     assert not reqbg_proc.confined() and not (h / reqbg_proc.GATE).exists()
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_denies_user_startup_code(env, tmp_path, monkeypatch):  # noqa: F811
     # P12: nothing an unconfined process runs at its next start is writable: Python user site, shell rc files, git
     # config, a repo's hooks and sources
@@ -535,6 +557,7 @@ def test_sandbox_denies_user_startup_code(env, tmp_path, monkeypatch):  # noqa: 
     assert not os.path.exists(site) and not (user / ".zshrc").exists() and not (repo / "x.py").exists()
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_blocks_launchservices_escape(env, tmp_path):  # noqa: F811
     # P11: no app starts from a run: `open`, a copy of it, osascript, and LaunchServices called directly all fail
     import subprocess
@@ -573,6 +596,7 @@ def test_sandbox_blocks_launchservices_escape(env, tmp_path):  # noqa: F811
         subprocess.run([lsreg, "-u", str(app)], capture_output=True, timeout=30)
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_term_secret_and_ssh_unreadable_eureka_readable(env, tmp_path, monkeypatch):  # noqa: F811
     # P13: the home's term/ folder (login secret, cookies, pane sockets) and ~/.ssh cannot be read from a run (it
     # could log in to the board and type into a pane); the REQ store (no secret) can
@@ -629,6 +653,7 @@ def _listen(d, name):
     return got, close
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_cannot_drive_a_pane_socket(env, tmp_path):  # noqa: F811
     # P14: connect() to a unix socket is network-outbound, not file-read: a run that computes a pane host's socket
     # under term/ gets EPERM and nothing reaches the pane; a plain process still connects (control)
@@ -648,6 +673,7 @@ def test_sandbox_cannot_drive_a_pane_socket(env, tmp_path):  # noqa: F811
         close()
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_any_unix_socket_denied_dns_and_tcp_allowed(env, tmp_path):  # noqa: F811
     # P14: every unix socket (any agent's, MCP's, one the run makes under temp) is refused; DNS's and syslog's stay
     import socket
@@ -671,6 +697,7 @@ def test_sandbox_any_unix_socket_denied_dns_and_tcp_allowed(env, tmp_path):  # n
         shutil.rmtree(d, ignore_errors=True)
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_typical_pipeline_reads_repo_writes_scratch_exits_0(bgenv, tmp_path):
     # a python pipeline reading a repo file, calling a localhost HTTP service, using a temp file, writing scratch/
     import http.server
@@ -706,6 +733,7 @@ def test_sandbox_typical_pipeline_reads_repo_writes_scratch_exits_0(bgenv, tmp_p
         srv.server_close()
 
 
+@mac_only("sandbox-exec")
 def test_sandbox_fail_closed_start_and_resume_refused(bgenv, monkeypatch):
     rid = bgenv.req()
     start(bgenv, rid, "pipe", "sleep 30")
@@ -727,6 +755,7 @@ def test_sandbox_fail_closed_start_and_resume_refused(bgenv, monkeypatch):
 
 
 # --- P7: a pause / stop racing a resume or start never leaves an untracked live process -----------------------------
+@mac_only("sandbox-exec")
 @pytest.mark.parametrize("what", ["pause", "stop"])
 @pytest.mark.parametrize("racer", ["resume", "start"])
 def test_resume_or_start_during_pause_never_leaves_untracked_process(bgenv, monkeypatch, what, racer):
@@ -752,6 +781,7 @@ def test_resume_or_start_during_pause_never_leaves_untracked_process(bgenv, monk
 
 
 # --- P8: a start time never seen means "could not look", never a pid alone ------------------------------------------
+@mac_only("sandbox-exec")
 def test_unseen_start_time_never_signals_by_pid_alone(bgenv, monkeypatch):
     import subprocess
     rid = bgenv.req()

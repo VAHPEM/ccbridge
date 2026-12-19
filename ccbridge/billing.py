@@ -276,7 +276,11 @@ def line(cfg):
 
 def doctor_row(cfg):
     """("OK" | "WARN", "API billing", detail): on/off, whether the Keychain holds a key (never the key), today's jobs."""
+    from . import proctree
     s, has = summary(cfg, 1), key_present()
+    if proctree._linux() and not has:
+        return ("WARN" if s["on"] else "INFO"), "API billing", ("Mac only (the key is read from the Keychain)"
+                                                                + (": jobs use the subscription" if s["on"] else ""))
     detail = (f"{'on' if s['on'] else 'off'} (config api_billing) · key in Keychain ({SERVICE}): "
               f"{'yes' if has else 'no'} · today {s['today_jobs']} API job(s), ${s['today_usd']:.2f}")
     if not has:

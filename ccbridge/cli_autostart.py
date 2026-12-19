@@ -21,9 +21,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, ledgerio, orchestrator
+from . import config, ledgerio, orchestrator, proctree
 
 LABEL = "com.vahpem.ccbridge.board"
+MAC_ONLY = "Mac only (a LaunchAgent, launchd); on Linux run `ccbridge serve` after login"
 SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 
 
@@ -138,12 +139,15 @@ def uninstall():
 
 def status():
     cfg = config.load()
-    path = plist_path()
+    path, mac = plist_path(), not proctree._linux()
     url = ledgerio.server_url(cfg) + "/"
     ours, _ = ledgerio._probe(url)
     board = {True: "ccbridge's run board answers", False: "another program answers", None: "nothing answers"}[ours]
-    print(f"plist:  {path} " + ("exists" if path.exists() else "missing"))
-    print(f"loaded: {'yes' if loaded() else 'no'} ({_domain()}/{LABEL})")
+    if mac:
+        print(f"plist:  {path} " + ("exists" if path.exists() else "missing"))
+        print(f"loaded: {'yes' if loaded() else 'no'} ({_domain()}/{LABEL})")
+    else:
+        print(f"start at login: {MAC_ONLY}")
     print(f"board:  {url} {board}")
     return 0
 
@@ -152,6 +156,9 @@ def cmd_autostart(args):
     if args.op == "status":
         return status()
     orchestrator.refuse_inside_worker()      # a LaunchAgent runs code at every login: never a worker's call
+    if proctree._linux():
+        print(f"ccbridge: refused: start at login is {MAC_ONLY}", file=sys.stderr)
+        return 2
     return install() if args.op == "install" else uninstall()
 
 

@@ -557,6 +557,8 @@ class TestLinuxSteadyStart(Base):
 
     def test_linux_steady_start_stop_spares_an_older_daemon(self):
         (self.tmp / "w").mkdir()
+        (self.proc / str(HOST)).mkdir()
+        (self.proc / str(HOST) / "environ").write_bytes(b"")          # it shed its environment (`jobstray._shed`)
         self.assertEqual(self.stopped(4000, BTIME + 3600), [HOST], "no step: a stray of the job")
         self.assertEqual(self.stopped(2400, BTIME + 3600), [], "no step: older than the job")
         self.clock(-1800)                                             # set back before the job began
@@ -717,8 +719,34 @@ class TestLinuxOpenUrl(Base):
             self.assertEqual(self.term_open()[0], 0)
 
 
+    def test_linux_browser_env_has_no_tag_and_no_wiring(self):
+        from ccbridge import ledgerio, termlaunch
+        drop = set(termlaunch.MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + orch_ident._WORKER_VARS
+                   + (orch_ident.ENV, proctree.TAG_VAR, ptyhost.HOST_TAG_VAR))
+        keep = {"DISPLAY": ":0", "WAYLAND_DISPLAY": "wayland-0", "XAUTHORITY": "/h/.Xauthority", "LANG": "vi_VN.UTF-8",
+                "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus", "XDG_RUNTIME_DIR": "/run/user/1000",
+                "XDG_CURRENT_DESKTOP": "XFCE", "XDG_DATA_DIRS": "/usr/share", "BROWSER": "firefox", "HOME": "/h"}
+        self.xdg()
+        with mock.patch.dict(os.environ, {**keep, **{k: "ab" * 16 for k in drop},
+                                          "PYTHONPATH": f"{ROOT}{os.pathsep}/h/py"}):
+            self.assertIsNone(cli_term.open_in_browser(URL))
+            self.assertIn(proctree.TAG_VAR, os.environ, "only the browser's copy is cleaned")
+            path = os.environ["PATH"]
+        got = dict(ln.split("=", 1) for ln in self.got("env").splitlines() if "=" in ln)
+        self.assertEqual(drop & set(got), set())
+        self.assertEqual({k: got.get(k) for k in keep}, keep)
+        self.assertEqual((got["PATH"], got["PYTHONPATH"]), (path, "/h/py"))
+
+
 class TestLinuxOpenUrlOnMac(Base):
     platform = "darwin"
+
+    def test_linux_browser_env_is_not_asked_on_macos(self):
+        done = subprocess.CompletedProcess([], 0, "", "")
+        with mock.patch.object(cli_term.subprocess, "run", return_value=done) as run, \
+                mock.patch.object(cli_term, "browser_env", side_effect=AssertionError("Linux only")):
+            self.assertIsNone(cli_term.open_in_browser("http://x/#k"))
+        self.assertNotIn("env", run.call_args[1])
 
     def test_linux_open_url_macos_still_uses_osascript_stdin(self):
         done = subprocess.CompletedProcess([], 0, "", "")

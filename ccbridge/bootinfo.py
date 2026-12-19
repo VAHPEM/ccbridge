@@ -23,7 +23,7 @@ import sys
 import threading
 import time
 
-from . import config, jobs, watch_round
+from . import config, jobs, proctree, watch_round
 
 SYSCTL, LAST, PS = "/usr/sbin/sysctl", "/usr/bin/last", "/bin/ps"
 PROC = "/proc"           # Linux: the kernel's facts as files (tests point it at a fake folder)
@@ -64,7 +64,7 @@ def _run(argv, timeout=None):
 
 
 def _linux():
-    return sys.platform.startswith("linux")
+    return proctree._linux()
 
 
 def _proc(name):

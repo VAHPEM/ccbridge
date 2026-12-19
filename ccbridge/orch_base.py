@@ -248,6 +248,13 @@ def write_graph(cfg, t):
     return board_url(cfg, t)
 
 
+def refuse_mac_access(allow_mac):
+    """`--allow-mac` is a Mac's own desktop: on Linux refused before anything is made. -> it as a bool."""
+    if allow_mac and proctree._linux():
+        raise OrchestratorError("refused: --allow-mac is Mac only (the labhand-mac desktop tools)")
+    return bool(allow_mac)
+
+
 def setup_step(bpy, project, allow_labhand, allow_mac=False):
     """beacon's setup-project; `--allow-labhand` (the lab VMs) and `--allow-mac` (the labhand-mac server: this
     Mac's own desktop) are independent of each other."""

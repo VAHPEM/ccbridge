@@ -10,7 +10,8 @@ import signal
 
 import pytest
 
-from ccbridge import cli, launchlog, proctree, stopall, stopall_bg as bg, stopall_parts as sp
+from ccbridge import cli, launchlog, procenv, proctree, stopall, stopall_bg as bg, stopall_parts as sp
+from mac_only import mac_branch
 from test_stopall import env  # noqa: F401  (the fixture)
 
 T0, T1 = "Fri Dec 11 21:00:00 2026", "Fri Dec 11 21:01:00 2026"
@@ -33,6 +34,14 @@ PRINT = """gui/501/com.vahpem.req43-pipeline = {
 \tpid = 900
 }
 """
+
+
+@pytest.fixture(autouse=True)
+def _mac_table():
+    """The fake table is macOS's: the top of a detached tree shows no tag (`procenv.top`; Linux:
+    test_linux_background_top.py)."""
+    with mac_branch(procenv):
+        yield
 
 
 class FakeOS:

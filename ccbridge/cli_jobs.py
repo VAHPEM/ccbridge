@@ -163,6 +163,7 @@ def cmd_beacon(args):
     fields = dict(cwd=project, beacon_home=bhome, beacon_python=bpy, beacon_run=run, permission_mode=mode,
                   model=_model(cfg, args.model), session_id=None, allow_labhand=bool(args.allow_labhand),
                   allow_mac=bool(getattr(args, "allow_mac", False)))
+    orchestrator.refuse_mac_access(fields["allow_mac"])
     try:        # Mast on by itself for untrusted work (untrusted.auto_decide); every refusal before the job exists
         policy, rec, mast_lines = untrusted.auto_decide(cfg, args.mast, args.no_mast, args.why, args.untrusted,
                                                         args.allow_labhand)

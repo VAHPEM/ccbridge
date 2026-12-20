@@ -10,7 +10,9 @@ import pytest
 
 from ccbridge import (cli, cli_jobs, config, eureka_store as store, jobs, mergeq, mergeq_run, orch_board, orch_reqbg, orch_tasks,
                       pause, pause_step, recover, stopall, termnotify, webruns)
+from ccbridge import proctree
 from ccbridge.orch_base import OrchestratorError
+from mac_only import mac_only
 from test_pause import bare, free, make, proc, quiet_parts
 from test_req_bg import bgenv, start, state  # noqa: F401  (bgenv: a fixture)
 from test_stopall import env  # noqa: F401  (the fixture)
@@ -186,7 +188,8 @@ def test_no_arguments_are_read_logged_or_stored(monkeypatch):
         p.kill()
         p.wait()
     assert seen == [["/bin/ps", "-axo", "pid=,comm="]]
-    assert "/bin/sleep" in comms and not any("30.0417" in c for c in comms)
+    assert ("sleep" if proctree._linux() else "/bin/sleep") in comms      # Linux: the name alone
+    assert not any("30.0417" in c for c in comms)
     src = open(pause.__file__, encoding="utf-8").read() + open(pause_step.__file__, encoding="utf-8").read()
     assert "args=" not in src and "command=" not in src and "ps_snapshot" not in src
 
@@ -214,6 +217,7 @@ def test_running_batch_suite_halts_not_failed(g):
     assert pause.no_merge()
 
 
+@mac_only("sandbox-exec")
 def test_bg_runs_pause_and_only_those_resume(g, bgenv, monkeypatch):  # noqa: F811
     rid = bgenv.req()
     start(bgenv, rid, "mine", "sleep 60")

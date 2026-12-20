@@ -137,7 +137,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     if not tag and not seen and not roots:
         return []
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
-    listed, spared = [], []             # spared: for the log only (Linux, `jobstray.strays`)
+    listed, spared = [], []             # spared: for the log only (Linux, `jobstray._shed`)
     try:
         stray, listed = jobstray.strays(dirs, since, spare, tag, spared)     # pol-rev5 F4: orphans in the job's dir
         seen.update({p: st for p, st in stray.items() if p not in seen})
@@ -146,8 +146,10 @@ def sweep(job, seen=None, roots=(), why="job ended"):
         lines = [f"kill sweep ({why}) failed: {type(e).__name__}: {e}"]
     else:
         lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
-        lines = lines or [f"kill sweep ({why}): no process of the job left"]
-    lines += _left_lines(listed + spared, tag, getattr(job, "id", None) or "this job", why)
+        if not lines and not spared:
+            lines = [f"kill sweep ({why}): no process of the job left"]
+    left = listed + [x for x in spared if x not in listed]
+    lines += _left_lines(left, tag, getattr(job, "id", None) or "this job", why)
     if listed and hasattr(job, "update"):
         try:
             job.update(stray=[list(x) for x in listed])

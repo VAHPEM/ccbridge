@@ -37,7 +37,7 @@ import fcntl, os, signal, struct, sys, termios
 out = os.fdopen(1, "w", encoding="utf-8", newline="")
 prev = 0
 def size():
-    r, c = struct.unpack("hh", fcntl.ioctl(1, termios.TIOCGWINSZ, b"\0" * 4))
+    r, c = struct.unpack("4h", fcntl.ioctl(1, termios.TIOCGWINSZ, b"\0" * 8))[:2]     # struct winsize
     return c, r
 def erase(n):
     return "".join("\x1b[2K" + ("\x1b[1A" if i < n - 1 else "") for i in range(n)) + ("\x1b[G" if n else "")

@@ -22,7 +22,8 @@ VERDICTS = ("adopt", "adopt_conditional", "reject", "inconclusive")
 
 def req_key(kind, repo, anchor, question, base) -> str:
     q = " ".join((question or "").casefold().split())
-    return hashlib.sha256("\0".join([kind, os.path.realpath(repo), anchor or "", q, base]).encode("utf-8")).hexdigest()
+    text = "\0".join([kind, os.path.realpath(repo), anchor or "", q, base])
+    return hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()
 
 
 def _repo(repo):

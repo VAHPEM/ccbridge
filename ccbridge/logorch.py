@@ -94,7 +94,7 @@ def repo_of(ident):
 
 def key_of(name):
     """A repo name -> its 12-hex key (never `all` / `app`, so a repo named "app" is no clash)."""
-    return hashlib.sha256(("orch-repo:" + name).encode("utf-8")).hexdigest()[:12]
+    return hashlib.sha256(("orch-repo:" + name).encode("utf-8", "surrogateescape")).hexdigest()[:12]
 
 
 def _str(v, cap=FIELD_MAX):

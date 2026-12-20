@@ -9,7 +9,7 @@ import unittest
 
 from term_helpers import ROOT, TermBase, wait_until
 
-from ccbridge import termauth, termlaunch, termsess, webterm
+from ccbridge import proctree, termauth, termlaunch, termsess, webterm
 
 CAP = 120   # seconds; the wait ends on the host's exit event, this only bounds a hang
 
@@ -36,17 +36,19 @@ print("PROBE_END")
 """
 
 FAKE_OSASCRIPT = "#!/bin/sh\ncat > \"$(dirname \"$0\")/osascript.stdin\"\n"
+FAKE_XDG_OPEN = "#!/bin/sh\ncat \"$1\" > \"$(dirname \"$0\")/page\"\n"      # Linux: a page that leads to the URL
 
 
 class TestTermOpenRealPane(TermBase):
     def test_term_open_no_secret_real_pane_by_ancestry(self):
         bindir = self.tmp / "bin"
         bindir.mkdir()
-        (bindir / "osascript").write_text(FAKE_OSASCRIPT)
-        (bindir / "osascript").chmod(0o755)
+        for name, text in (("osascript", FAKE_OSASCRIPT), ("xdg-open", FAKE_XDG_OPEN)):
+            (bindir / name).write_text(text)
+            (bindir / name).chmod(0o755)
         real = termlaunch.pane_command(str(self.repo), 0, fresh=True)
         penv = {k: v for k, v in real["env"].items() if k != "CLAUDECODE"}
-        penv.update(PATH=f"{bindir}:/usr/bin:/bin", CCBRIDGE_HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        penv.update(PATH=f"{bindir}:/usr/bin:/bin", CCBRIDGE_HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1", DISPLAY=":0")
 
         def cmd(repo_path, pane, *, fresh=False):
             return {"argv": [sys.executable, "-c", PROBE, str(ROOT)], "cwd": real["cwd"], "env": penv}
@@ -65,6 +67,9 @@ class TestTermOpenRealPane(TermBase):
         self.assertTrue(s)
         self.assertNotIn(s, text)
         self.assertNotIn("?k=", text)
+        if proctree._linux():
+            self.assertIn(f'0;url=http://127.0.0.1:9141/#/terminal?k={s}"', (bindir / "page").read_text())
+            return
         self.assertEqual((bindir / "osascript.stdin").read_text(),
                          f'open location "http://127.0.0.1:9141/#/terminal?k={s}"\n')
 

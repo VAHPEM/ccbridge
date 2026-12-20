@@ -134,9 +134,26 @@ def new_id_base(title):
     return "t" + time.strftime("%m%d-%H%M%S") + "-" + jobs.slug(title, 24)
 
 
+def utf8_only(text, what="the folder"):
+    """`text` (a path: its real path is looked at too), or OrchestratorError when it is not UTF-8 (Linux: a file name is
+    bytes). Git's answers, the dossier's texts, beacon and the board cannot carry such a name: no task starts there."""
+    try:
+        for s in (text, os.path.realpath(text)) if text and what == "the folder" else (text or "",):
+            s.encode("utf-8")
+    except UnicodeEncodeError:
+        from .orch_base import OrchestratorError
+        shown = s.encode("utf-8", "backslashreplace").decode("utf-8")
+        raise OrchestratorError(f"the name of {what} is not UTF-8: {shown}; rename it first" if what == "the folder"
+                                else f"{what} is not UTF-8: {shown}") from None
+    return text
+
+
 def new_task(title, task_id=None, **data):
     """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
-    review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege)."""
+    review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege).
+    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`)."""
+    utf8_only(title, "the title")
+    utf8_only(data.get("repo"))
     if "owner" not in data:
         from . import orch_ident
         try:

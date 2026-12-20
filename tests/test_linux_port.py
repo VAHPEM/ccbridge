@@ -23,9 +23,11 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import (bootinfo, cli_term, jobkill, jobs, jobstray, orch_base, orch_ident, orch_owner,  # noqa: E402
-                      orch_reqclose, orch_trigger, procenv, proctree, ptyhost, recover, recover_jobs, stopall_bg,
-                      termauth, termguard, termrepos, termrestore, termsess, termwait, watch_round, webruns)
+from ccbridge import (bootinfo, cli_term, config, eureka_guard, eureka_ids, eureka_store, jobkill, jobs,  # noqa: E402
+                      jobstray, logorch, orch_base, orch_comm, orch_ident, orch_owner, orch_plans, orch_reqclose,
+                      orch_reqs, orch_tasks, orch_trigger, procenv, proctree, ptyhost, recover, recover_jobs,
+                      stopall_bg, tasks, termauth, termclose, termguard, termrepos, termrestore, termsess, termwait,
+                      watch_cursor, watch_round, webruns, worktree)
 
 ROOT = Path(__file__).resolve().parent.parent
 TID, OTHER = 4242, 4200          # a thread's number and the process it belongs to
@@ -173,10 +175,13 @@ class TestRealLinux(unittest.TestCase):
             th.join()
 
     def test_linux_tags_of_a_real_child(self):
+        from test_linux_real import started
         tag = proctree.new_tag()
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", f"{proctree.TAG_VAR}={tag[::-1]}"],
+        # `cat` waits for its input; not python: `started` tells the child from this process by the program
+        p = subprocess.Popen(["/bin/cat", "-", f"{proctree.TAG_VAR}={tag[::-1]}"], stdin=subprocess.PIPE,
                              env=proctree.tagged_env(os.environ, tag))
-        self.addCleanup(lambda: (p.kill(), p.wait()))
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdin.close()))
+        started(p.pid, "/bin/cat")
         self.assertEqual(proctree.env_tags(p.pid) & {tag, tag[::-1]}, {tag})
         self.assertIn(tag, proctree.ps_table()[p.pid][3])
         self.assertTrue(proctree.kill_orphans(None, None, tag))
@@ -317,6 +322,101 @@ class TestLinuxLeftovers(Base):
                 start()                                               # could not look: still refused
             with self.assertRaises(Started):
                 start()
+
+
+class TestLinuxMidExec(Base):
+    """An environ file is empty without an error while a program starts (exec): the tag must not be missed, and the
+    rule that kills must not take it for "no environment"."""
+    TAGGED = f"PATH=/bin\0{proctree.TAG_VAR}={TAG}\0".encode()
+
+    def setUp(self):
+        super().setUp()
+        self.reads, self.files, self.now = [], {}, 0.0
+        clock = mock.Mock(monotonic=lambda: self.now, sleep=self.sleep)
+        self.patch(procenv, "time", clock)
+        p = mock.patch.object(procenv, "open", self.opens, create=True)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+    def opens(self, path, *a, **k):
+        pid, name = str(path).split("/")[-2:]
+        if name == "environ" and int(pid) in self.files:
+            self.reads.append(int(pid))
+            left = self.files[int(pid)]
+            got = left.pop(0) if len(left) > 1 else left[0]
+            if isinstance(got, Exception):
+                raise got
+            return io.BytesIO(got)
+        return open(path, *a, **k)
+
+    def process(self, pid, *reads, at=(0, 0), state="S", flags=0x400000):
+        """`reads`: what each read of environ gives, the last one for ever; `at`: env_start, env_end."""
+        d = self.proc / str(pid)
+        d.mkdir(exist_ok=True)
+        self.files[pid] = list(reads)
+        (d / "status").write_text(f"State:\t{state}\nUid:\t{os.getuid()}\t{os.getuid()}\n")
+        (d / "stat").write_text(f"{pid} (a) b) {state} 1 1 1 0 -1 {flags} " + "0 " * 40 + f"{at[0]} {at[1]} 0\n")
+
+    def test_linux_mid_exec_first_read_empty_then_the_entries(self):
+        for at in ((0, 0), (4096, 8192)):                      # recorded after / before the look at stat
+            for empty in (1, 5):
+                with self.subTest(at=at, empty=empty):
+                    self.process(50, *[b""] * empty, self.TAGGED, at=at)
+                    self.assertEqual(proctree.env_tags(50), {TAG})
+                    self.process(50, *[b""] * empty, self.TAGGED, at=at)
+                    self.assertIn(b"PATH=/bin", procenv.whole(50))
+
+    def test_linux_mid_exec_in_a_table(self):
+        self.process(50, b"", self.TAGGED)
+        self.process(51, b"A=b\0")
+        self.patch(proctree, "_ps", lambda cmd, until=None: {p: (1, p, START, "x") for p in (50, 51)})
+        table = proctree.ps_table()
+        self.assertEqual((table[50][3], table[51][3]), ({TAG}, frozenset()))
+        self.assertEqual(self.reads.count(51), 1)
+
+    def test_linux_mid_exec_really_no_environment(self):
+        self.process(50, b"", at=(4096, 4096))
+        self.assertEqual((procenv.environ(50), procenv.whole(50)), ([], []))
+        self.assertLessEqual(self.now, 4 * procenv.STEP, "known after one more read, not after the whole limit")
+
+    def test_linux_mid_exec_a_second_exec_meanwhile_is_not_sure(self):
+        self.process(50, b"", at=(4096, 4096))
+        places = iter(range(4096, 10 ** 9, 4096))              # every look finds a new address
+        self.patch(procenv, "_place", lambda pid: next(places))
+        self.assertIsNone(procenv.whole(50))
+
+    def test_linux_mid_exec_stays_empty(self):
+        self.process(50, b"")
+        self.assertEqual(procenv.environ(50), [])
+        self.assertIsNone(procenv.whole(50), "not certain: never \"no environment\"")
+        self.assertLess(self.now, 2 * (procenv.AGAIN + 2 * procenv.STEP))
+
+    def test_linux_mid_exec_not_for_a_zombie_or_a_kernel_thread(self):
+        for k in ({"state": "Z"}, {"flags": 0x208040}):
+            with self.subTest(k):
+                self.process(50, b"", **k)
+                self.assertEqual((procenv.environ(50), procenv.whole(50)), ([], None))
+        self.assertEqual(self.now, 0)
+
+    def test_linux_mid_exec_gone_or_unreadable_on_the_second_read(self):
+        self.process(50, b"", FileNotFoundError(2, "gone"))
+        self.assertEqual(procenv.environ(50), [])
+        self.process(50, b"", OSError(5, "input/output error"))
+        self.assertIsNone(procenv.environ(50), "could not look")
+        self.process(50, b"", OSError(5, "input/output error"))
+        self.assertIsNone(procenv.whole(50))
+
+    def test_linux_mid_exec_many_empty_ones_share_one_limit(self):
+        for pid in range(100, 500):
+            self.process(pid, b"")
+        self.process(500, *[b""] * 20, self.TAGGED)
+        envs = procenv.environs(range(100, 501))
+        self.assertEqual(sum(e == [] for e in envs.values()), 400)
+        self.assertIn(b"PATH=/bin", envs[500])
+        self.assertLess(self.now, procenv.AGAIN + 2 * procenv.STEP)
 
 
 JOB_TAG, OTHER_START = "0f" * 16, "Sat Dec 19 10:00:09 2026"
@@ -559,6 +659,7 @@ class TestLinuxSteadyStart(Base):
         (self.tmp / "w").mkdir()
         (self.proc / str(HOST)).mkdir()
         (self.proc / str(HOST) / "environ").write_bytes(b"")          # it shed its environment (`jobstray._shed`)
+        (self.proc / str(HOST) / "stat").write_text(f"{HOST} (x) S " + "1 " * 46 + "4096 4096 0\n")      # env_start, env_end
         self.assertEqual(self.stopped(4000, BTIME + 3600), [HOST], "no step: a stray of the job")
         self.assertEqual(self.stopped(2400, BTIME + 3600), [], "no step: older than the job")
         self.clock(-1800)                                             # set back before the job began
@@ -581,6 +682,117 @@ class TestLinuxSteadyStart(Base):
         self.assertNotIn("linux_boot", bootinfo.read())
         ptyhost.proc_info(HOST)
         self.assertEqual(bootinfo.read()["linux_boot"], {"boot_id": "b", "btime": float(BTIME)})
+
+    def stat_file(self, pid, ticks, state="S", tgid=None):
+        self.status(pid, pid if tgid is None else tgid)
+        (self.proc / str(pid) / "stat").write_text(f"{pid} (a) b) {state} " + "1 " * 18 + f"{ticks} 0\n")
+
+    def test_linux_round_start_is_the_one_ps_shows(self):
+        """The watch round's check of a `ps` row without a `ps`, also after a step of the clock."""
+        tick, at = os.sysconf("SC_CLK_TCK"), BTIME + 10 ** 6
+        self.stat_file(HOST, 500 * tick + tick // 2)
+        start = ptyhost.proc_info(HOST)[0]
+        for step in (0, 420, -421, 7 * 3600 + 1):
+            with self.subTest(step):
+                self.clock(step)
+                self.assertEqual(watch_round.kernel_start(HOST), BTIME + step + 500.5)
+                self.assertIs(watch_round.same(HOST, start, at), True)
+                self.stat_file(HOST, 501 * tick)                       # its number belongs to another process now
+                self.assertIs(watch_round.same(HOST, start, at), False)
+                self.stat_file(HOST, 500 * tick + tick // 2)
+        self.clock(0)
+        self.assertIs(watch_round.same(HOST, start, BTIME + 400), False, "it started after that look")
+
+    def test_linux_round_start_gone_zombie_thread_unreadable(self):
+        self.stat_file(HOST, 500)
+        self.stat_file(TID, 500, tgid=OTHER)
+        self.assertIs(watch_round.kernel_start(TID), False)
+        self.assertIs(watch_round.kernel_start(HOST + 1), False)
+        self.stat_file(HOST, 500, state="Z")
+        self.assertIs(watch_round.kernel_start(HOST), False)
+        self.stat_file(HOST, "x")
+        self.assertIsNone(watch_round.kernel_start(HOST))
+        self.stat_file(HOST, 500)
+        (self.proc / "stat").unlink()                                  # no btime: `ps` is asked
+        self.assertIsNone(watch_round.kernel_start(HOST))
+
+    def test_linux_steady_start_a_dry_run_records_no_btime(self):
+        with bootinfo.writes_nothing():
+            ptyhost.proc_info(HOST)
+            self.assertFalse(bootinfo.path().exists())
+            with bootinfo.writes_nothing():
+                pass
+            ptyhost.proc_info(HOST)                                    # the inner one's end ends only itself
+            self.assertFalse(bootinfo.path().exists())
+        ptyhost.proc_info(HOST)
+        self.assertEqual(bootinfo.read()["linux_boot"]["btime"], BTIME)
+
+
+class TestNotUtf8(Base):
+    def test_a_folder_name_that_is_not_utf8_has_every_key(self):
+        """Linux file names are bytes; Python gives the others as surrogates, which a plain .encode() refuses."""
+        name, plain = os.fsdecode(b"caf\xe9"), "caf"
+        repo = str(self.tmp / name)
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")}):
+            termsess.term_dir().mkdir(parents=True, exist_ok=True)
+            for what, key in {"waiting marker": eureka_guard._marker, "log": logorch.key_of,
+                              "request": lambda r: orch_reqs.req_key("idea", r, None, "q", "b"),
+                              "pane": lambda r: termsess.pane_path(r, 1),
+                              "pane, listed": lambda r: termrepos.pane_dir_path(r, 1)}.items():
+                with self.subTest(what):
+                    self.assertNotEqual(key(repo), key(str(self.tmp / plain)))
+            with termclose._close_lock(repo):
+                pass
+
+    def test_a_folder_name_that_is_not_utf8_is_written_and_read_back(self):
+        name = os.fsdecode(b"caf\xe9")
+        repo, me = str(self.tmp.resolve() / name), name + "/p1"
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")}):
+            eureka_guard.mark_waiting(repo, "t1")
+            self.assertEqual(jobs.read_json(eureka_guard._marker(repo))["repo"], repo)
+            eureka_store.create_req({"id": "REQ-1", "repo": repo})
+            self.assertEqual(jobs.read_json(eureka_store.req_dir("REQ-1") / "req.json")["repo"], repo)
+            self.assertNotEqual(watch_cursor.File(me, "c").path, watch_cursor.File("caf/p1", "c").path)
+            self.assertNotEqual(eureka_ids.slug(me), eureka_ids.slug(os.fsdecode(b"caf\xe8") + "/p1"))
+            # one such name in a message hides it neither from that pane nor from one with an ordinary accent
+            orch_comm.append("app:x", [me, "caf\u00e9/p1"], "hello \u2713")
+            for who in (me, "caf\u00e9/p1"):
+                got, _ = orch_comm.Reader(who).since(None)
+                self.assertEqual([(m["to"], m["text"]) for m in got], [([me, "caf\u00e9/p1"], "hello \u2713")])
+
+    def test_a_task_of_such_a_folder_is_refused_and_nothing_is_left(self):
+        """Half a task (task.json, then an error at the first line with the name) is open and on no page of the board."""
+        odd = str(self.tmp.resolve() / os.fsdecode(b"caf\xe9"))
+        link = self.tmp / "link"
+        calls = {"task": lambda: tasks.new_task("x", owner="unknown", repo=odd),
+                 "inside it": lambda: tasks.new_task("x", owner="unknown", repo=odd + "/sub"),
+                 "title": lambda: tasks.new_task(os.path.basename(odd), owner="unknown", repo=str(self.tmp)),
+                 "task new": lambda: orch_tasks.create_task(config.load(), odd, "x", "spec", "- [ ] P1: x"),
+                 "plan new": lambda: orch_plans.create_plan(config.load(), "x", "- [ ] P1: x", workdir=odd)}
+        os.symlink(odd, link)                    # APFS has no such folder, but takes the name as a link's target
+        calls["a link to it"] = lambda: tasks.new_task("x", owner="unknown", repo=str(link))
+        with mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")}), \
+                mock.patch.object(orch_tasks, "refuse_inside_worker"), \
+                mock.patch.object(orch_plans, "refuse_inside_worker"), \
+                mock.patch.object(orch_plans, "beacon_paths", return_value=("/b", "/p")), \
+                mock.patch.object(orch_tasks, "beacon_paths", return_value=("/b", "/p")), \
+                mock.patch.object(worktree, "git", side_effect=AssertionError("git was asked")):
+            for what, call in calls.items():
+                with self.subTest(what):
+                    with self.assertRaisesRegex(orch_base.OrchestratorError, r"not UTF-8: .*caf\\udce9"):
+                        call()
+                    self.assertFalse(config.tasks_dir().exists() and list(config.tasks_dir().iterdir()))
+            t = tasks.new_task("caf\u00e9", owner="unknown", repo=str(self.tmp / "caf\u00e9"))      # an ordinary accent
+            self.assertEqual([x.id for x in tasks.all_tasks()], [t.id])
+
+    def test_a_file_that_could_be_written_before_stays_the_same(self):
+        obj = {"a": "\u00e9 \u2713 \U0001f600 \\ \" \n \x7f \u2028", "b": [1, None, {"\u00e9": 1.5}]}
+        jobs.write_json(self.tmp / "x.json", obj)
+        self.assertEqual((self.tmp / "x.json").read_bytes(),
+                         (json.dumps(obj, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
+        bad = dict(obj, a=obj["a"] + "\\" + os.fsdecode(b"\xe9"))        # a backslash just before the escape
+        jobs.write_json(self.tmp / "x.json", bad)
+        self.assertEqual(jobs.read_json(self.tmp / "x.json"), bad)
 
 
 class TestLinuxSteadyStartOnMac(Base):

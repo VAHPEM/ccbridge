@@ -94,7 +94,8 @@ def slug(owner):
     """The owner as a file name (notes file), injective: its readable part ("/" ":" and the like -> "-") plus 12 hex
     of its sha256, so `app:x-p1` and `app-x/p1` never share a file (the owner is validated: no ".." or NUL)."""
     o = of_owner(owner)[2:]
-    return re.sub(r"[^A-Za-z0-9._-]", "-", o)[:60] + "-" + hashlib.sha256(o.encode()).hexdigest()[:12]
+    digest = hashlib.sha256(o.encode("utf-8", "surrogateescape")).hexdigest()
+    return re.sub(r"[^A-Za-z0-9._-]", "-", o)[:60] + "-" + digest[:12]
 
 
 def session_split(k):

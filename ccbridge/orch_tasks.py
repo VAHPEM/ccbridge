@@ -64,7 +64,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     except resources.ResourceError as e:
         raise OrchestratorError(str(e))
     bhome, _ = beacon_paths(cfg)
-    repo = config.expand(repo)
+    repo = tasks.utf8_only(config.expand(repo))      # before git, whose answer could not be read
     if not os.path.isdir(repo):
         raise OrchestratorError(f"--repo {repo} is not a directory")
     if not checklist_text.strip():

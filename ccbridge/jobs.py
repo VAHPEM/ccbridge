@@ -48,7 +48,7 @@ def slug(text, n=32):
 def write_json(path, obj):
     path = Path(path)
     tmp = path.with_name(f"{path.name}.tmp{os.getpid()}")
-    with open(tmp, "w", encoding="utf-8") as fh:
+    with open(tmp, "w", encoding="utf-8", errors="backslashreplace") as fh:     # a lone surrogate: its JSON escape
         json.dump(obj, fh, indent=2, ensure_ascii=False)
         fh.write("\n")
     os.replace(tmp, path)

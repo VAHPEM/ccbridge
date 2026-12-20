@@ -177,7 +177,9 @@ def term_restore(how):
         print(f"term restore: ccbridge.bootinfo unavailable ({e})", file=sys.stderr)
         return 1
     if how == "dry-run":
-        print("\n".join(restore_dry_run()))
+        from . import bootinfo
+        with bootinfo.writes_nothing():
+            print("\n".join(restore_dry_run()))
         return 0
     if how in ("hold", "go"):
         orchestrator.refuse_inside_worker()

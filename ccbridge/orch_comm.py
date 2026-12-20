@@ -49,8 +49,8 @@ def new_id():
     return f"m-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(3)}"
 
 
-def _dumps(obj):
-    return json.dumps(obj, ensure_ascii=False, separators=(", ", ": "))
+def _dumps(obj):        # a lone surrogate (a folder name that is not UTF-8): its JSON escape, as in jobs.write_json
+    return json.dumps(obj, ensure_ascii=False, separators=(", ", ": ")).encode("utf-8", "backslashreplace").decode()
 
 
 def check_to(to):

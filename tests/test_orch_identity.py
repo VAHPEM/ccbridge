@@ -299,6 +299,7 @@ def _undo_stub(monkeypatch, home):
         monkeypatch.delenv(v, raising=False)
     monkeypatch.setattr(os, "getsid", lambda pid: 7)
     monkeypatch.setattr(os, "getpgid", lambda pid: 7)
+    monkeypatch.setattr(orch_base, "OUTSIDE", frozenset())     # in a container pytest's own ancestors have such numbers
     (ccb / "jobs" / "j1").mkdir(parents=True, exist_ok=True)
     return f"/usr/bin/python3 -m ccbridge _runner {ccb / 'jobs' / 'j1'}"
 

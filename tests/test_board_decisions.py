@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from term_helpers import rewrite  # noqa: E402
 from test_web_board import NODE, PLAN, run_node  # noqa: E402
 
 from ccbridge import eureka_store as store, graphserver, orch_decisions, tasks, webapi  # noqa: E402
@@ -50,7 +51,7 @@ class Base(unittest.TestCase):
         self.write_graph(graph())
 
     def write_graph(self, g):
-        self.gpath.write_text(json.dumps(g, indent=1))
+        rewrite(self.gpath, json.dumps(g, indent=1))
 
     def req(self, n, state="submitted", verdict=None, why=""):
         rid = f"REQ-{n}"
@@ -64,7 +65,7 @@ class Base(unittest.TestCase):
         p = store.req_dir(rid) / "req.json"
         d = json.loads(p.read_text())
         d.update(fields)
-        p.write_text(json.dumps(d))
+        rewrite(p, json.dumps(d))
 
     def mark(self, **marks):
         orch_decisions.write_markers(self.t, marks, "test")
@@ -131,7 +132,7 @@ class TestApi(Base):
         self.mark(P2=("req", rid, None))
         self.assertEqual(self.body()[webapi.DECISIONS]["warnings"]["P2"][0]["code"], "req_failed")
         d = json.loads(self.t.p("task.json").read_text())
-        self.t.p("task.json").write_text(json.dumps(dict(d, mode="task")))
+        rewrite(self.t.p("task.json"), json.dumps(dict(d, mode="task")))
         self.assertIsNone(self.body())                            # a task's graph.json is served as it is
         port = self.serve()
         self.assertEqual(self.get(port)[2], self.gpath.read_bytes())

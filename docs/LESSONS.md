@@ -1819,3 +1819,18 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a file in the pane's dir is the pane's to write: a named pipe hangs a plain `open`, deep JSON raises
   `RecursionError`. Read it as `termrecord._left` does (regular file, no block, a few KB, any parsing error = {}).
 - **Trap:** an armed `watch --once` ends as it prints a message: look for it before `orch msg` sends, not after.
+
+## Linux: an empty `/proc/<pid>/environ` is not yet "no environment"
+- **Showed up (20 Dec 2026):** one failure in a whole container run: no kill tag for a child that had one. `Popen`
+  returns before the kernel has recorded where the new program's environment lies; until then (under 1 ms, about 1 read
+  in 100 right after `Popen`) the file is empty without an error, and the directory rule would have killed the process.
+- **Rule:** `procenv` believes an empty file only when it stays empty; `env_start` / `env_end` in `/proc/<pid>/stat` are 0
+  in the middle of an exec, equal and not 0 for a program without an environment. A test's fake process needs a `stat`.
+
+## Linux: two looks that come too early in a test
+- **Showed up (20 Dec 2026):** whole container runs beside other work failed now and then; `ccbridge/` was right both times.
+- **Trap:** `Popen` is a vfork: on a busy machine it returns while the child is still the parent's program, with the
+  parent's environment. **Now:** `started(pid, program)` (`tests/test_linux_real.py`, by `/proc/<pid>/exe`), then look.
+- **Trap:** a file rewritten in place with the same size within one tick of Linux's file clock (1-10 ms) keeps its mtime, so
+  a cache rightly sees no change. **Now:** write as ccbridge does (new file, `os.replace`), or `term_helpers.rewrite`.
+- **Trap:** "this GET creates no file": the first `ps` of a boot writes `boot.json` there. Call `bootinfo.clock_shift()` first.

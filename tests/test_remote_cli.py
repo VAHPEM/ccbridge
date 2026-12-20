@@ -215,7 +215,7 @@ class RemoteCli(Base):
     def test_setup_without_tailscale_prints_install_steps(self):
         rc, out, _ = self.cli("remote", "setup", tailscale=None)
         self.assertEqual(rc, 1)
-        self.assertIn("App Store", out)
+        self.assertIn("tailscale up" if sys.platform.startswith("linux") else "App Store", out)
         self.assertIn("tailscale.com", out)
         self.assertIn("SAME account", out)
         self.assertEqual(self.calls, [])

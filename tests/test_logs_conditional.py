@@ -131,6 +131,18 @@ def test_logs_cache_new_task_and_terminal_files_rebuild(home, tmp_path, monkeypa
     assert calls[0] == n + 4                               # a Terminal input changed
 
 
+def test_logs_cache_new_task_in_the_same_tick_rebuilds(home, tmp_path, monkeypatch):
+    """Linux: a file time moves every 4-10 ms only, and a folder's size stays when it gets one more entry."""
+    add_task(home, "t-1", repo_dir(tmp_path, "ra"))
+    calls, mtime = counted(monkeypatch), os.stat(home / "tasks").st_mtime_ns
+    logread.index()
+    n = calls[0]
+    add_task(home, "t-2", repo_dir(tmp_path, "rb"))
+    os.utime(home / "tasks", ns=(mtime, mtime))
+    logread.index()
+    assert calls[0] == n + 2
+
+
 def test_logs_cache_ttl(home, tmp_path, monkeypatch):
     """A task.json rewritten in place changes no folder: it shows after TTL (<= 15 s), not before."""
     assert 0 < logread.TTL <= 15

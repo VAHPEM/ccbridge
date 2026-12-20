@@ -430,7 +430,7 @@ class TestApiBillingChoice(ChoiceBase):
     def check_choice_refused_when_config_gives_chrome(self):
         """F4: config worker_chrome=true gives the task's workers Chrome: `task new` / `task continue` / `run` /
         `resume --billing api` are refused (not stored, then dropped); `--no-chrome` on the task lifts it."""
-        self.config(worker_chrome=True)
+        self.config(worker_chrome=True, claude="/bin/sh")        # any program: never started, but it must exist
         args = self.parse("task", "new", "--repo", self.tmp.name, "--spec", "-", "--checklist", "-", "--billing", "api")
         with mock.patch.object(cli_tasks.untrusted, "auto_decide") as ad, \
                 mock.patch.object(cli_tasks.orchestrator, "create_task") as ct:

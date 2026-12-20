@@ -147,7 +147,7 @@ def _keep(snap):
 def _sig(p):
     try:
         st = os.stat(p)
-        return st.st_mtime_ns, st.st_size, st.st_ino
+        return st.st_mtime_ns, st.st_size, st.st_ino, st.st_nlink      # links: Linux's file times move every 4-10 ms only
     except OSError:
         return None
 

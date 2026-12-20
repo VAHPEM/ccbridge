@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import termdelete, termlaunch, termproject, termrename, termrepos, termrestart  # noqa: E402
 from mac_only import mac_branch, mac_only  # noqa: E402
+from term_helpers import rewrite  # noqa: E402
 from test_termrepos import Base  # noqa: E402
 
 SID = "aaaaaaaa-2222-4333-8444-555555555555"
@@ -681,7 +682,7 @@ class TestTrash(ProjectBase):
         dst = self.put(self.new, **{f"{SID}.jsonl": new})
 
         def late(d):
-            (src / f"{SID}.jsonl").write_text(after)
+            rewrite(src / f"{SID}.jsonl", after)
             return real(d)
         with mock.patch.object(termproject, "_away_path", late):
             out = termrepos.rename(self.old, "product", detach=False)

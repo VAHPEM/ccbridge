@@ -467,6 +467,13 @@ class TestTrigger(G11CBase):
         self.assertGreaterEqual(int(m.group(1)), int(m.group(2)))
         self.assertGreaterEqual(int(m.group(2)), 1)
 
+    def test_g11c_trigger_in_the_second_of_the_job_end_is_not_older_than_it(self):
+        """decisions.md has whole seconds: an answer 0.5 s after an end at .4 s is logged at .0 s."""
+        line = orch_trigger.Logger(None, False, 1000.4, ("answer #1", 1000.0)).line(now=1001.6)
+        self.assertIn("job_end_s=1; trigger_s=1; ", line)
+        line = orch_trigger.Logger(None, False, 1000.4, ("answer #1", 1003.0)).line(now=1005.6)
+        self.assertIn("job_end_s=5; trigger_s=3; ", line)
+
     def test_g11c_trigger_none_logged_is_manual_no_logged_trigger(self):
         env = {"FAKE_BEACON_SCENARIO": "usage_limit"}
         t, _ = self.new_task(None, env)

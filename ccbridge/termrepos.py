@@ -319,7 +319,7 @@ def pane_keys(real):
 
 def pane_dir_path(key, pane):
     """= termsess.pane_dir's path, without creating it (tests/test_termrepos.py checks they agree)."""
-    return term_dir() / hashlib.sha256(f"{key}\0{int(pane)}".encode()).hexdigest()[:16]
+    return term_dir() / hashlib.sha256(f"{key}\0{int(pane)}".encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def claude_projects():

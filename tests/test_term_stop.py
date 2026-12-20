@@ -12,7 +12,7 @@ from unittest import mock
 
 from term_helpers import ServerBase, TermBase, alive, wait_until
 
-from ccbridge import proctree, ptyhost, termsess
+from ccbridge import procenv, proctree, ptyhost, termsess
 
 
 class _Stuck:
@@ -302,7 +302,10 @@ class TestStopApi(_Stuck, ServerBase):
 
 
 def ps_failing(with_e):
-    """`subprocess.run` where `ps -E` (with_e) or the plain `ps` fails; everything else runs."""
+    """`subprocess.run` where `ps -E` (with_e) or the plain `ps` fails; everything else runs. On Linux, whose tags are
+    in /proc: no environment can be looked at."""
+    if with_e and proctree._linux():
+        return mock.patch.object(procenv, "environs", side_effect=dict.fromkeys)
     real = subprocess.run
 
     def run(cmd, *a, **k):

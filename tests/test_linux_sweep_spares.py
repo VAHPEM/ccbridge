@@ -20,6 +20,11 @@ VAR = proctree.TAG_VAR
 MANAGER, PID = 1000, 50
 
 
+def stat(pid, env_start, env_end, state="S", flags=0x400000):
+    """/proc/<pid>/stat: 52 fields, the 50th and 51st say where the environment lies."""
+    return f"{pid} (a) b) {state} 1 1 1 0 -1 {flags} " + "0 " * 40 + f"{env_start} {env_end} 0\n"
+
+
 class TestLinuxSweepSpares(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -48,6 +53,7 @@ class TestLinuxSweepSpares(unittest.TestCase):
         d.mkdir(exist_ok=True)
         (d / "status").write_text(f"State:\tS (sleeping)\nTgid:\t{pid}\nUid:\t{os.getuid()}\t{os.getuid()}\n")
         (d / "environ").write_bytes(b"".join(x.encode() + b"\0" for x in env))
+        (d / "stat").write_text(stat(pid, 4096, 4096 + (d / "environ").stat().st_size))
         if not (d / "cwd").is_symlink():
             (d / "cwd").symlink_to(cwd)
 
@@ -92,7 +98,7 @@ class TestLinuxSweepSpares(unittest.TestCase):
         with mock.patch.object(proctree, "kill_found", return_value=[]), mock.patch.object(jobkill, "log"):
             return jobkill.sweep(job, seen), saved
 
-    def test_a_program_of_the_system_is_named_in_the_log_only(self):
+    def test_sweep_names_spared_program_of_the_system_in_the_log_only(self):
         self.process(PID, 1, "/usr/bin/python3 server.py", self.repo, "PATH=/usr/bin:/bin")
         self.process(PID + 1, 1, "/usr/bin/elsewhere", self.tmp, "HOME=/h")
         lines, saved = self.sweep()
@@ -100,12 +106,26 @@ class TestLinuxSweepSpares(unittest.TestCase):
         self.assertEqual(len(left), 1, lines)
         self.assertIn(f"LEFT pid {PID} ", left[0])
         self.assertIn("/usr/bin/python3 server.py", left[0])
+        self.assertNotIn("no process of the job left", "\n".join(lines))
         self.assertEqual(saved, [], "not in the job's meta: doctor and the board stay quiet")
 
-    def test_a_listed_one_is_logged_once(self):
+    def test_sweep_names_spared_and_keeps_the_line_without_one(self):
+        line = "kill sweep (job ended): no process of the job left"
+        self.process(PID, 1, "/opt/daemon", self.tmp, "HOME=/h")               # listed, never in the job's dir
+        self.assertEqual(self.sweep()[0][0], line)
+        del self.rows[PID]
+        self.assertEqual(self.sweep()[0], [line])
+
+    def test_sweep_names_spared_not_on_macos(self):
+        self.patch(sys, "platform", "darwin")
+        self.process(PID, 1, "/opt/daemon", self.tmp, "HOME=/h")
+        self.assertEqual(self.sweep()[0][0], "kill sweep (job ended): no process of the job left")
+
+    def test_sweep_names_spared_listed_one_once(self):
         self.process(PID, 1, "/opt/daemon", self.repo, "HOME=/h")
         lines, saved = self.sweep()
-        self.assertEqual(len([x for x in lines if "LEFT" in x]), 1, lines)
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(f"LEFT pid {PID} ", lines[0])
         self.assertEqual([x[0] for x in saved[0]["stray"]], [PID])
 
     def test_empty_environment(self):
@@ -113,6 +133,11 @@ class TestLinuxSweepSpares(unittest.TestCase):
             with self.subTest(parent=parent):
                 self.process(PID, parent, "/opt/daemon", self.repo)
                 self.assertEqual(self.strays(), ({PID}, set()))
+
+    def test_linux_mid_exec_is_not_killed(self):
+        self.process(PID, 1, "/opt/editor", self.repo)
+        (self.proc / str(PID) / "stat").write_text(stat(PID, 0, 0))            # the kernel has not recorded it yet
+        self.assertEqual(self.strays(), (set(), {PID}))
 
     def test_unreadable_environment(self):
         self.process(PID, 1, "/opt/daemon", self.repo)

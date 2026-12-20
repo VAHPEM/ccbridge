@@ -31,6 +31,8 @@ def git(cwd, *args):
 
 def snapshot(wd, base):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    for who in ("AUTHOR", "COMMITTER"):                  # a new machine has no git identity
+        env.update({f"GIT_{who}_NAME": IDENT["name"], f"GIT_{who}_EMAIL": IDENT["email"]})
     p = subprocess.run(["/bin/sh", "-c", mast_repotest.snapshot_cmd(base)], cwd=str(wd), env=env,
                        capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     assert p.returncode == 0, p.stdout + p.stderr

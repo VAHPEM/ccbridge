@@ -231,6 +231,7 @@ class EurekaTab(ServerBase):
         self.write_req("app:carol")
         self.write_req(None)
         boom = mock.Mock(side_effect=AssertionError("a GET opened / closed a pane"))
+        bootinfo.clock_shift()      # Linux: the first `ps` of a boot records its btime in boot.json, whoever asks
         before = sorted(str(p.relative_to(self.home)) for p in self.home.rglob("*"))
         with mock.patch.object(eureka_pane, "server_open", boom), \
                 mock.patch.object(eureka_pane, "server_close", boom), \

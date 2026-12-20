@@ -138,9 +138,11 @@ class TestReposCache(Base):
         self.n += 1
         d = self.home / "tasks" / tid
         d.mkdir(parents=True, exist_ok=True)
-        (d / "task.json").write_text(json.dumps(dict(
+        new = d / "task.json.tmp"                 # a new file each time, as `jobs.write_json` does: written in place,
+        new.write_text(json.dumps(dict(           # the same size within one tick of Linux's file clock is no change
             {"id": tid, "title": tid, "status": "done", "jobs": [], "repo": repo,
              "created_ts": 1_700_000_000 + self.n}, **kw)))
+        os.replace(new, d / "task.json")
 
     def repos(self):
         """The list, checked against one made with nothing kept."""
@@ -172,7 +174,7 @@ class TestReposCache(Base):
         self.assertEqual(self.paths(), [a])
         self.task("t-2", b)                                               # a new task
         self.assertEqual(self.paths(), [b, a])
-        self.task("t-1", c)                                               # rewritten in place, the same size
+        self.task("t-1", c)                                               # rewritten, the same size
         self.assertEqual(self.paths(), [c, b])
         reg = termrepos.create(str(self.work))["path"]                    # the registry
         self.assertEqual(self.paths(), [c, b, reg])

@@ -14,7 +14,7 @@ everything: never in a file, never across rounds). Outside it they look themselv
 `fresh()`: the helpers look themselves again: `orch_base.refuse_inside_worker`'s pane check, a task's start
 (`orch_tasks._new_task_job`, before the job is made), a pane's start / stop (under its flock), a file's
 read-modify-write (`jobs.locked`). Kills and `stop` never read a round (`ptyhost.proc_info`,
-`proctree.ps_table`, `jobs.pid_alive(fresh=True)`). Standard library only, macOS."""
+`proctree.ps_table`, `jobs.pid_alive(fresh=True)`). Standard library only."""
 import contextlib
 import ctypes
 import errno
@@ -24,6 +24,8 @@ import os
 import struct
 import threading
 import time
+
+from . import proctree
 
 
 class _Round:
@@ -140,6 +142,8 @@ _BSDINFO, _BSDINFO_SIZE, _STARTED = 3, 136, 120     # <sys/proc_info.h>: PROC_PI
 def kernel_start(pid):
     """When `pid` started (epoch seconds, from the kernel, no `ps`); False: no such process, or a zombie; None: it does
     not say (another user's process, a sandbox)."""
+    if proctree._linux():
+        return _linux_start(pid)
     buf = ctypes.create_string_buffer(_BSDINFO_SIZE)
     try:
         ask = ctypes.CDLL(None, use_errno=True).proc_pidinfo
@@ -153,16 +157,34 @@ def kernel_start(pid):
     return sec + usec / 1e6
 
 
+def _linux_start(pid):
+    """`kernel_start` by /proc/<pid>/stat: btime + the start ticks, as Linux's `ps` counts; a thread's number: False."""
+    from . import bootinfo
+    try:
+        with open(f"{proctree.PROC}/{int(pid)}/stat", "rb") as fh:
+            f = fh.read().rpartition(b")")[2].split()            # after the name, which may hold spaces and brackets
+        if f[0] in (b"Z", b"X") or proctree._thread_id(pid):
+            return False
+        born = bootinfo.btime()
+        return None if born is None else born + int(f[19]) / os.sysconf("SC_CLK_TCK")
+    except (FileNotFoundError, ProcessLookupError):              # the second: it ended between open and read
+        return False
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def same(pid, start, at):
     """Is `pid` still the process a `ps` begun at `at` showed with the start time `start` (lstart)? True / False / None
     (the kernel does not say). It started before that look, so it was there then, and its start has the minutes (inside
-    a quarter of an hour: no time zone moves those) and seconds `ps` showed, should the clock have been set back."""
+    a quarter of an hour: no time zone moves those) and seconds `ps` showed, should the clock have been set back.
+    On Linux a recorded start goes by this boot's first btime (`proctree.steady`), so the shift counts here too."""
+    from . import bootinfo
     t = kernel_start(pid)
     if not t:
         return t
     try:
         _h, m, s = start.split()[3].split(":")
-        return t < at and int(t) % 900 == int(m) % 15 * 60 + int(s)
+        return t < at and int(t + bootinfo.clock_shift()) % 900 == int(m) % 15 * 60 + int(s)
     except (IndexError, ValueError):
         return False
 

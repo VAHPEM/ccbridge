@@ -22,7 +22,7 @@ SCRIPT = ROOT / "tests" / "run_linux.sh"
 DOCKERFILE = ROOT / "tests" / "run_linux.Dockerfile"
 
 FAKE_DOCKER = r"""#!%s
-import json, os, shutil, subprocess, sys, time
+import json, os, shutil, signal, subprocess, sys, time
 out, args = os.environ["FAKE_OUT"], sys.argv[1:]
 rec = {"args": args, "stdin": sys.stdin.read() if args[0] == "build" else None}
 if args[0] == "run":
@@ -31,10 +31,17 @@ if args[0] == "run":
     shutil.copytree(src, os.path.join(out, "stage"), symlinks=True)
 with open(os.path.join(out, "calls"), "a") as fh:
     fh.write(json.dumps(rec) + "\n")
+if args[0] == "rm" and not os.path.exists(os.path.join(out, "stage-at-rm")):
+    with open(os.path.join(out, "stage-at-rm"), "w") as fh:
+        fh.write(" ".join(os.listdir(os.path.join(os.environ["HOME"], ".cache", "ccbridge-linux"))))
+if args[0] == "rm" and os.path.exists(os.path.join(out, "late-container")):
+    os.unlink(os.path.join(out, "late-container"))
 if args[0] in ("version", "build"):
     sys.exit(int(os.environ.get("FAKE_" + args[0].upper(), "0")))
 if args[0] == "run":
     if os.environ.get("FAKE_HANG"):
+        late = os.path.join(out, "late-container")      # the daemon finishes creating it when the client is gone
+        signal.signal(signal.SIGTERM, lambda *a: (open(late, "w").close(), os._exit(143)))
         open(os.path.join(out, "hanging"), "w").close()
         time.sleep(60)
     i = args.index("-c")
@@ -123,6 +130,7 @@ class TestRunLinuxScript(unittest.TestCase):
         self.assertEqual((self.opt(run, "--memory"), self.opt(run, "--memory-swap"), self.opt(run, "--cpus")),
                          ("1500m", "1500m", "2"))
         self.assertEqual(self.opt(run, "--network"), "none")
+        self.assertEqual(self.opt(run, "--add-host"), "api.anthropic.com:127.0.0.1")    # else `recover` waits 10 min
         self.assertIn(self.opt(run, "--platform"), ("linux/arm64", "linux/amd64"))
         self.assertIn("--rm", run)
         self.assertEqual(self.pytest()["args"], ["-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"])
@@ -268,7 +276,7 @@ class TestRunLinuxScript(unittest.TestCase):
         self.assertFalse((inside / "scratch.txt").exists())
         self.assertIn("no ccbridge-tokaudit checkout", p.stderr)
 
-    def test_a_stopped_script_stops_the_container(self):
+    def stopped(self):
         p = subprocess.Popen([str(self.tree / "tests" / "run_linux.sh")], env=self.env(FAKE_HANG="1"), cwd="/",
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         try:
@@ -281,8 +289,18 @@ class TestRunLinuxScript(unittest.TestCase):
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
+
+    def test_a_stop_removes_the_snapshot_before_it_waits_for_docker(self):
+        """The wait takes 2 s; a caller may send SIGKILL after 1 s, and nothing would remove the sources then."""
+        self.stopped()
+        self.assertEqual((self.out / "stage-at-rm").read_text(), "")
+
+    def test_a_stopped_script_stops_the_container(self):
+        self.stopped()
         name = self.opt(self.calls("run")[0]["args"], "--name")
         self.assertEqual(self.calls("kill")[0]["args"], ["kill", name])
+        self.assertEqual(self.calls("rm")[0]["args"], ["rm", "-f", name])
+        self.assertFalse((self.out / "late-container").exists(), "created after the kill: it would run to its end")
         self.assertEqual(self.stages(), [])
 
     def test_a_snapshot_left_by_a_killed_run_is_removed_after_a_day(self):

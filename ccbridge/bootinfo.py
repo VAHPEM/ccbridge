@@ -15,6 +15,7 @@
 
 Every command runs by absolute path (a LaunchAgent's PATH is short), without a shell, with a timeout. Config keys
 are read with `cfg.get(key, DEFAULT)` from the constants below. Standard library only."""
+import contextlib
 import os
 import re
 import socket
@@ -47,7 +48,7 @@ _clock = time.monotonic          # the cache's clock (tests inject one)
 _now = time.time                 # wall clock: the year of `last`'s dates
 _listdir = os.listdir
 _cache = {"ts": None, "at": None}
-_mine = threading.local()       # .held: this thread is inside `update`
+_mine = threading.local()       # .held: this thread is inside `writes_nothing`
 
 
 def _run(argv, timeout=None):
@@ -197,16 +198,12 @@ def update(fn):
     """Read-modify-write of boot.json under `boot.lock`: `fn(d)` changes `d` in place (or returns a new dict).
     -> the dict written."""
     config.home().mkdir(parents=True, exist_ok=True)
-    with jobs.locked(_lock_path()):
-        _mine.held = True
-        try:
-            d = read()
-            out = fn(d)
-            d = d if out is None else out
-            jobs.write_json(path(), d)
-            return d
-        finally:
-            _mine.held = False
+    with jobs.locked(_lock_path()), writes_nothing():
+        d = read()
+        out = fn(d)
+        d = d if out is None else out
+        jobs.write_json(path(), d)
+        return d
 
 
 def record_boot(ts, clean):
@@ -233,6 +230,17 @@ def same_boot(a, b):
     `kern.boottime` by fractions of a second when it adjusts the clock; two real boots are never that close)."""
     a, b = _num(a), _num(b)
     return a is not None and b is not None and abs(a - b) < SAME_BOOT_S
+
+
+@contextlib.contextmanager
+def writes_nothing():
+    """On Linux any `ps` may record this boot's btime (`first_btime`); inside, this thread does not: a `--dry-run`, and
+    `update`, which holds the lock."""
+    was, _mine.held = getattr(_mine, "held", False), True
+    try:
+        yield
+    finally:
+        _mine.held = was
 
 
 def stable_boot(ts):

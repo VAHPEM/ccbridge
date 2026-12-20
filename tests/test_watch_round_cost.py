@@ -336,7 +336,8 @@ def test_the_kernel_start_is_the_one_ps_shows(home):
     h, m, s = start.split()[3].split(":")
     other = start.replace(f"{h}:{m}:{s}", f"{h}:{m}:{(int(s) + 1) % 60:02d}")
     assert watch_round.same(p.pid, other, now) is False
-    assert watch_round.same(1, start, now) is None                   # launchd: another user's
+    if sys.platform == "darwin":                                     # Linux's /proc answers for every user's
+        assert watch_round.same(1, start, now) is None               # launchd: another user's
     p.kill()
     p.wait()
     assert watch_round.same(p.pid, start, now) is False

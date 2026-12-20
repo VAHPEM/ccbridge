@@ -50,7 +50,8 @@ def listed(key):
 @contextlib.contextmanager
 def _close_lock(key):
     from . import termsess
-    p = termsess.term_dir() / f"close-{hashlib.sha256(str(key).encode()).hexdigest()[:16]}.lock"
+    digest = hashlib.sha256(str(key).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    p = termsess.term_dir() / f"close-{digest}.lock"
     fd = os.open(str(p), os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)

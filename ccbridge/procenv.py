@@ -4,21 +4,67 @@
 Standard library only."""
 import os
 import re
+import time
 
 from . import proctree
 
 USER_MANAGER = re.compile(r"^(?:\S*/)?systemd(?:\s+--\S+)*?\s+--user(?:\s|$)")
 
 
-def environ(pid):
-    """Linux: the NAME=value entries (bytes) of /proc/<pid>/environ; None = could not look (the rule: `listed`)."""
+AGAIN, STEP = 0.25, 0.004        # seconds: empty environments are read again for so long (a table's together), so often
+KTHREAD = 0x200000               # PF_KTHREAD
+
+
+def _raw(pid):
+    with open(f"{proctree.PROC}/{pid}/environ", "rb") as fh:
+        return fh.read()
+
+
+def _entries(raw):
+    return [x for x in raw.split(b"\0") if x]
+
+
+def _place(pid):
+    """Where the kernel recorded the (empty) environment of `pid`, whose environ file was read empty: an address. 0: not
+    yet, the process is in the middle of an exec (or it has entries by now, or stat cannot tell). None: it never will
+    (gone, a zombie, a kernel thread)."""
     try:
-        with open(f"{proctree.PROC}/{pid}/environ", "rb") as fh:
-            return [x for x in fh.read().split(b"\0") if x]
-    except (FileNotFoundError, ProcessLookupError, PermissionError):     # gone; or another user's, or hidden
-        return []
-    except OSError:
-        pass
+        with open(f"{proctree.PROC}/{pid}/stat", "rb") as fh:
+            f = fh.read().rpartition(b")")[2].split()
+        if f[0] in (b"Z", b"X") or int(f[6]) & KTHREAD:
+            return None
+        return int(f[47]) if f[47] == f[48] else 0                      # env_start, env_end
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    except (OSError, ValueError, IndexError):
+        return 0
+
+
+def _settle(pids):
+    """`pids`: processes whose environ file was read empty. That is also what a process in the middle of an exec shows:
+    `Popen` has returned, but the kernel has not recorded the new environment yet. Reads them again until each has
+    entries or is known to have none, all together for at most AGAIN seconds. -> {pid: (bytes, None = an error; sure)};
+    sure = no environment: empty again, with the same address recorded before and after."""
+    out, end = {pid: (b"", False) for pid in pids}, time.monotonic() + AGAIN
+    left = {pid: at for pid, at in ((pid, _place(pid)) for pid in pids) if at is not None}
+    while left and time.monotonic() < end:
+        time.sleep(STEP)
+        for pid, was in list(left.items()):
+            try:
+                raw = _raw(pid)
+            except OSError:
+                raw = None
+            at = None if raw is None or raw else _place(pid)
+            out[pid] = (raw, bool(at) and at == was)
+            if at is None or out[pid][1]:
+                del left[pid]
+            else:
+                left[pid] = at
+    return out
+
+
+def _unread(pid):
+    """`environs` of a process whose environ file gave an error other than gone / not permitted."""
     try:
         with open(f"{proctree.PROC}/{pid}/status", "rb") as fh:
             st = dict(ln.split(b":", 1) for ln in fh.read().splitlines() if b":" in ln)
@@ -30,29 +76,53 @@ def environ(pid):
     return [] if st.get(b"State", b"").split()[:1] == [b"Z"] or (uids and me not in uids) else None
 
 
+def environs(pids):
+    """Linux: {pid: the NAME=value entries (bytes) of /proc/<pid>/environ}; None = could not look (the rule: `listed`).
+    [] for an empty file only when it stays empty (`_settle`)."""
+    def look(pid):
+        try:
+            raw = _raw(pid)
+            return _entries(raw) if raw else b""                         # b"": an empty file
+        except (FileNotFoundError, ProcessLookupError, PermissionError):  # gone; or another user's, or hidden
+            return []
+        except OSError:
+            return _unread(pid)
+    out = {pid: look(pid) for pid in pids}
+    for pid, (raw, _) in _settle([pid for pid, env in out.items() if env == b""]).items():
+        env = _entries(raw) if raw is not None else look(pid)
+        out[pid] = [] if env == b"" else env
+    return out
+
+
+def environ(pid):
+    """`environs` of one process."""
+    return environs([pid])[pid]
+
+
 def whole(pid):
-    """Linux, for a rule that kills: the entries of /proc/<pid>/environ as `environ`, but [] only for a process that has
-    no environment. None: it could not be read (hidden, gone, any error) or the program wrote over it (bytes, no
-    entry)."""
+    """Linux, for a rule that kills: the entries of /proc/<pid>/environ as `environ`, but [] only for a process that
+    surely has no environment. None: it could not be read (hidden, gone, any error), the program wrote over it (bytes,
+    no entry), or it was empty and that did not settle (`_settle`: in the middle of an exec, a zombie)."""
     try:
-        with open(f"{proctree.PROC}/{pid}/environ", "rb") as fh:
-            raw = fh.read()
+        raw, sure = _raw(pid), False
     except OSError:
         return None
-    return [x for x in raw.split(b"\0") if x] or (None if raw else [])
+    if not raw:
+        raw, sure = _settle([pid])[pid]
+    return _entries(raw or b"") or ([] if sure else None)
 
 
 def listed(until=None):
     """Linux, every reader of environments -> (rows of a plain `ps`, {pid: `environ`}), the files read between two
     plain listings. An environment counts only for a process with the same start time in both, so the one listed is the
     one that was read. Empty: a process that ended meanwhile, another user's (it cannot carry our tag), one without an
-    environment (a zombie, an empty file), and one whose environment the kernel hides (EACCES / EPERM: a non-dumpable
-    process, also of ours: systemd's "(sd-pam)" of every login, ssh-agent). The last is a residual, as a platform
+    environment (a zombie, a file that stays empty), and one whose environment the kernel hides (EACCES / EPERM: a
+    non-dumpable process, also of ours: systemd's "(sd-pam)" of every login, ssh-agent). The last is a residual, as a platform
     binary's on macOS: such a process, once re-parented, is not found; were it "could not look", no pane on a Linux
     desktop would ever start again. Could not look = None: a start time that differs between the two (the number was
     reused), any other read error on a running process of ours; None for all of them: the second listing failed."""
     first = proctree._ps(proctree.PS_NOENV, until)
-    envs = {pid: environ(pid) for pid in first or ()}
+    envs = environs(first or ())
     again = proctree._ps(proctree.PS_NOENV, until) if first else None
     if again is None:
         return first, None
@@ -148,10 +218,11 @@ def cwds(pids=None):
 
 def args(pid):
     """Linux: (argv, {name: value}) of `pid` from /proc, None when its command line cannot be read or is empty."""
+    entries = environ(pid)                   # first: in the middle of an exec the command line is empty too
     try:
         with open(f"{proctree.PROC}/{pid}/cmdline", "rb") as fh:
             argv = fh.read().decode("utf-8", "replace").split("\0")[:-1]
     except OSError:
         return None
-    env = (x.decode("utf-8", "replace").partition("=") for x in environ(pid) or ())
+    env = (x.decode("utf-8", "replace").partition("=") for x in entries or ())
     return (argv, {k: v for k, sep, v in env if sep}) if argv else None

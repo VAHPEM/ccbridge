@@ -59,6 +59,16 @@ def wait_until(pred, timeout=10.0, step=0.02):
     return pred()
 
 
+def rewrite(path, text):
+    """Write `text` into the file `path` itself (the same inode when it exists), with a new mtime. Linux's file clock moves
+    every 1-10 ms only: a rewrite of the same size sooner than that looks like no change to whoever compares both."""
+    was = os.stat(path).st_mtime_ns if os.path.exists(path) else None
+    Path(path).write_text(text)
+    while os.stat(path).st_mtime_ns == was:
+        time.sleep(0.001)
+        Path(path).write_text(text)
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)

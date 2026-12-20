@@ -115,8 +115,8 @@ def _shed(pid, tag):
 def strays(dirs, since, spare=(), tag=None, spared=None):
     """-> ({pid: start} to kill: orphans inside the job's dirs, [(pid, start, command)] to list: the others). Never
     a dir that is $HOME, / or holds $HOME (a job run from ~ would claim every orphan); never an orphan that carries
-    another job's kill tag in its environment. `spared` (a list) gets those that only `_shed` saved from the kill and
-    whose system path keeps them out of the second list: the caller logs them, so that none goes unsaid."""
+    another job's kill tag in its environment. `spared` (a list) gets those that only `_shed` saved from the kill, also
+    one whose system path keeps it out of the second list: the caller logs them, so that none goes unsaid."""
     home = os.path.realpath(os.path.expanduser("~"))
     dirs = [d for d in (os.path.realpath(x) for x in dirs if x) if not _inside(home, [d])]
     if since is None:
@@ -136,12 +136,13 @@ def strays(dirs, since, spare=(), tag=None, spared=None):
         ours = bool(dirs) and own_group and pid in where and _inside(where[pid], dirs)
         if ours and _shed(pid, tag):
             kill[pid] = st
-        elif pid in where and _inside(where[pid], others):
+            continue
+        if pid in where and _inside(where[pid], others):
             continue                                        # another running job's: its own sweep decides
-        elif not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]:
-            listed.append((pid, st, cmd[:200]))
-        elif ours and spared is not None:
+        if ours and spared is not None:
             spared.append((pid, st, cmd[:200]))
+        if not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]:
+            listed.append((pid, st, cmd[:200]))
     return kill, listed
 
 

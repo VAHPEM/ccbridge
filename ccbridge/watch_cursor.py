@@ -61,7 +61,7 @@ class File(Memory):
         super().__init__()
         d = (home or config.home()) / "watch"
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        name = hashlib.sha256(ident.encode("utf-8")).hexdigest()[:24]
+        name = hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:24]
         self.path, self.lock, self.conv = d / f"{name}.json", d / f"{name}.lock", conv
         self.unsaved = set()                # printed by this process while the file could not be written
 

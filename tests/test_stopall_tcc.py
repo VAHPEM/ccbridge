@@ -4,6 +4,7 @@ the restart preview's merge runner label (plan stopall-1211 T4, items 5 and 6). 
 Hermetic: scratch CCBRIDGE_HOME, a fake utmctl script, faked job / pane / merge looks; no real pane, job or VM."""
 import json
 import os
+import shlex
 import stat
 import sys
 from pathlib import Path
@@ -23,7 +24,7 @@ def _utm(tmp, out_for):
     """A fake utmctl: per subcommand, what it prints on stderr; exit 0 always (as the real one on -1743)."""
     log = tmp / "utm.log"
     exe = tmp / "utmctl"
-    cases = "".join(f"{k}) printf '{v}' >&2;;\n" for k, v in out_for.items())
+    cases = "".join(f"{k}) printf {shlex.quote(v)} >&2;;\n" for k, v in out_for.items())
     exe.write_text(f"#!/bin/sh\necho \"$@\" >> {log}\ncase \"$1\" in\n{cases}esac\nexit 0\n")
     exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
     return str(exe), log

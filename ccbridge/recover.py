@@ -115,7 +115,12 @@ def _locked():
 
 
 def run(cfg=None, source="cli", dry_run=False):
-    """One pass. -> lines (empty when there is nothing to say)."""
+    """One pass. -> lines (empty when there is nothing to say). `dry_run`: no file is written."""
+    with bootinfo.writes_nothing() if dry_run else contextlib.nullcontext():
+        return _run(cfg, source, dry_run)
+
+
+def _run(cfg, source, dry_run):
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("recover_after_boot", True):
         return ["recover: off (config recover_after_boot)"] if source == "cli" else []

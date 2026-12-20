@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import ROOT, Base  # noqa: E402
 
 import no_real_terminal  # noqa: E402
+from mac_only import mac_only  # noqa: E402
 
 TESTS = Path(__file__).resolve().parent
 
@@ -29,6 +30,7 @@ class TestNoRealTerminal(Base):
         self.assertEqual(no_real_terminal.calls(log), ["osascript -e beep"])
         open(log, "w").close()                   # this test reached the shim on purpose: the guard is not tripped
 
+    @mac_only("Terminal windows")
     def test_no_real_terminal_cleanup_cli_reaches_only_the_shim(self):
         p = self.cc("cleanup", check=False)
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)

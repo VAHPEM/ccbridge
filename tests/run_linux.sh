@@ -47,11 +47,14 @@ mkdir -p "$HOME/.cache/ccbridge-linux" || die "cannot create $HOME/.cache/ccbrid
 find "$HOME/.cache/ccbridge-linux" -maxdepth 1 -type d -name 'run-*' -mmin +1440 -exec rm -rf {} + 2>/dev/null
 STAGE=$(mktemp -d "$HOME/.cache/ccbridge-linux/run-XXXXXX") || die "cannot create a folder for the snapshot"
 NAME="ccbridge-linux-$(basename "$STAGE")"
-CHILD=""
+CHILD="" RUN=""
 stop() {        # Ctrl-C / a kill: the container does not outlive this script
     trap '' INT TERM HUP
     docker kill "$NAME" >/dev/null 2>&1
     [ -n "$CHILD" ] && kill "$CHILD" 2>/dev/null
+    rm -rf "$STAGE"                     # before the wait below: a SIGKILL may follow this signal within a second
+    # stopped while docker was still creating it: there was nothing to kill above, and it appears a moment later
+    [ -n "$RUN" ] && for _ in 1 2 3 4 5 6; do docker rm -f "$NAME" >/dev/null 2>&1; sleep 0.3; done
     exit 130
 }
 trap 'rm -rf "$STAGE"' EXIT
@@ -119,9 +122,12 @@ export CCBRIDGE_MAST_SRC="$HOME/src/ccbridge-mast" CCBRIDGE_TOKAUDIT_SRC="$HOME/
 cd "$HOME/src/ccbridge"
 exec python3 -m pytest -q -p no:cacheprovider "$@"
 '
+# --add-host: ccbridge's "is the network up" (a DNS lookup) answers yes at once, as on a real machine; without it the
+# `recover` process of every board a test starts waits 10 minutes, and they fill the memory. Nothing listens there.
+RUN=1
 # --init: an ended orphan is reaped, as on a real machine; swap = memory: the cap is the whole cap
 docker run --rm --init --name "$NAME" --platform "$PLATFORM" --memory "$MEMORY" --memory-swap "$MEMORY" \
-    --cpus "$CPUS" --network none --security-opt no-new-privileges \
+    --cpus "$CPUS" --network none --add-host api.anthropic.com:127.0.0.1 --security-opt no-new-privileges \
     --mount "type=bind,source=$STAGE,target=/src,readonly" \
     "$IMAGE" /bin/bash -c "$INSIDE" run_linux "$@" & CHILD=$!
 wait "$CHILD"

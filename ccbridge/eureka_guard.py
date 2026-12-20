@@ -177,7 +177,7 @@ def _marker(real, pid=7):
     """The waiting marker of the Eureka `pid` of `real` (pane 7: the name it always had)."""
     from . import eureka_ids
     seed = os.path.realpath(real) + ("" if pid == eureka_ids.SHARED else "\0" + eureka_ids.norm(pid))
-    return _wait_dir() / (hashlib.sha256(seed.encode()).hexdigest()[:16] + ".json")
+    return _wait_dir() / (hashlib.sha256(seed.encode("utf-8", "surrogateescape")).hexdigest()[:16] + ".json")
 
 
 def wait_text(real, tid) -> str:

@@ -1304,48 +1304,78 @@ board over; panes started before keep their old attribution until reopened).
 
 ### Install on Linux (Kali, Debian)
 
-Nobody has followed these steps on a real Linux machine yet; they were written and checked on a Mac.
+Followed step by step in a Kali container (ARM64), with zsh and with bash (there steps 2 to 6), up to the board's
+answer at `http://127.0.0.1:8765/`. Not followed there: cloning from GitHub (the four `git clone` came from local copies, so access
+to those repositories was not checked), the login to Claude, and a desktop (`ccbridge term open` in a browser).
+Paste one block at a time and wait until it has ended.
 
-```bash
-# 1. Programs (procps: ps; xdg-utils: `term open`; rsync: `refresh-frozen`), then Claude Code and its login
-sudo apt install git python3 python3-venv procps xdg-utils rsync curl
-curl -fsSL https://claude.ai/install.sh | bash
-export PATH="$HOME/.local/bin:$PATH"                          # this shell: `claude` and `ccbridge` are in there
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc       # later shells (Kali; for bash, Debian's: ~/.bashrc)
-claude auth login
+1. Programs (`procps`: ps; `xdg-utils`: `term open`; `rsync`: `refresh-frozen`):
 
-# 2. ccbridge, its two plugins (the folders config `plugins` names), and ccbridge on PATH
-git clone https://github.com/VAHPEM/ccbridge.git ~/ccbridge
-git clone https://github.com/VAHPEM/ccbridge-mast.git ~/ccbridge-mast
-git clone https://github.com/VAHPEM/ccbridge-tokaudit.git ~/ccbridge-tokaudit
-mkdir -p ~/.local/bin
-ln -s ~/ccbridge/bin/ccbridge ~/.local/bin/ccbridge
+   ```bash
+   sudo apt update && sudo apt install -y git python3 python3-venv procps xdg-utils rsync curl
+   ```
 
-# 3. beacon's own Python environment, and the command ccbridge starts it with (config `beacon_python`)
-python3 -m venv ~/venvs/beacon
-~/venvs/beacon/bin/pip install 'mcp>=1.7,<3' python-dotenv paramiko
-mkdir -p ~/beacon-frozen
-printf '#!/bin/sh\nexec "$HOME/venvs/beacon/bin/python" -P "$@"\n' > ~/beacon-frozen/py
-chmod +x ~/beacon-frozen/py
+2. Claude Code. It goes to `~/.local/bin`, as `ccbridge` does in step 3, so that folder must be on PATH: in this shell and
+   in later ones (`~/.zshrc` on Kali; with bash, Debian's shell, write `~/.bashrc` instead):
 
-# 4. beacon's copy (config `beacon_home`), taken from a labhand checkout (config `frozen_source`)
-git clone https://github.com/VAHPEM/labhand.git ~/labhand
-ccbridge refresh-frozen
+   ```bash
+   curl -fsSL https://claude.ai/install.sh | bash
+   export PATH="$HOME/.local/bin:$PATH"
+   echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
+   ```
 
-# 5. Check, start the board, log the browser in to its Terminal tab
-ccbridge doctor
-ccbridge serve
-ccbridge term open
-```
+   Then its login, which asks questions:
+
+   ```bash
+   claude auth login
+   ```
+
+3. ccbridge, its two plugins (the folders config `plugins` names), and ccbridge on PATH:
+
+   ```bash
+   git clone https://github.com/VAHPEM/ccbridge.git ~/ccbridge
+   git clone https://github.com/VAHPEM/ccbridge-mast.git ~/ccbridge-mast
+   git clone https://github.com/VAHPEM/ccbridge-tokaudit.git ~/ccbridge-tokaudit
+   mkdir -p ~/.local/bin
+   ln -s ~/ccbridge/bin/ccbridge ~/.local/bin/ccbridge
+   ```
+
+4. beacon's own Python environment, and the command ccbridge starts it with (config `beacon_python`):
+
+   ```bash
+   python3 -m venv ~/venvs/beacon
+   ~/venvs/beacon/bin/pip install 'mcp>=1.7,<3' python-dotenv paramiko
+   mkdir -p ~/beacon-frozen
+   printf '#!/bin/sh\nexec "$HOME/venvs/beacon/bin/python" -P "$@"\n' > ~/beacon-frozen/py
+   chmod +x ~/beacon-frozen/py
+   ```
+
+5. beacon's copy (config `beacon_home`), taken from a labhand checkout (config `frozen_source`):
+
+   ```bash
+   git clone https://github.com/VAHPEM/labhand.git ~/labhand
+   ccbridge refresh-frozen
+   ```
+
+6. Check, start the board, log the browser in to its Terminal tab:
+
+   ```bash
+   ccbridge doctor
+   ccbridge serve
+   ccbridge term open
+   ```
 
 - **What beacon needs.** `mcp` is the one package beacon needs to supervise a task (its MCP server): with a Python that
   lacks it, `doctor` shows `No module named 'mcp'`. `python-dotenv` and `paramiko` are for the `labhand` copy beside it, which only
   beacon's VM check (`vm_check`) loads. `mcp` needs Python 3.10 or newer, the `-P` in `~/beacon-frozen/py` 3.11. The
   environment is its own because Debian's and Kali's `pip` refuses to install into the system's Python.
+- **Git needs your name** for the commits of a task: `git config --global user.name "..."` and `user.email`, if this machine
+  has none yet.
 - **`ccbridge doctor`** says `Mac only` for parts that do not exist on Linux, and names the command for a missing piece.
 - **After each login** run `ccbridge serve` yourself, then open `http://127.0.0.1:8765/`.
 - **Repo delete and forget** move to your Trash (`~/.local/share/Trash`), where a file manager can restore from. A folder
   on another disk than that Trash is refused.
+- **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **What does not exist on Linux:**
 

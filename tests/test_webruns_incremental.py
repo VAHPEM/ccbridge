@@ -19,6 +19,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+from term_helpers import rewrite  # noqa: E402
 from ccbridge import termalias, termctx, webcache, webparts, webread, webruns, websums, webterm, webusage  # noqa: E402
 
 KEPT = ((webread, "_cache"), (webparts, "_boards"), (webcache, "_lists"), (webusage, "_cache"), (webusage, "_panes"),
@@ -87,7 +88,7 @@ class World:
             tmp.write_text(json.dumps(doc))
             os.replace(tmp, path)
         else:                                         # in place: the folder's mtime stays
-            path.write_text(json.dumps(doc))
+            rewrite(path, json.dumps(doc))
 
     def edit(self, path, **kw):
         self.put(path, dict(json.loads(path.read_text()), **kw))
@@ -191,7 +192,7 @@ class World:
     def same_size_rewrite(self):
         p = self.home / "tasks" / self.task() / "task.json"
         d = json.loads(p.read_text())
-        p.write_text(json.dumps(dict(d, title=str(d.get("title"))[::-1])))
+        rewrite(p, json.dumps(dict(d, title=str(d.get("title"))[::-1])))
 
     def rewrite_graph(self):
         self.graph(self.task())
@@ -359,7 +360,7 @@ class TestSameAsFresh(Base):
         def run():
             return next(r for r in w.check("step")["runs"] if r["id"] == tid)
         before = run()
-        p.write_text(p.read_text().replace("abc", "cba"))                     # in place, the same size
+        rewrite(p, p.read_text().replace("abc", "cba"))                       # in place, the same size
         self.assertEqual(run()["title"], "cba")
         w.append(w.runs / tid / "sessions" / "s.jsonl", w.line(), w.result())
         grown = run()["tokens"]

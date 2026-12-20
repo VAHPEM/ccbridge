@@ -225,6 +225,8 @@ class Logger:
                              + [attribution()])
         now = time.time() if now is None else now
         op, ts = self.trig
+        if ts is not None and self.ended is not None:
+            ts = max(ts, self.ended)         # logged in whole seconds: an op just after the end can read as before it
         secs = (lambda x: "-" if x is None else str(max(0, int(round(now - x)))))
         return (f"trigger={op or NO_TRIGGER}; mode={'auto' if self.auto else 'manual'}; job_end_s={secs(self.ended)}; "
                 f"trigger_s={secs(ts)}; {attribution()}")

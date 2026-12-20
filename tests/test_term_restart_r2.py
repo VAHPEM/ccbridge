@@ -141,7 +141,7 @@ class TestHandoffTrusted(R2Base):
     def test_pane_handoff_trusted_read_checks(self):
         d = self.start(1)
         p = termhandoff.path(d)
-        ask = {"asked": time.time(), "nonce": "abc"}
+        ask = {"asked": time.time() - 1, "nonce": "abc"}        # Linux stamps a file with a clock up to 10 ms behind
         p.write_text(f"{termhandoff.MARK} abc -->\nGOOD\n")
         self.assertEqual(termhandoff.read(d, ask), "GOOD")
         os.utime(p, (ask["asked"] - 10, ask["asked"] - 10))

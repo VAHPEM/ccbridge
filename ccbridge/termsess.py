@@ -65,7 +65,8 @@ def term_dir():
 
 def pane_path(key, pane):
     """The pane's directory, not created."""
-    return term_dir() / hashlib.sha256(f"{key}\0{eureka_ids.norm(pane)}".encode()).hexdigest()[:16]
+    text = f"{key}\0{eureka_ids.norm(pane)}"              # a folder's name need not be UTF-8 (Linux)
+    return term_dir() / hashlib.sha256(text.encode("utf-8", "surrogateescape")).hexdigest()[:16]
 
 
 def pane_dir(key, pane):

@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 
-from . import config, pause
+from . import config, pause, pause_ollama
 
 LOCK, HOLD_BY = "pause-step.lock", pause.HOLD_BY
 GAP_S, OWED_GAP_S = 15.0, 60.0          # s between two steps one process starts: a hold to act on / work owed
@@ -30,6 +30,7 @@ def nudge(cfg=None, spawn=None):
     try:
         cfg = config.load() if cfg is None else cfg
         app, d = pause.app_hold(cfg), pause.read()
+        pause_ollama.nudge(cfg, app, d)         # a process of its own: a hanging Ollama never delays a step
         if app:
             due, gap = _live(cfg), GAP_S
         elif d["paused"] or stopall.stopped():
@@ -54,15 +55,20 @@ class Round:
 
 
 def _spawn():
-    """Detached as the merge runner: double fork, new session, no pipe, no session marker / kill tag / API key."""
+    detach("ccbridge.pause_step", "pause-step")
+
+
+def detach(module, stem):
+    """`python -m module`, its output in `<stem>.log`. Detached as the merge runner: double fork, new session, no pipe, no
+    session marker / kill tag / API key."""
     from . import ledgerio, mergeq, termlaunch
     drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + mergeq.GUARDED)
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     h = config.home()
-    with open(h / "pause-step.log", "ab") as log:
-        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", mergeq._DETACH, str(h / "pause-step.pid"),
-                              sys.executable, "-m", "ccbridge.pause_step"], cwd=str(h), stdin=subprocess.DEVNULL,
+    with open(h / f"{stem}.log", "ab") as log:
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", mergeq._DETACH, str(h / f"{stem}.pid"),
+                              sys.executable, "-m", module], cwd=str(h), stdin=subprocess.DEVNULL,
                              stdout=log, stderr=log, env=env, start_new_session=True)
         p.wait(timeout=60)
 

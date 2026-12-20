@@ -11,6 +11,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
+import ollama_guard  # noqa: E402
 import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
 
@@ -38,6 +39,9 @@ atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
 # never the real ~/.mast/audit (the Log tab's standalone Mast source): a folder that does not exist, here and in
 # children (a test of that source removes the variable and sets HOME)
 os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL), "no-mast-audit")
+# never the real Ollama (other projects measure with it): `pause_ollama` has none to ask, here and in children; a test
+# that wants one sets its own fake server's address. `ollama_guard` refuses its port to everything in this process
+os.environ["CCBRIDGE_OLLAMA_URL"] = "off"
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
 _REAL_TERM = term_guard.snapshot()
 _ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it is this run's
@@ -97,6 +101,15 @@ def _no_real_memory(request, monkeypatch):
         return
     from ccbridge import bootinfo
     monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg=None: (True, "test: the Mac's memory is not read"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_ollama(monkeypatch):
+    """A connection to Ollama's port is refused, and the test that tried it fails (also when its code swallowed that)."""
+    guard = ollama_guard.Guard(monkeypatch)
+    yield guard
+    if guard.tried:
+        pytest.fail(f"Ollama guard: this test tried to reach the real Ollama: {guard.tried}", pytrace=False)
 
 
 @pytest.fixture(autouse=True)

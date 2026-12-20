@@ -2,10 +2,12 @@
 """`ccbridge pause` and the hold while an app of config `pause_apps` is open (prior art: BOINC's `<exclusive_app>`).
 
 - **State** `<home>/pause.json` (0600; atomic writes under `pause.lock`; this module is its one writer) {"paused", "since",
-  "since_ts", "by", "words", "seq", "stopped": {kind: [entry]}, "owed", "app"}. An entry: {"item" (`stopall_parts`' own),
-  "name", "n" (the `seq` that listed it), "why" / "next_ts" after a start that failed}. Kinds: `KINDS` (what `pause`
+  "since_ts", "by", "words", "seq", "on_seq" (the `seq` that began this pause), "stopped": {kind: [entry]},
+  "owed", "app"}. An entry: {"item" (`stopall_parts`' own), "name", "n" (the `seq` that listed it), "why" / "next_ts"
+  after a start that failed}. Kinds: `KINDS` (what `pause`
   stopped) and "runs" (REQ background runs the app hold paused). "owed": a hold began, so what it queued is started
-  without an orchestrator (`pause_step`). "app": {"name", "path", "open", "since_ts", "seen_ts" (last seen open)}.
+  without an orchestrator (`pause_step`). "app": {"name", "path", "open", "since_ts", "open_ts" (opened, also
+  again in the quiet time), "seen_ts" (last seen open)}.
 - **`line()`** = why nothing new starts (None: free). Every start path asks it (docs/ARCHITECTURE.md "Pause" lists them):
   a task is queued with it (`orch_tasks._new_task_job`), a bare job / `req bg` start refused (`refuse`), no merge batch
   (`no_merge`, `stopall.cutting`), recover and the token audit wait. Panes, the board and VMs are never touched.
@@ -156,7 +158,7 @@ def app_hold(cfg=None):
                             f"for {_quiet_s(cfg) / 60:g} min")
             if a.get("path") != hit["path"]:    # another app of the list now holds
                 a = dict(a, name=str(hit.get("name") or hit["path"])[:80], path=hit["path"])
-            d["app"] = dict(a, open=True, seen_ts=at)
+            d["app"] = dict(a, open=True, seen_ts=at, open_ts=a.get("open_ts", a.get("since_ts")) if a.get("open") else t)
         elif a:
             a["open"] = False
             if not mine or t >= _until(a, cfg):
@@ -332,17 +334,19 @@ def _ended(p, kind, x, errs):
 
 
 def _pause(p, cfg, by, words):
-    from . import resources
+    from . import pause_ollama, resources
     was = []
 
     def on(d):
         was.append(d["paused"])
         if not d["paused"]:
             t = _now()
-            d.update(paused=True, since_ts=t, since=_iso(t), by=str(by), words=None)
+            d.update(paused=True, since_ts=t, since=_iso(t), by=str(by), words=None, on_seq=d["seq"] + 1)
         d.update(seq=d["seq"] + 1, owed=True, words=str(words)[:500] if words else d.get("words"))
     with resources.lock():                      # no start is between its check and its meta now: every one is seen
-        update(on)
+        d = update(on)
+    if not was[0]:                              # `pause on` again: a model loaded since is Ve's
+        pause_ollama.nudge(cfg, None, d, begin=True)    # a detached process: the loaded models leave the memory
     counts, errors, seen = dict.fromkeys(("jobs", "merge", "bg"), 0), [], set()
     for _ in range(2):                          # twice: a start that raced the first look
         found, errs = _find(p, cfg)

@@ -1007,6 +1007,11 @@ The same hold by itself while a program runs: `~/.ccbridge/config.json`
 executable's path; arguments are never read). It ends `pause_app_quiet_min` (10) minutes after the app was last open.
 Worker jobs already running go on; a merge batch goes back to the queue, REQ background runs pause and resume.
 
+Both also free the memory of the models loaded in the local Ollama (a running request ends first; the next request loads
+the model again): a pause once, when it begins; an app when it opens, and while it is open a model that comes back goes
+once it is unused for a minute. A model loaded during a pause or after the app was closed stays. The Log tab says which.
+`"pause_unload_models": false` turns it off; `pause status` and `pause on --dry-run` name the models.
+
 ## Single jobs (no beacon)
 
 `ccbridge run --cwd DIR --brief FILE` starts `claude -p` with stream-json output, permission mode

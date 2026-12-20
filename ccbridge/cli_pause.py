@@ -7,7 +7,7 @@ import math
 import sys
 import time
 
-from . import config, orchestrator, pause
+from . import config, orchestrator, pause, pause_ollama
 
 _sleep = time.sleep
 
@@ -151,11 +151,27 @@ def _failed_line(name, x, st):
     return f"{name}: not started yet: {x['why']}; {when}"
 
 
+def _models(text):
+    try:
+        return pause_ollama.lines(config.load(), text)
+    except (Exception, SystemExit) as e:  # noqa: BLE001 - the pause itself is shown without it
+        return [f"the loaded Ollama models are not known: {type(e).__name__}"]
+
+
+def _models_text(st):
+    if (st["app"] or {}).get("open"):
+        return "unloaded once it is idle: the Ollama model"
+    if st["held"]:                              # the quiet time after an app, or a pause by hand
+        return "not asked to unload now (only when a pause begins and while an app of pause_apps is open): the Ollama model"
+    return "a pause or an open app of pause_apps would unload the Ollama model"
+
+
 def cmd_pause(args):
     if args.what == "wait":
         return wait(args.max_min)
     if args.what == "status":
-        print("\n".join(_status_lines(pause.status())))
+        st = pause.status()
+        print("\n".join(_status_lines(st) + _models(_models_text(st))))
         return 0
     orchestrator.refuse_inside_worker()
     if args.what == "on":
@@ -163,6 +179,7 @@ def cmd_pause(args):
         c = res["counts"]
         lines = [f"{'would stop' if args.dry_run else 'stopped'}: {c['jobs']} job(s), {c['merge']} merge batch(es), "
                  f"{c['bg']} background run(s)"]
+        lines += _models("would unload: the Ollama model") if args.dry_run and not res["pause"]["paused"] else []
     else:
         res = pause.resume("cli", dry_run=args.dry_run)
         lines = [f"{'would start' if args.dry_run else 'started'} {x}" for x in res["started"]]

@@ -141,7 +141,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   (stripped; markers in `decisions.json`).
 
 ## Test
-- Check: `tests/run_suite.sh` (core, then plugin repos). ARCHITECTURE "Tests in full". Touched tests on `/usr/bin/python3` (3.9) too. Name targets run.
+- `tests/run_suite.sh` (core, plugins); Linux: `tests/run_linux.sh`. ARCHITECTURE: Tests in full. Touched tests: `/usr/bin/python3` (3.9) too. Name targets run.
 
 ## Git
-Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge` contents, keys or `.env`.
+Author commits as **Ve (VAHPEM) `<ve0912084386@gmail.com>`**, Claude only as `Co-Authored-By`. Ve pushes. Never commit `~/.ccbridge`, keys or `.env`.

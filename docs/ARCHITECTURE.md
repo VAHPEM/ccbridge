@@ -1125,7 +1125,12 @@ pane restart, board server and job tests (20 Dec 2026), not the whole suite and 
 `mac_only("<the Mac part>")` (`tests/mac_only.py`) skips a test off macOS, with that part as the reason: only for a test
 that runs a Mac-only part for real; one that fakes the Mac's program runs everywhere under `mac_branch(<modules>)`.
 Tests of panes, the board, jobs, locks, git and the merge queue are never skipped.
-Skipped there (20 Dec 2026, ARM64): REQ background runs, `sandbox-exec` (37); `--allow-mac`, labhand-mac (19); the
+Live on a Kali desktop (20 Dec 2026, ARM64 VM, Xfce on a virtual screen, not logged in at the screen, a real
+`systemd --user`, the suite's fake Claude Code, no plugins): a job's stray adopted by `systemd --user` was killed at the
+job's end, by `stop` and by `stop-all --yes`; programs without a kill tag that were open in the repository (Firefox,
+Chromium, which overwrites its environment, mousepad, qterminal with its children) kept pid and start time through all
+three; `gio trash --restore` put a deleted repo back; a repo on a tmpfs was refused and unchanged. Not seen: a GitHub clone, a Claude login, a real x86-64 machine.
+Skipped in the container (20 Dec 2026, ARM64): REQ background runs, `sandbox-exec` (37); `--allow-mac`, labhand-mac (19); the
 LaunchAgent (9); Terminal windows (6); Finder's Locked flag (3); `osascript` (1); `sysctl kern.boottime` (1). Not Mac-only,
 but missing in the container: a disk that ignores case (22), Google Chrome (3), beacon's checkout (3), a file's birth
 time (1).
@@ -1147,6 +1152,8 @@ Two ways, the same tests (fake claude/beacon, needs git):
   right after the parallel ones, with `python3 -m pytest tests -q --durations=30` and `/usr/bin/time` (load ~4-6).
   The time is the tests' subprocesses (each test runs `python -m ccbridge`, git, ps, the fake beacon and the ledger
   helper many times; 140-170 s of CPU), not waits; it was 366 s before the C6 work.
+- **On Linux:** `tests/run_linux.sh`, the core tests in a Kali container; what they do not cover there: the list right above
+  this section.
 - **Hermetic against what ccbridge / beacon set for their children**: `tests/conftest.py` (`tests/hermetic_env.py`) removes `CCBRIDGE_KILL_TAG`, every other `CCBRIDGE_*`, `BEACON_RUN` / `BEACON_WATCHDOG` / `CLAUDECODE`, `BEACON_CANDIDATE` / `BEACON_API_URL` / `BEACON_API_KEY(_FILE)`, the API keys and a beacon_home on PYTHONPATH before any test, so the suite passes as a verify or inside a worker (tests `tests/test_env_hermetic.py`: `test_env_hermetic_*`).
 - **Never the real homes**: config writes, pane state and Eureka state are refused under every home in
   `CCBRIDGE_TEST_FORBID_HOME` (config writes too: `config.refuse_forbidden_home`, one helper; `tests/term_guard.py`

@@ -1311,7 +1311,20 @@ board over; panes started before keep their old attribution until reopened).
 
 Followed step by step in a Kali container (ARM64), with zsh and with bash (there steps 2 to 6), up to the board's
 answer at `http://127.0.0.1:8765/`. Not followed there: cloning from GitHub (the four `git clone` came from local copies, so access
-to those repositories was not checked), the login to Claude, and a desktop (`ccbridge term open` in a browser).
+to those repositories was not checked) and the login to Claude. Seen on a Kali desktop (ARM64 virtual
+machine, Xfce on a virtual screen, not logged in at the screen, 20 Dec 2026, a test program in Claude Code's place,
+without the two plugins):
+
+- `ccbridge serve` from a desktop terminal: the board goes on after that terminal has ended; a shell pane whose host was
+  killed starts again;
+- `ccbridge term open`: with no browser running Firefox starts, logged in, and stays open when the terminal ends; with
+  Firefox running it opens a new tab;
+- a job's end, `ccbridge stop` and `ccbridge stop-all --yes` end the job's own processes; the editor, terminals and
+  browsers that were open in the repository stay;
+- a deleted repo comes back with `gio trash --restore`.
+
+Untested: a real x86-64 machine, cloning from GitHub, the login to Claude.
+
 Paste one block at a time and wait until it has ended.
 
 1. Programs (`procps`: ps; `xdg-utils`: `term open`; `rsync`: `refresh-frozen`):

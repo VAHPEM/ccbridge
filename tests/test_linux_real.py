@@ -7,6 +7,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -27,9 +28,10 @@ pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="ne
 LIMIT = 60
 
 # What a process is to ccbridge, as one JSON line appended to argv[2]: may it run the orchestrator's commands, and who
-# is it (argv[3]: a name it claims).
+# is it (argv[3]: a name it claims). Without HOME, ccbridge's home would be the user's real one (the password file's).
 PROBE = r"""
-import json, sys
+import json, os, sys
+os.environ.setdefault("HOME", os.path.dirname(sys.argv[2]))
 sys.path.insert(0, sys.argv[1])
 from ccbridge import orch_base, orch_ident
 try:
@@ -194,6 +196,27 @@ class TestPane(TermBase):
         self.assertFalse(jobs.pid_alive(tid[0]))
         self.assertIs(termsess.host_alive(st, d), False)
         self.starts_again(d, st)
+
+
+class TestSuite(unittest.TestCase):
+    def test_linux_real_start_of_the_suite_leaves_the_users_home_alone(self):
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
+            p = subprocess.run([sys.executable, "-c", "import conftest"], cwd=str(ROOT / "tests"), timeout=LIMIT,
+                               env=dict(env, HOME=home, PYTHONPATH=str(ROOT)), capture_output=True, text=True)
+            self.assertEqual((p.returncode, p.stderr), (0, ""))
+            self.assertEqual(os.listdir(home), [])
+
+    def test_linux_real_tests_without_a_home_of_their_own_leave_the_users_home_alone(self):
+        """A `ps` records the boot in ~/.ccbridge, a delete moves the repo's history to ~/.local/share/Trash."""
+        with tempfile.TemporaryDirectory() as home:
+            env = {k: v for k, v in os.environ.items() if not k.startswith(("CCBRIDGE_", "XDG_", "PYTEST_"))}
+            p = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                "tests/test_linux_port.py", "tests/test_linux_real.py", "tests/test_termalias_times.py", "-k",
+                                "TestRealLinux or TestKernel or TestJob or reuse_deleted_repo_keeps"], cwd=str(ROOT),
+                               timeout=4 * LIMIT, env=dict(env, HOME=home), capture_output=True, text=True)
+            self.assertEqual(p.returncode, 0, p.stdout[-3000:] + p.stderr[-1000:])
+            self.assertEqual(os.listdir(home), [])
 
 
 class TestKernel(unittest.TestCase):

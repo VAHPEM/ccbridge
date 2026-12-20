@@ -64,6 +64,21 @@ sys.exit(int(os.environ["FAKE_RC"]))
 """ % sys.executable
 
 
+def system_path(tmp):
+    """The system's programs without its docker: where one is installed, a test without the fake would reach it and build
+    a real image. -> a PATH."""
+    dirs = ("/usr/bin", "/bin")
+    if not any(os.path.lexists(os.path.join(d, "docker")) for d in dirs):
+        return ":".join(dirs)
+    links = tmp / "system"
+    links.mkdir()
+    for d in dirs:
+        for name in os.listdir(d):
+            if name != "docker" and not os.path.lexists(str(links / name)):
+                os.symlink(os.path.join(d, name), str(links / name))
+    return str(links)
+
+
 def write(path, text, mode=0o644):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -78,6 +93,7 @@ class TestRunLinuxScript(unittest.TestCase):
         self.home, self.out, self.bin = self.tmp / "home", self.tmp / "out", self.tmp / "bin"
         self.home.mkdir()
         self.out.mkdir()
+        self.system = system_path(self.tmp)
         write(self.bin / "docker", FAKE_DOCKER, 0o755)
         write(self.out / "cbin" / "python3", FAKE_PYTHON, 0o755)
         # a tree of its own: a test sees exactly the files it made
@@ -101,7 +117,7 @@ class TestRunLinuxScript(unittest.TestCase):
         return d
 
     def env(self, **extra):
-        return dict({"HOME": str(self.home), "PATH": f"{self.bin}:/usr/bin:/bin", "FAKE_OUT": str(self.out),
+        return dict({"HOME": str(self.home), "PATH": f"{self.bin}:{self.system}", "FAKE_OUT": str(self.out),
                      "CCBRIDGE_DOCKER_DIRS": str(self.tmp / "none")}, **extra)
 
     def run_it(self, *args, **extra):

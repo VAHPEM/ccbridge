@@ -16,6 +16,7 @@ import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
 
 _INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
+_START_HOME = os.path.realpath(os.path.expanduser("~/.ccbridge"))    # by $HOME; `term_guard` knows the password file's
 plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC: before the scrub, the real HOME
 hermetic_env.scrub(os.environ, sys.path)
 # the plugins come from the plugin checkouts, here and in every child (a user site through PYTHONUSERBASE)
@@ -52,9 +53,11 @@ import pytest  # noqa: E402
 def _outside_this_run():
     """P12: `refuse_inside_worker` refuses any process under a job runner (of any home), and a worker runs this suite
     under its own job: in this process the suite's own ancestors, session and group are not looked past (children a
-    test starts get no such boundary: real-process tests run detached)."""
-    from ccbridge import orch_base, proctree
-    plain = proctree._ps(proctree.PS_NOENV) or {}
+    test starts get no such boundary: real-process tests run detached). No test has set its own home yet: on Linux this
+    first `ps` would record the boot in the user's real ~/.ccbridge."""
+    from ccbridge import bootinfo, orch_base, proctree
+    with bootinfo.writes_nothing():
+        plain = proctree._ps(proctree.PS_NOENV) or {}
     chain, p = [], os.getppid()
     while p in plain and p > 1 and p not in chain:
         chain.append(p)
@@ -101,6 +104,22 @@ def _no_real_memory(request, monkeypatch):
         return
     from ccbridge import bootinfo
     monkeypatch.setattr(bootinfo, "memory_ok", lambda cfg=None: (True, "test: the Mac's memory is not read"))
+
+
+@pytest.fixture(autouse=True)
+def _no_real_boot_json(monkeypatch):
+    """Linux: any `ps` may record this boot (`bootinfo.first_btime`). From a test without a home of its own that would go
+    to the user's real ~/.ccbridge: refused (first_btime then takes the btime as it is)."""
+    if not sys.platform.startswith("linux"):
+        return
+    from ccbridge import bootinfo, config
+    real, update = term_guard.real_homes(_INHERITED_HOME) + [_START_HOME], bootinfo.update
+
+    def guarded(*a, **kw):
+        if os.path.realpath(config.home()) in real:
+            raise OSError("test: the real ~/.ccbridge/boot.json is not written")
+        return update(*a, **kw)
+    monkeypatch.setattr(bootinfo, "update", guarded)
 
 
 @pytest.fixture(autouse=True)

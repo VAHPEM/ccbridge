@@ -47,7 +47,8 @@ class TestRenameBoardTimes(AliasBase):
         def mover(p):
             os.rename(p, self.work / f"trashed-{time.time_ns()}")
             return "trash"
-        termdelete.delete(path, confirm_name=os.path.basename(path), mover=mover)
+        with mock.patch.dict(os.environ, {"HOME": str(self.tmp), "XDG_DATA_HOME": ""}):     # its history: never the real Trash
+            termdelete.delete(path, confirm_name=os.path.basename(path), mover=mover)
 
     # F01
     def test_rename_board_alias_timezone_change(self):

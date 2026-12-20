@@ -1834,3 +1834,39 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap:** a file rewritten in place with the same size within one tick of Linux's file clock (1-10 ms) keeps its mtime, so
   a cache rightly sees no change. **Now:** write as ccbridge does (new file, `os.replace`), or `term_helpers.rewrite`.
 - **Trap:** "this GET creates no file": the first `ps` of a boot writes `boot.json` there. Call `bootinfo.clock_shift()` first.
+
+## Linux: what a throw-away container hides about the suite
+- **Showed up (20 Dec 2026):** the first suite runs on a Kali machine in use left `~/.ccbridge/boot.json` and a history folder
+  in the user's Trash, and built an image with the docker installed there.
+- **Trap:** a test without a home of its own writes to the user's: any `ps` may record the boot, a delete moves the repo's
+  history to the Trash, and a child without HOME takes the home of the password file. **Now:** conftest's
+  `_no_real_boot_json`; a test that deletes sets HOME and `XDG_DATA_HOME`; `TestSuite` (`tests/test_linux_real.py`).
+- **Trap:** that guard's first version compared with the wrong value and refused nothing. **Rule:** see a guard refuse (its
+  test fails with the guard off), and look at the real home after a run.
+- **Trap:** a fake first on PATH does not hide the real program from a test that leaves the fake out. **Now:** `system_path`
+  (`tests/test_run_linux_script.py`), a PATH without docker.
+- **Trap:** a test that runs `watch --plan` (it starts the board) on the default port finds Ve's own board on the Mac; where
+  none runs it leaves one there. **Now:** a free `CCBRIDGE_GRAPH_PORT`, and the pid in `graph-server.pid` is ended.
+
+## Containers, a loaded model and a game (P73, P75, Dec 2026)
+- **Trap: a test container without a network.** Every board a test starts runs `recover`, which waits up to 10 minutes for
+  the network (`recover_net_wait_s`); these processes pile up, fill the memory, and the suite looks hung. **Now:**
+  `tests/run_linux.sh` keeps `--network none` and adds `--add-host api.anthropic.com:127.0.0.1`: the check
+  (`bootinfo.net_ok`) is only a DNS lookup, so it says yes at once. Nothing listens there.
+- **Trap: `colima start` starts more than your container.** Containers with a restart policy such as `unless-stopped` come
+  up with it: on 20 Dec another project's did. **Rule:** after `colima start` look at `docker ps` and at
+  `curl -s localhost:11434/api/ps` (is a model loaded in Ollama?). `colima stop` ends those containers too: ask their owner.
+- **Trap: a loaded model plus a game is too much for 16 GB.** 20 Dec: 5-8 % memory free when the game opened beside an idle
+  12B model; 3 minutes later the Mac was reset with the power button. The model is the SUSPECTED cause, not a proven one.
+  **Now:** `pause_ollama.py` unloads the models when a game opens or a pause begins (config `pause_unload_models`); tests:
+  `test_begin_game_unloads_every_model_once_one_line_each`, `test_begin_pause_on_starts_a_round_and_waits_for_nothing`.
+- **Trap: a limit that counts what ccbridge itself cut off.** A pause used up a REQ's session budget, and its job could not
+  start again (P74). **Now:** `jobtokens.mark_cut` notes the cut session in the job's `meta.json` (a pause, Stop all, a Mac
+  restart), `jobtokens.tally` leaves it out of the sessions; its dollars still count. Any other end counts as before
+  (`tests/test_req_cut_sessions.py`: `test_pause_cut_session_not_counted_its_dollars_are`).
+- **Trap: no way out of the merge queue.** `ccbridge merge` has `enqueue` and `status`, nothing that takes a task out; on
+  20 Dec an entry was removed by hand under the queue's lock. **Rule:** `merge enqueue` only when the suite may start at once:
+  the first one starts the runner. A `merge dequeue` is a parked idea (`ccbridge idea list`).
+- **Trap: a check that says no without saying why.** A `verify:` made of `grep -q` ended a candidate with exit 1 and no
+  output; the worker could only ask. **Rule:** every part of a verify prints what it misses. The skill
+  `ccbridge-orchestrate` says it where it shows the form: "print why it fails".

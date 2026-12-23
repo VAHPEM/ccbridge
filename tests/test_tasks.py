@@ -3,6 +3,7 @@
 worktrees for a second task on the same repo, the queue, finish (teardown, commit, merge)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -452,6 +453,49 @@ class TestLifecycleFixes(TaskBase):
         self.assertFalse((self.repo / ".mcp.json").exists())
         self.assertFalse(list(self.repo.glob("*.beacon-bak")))
         self.assertEqual(t.status(), "abandoned")
+
+    def _lose_workdir(self, worktree_mode):
+        """A wired task whose working folder is then deleted (as when it was a test's temporary folder)."""
+        env = {"FAKE_BEACON_SCENARIO": "ask"}
+        t, _ = self.new_task(None, env, "--worktree", worktree_mode)
+        self.tick(extra_env=env)
+        self.assertTrue(t.data["wired"])
+        shutil.rmtree(t.data["workdir"])
+        return t
+
+    def _end_without_workdir(self, t, *argv):
+        p = self.cc("task", *argv, check=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertNotIn("Traceback", p.stderr)
+        self.assertIn(f"working folder {t.data['workdir']} is gone: nothing was removed there", p.stdout)
+        self.assertNotIn("beacon wiring removed", p.stdout)
+        self.assertNotIn("work kept in worktree", p.stdout)
+        self.assertFalse(os.path.exists(t.data["workdir"]))
+        return p.stdout
+
+    def test_abandon_missing_workdir_of_a_worktree_task(self):
+        t = self._lose_workdir("yes")
+        before = git("for-each-ref", cwd=self.repo), git("status", "--porcelain", cwd=self.repo)
+        out = self._end_without_workdir(t, "abandon", t.id, "--why", "its folder was deleted")
+        self.assertIn(f"work on branch {t.data['branch']} not touched", out)
+        self.assertEqual((git("for-each-ref", cwd=self.repo), git("status", "--porcelain", cwd=self.repo)), before)
+        self.assertEqual(t.status(), "abandoned")
+        self.assertIn(f"task abandon {t.id}", t.p("decisions.md").read_text())
+
+    def test_abandon_missing_workdir_of_a_checkout_task(self):
+        t = self._lose_workdir("no")
+        self._end_without_workdir(t, "abandon", t.id, "--why", "its folder was deleted")
+        self.assertEqual(t.status(), "abandoned")
+
+    def test_abandon_missing_workdir_finish_no_commit_of_a_worktree_task(self):
+        t = self._lose_workdir("yes")
+        self._end_without_workdir(t, "finish", t.id, "--no-commit", "--force")
+        self.assertEqual(t.status(), "done")
+
+    def test_abandon_missing_workdir_finish_no_commit_of_a_checkout_task(self):
+        t = self._lose_workdir("no")
+        self._end_without_workdir(t, "finish", t.id, "--no-commit", "--force")
+        self.assertEqual(t.status(), "done")
 
     def test_abandon_finished_task_refused(self):
         """A finished task is merged: abandoning it would rewrite a merged task's record."""

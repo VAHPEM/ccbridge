@@ -68,11 +68,21 @@ def redundant_backup(path, bak):
     return None
 
 
+def folder_gone(wd):
+    """The task's working folder does not exist. None recorded, or the look failed: not gone."""
+    try:
+        return bool(wd) and not os.stat(wd)
+    except OSError as e:
+        return isinstance(e, (FileNotFoundError, NotADirectoryError))
+
+
 def teardown(cfg, t):
     """Remove beacon's wiring that this task added (never wiring that was there before), and the
     backups beacon made of the project's files. -> list of what changed."""
     d = t.data
     out = strip_mast(t)       # first: beacon's teardown then finds its files as its setup left them
+    if folder_gone(d.get("workdir")):     # nothing can run there, and nothing may run anywhere else in its place
+        return out + [f"working folder {d['workdir']} is gone: nothing was removed there"]
     if not d.get("wired") or d.get("pre_wired"):
         return out
     bhome, bpy = beacon_paths(cfg)
@@ -433,5 +443,7 @@ def abandon_task(t, cfg, why):
     t.note(f"abandoned: {why}")
     t.log_decision("task abandon", t.id, f"was={st}", why)
     d = t.data
+    if folder_gone(d.get("workdir")):
+        return out + [f"task {t.id} abandoned" + (f" (work on branch {d['branch']} not touched)" if d.get("worktree") else "")]
     keep = f"; work kept in worktree {d['workdir']} on branch {d['branch']}" if d.get("worktree") else ""
     return out + [f"task {t.id} abandoned (beacon wiring removed{keep})"]

@@ -55,8 +55,8 @@ class TermBase(unittest.TestCase):
 class TestPrompt(TermBase):
     def test_prompt_has_rules_and_facts(self):
         p = termlaunch.build_prompt(str(self.repo), 2)
-        for phrase in ("ccbridge orchestrator", "8 jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
-                       "watch --once", "in the background", "~/.ccbridge/reports/", "ccbridge-orchestrate",
+        for phrase in ("ccbridge orchestrator", "`max_parallel` jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
+                       "watch --once", "in the background", "no file", "ccbridge-orchestrate",
                        "never answer", "ve0912084386@gmail.com"):
             self.assertIn(phrase.lower(), p.lower(), phrase)
         self.assertIn("**myrepo**", p)
@@ -309,7 +309,7 @@ class TestChromeRules(TermBase):
     def test_skill_lessons_of_29_nov(self):
         skill = self.flat(self.SKILL.read_text())
         for phrase in ("a name not used before", "explicit rewrite", "started a task with an old spec",
-                       "After a Mac restart jobs show `lost`", "the worktree keeps the edits",
+                       "`lost` (a machine restart", "the worktree keeps the edits",
                        "`task continue <task> --note ...`", "re-run it with them idle",
                        "never relax the check","keeps its old model unless `--model` is passed",
                        "restarts the board after a merge that changed `ccbridge/*.py`", "`/login` sign-in"):

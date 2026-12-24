@@ -124,6 +124,20 @@ def link(repo, wt_path, names):
     return linked
 
 
+def would_link(repo, commit, names):
+    """The `names` (normalized) that `link` would symlink into a worktree still to be made at `commit`: there in the
+    checkout, untracked, not in the commit, their folder in it (a symlink needs its parent)."""
+    def held(name):
+        return git(["cat-file", "-e", f"{commit}:{name}"], repo, check=False).returncode == 0
+    out = []
+    for name in map(os.path.normpath, names):
+        up = os.path.dirname(name)
+        if (not os.path.isabs(name) and os.path.lexists(os.path.join(repo, name)) and not held(name)
+                and not tracked(repo, name) and (not up or held(up))):
+            out.append(name)
+    return out
+
+
 def unlink_links(wt_path, linked):
     for name in linked or []:
         p = os.path.join(wt_path, name)

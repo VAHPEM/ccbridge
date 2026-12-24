@@ -72,9 +72,9 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
 | `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
 | `untrusted.py` | who needs Mast; fail-closed gates |
-| `worker_sandbox.py` | worker settings; Terminal-secrets deny |
+| `worker_sandbox.py` `labcheck.py` | worker settings; deny; labhand |
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
-| `harness.py` | wired files; test snapshot filter |
+| `harness.py` | wired files, test snapshots |
 | `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |

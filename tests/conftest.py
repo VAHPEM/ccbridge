@@ -28,6 +28,9 @@ plugin_checkouts.setup(os.environ, _USER_BASE)
 # never the real ~/.claude: Claude Code's config dir is a temporary one (a test that needs its own sets it)
 os.environ["CLAUDE_CONFIG_DIR"] = tempfile.mkdtemp(prefix=hermetic_env.CLAUDE_PREFIX)
 atexit.register(shutil.rmtree, os.environ["CLAUDE_CONFIG_DIR"], True)
+# labhand is registered there, or every `--allow-labhand --no-mast` start is refused (`tests/test_labcheck.py` sets its own)
+with open(os.path.join(os.environ["CLAUDE_CONFIG_DIR"], ".claude.json"), "w") as _fh:
+    _fh.write('{"mcpServers": {"labhand": {"command": "/bin/true", "args": []}}}')
 from no_real_terminal import _no_real_terminal  # noqa: E402,F401  (osascript / open shims first on PATH; per-test guard)
 hermetic_env.AT_START = dict(os.environ), list(sys.path)   # what the tests start from (tests then set their own)
 hermetic_env.LOADED = sys.modules[__name__]   # a plugin's conftest reuses this module: the setup runs once per process

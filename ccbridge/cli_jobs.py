@@ -169,7 +169,7 @@ def cmd_beacon(args):
                                                         args.allow_labhand)
         fields["mast"] = orchestrator.check_mast(cfg, policy, args.allow_labhand,
                                                  "; ".join((rec or {}).get("reasons") or []) or "--mast")
-        untrusted.require_info(rec, fields["mast"])
+        untrusted.require_info(rec, fields["mast"], args.allow_labhand, project)
     except (OrchestratorError, untrusted.MastRefused) as e:     # ext.MastUnavailable too: plugin absent / broken
         raise UsageError(str(e))
     if rec:

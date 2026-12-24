@@ -6,7 +6,6 @@ import os
 import time
 
 from . import ab_experiment, billing, config, ext, jobs, ledgerio, pause, resources, stopall, tasks, untrusted, view
-from . import watch_round, worktree
 from .contract import beacon_prompt
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -15,14 +14,16 @@ from .orch_base import (
 )
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, names_store, orch_problems, orch_reqtasks, orch_trigger
+from . import eureka_pane, labcheck, names_store, orch_problems, orch_reqtasks, orch_trigger, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
 def _mast(t):
-    """A --mast task's start / continue: refused (OrchestratorError) when the Mast plugin is absent or broken."""
+    """A start / continue is refused: --mast, the plugin absent or broken; direct lab access, no labhand server."""
     if t.data.get("mast"):
-        _mast_hook(f"task {t.id} runs with Mast", None)
+        return _mast_hook(f"task {t.id} runs with Mast", None)
+    if why := labcheck.refusal(t.data.get("allow_labhand"), None, t.data.get("workdir")):
+        raise OrchestratorError(why)
 
 
 def _mast_hook(why, name, *a):
@@ -41,10 +42,9 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                 mast_auto=None, start=True, no_ab=False):
     """-> (task, list of lines describing what happened). `holds`: the exclusive resources its jobs hold.
     `allow_mac`: setup-project --allow-mac (the labhand-mac server); implies the hold `mac-desktop`.
-    `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up).
+    `task_id` / `extra`: an exact task id and extra task.json fields (a token-audit follow-up). `plan`: its plan's id.
     `mast_policy`: None = no Mast; "" = config `mast_policy`; else a policy path (needs `allow_labhand`).
     `mast_auto`: the automatic Mast decision (`untrusted.auto_decide`), kept in task.json and logged in decisions.md.
-    `plan`: the id of the plan this task belongs to (checked by the caller: `orch_plans.plan_of`).
     `req` / `after` / `base`: `task new --req / --after / --base` (`orch_reqtasks.on_create`).
     `start=False`: status `held` (no job, no queue place): `tick` never starts it, only `task continue` does.
     `no_ab`: `--no-ab`, never an arm of an A/B experiment (`ab_experiment` / `ab_experiments`, off by default)."""
@@ -85,6 +85,9 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     mode = mode if mode is not None else cfg["permission_mode"]
     with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
         use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
+        all_links, base_at = list(cfg["worktree_links"]) + list(links), rq["fields"].get("base_req_commit")
+        if no_lab := labcheck.refusal(allow_labhand, mast_info, top, use_wt, base_at, all_links):
+            raise OrchestratorError(no_lab)
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
         t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt,
@@ -106,8 +109,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         wt = os.path.join(config.expand(cfg["worktrees_dir"]), t.id)
         branch = f"ccbridge/{t.id}"
         try:
-            base_branch, base_commit, linked = worktree.create(top, wt, branch, list(cfg["worktree_links"]) + list(links),
-                                                             base=rq["fields"].get("base_req_commit"))
+            base_branch, base_commit, linked = worktree.create(top, wt, branch, all_links, base=base_at)
         except worktree.GitError as e:
             t.update(status="failed_to_start", error=str(e))
             raise OperationFailed(f"could not create the worktree: {e}")
@@ -138,7 +140,6 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     full = len(jobs.active_jobs()) >= cfg["max_parallel"]
     if full:
         _queue(t)
-    if full:
         lines.append(f"queued: {cfg['max_parallel']} job(s) already running (`ccbridge tick` starts it)")
     warn = _mast_hook(why_mast, "link_warning", mast_info, links, fields.get("linked", [])) if mast_info else []
     with kept_on_failure(warn):
@@ -339,8 +340,7 @@ def continue_task(t, cfg, note=None, window=True, accept_policy=False):
     if st in tasks.FINAL:
         raise OrchestratorError(f"task {t.id} is {st}")
     _mast(t)                     # FAIL CLOSED: a --mast task never continues without the plugin
-    why = orch_reqtasks.start_refusal(t.data)     # also checked under the start lock; here before any queueing
-    if why:
+    if why := orch_reqtasks.start_refusal(t.data):     # also checked under the start lock; here before any queueing
         raise OrchestratorError(why)
     try:
         s = ledger_state(cfg, t)

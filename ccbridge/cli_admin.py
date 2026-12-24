@@ -282,6 +282,8 @@ def cmd_doctor(args):
     _beacon_row(cfg, row)
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
+    from . import labcheck
+    row(*labcheck.doctor_row(cfg))
     from . import autostart_linux, boardserver
     try:
         if linux:

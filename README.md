@@ -177,9 +177,10 @@ ccbridge board                    # every task and job, and what needs the orche
   jobs hold: `ccbridge task new ... --hold windows-desktop` (comma lists, the flag may repeat; a name
   matches `[a-z0-9][a-z0-9-]*`, anything else is refused with exit 2). Well-known names:
   `windows-desktop` (the Windows interactive desktop: labhand `win_*` GUI tools, Frida with
-  `desktop=True`), `utm` (UTM power control, `labhand.utm`), `kali` (a long job that occupies Kali),
+  `desktop=True`), `utm` (the lab VMs' power control, `labhand.utm`), `kali` (a long job that occupies Kali),
   `mac-desktop` (the Mac's own desktop: mouse, keyboard, screen; labhand-mac tools, implied by
-  `--allow-mac`, below); any other name works the same. The holds are stored in `task.json` and shown by `task show` and `board`.
+  `--allow-mac`, below); any other name works the same. The lab's machines may be UTM machines on a Mac or libvirt domains on a Linux
+  host (`virsh`, labhand's `docs/LIBVIRT.md`); the names of the holds are the same for both, `utm` too. The holds are stored in `task.json` and shown by `task show` and `board`.
   A resource is held by a **live job** of a task that holds it (its runner alive, or a job still
   starting), never by a lock file: a job that ended however it ended (done, failed, stopped, lost, a
   killed runner, a reboot) holds nothing, and a job that ended needing the orchestrator holds nothing
@@ -1045,7 +1046,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `board` / `tick [--wait S]` | overview (header warns while a live job waits for the usage limit) / start queued tasks and wait until something new needs you (exit 3 = still running, nothing new) |
 | `run` / `resume` / `beacon` | single jobs |
 | `wait [JOB]` / `status [JOB]` / `digest [JOB]` / `result [JOB]` / `tail [JOB]` / `view [JOB] [-f]` / `window [JOB]` / `stop [JOB]` / `list` | jobs |
-| `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default: `labhand` beside the main checkout, else `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); refused inside a worker and while any job is live; `--dry-run` lists what would change |
+| `refresh-frozen [--dry-run] [--source DIR]` | copy `beacon/` and `labhand/` of `frozen_source` (default: `labhand` beside the main checkout, else `~/labhand`) into `beacon_home` (`rsync -a --exclude __pycache__`, no `--delete`) and write `<beacon_home>/FROZEN.json` (source, commit, dirty, time); make its `.env` / `.ssh_keys` links when missing or dead; refused inside a worker and while any job is live; `--dry-run` lists what would change |
 | `pause on [--ve-words W] [--dry-run]` / `pause off [--dry-run]` / `pause status` / `pause wait [--max-min N]` | pause all work until `off`, also over a restart (panes, board and VMs stay) / start it again / paused, held by an open app (`pause_apps`) or free / returns at once when free, else waits until the hold is over (exit 3 after `--max-min`); a worker's heavy script calls it between two items |
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
@@ -1191,7 +1192,8 @@ Environment overrides: `CCBRIDGE_HOME`, `CCBRIDGE_CLAUDE`, `CCBRIDGE_PERMISSION_
 Mast (`~/mast`) is a deterministic MCP gateway against instructions planted in what a hostile sample shows a worker;
 `--mast` puts it in front of a worker's lab tools. It turns on by itself for untrusted work (`--allow-labhand`, a lab
 hold, `--untrusted "<what>"`); opt out only with `--no-mast --why "<reason>"`. **Fail closed:** when Mast is required
-but cannot be set up, or the Mast plugin is absent or broken, the start is refused. The wiring, sandbox, taint
+but cannot be set up, or the Mast plugin is absent or broken, the start is refused. Opted out, `--allow-labhand` needs the
+`labhand` server registered for your user (Linux, step 6) or enabled in the folder the worker runs in: without one the start is refused, with the command to run. The wiring, sandbox, taint
 marking and repo-test mode live in the Mast plugin (`ccbridge_mast/`, its own PRIVATE repository `~/ccbridge-mast`,
 loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbridge-mast/README.md`.
 
@@ -1310,8 +1312,8 @@ board over; panes started before keep their old attribution until reopened).
 
 ### Install on Linux (Kali, Debian)
 
-Followed step by step in a Kali container (ARM64), with zsh and with bash (there steps 2 to 6), up to the board's
-answer at `http://127.0.0.1:8765/`. Not followed there: cloning from GitHub (the four `git clone` came from local copies, so access
+Followed step by step in a Kali container (ARM64), with zsh and with bash (there steps 2 to 5 and 7), up to the board's
+answer at `http://127.0.0.1:8765/`. Not followed there: step 6 (the lab), cloning from GitHub (the four `git clone` came from local copies, so access
 to those repositories was not checked) and the login to Claude. Seen on a Kali desktop (ARM64 virtual
 machine, Xfce on a virtual screen, not logged in at the screen, 20 Dec 2026, a test program in Claude Code's place,
 without the two plugins):
@@ -1377,7 +1379,28 @@ Paste one block at a time and wait until it has ended.
    ccbridge refresh-frozen
    ```
 
-6. Check, start the board, log the browser in to its Terminal tab:
+6. The lab, only for tasks that use its machines (`--allow-labhand`). labhand's settings and SSH key first (its README,
+   "Configure"), with the key in `~/labhand/.ssh_keys`:
+
+   ```bash
+   cp ~/labhand/.env.example ~/labhand/.env
+   mkdir -m 700 ~/labhand/.ssh_keys
+   ```
+
+   Then its Python environment, its registration as an MCP server of Claude Code for your user, and beacon's links to the
+   settings and the key (`refresh-frozen` makes them):
+
+   ```bash
+   python3 -m venv ~/venvs/lab
+   ~/venvs/lab/bin/pip install -e ~/labhand'[mcp]'
+   claude mcp add --scope user labhand -e LABHAND_ENV="$HOME/labhand/.env" -- "$HOME/venvs/lab/bin/labhand-mcp"
+   ccbridge refresh-frozen
+   ```
+
+   `ccbridge doctor`'s row `labhand` says what is missing, with the command that repairs it. On a Mac the registration is
+   the same.
+
+7. Check, start the board, log the browser in to its Terminal tab:
 
    ```bash
    ccbridge doctor
@@ -1385,7 +1408,7 @@ Paste one block at a time and wait until it has ended.
    ccbridge term open
    ```
 
-7. The board after every boot, by itself (a systemd user service, no root needed). The second command lets it start before
+8. The board after every boot, by itself (a systemd user service, no root needed). The second command lets it start before
    anyone has logged in (lingering); ccbridge never runs that one for you:
 
    ```bash
@@ -1468,7 +1491,8 @@ tested: `docs/desktop-app.md`.
   live (starting included) and holds the lock every job start takes from that check through the copy, so
   no job starts mid-copy; it runs `rsync -a --exclude __pycache__` for `beacon/` and `labhand/` (no
   `--delete`) and records the copied commit in `FROZEN.json` (`doctor` shows it); `~/beacon-frozen/.env` and `.ssh_keys` are symlinks to `~/labhand`'s, so the
-  copy finds the lab. A worker's own labhand MCP server is the user-scope one (`claude mcp list`) and
+  copy finds the lab: `refresh-frozen` makes them when missing or dead, and never replaces a real file or folder there.
+  A worker's own labhand MCP server is the user-scope one (`claude mcp list`) and
   never sees beacon-frozen: ccbridge keeps beacon_home off the worker's `PYTHONPATH`.
 - A stall (`lighthouse_exhausted`, `lighthouse_dry`, budgets, `max_sessions`) shows on `board` as
   "act as the lighthouse": the orchestrator adds a lead (`lead`) or reopens a node, then `task continue`.

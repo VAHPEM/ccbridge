@@ -14,7 +14,7 @@ import re
 import subprocess
 import sys
 
-from . import ext
+from . import ext, labcheck
 from .ext import MastRefused, MastUnavailable  # noqa: F401  (MastRefused: the one class every refusal shares)
 
 # Untrusted: `--allow-labhand` (lab tools on hostile samples), a lab hold (`kali`, `windows-desktop`, `utm`) or
@@ -78,10 +78,14 @@ def mast_info(v):
     raise MastRefused(f"the ccbridge-mast plugin's check hook returned {type(v).__name__}, not the Mast info")
 
 
-def require_info(rec, info):
-    """Defence in depth before a start: Mast required (`mast_auto.on`) but no Mast info -> MastRefused."""
+def require_info(rec, info, allow_labhand=False, cwd=None):
+    """Defence in depth before a start: Mast required (`mast_auto.on`) but no Mast info -> MastRefused; so is direct lab
+    access (`allow_labhand`, no Mast) when a worker in `cwd` would get no labhand server (`labcheck.refusal`)."""
     if (rec or {}).get("on") and not info:
         raise MastRefused("Mast is required but the start has no Mast info: refused")
+    why = labcheck.refusal(allow_labhand, info, cwd)
+    if why:
+        raise MastRefused(why)
 
 
 def task_text(t, text):

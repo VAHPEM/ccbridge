@@ -1597,6 +1597,11 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   run could type into a pane through its PTY host socket.
 - **Rule:** an allow-list for writes; deny app launch, AppleEvents, cron, `launchctl`, and `(remote unix-socket)`
   except DNS / syslog (`reqbg_proc` profile, `UNIX_OK`). A new sandbox rule states which of read / write / network it covers.
+- **Trap:** a read-only or hidden folder taken for a closed unix socket on Linux (bubblewrap).
+- **Showed up:** `connect()` works on a read-only mount; IBus listens in `~/.cache`; abstract names belong to the network
+  namespace, which a run shares; a datagram `socketpair()` can be pointed at another socket; io_uring passes seccomp.
+- **Rule:** refuse the socket family by seccomp (`reqbg_bwrap.bpf`), hide `/run` as the second lock. bwrap covers only what
+  exists at the start: make a missing secret folder first. Tests: `test_bwrap_escape_*`.
 - **Trap:** a pid-reuse test or demo that starts the stand-in process at once.
 - **Showed up:** `ps` start times have 1-second resolution; a stand-in started within the same second matched the
   original's pid + start identity (review demo F3 flaked 4 of 5).

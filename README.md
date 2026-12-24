@@ -1330,7 +1330,7 @@ Paste one block at a time and wait until it has ended.
 1. Programs (`procps`: ps; `xdg-utils`: `term open`; `rsync`: `refresh-frozen`):
 
    ```bash
-   sudo apt update && sudo apt install -y git python3 python3-venv procps xdg-utils rsync curl
+   sudo apt update && sudo apt install -y git python3 python3-venv procps xdg-utils rsync curl bubblewrap
    ```
 
 2. Claude Code. It goes to `~/.local/bin`, as `ccbridge` does in step 3, so that folder must be on PATH: in this shell and
@@ -1421,13 +1421,20 @@ Paste one block at a time and wait until it has ended.
   Without it, or while nobody is logged in to a desktop, there are none; those on the phone (`ntfy_topic`) still go out.
 - **Repo delete and forget** move to your Trash (`~/.local/share/Trash`), where a file manager can restore from. A folder
   on another disk than that Trash is refused.
+- **Background runs of a REQ** (`ccbridge req bg`) are sandboxed by bubblewrap (`/usr/bin/bwrap`). A run reads your files
+  but not `~/.ssh` or the board's login secret, and writes only to `/tmp`, `/var/tmp`, `~/.cache` and, in the ccbridge
+  home, `scratch/` (except `scratch/orchestrator/`) and `logs/`. It cannot reach the desktop, D-Bus, `systemd --user`,
+  Docker, libvirt, the ssh and gpg agents, tmux or any other unix socket, nor use `sudo`, `at` or `crontab`. **The network
+  stays open**, as on a Mac: the internet and what listens on this machine's ports (Ollama, the board), so a run could send
+  out what it can read. NVIDIA and AMD cards work. An empty `~/.ssh` is made if you have none, so that it can be hidden.
+  Without bubblewrap, or where the system refuses it user namespaces, a run does not start and the refusal says why;
+  `ccbridge doctor` tries a tiny run and shows the result.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **What does not exist on Linux:**
 
 - the notification at the end of each job (config `notify`);
 - windows that open for a job and close themselves: use the board or `ccbridge tail JOB`;
-- sandboxed background runs of a REQ: they need macOS's `sandbox-exec`, so their start is refused;
 - keeping the machine awake, `--allow-mac`, and API billing with the key from the Mac's Keychain.
 
 ## Third-party code

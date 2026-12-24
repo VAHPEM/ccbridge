@@ -58,7 +58,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `windows.py` | closes its Terminal windows |
 | `winstart.py` / `winprofile.py` | opens them (nothing typed) / profile check, failed starts |
 | `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; a REQ's plan; what its sleeping worker does |
-| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` `eureka_sleep.py` | API |
 | `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
@@ -94,7 +94,7 @@ orchestrator function: `orch_*`, re-exported, called as `orchestrator.X` (tests 
   time), no tag but its own; no env secret counts. Jobs are found by runner command line / session (`/bin/ps`), never env. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
   never read as instructions).
 - **Eureka's role goes by process ancestry** while its pane lives, never env.
-- **A REQ background run is sandboxed** (allow-list writes; no app launch, AppleEvents, unix sockets, `term/` reads) and refused by `refuse_inside_worker`; no `sandbox-exec`: start refused.
+- **A REQ background run is sandboxed** (allow-list writes; no apps, AppleEvents, unix sockets, `term/` reads) and refused by `refuse_inside_worker`; no sandbox: never run.
 - **Jobs started from a pane outlive it**, still refused by `refuse_inside_worker`. A pane's own `ccbridge watch` never blocks
   its restart; a restart re-arms it by first message (validated values only).
 - **The board LaunchAgent runs `ProcessType` Interactive.**

@@ -161,7 +161,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_reqitems.py` | Watch / board items of REQs and goals, split from `orch_reqtasks.py` (re-exported there): `_age`, `_q`, `pane_alive`, `nopane_reqs` (5 min also since the round closed a released pane), `_next_step`, `_done_line`, `_waiting`, `eureka_items`, `_goal_items`; calls `pane_alive` / `exhausted` / `_budget_text` through `orch_reqtasks` at call time (`_rt()`), so a patch of `orch_reqtasks.X` still reaches it. |
 | `ccbridge/orch_reqclose.py` | a canceled REQ's own open `--req` tasks (`task.json` `req`, status not in `tasks.FINAL`) abandoned: `abandon_req_tasks(cfg, rid, why)` (`req cancel`, after the REQ's transition: each through `orchestrator.abandon_task` with `<rid> canceled: <why>`, which stops a running job and keeps the worktree; a task that raises -> a `NOT abandoned` line, the others go on, the cancel stands, exit 0), `abandon_canceled(cfg)` (Factory `tick` / `watch`, after `release_waiting`: open `--req` tasks whose REQ is `canceled` -> abandoned with the REQ's recorded cancel reason; idempotent; an unreadable REQ (`req_gone`) and every other state skipped; `--after` tasks are `release_waiting`'s). Each task is first claimed once under its `task.lock` (`task.json` `reqclose_claim` = {pid, ts}, set only when not final and no live claim), never holding the flock across `abandon_task`; a concurrent cancel / tick round skips a claimed task, a failed abandon releases the claim for the next tick, a claim whose pid is dead or older than `CLAIM_MAX_AGE` (600 s, above the ~40 s worst-case stop) is ignored. Tests: `test_eureka_cancel.py` |
 | `ccbridge/cli_goals.py` / `cli_reqs.py` / `cli_ideas.py` | `cmd_goal_*`, `cmd_req_*` / `cmd_eureka_*`, `cmd_idea_*`: argparse results to `orchestrator.X`, one line per answer; writing handlers call `refuse_inside_worker` first. Tests: `test_eureka_cli.py` |
-| `ccbridge/orch_reqbg.py` / `reqbg_proc.py` / `reqbg_stopall.py` / `cli_reqbg.py` | REQ background runs (section "REQ background runs"): `orch_reqbg` the record (`bg.json`), gates, `start` / `control` / `listing`, history / log / watch lines (`lines`, `req:bg:<run>:<seq>` via `orch_reqitems`); `reqbg_proc` the detached spawn, the wrapper (`python -m ccbridge.reqbg_proc`) that records the exit, `look`, `stop_tree`; `reqbg_stopall` Stop all / Restart all's `bg` kind (runs by record, never as anonymous `proc` items); `cli_reqbg` `cmd_req_bg_*`. Tests: `tests/test_req_bg.py` |
+| `ccbridge/orch_reqbg.py` / `reqbg_proc.py` / `reqbg_bwrap.py` / `reqbg_stopall.py` / `cli_reqbg.py` | REQ background runs (section "REQ background runs"): `orch_reqbg` the record (`bg.json`), gates, `start` / `control` / `listing`, history / log / watch lines (`lines`, `req:bg:<run>:<seq>` via `orch_reqitems`); `reqbg_proc` the detached spawn, the wrapper (`python -m ccbridge.reqbg_proc`) that records the exit, `look`, `stop_tree`; `reqbg_bwrap` the Linux sandbox (bubblewrap); `reqbg_stopall` Stop all / Restart all's `bg` kind (runs by record, never as anonymous `proc` items); `cli_reqbg` `cmd_req_bg_*`. Tests: `tests/test_req_bg.py`, `tests/test_reqbg_bwrap.py` (Linux) |
 | `ccbridge/eureka_analyze.py` | Pure analysis (no file I/O, no clock): `parse_runs(text)` (ValueError "runs line N: ..."), `analyze(rule, runs)` -> the analysis.json dict (`rule_sha256` / `runs_sha256` = sha256 of canonical JSON, `canonical_sha256`; a caller hashing file bytes overwrites them), `bootstrap_ci(diffs, confidence, seed, n_boot=2000)` (percentile, `random.Random(seed)`), `suggest(primary, guardrails, n_ok, rule)` (one arm's verdict). Paired per-task means over shared tasks, sign-normalised by `direction`; `"<n>%"` min_effect / max_regression relative to the baseline arm's mean; guardrail with no paired data -> never adopt; runs of arms outside `rule.arms` ignored (named in `reasons`); duplicate (arm, task, run) -> ValueError; A/A (identical per-task primary values, or `rule.arms` casefold-equal) -> `aa: true`, never adopt. Sequential looks: `max_runs_per_arm` (default min_runs_per_arm) and `looks` (default `[max]`) validated; a rule with neither key has one final look at all data (no cut); else analysed at the largest look <= the smallest per-arm run count (lines), each arm cut to the same (task, run) cells (tasks every arm ran first, then run index; never line order), extras named in `reasons`; before the first look no per-arm verdict is reported; relative amounts against |baseline mean|, a zero baseline mean -> undefined (`min_effect` / guardrail `limit` null), never adopt; overflowing values -> ValueError (strict JSON out); `parse_runs` splits on `\n` / `\r\n` only; `look: {index (1-based, 0 = before the first look -> inconclusive), runs_per_arm, final}`; undecided at a non-final look -> `continue`; `method` other than "stats" -> ValueError. Extra per-arm keys in `primary.vs`: `min_effect` (absolute), `aa`. Tests: `tests/test_eureka_analyze.py` (A/A tests named `*aa*`, AST import guard `*stdlib*`, looks `*analysis_looks*`). |
 | `ccbridge/eureka_guard.py` | Worker wiring never in the Eureka pane's checkout (re-exported by `eureka_pane`). `guard_lock()` (<home>/eureka_guard.lock) around `create_task`'s `decide_worktree` + `tasks.new_task`, around `ensure_open`'s `wait_reason` + open, and over a bare `ccbridge beacon` job's wiring (`refuse_wiring`, `cli_jobs.cmd_beacon`). Checkouts compared by identity ((st_dev, st_ino)) of their git toplevel (`checkout_of` / `checkout_id`): `pane_listed(top)` = pane 7 listed under `top`, any `open_panes()` role.json repo, or a registered / open-REQ / waiting path of the same checkout; `wiring_blocker` = newest open `worktree: False` task of the checkout; `leftover_wiring` = `orch_finish.is_wired` files with no such task. Waiting marker <home>/eureka/pane_wait/<hash>.json {repo, task ("" = leftover), since}; the scheduler's round (`eureka_sched`) opens once neither holds (`retry_waiting`: direct callers); it and `wiring_items` (the Factory's `req:wiring`) drop a marker whose repo is gone or has no open REQ. Never edits wiring. Tests: `tests/test_eureka_pane.py` (`PaneGuardRound2`), `test_eureka_tasks.py`, `test_eureka_watch.py`. |
 | `ccbridge/eureka_ids.py` | Pane ids (G-13 "Sessions"): an int 0-7 as before or `e:<owner>` (owner `<repo-name>/p<1-6>` or `app:<name>`), the Eureka of one owner; several per repo. `norm` validates a pid before any path use (ints keep their dir names), `kind` ("eureka": 7 and every `e:`), `of_owner` (None -> `SHARED` = 7) / `owner_of_pid`, `closable` (the ids `termsess.forget` takes), `slug` (the owner's notes file `scratch/eureka/<name>/<slug>.md`, injective: readable part + 12 hex of its sha256), `label` (`CCBRIDGE_TERM_PANE` `<name>:eureka[:<owner>]`, a label only), `session_split` (sessions.json `<path>#<pid>`). role.json {"role", "repo", "owner" (absent = shared)} is trusted only in the dir named by its repo key and owner: `live(key, rp)`, `open_pids()` (listed: state.json), `pids_of(key)` (0-7 + each `e:` pid named by a role.json, started.json or sessions.json key whose dir (key, pid) exists, also stopped: rename / delete; a pane deleting its role.json still moves). No owner holds "#" (the sessions.json key separator). `eureka_pane` / `webterm_eureka` (`"owner"`) / `eureka_guard` (marker per pid) / `termrestart` take a pid; pane 7 is unchanged. An `e:` pane opens / restarts only once `gate_ready()` (wave 2 sets `eureka_role.KNOWS_OWNERS`; until then it would count as Factory), else 409; close always. Tests: `tests/test_eureka_ids.py`, `*owner*` in `tests/test_eureka_pane.py`. |
@@ -815,6 +815,46 @@ REQ, never a launchd job: a launchd job outlived `kill -9` (respawned), needed S
   `resume` / Restart all
   first try the profile (`reqbg_proc.preflight`); no `sandbox-exec` or a profile error refuses, nothing runs
   unconfined (the wrapper exits 127 the same way).
+- **The sandbox on Linux** (`reqbg_bwrap`; `reqbg_proc.popen` / `preflight` / `confined` choose by `proctree._linux()`):
+  `/usr/bin/bwrap`, the same limits or stricter. **Files:** `/` read-only, then writable binds in the profile's order
+  (temp, users' homes closed again, `~/.cache`, ccbridge homes closed again, `scratch/` and `logs/`,
+  `scratch/orchestrator/` closed). Stricter: only the run's own home is writable, not also the default `~/.ccbridge`;
+  `$TMPDIR` outside `/tmp` and `/var/tmp` is not honoured (the run's caller sets it) but unset. `term/` and `~/.ssh` lie
+  under an empty folder with mode 0000, the gate file under `/dev/null` on a mount without devices (EACCES). bwrap can only
+  cover what exists, so a start first makes a missing `term/`, `~/.ssh`, `~/.cache`, `scratch/orchestrator/`, `logs/`
+  (`create`); a trial (`probe`) makes nothing. Not covered: a default `~/.ccbridge` that first appears while a run of
+  another home lives. `HOME` is the caller's: a `.cache` under it that links elsewhere is not made writable.
+  **Ways out:** `/run` is an empty read-only tmpfs (session and system bus, `systemd --user`, Docker, containerd, libvirt,
+  snapd, agents, Wayland, PipeWire) with only the file `/etc/resolv.conf` points at and the marker
+  `/run/ccbridge-reqbg`. Sockets elsewhere (tmux and X11 in `/tmp`, IBus in `~/.cache`, abstract names, which the shared
+  network namespace leaves reachable) are refused by a seccomp filter written in `reqbg_bwrap.bpf` (x86-64, arm64; another
+  machine: refused): `socket()` only for IPv4, IPv6 and netlink; `socketpair()` only stream / seqpacket (a datagram pair can
+  be pointed at another socket); io_uring (it opens sockets unseen by seccomp) and the kernel keyrings EPERM; 32-bit and x32
+  calls kill the program. So what makes a unix socket for itself (Python's `multiprocessing.Manager`, a tmux of its own)
+  fails, as on macOS, where the connect does. Own pid namespace and `/proc` (no other process's environment, no signal to
+  one), IPC, UTS, cgroup; no capabilities, `no_new_privs` (sudo, pkexec, at, crontab gain nothing: `crontab` cannot open its
+  own table), no further user namespaces (no nested bwrap, no Chrome sandbox). `/dev` is bwrap's small one plus the
+  compute nodes of the GPUs (`GPUS`; macOS allows Metal too; no `/dev/kvm`, no `card*`, no `nvidia-modeset`).
+  **Network:** as the macOS profile: TCP / UDP open, the machine's own namespace (Ollama on localhost, the board's port,
+  whose login secret a run cannot read). The macOS residual risks above hold here too.
+  **Inside / outside:** `confined()` looks for the marker, which only root could make in the machine's own `/run`; it does
+  not depend on any home the environment names.
+  **Processes:** the recorded pid stays the wrapper, outside bwrap: wrapper -> bwrap -> bwrap (pid 1 of the namespace) ->
+  ARGV, all in the wrapper's session and, unless they leave it, its process group. pid 1 ignores a SIGTERM from outside,
+  so SIGTERM ends the run's own processes and the SIGKILL to what is left of the tree ends pid 1 and with it all others,
+  also those that left the session. A pid 1 forked while the stop listed the tree is in no list: `_sweep` then looks for
+  a bwrap in the wrapper's session until none is left (also when the wrapper itself was killed before). No
+  `--die-with-parent`: when ARGV ends, it would kill what `cmd &` left; now pid 1
+  stays in the session until the last one is gone, so `_linger` waits also for a `setsid` child. No `--new-session`: ARGV would
+  leave the group; there is no terminal to protect. A program killed by signal N is recorded as exit 128 + N (macOS: -N).
+  **Fail closed:** `preflight` is a real tiny run that looks from inside whether the limits hold (`probe`: marker, `/run`,
+  the home, `term/`, `~/.ssh`, the gate, unix sockets), so a bwrap that runs but confines nothing is refused as well;
+  no bwrap or no user namespaces (Ubuntu: AppArmor's profile `bwrap-userns-restrict` allows them to `/usr/bin/bwrap`) is
+  refused with bwrap's own words. `doctor` shows the same trial.
+  **Prior art:** from Claude Code's sandbox the read-only root with writable binds and the seccomp refusal of unix sockets
+  (its own runtime is not reused: a Node package and a prebuilt helper; here standard library only), from Flatpak the pid
+  namespace and the refusal of keyrings and socket families. Not theirs: Claude Code's network proxy, since the network
+  stays open here.
 - **States.** running, pausing / stopping (in flight), paused, stopped (final; `stopped_by` "Stop all": Restart all
   resumes it), ended (exit N). `list` adds gone (recorded live, pid + start time not there) and could not look (ps
   failed: never gone). pause / stop: SIGTERM to the tree and its group, SIGKILL after `stopall_bg.TERM_WAIT_S`,
@@ -1107,8 +1147,8 @@ One check decides: `proctree._linux()`. What macOS answers through `ps -E`, `sys
 how `ps` computes `lstart`). File times move in steps of 4-10 ms there, so an equal mtime alone does not say "unchanged"
 (`logread._sig`). A part that exists only on a Mac refuses in words or does nothing, never a traceback:
 the notice at a job's end (the runner), Terminal windows (`winstart`, `windows`),
-`caffeinate`, the Keychain (`billing`), launchd's jobs (`stopall_bg`), `--allow-mac`. A REQ background run is refused
-without `sandbox-exec` (fail closed). Delete and forget use the freedesktop.org home Trash (`termforget.linux_trash`:
+`caffeinate`, the Keychain (`billing`), launchd's jobs (`stopall_bg`), `--allow-mac`. A REQ background run is
+sandboxed by bubblewrap (`reqbg_bwrap`) and refused without it (fail closed). Delete and forget use the freedesktop.org home Trash (`termforget.linux_trash`:
 a rename, never copy and remove); `termguard` also refuses a folder that holds that Trash, and any folder directly
 under `/home`. An orphan's parent is pid 1 or the user's own `systemd --user` (`procenv.adopters`), which also is the
 parent of the whole login session: Stop all and pause climb from a kill-tagged process only through tagged ones
@@ -1155,7 +1195,8 @@ else stands first in every command line (`tests/run_linux.Dockerfile`). x86-64 w
 pane restart, board server and job tests (20 Dec 2026), not the whole suite and not on a real x86-64 machine.
 `mac_only("<the Mac part>")` (`tests/mac_only.py`) skips a test off macOS, with that part as the reason: only for a test
 that runs a Mac-only part for real; one that fakes the Mac's program runs everywhere under `mac_branch(<modules>)`.
-Tests of panes, the board, jobs, locks, git and the merge queue are never skipped.
+Tests of panes, the board, jobs, locks, git and the merge queue are never skipped. `run_sandbox` / `linux_sandbox`
+(`tests/run_sandbox.py`) skip a real background run on Linux only where bubblewrap cannot run, with its reason.
 Live on a Kali desktop (20 Dec 2026, ARM64 VM, Xfce on a virtual screen, not logged in at the screen, a real
 `systemd --user`, the suite's fake Claude Code, no plugins): a job's stray adopted by `systemd --user` was killed at the
 job's end, by `stop` and by `stop-all --yes`; programs without a kill tag that were open in the repository (Firefox,

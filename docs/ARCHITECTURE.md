@@ -458,7 +458,8 @@ without query strings, log file 0600; `term open`), `test_termlaunch.py` / `test
 `test_desktop_app_{window,login,install}.py` (the desktop app with a fake `gi`: `deskapp_fakes.py`),
 `test_term_r1_fixes.py` (R1 F3 / F5-F8 / N2), `test_term_real_home_guard.py` (L1: `tests/term_guard.py`, wired in
 `conftest.py`: `termsess` refuses the real home, a host a test leaves running is stopped and fails the test, a new
-entry in the real `~/.ccbridge/term` fails it), `test_web_terminal.py` (the page, node + fakes),
+entry in the real `~/.ccbridge/term` fails it, once), `test_term_guard_live.py` / `test_suite_guard_owner.py` (an entry
+whose recorded maker cannot be the suite's, the user's board or Claude Code, is one line at the end instead), `test_web_terminal.py` (the page, node + fakes),
 `test_term_vendor.py` (vendored files, hashes, globals, served paths), `test_term_csp.py` (policy + a headless
 Chrome render, skipped without Chrome), `test_term_e2e.py` (the real board server as its own process from this
 checkout on a free port, temp homes, a scratch git repo; HTTP + a stdlib WebSocket client: locked, `ccbridge term

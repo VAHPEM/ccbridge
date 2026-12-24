@@ -54,16 +54,14 @@ def _stop_panes(*paths):
 def _edit_sessions(edit):
     """Run `edit(data)` on `sessions.json` under its flock, writing it when changed. -> {key: value before (None:
     absent)} of the keys that changed."""
-    import fcntl
     from . import termlaunch
     d = tr.term_dir()
-    with open(d / "sessions.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    with termlaunch.sessions_lock(d):
         data = tr._sessions()
         before = dict(data)
         edit(data)
         if data != before:
-            termlaunch._write_json(d / "sessions.json", data)
+            termlaunch.write_sessions(d, data)
     return {k: before.get(k) for k in set(before) | set(data) if before.get(k) != data.get(k)}
 
 

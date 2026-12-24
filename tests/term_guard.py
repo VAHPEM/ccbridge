@@ -16,6 +16,17 @@
   at a double fork, so a detached child of this run has neither (review F1). Why this signal: the maker knows its
   own ancestry at that moment; the environment is what a leaking child drops, and repo key / path / time do not
   tell a test from the board.
+- `outsiders(plain)`: the second sure sign, for what a board or a Claude Code of the user makes: the processes that ran
+  when the suite started. What the suite forks has as ancestors only the suite, processes started later, and the
+  suite's own ancestors (an orphan goes to pid 1 or to a "child subreaper" above it, which is above the suite too).
+  So a maker that ran before is not the suite's. Nor is one whose nearest ancestor that ran before is not above the
+  suite, but only when that ancestor is known to start programs for its own user alone (`starts_for_user`: ccbridge,
+  Claude Code, a shell somebody types in). Any other program may start what others ask it to (`systemd --user`, a tmux
+  server, a terminal application), so the suite may have asked: nobody can tell, and that is a failure.
+  `sessions.json` / `sessions.lock` have such a record too (`termlaunch._record_owner`: sessions.owner.json, for
+  exactly that file: device, inode, mtime).
+- `Watch`: what conftest asks after each test: the new names to blame, each ONCE; the others are kept for one line
+  at the end of the run.
 - `Recorder`: wraps `termsess.start` for one test; `leftovers()` stops every host that test started and still runs
   (through its socket, then SIGKILL to host and child) and names them: conftest fails the test.
 Standard library only."""
@@ -24,6 +35,7 @@ import os
 import pwd
 import re
 import signal
+import stat
 import subprocess
 import time
 from pathlib import Path
@@ -51,6 +63,12 @@ def real_entries():
 
 def snapshot():
     """{name: (st_dev, st_ino)} of `real_entries`' names in the real `~/.ccbridge/term/`."""
+    return {n: i[:2] for n, i in look().items()}
+
+
+def look():
+    """{name: (st_dev, st_ino, more)}: `more` changes when the entry's record (`record_of`) may no longer be true of it:
+    the mtime of a file, (inode, mtime) of a pane dir's owner.json (the dir's own mtime changes in normal use)."""
     base, out = os.path.join(real_homes()[0], "term"), {}
     try:
         names = os.listdir(base)
@@ -62,7 +80,14 @@ def snapshot():
                 st = os.lstat(os.path.join(base, n))
             except OSError:
                 continue                         # gone again: nothing to blame
-            out[n] = (st.st_dev, st.st_ino)
+            more = st.st_mtime_ns
+            if stat.S_ISDIR(st.st_mode):
+                try:
+                    rec = os.lstat(os.path.join(base, n, "owner.json"))
+                    more = (rec.st_ino, rec.st_mtime_ns)
+                except OSError:
+                    more = None
+            out[n] = (st.st_dev, st.st_ino, more)
     return out
 
 
@@ -110,15 +135,75 @@ def host_of(d):
     return (pid, start) if isinstance(pid, int) and pid > 1 and isinstance(start, str) and start else None
 
 
-def new_entries(before, own):
+SHELL = re.compile(r"-?(ba|z|da|k|mk|fi|tc|c)?sh")
+TYPED_IN = re.compile(r"-[ils]+|--(login|interactive)")         # a shell with a script or `-c` may serve anybody
+PYTHON, CCBRIDGE = re.compile(r"python[\d.]*", re.I), re.compile(r"ccbridge(\.\w+)*")
+
+
+def starts_for_user(command):
+    """True when this command line is a program known to start others only for the user it belongs to: a program of
+    ccbridge (`python [flags] -m ccbridge...`: the board server, a pane's host, the app), Claude Code, a shell somebody
+    types in. Anything else, a path with spaces too: False (could not tell)."""
+    words = command.split()
+    if not words:
+        return False
+    name, args = os.path.basename(words[0]), words[1:]
+    if SHELL.fullmatch(name):
+        return all(TYPED_IN.fullmatch(w) for w in args)
+    if name == "node" and args:                                 # Claude Code from npm
+        return "/@anthropic-ai/claude-code/" in args[0] or os.path.basename(args[0]) == "claude"
+    if PYTHON.fullmatch(name):
+        while args and re.fullmatch(r"-[bBdEiIOPqsSuv]+", args[0]):      # flags without a value
+            args = args[1:]
+        return len(args) > 1 and args[0] == "-m" and bool(CCBRIDGE.fullmatch(args[1]))
+    return name == "claude"
+
+
+class Outsiders:
+    """`older`: {(pid, start)} that ran when the suite started, not the suite or below it; `above`: the pids of the
+    suite's ancestors; `known`: those of `older` that start programs for their user only (`starts_for_user`)."""
+
+    def __init__(self, older=(), above=(), known=()):
+        self.older, self.above, self.known = frozenset(older), frozenset(above), frozenset(known)
+
+    def made(self, chain):
+        """True when a process with this ancestry cannot be the suite's."""
+        chain = [tuple(x) for x in chain]
+        by = next((x for x in chain if x in self.older), None)       # who started it, or the maker itself
+        if by is None or by[0] <= 1:
+            return False
+        return by == chain[0] or by[0] not in self.above and by in self.known
+
+
+def outsiders(plain, me=None, suites=()):
+    """`Outsiders` from one `proctree._ps(PS_NOENV)`; empty (nobody is excused by it) when this process's chain up
+    to pid 1 is not whole in it. `suites`: pids another run of a suite started (`leftovers.marked`: a part that runs
+    beside this one, or left it behind): never the user's."""
+    me = os.getpid() if me is None else me
+    above, p = [], me
+    while p in (plain or {}) and p > 1 and p not in above:
+        above.append(p)
+        p = plain[p][0]
+    if not above or p != 1:
+        return Outsiders()
+    below, grew = {me}, True
+    while grew:
+        more = {q for q, row in plain.items() if row[0] in below} - below
+        below |= more
+        grew = bool(more)
+    older = {(q, row[2]): row[3] for q, row in plain.items() if q not in below and q not in suites}
+    return Outsiders(older, above[1:] + [1], {x for x, command in older.items() if starts_for_user(command)})
+
+
+def new_entries(before, own, out=Outsiders()):
     """The names in the real term dir since `before` (`snapshot()`) that this test run may have made. Not counted:
     a name whose (dev, inode) was there (a repo rename moved it), and a pane dir the live board made (`foreign`):
-    its owner.json (written before the dir appears, `termsess.pane_dir`) records a maker chain
+    its owner.json (written before the dir appears, `termsess.pane_dir`; sessions.*: sessions.owner.json) records a maker chain
     (`proctree.owner`) without `own` (`me()`) that holds the board server (recorded then, or `board_server`) or the host of a
     pane dir not counted (one there before, or the board's: a pane's shell descends from its host, which the
     host's double fork cut off from the board). Counted (could not tell is never "not ours"): no or a bad
     owner.json, a chain None (its maker's ps failed), a chain with neither (a detached child of this run: F1), any
-    other name (sessions.json, ...)."""
+    other name. `out`: `Outsiders`, the maker's chain says the same without a board."""
     known = set(before.values())
     base = os.path.join(real_homes()[0], "term")
     new = {n for n, ident in snapshot().items() if n not in before and ident not in known}
@@ -132,7 +217,7 @@ def new_entries(before, own):
         grew = False
         for n in sorted(new):
             d = os.path.join(base, n)
-            if foreign(d, own, boards):
+            if foreign(d, own, boards, out):
                 new.discard(n)
                 h = host_of(d)
                 if h:
@@ -141,24 +226,86 @@ def new_entries(before, own):
     return sorted(new)
 
 
-def foreign(d, own, boards):
-    """True only when `d`'s owner.json names a full chain without `own` (pid, start or None) that holds its
+def record_of(d):
+    """The maker's record of entry `d`: a pane dir's owner.json, or what sessions.owner.json says of this very
+    sessions.* file. None: there is none, or it is another file's."""
+    base, name = os.path.split(d)
+    try:
+        if not name.startswith("sessions."):
+            with open(os.path.join(d, "owner.json"), encoding="utf-8") as fh:
+                rec = json.load(fh)
+        else:
+            with open(os.path.join(base, "sessions.owner.json"), encoding="utf-8") as fh:
+                rec = json.load(fh)[name]
+            st = os.lstat(d)
+            if rec["id"] != [st.st_dev, st.st_ino, st.st_mtime_ns]:
+                return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return rec if isinstance(rec, dict) else None
+
+
+def foreign(d, own, boards, out=Outsiders()):
+    """True only when `d`'s record (`record_of`) names a full chain without `own` (pid, start or None) that holds its
     recorded "board" (`proctree.owner`: the board server named by graph-server.pid when the dir was made, so a
     board restart mid-suite changes nothing: review round 3) or one of `boards` ((pid, start): the board server
-    now, a board pane's host)."""
-    try:
-        with open(os.path.join(d, "owner.json"), encoding="utf-8") as fh:
-            rec = json.load(fh)
-        chain, board = rec.get("chain"), rec.get("board")
-    except (OSError, ValueError, UnicodeDecodeError, AttributeError):
-        return False
-    if not isinstance(chain, list) or not chain or not all(isinstance(x, list) and len(x) == 2 for x in chain):
+    now, a board pane's host), or that `out` knows. A board or host the suite itself runs under proves nothing by being
+    in the chain: it may have adopted an orphan of the suite (Linux: a child subreaper)."""
+    rec = record_of(d) or {}
+    chain, board = rec.get("chain"), rec.get("board")
+    if not isinstance(chain, list) or not chain or not all(
+            isinstance(x, list) and len(x) == 2 and type(x[0]) is int and isinstance(x[1], str) for x in chain):
         return False
     if any(x[0] == own[0] and (own[1] is None or x[1] == own[1]) for x in chain):
         return False
+    if out.made(chain):
+        return True
+    chain = [x for x in chain if x[0] not in out.above]
     if isinstance(board, list) and len(board) == 2 and isinstance(board[1], str) and board in chain:
         return True                              # the board server it ran under when made (survives a restart)
-    return any(isinstance(x[1], str) and (x[0], x[1]) in boards for x in chain)
+    return any((x[0], x[1]) in boards for x in chain)
+
+
+class Watch:
+    """The real term dir during one run: `check()` after each test."""
+    WAIT = 2.0      # the maker's record follows its file at once; so long is a name without one looked at again
+
+    def __init__(self, own, out=Outsiders()):
+        self.own, self.out, self.last = own, out, look()
+        self.before = {n: i[:2] for n, i in self.last.items()}
+        self.told, self.ignored = set(), set()
+
+    def check(self):
+        """-> the names this run may have made, each told once."""
+        if look() == self.last:                  # as after the last test, no file written since: no need to ask `ps`
+            return []
+        known, bad = set(self.before.values()), {}         # bad: {name: when its wait ends}
+        limit = time.monotonic() + 5 * self.WAIT           # names may join the wait, but not for ever
+        while True:
+            t, seen = time.monotonic(), look()
+            blamed = set(new_entries(self.before, self.own, self.out)) - self.told
+            after = look()
+            now = {n: i for n, i in seen.items() if after.get(n) == i}      # what that judged; the rest: once more
+            for n in blamed:
+                bad.setdefault(n, t + self.WAIT)
+            for n in set(bad) - blamed:
+                if n in now:                     # only a name still there can be cleared: one gone again stays blamed
+                    del bad[n]
+            if t >= limit or now == after and all(t >= end for end in bad.values()):
+                break
+            time.sleep(0.1)
+        bad = sorted(bad)
+        self.last = now
+        self.told.update(bad)
+        self.ignored |= {n for n, i in now.items() if n not in self.before and i[:2] not in known} - self.told
+        return bad
+
+    def line(self):
+        """The one line for the end of the run, or None."""
+        names = sorted(self.ignored - self.told)
+        n = len(names)
+        return n and (f"Terminal guard: {n} new entr{'y' if n == 1 else 'ies'} in the real ~/.ccbridge/term ignored, made "
+                      f"by the user's own board or Claude Code during the run: {', '.join(names)}") or None
 
 
 class Recorder:

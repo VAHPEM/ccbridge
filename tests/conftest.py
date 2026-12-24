@@ -56,8 +56,6 @@ term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the rea
 # ... and the suite's own ~/.ccbridge: a test without a ccbridge home of its own is refused, as in the real one
 _SUITE_CCB = os.path.join(_SUITE_HOME, ".ccbridge")
 os.environ[term_guard.ENV] += os.pathsep + _SUITE_CCB
-_REAL_TERM = term_guard.snapshot()
-_ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it is this run's
 
 import pytest  # noqa: E402
 
@@ -76,9 +74,11 @@ def _outside_this_run():
         p = plain[p][0]
     out = set(chain) | {p, os.getsid(0), os.getpgid(0)}
     orch_base.OUTSIDE = frozenset(x for x in out if x and x > 1)
+    return plain
 
 
-_outside_this_run()
+# the real term dir from here on; (pid, start) of this pytest: what its descendants make there is this run's
+_REAL_TERM = term_guard.Watch(term_guard.me(), term_guard.outsiders(_outside_this_run(), suites=leftovers.marked()))
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
@@ -86,6 +86,8 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if plugin_checkouts.MISSING and exitstatus != 0:
         for line in plugin_checkouts.MISSING.values():
             terminalreporter.write_line(line, red=True, bold=True)
+    if _REAL_TERM.line():
+        terminalreporter.write_line(_REAL_TERM.line())
     leftovers.pytest_terminal_summary(terminalreporter)
 
 
@@ -159,12 +161,13 @@ def _no_runs_writer(monkeypatch):
 @pytest.fixture(autouse=True)
 def _term_real_home_guard():
     """L1: no test leaves a pane host running (each host a test started is stopped, and the test fails), and no test
-    adds anything to the real `~/.ccbridge/term/` (the test fails loudly)."""
+    adds anything to the real `~/.ccbridge/term/` (the first test after which it is there fails loudly, once). What the
+    user's own board or Claude Code makes there meanwhile is one line at the end (`term_guard.Watch`)."""
     from ccbridge import termsess
     with term_guard.Recorder(termsess) as rec:
         yield
     left = rec.leftovers()
-    new = term_guard.new_entries(_REAL_TERM, _ME)   # the live board's own panes do not count (owner.json)
+    new = _REAL_TERM.check()
     if left or new:
         pytest.fail(f"Terminal guard (L1): pane hosts left running {left}; new entries in the real "
                     f"~/.ccbridge/term {sorted(new)}", pytrace=False)

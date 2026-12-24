@@ -281,9 +281,9 @@ class TestBoardRateLimitUnderLoad(RateLimitBase):
         pid = int(p.communicate(timeout=30)[0].split()[0])
         self.addCleanup(self._kill, pid)
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:          # the event: launchd adopted it (ppid 1)
+        while time.monotonic() < deadline:          # the event: its shell is gone, another process adopted it
             r = subprocess.run(["ps", "-o", "ppid=", "-p", str(pid)], capture_output=True, text=True)
-            if r.stdout.strip() == "1":
+            if r.stdout.strip() not in ("", str(p.pid)):
                 return pid
             time.sleep(0.05)
         self.fail(f"pid {pid} never became an orphan")

@@ -11,10 +11,10 @@ review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) o
 round meeting the threshold gets `review new <task> --since-review <rev>`. Every count is the task's OWN change: a
 merge of main brought into the task never counts (`review_delta`).
 
-The tree state is a git tree object: a copy of the worktree's index, `git add -A` into the copy (only changed files
+The tree state is a git tree object: a copy of the worktree's index, everything staged into the copy (only changed files
 are hashed: the copy keeps the index's stat data), `git write-tree`; never the real index. Cost per `tick` / `watch`
 round: one `git status` (stat only, `wt_sig`) per settled task. `<dossier>/review_need.json` keys it by (workdir,
-last job id and status, the index's mtime, that status + its paths' size / mtime): one `add -A` + one
+last job id and status, the index's mtime, that status + its paths' size / mtime): one staging + one
 `diff --numstat` per task state (a job, a commit, an edit); `merge enqueue` / `task finish` / `review skip` measure
 afresh."""
 import hashlib
@@ -119,13 +119,19 @@ def index_path(wd):
 
 
 def tree_of(wd, exclude=()):
-    """The working tree as a git tree object (wiring and `exclude` left out), the real index untouched. -> sha."""
+    """The working tree as a git tree object (wiring and `exclude` left out), the real index untouched. -> sha.
+    As `git add -A -- . <_skip>` would stage it; that exits 1 when a path to leave out is there and in .gitignore."""
     tmp = tempfile.mkdtemp(prefix="ccbneed.")
     try:
         idx = os.path.join(tmp, "index")
         if os.path.isfile(index_path(wd)):
             shutil.copyfile(index_path(wd), idx)
-        _git(["add", "-A", "--", ".", *_skip(exclude)], wd, idx)
+        if _git(["ls-files", "-z"], wd, idx):               # what git knows: changed, deleted
+            _git(["add", "-u", "--", ".", *_skip(exclude)], wd, idx)
+        new = _git(["ls-files", "-o", "--exclude-standard", "-z", "--", ".", *_skip(exclude)], wd, idx)
+        if new:             # a nested repo is listed as `sub/`; --replace: a file where a folder with a left-out path was
+            names = b"".join(n.rstrip(b"/") + b"\0" for n in new.split(b"\0") if n)
+            _git(["update-index", "--add", "--replace", "--remove", "-z", "--stdin"], wd, idx, data=names)
         return _git(["write-tree"], wd, idx).decode().strip()
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

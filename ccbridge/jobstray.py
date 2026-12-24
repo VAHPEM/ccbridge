@@ -4,7 +4,7 @@ tag; a platform binary's environment is hidden from `ps -E` anyway), in a sessio
 the daemon is re-parented to pid 1 before the runner's watch sees it. The process table then ties it to nothing.
 
 What ccbridge does about it (`jobkill.sweep`):
-- cwd      an orphan (ppid 1; Linux: or `procenv.adopters`) of this user that started at or after the job's child,
+- cwd      an orphan (ppid 1; Linux: or `procenv.adopters`, or the job's `jobkill.adopter`) of this user that started at or after the job's child,
            whose working directory is inside the job's directory (the child's cwd recorded by the watch, the job's
            `cwd`), is the job's: it is added to the identity-checked kill (pid + start time,
            `proctree.kill_found`), but only when it leads its process group or that group's leader is gone (its group
@@ -63,27 +63,31 @@ def cwds(pids=None):
     return res
 
 
-def orphans(since):
+def orphans(since, adopter=None):
     """-> [(pid, start text, command)] of this user's orphans (parent: `procenv.adopters`) started at or after `since`
-    (epoch)."""
+    (epoch). `adopter`: [pid, start] of one more process that takes orphans (`jobkill.adopter`), while it is still that one."""
     from . import procenv
     try:
         r, fix = proctree.steady(lambda: subprocess.run(
-            ["ps", "-A", "-ww", "-o", "pid=,uid=,ppid=,lstart=,command="], capture_output=True, text=True,
+            ["ps", "-A", "-ww", "-o", "pid=,uid=,ppid=,stat=,lstart=,command="], capture_output=True, text=True,
             errors="replace", timeout=10, stdin=subprocess.DEVNULL, env=dict(os.environ, LC_ALL="C")))
     except (OSError, subprocess.SubprocessError):
         return []
     me, out = os.getuid(), []
-    rows = [f for f in (ln.split(None, 8) for ln in r.stdout.splitlines())
-            if len(f) == 9 and all(x.isdigit() for x in f[:3])]
-    adopt = procenv.adopters({int(f[0]): (int(f[2]), f[8]) for f in rows})
+    rows = [f for f in (ln.split(None, 9) for ln in r.stdout.splitlines())
+            if len(f) == 10 and all(x.isdigit() for x in f[:3])]
+    adopt = procenv.adopters({int(f[0]): (int(f[2]), f[9]) for f in rows})
+    if adopter:
+        adopt |= {int(f[0]) for f in rows if [int(f[0]), fix(f[4:9])] == list(adopter)}
     for f in rows:
         if int(f[1]) != me or int(f[2]) not in adopt or int(f[0]) in adopt:
             continue
-        st = fix(f[3:8])
+        if f[3].startswith("Z"):        # dead, its parent never reaped it: nothing is left running
+            continue
+        st = fix(f[4:9])
         e = epoch(st)
         if e is not None and since is not None and e >= since and int(f[0]) not in (os.getpid(), 1):
-            out.append((int(f[0]), st, f[8]))
+            out.append((int(f[0]), st, f[9]))
     return out
 
 
@@ -112,7 +116,7 @@ def _shed(pid, tag):
     return env is not None and (not env or tag in proctree._var_tags(env))
 
 
-def strays(dirs, since, spare=(), tag=None, spared=None):
+def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None):
     """-> ({pid: start} to kill: orphans inside the job's dirs, [(pid, start, command)] to list: the others). Never
     a dir that is $HOME, / or holds $HOME (a job run from ~ would claim every orphan); never an orphan that carries
     another job's kill tag in its environment. `spared` (a list) gets those that only `_shed` saved from the kill, also
@@ -121,7 +125,7 @@ def strays(dirs, since, spare=(), tag=None, spared=None):
     dirs = [d for d in (os.path.realpath(x) for x in dirs if x) if not _inside(home, [d])]
     if since is None:
         return {}, []
-    found = [o for o in orphans(since) if o[0] not in spare and not any(s in o[2] for s in OWN)]
+    found = [o for o in orphans(since, adopter) if o[0] not in spare and not any(s in o[2] for s in OWN)]
     if not found:
         return {}, []
     table = proctree.ps_table() or {}

@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from a_shell import NAME, SHELL
 from term_helpers import ServerBase, TermBase
 
 from ccbridge import cli_parser, termauth
@@ -409,6 +410,9 @@ class Texts(unittest.TestCase):
         self.assertTrue("cookie (`termauth`, 30 days, renewed" in arch)
 
 
+NO_RC = ["-f"] if NAME == "zsh" else []       # bash and sh read no startup file for `-c`; their -f means no globbing
+
+
 class OpenCmd(TermBase):
     def test_text_open_cmd_home_as_tilde(self):
         with mock.patch.dict(os.environ, {"HOME": str(ROOT.parent)}):
@@ -430,9 +434,9 @@ class OpenCmd(TermBase):
         with mock.patch.dict(os.environ, {"HOME": str(ROOT.parent)}):
             cmd = termauth.open_cmd()
         env = {"HOME": str(ROOT.parent), "PATH": "/usr/bin:/bin", "CCBRIDGE_HOME": os.environ["CCBRIDGE_HOME"]}
-        self.assertNotEqual(subprocess.run(["/bin/zsh", "-f", "-c", "command -v ccbridge"], env=env,
+        self.assertNotEqual(subprocess.run([SHELL, *NO_RC, "-c", "command -v ccbridge"], env=env,
                                            capture_output=True).returncode, 0)
-        p = subprocess.run(["/bin/zsh", "-f", "-c", cmd + " --help"], env=env, capture_output=True, text=True,
+        p = subprocess.run([SHELL, *NO_RC, "-c", cmd + " --help"], env=env, capture_output=True, text=True,
                            timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr[-800:])
         self.assertIn("--rotate", p.stdout)

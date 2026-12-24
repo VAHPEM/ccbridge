@@ -357,7 +357,7 @@ class TestApiBillingEnvEureka(FakeMixin, TermBase):
         """F2: a Keychain read that never answers (a locked Keychain's dialog) is cut well inside the starter's wait:
         the pane starts on the subscription, its state says why."""
         sec = self.tmp / "security-hangs"
-        sec.write_text("#!/bin/sh\nsleep 60\n")
+        sec.write_text("#!/bin/sh\nexec sleep 60\n")
         sec.chmod(0o755)
         (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
         t0 = time.time()

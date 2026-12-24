@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import detach  # noqa: E402
 from test_eureka_tasks import EurekaBase  # noqa: E402
 from test_tasks import ROOT  # noqa: E402
 
@@ -277,7 +278,7 @@ class TestAb(EurekaBase):
         def paused(cfg):                                            # pane A has read the file, not yet written it
             cfg = real(cfg)
             if not other:
-                p = subprocess.Popen([sys.executable, "-c", AB_OFF], env=self.env, cwd=str(ROOT), text=True,
+                p = subprocess.Popen([*detach.PREFIX, sys.executable, "-c", AB_OFF], env=self.env, cwd=str(ROOT), text=True,
                                      stdout=subprocess.PIPE)
                 other.append(p)
                 self.assertEqual(p.stdout.readline(), "asks config.lock\n")

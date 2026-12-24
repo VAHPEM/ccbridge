@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlsplit
 
+import detach          # `term open` refuses what descends from a job: this test may run inside one
+from a_shell import SHELL
 from term_helpers import WSClient, free_port, stop_all_hosts, wait_until
 
 OPEN = f"{Path(__file__).resolve().parent.parent / 'bin' / 'ccbridge'} term open"   # the server's HOME is a temp one
@@ -34,14 +36,14 @@ class TestTermE2E(unittest.TestCase):
         self.repo = self.tmp / "e2erepo"
         for d in (self.home / "tasks" / "t-e2e", self.home / "jobs", self.uhome, self.runs / "t-e2e", self.repo):
             d.mkdir(parents=True)
-        for rc in (".zshenv", ".zprofile", ".zshrc", ".zlogin"):        # no rc of Ve's, no zsh new-user wizard
+        for rc in (".zshenv", ".zprofile", ".zshrc", ".zlogin", ".bash_profile"):        # no rc of Ve's, no zsh new-user wizard
             (self.uhome / rc).write_text("")
         subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
         (self.home / "tasks" / "t-e2e" / "task.json").write_text(json.dumps({
             "id": "t-e2e", "title": "e2e", "status": "new", "jobs": [], "created_ts": 1_700_000_010,
             "updated": "2026-11-28T10:00:00+0100", "repo": str(self.repo), "beacon_run": str(self.runs / "t-e2e")}))
         env = {k: v for k, v in os.environ.items() if not k.startswith("CCBRIDGE_")}
-        env.update(CCBRIDGE_HOME=str(self.home), HOME=str(self.uhome), SHELL="/bin/zsh", LANG="en_US.UTF-8")
+        env.update(CCBRIDGE_HOME=str(self.home), HOME=str(self.uhome), SHELL=SHELL, LANG="en_US.UTF-8")
         env.pop("PYTHONPATH", None)
         env.pop("ZDOTDIR", None)
         self.env = {k: v for k, v in env.items() if not k.startswith(("BEACON", "CLAUDE"))}
@@ -100,7 +102,7 @@ class TestTermE2E(unittest.TestCase):
         return ws
 
     def term_open(self, *extra):
-        p = subprocess.run([sys.executable, "-m", "ccbridge", "term", "open", "--print", "--port", str(self.port),
+        p = subprocess.run([*detach.PREFIX, sys.executable, "-m", "ccbridge", "term", "open", "--print", "--port", str(self.port),
                             *extra], cwd=str(ROOT), env=self.env, capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(p.returncode, 0, p.stderr)
         url = urlsplit(p.stdout.splitlines()[0])
@@ -154,7 +156,7 @@ class TestTermE2E(unittest.TestCase):
         self.assertEqual(len(states), 1)
         child = json.loads(states[0].read_text())["child_pid"]
         cmd = subprocess.run(["ps", "-o", "command=", "-p", str(child)], capture_output=True, text=True).stdout
-        self.assertEqual(cmd.split(), ["/bin/zsh", "-l"])                     # termlaunch's pane 0: login shell
+        self.assertEqual(cmd.split(), [SHELL, "-l"])                     # termlaunch's pane 0: login shell
         ws = self.attach(key, token)
         marker = f"e2e-{random.randint(10_000, 99_999)}"
         # the typed line holds `$((6*7))`; only the shell's output holds "-42": read back what the shell ran

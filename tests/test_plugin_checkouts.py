@@ -73,7 +73,9 @@ class TestPluginCheckout(CheckoutBase):
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=60)
         self.assertEqual(p.returncode, 0, p.stdout)
         self.assertEqual(p.stdout.split(), [os.path.join(pkg_dir(n), "__init__.py") for n in ("mast", "tokaudit")])
-        p = subprocess.run([str(ROOT / "bin" / "ccbridge"), "doctor"], cwd=str(self.tmp), env=dict(os.environ),
+        fake = str(ROOT / "tests" / "fake_claude.py")            # doctor asks it for its version and login
+        p = subprocess.run([str(ROOT / "bin" / "ccbridge"), "doctor"], cwd=str(self.tmp),
+                           env=dict(os.environ, CCBRIDGE_CLAUDE=fake),
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
         rows = [ln for ln in p.stdout.splitlines() if "plugin:" in ln]
         self.assertEqual(rows, [f"OK   mast plugin: from {plugin_checkouts.PATHS['mast']}",

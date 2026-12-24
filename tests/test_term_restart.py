@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from a_shell import NAME, SHELL
 from term_helpers import PATH, ROOT, TermBase, alive, key_of, wait_until
 from test_web_board import term_src
 
@@ -256,9 +257,9 @@ class TestRestartWaits(RestartBase):
         before = self.watch_pids()
         bg = ""
         for c in commands:
-            line = (f"source /x/shell-snapshots/snapshot-zsh-1.sh 2>/dev/null || true && eval {shlex.quote(c)} "
+            line = (f"source /x/shell-snapshots/snapshot-{NAME}-1.sh 2>/dev/null || true && eval {shlex.quote(c)} "
                     f"< /dev/null && pwd -P >| {self.tmp}/cwd")
-            bg += f"/bin/zsh -c {shlex.quote(line)} & "
+            bg += f"{SHELL} -c {shlex.quote(line)} & "
 
         def first(repo, n, **kw):
             return {"argv": ["/bin/sh", "-c", bg + extra + " exec /bin/cat"], "cwd": repo,

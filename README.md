@@ -557,7 +557,7 @@ days; from then on the plain board link works. Without the cookie the Terminal t
 command instead of panes. `ccbridge term logout` ends every login (every browser, and every open terminal
 connection closes within seconds); `ccbridge term open --rotate` also makes a new secret.
 
-- **Terminal** (pane 0, only via **+** → **Terminal**): your login shell (`$SHELL -l`) in the repo.
+- **Terminal** (pane 0, only via **+** → **Terminal**): your login shell (`$SHELL -l`; when it is not installed, your account's shell or bash) in the repo.
 - **Claude Code 1-3** (panes 1-3): interactive Claude Code sessions in the repo that act as **orchestrators**:
   they replace the Claude-app ("Cowork") orchestrator. You talk to them in the pane; they plan, hand work to Claude
   Code workers through ccbridge (`task new`, answers, verify, finish), and edit files themselves only when that is

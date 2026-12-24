@@ -12,7 +12,7 @@ session ends, that shell and its children are re-parented to pid 1 and keep runn
            the same start time is the job's, re-parented or not;
 - group    every process in the process group of one of those (a background shell's group: its children);
 - tree     the descendants of all of them;
-- stray    an orphan (ppid 1) of this user started at or after the child whose cwd is inside the job's dir (the
+- stray    an orphan (ppid 1, or the child subreaper that took the runner: `adopter`) of this user started at or after the child whose cwd is inside the job's dir (the
            child's cwd, the job's `cwd`): a daemon that cleared its environment and left the session (pol-rev5 F4,
            `jobstray`; Linux: only when its environment is empty). One that also left the job's dir is not killed, only
            listed (meta `stray`, runner.log, `doctor`, `board`): closing that gap needs root.
@@ -52,6 +52,20 @@ def find(table, tag, seen, roots=(), spare_pids=()):
             break
         out = grown
     return out - spare
+
+
+def adopter():
+    """The runner's meta field {"adopter": [pid, start]}: its parent. `jobs.spawn_runner` leaves it an orphan, so on Linux
+    whoever took it (the nearest child subreaper: `systemd --user`, a container's or a supervisor's own) takes the
+    job's orphans too. {} when that is pid 1 (always on macOS) or `ps` cannot say. When it ends, the kernel gives runner
+    and orphans to the next one up: `sweep` asks again."""
+    from . import jobs
+    for _ in range(3):
+        pid = os.getppid()
+        start = jobs.proc_start(pid) if pid > 1 else None
+        if os.getppid() == pid:         # else it ended meanwhile: the start time may be missing or another's
+            return {"adopter": [pid, start]} if start else {}
+    return {}
 
 
 def snapshot_tree(root, tag):
@@ -139,7 +153,16 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
     listed, spared = [], []             # spared: for the log only (Linux, `jobstray._shed`)
     try:
-        stray, listed = jobstray.strays(dirs, since, spare, tag, spared)     # pol-rev5 F4: orphans in the job's dir
+        takes = job.meta.get("adopter")
+        if job.meta.get("runner_pid") == os.getpid():       # the runner itself: who takes its orphans now
+            now = adopter()
+            if now and now["adopter"] != takes:
+                takes = now["adopter"]
+                try:
+                    job.update(**now)                       # for the sweep of `jobs.stop`, after the runner's
+                except Exception:     # noqa: BLE001 - a full disk must not cost the kill
+                    pass
+        stray, listed = jobstray.strays(dirs, since, spare, tag, spared, takes)     # pol-rev5 F4
         seen.update({p: st for p, st in stray.items() if p not in seen})
         killed = proctree.kill_found(lambda t: find(t, tag, seen, roots, spare))
     except Exception as e:      # noqa: BLE001 - a sweep never fails the stop / the job's end

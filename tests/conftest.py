@@ -11,9 +11,11 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import hermetic_env  # noqa: E402
+import leftovers  # noqa: E402
 import ollama_guard  # noqa: E402
 import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
+from leftovers import pytest_sessionfinish  # noqa: E402,F401  (no process outlives the run)
 
 _INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
 _START_HOME = os.path.realpath(os.path.expanduser("~/.ccbridge"))    # by $HOME; `term_guard` knows the password file's
@@ -74,6 +76,7 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if plugin_checkouts.MISSING and exitstatus != 0:
         for line in plugin_checkouts.MISSING.values():
             terminalreporter.write_line(line, red=True, bold=True)
+    leftovers.pytest_terminal_summary(terminalreporter)
 
 
 @pytest.fixture(autouse=True)

@@ -123,7 +123,7 @@ class TestOrphans(Base):
     def orphans(self, platform):
         rows = {**SESSION, 50: (1, "/opt/a", ""), 51: (MANAGER, "/opt/b", ""), 52: (51, "/opt/c", ""),
                 OTHERS: (1, "/usr/lib/systemd/systemd --user", ""), 53: (OTHERS, "/opt/d", "")}
-        out = "".join(f"{p} {os.getuid()} {pp} {START} {cmd}\n" for p, (pp, cmd, _) in rows.items())
+        out = "".join(f"{p} {os.getuid()} {pp} S {START} {cmd}\n" for p, (pp, cmd, _) in rows.items())
         done = subprocess.CompletedProcess([], 0, out, "")
         with self.on(platform), mock.patch.object(proctree, "steady", lambda run: (done, " ".join)):
             return {p for p, _, _ in jobstray.orphans(0)}

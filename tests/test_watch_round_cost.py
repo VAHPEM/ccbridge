@@ -21,7 +21,7 @@ import pytest
 from ccbridge import (cli_board, cli_watch, config, jobs, orch_base, orch_board, orch_owner, orch_tasks, overview_feed,
                       overview_watch, proctree, ptyhost, tasks, termsess, watch_round, webterm)
 from ccbridge import eureka_store as store
-from term_helpers import free_port
+from term_helpers import free_port, stop_all_hosts
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FEW, MANY = 5, 40
@@ -36,6 +36,10 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(h))
     # `watch --plan` starts the board: on the default port it would be the user's own board, or one that stays there
     monkeypatch.setenv("CCBRIDGE_GRAPH_PORT", str(free_port()))
+    fake = tmp_path / "fake-agent"                   # a watch opens the Eureka pane of an open REQ
+    fake.write_text("#!/bin/sh\nexec sleep 600\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("CCBRIDGE_CLAUDE", str(fake))
     procs = []
     yield SimpleNamespace(path=h, procs=procs, tmp=tmp_path)
     for p in procs:
@@ -43,7 +47,10 @@ def home(tmp_path, monkeypatch):
         p.wait()
         p.stdin.close()
     with contextlib.suppress(FileNotFoundError, ProcessLookupError):
-        os.kill(int((h / "graph-server.pid").read_text()), signal.SIGTERM)
+        board = int((h / "graph-server.pid").read_text())
+        os.kill(board, signal.SIGTERM)
+        until(lambda: not alive(board))              # it opens panes too: none after the next line
+    stop_all_hosts(h)
 
 
 def stand_in(home, *tail):

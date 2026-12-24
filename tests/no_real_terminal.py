@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pytest plugin (`tests/conftest.py` loads it): no test reaches a real Terminal window.
+"""Pytest plugin (`tests/conftest.py` loads it): no test reaches a real Terminal window or the real claude.
 
 ccbridge opens Terminal with `open -g -a Terminal <home>/ccbridge.terminal` (winstart.open_window) and talks
 to it with `osascript` (windows.osascript, the runner's notification), always by name through PATH. This plugin puts
@@ -7,7 +7,10 @@ to it with `osascript` (windows.osascript, the runner's notification), always by
 child of those) finds the shims there instead: they exit 1 without doing anything and append the call to
 `$CCBRIDGE_TEST_TERMINAL_LOG`. Each test gets a log of its own; a test whose log is not empty fails at teardown,
 naming the calls (a test that wants a window path passes its own `opener` / patches `windows.osascript`). Each test
-also runs with CCBRIDGE_NO_NOTIFY=1 in os.environ (a runner spawned in-process notified Ve's desktop before)."""
+also runs with CCBRIDGE_NO_NOTIFY=1 in os.environ (a runner spawned in-process notified Ve's desktop before).
+
+`claude` has a shim there too: `cli_base.find_claude` takes the first on PATH, so a pane or a job whose test set no fake
+(`CCBRIDGE_CLAUDE`) gets the shim, never the user's Claude Code, and the test fails the same way."""
 import os
 import tempfile
 
@@ -53,5 +56,5 @@ def _no_real_terminal(monkeypatch):
         except OSError:
             pass
     if reached:
-        pytest.fail("the test reached osascript / open (a real Terminal window outside the suite): "
+        pytest.fail("the test reached osascript / open / claude (a real Terminal window or session outside the suite): "
                     + "; ".join(reached[:5]), pytrace=False)

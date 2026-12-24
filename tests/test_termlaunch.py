@@ -1,9 +1,11 @@
 """The Terminal tab launcher (`ccbridge.termlaunch`, Contract B): generated orchestrator instructions (prompt), the
 argv of each pane, the child's environment, the settings (no edit denied) and the stable conversation per (repo, pane).
 Hermetic: scratch CCBRIDGE_HOME and CLAUDE_CONFIG_DIR, fake claude (tests/fake_claude.py)."""
+import contextlib
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -11,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from a_shell import SHELL
 from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -28,7 +31,7 @@ class TermBase(unittest.TestCase):
         self.repo = t / "work" / "myrepo"
         self.repo.mkdir(parents=True)
         env = {"CCBRIDGE_HOME": str(self.home), "CLAUDE_CONFIG_DIR": str(self.claude_dir),
-               "CCBRIDGE_CLAUDE": FAKE_CLAUDE, "SHELL": "/bin/zsh"}
+               "CCBRIDGE_CLAUDE": FAKE_CLAUDE, "SHELL": SHELL}
         self.envp = mock.patch.dict(os.environ, env)
         self.envp.start()
 
@@ -128,13 +131,54 @@ class TestArgv(TermBase):
     @mac_branch(termlaunch)
     def test_argv_shell_pane(self):
         r = termlaunch.pane_command(str(self.repo), 0)
-        self.assertEqual(r["argv"], ["/bin/zsh", "-l"])
+        self.assertEqual(r["argv"], [SHELL, "-l"])
         self.assertEqual(r["cwd"], str(self.repo))
-        with mock.patch.dict(os.environ, {"SHELL": ""}):
-            self.assertEqual(self.argv(0), ["/bin/zsh", "-l"])
-        with mock.patch.dict(os.environ, {"SHELL": "/opt/homebrew/bin/fish"}):
-            self.assertEqual(self.argv(0), ["/opt/homebrew/bin/fish", "-l"])
+        with self.shells("/opt/homebrew/bin/fish", "/bin/zsh", account="/bin/tcsh"):
+            for var, want in (("", "/bin/zsh"), ("/opt/homebrew/bin/fish", "/opt/homebrew/bin/fish")):
+                with mock.patch.dict(os.environ, {"SHELL": var}):
+                    self.assertEqual(self.argv(0), [want, "-l"])
         self.assertFalse((self.home / "term" / "sessions.json").exists())
+
+    @contextlib.contextmanager
+    def shells(self, *there, account=""):
+        """Only the programs `there` exist; `account`: the shell the password file names."""
+        with mock.patch.object(termlaunch.shutil, "which", lambda p, *a, **kw: p if p in there else None), \
+                mock.patch.object(termlaunch.pwd, "getpwuid", lambda uid: mock.Mock(pw_shell=account)):
+            yield
+
+    def test_argv_shell_pane_never_a_shell_that_is_not_there(self):
+        bash, zsh, fish = "/bin/bash", "/bin/zsh", "/usr/bin/fish"
+        for linux, var, account, there, want in (
+                (True, zsh, bash, (bash, fish), bash),              # a Mac's $SHELL on a Linux without zsh
+                (True, zsh, fish, (bash, fish), fish),              # the account's own before the usual ones
+                (True, "", "", (bash, zsh), bash),
+                (True, "", "/usr/sbin/nologin", ("/usr/sbin/nologin", bash), bash),
+                (False, "", "", (bash, zsh), zsh),
+                (True, zsh, zsh, (), "/bin/sh")):
+            with self.subTest(var=var, account=account, there=there), self.shells(*there, account=account), \
+                    mock.patch.object(proctree, "_linux", lambda linux=linux: linux), \
+                    mock.patch.dict(os.environ, {"SHELL": var}):
+                self.assertEqual(termlaunch.login_shell(), want)
+
+    def test_argv_shell_pane_env_names_the_shell_that_runs(self):
+        gone = str(Path(self.tmp.name) / "no-such-shell")
+        for var in (gone, "", os.path.basename(SHELL), SHELL):      # missing, unset, a bare name, right
+            with self.subTest(var=var), mock.patch.dict(os.environ, {"SHELL": var}):
+                d = termlaunch.describe(str(self.repo), 0)
+                c = d["command"]
+                self.assertTrue(os.path.isabs(c["argv"][0]) and os.access(c["argv"][0], os.X_OK), c["argv"])
+                self.assertEqual(c["env"]["SHELL"], c["argv"][0])
+                self.assertEqual("SHELL" in d["added"], var != SHELL)
+                out = subprocess.run([c["argv"][0], "-c", 'echo "$SHELL"'], env=c["env"], cwd=c["cwd"],
+                                     capture_output=True, text=True, timeout=30).stdout
+                self.assertEqual(out.strip(), c["argv"][0])
+        with mock.patch.dict(os.environ, {"SHELL": gone}):          # a claude pane's environment stays as it is
+            self.assertEqual(termlaunch.pane_command(str(self.repo), 1)["env"]["SHELL"], gone)
+
+    def test_argv_shell_pane_account_unknown(self):
+        with self.shells("/bin/bash"), mock.patch.object(termlaunch.pwd, "getpwuid", side_effect=KeyError), \
+                mock.patch.dict(os.environ, {"SHELL": ""}):
+            self.assertEqual(termlaunch.login_shell(), "/bin/bash")
 
     def test_argv_claude_pane(self):
         r = termlaunch.pane_command(str(self.repo), 1)

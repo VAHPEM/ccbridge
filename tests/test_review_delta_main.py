@@ -31,14 +31,20 @@ class MainBase(NeedBase):
             git("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", "merge main",
                 cwd=wd)
 
-    def reviewed_task(self, own=120):
+    def tick_text(self):
+        """What `tick` prints. Its exit code only says whether a job still runs (3), such as the review's own: not asked."""
+        p = self.cc("tick", check=False)
+        self.assertIn(p.returncode, (0, 3), p.stderr)
+        return p.stdout
+
+    def reviewed_task(self, own=120, review_env=None):
         (self.repo / "shared.py").write_text(lines(20))
         git("add", "-A", cwd=self.repo)
         git("commit", "-q", "-m", "shared", cwd=self.repo)
         t = self.settled_task("--worktree", "yes")
         self.assertTrue(t.data.get("worktree"))
         self.change(t, own)
-        rev, _ = self.review_new(t)
+        rev, _ = self.review_new(t, extra_env=review_env)
         self.assertTrue((t.p("reviews") / rev.id / "pre" / "BASE").is_file())
         return tasks.resolve(t.id), rev
 
@@ -49,15 +55,24 @@ class MainBase(NeedBase):
 
 class TestWarnMain(MainBase):
     def test_warn_staged_merge_small_fix_no_line(self):
-        t, rev = self.reviewed_task()
+        go = self.tmp / "review-may-end"            # the review's job runs all the while: `tick` exits 3, every time
+        t, rev = self.reviewed_task(review_env={"FAKE_BEACON_WAIT_FILE": str(go)})
+        try:
+            self.staged_merge(t, rev)
+            self.assertEqual(tasks.resolve(rev.id).status(), "running")
+        finally:
+            go.touch()
+            self.settle(rev)
+
+    def staged_merge(self, t, rev):
         self.main_moves(600)
         self.merge(t)
         self.assertTrue(Path(review_need.index_path(t.data["workdir"])).with_name("MERGE_HEAD").is_file())
         self.assertIsNone(self.fix(t, 3))                                  # 3 own lines: main's 600 never count
-        self.assertNotIn("fix round", self.cc("tick").stdout)
+        self.assertNotIn("fix round", self.tick_text())
         w = self.fix(t, 110)
         self.assertEqual((w["kind"], w["lines"]), ("fix", 110))
-        self.assertIn(f"fix round needs review (110 changed lines since {rev.id})", self.cc("tick").stdout)
+        self.assertIn(f"fix round needs review (110 changed lines since {rev.id})", self.tick_text())
 
     def test_warn_committed_merge_and_shared_file(self):
         t, rev = self.reviewed_task()

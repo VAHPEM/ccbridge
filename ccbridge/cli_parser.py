@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, cli_store, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -124,6 +124,7 @@ def build_parser():
     p.add_argument("--no-window", action="store_true")
     p.add_argument("--accept-policy", action="store_true", help="--mast: approve the source policy as it is now")
     billing.add_arg(p, "its next jobs")
+    p.add_argument("--model", help="the model of its next jobs (`local`: this machine's own; a Claude name: back)")
     p.set_defaults(fn=cmd_task_continue)
     p = tsub.add_parser("finish", help="teardown beacon, commit (as configured), merge a worktree, close")
     p.add_argument("task")
@@ -146,8 +147,7 @@ def build_parser():
     p.add_argument("resources", nargs="*", metavar="R")
     p.add_argument("--clear", action="store_true", help="hold nothing")
     p.add_argument("--why")
-    p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why "
-                   "(recorded)")
+    p.add_argument("--no-mast", action="store_true", help="add a lab hold to a task without Mast; needs --why (recorded)")
     p.set_defaults(fn=cmd_task_hold)
     p = tsub.add_parser("ask-ve", help="flag a decision only Ve can make (the run board's \"Needs you\"), or --clear it")
     p.add_argument("task")
@@ -446,5 +446,5 @@ def build_parser():
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     cli_log.add_parser(sub), cli_remote.add_parser(sub)   # `log` (workers may run it); `device`, `remote` (G-16)
-    cli_merge.add_parser(sub), cli_names.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`
+    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`; `store`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

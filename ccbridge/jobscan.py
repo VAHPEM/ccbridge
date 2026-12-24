@@ -72,13 +72,14 @@ def _n(v):
 
 class Rec:
     """One file's parse state: `msgs` id -> [seq, model, (in, cw, cr, out), cw1h, speed, main, ts]; `result` the last
-    result's (usd, modelUsage counters or None, usage counters, ids seen before it) or None."""
-    __slots__ = ("ino", "size", "mtime", "offset", "mark", "sid", "msgs", "result")
+    result's (usd, modelUsage counters or None, usage counters, ids seen before it) or None; `costs` its modelUsage's
+    {model: USD}; `version` Claude Code's, from the session's first line."""
+    __slots__ = ("ino", "size", "mtime", "offset", "mark", "sid", "msgs", "result", "costs", "version")
 
     def __init__(self):
         self.ino = self.size = self.mtime = self.offset = 0
         self.mark = b""                     # the last `MARK` bytes before `offset`: a file rewritten in place is read anew
-        self.sid, self.msgs, self.result = None, {}, None
+        self.sid, self.msgs, self.result, self.costs, self.version = None, {}, None, {}, None
 
     def feed(self, line):
         if len(line) > LINE_MAX or b'"usage"' not in line and b'"session_id"' not in line:
@@ -92,11 +93,15 @@ class Rec:
         if self.sid is None and isinstance(e.get("session_id"), str):
             self.sid = e["session_id"]
         kind = e.get("type")
-        if kind == "result":
+        if kind == "system" and isinstance(e.get("claude_code_version"), str):
+            self.version = e["claude_code_version"][:40]
+        elif kind == "result":
             mu = model_usage(e)
             u = e.get("usage") if isinstance(e.get("usage"), dict) else {}
             c = e.get("total_cost_usd")
             usd = float(c) if isinstance(c, (int, float)) and not isinstance(c, bool) and c >= 0 else 0.0
+            self.costs = {str(k): float(v["costUSD"]) for k, v in (e["modelUsage"] if mu else {}).items()
+                          if isinstance(v, dict) and type(v.get("costUSD")) in (int, float) and v["costUSD"] >= 0}
             self.result = (usd, mu, tuple(_n(u.get(k)) for k in SRC), len(self.msgs))
         elif kind == "assistant" and isinstance(e.get("message"), dict):
             m = e["message"]

@@ -1,0 +1,26 @@
+# The stores have no password (logs) or one shared by all (the rest), so other namespaces reach only the port for traces.
+# This machine itself (Prometheus, a browser) is not stopped by it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: only-watch-inside, namespace: watch}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {}}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: traces-from-products, namespace: watch}
+spec:
+  podSelector: {matchLabels: {app: traces}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{namespaceSelector: {}}], ports: [{port: 4318}]}]
+---
+# The pages of Langfuse, for a browser on this machine. The address for traces: traces/collector.yaml.
+apiVersion: v1
+kind: Service
+metadata: {name: pages, namespace: watch}
+spec:
+  clusterIP: 10.43.0.203
+  selector: {app.kubernetes.io/name: langfuse, app: web}
+  ports: [{name: http, port: 80, targetPort: 3000}]

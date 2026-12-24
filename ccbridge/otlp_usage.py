@@ -11,14 +11,14 @@ import threading
 import time
 from urllib.parse import urlencode
 
-from . import jobtokens, otlp, webread
+from . import jobtokens, otlp, otlp_metrics, webread
 from .websums import compact
 
 EVERY, STALE, TIMEOUT = 10.0, 120.0, 3.0    # s: the board asks at most so often; shows no older answer; waits
 LIMIT = 0.02                                # a larger difference from the transcripts is a doctor row
 DAYS, WORST = 7, 5                          # doctor: jobs ended in the last days; rows at most
 TYPES = {"input": "input", "output": "output", "cacheRead": "cache_read", "cacheCreation": "cache_write"}
-NAMES = "|".join((otlp.TOKENS, otlp.COST, otlp.ACTIVE, otlp.DECISIONS))
+NAMES = "|".join((otlp_metrics.TOKENS, otlp_metrics.COST, otlp_metrics.ACTIVE, otlp_metrics.DECISIONS))
 OTLP_PATH = "/api/v1/otlp"                  # Prometheus' receiver; its query API is beside it
 
 
@@ -31,7 +31,7 @@ def query(url, days, instances=None):
     """{instance: sums} of the jobs seen in the last `days`; OSError / ValueError when it cannot be told."""
     host, port, base = otlp.split(url)
     if not base.endswith(OTLP_PATH):
-        raise ValueError(f"{otlp.KEY} does not end in {OTLP_PATH}: not a Prometheus that can be asked")
+        raise ValueError(f"{otlp_metrics.KEY} does not end in {OTLP_PATH}: not a Prometheus that can be asked")
     only = "" if instances is None else ',instance=~"' + "|".join(i for i in instances if re.fullmatch(r"[\w-]+", i)) + '"'
     q = f'last_over_time({{__name__=~"{NAMES}",job="{otlp.SERVICE}"{only}}}[{days}d])'
     conn = http.client.HTTPConnection(host, port, timeout=TIMEOUT)
@@ -59,15 +59,15 @@ def parse(result):
         name = m.get("__name__")
         if m.get("source") == "auxiliary":
             continue
-        if name == otlp.TOKENS and m.get("type") in TYPES:
+        if name == otlp_metrics.TOKENS and m.get("type") in TYPES:
             u[TYPES[m["type"]]] += int(v)
             u["total"] += int(v)
             u["models"][m.get("model", "other")] = u["models"].get(m.get("model", "other"), 0) + int(v)
-        elif name == otlp.COST:
+        elif name == otlp_metrics.COST:
             u["usd"] += v
-        elif name == otlp.ACTIVE:
+        elif name == otlp_metrics.ACTIVE:
             u["active_s"] += v
-        elif name == otlp.DECISIONS and m.get("decision") == "reject":
+        elif name == otlp_metrics.DECISIONS and m.get("decision") == "reject":
             u["refused"] += int(v)
     return out
 
@@ -199,9 +199,9 @@ def compare(url, jobs_dir, now=None):
 
 def doctor_rows(cfg, row, jobs_dir):
     """`ccbridge doctor`: Claude Code's metrics against the transcripts. Never raises."""
-    what, url = "live metrics", cfg.get(otlp.KEY)
+    what, url = "live metrics", cfg.get(otlp_metrics.KEY)
     if not url:
-        row("INFO", what, f"off (config {otlp.KEY})")
+        row("INFO", what, f"off (config {otlp_metrics.KEY})")
         return
     try:
         rows = compare(url, jobs_dir)

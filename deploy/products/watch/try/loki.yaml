@@ -1,0 +1,113 @@
+# Only for the comparison in try/: Loki as a single binary with Fluent Bit, as small as it goes.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: loki, namespace: watch}
+data:
+  loki.yaml: |
+    auth_enabled: false
+    analytics: {reporting_enabled: false}
+    server: {http_listen_port: 3100, log_level: warn}
+    common:
+      path_prefix: /loki
+      replication_factor: 1
+      ring: {kvstore: {store: inmemory}, instance_addr: 127.0.0.1}
+      storage: {filesystem: {chunks_directory: /loki/chunks, rules_directory: /loki/rules}}
+    schema_config:
+      configs:
+        - {from: "2024-01-01", store: tsdb, object_store: filesystem, schema: v13, index: {prefix: index_, period: 24h}}
+    limits_config: {retention_period: 336h, allow_structured_metadata: true}
+    compactor: {working_directory: /loki/compactor, retention_enabled: true, delete_request_store: filesystem}
+    query_range: {cache_results: false}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: loki, namespace: watch}
+spec: {selector: {app: loki}, ports: [{port: 3100}]}
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: loki, namespace: watch}
+spec:
+  serviceName: loki
+  selector: {matchLabels: {app: loki}}
+  template:
+    metadata: {labels: {app: loki}}
+    spec:
+      securityContext: {runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001}
+      containers:
+        - name: loki
+          image: grafana/loki:3.7.11
+          args: [-config.file=/etc/loki/loki.yaml]
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 1Gi}}
+          volumeMounts: [{name: c, mountPath: /etc/loki}, {name: data, mountPath: /loki}]
+      volumes: [{name: c, configMap: {name: loki}}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 20Gi}}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: fluent-bit, namespace: watch}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: watch-fluent-bit}
+rules: [{apiGroups: [""], resources: [pods, namespaces], verbs: [get, list, watch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: watch-fluent-bit}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: watch-fluent-bit}
+subjects: [{kind: ServiceAccount, name: fluent-bit, namespace: watch}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: fluent-bit, namespace: watch}
+data:
+  fluent-bit.yaml: |
+    service: {flush: 1, log_level: warn, http_server: on, http_port: 2020}
+    pipeline:
+      inputs:
+        - name: tail
+          path: /var/log/containers/*.log
+          exclude_path: /var/log/containers/*_watch_*.log,/var/log/containers/*_kube-system_*.log
+          multiline.parser: cri
+          tag: kube.*
+          db: /state/tail.db
+          refresh_interval: 1
+          read_from_head: on
+          mem_buf_limit: 16MB
+      filters:
+        - {name: kubernetes, match: "kube.*", merge_log: off, labels: on, annotations: off}
+      outputs:
+        - name: loki
+          match: "kube.*"
+          host: loki
+          port: 3100
+          labels: job=k8s, namespace=$kubernetes['namespace_name'], pod=$kubernetes['pod_name'], stream=$stream
+          remove_keys: kubernetes, stream, time, _p
+          line_format: json
+          drop_single_key: raw
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: fluent-bit, namespace: watch}
+spec:
+  selector: {matchLabels: {app: fluent-bit}}
+  template:
+    metadata: {labels: {app: fluent-bit}}
+    spec:
+      serviceAccountName: fluent-bit
+      containers:
+        - name: fluent-bit
+          image: fluent/fluent-bit:5.2.2
+          args: [-c, /cfg/fluent-bit.yaml]
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 256Mi}}
+          volumeMounts:
+            - {name: cfg, mountPath: /cfg}
+            - {name: state, mountPath: /state}
+            - {name: varlog, mountPath: /var/log, readOnly: true}
+      volumes:
+        - {name: cfg, configMap: {name: fluent-bit}}
+        - {name: state, emptyDir: {}}
+        - {name: varlog, hostPath: {path: /var/log}}

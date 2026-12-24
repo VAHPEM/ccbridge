@@ -47,7 +47,7 @@ background:var(--inset);border:1px solid var(--bd);border-radius:8px;box-shadow:
 /* pages: one column */
 .page,.dash{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
 .title{flex-wrap:wrap}
-.bc a{display:inline-flex;align-items:center;min-height:40px}
+.bc a,.title .tracel{display:inline-flex;align-items:center;min-height:40px}
 .bh{flex-wrap:wrap;padding:10px 12px;gap:8px}
 .row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
 .row>:nth-child(n+3){grid-column:2}
@@ -114,4 +114,4 @@ background:var(--inset);border:1px solid var(--bd);border-radius:8px;box-shadow:
 .tlb,.chip.warn,.repo h3 .chip.warn,.usage .ualert,.usage .urow,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
 .tctx,.trun,.tch .tst,.tb,.tmsg,.thint,.tcmd,.tcopy,.trst,.twait,.tquiet,.trunning,.tnone,.dplans .dsh .c,.dplan .dps,.dplan .dpw,.dplan .dpd,.dback,
 .dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,.lgmenu a .n,.lgtag,.lgrow.lgnote,
-.lgtday,.elive,.einfo,.erepo,.ewhen,.echip,.ovstate,.ovfhead,.ovcard,.ovrepo,.ovcount,.ovevents,.ovtime,.ovpl,.ovkind{font-size:14px}}
+.lgtday,.elive,.einfo,.erepo,.ewhen,.echip,.ovstate,.ovfhead,.ovcard,.ovrepo,.ovcount,.ovevents,.ovtime,.ovpl,.ovkind,.title .tracel{font-size:14px}}

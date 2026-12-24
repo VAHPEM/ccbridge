@@ -92,10 +92,9 @@
       let sub = "Repository";
       let t = null;
       let x = null;
-      let live = null;                  // while a job runs: Claude Code's own metrics
+      let r = null;
       if (src.kind === "run") {
-        const r = S.byId.get(src.key);
-        live = r ? r.live : null;
+        r = S.byId.get(src.key) || null;
         title = r ? runName(r) : src.key;
         sub = r ? "Run in " + r.project : "Run";
         t = r ? r.tokens : null;
@@ -109,7 +108,9 @@
       onClick(close, () => closeDlg(true));
       add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", title), el("div", "dmu", sub)), close));
       D.panel.setAttribute("aria-label", "Token usage: " + title);
-      if (live) out.append(el("div", "dsec dmu", liveText(live, true)));
+      if (r && r.trace) out.append(add(el("div", "dsec"), A.traceLink(r, "dfoc")));
+      if (r && r.live) out.append(el("div", "dsec dmu", liveText(r.live, true)));     // Claude Code's own metrics
+      else if (r && isRunning(r) && r.kind !== "plan") { out.append(el("div", "dsec dmu", "Tokens: - (they are counted when the job ends)")); return out; }
       if (!t) { out.append(el("div", "dsec dmu", "No token usage recorded.")); return out; }
       add(out, add(el("div", "dtot"), el("span", "dbig", fmtTokens(t.total) + " tokens"),
         el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));

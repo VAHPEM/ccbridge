@@ -7,6 +7,7 @@ GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes 
                          413 with a JSON error above `webread.JSON_MAX`); a plan with decision markers: plus
                          `ccbridge_decisions` (`plan_graph`)
 GET /api/eureka.json     goals, REQs, ideas (`webeureka.eureka_doc`, docs/design/EUREKA.md Board plan)
+GET /api/plans.json, /api/plan/<id>.json, /api/task/<id>.json   the Plans page's own facts (`webplans`)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
                          every other path under /web/vendor/ is 404
@@ -24,7 +25,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webparts, webread, webruns, webwriter
+from . import config, eureka_store, orch_decisions, tasks, webcache, webdelta, webeureka, webparts, webplans, webread, webruns, webwriter
 from .webruns import RUN_ID, read_json, runs_doc  # noqa: F401 - re-exported for callers and tests
 
 WEB_NAME = re.compile(r"[a-z0-9_-]+\.(html|js|css|svg|webmanifest|png)")
@@ -336,6 +337,10 @@ def route(h, head=False):
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)
+        return True
+    ans = webplans.answer(root, path)
+    if ans is not None:
+        _send(h, ans[0], ans[1], JSON_TYPE, (), head)
         return True
     if path.startswith("/api/run/") and path.endswith(".json"):
         st, body = run_graph(root, path[len("/api/run/"):-len(".json")])

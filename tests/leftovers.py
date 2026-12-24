@@ -43,6 +43,12 @@ def running():
     return out
 
 
+def marked():
+    """The pids of the processes that any run of a suite started, this one or another (Linux; elsewhere none is seen)."""
+    names = os.listdir("/proc") if os.path.isdir("/proc/self") else ()
+    return {int(n) for n in names if n.isdigit() and ENV.encode() in _env(n)}
+
+
 def _what(pid, env):
     """(the test that started it, a line about it)."""
     test = re.sub(r" \(\w+\)$", "", env.get(b"PYTEST_CURRENT_TEST", b"").decode(errors="replace"))

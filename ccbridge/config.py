@@ -10,7 +10,7 @@ from . import siblings
 DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
-    "model": "",                        # older name of worker_model (used when worker_model is "")
+    "model": "", "support_model_url": "", "support_model_name": "", "support_model_context": 131_072,   # model: older worker_model; support_*: `--model local` (localmodel)
     # beacon config every new run gets unless `--set` overrides it (docs/token-costs.md: why this value)
     "beacon_defaults": {"max_session_context_tokens": 150000},
     # the A/B experiment of goal G-4 on new tasks (docs/ab-experiment.md): OFF until Ve approves; user file: `_merge`d
@@ -26,7 +26,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "beacon_home": "~/beacon-frozen",   # directory containing the beacon package to run
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
     "beacon_runs": "~/beacon-runs",     # where beacon runs are created
-    "max_parallel": 3,                  # jobs running at once; more tasks wait in the queue (`ccbridge tick`)
+    "max_parallel": 3, "local_max_turns": 40, "local_max_minutes": 30,   # jobs at once (more: queued, `tick`); a local job's limits
     "arbiter": "priority", "arbiter_aging_min": 30,     # resources.arbiter_order; priority_rr / fifo: opt-ins
     "worktrees_dir": "~/.ccbridge/worktrees",   # git worktrees of tasks that need isolation
     # untracked files a worktree gets as symlinks to the main checkout (secrets, venvs: not in git)
@@ -106,7 +106,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "remote_host": "", "metrics_otlp_url": "",   # the last: `otlp`, loopback only ("" = off); G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "store": "off", "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -325,9 +325,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import ext, orch_headsup, otlp, overview_watch, resources        # late: they import config
+    from . import ext, localmodel, orch_headsup, overview_watch, resources, store, traceon        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, otlp):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, localmodel):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

@@ -216,7 +216,6 @@ def _set_aside(real, name, others, aliases=None):
     delete killed after it leaves nothing a new repo at the path could inherit: review R3 F5). The planned moves go
     to `<keep>/manifest.json` first, so `_restore` can undo them. `aliases`: the folder's spellings (`_spellings`),
     needed from a caller whose folder is already gone. -> the folder used."""
-    import fcntl
     from . import eureka_ids, termlaunch, termrename, termsess
     (tr.term_dir() / "deleted").mkdir(mode=0o700, exist_ok=True)
     keep = Path(tempfile.mkdtemp(prefix=f"{time.strftime('%Y%m%d-%H%M%S')}-{name}-", dir=tr.term_dir() / "deleted"))
@@ -237,15 +236,13 @@ def _set_aside(real, name, others, aliases=None):
                 except OSError:
                     pass
             os.rename(src, dst)
-        with open(tr.term_dir() / "sessions.lock", "a") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+        with termlaunch.sessions_lock(tr.term_dir()):
             data = tr._sessions()
             gone = {k: v for k, v in data.items() for p in [eureka_ids.session_split(k)[0]]
                     if p is not None and (_real(p) == real or p in aliases)}
             if gone:
                 termlaunch._write_json(keep / "sessions.json", gone)
-                termlaunch._write_json(tr.term_dir() / "sessions.json", {k: v for k, v in data.items()
-                                                                         if k not in gone})
+                termlaunch.write_sessions(tr.term_dir(), {k: v for k, v in data.items() if k not in gone})
     except BaseException:
         _restore(keep)                                     # half set aside: put back what moved
         raise
@@ -255,7 +252,6 @@ def _set_aside(real, name, others, aliases=None):
 def _restore(keep):
     """Undo `_set_aside` (the move did not happen): moves back what is still in `keep` and not taken at its old place,
     sessions.json entries back unless the key has a newer one. Idempotent."""
-    import fcntl
     from . import termlaunch
     keep = Path(keep)
     try:
@@ -270,10 +266,9 @@ def _restore(keep):
     except (OSError, ValueError):
         gone = {}
     if isinstance(gone, dict) and gone:
-        with open(tr.term_dir() / "sessions.lock", "a") as lk:
-            fcntl.flock(lk, fcntl.LOCK_EX)
+        with termlaunch.sessions_lock(tr.term_dir()):
             data = tr._sessions()
-            termlaunch._write_json(tr.term_dir() / "sessions.json", dict(gone, **data))
+            termlaunch.write_sessions(tr.term_dir(), dict(gone, **data))
         os.rename(keep / "sessions.json", keep / "sessions.restored.json")
     os.rename(keep / "manifest.json", keep / "manifest.restored.json")
 

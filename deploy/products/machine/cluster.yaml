@@ -1,0 +1,142 @@
+# What every product shares. k3s applies this file at each start.
+#
+# The ingress k3s brings (Traefik), reachable only inside the cluster and from the machine (127.0.0.1:8480).
+apiVersion: helm.cattle.io/v1
+kind: HelmChartConfig
+metadata:
+  name: traefik
+  namespace: kube-system
+spec:
+  valuesContent: |-
+    service:
+      spec:
+        type: ClusterIP              # k3s installs it as a load balancer, which has a node port
+    ports:
+      web:
+        forwardedHeaders:
+          trustedIPs: ["10.42.0.1/32"]   # the machine itself: Tailscale tells which name was asked for
+      websecure:
+        expose:
+          default: false                 # Tailscale does the TLS
+---
+# A fixed address for the forwarder on the machine.
+apiVersion: v1
+kind: Service
+metadata:
+  name: products-ingress
+  namespace: kube-system
+spec:
+  clusterIP: 10.43.0.80
+  selector:
+    app.kubernetes.io/name: traefik
+  ports:
+    - port: 80
+      targetPort: web
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: machine
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+# The model server of the machine: http://models.machine.svc.cluster.local:8000
+# 10.41.0.1:8000 is a forwarder on the machine to 127.0.0.1:8000. A second model server: one more port here
+# and one more line under FORWARDS in admin.sh.
+apiVersion: v1
+kind: Service
+metadata:
+  name: models
+  namespace: machine
+spec:
+  ports:
+    - name: main
+      port: 8000
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: models
+  namespace: machine
+  labels:
+    kubernetes.io/service-name: models
+addressType: IPv4
+ports:
+  - name: main
+    port: 8000
+endpoints:
+  - addresses: ["10.41.0.1"]
+---
+# The one extra component: a registry, so that an image built here can run here without administrator rights.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: registry
+  namespace: machine
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: registry
+  namespace: machine
+spec:
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: registry
+  template:
+    metadata:
+      labels:
+        app: registry
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: docker.io/library/registry:3.1.5
+          env:
+            - name: OTEL_TRACES_EXPORTER
+              value: none
+          ports:
+            - containerPort: 5000
+          readinessProbe:
+            httpGet:
+              path: /v2/
+              port: 5000
+          resources:
+            requests: {cpu: 10m, memory: 32Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
+          volumeMounts:
+            - name: images
+              mountPath: /var/lib/registry
+      volumes:
+        - name: images
+          persistentVolumeClaim:
+            claimName: registry
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: registry
+  namespace: machine
+spec:
+  clusterIP: 10.43.0.50
+  selector:
+    app: registry
+  ports:
+    - port: 5000

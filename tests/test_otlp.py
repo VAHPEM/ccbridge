@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, jobs, otlp, otlp_usage, ptyhost, runner  # noqa: E402
+from ccbridge import config, jobs, otlp, otlp_metrics, otlp_usage, ptyhost, runner, traceon  # noqa: E402
 
 NODE = shutil.which("node")
 # what Claude Code puts on every metric and cannot be told to leave out, and things no metric should hold anyway
@@ -100,9 +100,9 @@ class Receiver:
     def points(self):
         """The last export's {(name, sorted labels): value}, its resource."""
         rm = self.got[-1][1]["resourceMetrics"][0]
-        return {(m["name"], tuple(sorted(otlp._attributes(p["attributes"]).items()))): p["asDouble"]
+        return {(m["name"], tuple(sorted(otlp_metrics._attributes(p["attributes"]).items()))): p["asDouble"]
                 for m in rm["scopeMetrics"][0]["metrics"] for p in m["sum"]["dataPoints"]}, \
-            otlp._attributes(rm["resource"]["attributes"])
+            otlp_metrics._attributes(rm["resource"]["attributes"])
 
 
 def free_port():
@@ -140,35 +140,41 @@ class Case(unittest.TestCase):
 class Env(Case):
     def test_otlp_env_off_changes_nothing(self):
         env = {"A": "1", "OTEL_LOGS_EXPORTER": "otlp"}
-        self.assertEqual(config.DEFAULTS[otlp.KEY], "")
-        got, relay = otlp.for_job({}, "20261224-120000-x", env, cfg={otlp.KEY: ""})
+        self.assertEqual(config.DEFAULTS[otlp_metrics.KEY], "")
+        self.cfg("")
+        job = self.job()
+        got, relay = traceon.start(env, job)
         self.assertIs(got, env)
-        self.assertIsNone(relay.start().instance)
-        relay.close()
-        self.assertIs(otlp.for_pane(["claude"], env, "repo:1")[0], env)      # the scratch config: off
+        self.assertIsNone(relay)
+        self.assertNotIn("metrics_instance", job.meta)
+        traceon.end_job(relay, job, "done")
+        env["CCBRIDGE_TERM_PANE"] = "repo:1"
+        self.assertIs(traceon.start(env, argv=["claude"])[0], env)
 
     def test_otlp_env_loopback_only(self):
         for url in ("http://127.0.0.1:9090/api/v1/otlp", "http://localhost:9090", "http://[::1]:9090/x", "http://127.8.8.8"):
-            otlp.check_config({otlp.KEY: url})
+            otlp.check_config({otlp_metrics.KEY: url})
         self.assertEqual(otlp.split("http://localhost:9/x/"), ("127.0.0.1", 9, "/x"))
         for url in ("http://192.168.1.2:9090", "http://example.com", "https://127.0.0.1", "127.0.0.1:9090", "http://0.0.0.0:1",
                     "http://127.0.0.1.example.com", "http://user@127.0.0.1", "http://127.0.0.1@example.com/", "file:///x",
                     "http://127.0.0.1:99999", "http://127.0.0.1/?a=b", "http://127.0.0.1/a b", "http://", 7, None):
             with self.assertRaises(SystemExit, msg=url):
-                otlp.check_config({otlp.KEY: url})
+                otlp.check_config({otlp_metrics.KEY: url})
         self.cfg("http://example.com/api/v1/otlp")
         with self.assertRaises(SystemExit):
             config.load()
         env = {}
-        self.assertIs(otlp.for_job({}, "20261224-120000-x", env, cfg={otlp.KEY: "http://example.com"})[0], env)
+        self.assertIs(traceon.start(env, self.job())[0], env)
+        cfg = {otlp.METRICS: "http://example.com", otlp.TRACES: ""}
+        self.assertIs(otlp.start(env, cfg, self.job())[0], env)
 
     def test_otlp_env_metrics_only_and_nothing_inherited(self):
         self.put("tasks/t1224-110000-a-secret-title/task.json", {"plan": "t1224-100000-the-plan"})
-        env, relay = otlp.for_job(
-            {"task": "t1224-110000-a-secret-title", "model": "claude-sonnet-5-6"}, "20261224-120000-a-secret-title",
+        self.cfg("http://127.0.0.1:1/api/v1/otlp")
+        env, relay = traceon.start(
             {"PATH": "/bin", "OTEL_EXPORTER_OTLP_HEADERS": "Authorization=x", "OTEL_EXPORTER_OTLP_ENDPOINT": "http://192.0.2.1",
              "OTEL_LOG_USER_PROMPTS": "1", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1", "BETA_TRACING_ENDPOINT": "http://192.0.2.1"},
-            cfg={otlp.KEY: "http://127.0.0.1:1/api/v1/otlp"})
+            self.job("20261224-120000-a-secret-title", task="t1224-110000-a-secret-title", model="claude-sonnet-5-6"))
         self.addCleanup(relay.close)
         self.assertEqual((env["PATH"], env["CLAUDE_CODE_ENABLE_TELEMETRY"], env["OTEL_METRICS_EXPORTER"]), ("/bin", "1", "otlp"))
         self.assertEqual((env["OTEL_LOGS_EXPORTER"], env["OTEL_TRACES_EXPORTER"]), ("none", "none"))
@@ -186,7 +192,7 @@ class Env(Case):
 
     def test_otlp_env_only_the_allow_list_is_passed_on(self):
         rx = self.receiver()
-        relay = otlp.Relay(rx.url, {"task": "t1224-110000", "plan": "", "role": "worker"}, "i-1").start()
+        relay = otlp_metrics.Sums(rx.url, {"task": "t1224-110000", "plan": "", "role": "worker"}, "i-1").start()
         relay.take(json.dumps(export(TURN)).encode())
         relay.close()
         self.assertEqual(rx.got[-1][0], "/api/v1/otlp/v1/metrics")
@@ -197,20 +203,20 @@ class Env(Case):
         points, resource = rx.points()
         self.assertEqual(resource, {"service.name": "ccbridge", "service.instance.id": "i-1"})
         self.assertEqual({k for _, ls in points for k, _ in ls}, {"task", "role", "type", "model", "source", "decision"})
-        self.assertEqual({n for n, _ in points}, {otlp.TOKENS, otlp.COST, otlp.ACTIVE, otlp.DECISIONS})
+        self.assertEqual({n for n, _ in points}, {otlp_metrics.TOKENS, otlp_metrics.COST, otlp_metrics.ACTIVE, otlp_metrics.DECISIONS})
         same = (("role", "worker"), ("task", "t1224-110000"))
-        self.assertEqual(points[(otlp.TOKENS, tuple(sorted((*same, ("model", "opus"), ("source", "main"), ("type", "input")))))], 100)
+        self.assertEqual(points[(otlp_metrics.TOKENS, tuple(sorted((*same, ("model", "opus"), ("source", "main"), ("type", "input")))))], 100)
 
     def test_otlp_env_an_unknown_value_is_never_a_label(self):
-        relay = otlp.Relay("http://127.0.0.1:1", {}, "i")
+        relay = otlp_metrics.Sums("http://127.0.0.1:1", {}, "i")
         self.addCleanup(relay.close)
         for n in range(300):
             relay.take(json.dumps(export([(TOKEN, {"type": f"/home/x{n}", "model": f"m{n}", "query_source": f"q{n}"}, 1)])).encode())
-        self.assertEqual(list(relay.sums), [(otlp.TOKENS, (("model", "other"), ("source", "other"), ("type", "other")))])
+        self.assertEqual(list(relay.sums), [(otlp_metrics.TOKENS, (("model", "other"), ("source", "other"), ("type", "other")))])
         self.assertEqual(sum(relay.sums.values()), 300)
 
     def test_otlp_env_sums_over_sessions_and_running_totals(self):
-        relay = otlp.Relay("http://127.0.0.1:1", {}, "i")
+        relay = otlp_metrics.Sums("http://127.0.0.1:1", {}, "i")
         self.addCleanup(relay.close)
         one = [(TOKEN, {"type": "input", "model": "opus", "query_source": "main"}, 10)]
         relay.take(json.dumps(export(one)).encode())
@@ -224,8 +230,9 @@ class Env(Case):
         self.assertEqual(list(relay.sums.values()), [39.0])
 
     def test_otlp_env_only_the_right_path_and_chunked_bodies(self):
-        relay = otlp.Relay("http://127.0.0.1:1", {}, "i").start()
+        relay = otlp.Relay(otlp_metrics.Sums("http://127.0.0.1:1", {}, "i")).start()
         self.addCleanup(relay.close)
+        sums = relay.metrics
         body = json.dumps(export(TURN[:1])).encode()
 
         def post(path, data, **kw):
@@ -236,15 +243,15 @@ class Env(Case):
             finally:
                 c.close()
         self.assertEqual(post("/v1/metrics", body), 404)
-        self.assertEqual(post(relay.path[:-1], body), 404)
-        self.assertEqual(relay.sums, {})
-        self.assertEqual(post(relay.path, iter([body[:50], body[50:]]), encode_chunked=True), 200)
-        self.assertEqual(post(relay.path, b"not json"), 200)        # a session never learns of it, never tries again
+        self.assertEqual(post(sums.path[:-1], body), 404)
+        self.assertEqual(sums.sums, {})
+        self.assertEqual(post(sums.path, iter([body[:50], body[50:]]), encode_chunked=True), 200)
+        self.assertEqual(post(sums.path, b"not json"), 200)        # a session never learns of it, never tries again
         for _ in range(100):
-            if relay.sums:
+            if sums.sums:
                 break
             time.sleep(0.02)
-        self.assertEqual(list(relay.sums.values()), [100.0])
+        self.assertEqual(list(sums.sums.values()), [100.0])
 
     def session(self, url):
         """A job through `runner.spawn_child` whose child sends one export -> (job, its output, seconds)."""
@@ -255,7 +262,8 @@ class Env(Case):
             child = runner.spawn_child(job, [sys.executable, "-c", SESSION], str(self.tmp), subprocess.PIPE, state)
             out, err = child.communicate(timeout=30)
         state["watch"].stop()
-        state["metrics"].close()
+        state["noting"].stop()
+        traceon.end_job(state["relay"], job, "done")
         self.assertEqual((child.returncode, err), (0, ""))
         return job, out, time.monotonic() - t0
 
@@ -286,7 +294,7 @@ class Env(Case):
 
     def test_otlp_env_sums_kept_until_the_receiver_is_back(self):
         port = free_port()
-        relay = otlp.Relay(f"http://127.0.0.1:{port}/api/v1/otlp", {}, "i")
+        relay = otlp_metrics.Sums(f"http://127.0.0.1:{port}/api/v1/otlp", {}, "i")
         relay.take(json.dumps(export(TURN[:1])).encode())
         self.assertFalse(relay.send())
         rx = self.receiver()
@@ -300,12 +308,12 @@ class Env(Case):
     def test_otlp_env_panes_but_not_the_shell(self):
         rx = self.receiver()
         self.cfg(rx.url)
-        self.assertEqual(otlp.for_pane(["/bin/bash", "-l"], {"A": "1"}, None)[0], {"A": "1"})
+        self.assertEqual(traceon.start({"A": "1"}, argv=["/bin/bash", "-l"])[0], {"A": "1"})
         for label, role in (("repo:1", "pane"), ("repo:eureka", "eureka"), ("repo:eureka:app", "eureka"), ("overview", "overview")):
-            env, relay = otlp.for_pane(["claude", "--model", "opus"], {}, label)
+            env, relay = traceon.start({"CCBRIDGE_TERM_PANE": label}, argv=["claude", "--model", "opus"])
             relay.close()
             self.assertEqual(env["OTEL_RESOURCE_ATTRIBUTES"], f"role={role},model_kind=opus")
-            self.assertNotIn("repo", relay.instance)
+            self.assertNotIn("repo", relay.metrics.instance)
 
     def test_otlp_env_a_pane_host_passes_its_session_on(self):
         rx = self.receiver()
@@ -326,19 +334,128 @@ class Env(Case):
         self.assertEqual({dict(ls)["role"] for _, ls in rx.points()[0]}, {"pane"})
         self.assertEqual(ptyhost.HOST_TAG_VAR, "CCBRIDGE_TERM_HOST_TAG")
 
+    def test_otlp_env_a_host_that_ends_before_its_start(self):
+        """No relay yet: the end is still recorded and the host leaves as always."""
+        d = self.tmp / "pane"
+        d.mkdir()
+        h = ptyhost.Host(str(d), {"sock": str(d / "s")})
+        self.assertIsNone(h.relay)
+        h.master, h.child, h.tag, h.state = None, mock.Mock(pid=999999, returncode=0), "t", {}
+        h.lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        with mock.patch.object(ptyhost.proctree, "kill_tree"), self.assertRaises(SystemExit):
+            h.finish("stopped")
+        self.assertEqual(jobs.read_json(d / "state.json")["state"], "stopped")
+
 
 def series(instance, name, value, **labels):
     return {"metric": {"__name__": name, "job": "ccbridge", "instance": instance, **labels}, "value": [1, str(value)]}
 
 
 def answer(i, inp=100, read=900, usd=0.5):
-    return [series(i, otlp.TOKENS, inp, type="input", model="opus", source="main"),
-            series(i, otlp.TOKENS, read, type="cacheRead", model="haiku", source="subagent"),
-            series(i, otlp.TOKENS, 5555, type="input", model="haiku", source="auxiliary"),
-            series(i, otlp.COST, usd, model="opus", source="main"),
-            series(i, otlp.COST, 9, model="haiku", source="auxiliary"),
-            series(i, otlp.ACTIVE, 61.5, type="cli"),
-            series(i, otlp.DECISIONS, 2, decision="reject"), series(i, otlp.DECISIONS, 8, decision="accept")]
+    return [series(i, otlp_metrics.TOKENS, inp, type="input", model="opus", source="main"),
+            series(i, otlp_metrics.TOKENS, read, type="cacheRead", model="haiku", source="subagent"),
+            series(i, otlp_metrics.TOKENS, 5555, type="input", model="haiku", source="auxiliary"),
+            series(i, otlp_metrics.COST, usd, model="opus", source="main"),
+            series(i, otlp_metrics.COST, 9, model="haiku", source="auxiliary"),
+            series(i, otlp_metrics.ACTIVE, 61.5, type="cli"),
+            series(i, otlp_metrics.DECISIONS, 2, decision="reject"), series(i, otlp_metrics.DECISIONS, 8, decision="accept")]
+
+
+class Both(Case):
+    """Metrics and traces at once: one receiver on one port, one environment, each signal for itself."""
+    SEND = """import os, urllib.request
+for sig in ("METRICS", "TRACES"):
+    url = os.environ.get(f"OTEL_EXPORTER_OTLP_{sig}_ENDPOINT")
+    if url:
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(urllib.request.Request(
+            url, open(os.environ["OTLP_TEST_" + sig], "rb").read(), {"Content-Type": "application/json"}), timeout=10)
+        print(sig, url)
+"""
+
+    def both(self, metrics, traces):
+        self.put("config.json", {"metrics_otlp_url": metrics, "traces_otlp_url": traces})
+
+    def session(self, job):
+        sys.path.insert(0, str(ROOT / "tests"))
+        import trace_session
+        self.put("m", export(TURN))
+        self.put("t", trace_session.export(trace_session.turn("s")))
+        state, t0 = {"tag": None}, time.monotonic()
+        with mock.patch.dict(os.environ, {"OTLP_TEST_METRICS": str(self.tmp / "m"), "OTLP_TEST_TRACES": str(self.tmp / "t")}):
+            child = runner.spawn_child(job, [sys.executable, "-c", self.SEND], str(self.tmp), subprocess.PIPE, state)
+            out, err = child.communicate(timeout=30)
+        state["watch"].stop()
+        state["noting"].stop()
+        self.assertEqual((child.returncode, err), (0, ""))
+        traceon.end_job(state["relay"], job, "done")
+        return dict(line.split() for line in out.splitlines()), time.monotonic() - t0
+
+    def test_otlp_both_signals_through_one_receiver(self):
+        prom, langfuse, job = self.receiver(), self.receiver(), self.job(model="opus")
+        self.both(prom.url, langfuse.url)
+        urls, _ = self.session(job)
+        self.assertEqual(sorted(urls), ["METRICS", "TRACES"])
+        self.assertEqual(len({urlsplit(u).port for u in urls.values()}), 1)             # one receiver
+        self.assertEqual(len({urlsplit(u).path.split("/")[1] for u in urls.values()}), 2)   # a secret path each
+        self.assertEqual({p for p, _ in prom.got}, {"/api/v1/otlp/v1/metrics"})
+        self.assertEqual({p for p, _ in langfuse.got}, {"/api/v1/otlp/v1/traces"})
+        self.assertEqual(prom.points()[1]["service.instance.id"], job.meta["metrics_instance"])
+        names = {s["name"] for _, d in langfuse.got for s in d["resourceSpans"][0]["scopeSpans"][0]["spans"]}
+        self.assertLessEqual({"job", "claude_code.llm_request"}, names)
+        self.assertEqual((job.meta["traced"], job.meta["trace_dropped"]), ("yes", 0))
+
+    def test_otlp_both_environment_of_each_setting(self):
+        url, job = "http://127.0.0.1:1", self.job()
+        for metrics, traces in ((url, url), (url, ""), ("", url)):
+            self.both(metrics, traces)
+            env, relay = traceon.start({"TRACEPARENT": "inherited", "OTEL_LOGS_EXPORTER": "otlp"}, job)
+            relay.close()
+            self.assertEqual([env[f"OTEL_{x}_EXPORTER"] for x in ("METRICS", "TRACES", "LOGS")],
+                             ["otlp" if metrics else "none", "otlp" if traces else "none", "none"])
+            self.assertEqual(sorted(k for k in env if "ENDPOINT" in k),
+                             [f"OTEL_EXPORTER_OTLP_{n}_ENDPOINT" for n, u in (("METRICS", metrics), ("TRACES", traces)) if u])
+            self.assertEqual("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA" in env, bool(traces))
+            self.assertRegex(env.get("TRACEPARENT", ""), r"^00-[0-9a-f]{32}-[0-9a-f]{16}-01$" if traces else "^$")
+            self.assertEqual({v for k, v in env.items() if k.startswith("OTEL_LOG_")}, {"0"})
+
+    def test_otlp_both_one_signal_failing_leaves_the_other(self):
+        prom, job = self.receiver(), self.job()
+        self.both(prom.url, prom.url)
+        for broken, left in (("tracetree.of_job", "METRICS"), ("otlp_metrics.instance_of", "TRACES")):
+            with mock.patch("ccbridge." + broken, side_effect=RuntimeError("x")):
+                self.assertEqual(list(self.session(job)[0]), [left])
+        with mock.patch.object(otlp, "Relay", side_effect=OSError("no port")):
+            env = {"A": "1"}
+            self.assertEqual(traceon.start(env, job), (env, None))
+
+    def test_otlp_both_receivers_away_or_silent_cost_no_time(self):
+        with socket.socket() as s:                          # takes the connection, never answers
+            s.bind(("127.0.0.1", 0))
+            s.listen(8)
+            silent = f"http://127.0.0.1:{s.getsockname()[1]}"
+            for metrics, traces in ((silent, silent), (f"http://127.0.0.1:{free_port()}",) * 2):
+                job = self.job()
+                self.both(metrics, traces)
+                urls, took = self.session(job)
+                self.assertEqual(sorted(urls), ["METRICS", "TRACES"])
+                self.assertLess(took, 10)
+                self.assertGreater(job.meta["trace_dropped"], 0)
+
+    def test_otlp_both_a_local_job_is_traced_but_not_metered(self):
+        self.both("http://127.0.0.1:1", "http://127.0.0.1:1")
+        env, relay = traceon.start({}, self.job(), metered=False)
+        relay.close()
+        self.assertEqual((env["OTEL_METRICS_EXPORTER"], env["OTEL_TRACES_EXPORTER"], relay.metrics), ("none", "otlp", None))
+        self.both("http://127.0.0.1:1", "")
+        self.assertIs(traceon.start(env, self.job(), metered=False)[0], env)
+
+    def test_otlp_both_a_pane_sends_both(self):
+        self.both("http://127.0.0.1:1", "http://127.0.0.1:1")
+        env, relay = traceon.start({"CCBRIDGE_TERM_PANE": "repo:1"}, argv=["claude", "--model", "opus"])
+        self.assertEqual(relay.parts, [relay.metrics, relay.traces])
+        self.assertIsNone(relay.thread)                     # its threads start after the host's fork
+        self.assertEqual(relay.close()["trace_dropped"], 0)
+        self.assertNotIn("TRACEPARENT", env)                # each turn is a trace of its own
 
 
 class Usage(Case):
@@ -426,7 +543,7 @@ class Usage(Case):
 
     def doctor(self, url):
         got = []
-        otlp_usage.doctor_rows({otlp.KEY: url}, lambda *a: got.append(a), self.tmp / "jobs")
+        otlp_usage.doctor_rows({otlp_metrics.KEY: url}, lambda *a: got.append(a), self.tmp / "jobs")
         return got
 
     def test_otlp_usage_doctor_shows_a_difference_over_two_percent(self):

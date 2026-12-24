@@ -536,7 +536,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["subs"][0], "Review in Run board: one page for a whole run · 1 of 3 problems")
         self.assertEqual(out["subs"][1], "Task in Run board: one page for a whole run · 0 of 2 problems · queued: max_parallel 8 reached")
         self.assertIn("Plan · 2 of 7 steps · 5 tasks", out["subs"])
-        self.assertEqual(out["meta"], "today 11:1545m24M")
+        self.assertEqual(out["meta"], "today 11:1545m-")               # it runs: its tokens count at its end
         self.assertEqual(out["lbl"], "checkout")
         self.assertEqual(out["pagerText"], "‹ Previous1234Next ›")
         self.assertEqual(out["kindHash"], "#/r/ccbridge?kind=review")

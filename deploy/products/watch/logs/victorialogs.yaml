@@ -1,0 +1,92 @@
+# One log store and its collector. Products write to standard output and do nothing else.
+# Kept 14 days, or less when 20 GiB is reached first (the oldest day goes first).
+apiVersion: v1
+kind: Service
+metadata: {name: logs, namespace: watch, labels: {app: victoria-logs}}
+spec:
+  clusterIP: 10.43.0.201   # fixed, so that Prometheus and a browser on this machine find it; not reachable from outside
+  selector: {app: victoria-logs}
+  ports: [{name: http, port: 9428}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: victoria-logs, namespace: watch}
+spec:
+  serviceName: logs
+  selector: {matchLabels: {app: victoria-logs}}
+  template:
+    metadata: {labels: {app: victoria-logs}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, runAsGroup: 1000, fsGroup: 1000}
+      containers:
+        - name: victoria-logs
+          image: victoriametrics/victoria-logs:v1.56.0
+          args:
+            - -storageDataPath=/data
+            - -retentionPeriod=14d
+            - -retention.maxDiskSpaceUsageBytes=20GiB
+            - -memory.allowedBytes=256MiB
+          ports: [{name: http, containerPort: 9428}]
+          readinessProbe: {httpGet: {path: /health, port: http}}
+          resources: {requests: {cpu: 50m, memory: 128Mi}, limits: {memory: 512Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+          volumeMounts: [{name: data, mountPath: /data}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 25Gi}}}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: vlagent, namespace: watch}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: watch-vlagent}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [nodes], verbs: [get]}
+  - {apiGroups: [""], resources: [namespaces], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: watch-vlagent}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: watch-vlagent}
+subjects: [{kind: ServiceAccount, name: vlagent, namespace: watch}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: log-collector, namespace: watch, labels: {app: vlagent}}
+spec:
+  clusterIP: 10.43.0.202
+  selector: {app: vlagent}
+  ports: [{name: http, port: 9429}]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: vlagent, namespace: watch}
+spec:
+  selector: {matchLabels: {app: vlagent}}
+  template:
+    metadata: {labels: {app: vlagent}}
+    spec:
+      serviceAccountName: vlagent
+      containers:
+        - name: vlagent
+          image: victoriametrics/vlagent:v1.56.0
+          args:
+            - -kubernetesCollector
+            - -kubernetesCollector.excludeFilter=kubernetes.pod_namespace:in(watch, kube-system)
+            - -remoteWrite.url=http://logs:9428/insert/native
+            - -remoteWrite.maxDiskUsagePerURL=1GiB   # lines wait here while the store is down
+            - -tmpDataPath=/var/lib/vlagent
+            - -memory.allowedBytes=64MiB
+          ports: [{name: http, containerPort: 9429}]
+          resources: {requests: {cpu: 20m, memory: 32Mi}, limits: {memory: 192Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL], add: [DAC_READ_SEARCH]}}
+          volumeMounts:
+            - {name: varlog, mountPath: /var/log, readOnly: true}
+            - {name: state, mountPath: /var/lib/vlagent}
+      volumes:
+        - {name: varlog, hostPath: {path: /var/log}}
+        - {name: state, hostPath: {path: /var/lib/vlagent, type: DirectoryOrCreate}}   # outlives the pod: no line twice, none lost

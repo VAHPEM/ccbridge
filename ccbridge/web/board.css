@@ -98,7 +98,7 @@ font-weight:500;white-space:nowrap}
 .quiet .bh b{font-weight:500;color:var(--mu)}.hrow .tt{font-weight:400}
 .empty{padding:16px;color:var(--mu)}
 h1{font-size:20px;font-weight:600;margin:0;overflow-wrap:anywhere}
-.title{display:flex;align-items:center;gap:10px;margin-bottom:16px}.mu{color:var(--mu);font-weight:400}
+.title{display:flex;align-items:center;gap:10px;margin-bottom:16px}.mu{color:var(--mu);font-weight:400}.title .tracel{margin-left:auto;font-size:12px}
 /* home */
 .repo{display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:16px;padding:20px 0;border-top:1px solid var(--bdm)}
 .repo h3{margin:0 0 4px;font-size:20px;font-weight:600;display:flex;gap:10px;align-items:center}

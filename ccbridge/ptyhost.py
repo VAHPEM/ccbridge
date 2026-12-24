@@ -33,7 +33,7 @@ import sys
 import termios
 import time
 
-from . import billing, otlp, proctree, ptymodes, termframe, termhook
+from . import billing, proctree, ptymodes, termframe, termhook, traceon
 
 RING = 256 * 1024                 # replay buffer: the last 256 KiB of output
 MSG_MAX = 2 * 1024 * 1024         # one wire message, either way
@@ -139,7 +139,7 @@ class Host:
         self.ring = bytearray()
         self.clients = {}                  # socket -> {"rd": MsgReader, "out": bytearray}
         self.pending_in = bytearray()
-        self.code = None
+        self.code = self.relay = None      # relay: this session's telemetry (traceon), once started
         self.paused = 0.0                  # accept() failed (EMFILE): listener off until then
         self.typed = [0.0, False, b""]     # input.json last written: [time, draft, last byte] (termhook.typed)
         self.modes = ptymodes.Modes()      # DEC modes the output turned on: sent before the ring on connect
@@ -154,9 +154,9 @@ class Host:
         env = {str(k): str(v) for k, v in s["env"].items() if k not in (proctree.TAG_VAR, HOST_TAG_VAR)}
         argv, self.billing = billing.pane_argv(s)       # an Eureka pane on the API: apiKeyHelper, no key in env
         env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag})   # only its own tag
-        env, self.relay = otlp.for_pane(argv, env, env.get("CCBRIDGE_TERM_PANE"))
+        env, self.relay = traceon.start(env, argv=argv)     # its threads start after the fork
         self.pid, self.master = spawn(argv, s["cwd"], env, s.get("cols", 80), s.get("rows", 24))
-        self.child, self.relay = Shim(self.pid), self.relay.start()      # its threads: only after the fork
+        self.child, self.relay = Shim(self.pid), self.relay and self.relay.start()
         os.set_blocking(self.master, False)
         self.ring += self.modes.feed(self.sizes.prelude(base64.b64decode(s.get("prelude") or ""), RING,
                                                         s.get("prelude_sizes")))   # earlier output, at its sizes
@@ -385,7 +385,7 @@ class Host:
             c.close()
         if self.master is not None:
             os.close(self.master)
-        self.relay.close()
+        traceon.end_pane(self.relay, self.state, lambda st: write_json(self.p("state.json"), st))
         raise SystemExit(0)
 
     def loop(self):

@@ -177,13 +177,18 @@ PAUSE_WAIT_RULE = ("A script of yours that loads the CPU or GPU for more than ab
                    "it without losing anything.")
 
 
+def spec_text(spec, limit=16000):
+    """The task's specification as `beacon_prompt` puts it in."""
+    spec = (spec or "").strip() or "(no specification file; follow the checklist)"
+    return spec if len(spec) <= limit else \
+        spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
+
+
 def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=()):
     """The contract + spec appended to a task session; then `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
-    spec = (spec or "").strip() or "(no specification file; follow the checklist)"
-    if len(spec) > limit:
-        spec = spec[:limit] + f"\n… (cut at {limit} characters; the rest is in the task's spec.md)"
+    spec = spec_text(spec, limit)
     out = BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
                                  tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=LOG_RULE, tests=TEST_RULE)
     if holds:

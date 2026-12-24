@@ -1,0 +1,14 @@
+[Unit]
+Description=Stops the pods in good order when the machine shuts down
+# Before k3s at the start means after k3s at the stop: nothing starts the pods again.
+Before=k3s.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+ExecStop=/bin/bash /etc/rancher/k3s/stop-pods.sh
+TimeoutStopSec=40
+
+[Install]
+WantedBy=multi-user.target

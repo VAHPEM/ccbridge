@@ -545,7 +545,12 @@ class TestApiBillingChoice(ChoiceBase):
     def test_api_billing_choice_task_continue_changes_the_next_jobs(self):
         t = self.task()
         args = self.parse("task", "continue", t.id, "--billing", "api")
-        with mock.patch.object(cli_tasks.orchestrator, "continue_task", return_value=(None, ["continued"])) as ct, \
+
+        def continued(*_a, apply, **_kw):        # the real one writes the change after its refusals
+            self.assertNotIn("billing", tasks.Task(t.dir).data)
+            apply()
+            return None, ["continued"]
+        with mock.patch.object(cli_tasks.orchestrator, "continue_task", side_effect=continued) as ct, \
                 mock.patch.object(cli_tasks.orchestrator, "refuse_inside_worker") as guard, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             cli_tasks.cmd_task_continue(args)

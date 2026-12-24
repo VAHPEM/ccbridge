@@ -4,6 +4,8 @@ import json
 import re
 from collections import Counter
 
+from . import localmodel
+
 REPORT_HEADER = "## CCBRIDGE REPORT"
 REPORT_KEYS = ("STATUS", "SUMMARY", "CHANGES", "VERIFICATION", "DECISIONS", "OPEN", "NEXT")
 # "STATUS: x", "- STATUS: x", "**STATUS**: x", "**STATUS:** x"
@@ -129,7 +131,7 @@ def render(ev, width=160, full_text=False):
                 else:
                     out.append(f"{sub}  ↳ ok ({lines} line{'s' if lines != 1 else ''}): {head}")
     elif t == "result":
-        cost = ev.get("total_cost_usd")
+        cost = localmodel.cost(ev)
         out.append(f"■ result: {ev.get('subtype')}{' (error)' if ev.get('is_error') else ''} · "
                    f"{ev.get('num_turns')} turns · {int(ev.get('duration_ms') or 0) / 1000:.0f}s"
                    + (f" · ${cost:.2f}" if isinstance(cost, (int, float)) else ""))

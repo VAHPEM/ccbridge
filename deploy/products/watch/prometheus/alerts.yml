@@ -1,0 +1,32 @@
+# Copy beside this machine's alerts.yml and name it under rule_files. Five alerts, no more: each one asks for something to be done.
+groups:
+  - name: watch
+    rules:
+      - alert: WatchPartDown
+        expr: |
+          kube_deployment_status_replicas_ready{namespace="watch"} < 1
+          or kube_statefulset_status_replicas_ready{namespace="watch"} < 1
+          or kube_daemonset_status_number_ready{namespace="watch"} < 1
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "{{ or $labels.deployment $labels.statefulset $labels.daemonset }} in watch is down for 10 minutes. Products keep working; traces or logs may be missing."}
+      - alert: WatchNumbersMissing
+        expr: up{job="watch"} == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "No numbers from {{ $labels.part }} for 10 minutes: it is down, or the cluster is."}
+      - alert: LogsReadOnly
+        expr: vl_storage_is_read_only == 1
+        for: 5m
+        labels: {severity: critical}
+        annotations: {summary: "The log store stopped taking logs: its disk is full."}
+      - alert: WatchDiskLow
+        expr: vl_free_disk_space_bytes < 50e9
+        for: 15m
+        labels: {severity: warning}
+        annotations: {summary: "Under 50 GB free on the disk that holds logs and traces ({{ $value | humanize1024 }}B)."}
+      - alert: TracesBig
+        expr: ClickHouseAsyncMetrics_TotalBytesOfMergeTreeTables > 40e9
+        for: 1h
+        labels: {severity: warning}
+        annotations: {summary: "Traces take {{ $value | humanize1024 }}B. Lower TRACE_DAYS in versions.env and run keep-days.sh."}

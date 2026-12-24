@@ -25,6 +25,14 @@
     function alertChip(a, project) {
       return dlgButton("tokb chip warn", ALERT_CHIP[a.kind], { kind: "repo", key: project }, "al:" + project + ":" + a.kind);
     }
+    /** The link to a task's trace in Langfuse, in a tab of its own; null while there is nothing behind it. */
+    function traceLink(r, cls) {
+      if (!r || !r.trace) return null;
+      const a = keyed(anchor(r.trace, cls, "Trace in Langfuse"), "trace:" + r.id);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      return a;
+    }
     function needBadge(n) { return n > 0 ? el("span", "need", n + (n === 1 ? " needs you" : " need you")) : null; }
     function labelsOf(r) {
       const box = el("div", "lbls");
@@ -39,8 +47,11 @@
     function meta(r) {
       const m = el("div", "meta");
       add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
-      if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", { kind: "run", key: r.id }, "tk:run:" + r.id));
-      if (r.live) m.append(dlgButton("tokb tok", liveText(r.live), { kind: "run", key: r.id }, "tk:live:" + r.id));
+      // a running job's tokens count at its end; until then its live figure (metrics on), else "-"; its trace: the dialog
+      const run = { kind: "run", key: r.id };
+      if (isRunning(r) && r.kind !== "plan" && !r.live) m.append(dlgButton("tokb tok", "-", run, "tk:run:" + r.id));
+      else if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", run, "tk:run:" + r.id));
+      if (r.live) m.append(dlgButton("tokb tok", liveText(r.live), run, "tk:live:" + r.id));
       return m;
     }
     function runSub(r) {
@@ -329,7 +340,7 @@
       return out;
     }
 
-    Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+    Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, traceLink, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
       needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop, setNavOpen });
   });
 })();

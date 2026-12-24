@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from ccbridge import (billing, boardserver, bootinfo, cli, cli_autostart, cli_jobs, cli_remote,  # noqa: E402
-                      jobstray, keepawake, orch_base, orch_tasks, proctree, reqbg_proc, runner, stopall_bg, stopall_vms,
+                      jobstray, keepawake, orch_base, orch_tasks, proctree, reqbg_bwrap, reqbg_proc, runner, stopall_bg, stopall_vms,
                       termdelete, termforget, termguard, termlaunch, termnotify, termproject, termrepos,
                       view, windows)
 
@@ -136,8 +136,8 @@ class TestQuiet(Base):
 
 class TestRefused(Base):
     def test_a_background_run_never_starts_without_its_sandbox(self):
-        self.patch(reqbg_proc, "SANDBOX_EXEC", str(self.tmp / "no-sandbox-exec"))
-        with self.assertRaisesRegex(RuntimeError, "only in its sandbox, which exists only on macOS"):
+        self.patch(reqbg_bwrap, "BWRAP", str(self.tmp / "no-bwrap"))
+        with self.assertRaisesRegex(RuntimeError, "only in its sandbox: sudo apt install bubblewrap"):
             reqbg_proc.preflight(str(self.home))
         self.nothing_tried()
 

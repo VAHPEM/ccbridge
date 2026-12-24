@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import config, jobs, ledgerio, review_check, review_need, review_snap, tasks
+from . import config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -137,6 +137,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     if base and since_review:
         raise OrchestratorError("refused: --base and --since-review exclude each other; nothing was created")
     try:
+        localmodel.not_for_review(model)
         base = review_need.check_base(impl, base) if base else ""
         since = review_need.check_since(cfg, impl, since_review) if since_review else None
     except ValueError as e:

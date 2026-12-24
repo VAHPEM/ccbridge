@@ -21,6 +21,7 @@ import subprocess
 
 API, SUB = "api", "subscription"
 CHOICES = (API, SUB)
+LOCAL = "local"         # a `--model local` job (`localmodel`): a label only, never a choice
 SERVICE = "ccbridge-anthropic-api"
 SECURITY = "/usr/bin/security"
 TEST_SECURITY = "CCBRIDGE_TEST_SECURITY"      # test seam: a fake `security` (tests never read the real Keychain)
@@ -99,9 +100,11 @@ def untrusted(d):
 
 
 def fields(cfg, src, chrome):
-    """The billing meta fields of a new job: `billing` api | subscription, `billing_why` (where the choice came from,
+    """The billing meta fields of a new job: `billing` api | subscription | local, `billing_why` (where the choice came from,
     or why API was not used). `src`: task.json data or a single job's fields (`billing`: its own choice);
     `chrome`: the job's `runner.chrome_fields`."""
+    if src.get("model") == LOCAL:
+        return {"billing": LOCAL, "billing_why": "this machine's model: cost 0"}
     own = src.get("billing") if src.get("billing") in CHOICES else None
     want = own or (API if cfg.get("api_billing") is True else SUB)
     why = ("task" if "workdir" in src else "job") if own else "config"      # task.json has a workdir, a job none
@@ -128,8 +131,8 @@ def label(m):
     return f"{b} ({why})" if why else b
 
 
-def task_set(t, choice, why=""):
-    """`task continue --billing`: the task's next jobs bill `choice` (refused for untrusted work). -> a line."""
+def task_check(t, choice):
+    """Refuse `choice` for the task's next jobs (untrusted work never bills the API); writes nothing."""
     from . import config, tasks
     d = t.data
     check(choice, mast=bool(d.get("mast")), labhand=bool(d.get("allow_labhand")), holds=d.get("holds") or (),
@@ -141,7 +144,12 @@ def task_set(t, choice, why=""):
             raise Refused(f"refused: --billing api: the reviewed task {d['review_of']} could not be read")
         if untrusted(of):
             raise Refused("refused: --billing api for a review of untrusted work: it runs on the subscription only")
-    if d.get("billing") == choice:
+
+
+def task_set(t, choice, why=""):
+    """`task continue --billing`: the task's next jobs bill `choice` (`task_check` first). -> a line."""
+    task_check(t, choice)
+    if t.data.get("billing") == choice:
         return f"billing stays {choice}"
     t.update(billing=choice)
     t.log_decision("task billing", t.id, f"billing={choice}", why or "task continue --billing")

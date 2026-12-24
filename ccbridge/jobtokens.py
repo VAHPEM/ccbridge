@@ -27,12 +27,12 @@ import os
 import sys
 import time
 
-from . import jobs, jobscan, webusage
+from . import jobs, jobscan, localmodel, webusage
 
 FIELDS = ("input", "output", "cache_read", "cache_write")
 BEFORE_KEY = "token_sessions_before"
 CUT_KEY = "cut_session"            # meta.json: the session ccbridge itself cut off (`mark_cut`)
-SLACK = 5.0                        # seconds around a job's start / end its transcript messages may fall in
+SLACK = 5.0                        # seconds: a session file's name may say a later time than its job's end
 
 
 def _num(v):
@@ -88,7 +88,7 @@ def files(job, m, nxt=None):
 
 
 def _prior(job, m):
-    """{session: (usd, modelUsage counters or None)} of the largest running total each session reached before this job: the
+    """{session: (usd, modelUsage counters or None, {model: USD})} of the largest running total each session reached before this job: the
     run's session files from before its start (beacon), the parent job's stream (a `resume` job). Claude Code restores
     `total_cost_usd` and `modelUsage` on `--resume` (measured: 50 of 50 resumed files), so its results include them."""
     if m.get("kind") == "beacon":
@@ -111,7 +111,7 @@ def _prior(job, m):
         if r is not None and r.sid and r.result:
             k = "sid:" + r.sid
             if k not in out or r.result[0] > out[k][0]:
-                out[k] = (r.result[0], r.result[1])
+                out[k] = (r.result[0], r.result[1], r.costs)
     return out
 
 
@@ -152,7 +152,7 @@ def measure(job, m=None):
         out["usd_note"] = "no price for " + ", ".join(sorted(unpriced)) + ": those tokens are not in usd"
     elif not seen_usd:
         out["usd_note"] = "no session reported a cost and no message names a priced model"
-    return out
+    return localmodel.usage(m, out)
 
 
 # --- cut sessions: what a REQ's budget leaves out (`tasks.run_counts`, the board's `webeureka._run_usage`) --------
@@ -242,7 +242,7 @@ def _session(sid, recs, cwd, lo, hi, unpriced, prior=None):
             tmsgs.update(t.msgs)
     if tmsgs:
         ids = set(stream) | {k for k, v in tmsgs.items()
-                             if lo is not None and v[6] is not None and lo - SLACK <= v[6] <= hi + SLACK}
+                             if lo is not None and v[6] is not None and lo <= v[6] <= hi}   # no margin: a resume may follow at once
         c, mine = _sum([tmsgs.get(k) or stream[k] for k in ids], unpriced)
         usd = max(mine or 0.0, max(res)) if res else mine
     else:
@@ -310,7 +310,7 @@ def clean(u):
                 v = _num(v)
                 if isinstance(k, str) and v is not None and v >= 0:
                     out[f][k] = v
-    return out
+    return localmodel.keep(u, out)
 
 
 _files = files          # its earlier name
@@ -355,7 +355,7 @@ def add(a, b):
     out["sessions"] = a["sessions"] + b["sessions"] - len(set(ba) & set(bb))
     out["usd_by_session"], out["usd_own_by_session"] = by, own
     out["ctx"] = max(a["ctx"], b["ctx"])
-    return out
+    return localmodel.merged(a, b, out)
 
 
 def of_task(t):
@@ -388,18 +388,18 @@ def of_view(t):
 def short(u):
     """The board line's part: `tok 1.2M` (+ ` $3.40`), "" without usage."""
     if not u or not u.get("total"):
-        return ""
-    return f"tok {webusage.compact(u['total'])}" + (f" ${u['usd']:.2f}" if u.get("usd") is not None else "")
+        return localmodel.text(u, "")
+    return localmodel.text(u, f"tok {webusage.compact(u['total'])}" + (f" ${u['usd']:.2f}" if u.get("usd") is not None else ""))
 
 
 def line(u):
     """`task show`'s line: every counter, the cost equivalent and the sessions."""
     if not u or not u.get("total"):
-        return ""
+        return localmodel.text(u, "", True)
     c = webusage.compact
-    return (f"tokens {c(u['total'])} (in {c(u['input'])} · out {c(u['output'])} · cache read {c(u['cache_read'])}"
+    return localmodel.text(u, f"tokens {c(u['total'])} (in {c(u['input'])} · out {c(u['output'])} · cache read {c(u['cache_read'])}"
             f" · cache write {c(u['cache_write'])})" + (f" · ${u['usd']:.2f}" if u.get("usd") is not None else "")
-            + f" · {u['sessions']} session{'s' if u['sessions'] != 1 else ''}")
+            + f" · {u['sessions']} session{'s' if u['sessions'] != 1 else ''}", True)
 
 
 # --- the Factory's token alert (`tick` / `watch`: one line per job, one per task) ---------------------------------

@@ -270,7 +270,7 @@ Prior art: GitHub Spec Kit `/clarify` and the BMAD product brief. The one except
   drop` with a why.
 
 ## 14. Eureka REQs: the Factory side
-Eureka: the repo's research orchestrator (own pane, opened on `req new`). You are the Factory.
+Eureka: the repo's door for facts and experiments (own pane, opened on `req new`). You are the Factory.
 - **Discovery REQ** after a locked goal when the product's shape or approach is uncertain:
   `ccbridge req new --repo R --kind discovery --goal G --plan P --title "<=60 chars>" --question Q --decision D ...`.
 - **Experiment REQ** when a decision is costly to reverse and evidence can settle

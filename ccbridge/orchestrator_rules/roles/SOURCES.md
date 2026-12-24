@@ -5,14 +5,14 @@ The role texts and the answer templates were written fresh for ccbridge, from no
 
 | repo | commit | licence | used for |
 |---|---|---|---|
-| anthropics/claude-cookbooks (patterns/agents/prompts, managed_agents pr_review) | 6456e20168 | MIT | researcher, orchestrator, reviewer |
+| anthropics/claude-cookbooks (patterns/agents/prompts, managed_agents pr_review) | 6456e20168 | MIT | eureka, orchestrator, reviewer |
 | anthropics/skills (skill-creator) | read 24 Dec 2026 | Apache-2.0 | how each text is measured |
 | obra/superpowers | 522986dabe | MIT | builder, reviewer; form of the rules |
-| mattpocock/skills | 688f28b1ff | MIT | orchestrator, researcher, builder; form of the steps |
-| open-gsd/gsd-core | b75e0ac755 | MIT | researcher, reviewer |
-| addyosmani/agent-skills | 702dac3bb2 | MIT | researcher, reviewer |
+| mattpocock/skills | 688f28b1ff | MIT | orchestrator, eureka, builder; form of the steps |
+| open-gsd/gsd-core | b75e0ac755 | MIT | eureka, reviewer |
+| addyosmani/agent-skills | 702dac3bb2 | MIT | eureka, reviewer |
 | garrytan/gstack | 225af30004 | MIT | eureka |
-| olepbach-dev/deep-research-skill | f6314bfec9 | MIT | researcher |
+| olepbach-dev/deep-research-skill | f6314bfec9 | MIT | eureka |
 | reinthal/preregister | 9536dcec50 | MIT | eureka |
 | KalarisLabs/research-agent-skills | a7fbcf85e2 | MIT | eureka |
 | github/spec-kit | 571736d35d | MIT | the brainstorm that orchestrator.md adds to |

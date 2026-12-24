@@ -82,9 +82,11 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
 @pytest.fixture(autouse=True)
 def _no_real_launch_agent(monkeypatch, tmp_path_factory):
     """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
-    patches `cli_autostart.plist_path` or HOME itself; children get the refusing launchctl above)."""
-    from ccbridge import cli_autostart
+    patches `cli_autostart.plist_path` or HOME itself; children get the refusing launchctl above). So is Linux's unit file
+    (`systemctl` / `loginctl`: the refusing shims of `no_real_terminal`)."""
+    from ccbridge import autostart_linux, cli_autostart
     monkeypatch.setattr(cli_autostart, "plist_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.plist")
+    monkeypatch.setattr(autostart_linux, "unit_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.service")
 
 
 @pytest.fixture(autouse=True)

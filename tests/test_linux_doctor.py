@@ -14,8 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ccbridge import boardserver, cli_admin, ext, orchestrator, proctree  # noqa: E402
 
-MAC_ROWS = ("Terminal windows", "screen notifications", "keep awake", "REQ background runs", "labhand-mac",
-            "API billing", "board started by launchd")
+MAC_ROWS = ("Terminal windows", "keep awake", "REQ background runs", "labhand-mac", "API billing")
 LACKS_MCP = """/bin/cat >&2 <<'X'
 Traceback (most recent call last):
   File "%s", line 1, in <module>

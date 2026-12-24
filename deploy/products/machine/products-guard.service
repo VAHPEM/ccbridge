@@ -1,0 +1,15 @@
+[Unit]
+Description=Address and firewall table of the product cluster (k3s needs it)
+After=network-pre.target
+Before=k3s.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/rancher/k3s/guard.nft
+ExecStart=/bin/sh -c 'ip link show products0 >/dev/null 2>&1 || ip link add products0 type dummy'
+ExecStart=/usr/sbin/ip address replace 10.41.0.1/32 dev products0
+ExecStart=/usr/sbin/ip link set products0 up
+
+[Install]
+WantedBy=multi-user.target

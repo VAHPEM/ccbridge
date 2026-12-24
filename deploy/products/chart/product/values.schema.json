@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "global": {"type": "object"},
+    "image": {"type": "string", "minLength": 1},
+    "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+    "health": {"type": "string"},
+    "user": {"type": "integer", "minimum": 1},
+    "env": {"type": "object", "additionalProperties": {"type": ["string", "number", "boolean"]}},
+    "secrets": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["env", "secret", "key"],
+      "properties": {"env": {"type": "string"}, "secret": {"type": "string"}, "key": {"type": "string"}}}},
+    "address": {"type": "object", "additionalProperties": false,
+      "properties": {"host": {"type": "string"}, "tailnet": {"type": "string", "pattern": "^$|^[A-Za-z0-9.-]+(:[0-9]+)?$"}}},
+    "resources": {"type": "object", "additionalProperties": false,
+      "properties": {"memory": {"type": "string"}, "memoryReserved": {"type": "string"}, "disk": {"type": "string"}, "cpu": {"type": ["string", "number"]}}},
+    "database": {"type": "object", "additionalProperties": false, "properties": {
+      "enabled": {"type": "boolean"}, "image": {"type": "string"}, "storage": {"type": "string"},
+      "memory": {"type": "string"}, "cpu": {"type": ["string", "number"]},
+      "dump": {"type": "object", "additionalProperties": false, "properties": {
+        "folder": {"type": "string", "pattern": "^/"}, "user": {"type": "integer", "minimum": 1},
+        "group": {"type": "integer", "minimum": 1}, "schedule": {"type": "string"},
+        "keep": {"type": "integer", "minimum": 1}}}}},
+    "models": {"type": "boolean"},
+    "traces": {"type": "object", "additionalProperties": false,
+      "properties": {"service": {"type": "string"}, "namespace": {"type": "string"}, "port": {"type": "integer"}}},
+    "egress": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false, "required": ["to", "ports"],
+      "properties": {
+        "to": {"type": "string", "pattern": "^internet$|^[0-9]+(\\.[0-9]+){3}/[0-9]+$"},
+        "ports": {"type": "array", "minItems": 1, "items": {"type": "integer"}}}}},
+    "quota": {"type": "object", "additionalProperties": false, "properties": {
+      "memory": {"type": "string"}, "cpu": {"type": ["string", "number"]},
+      "storage": {"type": "string"}, "disk": {"type": "string"}, "pods": {"type": ["string", "integer"]}}}
+  }
+}

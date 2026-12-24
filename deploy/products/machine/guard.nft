@@ -1,0 +1,20 @@
+# Keeps the cluster closed whatever k3s, Docker and libvirt write into their own tables: a drop here is final.
+# Loaded by products-guard.service; k3s does not start without it.
+table inet products_guard
+delete table inet products_guard
+table inet products_guard {
+    # Before any address translation: only the machine itself and the pods may name a cluster address.
+    chain arriving {
+        type filter hook prerouting priority -350; policy accept;
+        iifname { "lo", "cni0" } accept
+        ip daddr { 10.41.0.0/24, 10.42.0.0/16, 10.43.0.0/16 } counter drop
+        ip saddr { 10.41.0.0/24, 10.42.0.0/16, 10.43.0.0/16 } counter drop
+    }
+    # After address translation (a host port, a node port): nobody outside opens a connection to a pod,
+    # and no pod opens one to a virtual machine.
+    chain passing {
+        type filter hook forward priority -10; policy accept;
+        oifname "cni0" iifname != "cni0" ct state != { established, related } counter drop
+        iifname "cni0" oifname "virbr*" counter drop
+    }
+}

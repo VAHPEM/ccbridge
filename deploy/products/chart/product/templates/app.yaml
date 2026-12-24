@@ -1,0 +1,117 @@
+{{- $db := .Values.database }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  replicas: 1
+  revisionHistoryLimit: 2
+  selector:
+    matchLabels: {role: app}
+  template:
+    metadata:
+      labels: {role: app}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.user }}
+        runAsGroup: {{ .Values.user }}
+        fsGroup: {{ .Values.user }}
+        seccompProfile: {type: RuntimeDefault}
+      initContainers:
+        # The network rules reach a new pod some 20 to 40 ms after it starts (measured). Nothing of the product runs before.
+        - name: wait
+          image: {{ $db.image }}
+          command: [sh, -c, "sleep 2{{ if $db.enabled }}; until pg_isready -q -h db -U product; do sleep 1; done{{ end }}"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {cpu: 200m, memory: 64Mi, ephemeral-storage: 64Mi}
+          securityContext:
+            {{- include "product.container" . | nindent 12 }}
+      containers:
+        - name: app
+          image: {{ .Values.image }}
+          ports:
+            - {name: http, containerPort: {{ .Values.port }}}
+          env:
+            - {name: PORT, value: {{ .Values.port | quote }}}
+            - {name: OTEL_SERVICE_NAME, value: {{ .Release.Name | quote }}}
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://{{ .Values.traces.service }}.{{ .Values.traces.namespace }}.svc.cluster.local:{{ .Values.traces.port }}
+            {{- if .Values.models }}
+            - {name: MODELS_URL, value: "http://models.machine.svc.cluster.local:8000"}
+            {{- end }}
+            {{- if $db.enabled }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef: {name: db, key: url}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - {name: {{ $name | quote }}, value: {{ $value | toString | quote }}}
+            {{- end }}
+            {{- range .Values.secrets }}
+            - name: {{ .env | quote }}
+              valueFrom:
+                secretKeyRef: {name: {{ .secret | quote }}, key: {{ .key | quote }}}
+            {{- end }}
+          readinessProbe:
+            {{- if .Values.health }}
+            httpGet: {path: {{ .Values.health | quote }}, port: http}
+            {{- else }}
+            tcpSocket: {port: http}
+            {{- end }}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: {{ .Values.resources.memoryReserved }}}
+            limits: {cpu: {{ .Values.resources.cpu | quote }}, memory: {{ .Values.resources.memory }}, ephemeral-storage: {{ .Values.resources.disk }}}
+          securityContext:
+            {{- include "product.container" . | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  selector: {role: app}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: app
+  {{- include "product.meta" . | nindent 2 }}
+  annotations:
+    traefik.ingress.kubernetes.io/router.entrypoints: web
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: {{ .Values.address.host | default (printf "%s.localhost" .Release.Name) }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: app
+                port: {name: http}
+{{- if .Values.address.tailnet }}
+---
+# The machine has one name in the tailnet, so the port tells the products apart. Tailscale passes it on in this header.
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: tailnet
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: Header(`X-Forwarded-Host`, `{{ .Values.address.tailnet }}`)
+      services:
+        - {name: app, port: 80}
+{{- end }}

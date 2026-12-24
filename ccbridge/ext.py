@@ -207,13 +207,35 @@ def require_mast(reasons):
     return mod
 
 
+def _own_row(mod):
+    """(level, detail) of a loaded plugin's optional `doctor_row()`; none: ("OK", ""). An exception or any other shape
+    than (OK | WARN | FAIL, text or None) is a WARN saying so: doctor never crashes on a plugin."""
+    try:
+        fn = getattr(mod, "doctor_row", None)
+        if fn is None:
+            return "OK", ""
+        got = fn()
+        if (isinstance(got, (tuple, list)) and len(got) == 2 and got[0] in ("OK", "WARN", "FAIL")
+                and (got[1] is None or isinstance(got[1], str))):
+            return got[0], " ".join((got[1] or "").split())        # one row, one line
+        return "WARN", "its doctor_row() did not return (OK, WARN or FAIL, text)"
+    except KeyboardInterrupt:
+        raise
+    except BaseException as e:  # noqa: BLE001 - SystemExit from a plugin too
+        return "WARN", f"its doctor_row() failed: {type(e).__name__}"
+
+
 def doctor_rows(row):
-    """doctor: Mast FAIL when absent or broken (with why); token audit INFO. Each row names the directory it loads from."""
+    """doctor: Mast FAIL when absent or broken (with why); token audit INFO. A loaded plugin: OK, or what its own
+    `doctor_row()` reports. Each row names the directory it loads from."""
     from . import proctree
     for name, what, bad in (("mast", "mast plugin", "FAIL"), ("tokaudit", "token audit plugin", "INFO")):
         mod, why, gone = _get(name)
         if mod is not None:               # the directory actually loaded: the one holding the package
-            row("OK", what, "from " + os.path.dirname(os.path.dirname(os.path.abspath(mod.__file__))))
+            where = "from " + os.path.dirname(os.path.dirname(os.path.abspath(mod.__file__)))
+            level, said = _own_row(mod)
+            row(level, what, (f"{where}: {said}" if said else where) if level == "OK"
+                else f"{said} ({where})" if said else where)
             continue
         try:
             where = plugin_dir(name)[0]

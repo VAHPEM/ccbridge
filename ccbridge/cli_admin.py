@@ -193,11 +193,16 @@ def linux_rows(row):
     command that installs it."""
     for what, why in (("Terminal windows", "Terminal.app; a job's output: `ccbridge tail JOB`, the board"),
                       ("keep awake", "caffeinate"),
-                      ("REQ background runs", "sandbox-exec; their start is refused"),
                       ("labhand-mac", "`--allow-mac` is refused")):
         row("INFO", what, f"Mac only ({why})")
     from . import termnotify
     row(*termnotify.linux_row())
+    from . import reqbg_bwrap
+    try:
+        level, detail = reqbg_bwrap.doctor_row()
+        row(level, "REQ background runs", detail)
+    except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
+        row("WARN", "REQ background runs", f"could not tell: {e}")
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")

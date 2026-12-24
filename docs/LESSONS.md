@@ -12,6 +12,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   test that leaves a pane host or a new real pane entry, shims `osascript` / `open` and scrubs inherited variables
   (`tests/hermetic_env.py`). A script outside pytest sets `CCBRIDGE_TEST_FORBID_HOME` to the real `~/.ccbridge`
   itself. It only guards `termsess.term_dir()` (pane state, repo registry): it does not replace a scratch home.
+- **Showed up:** with the board's service installed, a test failed that passed without it: an in-process patch of
+  `unit_path` does not reach a child (`ccbridge doctor`). The suite now has a HOME of its own (`hermetic_env.user_home`);
+  code that needs the real one asks the password database.
 - **Showed up:** a `mock.patch.dict(os.environ, ...)` started in a test and stopped with `addCleanup`, inside a base
   class that patches `os.environ` in `setUp` and restores it in `tearDown`, leaks: cleanups run AFTER `tearDown`, so the
   patch's stop re-applies its snapshot (the base's fake HOME). Later tests' subprocesses lost the user site-packages
@@ -160,6 +163,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   a chain with neither, or any other name still fails (`tests/term_guard.py`, `tests/test_term_guard_live.py`). The
   fix needs the board restarted onto the merged code (the merge queue does it; a hand merge needs `ccbridge serve`):
   until then a board pane still trips it, so re-run then, as before.
+- **Showed up:** 25 Dec: the Terminal tab opened during a batch made `sessions.json` / `sessions.lock`, which had no
+  owner record: 2728 teardown errors, one per remaining test.
+- **Rule (fixed 25 Dec):** `termlaunch` records who made them (`sessions.owner.json`, for exactly that file). A second
+  sure sign beside the board: the nearest ancestor that ran before the suite started is not above the suite
+  (`term_guard.outsiders`); an orphan of the suite can only be adopted by pid 1 or by a process above the suite. It
+  counts only when known to start programs for its own user alone (`starts_for_user`: ccbridge, Claude Code, a shell
+  somebody types in); any other (`systemd --user`, tmux, a terminal application, an unknown one) may have been asked by
+  the suite. So a command typed in a terminal window opened during the run still fails a test. What
+  the user made is one line at the end; what the suite made, or nobody can tell, fails one test, once
+  (`term_guard.Watch`, `tests/test_suite_guard_owner.py`).
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
@@ -888,6 +901,7 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** hundreds of teardown errors (`new entries in the real ~/.ccbridge/term`) after a Terminal-tab pane was
   created during the ~16 minute suite. Not a code failure: enqueue again ("A live Terminal check during a whole suite").
   Since 9 Dec only a board server on older code causes it; errors with the board on current code mean a test leaked.
+  Since 25 Dec each entry is told once: look at the test the one error names (or a detached child of one before it).
 
 ### A check script that fails at once
 - **Trap:** waiting out a long check unread. **Showed up:** a patch that did not apply cost a 17 minute wait.
@@ -1597,6 +1611,11 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   run could type into a pane through its PTY host socket.
 - **Rule:** an allow-list for writes; deny app launch, AppleEvents, cron, `launchctl`, and `(remote unix-socket)`
   except DNS / syslog (`reqbg_proc` profile, `UNIX_OK`). A new sandbox rule states which of read / write / network it covers.
+- **Trap:** a read-only or hidden folder taken for a closed unix socket on Linux (bubblewrap).
+- **Showed up:** `connect()` works on a read-only mount; IBus listens in `~/.cache`; abstract names belong to the network
+  namespace, which a run shares; a datagram `socketpair()` can be pointed at another socket; io_uring passes seccomp.
+- **Rule:** refuse the socket family by seccomp (`reqbg_bwrap.bpf`), hide `/run` as the second lock. bwrap covers only what
+  exists at the start: make a missing secret folder first. Tests: `test_bwrap_escape_*`.
 - **Trap:** a pid-reuse test or demo that starts the stand-in process at once.
 - **Showed up:** `ps` start times have 1-second resolution; a stand-in started within the same second matched the
   original's pid + start identity (review demo F3 flaked 4 of 5).

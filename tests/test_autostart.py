@@ -4,6 +4,7 @@ launchctl ($CCBRIDGE_LAUNCHCTL) only; the real ~/Library/LaunchAgents is never t
 import json
 import os
 import plistlib
+import pwd
 import stat
 import sys
 from pathlib import Path
@@ -52,7 +53,7 @@ class AutostartBase(Base):
         fake.chmod(0o755)
         self.aenv = {"HOME": str(self.fhome), "CCBRIDGE_LAUNCHCTL": str(fake), "FAKE_LAUNCHCTL_DIR": str(self.ldir)}
         self.plist = self.fhome / "Library" / "LaunchAgents" / f"{LABEL}.plist"
-        self.real_plist = Path(os.path.expanduser("~")) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+        self.real_plist = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "LaunchAgents" / f"{LABEL}.plist"
         self.real_before = self.real_plist.exists() and self.real_plist.read_bytes()
 
     def tearDown(self):

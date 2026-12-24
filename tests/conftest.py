@@ -17,10 +17,14 @@ import plugin_checkouts  # noqa: E402
 import term_guard  # noqa: E402
 from leftovers import pytest_sessionfinish  # noqa: E402,F401  (no process outlives the run)
 
-_INHERITED_HOME = os.environ.get("CCBRIDGE_HOME")
+_INHERITED_HOME = os.path.expanduser(os.environ.get("CCBRIDGE_HOME") or "") or None      # by the real HOME
 _START_HOME = os.path.realpath(os.path.expanduser("~/.ccbridge"))    # by $HOME; `term_guard` knows the password file's
 plugin_checkouts.resolve(os.environ)    # CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC: before the scrub, the real HOME
 hermetic_env.scrub(os.environ, sys.path)
+# never the real user's units, LaunchAgents or desktop files, in children too: a HOME of the suite's own
+_SUITE_HOME = os.path.realpath(tempfile.mkdtemp(prefix="ccbridge-test-userhome-"))
+atexit.register(shutil.rmtree, _SUITE_HOME, True)
+hermetic_env.user_home(os.environ, _SUITE_HOME)
 # the plugins come from the plugin checkouts, here and in every child (a user site through PYTHONUSERBASE)
 _USER_BASE = tempfile.mkdtemp(prefix="ccbridge-test-usersite-")
 atexit.register(shutil.rmtree, _USER_BASE, True)
@@ -46,8 +50,9 @@ os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL),
 # that wants one sets its own fake server's address. `ollama_guard` refuses its port to everything in this process
 os.environ["CCBRIDGE_OLLAMA_URL"] = "off"
 term_guard.install(os.environ, _INHERITED_HOME)   # L1: termsess refuses the real ccbridge home(s), children too
-_REAL_TERM = term_guard.snapshot()
-_ME = term_guard.me()   # (pid, start): a pane dir whose maker descends from it is this run's
+# ... and the suite's own ~/.ccbridge: a test without a ccbridge home of its own is refused, as in the real one
+_SUITE_CCB = os.path.join(_SUITE_HOME, ".ccbridge")
+os.environ[term_guard.ENV] += os.pathsep + _SUITE_CCB
 
 import pytest  # noqa: E402
 
@@ -66,9 +71,11 @@ def _outside_this_run():
         p = plain[p][0]
     out = set(chain) | {p, os.getsid(0), os.getpgid(0)}
     orch_base.OUTSIDE = frozenset(x for x in out if x and x > 1)
+    return plain
 
 
-_outside_this_run()
+# the real term dir from here on; (pid, start) of this pytest: what its descendants make there is this run's
+_REAL_TERM = term_guard.Watch(term_guard.me(), term_guard.outsiders(_outside_this_run(), suites=leftovers.marked()))
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
@@ -76,14 +83,16 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     if plugin_checkouts.MISSING and exitstatus != 0:
         for line in plugin_checkouts.MISSING.values():
             terminalreporter.write_line(line, red=True, bold=True)
+    if _REAL_TERM.line():
+        terminalreporter.write_line(_REAL_TERM.line())
     leftovers.pytest_terminal_summary(terminalreporter)
 
 
 @pytest.fixture(autouse=True)
 def _no_real_launch_agent(monkeypatch, tmp_path_factory):
     """The Mac's board LaunchAgent plist is the host's: in this process it is never found (a test that wants one
-    patches `cli_autostart.plist_path` or HOME itself; children get the refusing launchctl above). So is Linux's unit file
-    (`systemctl` / `loginctl`: the refusing shims of `no_real_terminal`)."""
+    patches `cli_autostart.plist_path` or HOME itself; children get the suite's HOME and the refusing launchctl above). So
+    is Linux's unit file (`systemctl` / `loginctl`: the refusing shims of `no_real_terminal`)."""
     from ccbridge import autostart_linux, cli_autostart
     monkeypatch.setattr(cli_autostart, "plist_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.plist")
     monkeypatch.setattr(autostart_linux, "unit_path", lambda: tmp_path_factory.getbasetemp() / "no-agent.service")
@@ -118,7 +127,7 @@ def _no_real_boot_json(monkeypatch):
     if not sys.platform.startswith("linux"):
         return
     from ccbridge import bootinfo, config
-    real, update = term_guard.real_homes(_INHERITED_HOME) + [_START_HOME], bootinfo.update
+    real, update = term_guard.real_homes(_INHERITED_HOME) + [_START_HOME, _SUITE_CCB], bootinfo.update
 
     def guarded(*a, **kw):
         if os.path.realpath(config.home()) in real:
@@ -149,12 +158,13 @@ def _no_runs_writer(monkeypatch):
 @pytest.fixture(autouse=True)
 def _term_real_home_guard():
     """L1: no test leaves a pane host running (each host a test started is stopped, and the test fails), and no test
-    adds anything to the real `~/.ccbridge/term/` (the test fails loudly)."""
+    adds anything to the real `~/.ccbridge/term/` (the first test after which it is there fails loudly, once). What the
+    user's own board or Claude Code makes there meanwhile is one line at the end (`term_guard.Watch`)."""
     from ccbridge import termsess
     with term_guard.Recorder(termsess) as rec:
         yield
     left = rec.leftovers()
-    new = term_guard.new_entries(_REAL_TERM, _ME)   # the live board's own panes do not count (owner.json)
+    new = _REAL_TERM.check()
     if left or new:
         pytest.fail(f"Terminal guard (L1): pane hosts left running {left}; new entries in the real "
                     f"~/.ccbridge/term {sorted(new)}", pytrace=False)

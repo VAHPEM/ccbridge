@@ -17,7 +17,9 @@
   No secret goes into any pane's environment (`ps -Eww` shows it to every process of the user, R2 A01): a pane is
   recognised by process ancestry (`orch_base.pane_host_ancestor`: its PTY host, identity-checked against the pane's
   state.json).
-State lives under `~/.ccbridge/term/` (0700): `sessions.json` (+ its flock `sessions.lock`)."""
+State lives under `~/.ccbridge/term/` (0700): `sessions.json` (+ its flock `sessions.lock`; in the user's own home
+also `sessions.owner.json`: which processes made them)."""
+import contextlib
 import fcntl
 import json
 import os
@@ -30,7 +32,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, eureka_ids, proctree
+from . import config, eureka_ids, proctree, termclose
 
 RULES_DIR = Path(__file__).resolve().parent / "orchestrator_rules"
 PLUGIN_DIR = RULES_DIR / "plugin"
@@ -82,7 +84,7 @@ def repo_name(repo_path):
 
 
 def term_dir():
-    d = config.home() / "term"
+    d = config.refuse_forbidden_home("pane state") / "term"
     d.mkdir(parents=True, exist_ok=True)
     os.chmod(d, 0o700)
     return d
@@ -134,12 +136,12 @@ def facts(repo, pane, cfg):
     else:
         check_line = ("none known: read this repo's CLAUDE.md for its standard check; if it names none, ask Ve once "
                       "(in the upfront round) and put the answer into every spec")
-    siblings = ", ".join(str(p) for p in CLAUDE_PANES if p != pane)
+    siblings = ", ".join(str(p) for p in range(1, termclose.LIMIT + 1) if p != pane)
     lines = [
         f"# Facts for this session (generated at launch)",
         f"- Repository: **{name}** at `{repo}` (your working directory).",
-        f"- You are orchestrator pane **{pane}** of up to {len(CLAUDE_PANES)} for this repo; sibling orchestrator panes ({siblings}) may run "
-        f"at the same time (plus pane 0, Ve's plain shell). They are other orchestrators: section 5 applies.",
+        f"- You are orchestrator pane **{pane}** of up to {termclose.LIMIT} for this repo; sibling "
+        f"orchestrator panes ({siblings}) may run at the same time (plus pane 0, Ve's plain shell). They are other orchestrators: section 5 applies.",
         f"- Standard check: {check_line}.",
         f"- Run board for this repo: {board_link(cfg, name)} (plans: `.../plan/<plan id>`).",
         f"- ccbridge: `{ccbridge_bin()}`.",
@@ -251,14 +253,60 @@ def _write_json(path, data):
     os.replace(tmp, path)
 
 
+def _own_home(d):
+    from . import termsess
+    return os.path.realpath(Path(d).parent) == termsess.OWN_HOME
+
+
+def _record_owner(d, name, owner):
+    """`sessions.owner.json` (under the flock): who made this very `name`, as a pane dir's owner.json does. Only the test
+    suite's guard reads it (tests/term_guard.py): a record that cannot be written never stops a pane."""
+    path = Path(d) / "sessions.owner.json"
+    try:
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            doc = {}
+        st = os.lstat(Path(d) / name)
+        doc = doc if isinstance(doc, dict) else {}
+        doc[name] = dict(owner, id=[st.st_dev, st.st_ino, st.st_mtime_ns])
+        _write_json(path, doc)
+    except OSError:
+        pass
+
+
+@contextlib.contextmanager
+def sessions_lock(d):
+    """The flock of `sessions.json` in term dir `d`."""
+    path, owner = Path(d) / "sessions.lock", None
+    if not path.exists():
+        owner = proctree.owner(os.path.dirname(d)) if _own_home(d) else None     # a slow ps: before the file is there
+        try:
+            os.close(os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o666))
+        except FileExistsError:
+            owner = None                                                         # another process made it, and records it
+    with open(path, "a") as lk:
+        fcntl.flock(lk, fcntl.LOCK_EX)
+        if owner is not None:
+            _record_owner(d, path.name, owner)
+        yield
+
+
+def write_sessions(d, data):
+    """Replace `sessions.json` of term dir `d` (the caller holds `sessions_lock`)."""
+    owner = proctree.owner(os.path.dirname(d)) if _own_home(d) else None      # before the write: the record follows at once
+    _write_json(Path(d) / "sessions.json", data)
+    if owner is not None:
+        _record_owner(d, "sessions.json", owner)
+
+
 def session_for(repo_path, pane, fresh=False, env=None):
     """(session id, resume?) of a repo's pane: one stable id per (real repo path, pane), kept in sessions.json under
     its flock; `fresh` makes a new id. resume = Claude Code already stored that conversation."""
     repo = _check(repo_path, pane, panes=SESSION_PANES)
     d = term_dir()
     key = f"{os.path.realpath(repo)}#{pane}"
-    with open(d / "sessions.lock", "a") as lk:
-        fcntl.flock(lk, fcntl.LOCK_EX)
+    with sessions_lock(d):
         try:
             with open(d / "sessions.json", encoding="utf-8") as f:
                 data = json.load(f)
@@ -269,7 +317,7 @@ def session_for(repo_path, pane, fresh=False, env=None):
         if fresh or not (isinstance(sid, str) and _UUID.fullmatch(sid)):
             sid = str(uuid.uuid4())
             data[key] = sid
-            _write_json(d / "sessions.json", data)
+            write_sessions(d, data)
     return sid, conversation_exists(sid, env)
 
 

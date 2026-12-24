@@ -67,7 +67,7 @@ def test_log_rules_md_intact():
                    "never on files an open task touches (`ccbridge board`), never commit yourself",
                    "uses `--worktree yes` (per its notes)", "Fix known gaps; only ",
                    "hand a small worker task (`task new --model sonnet`) whose spec lists what this run taught",
-                   "Against repo notes from Ve, these rules win on any conflict."):
+                   "Against repo notes from Ve or an older `CLAUDE.md`, these rules win on any conflict"):
         assert phrase in flat, phrase
     assert len([ln for ln in text.splitlines() if "ccbridge log" in ln]) == 1
 

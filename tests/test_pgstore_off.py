@@ -1,0 +1,71 @@
+# -*- coding: utf-8 -*-
+"""config `store` is "off" unless somebody sets it, and then nothing of the store runs: no client, no server, no file."""
+import ast
+import json
+import os
+import subprocess
+import sys
+
+import pytest
+
+import store_cluster
+from ccbridge import cli_store, config, store
+
+
+def test_pgstore_off_is_the_default_and_checked(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path))
+    assert config.DEFAULTS["store"] == "off" and not store.enabled()
+    for value, want in (("on", True), ("off", False), (True, True), (False, False)):
+        (tmp_path / "config.json").write_text(json.dumps({"store": value}))
+        assert store.enabled() is want
+    for value in ("yes", 1, None, ["on"]):
+        (tmp_path / "config.json").write_text(json.dumps({"store": value}))
+        with pytest.raises(SystemExit, match="store must be on or off"):
+            config.load()
+
+
+def test_pgstore_off_commands_never_load_the_client(tmp_path):
+    """Real commands in a new process: no client, no import path to it, no connection, no folder `store/`."""
+    code = ("import socket, sys\n"
+            "def no(*a): raise SystemExit('a socket was opened')\n"
+            "from ccbridge import cli, store\nstore.open_connection = store.client = store.place = no\n"
+            "for argv in (['config'], ['task', 'list'], ['resources'], ['list']):\n"
+            "    assert cli.main(argv) in (0, None), argv\n"
+            "assert not [m for m in sys.modules if 'psycopg' in m], 'the client is loaded'\n"
+            "assert store.client_dir() not in sys.path\n")
+    env = dict(os.environ, CCBRIDGE_HOME=str(tmp_path / "h"), PYTHONPATH=store_cluster.ROOT)
+    (tmp_path / "h").mkdir()
+    p = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=100)
+    assert p.returncode == 0, p.stdout[-1500:] + p.stderr[-1500:]
+    assert not (tmp_path / "h" / "store").exists()
+
+
+def test_pgstore_off_doctor_says_so_and_looks_no_further(tmp_path, monkeypatch):
+    monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path))
+
+    def no(*a, **kw):
+        raise AssertionError("looked at the store")
+    for name in ("client", "open_connection", "password", "place"):
+        monkeypatch.setattr(store, name, no)
+    monkeypatch.setattr(cli_store, "_run", no)
+    out = []
+    cli_store.doctor_rows({"store": "off"}, lambda *a: out.append(a))
+    assert out == [("INFO", "store", "off: ccbridge keeps its state in files")]
+    (tmp_path / "store").mkdir()
+    (tmp_path / "store" / "server.json").write_text("{}")
+    cli_store.doctor_rows({"store": "off"}, lambda *a: out.append(a))
+    assert out[1] == ("INFO", "store", out[0][2] + " (a server is set up: ccbridge store status)")
+
+
+def test_pgstore_off_no_other_module_uses_the_store():
+    """Step 1 only adds it: the modules that name it are the command, doctor, the parser and config's check."""
+    d = os.path.join(store_cluster.ROOT, "ccbridge")
+    ours, found = {"store", "store_migrate", "store_schema", "cli_store"}, set()
+    for f in os.listdir(d):
+        if f.endswith(".py"):
+            with open(os.path.join(d, f), encoding="utf-8") as fh:
+                tree = ast.parse(fh.read())
+            for n in ast.walk(tree):
+                if isinstance(n, ast.ImportFrom) and n.level and ((n.module or "") in ours or not n.module and ours & {a.name for a in n.names}):
+                    found.add(f)
+    assert found == {"store.py", "store_migrate.py", "cli_store.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py"}

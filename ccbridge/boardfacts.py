@@ -10,8 +10,8 @@ shapes below are the contract. Every time is a unix time in seconds or None; eve
                    finished, bars: [[start, end or None (runs), "work" / "review"]] of the last 7 days}, in the plan's order
 `needs_you()`      [{id, kind ("decision" / "pane"), title, why, since, link, action, command (to copy) or None, plan}]
 `just_finished()`  [{id, kind ("plan" / "task"), short, title, repo, at, result (one line), link}], newest first, 24 h
-`map_counts(since, until)`  [{from, to, kind, count, seconds, tokens, usd}]: how often one role handed work to
-                   another; empty until these events are stored.
+`map_counts(since, until)`  how often one role handed work to another, how long it took and what it cost: `mapfacts.map_counts`
+                   (the shape: its docstring).
 `home()`           these, plus working, merges, repos, slots, tokens and the host's name.
 
 Estimate (`_eta`): only for a running plan, from the median time (created to finished) of the finished tasks of each
@@ -336,16 +336,19 @@ class Facts:
 
     # ---- Home's own parts
     def working(self):
+        """What runs now, then what waits for a slot (`state` "queued", `why`), the longest wait first."""
         out = []
         for r in self.doc["runs"]:
-            if r["status"] == "running" and r["kind"] != "plan":
+            if r["status"] in ("running", "queued") and r["kind"] != "plan":
                 m = webread.read_json(str(config.jobs_dir() / r["job"]["id"] / "meta.json")) if r.get("job") else None
                 m = m if isinstance(m, dict) else {}
-                of = self.of_task.get(self.data.get(r["id"], {}).get("review_of"))
+                d, queued = self.data.get(r["id"], {}), r["status"] == "queued"
+                of = self.of_task.get(d.get("review_of"))
                 out.append({"id": r["id"], "short": short(r), "title": f"Review: {of['title']}" if of else r["title"], "repo": r["project"], "link": r["graph"],
-                            "by": self.by(of or r), "since": round(ts_of(m.get("started_ts")) or webparts.parse_ts(r["created"]) or self.now),
+                            "by": self.by(of or r), "since": round(ts_of(d.get("queued_ts") if queued else m.get("started_ts")) or webparts.parse_ts(r["created"]) or self.now),
+                            "state": r["status"], "why": _s(r.get("queued_reason")) if queued else None,
                             "done": r.get("done") or 0, "total": r.get("total") or 0, "check": r.get("v") or 0})
-        return out
+        return sorted(out, key=lambda x: (x["state"] == "queued", x["since"] if x["state"] == "queued" else 0))
 
     def merges(self):
         """The running batch, then the queue, then what is checked and waits for its orchestrator."""
@@ -393,7 +396,8 @@ def just_finished(root=None, now=None):
 
 
 def map_counts(since, until, root=None):
-    return []
+    from . import mapfacts                       # late: only the Map needs it
+    return mapfacts.map_counts(since, until, root)
 
 
 def home(root=None, now=None):

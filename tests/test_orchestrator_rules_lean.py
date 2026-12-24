@@ -19,6 +19,7 @@ from ccbridge import termlaunch  # noqa: E402
 
 RULES = termlaunch.RULES_DIR / "rules.md"
 SKILL = termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md"
+REFERENCE = SKILL.with_name("reference.md")
 LEAN_MAX = 8192
 SKILL_MAX = 29800       # loaded at the start of every run: every byte is paid on every turn of that run (29600 B after W3-A; API billing line fits inside)
 EUREKA = termlaunch.RULES_DIR / "eureka.md"
@@ -49,6 +50,18 @@ class Base(unittest.TestCase):
         p.mkdir(exist_ok=True)
         return str(p)
 
+    def fixed_paths(self, prompt):
+        """The prompt with this run's checkout and temp paths replaced by typical ones, so that its size does not depend on
+        where the tests run (macOS's temp folder and a task's worktree have long paths)."""
+        tmp = Path(self.tmp.name)
+        for base in (tmp.resolve(), tmp):                          # macOS: /private/var/... holds /var/...
+            prompt = prompt.replace(str(base / "ccb"), "/Users/username/.ccbridge")
+            prompt = prompt.replace(str(base / "work"), "/Users/username/software-factory")
+        prompt = prompt.replace(termlaunch.ccbridge_bin(), "/Users/username/software-factory/ccbridge/bin/ccbridge")
+        self.assertNotIn(self.tmp.name, prompt)
+        self.assertNotIn(str(ROOT), prompt)
+        return prompt
+
 
 class TestLeanRules(Base):
     def test_lean_rules_size_every_known_repo_and_pane(self):
@@ -56,8 +69,21 @@ class TestLeanRules(Base):
         for name in names:
             for pane in (1, 2, 3):
                 with self.subTest(name=name, pane=pane):
-                    size = len(termlaunch.build_prompt(self.repo(name), pane).encode())
+                    size = len(self.fixed_paths(termlaunch.build_prompt(self.repo(name), pane)).encode())
                     self.assertLessEqual(size, LEAN_MAX)
+
+    def test_lean_rules_size_does_not_depend_on_the_place(self):
+        here = self.fixed_paths(termlaunch.build_prompt(self.repo("myrepo"), 1))
+        deep = Path(self.tmp.name) / ("m" * 48)
+        deep.mkdir()
+        with mock.patch.object(tempfile, "tempdir", str(deep)):
+            other = Base("setUp")
+            other.setUp()
+            try:
+                there = other.fixed_paths(termlaunch.build_prompt(other.repo("myrepo"), 1))
+            finally:
+                other.tearDown()
+        self.assertEqual(here, there)
 
     def test_lean_rules_eureka_md_size(self):
         self.assertLessEqual(len(EUREKA.read_bytes()), EUREKA_MAX)
@@ -94,9 +120,10 @@ class TestLeanRules(Base):
 
     def test_lean_rules_detail_moved_to_skill(self):
         rules, skill = flat(RULES.read_text()), flat(SKILL.read_text())
-        for phrase in ("verify_timeout", "responsible process", "<yyyy-mm-dd>-<slug>.md", "--no-commit"):
+        for phrase in ("verify_timeout", "untested = untested", "--no-commit"):
             self.assertNotIn(phrase, rules, phrase)
             self.assertIn(phrase, skill, phrase)
+        self.assertIn("responsible process", flat(REFERENCE.read_text()))    # macOS only: not loaded on every run
         self.assertNotIn("tick --wait 170; rc=$?", skill)     # the old polling loop is gone
 
 
@@ -148,6 +175,132 @@ class TestRepoAgnostic(Base):
 
     def test_rules_repo_agnostic_always_loaded_not_bigger(self):
         self.assertLessEqual(len(RULES.read_bytes()), self.RULES_BEFORE)
+
+
+def part(text, heading):
+    """The flat text of one `## ` section."""
+    return flat(text.split(heading, 1)[1].split("\n## ", 1)[0])
+
+
+class TestLabUse(Base):
+    """25 Dec 2026: lab work goes to a worker with labhand before a step goes to Ve; the factory runs on a Linux server
+    (macOS too). By meaning: words that must meet in one bullet or sentence, not whole sentences."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.rules, cls.skill, cls.ref = RULES.read_text(), SKILL.read_text(), REFERENCE.read_text()
+
+    def bullet(self, text, *words):
+        """The one bullet / sentence block of `text` with all `words` (case ignored)."""
+        blocks = [flat(b) for b in re.split(r"\n(?=- |## |\d+\. )", text)]
+        hits = [b for b in blocks if all(re.search(w, b, re.I) for w in words)]
+        self.assertTrue(hits, f"no bullet with all of {words}")
+        return hits[0]
+
+    def test_lab_use_what_goes_to_a_worker(self):
+        b = self.bullet(self.skill, r"`--allow-labhand`", r"not ours", r"Windows", r"second Linux", r"desktop program",
+                        r"harm this machine")
+        self.assertRegex(b, r"(?i)worker")
+        self.assertRegex(b, r"(?i)never on this machine")
+        line = [x for x in self.rules.splitlines() if "--allow-labhand" in x]
+        self.assertEqual(len(line), 1, "one line in the always-loaded rules")
+        self.assertRegex(line[0], r"(?i)worker.*never this machine")
+        self.assertRegex(line[0], r"skill 18")
+        self.assertIn("\n## 18. ", self.skill)                 # the pointer has a target
+
+    def test_lab_use_before_a_step_goes_to_ve(self):
+        b = self.bullet(self.skill, r"can a worker do it", r"shell", r"lab")
+        for only_his in (r"administrator rights", r"passwords", r"licences", r"accounts", r"money", r"goal", r"taste"):
+            self.assertRegex(b, only_his)
+        self.assertRegex(b, r"stop conditions \(rules 8")       # the list points to them: it must not look complete without
+        self.assertRegex(b, r"(?i)\bone\b[^.]*script")
+
+    def test_lab_use_machines_off_are_started_not_asked_about(self):
+        b = self.bullet(self.skill, r"machines off", r"`vm_start`", r"disposable", r"untrusted", r"revert")
+        self.assertRegex(b, r"(?i)not ask|no reason to ask")
+        self.assertRegex(b, r"holds[^.]*names[^.]*labhand's repo notes")
+        for call in ("vm_start", "vm_revert", "vm_stop"):
+            self.assertIn(call, part(self.ref, "\n## 18. "))
+
+    def test_lab_mode_by_kind_of_work(self):
+        b = self.bullet(self.skill, r"\*\*Mode\*\*", r"Mast stays in front", r"`reference.md` 18")
+        for text in (b, part(self.ref, "\n## 18. ")):
+            self.assertRegex(text, r"(?i)our (own )?repo\S* tests: `--repo-test HOSTS`")
+            self.assertRegex(text, r"(?i)only looking: the default")
+            self.assertRegex(text, r"(?i)foreign programs?, clicking[^:]*: the mode labhand's repo notes name")
+            self.assertRegex(text, r"(?i)none[^:]*: that step waits, (tell|say so to) Ve once")
+        ref = part(self.ref, "\n## 18. ")
+        self.assertRegex(ref, r"ONE action[^.]*machine output[^.]*Mast refuses every command[^.]*stop and revert")
+        self.assertRegex(ref, r"Never `--no-mast` to get around it")
+
+    def test_lab_mode_the_orchestrator_puts_the_machine_back(self):
+        b = self.bullet(self.skill, r"machines off", r"`vm_start`")
+        self.assertRegex(b, r"\*\*You\*\* revert or stop them after and check it before the hold goes")
+        ref = self.bullet(self.ref, r"You put the machine back, not the worker", r"`vm_revert\(host\)`", r"clean snapshot", r"does not undo a normal session")
+        self.assertRegex(ref, r"Check with `vm_status` before you free the hold")
+        self.assertRegex(ref, r"your own `mcp__labhand__vm_\*` tools")         # rules 1 gives the rest to a worker
+        self.assertRegex(ref, r"only lab calls you make yourself \([^)]*exception to rules 1\b[^)]*\); never run a program there")
+        for text in (self.skill, self.ref):                       # no promise that a worker reverts, no unguarded revert task
+            self.assertNotRegex(flat(text), r"(?i)worker[^.;]*\band reverts|reverts the VM only")
+
+    def test_lab_use_doctor_first_and_the_rest_goes_on(self):
+        b = self.bullet(self.skill, r"`ccbridge doctor`", r"`labhand`", r"OK")
+        self.assertRegex(b, r"waits[^.]*rest goes on")
+
+    def test_lab_use_no_mac_as_the_machine(self):
+        for name, text in (("rules", self.rules), ("skill", self.skill), ("reference", self.ref)):
+            with self.subTest(name):
+                self.assertNotRegex(flat(text), r"Ve's Mac|on the Mac\b|After a Mac restart")
+        self.bullet(self.skill, r"`--allow-mac`", r"macOS only")
+        self.bullet(self.ref, r"Linux:\s+`systemctl --user restart", r"macOS:\s+`launchctl kickstart")
+        from ccbridge import autostart_linux
+        self.assertIn(f"systemctl --user restart {autostart_linux.UNIT}", flat(self.ref))
+
+    def test_lab_use_parallel_jobs_are_the_config_value(self):
+        self.bullet(self.rules, r"`max_parallel` jobs")
+        for text in (self.rules, self.skill, self.ref):
+            self.assertNotRegex(flat(text), r"(?i)at most \d+ jobs")
+
+    def test_lab_use_the_orchestrator_pushes_merged_main(self):
+        self.bullet(self.rules, r"then push main", r"tested", r"scanned", r"existing remote", r"never\b[^.]*force")
+        self.bullet(self.skill, r"then push", r"merged, tested", r"secrets", r"existing remote", r"without waiting for Ve",
+                    r"never by force", r"Publishing something new[^.]*needs Ve")
+        self.assertNotIn("Ve pushes", flat(self.rules))
+        stop = part(self.rules, "\n## 8. ")
+        self.assertRegex(stop, r"(?i)any push but merged main, a force push, rewritten pushed history, publishing anything new")
+        self.assertNotRegex(stop, r"(?i)pushing")
+        self.assertRegex(flat(self.rules), r"Workers never commit or push")
+
+    def test_lab_use_push_exactly_the_scanned_commit(self):
+        b = self.bullet(self.ref, r"Push after the merge", r"git rev-parse main")
+        self.assertRegex(b, r"`git log -p --cc <remote>/main\.\.<sha>`")     # --cc: plain -p shows no diff of a merge commit
+        self.assertIn("`git push <remote> <sha>:main`", b)                   # main may move between the scan and the push
+        self.assertNotIn("`git push <remote> main`", flat(self.ref))
+
+    def test_lab_use_rules_win_over_an_older_claude_md(self):
+        self.assertRegex(part(self.rules, "\n## 11. "),
+                         r"an older `CLAUDE\.md`, these rules win on any conflict; a repo's safety rules stay")
+
+    def test_lab_use_reports_in_the_chat_only(self):
+        self.assertRegex(part(self.rules, "\n## 7. "), r"(?i)chat only, no file")
+        self.bullet(self.skill, r"\*\*Report\*\*", r"chat only", r"no report file")
+        for text in (self.rules, self.skill, self.ref):
+            self.assertNotRegex(flat(text), r"\.ccbridge/(reports|\{[^}]*reports)")
+
+    def test_lab_use_optional_tools_on_demand(self):
+        b = self.bullet("\n" + self.skill.split("\n## 7. ", 1)[1].split("\n## ", 1)[0], r"optional", r"MCP server", r"skill",
+                        r"plugin", r"on demand")
+        self.assertRegex(b, r"(?i)register no(ne)?\b[^.]*every session[^.]*each (session )?pays")
+        self.assertRegex(b, r"(?i)when Ve names[^.]*work needs it[^.]*on demand[^.]*repo notes")
+        self.assertRegex(b, r"(?i)labhand stays registered[^.]*workers[^.]*only with their flag")
+
+    def test_lab_use_repo_notes(self):
+        repos = termlaunch.known_repos()
+        self.assertRegex(repos["labhand"]["notes"], r"libvirt on Linux.*UTM on macOS")
+        for name in ("ccbridge-mast", "ccbridge-tokaudit"):
+            with self.subTest(name):
+                self.assertRegex(repos[name]["notes"], r"PRIVATE GitHub repo.*orchestrator pushes.*after the merge")
+                self.assertNotRegex(repos[name]["notes"], r"no remote|never pushed")
 
 
 class TestRenameRule(Base):

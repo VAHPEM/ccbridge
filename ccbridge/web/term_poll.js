@@ -5,7 +5,7 @@
 (function () {
   "use strict";
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
-  const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, NOT_SLASH, POLL_MS, isStr } = L;
+  const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, normalizeSlots, normalizeNames, NOT_SLASH, POLL_MS, isStr } = L;
 
   L.parts.push(function (A) {
     const { env } = A;
@@ -89,6 +89,7 @@
       const text = x ? "waiting for you: " + WAIT_KINDS[x.kind] : "";
       if (p.waitEl.textContent !== text) p.waitEl.textContent = text;
       p.waitEl.className = "twait" + (text ? "" : " hidden");
+      A.paintAct(p);
     }
     /** The poll's `waiting` (every repo's panes that wait for Ve), `quiet` (the repos where nothing runs any more) and
      *  `running` (what runs per repo): the list and the headers follow them (the tab title has its counts from the
@@ -98,8 +99,10 @@
       const w = has("waiting") ? normalizeWaiting(j.waiting) : S.waiting;
       const q = has("quiet") ? normalizeQuiet(j.quiet) : S.quiet;
       const run = has("running") ? normalizeRunning(j.running) : S.running;
+      if (has("names")) S.names = normalizeNames(j.names);
+      if (has("slots")) { S.slots = normalizeSlots(j.slots); for (const p of S.panes) A.paintAct(p); }
       const asks = waitSig(w) !== waitSig(S.waiting);
-      if (!asks && quietSig(q) === quietSig(S.quiet) && runningSig(run) === runningSig(S.running)) return;
+      if (!asks && quietSig(q) === quietSig(S.quiet) && runningSig(run) === runningSig(S.running)) { A.marksChanged(); return; }
       S.waiting = w;
       S.quiet = q;
       S.running = run;
@@ -170,7 +173,7 @@
       if (S.pollTimer !== null) env.clearTimeout(S.pollTimer);
       const gen = S.gen;
       if (doc.hidden) { S.pollTimer = null; return; }       // nothing runs while the page is hidden (onVisible)
-      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; if (gen === S.gen) poll(); }, POLL_MS);
+      S.pollTimer = env.setTimeout(() => { S.pollTimer = null; A.readMachine(); if (gen === S.gen) poll(); }, POLL_MS);
     }
     /** One read of the open repo's panes, then the next one is scheduled. One at a time per opened repo (`pollGen`). */
     function poll() {
@@ -231,6 +234,7 @@
         return;
       }
       if (!S.shown || S.locked) return;
+      A.readMachine();
       loadRepos();
       if (S.open === null) pollMarkers();
       else if (S.pollTimer === null) poll();

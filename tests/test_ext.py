@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import tempfile
 import threading
@@ -325,6 +326,49 @@ class TestExtDoctor(ExtBase):
         self.make_plugin("tokaudit", plugin_source(TOK_HOOKS))
         self.write_config({"mast": base, "tokaudit": base})
         self.assertEqual(self.rows(), [("OK", "mast plugin", f"from {base}"), ("OK", "token audit plugin", f"from {base}")])
+
+    def own_row(self, body):
+        """The Mast row with `body` in the stand-in plugin; (level, detail, "from <dir>")."""
+        base = self.make_plugin("mast", plugin_source(MAST_HOOKS, body=body))
+        shutil.rmtree(os.path.join(base, "ccbridge_mast", "__pycache__"), ignore_errors=True)   # same size, same second
+        self.write_config({"mast": base})
+        ext.reset()
+        level, what, detail = self.rows()[0]
+        self.assertEqual(what, "mast plugin")
+        return level, detail, f"from {base}"
+
+    def test_ext_plugin_doctor_row_ok_keeps_the_row_and_appends_a_detail(self):
+        for value in ("('OK', '')", "('OK', None)"):
+            level, detail, where = self.own_row(f"def doctor_row():\n    return {value}\n")
+            self.assertEqual((level, detail), ("OK", where))
+        level, detail, where = self.own_row("def doctor_row():\n    return 'OK', 'policy complete'\n")
+        self.assertEqual((level, detail), ("OK", f"{where}: policy complete"))
+
+    def test_ext_plugin_doctor_row_warn_and_fail_show_level_and_detail(self):
+        for want in ("WARN", "FAIL"):
+            level, detail, where = self.own_row(f"def doctor_row():\n    return {want!r}, 'policy names\\na missing key'\n")
+            self.assertEqual((level, detail), (want, f"policy names a missing key ({where})"))
+        level, detail, where = self.own_row("def doctor_row():\n    return 'WARN', ''\n")
+        self.assertEqual((level, detail), ("WARN", where))
+
+    def test_ext_plugin_doctor_row_exception_or_wrong_shape_is_warn(self):
+        for body, why in (("    raise ValueError('secret text')", "ValueError"), ("    raise SystemExit(3)", "SystemExit"),
+                          ("    return None", "did not return"), ("    return 'OK'", "did not return"),
+                          ("    return 'GREAT', 'x'", "did not return"), ("    return 'OK', 5", "did not return"),
+                          ("    return ['OK'], 'x'", "did not return"), ("    return 'OK', 'x', 'y'", "did not return")):
+            with self.subTest(body=body):
+                level, detail, where = self.own_row(f"def doctor_row():\n{body}\n")
+                self.assertEqual(level, "WARN")
+                self.assertIn(why, detail)
+                self.assertIn(where, detail)
+                self.assertNotIn("secret", detail)
+        level, detail, _ = self.own_row("doctor_row = 7\n")
+        self.assertEqual((level, "TypeError" in detail), ("WARN", True))
+
+    def test_ext_plugin_doctor_row_is_asked_of_token_audit_too(self):
+        base = self.make_plugin("tokaudit", plugin_source(TOK_HOOKS, body="def doctor_row():\n    return 'WARN', 'no data'\n"))
+        self.write_config({"tokaudit": base})
+        self.assertEqual(self.rows()[1], ("WARN", "token audit plugin", f"no data (from {base})"))
 
     def test_ext_doctor_rows_name_the_default_dir_when_absent(self):
         rows = self.rows()

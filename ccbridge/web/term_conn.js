@@ -35,13 +35,18 @@
     /** This screen's size to the PTY: on connect (force), when the card resizes, and while following (G-16 J) on
      *  focus, input or "Fit here" (force). A following card sends on its own only when the window's width changed
      *  (window resize, rotation): in the phone layout's auto-height rows its height follows its grid, and the page
-     *  scrollbar that growth brings narrows only the card; a phone keyboard changes only the window's height. */
+     *  scrollbar that growth brings narrows only the card; a phone keyboard changes only the window's height.
+     *  A card that is not shown (another maximized, a phone's hidden panes, a closed tab) has no size: it never sends one,
+     *  or the terminal's default would resize the pane on every other screen. Shown (ResizeObserver), it sends its own. */
     function sendSize(p, force) {
       if (!p.term || !p.ws || !p.opened || p.fixed) return;          // a sized replay: never reflowed
+      if (p.body && (p.body.offsetWidth === 0 || p.body.offsetHeight === 0)) {           // display:none
+        if (force) p.last = p.px = null;                             // a connect: its size is sent once the card is shown
+        return;
+      }
       const px = win ? win.innerWidth : "";                          // the window's width, never the card's
       const was = !!p.follow;
-      const hidden = !!p.body && !(p.body.offsetWidth > 0 && p.body.offsetHeight > 0);   // display:none (maximize)
-      if (was && !force && (hidden || p.px === px)) { if (!hidden) fitFollow(p); return; }   // re-fit, never send
+      if (was && !force && p.px === px) { fitFollow(p); return; }    // re-fit, never send
       p.px = px;
       unfollow(p, false);
       const sz = p.term.fit() || {};

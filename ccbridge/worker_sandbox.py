@@ -236,24 +236,31 @@ def _read_obj(path):
     return d if isinstance(d, dict) else {}
 
 
+def user_config():
+    """Claude Code's user-scope file: ~/.claude.json, or the one in CLAUDE_CONFIG_DIR; {} when unreadable. Read only."""
+    cdir = os.environ.get("CLAUDE_CONFIG_DIR")
+    return _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
+
+
 def _names(srcs, key):
     return {n for x in srcs if isinstance(x.get(key), list) for n in x[key] if isinstance(n, str)}
 
 
-def worker_mcp_servers(meta):
+def worker_mcp_servers(meta, read=None):
     """{name: entry} a trimmed worker loads. A project server counts only when enabled the way Claude Code enables
-    it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only."""
-    cwd, cdir = meta.get("cwd") or ".", os.environ.get("CLAUDE_CONFIG_DIR")
-    user = _read_obj(os.path.join(cdir, ".claude.json") if cdir else "~/.claude.json")
+    it (enabledMcpjsonServers / enableAllProjectMcpServers, minus disabledMcpjsonServers). ~/.claude.json: read only.
+    `read(name)` -> dict: how a JSON file of the project is read (default: from the folder `cwd`)."""
+    cwd, user = meta.get("cwd") or ".", user_config()
+    read = read or (lambda name: _read_obj(os.path.join(cwd, name)))
     projects = user.get("projects") if isinstance(user.get("projects"), dict) else {}
     # enabling counts from local / user sources only: a repo's committed .claude/settings.json could enable itself
-    srcs = [_read_obj(os.path.join(cwd, ".claude", "settings.local.json")), projects.get(cwd),
+    srcs = [read(".claude/settings.local.json"), projects.get(cwd),
             projects.get(os.path.realpath(cwd)), _read_obj("~/.claude/settings.json")]
     srcs = [x for x in srcs if isinstance(x, dict)]
-    shared = _read_obj(os.path.join(cwd, ".claude", "settings.json"))
+    shared = read(".claude/settings.json")
     on, off = _names(srcs, "enabledMcpjsonServers"), _names(srcs + [shared], "disabledMcpjsonServers")
     every = any(x.get("enableAllProjectMcpServers") is True for x in srcs)
-    proj = _read_obj(os.path.join(cwd, ".mcp.json")).get("mcpServers")
+    proj = read(".mcp.json").get("mcpServers")
     # beacon's setup rewrites the project's `beacon` entry at every job start but never enables it (workers are
     # denied editing that file): a beacon run, or a tree whose local settings allow mcp__beacon (that setup's
     # shape), keeps it; every other project server keeps the rule above (G-9 T4-fix)

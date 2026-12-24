@@ -87,8 +87,8 @@ def pid_command(pidfile):
     import subprocess
     try:
         pid = int(Path(pidfile).read_text().split()[0])
-        cmd = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
-                             timeout=5).stdout
+        cmd = subprocess.run(["ps", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+                             timeout=5).stdout           # -ww: never cut at the terminal's width (COLUMNS)
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None, ""
     return pid, cmd.strip()

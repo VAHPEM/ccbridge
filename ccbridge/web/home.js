@@ -235,13 +235,13 @@
       P.work.sec.className = "hp hp-work" + (rows.length > 5 ? " many" : "");
       part("work", P.work.body, [!S.home, rows, rows.map((x) => M.dur(now - x.since))], () => (!S.home ? [wait()] : !rows.length ? [none("Nobody works right now.")]
         : rows.map((x) => {
-          const total = Math.min(60, num(x.total) || 0), done = num(x.done) || 0, chk = num(x.check) || 0;
-          const words = total ? done + " of " + x.total + (x.total === 1 ? " criterion met" : " criteria met") + (chk ? ", " + chk + " being checked" : "") : x.repo;
+          const queued = x.state === "queued", total = queued ? 0 : Math.min(60, num(x.total) || 0), done = num(x.done) || 0, chk = num(x.check) || 0;
+          const words = queued ? "queued: " + (str(x.why) || "waits for a slot") : total ? done + " of " + x.total + (x.total === 1 ? " criterion met" : " criteria met") + (chk ? ", " + chk + " being checked" : "") : x.repo;
           const bar = total ? attr(el("span", "hcells"), { role: "img", "aria-label": words }) : null;
           for (let i = 0; i < total; i++) bar.append(el("i", i < done ? "s-done" : i < done + chk ? "s-review" : "s-waiting"));
           const by = str(x.by) ? " · for " + x.by : "";
           const ref = str(x.short).replace(/ review$/, ""), name = (ref ? ref + ": " : "") + x.title;      // the title says "Review:"
-          return keyed(add(link(x.link, "hrow hwk"), add(el("span", "hwt"), deco("hdot p-running"), attr(el("span", "hcut hstrong", name), { title: name }),
+          return keyed(add(link(x.link, "hrow hwk"), add(el("span", "hwt"), deco("hdot p-" + (queued ? "queued" : "running")), attr(el("span", "hcut hstrong", name), { title: name }),
             el("span", "hmono", M.dur(now - x.since))), bar, attr(el("small", "hcut", words + by), { title: words + by })), "w:" + x.id);
         })));
     }

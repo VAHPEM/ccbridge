@@ -50,8 +50,12 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .term{height:calc(100vh - 6rem)}.eureka{min-height:calc(100vh - 7rem)}
 /* ---- Home */
 .hpage{display:flex;flex:1;min-width:0;min-height:0;padding:0 1.33rem 1.33rem}
-/* the machine page brings its own side space and its own title: the top bar already has both */
-.mpage{display:flex;flex:1;min-width:0}.mhost{flex:1;min-width:0}.mhost .mach-head h1{display:none}
+/* Plans scrolls with the window; Map's text line stands under the top bar */
+.ppage{flex:1;min-width:0;padding:0 1.33rem 1.33rem}
+/* the machine page brings its own side space, Machine and Map their own title: the top bar already has both */
+.mpage{display:flex;flex:1;min-width:0}.mhost{flex:1;min-width:0;min-height:0}.mhost .mach-head h1,.mhost .map-text h1{display:none}
+/* the same for the list of plans, not for a repository's or a plan's own name (a link stands before it) */
+.mhost .pl-head>h1:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .home{--x:100%;flex:1;display:flex;flex-direction:column;gap:var(--gap);min-width:0;min-height:0;color:var(--p-fg);font:1rem/1.4 var(--p-sans)}
 .home a{color:var(--p-fg)}.home a:hover{text-decoration:none}
 .home small{display:block;font-size:.87rem;color:var(--p-mu2)}
@@ -84,7 +88,7 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .hnow{display:block;margin-top:.35rem;font-size:.93rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hplan .hnum{font-weight:500;font-size:1.07rem;color:var(--p-fg);text-align:right}.hwhen{font-size:.93rem;color:var(--p-mu2)}
 .hst{display:flex;align-items:center;gap:.53rem;font-weight:500}.hst .hdot{background:var(--c-run)}
-.hst.p-needs_you{color:var(--t-need)}.p-needs_you .hdot,.hdot.p-needs_you{background:var(--c-need)}.hdot.p-running{background:var(--c-run)}
+.hst.p-needs_you{color:var(--t-need)}.p-needs_you .hdot,.hdot.p-needs_you{background:var(--c-need)}.hdot.p-running{background:var(--c-run)}.hdot.p-queued{background:none;border:2px solid var(--p-mu)}
 .p-waiting .hdot,.p-paused .hdot{background:none;border:2px solid var(--p-mu)}
 .s-done{background:var(--c-ok)}.s-review{background:var(--c-need)}.s-merge,.s-merging{background:var(--c-1)}.s-working{background:var(--c-run)}
 .s-needs_you{background:repeating-linear-gradient(135deg,var(--c-need) 0 3px,var(--p-hi) 3px 5px)}.s-waiting,.s-hold{background:var(--p-cell)}

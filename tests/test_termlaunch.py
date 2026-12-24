@@ -55,14 +55,14 @@ class TermBase(unittest.TestCase):
 class TestPrompt(TermBase):
     def test_prompt_has_rules_and_facts(self):
         p = termlaunch.build_prompt(str(self.repo), 2)
-        for phrase in ("ccbridge orchestrator", "8 jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
-                       "watch --once", "in the background", "~/.ccbridge/reports/", "ccbridge-orchestrate",
+        for phrase in ("ccbridge orchestrator", "`max_parallel` jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
+                       "watch --once", "in the background", "no file", "ccbridge-orchestrate",
                        "never answer", "ve0912084386@gmail.com"):
             self.assertIn(phrase.lower(), p.lower(), phrase)
         self.assertIn("**myrepo**", p)
         self.assertIn(f"`{self.repo}`", p)
-        self.assertIn("pane **2** of up to 6", p)
-        self.assertIn("panes (1, 3, 4, 5, 6) may run", p)
+        self.assertIn("pane **2** of up to 5", p)
+        self.assertIn("panes (1, 3, 4, 5) may run", p)
         self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
         self.assertIn("There is no `send_later` here", p)
@@ -309,7 +309,7 @@ class TestChromeRules(TermBase):
     def test_skill_lessons_of_29_nov(self):
         skill = self.flat(self.SKILL.read_text())
         for phrase in ("a name not used before", "explicit rewrite", "started a task with an old spec",
-                       "After a Mac restart jobs show `lost`", "the worktree keeps the edits",
+                       "`lost` (a machine restart", "the worktree keeps the edits",
                        "`task continue <task> --note ...`", "re-run it with them idle",
                        "never relax the check","keeps its old model unless `--model` is passed",
                        "restarts the board after a merge that changed `ccbridge/*.py`", "`/login` sign-in"):

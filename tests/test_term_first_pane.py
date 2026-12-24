@@ -215,11 +215,11 @@ class Pane1Page(unittest.TestCase):
           const p = t.ts.panes.mast, r = [x()];
           p[2] = run(); await t.timers.fire(); await t.settle(); r.push([k(), x()]);
           p[1] = null; await t.timers.fire(); await t.settle(); r.push([k(), x()]);
-          p[5] = run(); await t.timers.fire(); await t.settle(); r.push([k(), x()]);   // a hidden pane counts
+          p[5] = run(); await t.timers.fire(); await t.settle(); r.push([k(), x()]);   // started elsewhere
           r.push(%s);
           return r;
         """ % STARTS)
-        self.assertEqual(out, [[], [["pane1", "pane2"], ["pane1", "pane2"]], [["pane2"], []], [["pane2"], ["pane2"]], []])
+        self.assertEqual(out, [[], [["pane1", "pane2"], ["pane1", "pane2"]], [["pane2"], []], [["pane2", "pane5"], ["pane2", "pane5"]], []])
 
     def test_pane1_page_reconnect_never_revives_a_closed_one(self):
         out = self.page("[null, {state: 'running'}, {state: 'running'}]", """

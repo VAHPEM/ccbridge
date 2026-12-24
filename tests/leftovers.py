@@ -11,6 +11,8 @@ import os
 import re
 import secrets
 import signal
+import sys
+import threading
 import time
 
 ENV = "PYTEST_CCBRIDGE_RUN"
@@ -41,6 +43,12 @@ def running():
             if env.get(ENV.encode()) == RUN.encode():
                 out[int(name)] = env
     return out
+
+
+def marked():
+    """The pids of the processes that any run of a suite started, this one or another (Linux; elsewhere none is seen)."""
+    names = os.listdir("/proc") if os.path.isdir("/proc/self") else ()
+    return {int(n) for n in names if n.isdigit() and ENV.encode() in _env(n)}
 
 
 def _what(pid, env):
@@ -85,3 +93,11 @@ def pytest_sessionfinish(session, exitstatus):
 def pytest_terminal_summary(terminalreporter):
     for test, what in _FOUND:
         terminalreporter.write_line(f"ERROR {test} - {what}" if test else f"ERROR: {what}", red=True, bold=True)
+
+
+def stop_noting():
+    """Ends the runner's `jobversion.Noting` threads still alive in this process."""
+    mod = sys.modules.get("ccbridge.jobversion")
+    for t in threading.enumerate():
+        if mod and isinstance(t, mod.Noting):
+            t.stop()

@@ -22,7 +22,7 @@
       locked: false, loginP: null, loginErr: "", grid: null, plus: null, menu: null, dlg: null,
       pollTimer: null, pollGen: null, newBusy: false, newErr: "", ready: false, renameSeen: new Set(), reposVer: null, at: null, gone: 0,
       waiting: new Map(), quiet: new Map(), running: new Map(), marksBusy: false, want: null, wantSeen: null,
-      listOpen: false, listFor: null,
+      listOpen: false, listFor: null, slots: new Map(), names: new Map(), marksSig: "", solo: null, strip: null, count: null, machBusy: false, machGone: false,
       listed: [], paneSeq: 0, readErr: "", retry: null, note: null };   // listed: the Claude panes the server has (poll)
 
     function el(tag, cls, text) {
@@ -65,7 +65,16 @@
     const pickBtn = button("tb tpickb", "", "all repositories", () => { S.listOpen = !S.listOpen; paintSide(); });
     pickBtn.setAttribute("aria-expanded", "false");
     pick.append(pickName, pickBtn);
-    side.append(pick, thd, filt, list);
+    const key = el("div", "tkey");                     // what the rows' marks mean
+    for (const [c, w] of [["working", "working"], ["need", "needs you"], ["idle", "idle"], ["stopped", "stopped"], ["", "free"]]) {
+      const item = el("span");
+      const mark = el("i", "tsl" + (c ? " s-" + c : ""));
+      mark.setAttribute("aria-hidden", "true");
+      item.append(mark, el("span", null, w));
+      key.append(item);
+    }
+    key.append(el("div", null, "Five Claude Code slots, then one terminal."));
+    side.append(pick, thd, filt, list, key);
     /** The column's state classes: `tpicked` (a repo open: folded on a phone), `tlistopen` (unfolded). */
     function paintSide() {
       const r = S.key && S.repos ? S.repos.find((x) => x.key === S.key) : null;
@@ -75,7 +84,10 @@
       pickBtn.setAttribute("aria-expanded", S.listOpen ? "true" : "false");
     }
     const main = el("section", "tmain");
-    host.append(side, main);
+    const mach = el("div", "tmach hidden");          // the machine's figures (term_top.js), beside the title
+    mach.setAttribute("role", "group");
+    mach.setAttribute("aria-label", "this machine");
+    host.append(side, main, mach);
     filt.addEventListener("input", () => { S.q = String(filt.value).slice(0, 200); A.renderList(); });
 
     // ---- server calls (same origin, /api/term/ only)
@@ -203,7 +215,7 @@
       if (cb && cb.writeText) Promise.resolve(cb.writeText(text)).then(() => { if (btn) btn.textContent = "Copied"; }, () => {});
     }
 
-    Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, alive, paneBy, copyText, WS,
+    Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, WS,
       getToken, win, ensureAdapter, theme, font, RO, login, host, paintSide });
   });
 })();

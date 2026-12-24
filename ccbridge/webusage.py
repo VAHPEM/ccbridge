@@ -35,7 +35,7 @@ import os
 import re
 import threading
 
-from . import config, ext, jobscan, termalias, termctx, webcache, webparts, websums
+from . import config, ext, jobscan, localmodel, termalias, termctx, webcache, webparts, websums
 from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -128,6 +128,8 @@ class _Sess:
         if not isinstance(e, dict):
             return
         self.sid = e["session_id"] if isinstance(e.get("session_id"), str) else self.sid
+        if localmodel.local_event(e):       # this machine's own model: never in the plan's tokens
+            return
         if e.get("type") == "result" and isinstance(e.get("usage"), dict):
             self.result = jobscan.model_usage(e) or _counters(e["usage"])   # `usage` alone: the last turn only
             c = e.get("total_cost_usd")

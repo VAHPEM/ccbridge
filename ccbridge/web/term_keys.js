@@ -82,9 +82,11 @@
       withKeys.add(p);
       return bar;
     }
-    /** The terminal's font size: smaller on a phone, so ~50 columns fit 390 px (the fit addon does the rest). */
+    /** The terminal's font size: smaller on a phone, so ~50 columns fit 390 px (the fit addon does the rest); larger on
+     *  a large screen, like the rest of the page. */
     function fontSize() {
-      try { return win.matchMedia && win.matchMedia(NARROW).matches ? 12 : 13; } catch (e) { return 13; }
+      const is = (q) => !!win.matchMedia && win.matchMedia(q).matches;
+      try { return is(NARROW) ? 12 : is("(min-width: 3200px)") ? 20 : is("(min-width: 2200px)") ? 15 : 13; } catch (e) { return 13; }
     }
     // ---- iOS keyboard: it covers the bottom of the layout viewport (the visual one shrinks): the key bar of the card
     // being typed into (its text box or its terminal has the focus) is scrolled back into the visible part

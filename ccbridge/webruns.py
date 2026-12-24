@@ -19,7 +19,8 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import billing, config, pause, proctree, resources, tasks, termguard, termwait, webcache, webparts, webread, webusage
+from . import (billing, config, pause, proctree, resources, tasks, termguard, termwait, traceon, webcache,
+               webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
 from .webread import _list, _str, graph_counts, problems, read_graph, read_json  # noqa: F401 - re-exported
@@ -435,7 +436,8 @@ def _runs_doc(root, board, now):
         live = {rid for p in fs.values() for _t, rid, o in p if o} if len(fs) > 1 else ()
         x["plan_order"] = sorted(order, key=lambda i: i not in live) if live else order
     usage = webusage.annotate(root, runs, repos, now, reals)
-    usage["api"] = billing.board(config.load())         # the usage box: API billing on/off, today's API jobs and spend
+    traceon.annotate(cfg := config.load(), rows, states, ACTIVE, jobs)      # `live` while a job runs, `trace`
+    usage["api"] = billing.board(cfg)         # the usage box: API billing on/off, today's API jobs and spend
     from . import termidle                # it imports this module
     used, names = slots(jobs, states)
     board.counts.end()

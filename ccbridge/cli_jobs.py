@@ -7,12 +7,22 @@ import os
 import sys
 import uuid
 
-from . import billing, config, digest, eureka_guard, jobs, orchestrator, resources, tasks, untrusted, view
+from . import billing, config, digest, eureka_guard, jobs, localmodel, orchestrator, resources, tasks, untrusted, view
 from .orchestrator import OperationFailed, OrchestratorError
 from .runner import beacon_command, beacon_env, claude_command, display_command
 from .cli_base import (
     EXIT_RUNNING, UsageError, _executable, check_mode, find_claude, read_brief, read_text_arg, title_of, wait_for
 )
+
+
+def _local_check(cfg, model, bill):
+    """`run` / `resume` on `--model local`: refused before a job exists when it is not set up or its server is away."""
+    try:
+        why = localmodel.why_not(cfg) if localmodel.checked(cfg, model, bill) == localmodel.NAME else ""
+    except localmodel.Refused as e:
+        why = str(e)
+    if why:
+        raise UsageError(f"--model: {why}")
 
 
 def _busy_text(busy, cwd):
@@ -89,6 +99,7 @@ def cmd_run(args):
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     _refuse_mac_leak(cwd)      # `run` has no --allow-mac: claude would load the directory's labhand-mac
     _billing_check(args, cfg)
+    _local_check(cfg, _model(cfg, args.model), args.billing)
     job = _new_job(args.title or title_of(prompt, "task"), "claude", cwd=cwd, claude=claude,
                        permission_mode=mode, model=_model(cfg, args.model), session_id=str(uuid.uuid4()),
                        resume=False, parent=None, max_budget_usd=args.max_budget_usd, billing=args.billing,
@@ -128,6 +139,7 @@ def cmd_resume(args):
     mode = check_mode(args.permission_mode or pm.get("permission_mode") or cfg["permission_mode"])
     _refuse_mac_leak(pm["cwd"])
     _billing_check(args, cfg)
+    _local_check(cfg, _model(cfg, args.model, pm.get("model") or ""), args.billing)
     job = _new_job(args.title or ("follow-up: " + title_of(prompt, pm.get("title", "task")))[:70], "claude",
                        cwd=pm["cwd"], claude=claude, permission_mode=mode,
                        model=_model(cfg, args.model, pm.get("model") or ""),
@@ -153,6 +165,8 @@ def cmd_beacon(args):
         raise UsageError("the project contains the beacon copy that would supervise it; run beacon from a frozen "
                          "copy outside the project (see beacon/README.md, 'Running beacon on a repo that "
                          "contains beacon') and point beacon_home / beacon_python at it")
+    if args.model == localmodel.NAME:
+        raise UsageError("--model local is for `task new`, `task continue` and `run`, not for a bare beacon job")
     mode = check_mode(args.permission_mode or cfg["permission_mode"])
     run = config.expand(args.run) if args.run else ""
     existing = bool(run) and os.path.exists(os.path.join(run, "ledger.db"))
@@ -169,7 +183,7 @@ def cmd_beacon(args):
                                                         args.allow_labhand)
         fields["mast"] = orchestrator.check_mast(cfg, policy, args.allow_labhand,
                                                  "; ".join((rec or {}).get("reasons") or []) or "--mast")
-        untrusted.require_info(rec, fields["mast"])
+        untrusted.require_info(rec, fields["mast"], args.allow_labhand, project)
     except (OrchestratorError, untrusted.MastRefused) as e:     # ext.MastUnavailable too: plugin absent / broken
         raise UsageError(str(e))
     if rec:

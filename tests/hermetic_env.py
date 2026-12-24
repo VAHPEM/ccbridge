@@ -13,14 +13,23 @@ variables ccbridge and beacon set for their children; a test that copies `os.env
   `CCBRIDGE_MAX_PARALLEL`, `CCBRIDGE_GRAPH_PORT`, `CCBRIDGE_LEDGER_TIMEOUT`, ...) and the test seams
   (`CCBRIDGE_TEST_RACE_DIR`, `timing_gate`'s `CCBRIDGE_TEST_*`); each test sets the ones it needs itself,
 - `XPC_SERVICE_NAME` (launchd's job label: equal to the board agent's, `boardserver.under_launchd` would hold).
+`user_home` then gives the suite a HOME of its own, so no test and no child finds what is installed for the real user.
 Standard library only, no ccbridge import (conftest runs before the tests put ccbridge on sys.path)."""
 import os
+import shutil
 
 PREFIXES = ("CCBRIDGE_",)
 NAMES = ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE",
          "BEACON_CANDIDATE", "BEACON_API_URL", "BEACON_API_KEY", "BEACON_API_KEY_FILE",
          "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "XPC_SERVICE_NAME")
 CLAUDE_PREFIX = "ccbridge-test-config-"     # conftest: the suite's CLAUDE_CONFIG_DIR, a temporary directory
+# the desktop's own folders: with one set, ccbridge and xdg-user-dir look there instead of under HOME
+USER_DIRS = ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_DESKTOP_DIR")
+# what tests need of the real home, linked into the suite's when it exists: checkouts and Pythons that tests run (they
+# skip without them) and the user's site-packages (pytest may live there). Never a folder that holds units, launch
+# agents or desktop files.
+LINKED = ("agent-usage-coach", "beacon-frozen", "ccbridge", "ccbridge-mast", "ccbridge-tokaudit", "labhand", "mast",
+          "venvs", os.path.join(".local", "lib"), os.path.join("Library", "Python"))
 AT_START = None     # conftest: (os.environ, sys.path) right after the scrub, before any test (tests then set their own)
 
 
@@ -51,3 +60,25 @@ def scrub(environ=None, path=None):
     if path is not None:
         path[:] = [e for e in path if not is_beacon_home(e)]
     return gone
+
+
+def user_home(environ, home):
+    """`home` (an empty folder) becomes the HOME of this process and its children. The real one holds what is installed
+    on this machine: the board's systemd unit, its LaunchAgent, the app's desktop files. In-process patches do not
+    reach a child (`ccbridge doctor`); HOME does, and a test that sets its own HOME still finds what it puts there.
+    git's settings are copied (commits need a name), `LINKED` is linked."""
+    real = os.path.abspath(environ.get("HOME") or os.path.expanduser("~"))
+    config = environ.get("XDG_CONFIG_HOME") or os.path.join(real, ".config")
+    for src, name in ((os.path.join(real, ".gitconfig"), ".gitconfig"),
+                      (os.path.join(config, "git", "config"), os.path.join(".config", "git", "config"))):
+        if os.path.isfile(src):
+            os.makedirs(os.path.dirname(os.path.join(home, name)), exist_ok=True)
+            shutil.copyfile(src, os.path.join(home, name))
+    for name in LINKED:
+        src, dst = os.path.join(real, name), os.path.join(home, name)
+        if os.path.isdir(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            os.symlink(os.path.realpath(src), dst)
+    for k in USER_DIRS:
+        environ.pop(k, None)
+    environ["HOME"] = home

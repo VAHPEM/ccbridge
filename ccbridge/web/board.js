@@ -3,7 +3,7 @@
    external resources. Every text from the data goes into the DOM with textContent / setAttribute on fixed attribute
    names: workers may have read hostile samples. Under node (`module` defined) createApp and the pure logic are
    exported for tests/test_web_board.py instead of booting.
-   This file is the entry, loaded last: Home, Terminal, Eureka and Machine pages, render(), keys, start, boot. The rest is in board_*.js
+   This file is the entry, loaded last: Home and Terminal, the pages with files of their own (Plans, Eureka, Map, Machine), render(), keys, start, boot. The rest is in board_*.js
    (classic scripts sharing `B`, in index.html's order: base, data, model, then the app's parts core, parts, repo,
    plan, dialog). */
 (function () {
@@ -107,30 +107,60 @@
       return true;
     }
 
-    // ---- #/machine: machine.js + machine.css (loaded on the first visit; absent: one sentence) draw into M.host
-    const M = { host: null, page: null, state: "", on: false };
-    function machinePage(page) {
-      if (!M.state) {
-        M.state = "loading";
-        Promise.resolve().then(() => (env.loadMachine ? env.loadMachine() : null)).then((mod) => {
-          if (!mod || typeof mod.mount !== "function") throw new Error("no MachinePage");
-          M.page = mod;
-          M.state = "ready";
-        }).catch(() => { M.state = "absent"; }).then(() => { S.dirty = true; render(); });
+    // ---- the pages with files of their own (<name>.js + <name>.css, loaded on the first visit): window.<Name>Page =
+    // {mount(el, feed), unmount()} draws into a host of its own and polls by itself. A file that is missing: Plans and Eureka
+    // show this file's own page, Map and Machine one sentence
+    // (`feed`: the shell's own copy of runs.json and eureka.json, so a page need not read them again; it hears of new ones by
+    // `changed()`. "/" asks its `search()`)
+    const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon };
+    const PG = {};
+    for (const [name, load] of [["plans", env.loadPlans], ["eureka", env.loadEurekaPage], ["map", env.loadMap], ["machine", env.loadMachine]])
+      PG[name] = { name, load, mod: null, host: null, on: false, seen: null, state: load ? "" : "absent" };
+    const pageOf = (view) => PG[view === "repo" || view === "plan" || view === "run" ? "plans" : view] || null;
+    /** true: this view is (or is about to be) drawn by its own page, so the board reads and filters nothing for it. */
+    A.ownPage = (view) => { const p = pageOf(view); return !!p && p.state !== "absent"; };
+    /** true when the view's own page is on the screen. */
+    function ownPage(page, r) {
+      const p = pageOf(r.view);
+      if (!p) return false;
+      if (!p.state) {
+        p.state = "loading";
+        Promise.resolve().then(p.load).then((mod) => {
+          if (!mod || typeof mod.mount !== "function") throw new Error("no page");
+          p.mod = mod;
+          p.state = "ready";
+          if (p.name === "eureka") mod.onLive = (n) => { if (S.eurekaLive !== n) { S.eurekaLive = n; S.dirty = true; render(); } };
+        }).catch(() => { p.state = "absent"; }).then(() => { S.dirty = true; render(); });
       }
-      if (M.state !== "ready") return false;
-      if (M.on) return true;
-      M.on = true;
-      M.host = el("div", "mhost");
-      setClass(page, "mpage");
-      page.replaceChildren(M.host);
-      M.page.mount(M.host);
+      if (p.state !== "ready") return false;
+      if (!p.on) {
+        p.on = true;
+        p.seen = r.eureka;
+        p.host = el("div", "mhost");
+        setClass(page, p.name === "machine" ? "mpage" : p.name === "plans" ? "ppage" : "hpage");
+        page.replaceChildren(p.host);
+        p.fed = [S.norm, S.eureka];
+        p.mod.mount(p.host, feed);
+      } else if (p.name === "eureka" && p.seen !== r.eureka) {   // a followed link is a pushState, which tells the page nothing
+        p.seen = r.eureka;
+        if (win.dispatchEvent && win.Event) win.dispatchEvent(new win.Event("hashchange"));
+      }
       return true;
     }
-    function machineOff() {
-      if (!M.on) return;
-      M.on = false;
-      if (typeof M.page.unmount === "function") M.page.unmount();
+    A.feedPage = () => {
+      for (const p of Object.values(PG)) {
+        if (!p.on || !p.mod.changed || (p.fed[0] === S.norm && p.fed[1] === S.eureka)) continue;
+        p.fed = [S.norm, S.eureka];
+        p.mod.changed();
+      }
+    };
+    /** Every own page but the shown one is closed. */
+    function pagesOff(shown) {
+      for (const p of Object.values(PG)) {
+        if (!p.on || p === shown) continue;
+        p.on = false;
+        if (typeof p.mod.unmount === "function") p.mod.unmount();
+      }
     }
 
     function render() {
@@ -148,23 +178,26 @@
       renderTop();
       const page = $("page");
       if (H && r.view !== "home") H.hide();            // before the Terminal branch returns: no poll of Home behind it
-      if (r.view !== "machine") machineOff();
+      pagesOff(pageOf(r.view));
       if (E && r.view !== "eureka") E.hide();          // the same: its poll and sockets stop with the tab
       if (r.view === "terminal" && termPage(page)) { renderDlg(); return; }
       if (T) T.hide();
-      if (r.view === "eureka" && eurekaPage(page)) { renderDlg(); return; }
+      if (ownPage(page, r)) { renderDlg(); return; }
+      if (r.view === "eureka" && !A.ownPage("eureka") && eurekaPage(page)) { renderDlg(); return; }
       if (r.view === "home" && homePage(page)) { renderDlg(); return; }
-      if (r.view === "machine" && machinePage(page)) { renderDlg(); return; }
       A.reuseBegin();
       const next = el("div");
-      if (r.view === "repo") renderRepo(next);
+      if (r.view !== "map" && r.view !== "machine" && A.ownPage(r.view)) {
+        next.className = "tpage";
+        next.append(keyed(empty(r.view === "eureka" ? "Loading Eureka…" : "Loading the plans…"), "pload:" + pageOf(r.view).name));
+      } else if (r.view === "repo") renderRepo(next);
       else if (r.view === "plan") renderPlan(next);
       else if (r.view === "run") renderRun(next);
       else if (r.view === "legacy") { next.className = "page"; next.append(empty("Loading…")); }
       else if (r.view === "home" || r.view === "map" || r.view === "machine") {
         next.className = "tpage";
-        next.append(keyed(empty(r.view === "home" ? "Home could not be loaded (/web/home.js)." : r.view === "map" ? "Comes next."
-          : M.state === "absent" ? "The machine page is not here yet." : "Loading the machine page…"), "note:" + r.view));
+        next.append(keyed(empty(r.view === "home" ? "Home could not be loaded (/web/home.js)." : r.view === "map" ? (PG.map.state === "absent" ? "Comes next." : "Loading the map…")
+          : PG.machine.state === "absent" ? "The machine page is not here yet." : "Loading the machine page…"), "note:" + r.view));
       } else if (r.view === "eureka") {
         next.className = "tpage";
         next.append(keyed(empty(Efail ? "The Eureka view could not be loaded (/web/eureka_tab.js)." : "Loading Eureka…"), "eload"));
@@ -215,6 +248,10 @@
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || e.metaKey || e.ctrlKey || e.altKey) return;
       if (OWNKEYS.includes(S.route.view)) return;   // keys there belong to the panes
       if (e.key === "/" && String(f.className).indexOf("hidden") < 0) { e.preventDefault(); f.focus(); return; }
+      if (e.key === "/") {
+        const p = pageOf(S.route.view);
+        if (p && p.on && p.mod.search && p.mod.search()) { e.preventDefault(); return; }
+      }
       // Enter / Space on a step or evidence row (role=button) toggles it; on a token / alert button it opens the
       // details (the keydown's default, the browser's own click, is prevented: one open, not two)
       if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute &&
@@ -239,7 +276,7 @@
       applyRoute();
       tick();
     }
-    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; if (H) H.hide(); machineOff(); }
+    function stop() { S.stopped = true; if (S.timer !== null) env.clearTimeout(S.timer); S.timer = null; if (H) H.hide(); pagesOff(null); }
     Object.assign(A, { giveSecret, render });
     return { start, stop, tick, render, navigate, applyRoute, onKey, onDocClick, toggle, shownNow: A.shownNow, state: S };
   }
@@ -249,9 +286,11 @@
     module.exports = B;
     return;
   }
-  // the Terminal, Eureka and Machine pages' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects)
+  // the pages' files, loaded on their first visit (fixed same-origin paths only; a missing one rejects and may be asked again).
+  // The one loader and list of the whole board: a page that needs another's file (eureka.js: the terminal) asks `ccbLoadAsset`
   const ASSETS = ["/web/term.js", "/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css", "/web/eureka_tab.js",
-    "/web/machine.js", "/web/machine.css"];
+    "/web/plans.css", "/web/plans.js", "/web/eureka.css", "/web/eureka.js", "/web/map.css", "/web/map.js", "/web/machine.css", "/web/machine.js",
+    "/web/finder.css", "/web/finder.js"];
   const assets = new Map();
   function loadAsset(url) {
     if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));
@@ -260,19 +299,23 @@
         const css = url.endsWith(".css");
         const e = document.createElement(css ? "link" : "script");
         e.addEventListener("load", () => resolve(), { once: true });
-        e.addEventListener("error", () => { if (e.parentNode) e.parentNode.removeChild(e); reject(new Error("missing " + url)); }, { once: true });
+        e.addEventListener("error", () => { assets.delete(url); if (e.parentNode) e.parentNode.removeChild(e); reject(new Error("missing " + url)); }, { once: true });
         if (css) { e.rel = "stylesheet"; e.href = url; } else { e.async = false; e.src = url; }
         document.head.append(e);
       }));
     }
     return assets.get(url);
   }
+  window.ccbLoadAsset = loadAsset;
+  const own = (name) => Promise.all([loadAsset("/web/" + name + ".css"), loadAsset("/web/" + name + ".js")]);
+  own("finder").catch(() => null);                 // Ctrl K on every page: it listens by itself (without it: Home's search)
   const boot = () => createApp({
     document, window, fetch: window.fetch.bind(window),
     setTimeout: window.setTimeout.bind(window), clearTimeout: window.clearTimeout.bind(window),
     loadTerm: () => loadAsset("/web/term.js").then(() => window.ccbTerm),
     loadEureka: () => loadAsset("/web/term.js").then(() => window.ccbTerm).then(() => loadAsset("/web/eureka_tab.js")).then(() => window.ccbEureka),
-    loadMachine: () => Promise.all([loadAsset("/web/machine.css"), loadAsset("/web/machine.js")]).then(() => window.MachinePage),
+    loadPlans: () => own("plans").then(() => window.PlansPage), loadEurekaPage: () => own("eureka").then(() => window.EurekaPage),
+    loadMap: () => own("map").then(() => window.MapPage), loadMachine: () => own("machine").then(() => window.MachinePage),
     copy: (t) => (window.navigator.clipboard ? window.navigator.clipboard.writeText(t) : Promise.reject(new Error("no clipboard"))),
     home: window.ccbHome, control: window.ccbControl, devices: window.ccbDevices,
     termEnv: { loadAsset, WebSocket: window.WebSocket, ResizeObserver: window.ResizeObserver,

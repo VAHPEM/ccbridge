@@ -18,7 +18,7 @@ import re
 import time
 from pathlib import Path
 
-from . import config, jobs
+from . import config, jobs, localmodel
 
 FINAL = ("done", "abandoned")
 HELD = "held"        # created without a start (`create_task(start=False)`): no job, no queue place until `task continue`
@@ -239,7 +239,7 @@ def _session(path):
                 if e.get("type") != "result":
                     continue
                 ended = True
-                c = _num(e.get("total_cost_usd"))
+                c = _num(localmodel.cost(e))
                 if c is not None:
                     usd = max(c, usd or 0.0)
                 text = e.get("result")

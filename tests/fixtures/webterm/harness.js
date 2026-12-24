@@ -20,7 +20,7 @@ const VARS = { "--bg": " #0d1117", "--fg": " #e6edf3", "--ac": " #4493f8", "--ts
  *  reposVersion: the panes poll's repos_version (termpoll); waiting: its `waiting` (termwait: key -> [{pane, kind, at}]); quiet / running: termidle's. cookie: the browser holds the login cookie (opts.locked: not yet); /api/term/login with ts.secret sets it. */
 function makeTermServer(opts) {
   const ts = { log: [], token: TOKEN, down: false, refuseOnce: 0, repos: opts.repos, panes: {}, fail: {}, hold: false, waiters: [],
-    secret: SECRET, reposVersion: "v1", planLabels: {}, waiting: {}, quiet: {}, running: {}, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
+    secret: SECRET, reposVersion: "v1", planLabels: {}, waiting: {}, quiet: {}, running: {}, slots: undefined, names: undefined, cookie: !opts.locked, logins: [], newRepo: opts.newRepo || null, del: opts.del || null };
   ts.release = () => { const w = ts.waiters; ts.waiters = []; ts.hold = false; ts.holdPanes = false; ts.holdRepos = false; for (const r of w) r(); };
   for (const r of ts.repos) ts.panes[r.key] = [0, 1].map((n) => ({ state: opts.shell && !n ? "running" : "stopped", exit_code: null }));
   Object.assign(ts.panes, opts.panes || {});
@@ -55,7 +55,7 @@ function makeTermServer(opts) {
     if (u.pathname === "/api/term/panes") {
       if (ts.fail[u.pathname]) return answer(500, { error: ts.fail[u.pathname] });
       const key = u.searchParams.get("repo");
-      if (!key && u.searchParams.get("markers")) return answer(200, { repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running });
+      if (!key && u.searchParams.get("markers")) return answer(200, { repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running, slots: ts.slots, names: ts.names });
       if (!ts.panes[key]) return answer(404, { error: "unknown repo", repos_version: ts.reposVersion });
       const out = [];
       ts.panes[key].forEach((x, i) => {
@@ -70,7 +70,7 @@ function makeTermServer(opts) {
         out.push(e);
       });
       if (!out.some((e) => e.pane >= 1 && e.pane <= 6)) out.push({ pane: 1, kind: "claude", state: "stopped", exit_code: null, model: null, effort: null, context_tokens: null, tokens_today: 0 });   // termclose.listed
-      const doc = { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running };
+      const doc = { repo: key, panes: out, repos_version: ts.reposVersion, waiting: ts.waiting, quiet: ts.quiet, running: ts.running, slots: ts.slots, names: ts.names };
       if (ts.planLabels[key] !== undefined) doc.plan_labels = ts.planLabels[key];         // termpoll.plan_labels
       return answer(200, doc);
     }
@@ -245,7 +245,9 @@ async function boot(opts) {
   const $ = (id) => doc.getElementById(id);
   const go = async (hash) => { win.location.hash = hash; win.fire("hashchange"); await W.settle(); };
   const page = () => $("page");
-  const cards = () => page().byClass("tcard");
+  /** The cards by pane number, the terminal (0) first; on the page it stands last (test_web_term_layout.py). */
+  const cardNo = (c) => { const m = /\d+$/.exec(c.getAttribute("data-k") || ""); return m ? Number(m[0]) : 99; };
+  const cards = () => page().byClass("tcard").sort((a, b) => cardNo(a) - cardNo(b));
   const btn = (card, label) => card.findAll((e) => e.tagName === "BUTTON" && e.textContent === label)[0];
   const xt = () => made || [];
   const liveX = () => xt().filter((x) => !x.disposed);

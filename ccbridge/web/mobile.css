@@ -38,7 +38,7 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 .subnav a{min-height:40px;padding:8px 10px}
 /* Home: one column; two tiles a line, the lanes' names above their charts */
 .hcols{display:flex;flex-direction:column;align-items:stretch}.hmain,.haside{display:contents}.hp-needs{order:-1}   /* what needs Ve comes first */
-.hpage{padding:0 12px 12px}.home{min-width:0}
+.hpage,.ppage{padding:0 12px 12px}.home{min-width:0}
 .htiles{grid-template-columns:repeat(2,minmax(0,1fr))}.htile{padding:.7rem .8rem}.htv b{font-size:1.7rem}.htv span{overflow:hidden;text-overflow:ellipsis}
 .hp{padding:.8rem .8rem .3rem}.hp-lanes>.hhead .hnote{display:none}
 .hlane{grid-template-columns:minmax(0,1fr) auto;gap:.2rem .8rem}.hlane .hplot{grid-column:1/-1;order:3}.haxis>div:not(.hplot){display:none}
@@ -51,7 +51,7 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 /* pages: one column */
 .page,.dash{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
 .title{flex-wrap:wrap}
-.bc a{display:inline-flex;align-items:center;min-height:40px}
+.bc a,.title .tracel{display:inline-flex;align-items:center;min-height:40px}
 .bh{flex-wrap:wrap;padding:10px 12px;gap:8px}
 .row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
 .row>:nth-child(n+3){grid-column:2}
@@ -108,4 +108,4 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 .tlb,.chip.warn,.repo h3 .chip.warn,.usage .ualert,.usage .urow,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
 .tctx,.trun,.tch .tst,.tb,.tmsg,.thint,.tcmd,.tcopy,.trst,.twait,.tquiet,.trunning,.tnone,.dplans .dsh .c,.dplan .dps,.dplan .dpw,.dplan .dpd,.dback,
 .dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,
-.elive,.einfo,.erepo,.ewhen,.echip{font-size:14px}}
+.elive,.einfo,.erepo,.ewhen,.echip,.title .tracel{font-size:14px}}

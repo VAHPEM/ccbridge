@@ -1,0 +1,42 @@
+# Says for each part in "watch" whether it is up. Langfuse, PostgreSQL and Valkey have no numbers of their own here.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: kube-state-metrics, namespace: watch}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: kube-state-metrics, namespace: watch}
+rules:
+  - {apiGroups: [""], resources: [pods], verbs: [list, watch]}
+  - {apiGroups: [apps], resources: [deployments, statefulsets, daemonsets], verbs: [list, watch]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: kube-state-metrics, namespace: watch}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: kube-state-metrics}
+subjects: [{kind: ServiceAccount, name: kube-state-metrics, namespace: watch}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kube-state-metrics, namespace: watch}
+spec:
+  clusterIP: 10.43.0.205
+  selector: {app: kube-state-metrics}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kube-state-metrics, namespace: watch}
+spec:
+  selector: {matchLabels: {app: kube-state-metrics}}
+  template:
+    metadata: {labels: {app: kube-state-metrics}}
+    spec:
+      serviceAccountName: kube-state-metrics
+      containers:
+        - name: kube-state-metrics
+          image: registry.k8s.io/kube-state-metrics/kube-state-metrics:v2.18.0
+          args: ["--namespaces=watch", "--resources=pods,deployments,statefulsets,daemonsets"]
+          readinessProbe: {httpGet: {path: /healthz, port: 8080}}
+          resources: {requests: {cpu: 10m, memory: 24Mi}, limits: {memory: 96Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 65534, capabilities: {drop: [ALL]}}

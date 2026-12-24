@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <title>ccbridge: a bridge that carries three runs</title>
+  <rect x="3" y="3" width="90" height="90" rx="20" fill="#0d1117" stroke="#30363d" stroke-width="3"/>
+  <path d="M10 44Q22 40 28 22Q48 62 68 22Q74 40 86 44" fill="none" stroke="#4493f8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M28 20V80M68 20V80" stroke="#e6edf3" stroke-width="8" stroke-linecap="round"/>
+  <path d="M10 62H86" stroke="#e6edf3" stroke-width="8" stroke-linecap="round"/>
+  <circle cx="17" cy="78" r="5.5" fill="#3fb950"/>
+  <circle cx="48" cy="78" r="5.5" fill="#d29922"/>
+  <circle cx="79" cy="78" r="5.5" fill="#a371f7"/>
+</svg>

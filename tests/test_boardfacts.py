@@ -9,7 +9,7 @@ import pytest
 
 from test_webapi import WebBase
 
-from ccbridge import boardfacts, names, names_store, termwait, webparts
+from ccbridge import boardfacts, mapfacts, names, names_store, termwait, webparts
 
 PLAN = {"id", "short", "title", "repo", "owner", "owner_name", "state", "now", "since", "eta", "done", "total", "link", "tasks"}
 TASK = {"id", "ref", "title", "state", "why", "link", "started", "finished", "bars"}
@@ -17,7 +17,7 @@ NEED = {"id", "kind", "title", "why", "since", "link", "action", "command", "pla
 FINISHED = {"id", "kind", "short", "title", "repo", "at", "result", "link"}
 
 
-class BoardFacts(WebBase):
+class FactsBase(WebBase):
     def setUp(self):
         super().setUp()
         self.now = float(int(time.time()))              # whole: the ISO stamps of the fixtures have no fraction
@@ -37,6 +37,23 @@ class BoardFacts(WebBase):
         nodes = [{"id": f"P{i + 1}", "kind": "problem", "title": f"P{i + 1}: step {i + 1}", "status": s} for i, s in enumerate(steps)]
         (self.runs / tid / "graph.json").write_text(json.dumps({"nodes": nodes, "questions": []}))
 
+
+class Facts(FactsBase):
+    def test_boardfacts_queued_runs_are_listed(self):
+        """What waits for a slot stands after what runs, the longest wait first, with its reason."""
+        self.task("t-late", status="queued", queued_ts=self.now - 60, created_ts=self.now - 9000)
+        self.task("t-early", status="queued", queued_ts=self.now - 600, created_ts=self.now - 700)
+        self.task("t-a", status="active", jobs=["j-a"], created_ts=self.now - 600)
+        self.job("j-a", "running", pid=os.getpid(), started_ts=self.now - 30)
+        self.task("t-done", status="done", finished=self.iso(5))
+        rows = self.facts().working()
+        self.assertEqual([(r["id"], r["state"], r["since"]) for r in rows], [("t-a", "running", round(self.now - 30)),
+                         ("t-early", "queued", round(self.now - 600)), ("t-late", "queued", round(self.now - 60))])
+        self.assertIsNone(rows[0]["why"])
+        self.assertTrue(all(isinstance(r["why"], str) for r in rows[1:]), rows)
+
+
+class BoardFacts(FactsBase):
     def test_boardfacts_plans_shape_order_and_states(self):
         self.plan(steps=["todo", "todo", "todo", "done", "abandoned"], links={"P1": "t-b", "P2": "t-a"}, owner="app:x")
         self.task("t-a", status="active", jobs=["j-a"], created_ts=self.now - 600)
@@ -173,8 +190,13 @@ class BoardFacts(WebBase):
         p, = self.facts().plans()
         self.assertEqual((p["state"], p["eta"]), ("paused", None))
 
-    def test_boardfacts_map_counts_is_an_empty_list(self):
-        self.assertEqual(boardfacts.map_counts(0, self.now), [])
+    def test_boardfacts_map_counts_are_the_maps(self):
+        """The Map page's own counts (mapfacts), nothing counted where nothing happened."""
+        got = boardfacts.map_counts(0, self.now)
+        self.assertEqual(got, mapfacts.map_counts(0, self.now))
+        self.assertEqual((got["since"], got["until"], got["total"]["count"]), (0, self.now, 0))
+        self.assertTrue(got["links"])
+        self.assertEqual({x["count"] for x in got["links"]} - {0, None}, set())
 
     def test_boardfacts_functions_read_the_configured_runs(self):
         self.plan()

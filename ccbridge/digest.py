@@ -215,7 +215,7 @@ def digest_beacon(job, full=False, max_chars=16000):
         if ev.get("event") == "session":
             res, gate = ev.get("result") or {}, ev.get("gate") or {}
             out.append(f"  session {ev.get('n')}: {res.get('subtype') or res.get('error_kind') or '?'} · "
-                       f"{fmt_cost(res.get('cost_usd'))} · gate {gate.get('action', '-')} {gate.get('why', '')}")
+                       f"{fmt_cost(0.0 if m.get('model') == 'local' else res.get('cost_usd'))} · gate {gate.get('action', '-')} {gate.get('why', '')}")
         elif ev.get("event") in ("wait", "end", "warning"):
             out.append(f"  {ev.get('event')}: " + stream.one_line({k: v for k, v in ev.items() if k != 'ts'}, 200))
     py, home = m.get("beacon_python"), m.get("beacon_home")

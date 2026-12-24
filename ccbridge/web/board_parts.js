@@ -6,7 +6,7 @@
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { runIcon, statusWord, runName, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
     tasksOfPlan, needsByRun, needSentence, handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, tabTitle,
-    routeHash, runRoute, fmtAgo, isRunning } = B;
+    routeHash, runRoute, fmtAgo, isRunning, liveText } = B;
 
   B.parts.push(function (A) {
     const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
@@ -25,6 +25,14 @@
     function alertChip(a, project) {
       return dlgButton("tokb chip warn", ALERT_CHIP[a.kind], { kind: "repo", key: project }, "al:" + project + ":" + a.kind);
     }
+    /** The link to a task's trace in Langfuse, in a tab of its own; null while there is nothing behind it. */
+    function traceLink(r, cls) {
+      if (!r || !r.trace) return null;
+      const a = keyed(anchor(r.trace, cls, "Trace in Langfuse"), "trace:" + r.id);
+      a.setAttribute("target", "_blank");
+      a.setAttribute("rel", "noopener noreferrer");
+      return a;
+    }
     function needBadge(n) { return n > 0 ? el("span", "need", n + (n === 1 ? " needs you" : " need you")) : null; }
     function labelsOf(r) {
       const box = el("div", "lbls");
@@ -39,7 +47,11 @@
     function meta(r) {
       const m = el("div", "meta");
       add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
-      if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", { kind: "run", key: r.id }, "tk:run:" + r.id));
+      // a running job's tokens count at its end; until then its live figure (metrics on), else "-"; its trace: the dialog
+      const run = { kind: "run", key: r.id };
+      if (isRunning(r) && r.kind !== "plan" && !r.live) m.append(dlgButton("tokb tok", "-", run, "tk:run:" + r.id));
+      else if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", run, "tk:run:" + r.id));
+      if (r.live) m.append(dlgButton("tokb tok", liveText(r.live), run, "tk:live:" + r.id));
       return m;
     }
     function runSub(r) {
@@ -238,7 +250,7 @@
       morphKids($("crumb"), crumb);
       renderRail(r);
       const f = $("filter");
-      setClass(f, r.view === "home" || r.view === "plans" || r.view === "repo" ? "filter" : "filter hidden");
+      setClass(f, r.view === "home" || ((r.view === "plans" || r.view === "repo") && !A.ownPage(r.view)) ? "filter" : "filter hidden");
       const ph = r.view === "home" ? "Find a plan, task or repository  (Ctrl K)" : "Filter  ( / )";
       if (f.getAttribute("placeholder") !== ph) { f.setAttribute("placeholder", ph); f.setAttribute("aria-label", r.view === "home" ? "Find a plan, task or repository" : "filter"); }
       const t = tabTitle(S.needs, S.termWaiting, S.termQuiet);
@@ -297,7 +309,7 @@
       return out;
     }
 
-    Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
+    Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, traceLink, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
       needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
   });
 })();

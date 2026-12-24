@@ -66,7 +66,7 @@ class TestPageWaiting(unittest.TestCase):
         rows, heads, title, timers = out["during"]
         self.assertEqual(rows, [["ccbridge", ["waiting for you: pane 1 permission"]],
                                 ["mast", ["waiting for you: pane 2 question, pane 3 question"]], ["labhand", []]])
-        self.assertEqual(heads, [[], ["waiting for you: permission"]])  # pane 0 (shell) no marker, pane 1 its kind
+        self.assertEqual(heads, [["waiting for you: permission"], []])  # pane 1 its kind, the shell (last) no marker
         self.assertEqual(title, "[2 waiting] (2) ccbridge")             # added to the needs count, not replacing it
         self.assertEqual(timers, [])                                    # no new timer
         self.assertEqual(out["after"], [[["ccbridge", []], ["mast", []], ["labhand", []]], [[], []], "(2) ccbridge"])

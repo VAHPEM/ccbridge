@@ -44,7 +44,7 @@ BOARD_JS = ["board_base.js", "board_data.js", "board_model.js", "board_core.js",
 # add-ons among BOARD_JS: listed and small like the board's files, but the board boots without them (board.js uses
 # window.ccbControl only when present): control.js is the header's Stop all / Restart all on every tab
 ADDON_JS = ["control.js", "devices.js", "home_model.js", "home.js"]
-TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_conn.js", "term_keys.js", "term_touch.js",
+TERM_PARTS = ["term_base.js", "term_core.js", "term_menu.js", "term_repos.js", "term_top.js", "term_conn.js", "term_keys.js", "term_touch.js",
               "term_card.js", "term_poll.js"]
 TERM_JS = TERM_PARTS + ["term.js"]
 
@@ -367,7 +367,7 @@ class Logic(unittest.TestCase):
                       "#/r/my%20repo/run/t2", "#/r/..%2f/run/t1", "#/r/mast/run/..%2fx", "#/r/mast/run/t1?p=%3Cb%3E&kind=evil&side=x",
                       "#/r/%E0%A4%A", "#run=t1&p=P2", "#run=../x", "#/r/mast/bogus"];
           const rt = ["#/plans", "#/r/mast", "#/r/mast/plans", "#/r/mast/plan/t1/timeline", "#/r/mast/run/t1?p=P1.S2",
-                      "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/plans?q=x"];
+                      "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/plans?q=x", "#/plans?kind=task&side=all&q=x"];
           return {p: hs.map(P), rt: rt.map((h) => B.routeHash(B.parseRoute(h))),
                   run: [B.runRoute({kind: "plan", project: "mast", id: "t1"}), B.runRoute({kind: "review", project: "mast", id: "t2"}, "P3")]};
         """)
@@ -375,7 +375,7 @@ class Logic(unittest.TestCase):
         home = ["home", None, None, "", None, "", "", "", "all", ""]
         self.assertEqual(p[0], home)
         self.assertEqual(p[1], home)
-        self.assertEqual(p[2], ["plans"] + home[1:])
+        self.assertEqual(p[2], ["plans"] + home[1:8] + ["noplan", ""])       # its list starts with the runs without a plan
         self.assertEqual(p[3][:4], ["repo", "mast", None, "runs"])
         self.assertEqual(p[4][3], "plans")
         self.assertEqual(p[5][3], "needs")
@@ -394,7 +394,7 @@ class Logic(unittest.TestCase):
         self.assertEqual(p[18][0], "home")
         self.assertEqual(p[19][:4], ["repo", "mast", None, "runs"])
         self.assertEqual(out["rt"], ["#/plans", "#/r/mast", "#/r/mast/plans", "#/r/mast/plan/t1/timeline", "#/r/mast/run/t1?p=P1.S2",
-                                     "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/plans?q=x"])
+                                     "#/r/mast?status=done&kind=review&plan=none&side=running&q=a%20b", "#/r/my%20repo/run/t2", "#/plans?q=x", "#/plans?kind=task&side=all&q=x"])
         self.assertEqual(out["run"], ["#/r/mast/plan/t1", "#/r/mast/run/t2?p=P3"])
 
     def test_v3_formatting(self):
@@ -553,7 +553,7 @@ class App(unittest.TestCase):
         self.assertEqual(out["subs"][0], "Review in Run board: one page for a whole run · 1 of 3 problems")
         self.assertEqual(out["subs"][1], "Task in Run board: one page for a whole run · 0 of 2 problems · queued: max_parallel 8 reached")
         self.assertIn("Plan · 2 of 7 steps · 5 tasks", out["subs"])
-        self.assertEqual(out["meta"], "today 11:1545m24M")
+        self.assertEqual(out["meta"], "today 11:1545m-")               # it runs: its tokens count at its end
         self.assertEqual(out["lbl"], "checkout")
         self.assertEqual(out["pagerText"], "‹ Previous1234Next ›")
         self.assertEqual(out["kindHash"], "#/r/ccbridge?kind=review")
@@ -2182,6 +2182,113 @@ class Rail(unittest.TestCase):
         self.assertEqual(out["open"], ["mount mhost"])
         self.assertEqual(out["again"], ["mount mhost", "unmount", "mount mhost"])
         self.assertEqual(out["absent"], "The machine page is not here yet.")
+
+    def test_rail_every_page_with_its_own_file_is_mounted_and_closed(self):
+        """Plans (its list, a repository, a plan, a run), Eureka and Map: one page at a time, never mounted twice for one view."""
+        out = app("""
+          const calls = [], make = B.createApp, page = (n) => ({mount: (el) => { calls.push("+" + n); el.append(document_(el, n)); }, unmount: () => { calls.push("-" + n); }});
+          const document_ = (el, n) => { const e = el.ownerDocument ? el.ownerDocument.createElement("p") : cur.document.createElement("p"); e.textContent = n + " page"; return e; };
+          let cur = null; const eu = page("eureka");
+          B.createApp = (env) => { cur = env; return make(Object.assign({}, env, {loadPlans: async () => page("plans"), loadEurekaPage: async () => eu, loadMap: async () => page("map"), loadMachine: async () => page("machine")})); };
+          const t = await H.boot({hash: "#/plans"}), seen = [], filter = [];
+          B.createApp = make;
+          for (const h of ["#/plans", "#/r/alpha", "#/eureka", "#/map", "#/machine", "#/plans", "#/"]) {
+            await t.go(h); await t.settle(); await t.timers.fire();
+            seen.push(txt(t.$("page")).slice(0, 14)); filter.push(t.$("filter").className);
+          }
+          await t.go("#/eureka"); await t.settle(); eu.onLive(2);
+          return {calls, seen, filter, badge: txt(t.$("nav"))};
+        """)
+        self.assertEqual(out["calls"], ["+plans", "-plans", "+eureka", "-eureka", "+map", "-map", "+machine", "-machine", "+plans", "-plans", "+eureka"])
+        self.assertEqual(out["seen"][:6], ["plans page", "plans page", "eureka page", "map page", "machine page", "plans page"])
+        self.assertEqual(out["filter"], ["filter hidden"] * 6 + ["filter"])         # these pages bring their own search
+        self.assertIn("2", out["badge"])
+
+    def test_rail_plans_page_is_not_polled_twice(self):
+        """The Plans page draws from the shell's copy of runs.json and eureka.json, follows it, and answers "/"."""
+        out = app("""
+          require(%s); const P = require(%s), make = B.createApp;
+          B.createApp = (env) => { env.document.removeEventListener = env.window.removeEventListener = () => {}; env.window.innerWidth = 1440;
+            const page = P.create(Object.assign({}, env, {repoDialog: null})); return make(Object.assign({}, env, {loadPlans: async () => page})); };
+          const t = await H.boot({hash: "#/r/ccbridge"}); B.createApp = make;
+          await t.settle(); await t.timers.fire(); await t.timers.fire();
+          const n = (p) => t.srv.log.filter((x) => String(x.path || x.url).startsWith(p)).length, o = {drawn: txt(t.$("page")).includes("Tasks and reviews") || t.doc.body.findAll((e) => e.hasClass("pl-rnrow")).length > 2};
+          const key = {key: "/", target: t.doc.body, preventDefault() { o.stopped = true; }}; t.app.onKey(key); o.focus = t.doc.activeElement && t.doc.activeElement.getAttribute("data-k");
+          const whole = t.srv.log.map((x) => String(x.path || x.url)).filter((x) => x === "/api/runs-delta.json").length;
+          const before = [n("/api/runs-delta.json"), n("/api/eureka.json"), n("/api/plans.json")];
+          const next = JSON.parse(JSON.stringify(t.runs)); next.runs.find((r) => r.project === "ccbridge").title = "Renamed just now"; t.srv.routes["/api/runs.json"] = {status: 200, body: next};
+          await t.app.tick(); await t.settle(); o.follows = txt(t.$("page")).includes("Renamed just now");
+          return Object.assign(o, {whole, one: n("/api/runs-delta.json") - before[0], eureka: n("/api/eureka.json") - before[1], own: before[2] > 0});
+        """ % (json.dumps(os.path.join(ROOT, "tests", "fixtures", "webplans", "dom.js")), json.dumps(os.path.join(WEB, "plans.js"))))
+        self.assertLessEqual(out.pop("eureka"), 1)
+        self.assertEqual(out, {"drawn": True, "stopped": True, "focus": "filter", "follows": True, "whole": 1, "one": 1, "own": True})
+
+    def test_rail_a_missing_page_file_leaves_the_boards_own(self):
+        out = app("""
+          const make = B.createApp, gone = async () => { throw new Error("missing"); };
+          B.createApp = (env) => make(Object.assign({}, env, {loadPlans: gone, loadMap: gone}));
+          const t = await H.boot({hash: "#/plans"}); await t.settle();
+          B.createApp = make;
+          const plans = txt(t.$("page")), own = (await H.boot({hash: "#/plans"})), was = txt(own.$("page"));
+          await t.go("#/map"); await t.settle();
+          return {same: plans === was && plans.length > 100, filter: own.$("filter").className, map: txt(t.$("page"))};
+        """)
+        self.assertEqual(out, {"same": True, "filter": "filter", "map": "Comes next."})
+
+    def test_rail_every_page_really_mounts_its_own_script(self):
+        """The page as a browser starts it: index.html's scripts, then what they put into <head>, read from the disk. Every
+        link of the rail (whatever it lists) must run its own script and be drawn by it, not by a fallback."""
+        out = app("""
+          require(%s);                                          // the fake DOM with what the pages use besides
+          const fs = require("fs"), path = require("path"), vm = require("vm"), WEB = %s;
+          const doc = H.makeDoc(), win = H.makeWin("#/"), timers = H.makeTimers(), ran = [], errors = [];
+          const srv = H.makeServer({"/api/runs.json": {status: 200, body: H.fixture("runs.json")}});
+          for (const o of [doc, win]) o.removeEventListener = (t, fn) => { o.listeners[t] = (o.listeners[t] || []).filter((f) => f !== fn); };
+          const found = doc.createElement("div"); found.setAttribute("id", "found"); doc.body.append(found);
+          class RO { observe() {} unobserve() {} disconnect() {} }
+          Object.assign(win, {document: doc, fetch: srv.fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, navigator: {},
+            AbortController, ResizeObserver: RO, WebSocket: class { close() {} }, innerWidth: 1440, innerHeight: 900, devicePixelRatio: 1,
+            getComputedStyle: () => ({getPropertyValue: () => ""}), matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})});
+          const cx = vm.createContext({window: win, document: doc, console, URLSearchParams, URL, AbortController, TextEncoder, TextDecoder});
+          const run = (url) => { ran.push(url); vm.runInContext(fs.readFileSync(path.join(WEB, url.replace("/web/", "")), "utf8"), cx, {filename: url}); };
+          doc.head = {append(e) {
+            const url = e.src || e.href; e.parentNode = {removeChild() {}};
+            setImmediate(() => {
+              let ok = true;
+              try { if (e.src) run(url); else fs.accessSync(path.join(WEB, url.replace("/web/", ""))); } catch (x) { ok = false; errors.push(url + ": " + x); }
+              for (const f of e.listeners[ok ? "load" : "error"] || []) f({});
+            });
+          }};
+          process.on("unhandledRejection", (x) => errors.push(String(x && x.stack || x)));
+          for (const m of fs.readFileSync(path.join(WEB, "index.html"), "utf8").matchAll(/<script src="([^"]+)" defer>/g)) run(m[1]);
+          await H.settle();
+          const rail = doc.getElementById("nav").childNodes.map((a) => [a.getAttribute("data-k").slice(4), a.getAttribute("href")]), pages = {};
+          for (const [name, href] of rail) {
+            win.location.hash = href; win.fire("hashchange");
+            for (let i = 0; i < 4; i++) { await H.settle(); await timers.fire(); }
+            const page = doc.getElementById("page"), host = page.childNodes[0];
+            pages[name] = {n: page.childNodes.length, host: host ? host.className : "", inside: host ? host.findAll(() => true).length : 0, text: txt(page).slice(0, 200)};
+          }
+          return {pages, ran, errors, finder: typeof win.Finder.open};
+        """ % (json.dumps(os.path.join(ROOT, "tests", "fixtures", "webplans", "dom.js")), json.dumps(WEB)))
+        self.assertEqual(out["errors"], [])
+        self.assertEqual(list(out["pages"]), ["home", "plans", "terminal", "eureka", "map", "machine"])
+        script = {"terminal": "term"}
+        for name, page in out["pages"].items():
+            self.assertIn("/web/%s.js" % script.get(name, name), out["ran"], name)
+            self.assertEqual(page["n"], 1, name)
+            self.assertIn(page["host"].split()[0], {"home": ["home"], "terminal": ["term"]}.get(name, ["mhost"]), name)
+            self.assertGreater(page["inside"], 3, name)
+            self.assertNotRegex(page["text"], r"could not be loaded \(/web|Comes next|machine page is not here|^Loading (the (plans|map|machine)|Eureka)", name)
+        self.assertNotIn("/web/eureka_tab.js", out["ran"])                     # the fallback stays unread
+        self.assertEqual((out["finder"], len(out["ran"])), ("function", len(set(out["ran"]))))      # Ctrl K; no script twice
+
+    def test_rail_the_page_files_are_the_ones_on_disk(self):
+        js = read("board.js")
+        for name, page in (("plans", "PlansPage"), ("eureka", "EurekaPage"), ("map", "MapPage"), ("machine", "MachinePage"), ("finder", "Finder")):
+            self.assertTrue(os.path.isfile(os.path.join(WEB, name + ".css")), name)
+            self.assertIn('"/web/%s.css", "/web/%s.js"' % (name, name), js)
+            self.assertIn("window." + page + " = ", read(name + ".js"))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,5 @@
+apiVersion: v2
+name: product
+description: One product in a namespace of its own, with its database, its limits and its network rules
+type: application
+version: 0.1.0

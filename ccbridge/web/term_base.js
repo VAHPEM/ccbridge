@@ -9,17 +9,17 @@
 
   const VENDOR_CSS = "/web/vendor/xterm/xterm.css";
   const VENDOR_JS = ["/web/vendor/xterm/xterm.js", "/web/vendor/xterm/addon-fit.js"];
-  const MAX_CLAUDE = 6;                  // Claude panes 1..6 the server may report per repo
-  const AUTO_STOP_HIDDEN = true;         // running panes above MAX_SHOWN are stopped on load (review R3 F8)
-  const MAX_SHOWN = 3;                   // Claude panes 1..3 shown (Terminal + 3 = at most 4 cards)
-  /** The split layout's grid class for n cards (Terminal included): n1 | n2 | n3 | n4. */
+  const LIMIT = 5;                       // Claude panes a repo may have (termclose.LIMIT; the server refuses a 6th), + 1 terminal
+  const MAX_CLAUDE = 6;                  // Claude panes 1..6 the server may report: 6 only from before the limit was 5
+  const MAX_SHOWN = MAX_CLAUDE;          // each has its card: an extra one runs on, visible, until Ve closes it
+  /** The grid's class for n cards (Terminal included): n1 .. n7 (term.css). */
   function layoutClass(n) { return "n" + Math.max(1, Math.min(MAX_SHOWN + 1, n | 0)); }
   const EUREKA_PANE = 7;                 // the shared Eureka's pid: opened / closed by ccbridge, shown in the Eureka tab only
   function paneDef(n) {
     return n === 0 ? { pane: 0, kind: "shell", title: "Terminal" }
       : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
   }
-  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..3, each
+  /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..6, each
    *  when open. Eureka panes (7, `e:<owner>`) never get a card here: they live in the Eureka tab (eureka_tab.js). */
   function cards(panes) {
     const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
@@ -29,11 +29,11 @@
   }
   /** Why "+" cannot add a pane of `kind` ("claude" | "shell") to the open panes (numbers), or "" when it can. */
   function plusLimit(kind, nums) {
-    if (kind === "claude") return [1, 2, 3].every((n) => nums.includes(n)) ? "at most " + MAX_SHOWN + " Claude Code panes" : "";
-    return nums.includes(0) ? "already open" : cards(nums.concat([0])).includes(0) ? "" : "no room: close a Claude Code pane first";
+    if (kind === "claude") return nums.filter((n) => n > 0).length >= LIMIT ? "at most " + LIMIT + " Claude Code panes" : "";
+    return nums.includes(0) ? "already open" : "";
   }
   const PLUS_KINDS = [["claude", "Claude Code"], ["shell", "Terminal"]];
-  const PLUS_FULL = "Every pane is open (Terminal and " + MAX_SHOWN + " Claude Code): close one first";
+  const PLUS_FULL = "Every pane is open (" + LIMIT + " Claude Code and the terminal): close one first";
   const AUTOSTART = [1];                 // opening a repo starts these (when listed and not running); the rest only via "+"
   const PANES = AUTOSTART.map(paneDef);
   const MODELS = ["default", "opus", "sonnet", "haiku", "fable"];
@@ -132,9 +132,10 @@
   }
   /** The marker text of a repo's waiting panes ("waiting for you: pane 1 question, pane 3 permission"; the Eureka by its
    *  name: "Eureka ccbridge · REQ-30: … question"), or "". */
-  function waitText(list) {
+  function waitText(list, names) {                         // names: {pane: {name}} (normalizeNames), when known
     if (!list || !list.length) return "";
-    return "waiting for you: " + list.map((x) => (x.label || "pane " + x.pane) + " " + WAIT_KINDS[x.kind]).join(", ");
+    return "waiting for you: " + list.map((x) => (!x.label && names && names[x.pane] ? WAIT_KINDS[x.kind] + " in " + names[x.pane].name
+      : (x.label || "pane " + x.pane) + " " + WAIT_KINDS[x.kind])).join(", ");
   }
   /** A signature of the waiting map (a change re-draws the list, the headers and the tab title). */
   function waitSig(m) { return Array.from(m.entries()).map(([k, l]) => k + ":" + l.map((x) => x.pane + x.kind + (x.label || "")).join(",")).join("|"); }
@@ -188,6 +189,80 @@
     return "running: " + parts.join(", ");
   }
   function runningSig(m) { return Array.from(m.entries()).map(([k, x]) => k + ":" + runningText(x)).join("|"); }
+  /** How many panes are open (numbers) against the limits; one over them (from before) says what becomes of it. */
+  function countText(nums) {
+    const n = nums.filter((x) => x > 0).length, over = n - LIMIT;
+    return n + " of " + LIMIT + " Claude Code" + (over > 0 ? " (" + over + " too many: " + (over === 1 ? "it stays until you close it" : "they stay until you close them") + ")" : "")
+      + ", " + (nums.includes(0) ? 1 : 0) + " of 1 terminal";
+  }
+  /** The poll's `slots` (termpoll.slots) -> Map repo key -> {pane number: word}; anything malformed is dropped. */
+  const SLOT_WORDS = ["working", "idle", "running", "stopped", "open"];
+  function normalizeSlots(m) {
+    const out = new Map();
+    if (!m || typeof m !== "object" || Array.isArray(m)) return out;
+    for (const key of Object.keys(m)) {
+      const x = m[key], got = {};
+      if (!validKey(key) || !x || typeof x !== "object") continue;
+      for (let n = 0; n <= MAX_CLAUDE; n++) if (SLOT_WORDS.includes(x[n])) got[n] = x[n];
+      if (Object.keys(got).length) out.set(key, got);
+    }
+    return out;
+  }
+  /** A repo row's marks, five Claude slots (and a sixth that exists), then the terminal: [{pane, word}], word: a
+   *  SLOT_WORDS one | "needs you" | "" (nothing there). `waits`: the repo's waiting panes. */
+  function slotMarks(slots, waits) {
+    const s = slots || {}, need = new Set((waits || []).map((w) => w.pane)), out = [];
+    for (let n = 1; n <= MAX_CLAUDE; n++) {
+      if (n <= LIMIT || s[n] || need.has(n)) out.push({ pane: n, word: need.has(n) ? "needs you" : s[n] || "" });
+    }
+    return out.concat([{ pane: 0, word: s[0] || "" }]);
+  }
+  /** The marks in words (their tooltip and what a screen reader says); `names`: as waitText's. */
+  function marksText(marks, names) {
+    const on = marks.filter((m) => m.word), nm = (n) => (names && names[n] ? " (" + names[n].name + ")" : "");
+    return on.length ? on.map((m) => (m.pane ? "pane " + m.pane + nm(m.pane) : "terminal") + " " + m.word).join(", ") : "no pane open";
+  }
+  /** A pane entry's name (termpoll.pane_name) -> {name, plans} (plans: the full labels behind "P3 + P4"), or null. */
+  function nameOf(x) {
+    if (!x || !isStr(x.name) || !x.name.trim()) return null;
+    return { name: str200(x.name), plans: (Array.isArray(x.plans) ? x.plans : []).filter((l) => isStr(l) && l).slice(0, 8).map(str200) };
+  }
+  /** The poll's `names` (termpoll.names_of) -> Map repo key -> {pane number: {name, plans}}; malformed: dropped. */
+  function normalizeNames(m) {
+    const out = new Map();
+    if (!m || typeof m !== "object" || Array.isArray(m)) return out;
+    for (const key of Object.keys(m)) {
+      const got = {};
+      if (!validKey(key) || !m[key] || typeof m[key] !== "object") continue;
+      for (let n = 1; n <= MAX_CLAUDE; n++) { const x = nameOf(m[key][n]); if (x) got[n] = x; }
+      if (Object.keys(got).length) out.set(key, got);
+    }
+    return out;
+  }
+  /** A name's hover text: each open plan in full, else the name. */
+  function nameTip(x) { return x.plans && x.plans.length ? x.plans.join("\n") : x.name; }
+  /** The machine line's figures from /api/machine.json: [{name, text, tip, share (0..100), tone}]; none when the
+   *  document says it has none; a figure it does not know is left out. */
+  const GB = 1024 * 1024 * 1024;
+  function machineFigures(doc) {
+    const x = doc && doc.ok === true && doc.now && typeof doc.now === "object" ? doc.now : null;
+    if (!x) return [];
+    const num = (v) => (Number.isFinite(v) && v >= 0 ? v : null), out = [];
+    const mem = (name, used, total, tone) => {
+      const u = num(used), t = num(total), g = (b) => (b / GB).toFixed(b / GB >= 100 ? 0 : 1);
+      if (u === null) return;
+      out.push({ name, text: g(u) + " GB", tip: name + ": " + g(u) + (t ? " of " + g(t) : "") + " GB in use", share: t ? Math.min(100, Math.round(u / t * 100)) : null, tone });
+    };
+    mem("RAM", x.ram_used, x.ram_total, "c1");
+    (Array.isArray(x.gpus) ? x.gpus : []).slice(0, 4).forEach((g, i) => {
+      if (!g || typeof g !== "object") return;
+      const name = str(g.name).replace(/^NVIDIA\s+/, "").replace(/^GeForce\s+/, "").replace(/^RTX\s+/, "").replace(/\s+Blackwell\b.*$/, "").slice(0, 24);
+      mem(name || "GPU " + (i + 1), g.used, g.total, i % 2 ? "c3" : "c2");
+    });
+    const cpu = num(x.cpu);
+    if (cpu !== null) out.push({ name: "CPU", text: Math.round(cpu) + " %", tip: "CPU: " + Math.round(cpu) + " % busy, all threads", share: Math.min(100, Math.round(cpu)), tone: "c4" });
+    return out;
+  }
   /** The key a failed rename's line is dismissed by (Ve opened that repo): repo + the record's time. */
   function renameSeenKey(r) { return r && r.rename && r.rename.state !== "renaming" ? r.key + "|" + r.rename.ts : null; }
   function filterRepos(repos, q) {
@@ -237,10 +312,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
-      if (x.pane > 0 && isStr(x.name) && x.name.trim()) {     // names.owner_label (termpoll.pane_name); the shell keeps "Terminal"
-        e.name = str200(x.name);
-        e.plans = (Array.isArray(x.plans) ? x.plans : []).filter((l) => isStr(l) && l).slice(0, 8).map(str200);
-      }
+      if (x.pane > 0) Object.assign(e, nameOf(x));           // names.owner_label; the shell keeps "Terminal"
       by.set(x.pane, e);
     }
     if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));
@@ -343,10 +415,10 @@
     };
   }
 
-  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
+  const LOGIC = { PANES, AUTOSTART, MAX_CLAUDE, MAX_SHOWN, EUREKA_PANE, cards, layoutClass, plusLimit, restartCuts, countText, normalizeSlots, slotMarks, marksText, machineFigures, NOT_SLASH, MODELS, EFFORTS, CTX_AMBER, CTX_RED, CTX_TIP, NOT_INSTALLED, LOCKED, OPEN_CMD,
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
   Object.assign(L, LOGIC, { LOGIC, closable, planLabels, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
-    REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, AUTO_STOP_HIDDEN });
+    REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });
 })();

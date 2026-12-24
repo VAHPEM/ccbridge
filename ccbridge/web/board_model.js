@@ -108,13 +108,14 @@
       return runMatches(r, route.q);
     });
   }
+  /** Runs per sidebar choice in one repo (`project` null: in all). */
   function sideCounts(runs, needs, project, handling) {
-    const mine = runs.filter((r) => r.project === project);
+    const mine = project ? runs.filter((r) => r.project === project) : runs;
     const nb = needsByRun(needs);
     const hb = needsByRun(handling || []);
     return { all: mine.length, running: mine.filter(isRunning).length, needs: mine.filter((r) => nb.get(r.id)).length,
       noplan: mine.filter((r) => r.kind !== "plan" && !planOf(r)).length, plans: mine.filter((r) => r.kind === "plan").length,
-      needItems: needs.filter((n) => n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
+      needItems: needs.filter((n) => !project || n.project === project).length, claude: mine.filter((r) => hb.get(r.id)).length };
   }
   /** A NEED as a plain sentence from its kind and the run's title; the raw `text` (often a CLI hint) is the tooltip. */
   function needSentence(n, title, r) {
@@ -180,11 +181,11 @@
 
   // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
-  //              #/terminal[/<repo key>[/<pane 0-3>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
+  //              #/terminal[/<repo key>[/<pane 0-6>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
   //              #/eureka[/<repo key>]  (the Eureka tab: eureka_tab.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
     side: "all", q: "", page: 1, term: null, termPane: null, eureka: null };
-  const TERM_PANE_RE = /^[0-3]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-3
+  const TERM_PANE_RE = /^[0-6]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-5 (6: from before the limit)
   const PLAN_TABS = ["summary", "tasks", "checklist", "timeline"];
   const RUN_TABS = ["steps", "timeline"];
   function safeDecode(s) { try { return decodeURIComponent(s); } catch (e) { return null; } }
@@ -199,6 +200,8 @@
     }
     return out;
   }
+  /** All repos' list starts with the runs that no plan above it holds. */
+  const defaultSide = (view) => (view === "plans" ? "noplan" : "all");
   function parseRoute(hash) {
     let s = str(hash);
     if (s[0] === "#") s = s.slice(1);
@@ -238,7 +241,7 @@
     if (/^[a-z_]{1,40}$/.test(str(q.status))) r.status = q.status;
     if (KINDS.includes(q.kind)) r.kind = q.kind;
     if (q.plan === "none" || validRunId(q.plan)) r.plan = q.plan;
-    if (SIDES.includes(q.side)) r.side = q.side;
+    r.side = SIDES.includes(q.side) ? q.side : defaultSide(r.view);
     if (isStr(q.q)) r.q = q.q.slice(0, 200);
     if (/^[1-9][0-9]{0,4}$/.test(str(q.page))) r.page = parseInt(q.page, 10);
     return r;
@@ -296,11 +299,11 @@
     }
     const q = [];
     if (validProblemId(r.p)) q.push("p=" + e(r.p));
-    if (r.view === "repo") {
+    if (r.view === "repo" || r.view === "plans") {
       if (/^[a-z_]{1,40}$/.test(str(r.status))) q.push("status=" + e(r.status));
       if (KINDS.includes(r.kind)) q.push("kind=" + e(r.kind));
       if (r.plan === "none" || validRunId(r.plan)) q.push("plan=" + e(r.plan));
-      if (SIDES.includes(r.side) && r.side !== "all") q.push("side=" + e(r.side));
+      if (SIDES.includes(r.side) && r.side !== defaultSide(r.view)) q.push("side=" + e(r.side));
     }
     if ((r.view === "repo" || r.view === "plans") && isStr(r.q) && r.q) q.push("q=" + e(r.q.slice(0, 200)));
     const paged = r.view === "repo" || r.view === "plans" || (r.view === "plan" && (r.tab === "tasks" || r.tab === "summary"));

@@ -3,7 +3,7 @@
 import argparse
 import os
 
-from . import ab_experiment, billing, cli_names, config, digest, jobs, jobtokens, orchestrator, resources, tasks, untrusted
+from . import ab_experiment, billing, cli_names, config, digest, jobs, jobtokens, localmodel, orchestrator, resources, tasks, untrusted
 from .cli_base import UsageError, check_mode, read_text_arg, title_of
 from .cli_board import cmd_tick
 from .runner import chrome_fields
@@ -37,6 +37,10 @@ def cmd_task_new(args):
             raise UsageError(str(e))
     cfg = config.load()
     bill = getattr(args, "billing", None)
+    try:
+        localmodel.checked(cfg, args.model, bill)
+    except localmodel.Refused as e:
+        raise UsageError(f"--model: {e}")
     _billing_check(bill, args, holds, False)        # API billing never for untrusted work: before anything exists
     try:        # Mast on by itself for untrusted work; a refused opt-out / fail-closed start: before anything exists
         mast_policy, mast_rec, mast_lines = untrusted.auto_decide(
@@ -176,15 +180,18 @@ def cmd_task_show(args):
 def cmd_task_continue(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    pre = []
-    if getattr(args, "billing", None):
+    model, choice, pre = getattr(args, "model", None), getattr(args, "billing", None), []
+    if model or choice:
         orchestrator.refuse_inside_worker()
-        try:
-            pre = [billing.task_set(t, args.billing)]
-        except billing.Refused as e:
-            raise UsageError(str(e))
+    try:
+        write = localmodel.change(t, cfg, model, choice)      # checked here, written once nothing refuses the continue
+    except billing.Refused as e:
+        raise UsageError(str(e))
+    except ValueError as e:
+        raise UsageError(f"--model: {e}" if model else str(e))
     job, lines = orchestrator.continue_task(t, cfg, note=args.note, window=not args.no_window,
-                                            accept_policy=getattr(args, "accept_policy", False))
+                                            accept_policy=getattr(args, "accept_policy", False),
+                                            apply=lambda: pre.extend(write()))
     print("\n".join(pre + lines))
     return 0
 

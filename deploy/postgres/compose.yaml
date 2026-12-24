@@ -1,0 +1,24 @@
+# ccbridge's store: one PostgreSQL server, reached only through the socket in run/ (docs/design/STORE.md 6.1).
+# `ccbridge store setup` copies this file to the stack folder and writes .env: STORE_UID, STORE_GID (the owner of
+# data/ and run/), COMPOSE_PROJECT_NAME (a name of this stack's own; the folder's name could be another stack's too).
+services:
+  postgres:
+    image: postgres:18.7-trixie@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579
+    user: "${STORE_UID:?run ccbridge store setup}:${STORE_GID:?run ccbridge store setup}"
+    network_mode: none
+    shm_size: 256m
+    restart: unless-stopped
+    stop_grace_period: 60s
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [postgres, -c, config_file=/etc/postgresql/postgresql.conf, -c, hba_file=/etc/postgresql/pg_hba.conf]
+    volumes:
+      - ./data:/var/lib/postgresql
+      - ./run:/run/store            # not /var/run/postgresql: the image opens that folder to everybody at every start
+      - ./postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    tmpfs:
+      - /run/superuser:mode=1777      # the superuser's socket: nobody outside the container sees it
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}

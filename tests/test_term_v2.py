@@ -49,11 +49,10 @@ class TestPaneRange(V2Base):
         self.assertEqual(list(termlaunch.PANES), list(range(8)))
         self.assertEqual(list(termlaunch.CLAUDE_PANES), list(range(1, 7)))
         self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": 3}), (200, {"pane": 3, "state": "running"}))
-        for pane in (4, 5, 6):                                # review R3 F8: the page starts 0..3 only
-            code, body = self.post("/api/term/start", {"repo": self.key, "pane": pane})
-            self.assertEqual(code, 400, pane)
-            self.assertIn("starts panes 0..3 only", body["error"])
-            self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": pane})[0], 200, pane)
+        code, body = self.post("/api/term/start", {"repo": self.key, "pane": 6})       # test_term_pane_limit.py has the rest
+        self.assertEqual(code, 400)
+        self.assertIn("at most 5 Claude Code panes", body["error"])
+        self.assertEqual(self.post("/api/term/stop", {"repo": self.key, "pane": 6})[0], 200)
         for pane in (8, -1, "8", 10):
             self.assertEqual(self.post("/api/term/start", {"repo": self.key, "pane": pane})[0], 400, pane)
         for op in ("start", "stop", "close", "prefs"):      # pane 7 (Eureka) is opened and closed by ccbridge only

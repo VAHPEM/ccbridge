@@ -4,7 +4,7 @@
 - `orphans()`: the plans `orch_owner.orphans` finds (all repos), each with `suggest`: its owner is a pane
   (`<repo>/p<N>`, `<repo>/eureka`) whose host is gone (`ps` failed: no), whatever its age; an `app:*` owner (its chat
   survives a restart), `legacy-unknown` and others: never.
-- `handoff(plan, by)`: an orphan plan of a Terminal repo gets a NEW Claude Code pane in the first free slot 1-6 (no live
+- `handoff(plan, by)`: an orphan plan of a Terminal repo gets a NEW Claude Code pane in the first free slot 1-5 (no live
   host, not in the intended-running record), started through `termsess.start` (the Terminal tab's and the boot
   restore's path: orchestrator rules, record entry). Its first message goes through the launch argv (`restart`
   mode "summary": a new conversation whose first message is the text; nothing typed): fixed text and validated
@@ -16,13 +16,13 @@ import os
 import re
 import time
 
-from . import config, jobs, orch_comm, tasks
+from . import config, jobs, orch_comm, tasks, termclose
 from .orch_base import refuse_inside_worker
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")
 _BY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/ -]{0,63}$")
 TITLE_MAX = 120
-SLOTS = range(1, 7)
+SLOTS = range(1, termclose.LIMIT + 1)
 
 
 def _iso(ts):
@@ -182,7 +182,8 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
     if not key:
         return dict(res, why=f"refused: {repo} is not a repo of the Terminal tab")
     taken = recorded(key, repo)
-    free = [n for n in SLOTS if n not in taken and not pane_running(key, repo, n)]
+    free = [n for n in SLOTS if n not in taken and not pane_running(key, repo, n)
+            and (termclose.exists(key, n) or not termclose.full(key, n))]
     owner = orch_owner.derived_owner(p)[0]
     from . import orch_ident
     from .termlaunch import repo_name
@@ -190,7 +191,7 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
     # the gone owner's own slot gives the new pane the owner's identity (`plan adopt`: "already yours"): last choice
     pane = next((n for n in free if f"{name}/p{n}" != owner), free[0] if free else None)
     if pane is None:
-        return dict(res, why=f"no free pane in {repo} (1-6 run or wait to be restored)")
+        return dict(res, why=f"no free pane in {repo} (1-5 run or wait to be restored)")
     who = f"{name}/p{pane}"
     seen = orch_owner.last_seen(owner, p) if orch_ident.valid(owner) else orch_owner.plan_activity(p)
     msg = first_message(p.id, d.get("title") or "", owner, _iso(seen), by, who == owner)

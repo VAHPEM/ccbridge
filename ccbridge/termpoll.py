@@ -5,7 +5,9 @@ pane created, renamed or deleted a repo (no poll of its own: Ve does not want a 
 repo's Claude panes that wait for Ve's answer (`termwait.all_waiting`: {key: [{pane, kind, at}]}), and `quiet`, each
 repo's quiet state as of `termidle`'s last look: {key: null | {"kind": "done"|"waiting", "since", "open_tasks", "open_reqs", "asks"}} for
 the asked repo and every one with a running Claude pane (a key not in it: null), and `running`, what runs per repo of
-the repo list (`termidle.running`: {key: counts}; a key not in it: nothing known to run).
+the repo list (`termidle.running`: {key: counts}; a key not in it: nothing known to run), and `slots`, the state of
+each repo's own panes (`slots`: {key: {"0".."6": word}}: the repo list's marks and the pane headers' word), and
+`names`, the plan names of the Claude panes among them (`names_of`: the repo list's lines).
 
 While no repo is open the page asks `GET /api/term/panes?markers=1` instead (same rules): the markers alone.
 
@@ -17,7 +19,7 @@ import hashlib
 import os
 import re
 
-from . import eureka_ids, eureka_names, names, termctx, termidle, termscan, termsess, termwait
+from . import eureka_ids, eureka_names, names, termclose, termctx, termidle, termrestart, termscan, termsess, termwait, webread
 
 
 def repos_version():
@@ -41,7 +43,7 @@ def markers_answer(listing):
     """(status, doc) of `GET /api/term/panes?markers=1`; `listing`: the repo list ([{"key", "path"}])."""
     return 200, {"repos_version": repos_version(), "waiting": eureka_waiting(termwait.all_waiting(), listing),
                  "quiet": termidle.states(),
-                 "running": termidle.running(listing)}
+                 "running": termidle.running(listing), **slots_and_names(listing)}
 
 
 def panes_answer(key, repo_path, listing=()):
@@ -62,7 +64,53 @@ def panes_answer(key, repo_path, listing=()):
     return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
                  "waiting": eureka_waiting(termwait.all_waiting(), listing, {key: rp}),
                  "quiet": dict({key: None}, **termidle.states()),
-                 "running": termidle.running(listing)}
+                 "running": termidle.running(listing), **slots_and_names([{"key": key, "path": rp}, *listing])}
+
+
+def slots_and_names(listing):
+    s = slots(listing)
+    return {"slots": s, "names": names_of(listing, s)}
+
+
+def names_of(listing, slots):
+    """{repo key: {pane: {"name", "plans"}}} of the Claude panes in `slots`, named as their cards are (`pane_name`: what
+    `names` caches, no dossier read when nothing changed); a pane without a name is left out. Never raises."""
+    out = {}
+    for r in listing:
+        key, rp = r.get("key"), r.get("path")
+        if key in out or key not in slots or not isinstance(rp, str) or not rp:
+            continue
+        got = {p: n for p in slots[key] if p != "0" for n in [pane_name(rp, int(p))] if n}
+        if got:
+            out[key] = got
+    return out
+
+
+def slots(listing):
+    """{repo key: {pane: word}} of the repos of `listing` that have panes: the terminal ("0") "open" while it runs; a
+    Claude pane that exists "working" (its turn or a subagent runs), "idle", "running" (no hook record: unknown) or
+    "stopped". Who waits for Ve is `waiting`'s. Small files, read again only when they changed,
+    and the pid check, no process; never raises."""
+    out = {}
+    for r in listing:
+        key, got = r.get("key"), {}
+        if not isinstance(key, str) or key in out:
+            continue
+        for p in (*termclose.CLAUDE, 0):
+            try:
+                if p and not termclose.exists(key, p):
+                    continue
+                d = termsess.pane_path(key, p)
+                runs = termwait.alive(webread.read_json(str(d / "state.json")) or {}, ps=False)
+                act = p and runs and webread.read_json(str(d / "activity.json"))
+                if p or runs:
+                    got[str(p)] = ("open" if not p else "stopped" if not runs else "running" if not act else
+                                   "working" if act.get("agents") or termrestart._turn(act) else "idle")
+            except (OSError, ValueError, termsess.TermError):
+                pass
+        if got:
+            out[key] = got
+    return out
 
 
 def eureka_waiting(waiting, listing, more=None):
@@ -96,7 +144,8 @@ def _repo_name(rp):
 
 def pane_name(rp, pane):
     """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
-    gives it), all from `names` (index + the plans' task.json, each cached by its stat): `name` = `owner_label`,
+    gives it), all from `names` (index + the plans' task.json, each cached by its stat): `name` = `owner_label`
+    with its plan's whole title (`_uncut`: the page cuts what has no room),
     `plans` = the full labels of its open plans when the name joins two or more ("P3 + P4"), else []. The shell (0)
     and anything unknown: {} (the page keeps its own title). An Eureka pane (7, `e:<owner>`): `eureka_names.pane_name`,
     plans []. Never raises (a names failure: no name)."""
@@ -110,7 +159,7 @@ def pane_name(rp, pane):
     repo = _repo_name(rp)
     ident = f"{repo}/" + ("eureka" if pane == 7 else f"p{pane}")
     try:
-        name = names.owner_label(ident)
+        name = _uncut(names.owner_label(ident), ident)
     except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
         return {}
     try:
@@ -118,6 +167,21 @@ def pane_name(rp, pane):
     except Exception:  # noqa: BLE001 - e.g. two repos of one name (RefError): the name alone, no hover list
         plans = []
     return {"name": name, "plans": plans}
+
+
+_ONE = re.compile(r"^(?P<done>✓ )?(?:(?P<repo>.+?) )?(?P<p>P[0-9]+): ")
+
+
+def _uncut(name, ident):
+    """`owner_label` cuts a title at 60 characters; the pane's name has all of it. In doubt: `name`."""
+    if not name.endswith("…"):
+        return name
+    m = _ONE.match(names.owner_label(ident, repo=True))
+    try:
+        title = names.index()["info"][names.resolve(m.group("p"), repo=m.group("repo"))]["title"] if m else ""
+    except Exception:  # noqa: BLE001 - two repos of one name: the short name is still right
+        title = ""
+    return f"{m.group('done') or ''}{m.group('p')}: {' '.join(title.split())}" if title else name
 
 
 _PART = re.compile(r"^(?:(?P<repo>.+) )?(?P<p>P[0-9]+)$")

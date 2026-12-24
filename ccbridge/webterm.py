@@ -15,12 +15,13 @@ GET  /api/term/panes?repo=K              cookie + Origin rule + X-CCB-Token: `te
                                          model / effort (`termsess.prefs`), context_tokens / tokens_today (usage);
                                          + `repos_version` (also on its 404): `termpoll`
 POST /api/term/start {"repo","pane","fresh"}   cookie + Origin rule + X-CCB-Token: `termsess.start` (idempotent);
-                                         pane above PAGE_MAX (3): 400 (stop / close 0..6); pane 7: 403
+                                         a 6th Claude pane: 400 (`termsess.PaneLimit`); pane 7: 403
 POST /api/term/stop|close {"repo","pane"} same rules: `termsess.stop` (whole tree) | `termsess.forget`
                                          (the repo's last Claude pane: 400, `termclose`)
 POST /api/term/prefs {"repo","pane","model","effort"}  same rules; claude pane: `termsess.set_prefs` (null = default)
 POST /api/term/eureka {"repo","op"}      same rules: open / close / restart pane 7 / e:<owner>; GET /api/term/eurekas
 GET|POST /api/term/control {"action"}    same rules: Stop all / Restart all, ?preview=, orphans (`webterm_control`)
+POST /api/term/machine {"op"}            same rules: sleep / wake the support model (`webterm_machine`)
 POST /api/term/repos/new {}              same rules: `termrepos.create()` -> {"key","name","path"}; 501 without it
 POST /api/term/repos/delete {"repo", "confirm"?}  same rules: `termdelete.web_delete`: no confirm -> preview
                                          {name, path, dirty, refusal, history}; confirm (the folder's name) -> to the Trash
@@ -56,8 +57,8 @@ REVOKE_CHECK = 1.0                # s between an open WebSocket's login re-check
 ENDPOINTS = {"/api/term/ws": "GET", "/api/term/prefs": "POST", "/api/term/panes": "GET", "/api/term/repos/new": "POST",
              "/api/term/start": "POST", "/api/term/login": "POST", "/api/term/token": "GET", "/api/term/close": "POST",
              "/api/term/repos/delete": "POST", "/api/term/repos/forget": "POST", "/api/term/control": "GET, POST",
-             "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET"}
-PAGE_MAX = 3                      # the page's highest pane (term.js MAX_SHOWN): start refuses above it
+             "/api/term/repos": "GET", "/api/term/stop": "POST", "/api/term/eureka": "POST", "/api/term/eurekas": "GET",
+             "/api/term/machine": "POST"}
 
 
 def ws_io_timeout():
@@ -225,7 +226,7 @@ def route(h, method, head=False):
         send_json(h, *(termpoll.markers_answer(rows) if one("markers") == "1" and not one("repo") else
                        termpoll.panes_answer(one("repo"), {r["key"]: r["path"] for r in rows}.get, rows)))
         return True
-    if path in ("/api/term/control", "/api/term/eurekas"):   # webterm_<name> (Stop all, ...)
+    if path in ("/api/term/control", "/api/term/eurekas", "/api/term/machine"):   # webterm_<name> (Stop all, ...)
         return __import__("ccbridge.webterm_" + path[len("/api/term/"):], fromlist=["x"]).route(h, method)
     doc = read_body(h)
     if isinstance(doc, tuple):
@@ -251,9 +252,6 @@ def pane_post(h, path, doc):
     if pane == termsess.EUREKA_PANE:                       # opened and closed by ccbridge only (/api/term/eureka)
         send_json(h, 403, {"error": f"pane {pane} is the Eureka pane: opened and closed by ccbridge"})
         return True
-    if path == "/api/term/start" and pane > PAGE_MAX:     # review R3 F8: the page shows panes 0..3 only
-        send_json(h, 400, {"error": f"pane {pane}: the Terminal tab starts panes 0..{PAGE_MAX} only"})
-        return True
     choice = {k: doc.get(k) for k in ("model", "effort")}
     if path == "/api/term/prefs" and (termsess.kind(pane) != "claude" or
                                       not all(v is None or isinstance(v, str) for v in choice.values())):
@@ -274,7 +272,7 @@ def pane_post(h, path, doc):
             state = termsess.forget(key, pane)
         else:
             state = termrestart.page_stop(key, pane)
-    except termclose.LastPane as e:                        # nothing changed
+    except (termclose.LastPane, termsess.PaneLimit) as e:                        # nothing changed
         send_json(h, 400, {"error": str(e)})
         return True
     except ValueError as e:

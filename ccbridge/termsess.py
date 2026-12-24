@@ -17,6 +17,7 @@ pane's directory): `termclose`, with the rule that a repo keeps its last Claude 
 the pane's key, repo, number and `termrestart.fingerprint` of the rules it loaded). `prelude` / `restart`: see start.
 Standard library only."""
 import base64
+import contextlib
 import fcntl
 import hashlib
 import json
@@ -50,6 +51,10 @@ _locks_guard = threading.Lock()
 
 class TermError(Exception):
     pass
+
+
+class PaneLimit(TermError):
+    """The repo has its 5 Claude panes: no further one starts (`termclose.full`)."""
 
 
 listed, forget = termclose.listed, termclose.forget
@@ -197,7 +202,10 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
     renaming = getattr(termrepos, "renaming", None)       # a stand-in termrepos (tests) may lack it
     if renaming is not None and renaming(os.path.realpath(str(repo_path))):
         raise TermError(f"{repo_path} is being renamed or deleted: start its panes once that has ended")
-    with _lock(key, pane):
+    claude = kind(pane) == "claude"    # its close lock always: a close that runs now may remove the pane meanwhile
+    with termclose._close_lock(key) if claude else contextlib.nullcontext(), _lock(key, pane):
+        if claude and not termclose.exists(key, pane) and (why := termclose.full(key, eureka_ids.norm(pane))):
+            raise PaneLimit(why)
         d = pane_dir(key, pane)
         with _Flock(d), watch_round.fresh():
             s = connect(d)

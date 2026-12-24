@@ -17,7 +17,7 @@
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
       usage: { total_7d: null }, dlg: null, lastTerm: null, homeName: "", homeSum: "", eurekaLive: 0, lastEureka: null,
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
-      held: null,                                     // runs.json as the page holds it: {version, doc}
+      norm: null, held: null,                               // runs.json as the page holds it: {version, doc}
       quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,
                                                       // and the poll intervals since (timers that do not follow the clock)
       memory: null, shown: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
@@ -209,6 +209,7 @@
       S.quiet = held && got.next.version === held.version ? S.quiet + 1 : 0;
       S.held = got.next;
       S.memory = n.memory;
+      S.norm = n;                   // whole, for a page that draws from it (board.js `feed`)
       S.loaded = true;              // what changed, and whether this view shows it: `A.shownNow` after the polls
       if (S.runs !== n.runs) S.byId = new Map(n.runs.map((x) => [x.id, x]));
       S.runs = n.runs;
@@ -246,7 +247,7 @@
     /** Only the run the page shows needs its graph.json; the others' caches are dropped. */
     function graphIds() {
       const v = S.route.view;
-      const ids = (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
+      const ids = !(A.ownPage && A.ownPage(v)) && (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
       const dp = S.dlg && S.dlg.src.kind === "plans" ? S.dlg.src.plan : null;      // the plans dialog's wave board
       if (validRunId(dp) && !ids.includes(dp)) ids.push(dp);
       return ids;
@@ -299,6 +300,7 @@
       S.slowGap += delay;
       const spent = ok ? Math.min(Math.max(0, now() - began), delay) : 0;
       if (S.again) { S.again = false; schedule(0); } else schedule(delay - spent);
+      if (A.feedPage) A.feedPage();                      // last: whatever a page does, the next poll is set
     }
     function schedule(delay) {
       if (S.timer !== null) env.clearTimeout(S.timer);

@@ -193,11 +193,16 @@ def linux_rows(row):
     command that installs it."""
     for what, why in (("Terminal windows", "Terminal.app; a job's output: `ccbridge tail JOB`, the board"),
                       ("keep awake", "caffeinate"),
-                      ("REQ background runs", "sandbox-exec; their start is refused"),
                       ("labhand-mac", "`--allow-mac` is refused")):
         row("INFO", what, f"Mac only ({why})")
     from . import termnotify
     row(*termnotify.linux_row())
+    from . import reqbg_bwrap
+    try:
+        level, detail = reqbg_bwrap.doctor_row()
+        row(level, "REQ background runs", detail)
+    except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
+        row("WARN", "REQ background runs", f"could not tell: {e}")
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")
@@ -282,6 +287,8 @@ def cmd_doctor(args):
     _beacon_row(cfg, row)
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
+    from . import labcheck
+    row(*labcheck.doctor_row(cfg))
     from . import autostart_linux, boardserver
     try:
         if linux:
@@ -309,8 +316,15 @@ def cmd_doctor(args):
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
+    from .cli_store import doctor_rows as store_rows
+    store_rows(cfg, row)
     hold_rows(cfg, row)
     notes_rows(row)
+    from . import otlp_usage
+    otlp_usage.doctor_rows(cfg, row, config.jobs_dir())
+    if cfg["traces_otlp_url"]:
+        from . import otlp_traces
+        otlp_traces.doctor_rows(row, [j.meta or {} for j in jobs.all_jobs()[-50:]])
     return 1 if "FAIL" in rows else 0
 
 

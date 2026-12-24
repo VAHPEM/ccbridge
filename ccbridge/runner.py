@@ -12,7 +12,9 @@ import subprocess
 import sys
 import time
 
-from . import billing, config, jobkill, jobs, jobtokens, proctree, stream, worker_sandbox
+from . import (
+    billing, config, jobkill, jobs, jobtokens, jobversion, localmodel, proctree, stream, traceon, worker_sandbox
+)
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -115,12 +117,13 @@ def beacon_command(meta, append_prompt=None, cfg=None):
         cmd += ["--permission-mode", meta["permission_mode"]]
     if meta.get("model"):
         cmd += ["--model", meta["model"]]
+    turns = ["--max-turns", str(int(meta["max_turns"]))] if meta.get("max_turns") else []    # localmodel.prepare
     # beacon passes everything after --extra to claude verbatim; it must come last. --settings: deny-only rules for
     # the Terminal secrets dir and desktop / file MCP tools (`worker_sandbox.worker_settings`); it passes none.
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or
             worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
-                                           api_helper=meta.get("api_key_helper")), chrome_flag(meta)]
+                                           api_helper=meta.get("api_key_helper")), chrome_flag(meta), *turns]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
@@ -273,11 +276,19 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
     env.update(review_ttl_env(job.meta, env))
+    job.update(instructions=jobversion.instructions(job, cwd))
+    if local := localmodel.is_local(job.meta):      # last: nothing of the caller's names its server, model or key
+        env, cmd = localmodel.child_env(state["cfg"], env), localmodel.with_settings(state["cfg"], cmd)
+    # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
+    env, state["relay"] = traceon.start(env, job, metered=not local)
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
     state["watch"] = jobkill.Watch(child.pid, state.get("tag")).start()   # G1: the job's processes, seen
     job.p("child.pid").write_text(f"{child.pid}\n")
+    state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else None
+    state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
+    state["noting"].start()
     if stop_requested(job) or state.get("stop"):
         try:
             os.killpg(child.pid, signal.SIGKILL)
@@ -384,7 +395,7 @@ def main(job_dir):
     job = jobs.Job(job_dir)
     meta = job.meta
     cfg = config.load()
-    state = {"child": None, "tag": meta.get("kill_tag") or proctree.new_tag()}
+    state = {"child": None, "cfg": cfg, "tag": meta.get("kill_tag") or proctree.new_tag()}
 
     def forward(signum, _frame):
         # The runner itself was signalled: pass it on so the child ends its turn / writes its report.
@@ -402,6 +413,7 @@ def main(job_dir):
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
                kill_tag=state["tag"], **jobkill.adopter())
     try:
+        meta = localmodel.prepare(cfg, meta)    # `--model local`: refused here, before any child
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it
             status, result = "stopped", {"status": "stopped", "exit_code": None, "stopped_before_start": True,
                                          "why": "stopped before the child started"}
@@ -409,6 +421,10 @@ def main(job_dir):
             status, result = run_beacon(job, meta, cfg, state)
         else:
             status, result = run_claude(job, meta, cfg, state)
+        guard = state.get("guard")
+        status, result = localmodel.finish(meta, guard.stop() if guard else "", status, result)
+    except localmodel.Refused as e:
+        status, result = "failed", {"status": "failed", "error": str(e), "why": str(e), "cost_usd": 0.0}
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
@@ -416,12 +432,16 @@ def main(job_dir):
         result.update(jobtokens.stored(job))
     except Exception as e:   # noqa: BLE001 - a usage never costs the job its end
         result["usage_note"] = f"usage not measured: {type(e).__name__}: {e}"[:300]
+    if state.get("noting"):
+        state["noting"].stop()
+    ran = jobversion.ran(job)
     jobs.write_json(job.p("result.json"), result)
     job.update(status=status, ended=jobs.now_iso(), ended_ts=time.time(),
-               exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"))
+               exit_code=result.get("exit_code"), session_id=result.get("session_id") or meta.get("session_id"), **ran)
     cost = result.get("cost_usd")
     notify(cfg, f"ccbridge: {status}", f"{meta.get('title', job.id)}"
            + (f" (${cost:.2f})" if isinstance(cost, (int, float)) else ""))
+    traceon.end_job(state.get("relay"), job, status)       # last: nothing waits for Prometheus or Langfuse
     return 0
 
 

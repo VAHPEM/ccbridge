@@ -365,16 +365,19 @@ def build_parser():
     p.set_defaults(fn=cmd_term)
 
     p = sub.add_parser("serve", help="start the run board once (on graph_port, restarted when the main checkout's "
-                       "code changed) and exit; what the login LaunchAgent runs")
+                       "code changed) and exit; what the login LaunchAgent / systemd user service runs")
     p.set_defaults(fn=cmd_serve)
 
-    p = sub.add_parser("autostart", help="the login LaunchAgent that runs `ccbridge serve` at every login "
-                       "(com.vahpem.ccbridge.board)")
+    p = sub.add_parser("autostart", help="run `ccbridge serve` at every login: a LaunchAgent "
+                       "(com.vahpem.ccbridge.board); Linux: a systemd user service (ccbridge-board.service)")
     asub = p.add_subparsers(dest="op", required=True)
     asub.add_parser("install", help="write ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist and load it "
-                    "(launchctl bootstrap gui/<uid>; starts the board now)")
-    asub.add_parser("uninstall", help="unload it (launchctl bootout) and remove the plist; the board keeps running")
-    asub.add_parser("status", help="whether the plist exists, is loaded, and whether the board answers")
+                    "(launchctl bootstrap gui/<uid>); Linux: write ~/.config/systemd/user/ccbridge-board.service, "
+                    "enable it; starts the board now")
+    asub.add_parser("uninstall", help="unload it (launchctl bootout; systemctl --user disable) and remove the file; "
+                    "the board keeps running")
+    asub.add_parser("status", help="whether the file exists, is loaded, whether the board answers; Linux: whether "
+                    "it starts without a login (lingering)")
     p.set_defaults(fn=cmd_autostart)
 
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")

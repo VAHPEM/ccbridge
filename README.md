@@ -1051,7 +1051,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
-| `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker |
+| `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
 | `log [--repo PATH] [--level info\|warn\|error] [--source NAME] [-v] MESSAGE` | append one line to the run board's Log tab (stream "Claude"); the one command a worker may run (see "Log tab") |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove Log tab day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
@@ -1155,7 +1155,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 |---|---|---|
 | `permission_mode` | `auto` | Claude Code's classifier reviews each action |
 | `model` | `""` | Claude Code's default |
-| `window` / `notify` | `true` | Terminal window per job (it closes itself when the job ends) / macOS notifications |
+| `window` / `notify` | `true` | Terminal window per job (it closes itself when the job ends) / macOS notifications when a job ends |
 | `claude` | `""` | `claude` on PATH, else `~/.local/bin/claude` |
 | `beacon_home` / `beacon_python` | `~/beacon-frozen`, `~/beacon-frozen/py` | the beacon copy that supervises |
 | `beacon_runs` | `~/beacon-runs` | |
@@ -1169,7 +1169,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `graph_port` | `8765` | the local server of the run board |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "Log tab"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
-| `term_notify` / `term_notify_idle` | `true` / `true` | macOS notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
+| `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
@@ -1277,7 +1277,7 @@ ln -s ~/ccbridge/bin/ccbridge ~/bin/ccbridge     # or call ~/ccbridge/bin/ccbrid
 ccbridge doctor
 ```
 
-**The run board at every login (autostart).** Install the LaunchAgent once:
+**The run board at every login (autostart; on Linux: see Install on Linux).** Install the LaunchAgent once:
 
 ```bash
 ccbridge autostart install     # writes ~/Library/LaunchAgents/com.vahpem.ccbridge.board.plist, loads it
@@ -1383,6 +1383,15 @@ Paste one block at a time and wait until it has ended.
    ccbridge term open
    ```
 
+7. The board after every boot, by itself (a systemd user service, no root needed). The second command lets it start before
+   anyone has logged in (lingering); ccbridge never runs that one for you:
+
+   ```bash
+   ccbridge autostart install
+   loginctl enable-linger
+   ccbridge autostart status
+   ```
+
 - **What beacon needs.** `mcp` is the one package beacon needs to supervise a task (its MCP server): with a Python that
   lacks it, `doctor` shows `No module named 'mcp'`. `python-dotenv` and `paramiko` are for the `labhand` copy beside it, which only
   beacon's VM check (`vm_check`) loads. `mcp` needs Python 3.10 or newer, the `-P` in `~/beacon-frozen/py` 3.11. The
@@ -1390,15 +1399,32 @@ Paste one block at a time and wait until it has ended.
 - **Git needs your name** for the commits of a task: `git config --global user.name "..."` and `user.email`, if this machine
   has none yet.
 - **`ccbridge doctor`** says `Mac only` for parts that do not exist on Linux, and names the command for a missing piece.
-- **After each login** run `ccbridge serve` yourself, then open `http://127.0.0.1:8765/`.
+- **The board's service.** `ccbridge autostart install` writes `~/.config/systemd/user/ccbridge-board.service`, enables it
+  and starts it; it runs this checkout's `ccbridge serve`, output in `~/.ccbridge/autostart.log`. Without lingering it starts at your first login
+  after a boot, and about 10 seconds after your last logout systemd ends the board with its panes and running jobs (with
+  lingering they go on); without the service, run `ccbridge serve` after each login. `status` and `ccbridge doctor` show the
+  service's state and `Linger=yes` or `no`. Run `install` again after moving python3, git or the checkout.
+  `ccbridge autostart uninstall` removes it; a running board goes on.
+- **Why it is set up so.** `serve` starts the board and exits, so the service is `Type=oneshot` with `RemainAfterExit=yes`: it
+  stays active, and the board and its panes stay in it. `KillMode=process`: stopping or restarting the service never kills the
+  board or a pane (systemd's default would kill them all). `Restart=no`: systemd never starts a second board or fights
+  a running one. `ManagedOOMPreference=avoid`: when memory runs out, systemd-oomd ends a whole service at once, here the
+  board with every pane and job; this makes it pick another one first.
+- **Restarts go through the service.** With it installed, every board start or replacement (`serve`, `graph`, the restart after
+  `task finish`) runs `systemctl --user restart ccbridge-board.service`, so the board belongs to the service and not to
+  the terminal or app that called ccbridge, and does not end with it. When that fails the board is started directly:
+  the command says why, and `ccbridge doctor` shows `board started by systemd: no` with the fix.
+- **Programs with a window, started from a pane.** A board that started at boot does not know your screen (no `DISPLAY` /
+  `WAYLAND_DISPLAY`), so neither do its panes: such a program needs these variables set in the pane.
+- **Notices on the desktop** (a pane waits for you, a repo has gone quiet) use `notify-send` (`sudo apt install -y libnotify-bin`).
+  Without it, or while nobody is logged in to a desktop, there are none; those on the phone (`ntfy_topic`) still go out.
 - **Repo delete and forget** move to your Trash (`~/.local/share/Trash`), where a file manager can restore from. A folder
   on another disk than that Trash is refused.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
 
 **What does not exist on Linux:**
 
-- notifications on the screen (those on the phone, config `ntfy_topic`, do not need a Mac);
-- start at login (`ccbridge autostart install` is refused);
+- the notification at the end of each job (config `notify`);
 - windows that open for a job and close themselves: use the board or `ccbridge tail JOB`;
 - sandboxed background runs of a REQ: they need macOS's `sandbox-exec`, so their start is refused;
 - keeping the machine awake, `--allow-mac`, and API billing with the key from the Mac's Keychain.

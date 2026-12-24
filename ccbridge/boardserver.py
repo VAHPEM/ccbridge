@@ -13,7 +13,11 @@ the board answers with this checkout's fingerprint and the pid file and start ma
 (`XPC_SERVICE_NAME` == LABEL, which launchd sets; removed from the server's environment so panes never inherit it) spawns directly, and takes over a board
 that launchd did not start. Not installed / not loaded / kickstart failing / no answer in time: the direct spawn,
 and the result says why. Every start writes `graph-server.start.json` ({pid, launchd, why}); `launchd_row` is
-`ccbridge doctor`'s row for it."""
+`ccbridge doctor`'s row for it.
+
+On Linux the same steps go through the systemd user service (`autostart_linux`): `systemctl --user restart --no-block`
+for the kickstart, $CCBRIDGE_BOARD_UNIT for XPC_SERVICE_NAME, so the server lives in the service's control group and
+not in the caller's terminal or app; `launchd` true in the start record then means "by the service"."""
 import json
 import os
 import signal
@@ -21,7 +25,7 @@ import subprocess
 import sys
 import time
 
-from . import config, graphserver, jobs, proctree
+from . import autostart_linux, config, graphserver, jobs
 
 
 def server_url(cfg):
@@ -99,8 +103,14 @@ def read_start():
         return {}
 
 
+def manager():
+    return "systemd" if autostart_linux.uses_systemd() else "launchd"
+
+
 def under_launchd():
-    """True in the LaunchAgent's own run (launchd sets XPC_SERVICE_NAME to the job's label)."""
+    """True in the LaunchAgent's own run (launchd sets XPC_SERVICE_NAME to the job's label), or the Linux service's."""
+    if autostart_linux.uses_systemd():
+        return autostart_linux.under_service()
     from .cli_autostart import LABEL
     return os.environ.get("XPC_SERVICE_NAME") == LABEL
 
@@ -133,42 +143,61 @@ def agent_board(pl, home):
         return None, f"the agent's graph_port is not a number ({cfg['graph_port']})"
 
 
+def _installed():
+    """-> (the installed agent: its plist, or the Linux unit in the same keys; its name; its target; is it loaded: a
+    function), or (None, why not, None, None)."""
+    from . import cli_autostart as ca
+    if autostart_linux.uses_systemd():
+        name = f"systemd service {autostart_linux.UNIT}"
+        read, target, loaded = autostart_linux.read_unit, autostart_linux.UNIT, autostart_linux.loaded
+    elif sys.platform != "darwin" and not os.environ.get("CCBRIDGE_LAUNCHCTL"):
+        return None, "no launchd on this system", None, None
+    else:
+        name, target, loaded = f"LaunchAgent {ca.LABEL}", f"gui/{os.getuid()}/{ca.LABEL}", ca.loaded
+
+        def read():
+            import plistlib
+            with open(ca.plist_path(), "rb") as fh:
+                return plistlib.load(fh)
+    try:
+        return read(), name, target, loaded
+    except FileNotFoundError:
+        return None, f"{name} not installed (`ccbridge autostart install`)", None, None
+    except Exception as e:  # noqa: BLE001 - unreadable: the direct spawn, say why
+        return None, f"{name}: its file is unreadable: {e}", None, None
+
+
 def agent_target(cfg):
     """-> (`gui/<uid>/LABEL` when the LaunchAgent can start this board, None; why not). It can when launchd exists,
     the plist runs this checkout's `bin/ccbridge serve`, serves this ccbridge home with this graph_port and
     beacon_runs (what its run loads, no caller env: review R2 F2), and is loaded."""
     from . import cli_autostart as ca
-    if sys.platform != "darwin" and not os.environ.get("CCBRIDGE_LAUNCHCTL"):
-        return None, "no launchd on this system"
-    import plistlib
-    try:
-        with open(ca.plist_path(), "rb") as fh:
-            pl = plistlib.load(fh)
-    except FileNotFoundError:
-        return None, f"LaunchAgent {ca.LABEL} not installed (`ccbridge autostart install`)"
-    except Exception as e:  # noqa: BLE001 - unreadable plist: the direct spawn, say why
-        return None, f"LaunchAgent plist unreadable: {e}"
+    pl, name, target, loaded = _installed()
+    if pl is None:
+        return None, name
     argv = pl.get("ProgramArguments") or [""]
     if os.path.realpath(str(argv[0])) != os.path.realpath(ca.program()):
-        return None, f"LaunchAgent {ca.LABEL} runs another checkout ({argv[0]})"
+        return None, f"{name} runs another checkout ({argv[0]})"
     home = (pl.get("EnvironmentVariables") or {}).get("CCBRIDGE_HOME") or os.path.join(
         os.path.expanduser("~"), ".ccbridge")
     if os.path.realpath(home) != os.path.realpath(config.home()):
-        return None, f"LaunchAgent {ca.LABEL} serves another ccbridge home ({home})"
+        return None, f"{name} serves another ccbridge home ({home})"
     board, why = agent_board(pl, home)
     if board is None:
         return None, why
     mine = (int(cfg["graph_port"]), os.path.realpath(config.expand(str(cfg["beacon_runs"]))))
     if board != mine:
-        return None, (f"LaunchAgent {ca.LABEL} would serve port {board[0]} / runs {board[1]}, this start wants port "
+        return None, (f"{name} would serve port {board[0]} / runs {board[1]}, this start wants port "
                       f"{mine[0]} / runs {mine[1]} (set by the environment?)")
-    if not ca.loaded():
-        return None, f"LaunchAgent {ca.LABEL} not loaded (`ccbridge autostart install`)"
-    return f"gui/{os.getuid()}/{ca.LABEL}", ""
+    if not loaded():
+        return None, f"{name} not loaded (`ccbridge autostart install`)"
+    return target, ""
 
 
 def _kickstart(target):
     from . import cli_autostart as ca
+    if autostart_linux.uses_systemd():
+        return autostart_linux.systemctl("restart", "--no-block", target)
     return ca._launchctl("kickstart", "-k", target)
 
 
@@ -197,10 +226,7 @@ def _wait_current(url, seconds, want):
 
 def launchd_row(cfg):
     """`ccbridge doctor`'s row: -> (level, detail) on whether the running board was started by launchd."""
-    from . import cli_autostart as ca
     url, port = server_url(cfg), int(cfg["graph_port"])
-    if proctree._linux():
-        return "INFO", f"{ca.MAC_ONLY} (the board {'answers' if _answers(url + '/') else 'does not answer'} on {url})"
     if not _answers(url + "/"):
         return "INFO", f"no ccbridge board answers on {url}"
     pid, st = _own_server(config.home() / "graph-server.pid", port), read_start()
@@ -232,9 +258,9 @@ def ensure_server(cfg):
         return url, what
     wait = launchd_wait()
     if _wait_current(url, wait, want):
-        return url, what + "started by launchd"
+        return url, what + f"started by {manager()}"
     with jobs.locked(lock):
-        url, more, _ = _ensure_server(cfg, why=f"launchd's run did not answer with this code within {wait:g}s",
+        url, more, _ = _ensure_server(cfg, why=f"{manager()}'s run did not answer with this code within {wait:g}s",
                                       want=want)
     return url, what + more
 
@@ -271,8 +297,8 @@ def _ensure_server(cfg, why=None, want=None):
             return url, "already running", False
         why_stop = _stop_stale(old, url)      # the agent's run takes over a board launchd did not start
         if why_stop:
-            return url, f"port {port}: the board launchd did not start: {why_stop}: left alone", False
-        replaced = f"took over the board launchd did not start (pid {old}); "
+            return url, f"port {port}: the board {manager()} did not start: {why_stop}: left alone", False
+        replaced = f"took over the board {manager()} did not start (pid {old}); "
     elif ours:
         if not graphserver.main_checkout(cfg):
             return url, (f"port {port}: ccbridge's graph server runs other code; only the main ccbridge checkout "
@@ -296,14 +322,15 @@ def _ensure_server(cfg, why=None, want=None):
     launchd = under_launchd()
     if not launchd and why is None:
         if _kick_in_flight():                    # another caller's kick: wait for it, never `-k` it (R2 F1)
-            return url, replaced + "waited for the launchd start in flight; ", True
+            return url, replaced + f"waited for the {manager()} start in flight; ", True
         target, why = agent_target(cfg)
         if target:
             rc, out = _kickstart(target)
             if rc == 0:
                 jobs.write_json(kick_file(), {"ts": time.time(), "target": target})
                 return url, replaced, True
-            why = f"launchctl kickstart {target} failed ({rc}): {out}"
+            how = "systemctl --user restart" if autostart_linux.uses_systemd() else "launchctl kickstart"
+            why = f"{how} {target} failed ({rc}): {out}"
     return url, replaced + _spawn(url, port, root, pidfile, launchd, why), False
 
 
@@ -311,11 +338,14 @@ def _spawn(url, port, root, pidfile, launchd, why):
     log = graphserver.open_log(config.home() / "graph-server.log")      # 0600 (review R1 F2)
     env = dict(os.environ, PYTHONPATH=str(config.repo_root()))
     env.pop("XPC_SERVICE_NAME", None)        # panes must never look like the agent's own run
+    if autostart_linux.under_service():
+        for k in autostart_linux.SERVICE_VARS:
+            env.pop(k, None)
     p = subprocess.Popen([sys.executable, "-m", "ccbridge.graphserver", str(port), root],
                          stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env,
                          start_new_session=True, close_fds=True, cwd=str(config.repo_root()))
     log.close()
-    how = " (by launchd)" if launchd else (f" (directly: {why})" if why else "")
+    how = f" (by {manager()})" if launchd else (f" (directly: {why})" if why else "")
     end = time.monotonic() + SPAWN_WAIT
     while _serving_pid(url + "/") != p.pid:    # named only once the child itself answers (review R2 F1)
         if p.poll() is not None:

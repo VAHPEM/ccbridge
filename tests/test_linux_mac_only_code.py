@@ -75,28 +75,20 @@ class Base(unittest.TestCase):
 
 
 class TestQuiet(Base):
-    def test_start_at_login_is_refused(self):
-        self.patch(cli_autostart.orchestrator, "refuse_inside_worker", lambda: None)
-        for op in ("install", "uninstall"):
-            rc, out, err = self.said(cli_autostart.cmd_autostart, SimpleNamespace(op=op))
-            self.assertEqual((rc, out), (2, ""))
-            self.assertIn("refused: start at login is Mac only", err)
-            self.assertIn("ccbridge serve", err)
-        self.assertFalse((self.home / "Library").exists())
-        self.nothing_tried()
-
-    def test_start_at_login_status(self):
+    def test_start_at_login_status(self):       # install / uninstall: tests/test_linux_autostart.py
+        os.environ["CCBRIDGE_SYSTEMCTL"] = os.environ["CCBRIDGE_LOGINCTL"] = str(self.tmp / "none")
+        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("CCBRIDGE_SYSTEMCTL", "CCBRIDGE_LOGINCTL")])
         self.patch(cli_autostart.ledgerio, "_probe", lambda url: (None, ""))
         rc, out, _ = self.said(cli_autostart.cmd_autostart, SimpleNamespace(op="status"))
         self.assertEqual(rc, 0)
-        self.assertIn("Mac only", out)
+        self.assertIn("the user's systemd does not answer", out)
         self.assertNotIn("plist:", out)
         self.nothing_tried()
 
     def test_the_board_starts_without_launchd(self):
         target, why = boardserver.agent_target({"graph_port": 1, "beacon_runs": "~/x"})
         self.assertIsNone(target)
-        self.assertIn("no launchd", why)
+        self.assertIn("systemd service ccbridge-board.service not installed", why)
 
     def test_notices_windows_and_keepawake_do_nothing(self):
         termnotify.osascript(termnotify.argv("x"))

@@ -13,7 +13,7 @@ but stretches short timers about 4x (`sleep(5 ms)`: 21 ms, Interactive 6 ms), wh
 dirs of the python3 and git found at install time, ~/.local/bin (where the pane's agent CLI is usually
 installed) and the system dirs; CCBRIDGE_HOME, when set, is written resolved (launchd would resolve a relative one
 against $HOME); stdout / stderr go to <CCBRIDGE_HOME>/autostart.log (0600). Loading: `launchctl bootstrap|bootout gui/<uid>`; launchctl is
-$CCBRIDGE_LAUNCHCTL when set (tests: a fake), else /bin/launchctl."""
+$CCBRIDGE_LAUNCHCTL when set (tests: a fake), else /bin/launchctl. On Linux: a systemd user service (`autostart_linux`)."""
 import os
 import plistlib
 import shutil
@@ -21,10 +21,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import config, ledgerio, orchestrator, proctree
+from . import autostart_linux, config, ledgerio, orchestrator, proctree
 
 LABEL = "com.vahpem.ccbridge.board"
-MAC_ONLY = "Mac only (a LaunchAgent, launchd); on Linux run `ccbridge serve` after login"
 SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
 
 
@@ -44,12 +43,12 @@ def log_path():
     return config.home().resolve() / "autostart.log"
 
 
-def agent_path():
+def agent_path(system=SYSTEM_PATH):
     """PATH for the agent: the dirs of the python3 and git on this PATH first, ~/.local/bin, then the system dirs,
     no duplicates."""
     found = [os.path.dirname(w) for w in (shutil.which("python3"), shutil.which("git")) if w]
     local = os.path.join(os.path.expanduser("~"), ".local", "bin")
-    return ":".join(dict.fromkeys(found + [local] + list(SYSTEM_PATH)))
+    return ":".join(dict.fromkeys(found + [local] + list(system)))
 
 
 def plist_dict():
@@ -90,12 +89,18 @@ def _make_log():
     os.chmod(log_path(), 0o600)
 
 
+def _program_ok():
+    if os.path.isfile(program()) and os.access(program(), os.X_OK):
+        return True
+    print(f"ccbridge: refused: {program()} is not an executable file (the agent would fail at every login)",
+          file=sys.stderr)
+    return False
+
+
 def install():
     """Write the plist (atomically, 0644), reload it if it was loaded, bootstrap it. -> exit code (2: refused, this
     checkout's bin/ccbridge is not an executable file; nothing written)."""
-    if not (os.path.isfile(program()) and os.access(program(), os.X_OK)):
-        print(f"ccbridge: refused: {program()} is not an executable file (the agent would fail at every login)",
-              file=sys.stderr)
+    if not _program_ok():
         return 2
     _make_log()
     path = plist_path()
@@ -139,15 +144,15 @@ def uninstall():
 
 def status():
     cfg = config.load()
-    path, mac = plist_path(), not proctree._linux()
+    path = plist_path()
     url = ledgerio.server_url(cfg) + "/"
     ours, _ = ledgerio._probe(url)
     board = {True: "ccbridge's run board answers", False: "another program answers", None: "nothing answers"}[ours]
-    if mac:
+    if proctree._linux():
+        autostart_linux.print_status()
+    else:
         print(f"plist:  {path} " + ("exists" if path.exists() else "missing"))
         print(f"loaded: {'yes' if loaded() else 'no'} ({_domain()}/{LABEL})")
-    else:
-        print(f"start at login: {MAC_ONLY}")
     print(f"board:  {url} {board}")
     return 0
 
@@ -155,10 +160,11 @@ def status():
 def cmd_autostart(args):
     if args.op == "status":
         return status()
-    orchestrator.refuse_inside_worker()      # a LaunchAgent runs code at every login: never a worker's call
+    orchestrator.refuse_inside_worker()      # it runs code at every login: never a worker's call
     if proctree._linux():
-        print(f"ccbridge: refused: start at login is {MAC_ONLY}", file=sys.stderr)
-        return 2
+        if args.op == "install":
+            return autostart_linux.install() if _program_ok() else 2
+        return autostart_linux.uninstall()
     return install() if args.op == "install" else uninstall()
 
 

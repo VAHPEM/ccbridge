@@ -192,11 +192,12 @@ def linux_rows(row):
     """doctor on Linux: the parts that exist only on a Mac, then each program ccbridge starts, a missing one with the
     command that installs it."""
     for what, why in (("Terminal windows", "Terminal.app; a job's output: `ccbridge tail JOB`, the board"),
-                      ("screen notifications", "osascript; phone notices (config `ntfy_topic`) work"),
                       ("keep awake", "caffeinate"),
                       ("REQ background runs", "sandbox-exec; their start is refused"),
                       ("labhand-mac", "`--allow-mac` is refused")):
         row("INFO", what, f"Mac only ({why})")
+    from . import termnotify
+    row(*termnotify.linux_row())
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")
@@ -281,12 +282,16 @@ def cmd_doctor(args):
     _beacon_row(cfg, row)
     from .cli_frozen import frozen_row
     row("INFO", "frozen copy", frozen_row(cfg))
-    from .boardserver import launchd_row
+    from . import autostart_linux, boardserver
     try:
-        level, detail = launchd_row(cfg)
-        row(level, "board started by launchd", detail)
+        if linux:
+            for r in autostart_linux.doctor_rows(cfg):
+                row(*r)
+        else:
+            level, detail = boardserver.launchd_row(cfg)
+            row(level, "board started by launchd", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
-        row("WARN", "board started by launchd", f"could not tell: {e}")
+        row("WARN", f"board started by {boardserver.manager()}", f"could not tell: {e}")
     if not linux:
         _mac_row(row)
     from .ext import doctor_rows        # Mast plugin FAIL when absent / broken, token audit INFO

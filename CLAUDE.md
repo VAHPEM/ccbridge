@@ -25,7 +25,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
 | `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
-| `cli_autostart.py` | `serve`, `autostart` (login LaunchAgent) |
+| `cli_autostart.py` `autostart_linux.py` | `serve`, `autostart` |
 | `orchestrator.py` | facade: every `orch_*` name |
 | `orch_base.py` | `refuse_inside_worker`, `ledger_op` |
 | `orch_tasks.py` | lifecycle |
@@ -39,7 +39,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `resources.py` | `--hold` resources, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` | task dossier (`task.json`, spec, checklist) |
 | `ledgerio.py` | channel into beacon's ledger (beacon's python) |
-| `boardserver.py` | `ensure_server`: LaunchAgent/direct |
+| `boardserver.py` | `ensure_server`: agent/unit/direct |
 | `proctree.py` `procenv.py` | tree kill, env |
 | `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot facts / loop, memory, holds / lost jobs |
 | `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |

@@ -1,0 +1,4 @@
+# ./products.sh up hello hello/values.yaml
+image: localhost:5000/hello:1
+health: /healthz
+models: true

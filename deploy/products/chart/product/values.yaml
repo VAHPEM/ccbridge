@@ -1,0 +1,46 @@
+# The release name is the product's name and its namespace. Only `image` must be set.
+image: ""                      # e.g. localhost:5000/hello:1
+port: 8080                     # the port the product listens on
+health: ""                     # a path that answers 200 when it is ready, e.g. /healthz; empty: the port is open
+user: 10001                    # the number the program runs as; never 0
+env: {}                        # NAME: value
+secrets: []                    # - {env: API_KEY, secret: my-secret, key: api-key}   (made with products.sh secret)
+
+address:
+  host: ""                     # on this machine: http://HOST:8480; empty: NAME.localhost
+  tailnet: ""                  # through Tailscale, with its port: machine.example.ts.net:8451
+
+resources:                     # limits; a quarter of the memory is reserved
+  memory: 512Mi
+  memoryReserved: 128Mi
+  disk: 2Gi                    # files outside the database, with what it logs; above it the product is started anew
+  cpu: "1"
+
+database:
+  enabled: true                # DATABASE_URL reaches the product
+  image: docker.io/library/postgres:18.7-trixie
+  storage: 5Gi                 # asked for, NOT enforced: k3s cannot stop a database that grows (products.sh status NAME)
+  memory: 512Mi
+  cpu: "1"
+  dump:
+    folder: /backup/postgres/products   # a folder NAME inside it must exist (products.sh makes it)
+    user: 1000                 # who owns that folder (products.sh fills it in)
+    group: 1000
+    schedule: "10 2 * * *"
+    keep: 14                   # nightly dumps kept; the one made at take-away is never deleted
+
+models: false                  # true: may reach the local model server; its address is in MODELS_URL
+traces:                        # OpenTelemetry over HTTP
+  service: traces
+  namespace: watch
+  port: 4318
+egress: []                     # what else it may reach:
+                               # - {to: internet, ports: [443]}         (never a private address)
+                               # - {to: 192.0.2.7/32, ports: [5432]}
+
+quota:                         # the whole namespace
+  memory: 3Gi
+  cpu: "5"
+  storage: 10Gi                # what the volumes ask for, see database.storage
+  disk: 8Gi                    # the disk limits of all containers together
+  pods: "10"

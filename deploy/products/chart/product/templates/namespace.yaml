@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    products/product: "true"
+    # No host network, host ports, host folders or root: a pod that asks for one is refused.
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: product
+  {{- include "product.meta" . | nindent 2 }}
+spec:
+  hard:
+    limits.memory: {{ .Values.quota.memory }}
+    limits.cpu: {{ .Values.quota.cpu | quote }}
+    limits.ephemeral-storage: {{ .Values.quota.disk }}
+    requests.storage: {{ .Values.quota.storage }}
+    pods: {{ .Values.quota.pods | quote }}
+    services.nodeports: "0"
+    services.loadbalancers: "0"

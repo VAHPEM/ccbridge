@@ -1,0 +1,5 @@
+# Images built on this machine: `docker push localhost:5000/NAME:TAG`, and the same name in a product's values file.
+mirrors:
+  "localhost:5000":
+    endpoint:
+      - http://127.0.0.1:5000

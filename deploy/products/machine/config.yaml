@@ -1,0 +1,20 @@
+# k3s settings, installed as /etc/rancher/k3s/config.yaml by admin.sh.
+# Everything k3s opens is bound to 10.41.0.1, an address that exists only on this machine (interface products0).
+# The node ports and the service load balancer, which would listen on every address, are off.
+node-name: products
+node-ip: 10.41.0.1
+bind-address: 10.41.0.1
+advertise-address: 10.41.0.1
+flannel-iface: products0
+flannel-backend: host-gw          # no tunnel, so no open UDP port; a second machine needs another choice (README)
+cluster-cidr: 10.42.0.0/16
+service-cidr: 10.43.0.0/16
+disable:
+  - servicelb                     # it would open 80 and 443 on every address of the machine
+kube-proxy-arg:
+  - nodeport-addresses=10.41.0.1/32
+  - iptables-localhost-nodeports=false
+kube-apiserver-arg:
+  - enable-admission-plugins=NodeRestriction,DenyServiceExternalIPs
+secrets-encryption: true
+write-kubeconfig-mode: "0640"     # its group is the user who ran sudo: config.yaml.d/user.yaml

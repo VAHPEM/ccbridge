@@ -15,14 +15,17 @@ cost, and the sum of its jobs' costs only when no session file holds a cost.
 A REQ row's `plan` is `req_plan`'s short name of its plan ("P21"; its goal id when no plan is found), or null. Its `sleep` is null, or {"until": str | null (the record's `until`; null: it waits for an event only), "text":
 `eureka_sleep.text`, "live": "working" | "queued" | "unsure" | null (`req_live`: a `--req` task or `req bg` run runs / only queued /
 could not look / nothing runs), "running": [names]} while `eureka_sleep.asleep`. A wake by time changes no file: eureka.json is built per request and its
-ETag follows the body (`webapi._stable_body`), so the wake shows on the next poll."""
+ETag follows the body (`webapi._stable_body`), so the wake shows on the next poll.
+
+A REQ row's `detail` is what the Eureka page (`web/eureka.js`) shows of one question: `_detail`. Texts are cut at `LONG_MAX`; a
+part that is missing, garbled or of an unknown shape is null or empty, never an error."""
 import json
 import math
 import os
 import re
 import threading
 
-from . import config, eureka_sleep, jobs, jobtokens, req_live, req_plan, req_titles, termalias, webruns
+from . import config, eureka_names, eureka_sleep, eureka_store, jobs, jobtokens, req_live, req_plan, req_titles, termalias, webruns
 from .webread import read_json
 
 GOAL_ID = re.compile(r"G-[0-9]{1,9}")
@@ -34,9 +37,14 @@ IDEA_STATES = ("parked", "promoted", "dropped")
 OPEN_STATES = ("submitted", "working", "input_required")
 TERMINAL_STATES = ("completed", "failed", "canceled", "rejected")
 TEXT_MAX = webruns.TEXT_MAX
+LONG_MAX = 12000                      # characters of a result.md / judgment.md / whole question
+MID_MAX = 1000                        # characters of a decision, a default, a reason
+WAYS = ("reading", "test", "both")    # which step answered a question
 LIMIT_TEXT = re.compile(r"usage limit|rate.?limit|limit reached|hit your (?:[\w-]+ )?limit", re.IGNORECASE)
 LINE_MAX = 8 << 20
+SEEN_TAIL = 64 << 10                  # bytes read from the end of observations.jsonl
 _sessions = {}                        # path -> _Session
+_texts = {}                           # path -> ((mtime_ns, size, inode), text)
 _lock = threading.Lock()
 
 
@@ -47,8 +55,30 @@ def _text(v):
     return v.encode("utf-8", "replace").decode("utf-8")
 
 
-def _cut(text):
-    return text[:TEXT_MAX - 1] + "…" if len(text) > TEXT_MAX else text
+def _cut(text, most=TEXT_MAX):
+    return text[:most - 1] + "…" if len(text) > most else text
+
+
+def _long(path):
+    """The text of a small file, cut at LONG_MAX, read once per (mtime_ns, size, inode); None when there is none."""
+    try:
+        st = os.stat(path)
+        key = (st.st_mtime_ns, st.st_size, st.st_ino)
+        hit = _texts.get(path)
+        if hit and hit[0] == key:
+            return hit[1]
+        with open(path, "rb") as f:
+            text = f.read(4 * LONG_MAX + 4).decode("utf-8", "replace").strip()
+    except (OSError, ValueError):
+        return None
+    text = _cut(text, LONG_MAX) or None
+    _texts[path] = (key, text)
+    return text
+
+
+def _signed(v):
+    """v when it is a finite number, else None."""
+    return v if isinstance(v, (int, float)) and _number(abs(v)) is not None else None
 
 
 def _number(v):
@@ -223,6 +253,143 @@ def _plan(d, plans):
         return None
 
 
+def _name(d, plans, found):
+    """The question's name as `eureka_names.name` puts it behind "Eureka": "P21: REQ-57: <title>", "P18: ✓ REQ-56: ..", ".. (asleep)"."""
+    try:
+        done = d.get("state") in TERMINAL_STATES and eureka_names._taken(d)
+        rest = eureka_sleep.asleep(d) and req_live.mark(d, found or {}) == "asleep"
+        return _text(plans.label(d, "✓ " if done else "") + (" (asleep)" if rest else "")) if plans is not None else None
+    except Exception:  # noqa: BLE001 - a name never fails the board read
+        return None
+
+
+def _amount(v):
+    """A rule's amount: a number, or its text ("10%"); else None."""
+    return _number(v) if not isinstance(v, str) else _cut(v)
+
+
+def _dicts(v, most=20):
+    return [x for x in v if isinstance(x, dict)][:most] if isinstance(v, list) else []
+
+
+def _strs(v, most=20):
+    return [_cut(x) for x in v if _text(x)][:most] if isinstance(v, list) else []
+
+
+def _rule(d, rule):
+    """The locked rule for people, or null: {"locked_at" (null when the history does not say), "method", "metric", "direction",
+    "min_effect", "guardrails", "arms", "baseline", "confidence", "looks", "max_runs", "min_runs", "hypotheses"}; with neither
+    max nor looks in the rule there is one look at all data: "looks" [], "max_runs" null."""
+    if not _text(d.get("rule_sha256")) or not isinstance(rule, dict):
+        return None
+    r = eureka_store.rule_defaults(rule)
+    open_end = "max_runs_per_arm" not in rule and "looks" not in rule
+    p = r["primary"] if isinstance(r.get("primary"), dict) else {}
+    at = next((h.get("at") for h in _dicts(d.get("history"), 200) if h.get("why") == "rule locked"), None)
+    return {"locked_at": _text(at), "method": r["method"] if r["method"] in eureka_store.METHODS else None,
+            "metric": _text(p.get("metric")), "direction": _text(p.get("direction")), "min_effect": _amount(p.get("min_effect")),
+            "guardrails": [{"metric": _text(g.get("metric")), "direction": _text(g.get("direction")),
+                            "max_regression": _amount(g.get("max_regression"))} for g in _dicts(r.get("guardrails"))],
+            "arms": _strs(r.get("arms")), "baseline": _text(r.get("baseline_arm")),
+            "confidence": _number(r.get("confidence", 0.95)), "looks": [] if open_end else [n for n in map(_number, r.get("looks") or []) if n],
+            "max_runs": None if open_end else _number(r.get("max_runs_per_arm")), "min_runs": _number(r.get("min_runs_per_arm")),
+            "hypotheses": [{"text": _cut(_text(h.get("text")) or ""), "kept": h.get("kept") is True, "why": _cut(_text(h.get("why")) or "")}
+                           for h in _dicts(r.get("hypotheses"))]}
+
+
+def _analysis(a, rule):
+    """The last analysis, or null: {"arms": [{"name", "n", "mean", "lo", "hi"}], "limit", "runs", "final", "suggested",
+    "reasons"}. An arm's lo..hi is its mean with the confidence interval of its paired difference from the baseline (null for
+    the baseline: the others are measured against it); "limit" is the mean an arm must reach (baseline -/+ the smallest effect
+    the rule accepts); "runs": per arm, all made so far; an arm's "n" stops at the last look."""
+    if not isinstance(a, dict) or rule is None or not isinstance(a.get("arms"), dict) or not isinstance(a.get("primary"), dict):
+        return None
+    vs = a["primary"].get("vs") if isinstance(a["primary"].get("vs"), dict) else {}
+    look = a["look"] if isinstance(a.get("look"), dict) else {}
+    sign, arms, limit, base = (-1 if rule["direction"] == "lower" else 1), [], None, None
+    for name in rule["arms"]:
+        stats = a["arms"].get(name)
+        m = (stats if isinstance(stats, dict) else {}).get(rule["metric"])
+        m, v = (m if isinstance(m, dict) else {}), (vs.get(name) if isinstance(vs.get(name), dict) else {})
+        mean, diff, ci = _signed(m.get("mean")), _signed(v.get("mean_diff")), v.get("ci")
+        lo = hi = None
+        if None not in (mean, diff) and isinstance(ci, list) and len(ci) == 2 and None not in map(_signed, ci):
+            lo, hi = sorted(mean + sign * (c - diff) for c in ci)
+        if name == rule["baseline"]:
+            base = mean
+        elif limit is None:
+            limit = _number(v.get("min_effect"))
+        arms.append({"name": name, "n": _number(m.get("n")) or 0, "mean": mean, "lo": lo, "hi": hi})
+    return {"arms": arms, "limit": None if None in (limit, base) else base + sign * limit,
+            "runs": _number(look.get("runs_per_arm")), "final": look.get("final") is True,
+            "suggested": _text(a.get("suggested_verdict")), "reasons": _strs(a.get("reasons"))}
+
+
+def _task_names(ids):
+    """[{"id", "title"}] of tasks, each once; a task that is gone keeps its id."""
+    out = []
+    for tid in dict.fromkeys(t for t in ids if isinstance(t, str) and webruns.RUN_ID.fullmatch(t)):
+        t = read_json(str(config.tasks_dir() / tid / "task.json")) or {}
+        out.append({"id": tid, "title": _cut(_text(t.get("title")) or tid)})
+    return out[:20]
+
+
+def _seen(path, most=5):
+    """(the last `most` valid observations, oldest first; whether older ones exist): `req observe` appends, so the file's end is read."""
+    try:
+        with open(path, "rb") as f:
+            start = f.seek(max(0, f.seek(0, os.SEEK_END) - SEEN_TAIL))
+            lines = f.read(SEEN_TAIL).split(b"\n")[1 if start else 0:]      # without a cut first line
+    except OSError:
+        return [], False
+    out = []
+    for line in reversed(lines):
+        try:
+            o = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(o, dict) and _text(o.get("metric")) and _signed(o.get("value")) is not None:
+            if len(out) == most:
+                return out[::-1], True
+            out.append({"at": _text(o.get("at")), "metric": _cut(o["metric"]), "value": o["value"]})
+    return out[::-1], start > 0
+
+
+def _detail(rid, d, waiting):
+    """{"question" (whole), "decision", "default", "rule" (`_rule`), "analysis" (`_analysis`), "answered_by": reading | test | both (null unless
+    completed), "result" / "judgment" (text), "override" (why the verdict differs from the analysis), "ask": the open question to
+    the orchestrator, "users": tasks that act on the answer or wait for it, "evidence": file names, "seen": the newest
+    observations made since, oldest first, "seen_older": there are more}. "answered_by" is result.json's own `answered_by` when it names one of WAYS; else no locked rule = reading alone, a
+    discovery with a rule = both, an experiment = a test."""
+    folder = config.home() / "eureka" / "reqs" / rid
+    rule = _rule(d, read_json(str(folder / "rule.json")))
+    said = (read_json(str(folder / "result.json")) or {}).get("answered_by")
+    way = said if said in WAYS else "reading" if not _text(d.get("rule_sha256")) else "both" if d.get("kind") == "discovery" else "test"
+    asks = [i for i in _dicts(d.get("input"), 200) if i.get("answer") is None]
+    try:
+        names = sorted(n for n in os.listdir(folder / "evidence") if not n.startswith("."))[:20]
+    except OSError:
+        names = []
+    seen, older = _seen(folder / "observations.jsonl")
+    ack, over = (d.get(k) if isinstance(d.get(k), dict) else {} for k in ("ack", "override"))
+    blocks = d.get("blocks") if isinstance(d.get("blocks"), list) else []
+    return {"question": _cut(_text(d.get("question")) or "", LONG_MAX), "decision": _cut(_text(d.get("decision")) or "", MID_MAX),
+            "default": _cut(_text(d.get("default")) or "", MID_MAX) or None, "rule": rule,
+            "analysis": _analysis(read_json(str(folder / "analysis.json")), rule),
+            "answered_by": way if d.get("state") == "completed" else None, "result": _long(str(folder / "result.md")),
+            "judgment": _long(str(folder / "evidence" / "judgment.md")), "override": _cut(_text(over.get("why")) or "", MID_MAX) or None,
+            "ask": _cut(_text(asks[-1].get("question")) or "", MID_MAX) or None if asks and d.get("state") == "input_required" else None,
+            "users": _task_names([ack.get("task"), *waiting, *blocks]), "evidence": [_cut(_text(n) or "?") for n in names],
+            "seen": seen, "seen_older": older}
+
+
+def _detail_or_none(rid, d, waiting):
+    try:
+        return _detail(rid, d, waiting)
+    except (TypeError, ValueError, AttributeError, KeyError, OverflowError, OSError):   # a shape no ccbridge writes
+        return None
+
+
 def _req(rid, d, own, waiting, plans=None, found=None):
     repo, state, kind = _text(d.get("repo")), d.get("state"), _text(d.get("kind"))
     if repo is None or kind is None or state not in OPEN_STATES + TERMINAL_STATES:
@@ -241,6 +408,8 @@ def _req(rid, d, own, waiting, plans=None, found=None):
             "ack": ack, "needs_ack": state in TERMINAL_STATES and ack is None,
             "owner": _text(d.get("owner")),       # null: the shared Eureka (and every REQ older than the field)
             "plan": _plan(d, plans),              # "P21" (`req_plan`: the plan, else the goal id), or null
+            "name": _name(dict(d, id=rid), plans, found),      # as its Eureka pane is named, without "Eureka "; or null
+            "detail": _detail_or_none(rid, d, waiting.get(rid, [])),
             "sleep": _sleep(dict(d, id=rid), found)}                   # null unless it sleeps; `state` stays (store, gates, CLI read it)
 
 

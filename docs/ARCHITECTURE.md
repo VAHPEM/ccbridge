@@ -1105,6 +1105,43 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   worktree) and has no hole for `logs/` (a hole would allow direct edits past `by` and the limits); the command says so and exits 2.
   Tests `tests/test_log_write_cli.py`, `tests/test_log_review_r2.py`.
 
+### Rules moved from CLAUDE.md
+Moved word for word to keep CLAUDE.md small; they bind like the ones that stayed.
+
+- **The board LaunchAgent runs `ProcessType` Interactive.**
+- **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` refused; wired: it waits,
+  `req_wiring`); only Ve answers Claude Code's prompts.
+- **A Factory warning goes to `tick` and `watch`**; `--req` items hide only while its REQ is open with a pane.
+- **Repo delete / forget only move to the Trash** (never `rm`; `termforget`: task history too); refusals compare
+  (st_dev, st_ino); the folder rechecked before the move.
+- **Plugins**: stdlib, Python 3.9, loaded only from config `plugins`; a core API change bumps `API_VERSION`.
+- **A pane is `stopped` only once its host is gone**; a failed `ps` is "could not look", never "gone".
+- **A board view reading more of runs.json lists it in `shownNow`**, else delta polls leave it stale.
+- **Only ccbridge's own Terminal windows are closed**, once their job stopped, never by title.
+- **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
+  op and limit, kills the helper's tree, identity-checked.
+
+The full short form of rules that CLAUDE.md now states with less detail:
+
+- **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards all that write or start: a Claude
+  Code or kill-tagged process (job, ledger helper, verify) passes only under a known pane's PTY host (pid + start
+  time), no tag but its own; no env secret counts. Jobs are found by runner command line / session (`/bin/ps`), never env. Except `ccbridge log` (writes only `~/.ccbridge/logs/`;
+  never read as instructions).
+- **The board server writes only via `/api/term/*`**: loopback `Host` or the configured Tailscale Host with an approved
+  device. All but login (secret + own `Origin`) and the public repo list need the login cookie, own or no `Origin`;
+  panes, POSTs + `X-CCB-Token`; WebSocket: own `Origin`. Else read-only; scripts `'self'` (CSP). A login renews on
+  use; only `term logout` / `--rotate` end it.
+- **Resource locks derive from live jobs, never stored**; EVERY job start checks under `resources.lock()` until its
+  meta is written. Lock order: start lock, a file's own flock. Arbiter: plan priority, aging 30 min, FIFO inside a level
+  (`priority_rr`, `fifo`: opt-in). No job gets Mac control without the hold `mac-desktop` (`mac_leak`).
+- **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s
+  checklist run it first unless `--allow-passing`).
+- **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
+  reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
+- **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
+  (stripped; markers in `decisions.json`).
+- **Group modules**: an orchestrator function is called as `orchestrator.X` because tests patch it there.
+
 ## Linux
 
 One check decides: `proctree._linux()`. What macOS answers through `ps -E`, `sysctl` and `lsof` comes from `/proc`

@@ -1270,6 +1270,10 @@ Two ways, the same tests (fake claude/beacon, needs git):
   this section. Straight on a Linux machine, a venv that holds pytest must be made with `--system-site-packages`: a plain
   one switches the user site off, so the plugins are not found and tests fail that should pass.
 - **Hermetic against what ccbridge / beacon set for their children**: `tests/conftest.py` (`tests/hermetic_env.py`) removes `CCBRIDGE_KILL_TAG`, every other `CCBRIDGE_*`, `BEACON_RUN` / `BEACON_WATCHDOG` / `CLAUDECODE`, `BEACON_CANDIDATE` / `BEACON_API_URL` / `BEACON_API_KEY(_FILE)`, the API keys and a beacon_home on PYTHONPATH before any test, so the suite passes as a verify or inside a worker (tests `tests/test_env_hermetic.py`: `test_env_hermetic_*`).
+- **Never what is installed on the machine**: the suite and its children run with a temporary HOME and without the
+  `XDG_*_HOME` variables (`hermetic_env.user_home`), so no test finds the real user's systemd unit, LaunchAgent or desktop files.
+  `hermetic_env.LINKED` names what of the real home stays reachable (checkouts, Pythons); git's settings are copied
+  (`tests/test_suite_hides_units.py`).
 - **Never the real homes**: config writes, pane state and Eureka state are refused under every home in
   `CCBRIDGE_TEST_FORBID_HOME` (config writes too: `config.refuse_forbidden_home`, one helper; `tests/term_guard.py`
   sets the real ccbridge homes). `config.save` raises before any file or `config.lock` is made, children included

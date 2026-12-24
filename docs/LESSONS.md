@@ -12,6 +12,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   test that leaves a pane host or a new real pane entry, shims `osascript` / `open` and scrubs inherited variables
   (`tests/hermetic_env.py`). A script outside pytest sets `CCBRIDGE_TEST_FORBID_HOME` to the real `~/.ccbridge`
   itself. It only guards `termsess.term_dir()` (pane state, repo registry): it does not replace a scratch home.
+- **Showed up:** with the board's service installed, a test failed that passed without it: an in-process patch of
+  `unit_path` does not reach a child (`ccbridge doctor`). The suite now has a HOME of its own (`hermetic_env.user_home`);
+  code that needs the real one asks the password database.
 - **Showed up:** a `mock.patch.dict(os.environ, ...)` started in a test and stopped with `addCleanup`, inside a base
   class that patches `os.environ` in `setUp` and restores it in `tearDown`, leaks: cleanups run AFTER `tearDown`, so the
   patch's stop re-applies its snapshot (the base's fake HOME). Later tests' subprocesses lost the user site-packages

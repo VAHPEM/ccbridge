@@ -311,6 +311,8 @@ def cmd_doctor(args):
                                      "the orchestrator answers what reaches it")
     hold_rows(cfg, row)
     notes_rows(row)
+    from . import otlp_usage
+    otlp_usage.doctor_rows(cfg, row, config.jobs_dir())
     return 1 if "FAIL" in rows else 0
 
 

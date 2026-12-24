@@ -12,7 +12,7 @@ import subprocess
 import sys
 import time
 
-from . import billing, config, jobkill, jobs, jobtokens, proctree, stream, worker_sandbox
+from . import billing, config, jobkill, jobs, jobtokens, otlp, proctree, stream, worker_sandbox
 from .contract import CONTRACT
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -273,6 +273,9 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
     env = proctree.tagged_env(child_env(), state["tag"]) if state.get("tag") else child_env()
     env.update(extra_env or {})     # mcp_env
     env.update(review_ttl_env(job.meta, env))
+    env, state["metrics"] = otlp.for_job(job.meta, job.id, env, review=is_review_task)
+    if state["metrics"].start().instance:
+        job.update(metrics_instance=state["metrics"].instance)      # `otlp_usage`: this job's sums in Prometheus
     child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
     state["child"] = child
@@ -412,6 +415,7 @@ def main(job_dir):
     except Exception as e:  # noqa: BLE001 - always record an end, whatever went wrong
         status, result = "failed", {"status": "failed", "error": f"{type(e).__name__}: {e}"}
     _end_sweep(job, state, status)
+    state.get("metrics", otlp.OFF).close()          # its last sums, once nothing of the job runs any more
     try:                        # the job's token usage, kept with it (`task show`, the board, the token alert)
         result.update(jobtokens.stored(job))
     except Exception as e:   # noqa: BLE001 - a usage never costs the job its end

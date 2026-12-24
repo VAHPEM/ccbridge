@@ -3,7 +3,8 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, KINDS, NEED_KINDS, CLOSED_RUN, hasOwn,
-    isStr, isObj, str, count, num, validRunId, validProblemId, validProject, timeOf, isRunning, normTokens, normAlert } = B;
+    isStr, isObj, str, count, num, validRunId, validProblemId, validProject, timeOf, isRunning, normTokens, normLive,
+    normAlert } = B;
 
   // ---- eureka.json (docs/design/EUREKA.md, Board plan)
   function reqId(x) { return isStr(x) && REQ_ID_RE.test(x) ? x : null; }
@@ -86,7 +87,7 @@
       done: count(r.done), total: count(r.total), q: count(r.q), v: count(r.v), p: count(r.p), job, ctx: count(r.ctx),
       queued_reason: isStr(r.queued_reason) && r.queued_reason ? r.queued_reason : null,
       created: str(r.created), updated: str(r.updated), finished: str(r.finished, null) || null,
-      duration_s: count(r.duration_s), tokens: normTokens(r.tokens),
+      duration_s: count(r.duration_s), tokens: normTokens(r.tokens), live: normLive(r.live),
       req: reqId(r.req), after_req: reqId(r.after_req),
       // a plan's owner, next action (one line, as text) and whether it is orphaned (`webruns.plan_fields`)
       owner: kind === "plan" ? str(r.owner).slice(0, 80) : "",

@@ -5,7 +5,7 @@
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { isStr, isObj, str, runIcon, words, runName, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
-    cacheHit, tokenParts, ALERT_CHIP, ALERT_ADVICE, auditLines, termProject, repoPlans, routeHash } = B;
+    cacheHit, tokenParts, liveText, ALERT_CHIP, ALERT_ADVICE, auditLines, termProject, repoPlans, routeHash } = B;
 
   B.parts.push(function (A) {
     const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, usageRepo, planBoard } = A;
@@ -92,8 +92,10 @@
       let sub = "Repository";
       let t = null;
       let x = null;
+      let live = null;                  // while a job runs: Claude Code's own metrics
       if (src.kind === "run") {
         const r = S.byId.get(src.key);
+        live = r ? r.live : null;
         title = r ? runName(r) : src.key;
         sub = r ? "Run in " + r.project : "Run";
         t = r ? r.tokens : null;
@@ -107,6 +109,7 @@
       onClick(close, () => closeDlg(true));
       add(out, add(el("div", "dhead"), add(el("div", "dht"), el("div", "dtitle", title), el("div", "dmu", sub)), close));
       D.panel.setAttribute("aria-label", "Token usage: " + title);
+      if (live) out.append(el("div", "dsec dmu", liveText(live, true)));
       if (!t) { out.append(el("div", "dsec dmu", "No token usage recorded.")); return out; }
       add(out, add(el("div", "dtot"), el("span", "dbig", fmtTokens(t.total) + " tokens"),
         el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));

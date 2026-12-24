@@ -6,7 +6,7 @@
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { runIcon, statusWord, runName, planOf, liveDur, fmtWhen, fmtTokens, ALERT_CHIP, progressText, shortHome,
     tasksOfPlan, needsByRun, needSentence, handlingSentence, handlingChip, isCliHint, pageOf, pagerItems, tabTitle,
-    routeHash, runRoute, fmtAgo, isRunning } = B;
+    routeHash, runRoute, fmtAgo, isRunning, liveText } = B;
 
   B.parts.push(function (A) {
     const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, setClass, navigate } = A;
@@ -40,6 +40,7 @@
       const m = el("div", "meta");
       add(m, el("span", "when", fmtWhen(r.created, now())), el("span", "dur", liveDur(r.duration_s, r.open)));
       if (r.tokens && r.tokens.sessions > 0) m.append(tokSpan(r.tokens, "tok", "", { kind: "run", key: r.id }, "tk:run:" + r.id));
+      if (r.live) m.append(dlgButton("tokb tok", liveText(r.live), { kind: "run", key: r.id }, "tk:live:" + r.id));
       return m;
     }
     function runSub(r) {

@@ -1,0 +1,85 @@
+# One plain ClickHouse server for Langfuse: no operator, no Keeper, no cert-manager.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: clickhouse, namespace: watch}
+data:
+  small.yaml: |
+    logger: {level: warning, console: 1, log: {"@remove": "1"}, errorlog: {"@remove": "1"}}
+    listen_host: 0.0.0.0
+    max_server_memory_usage: 2400000000
+    mark_cache_size: 134217728
+    index_mark_cache_size: 33554432
+    uncompressed_cache_size: 0
+    mmap_cache_size: 0
+    compiled_expression_cache_size: 33554432
+    max_concurrent_queries: 50
+    background_pool_size: 8   # x 4 below = 32: Langfuse makes tables that refuse fewer than 25
+    background_merges_mutations_concurrency_ratio: 4
+    background_schedule_pool_size: 16
+    background_common_pool_size: 4
+    backups: {allowed_path: /var/lib/clickhouse/backups/}
+    prometheus: {endpoint: /metrics, port: 9363, metrics: true, asynchronous_metrics: true, events: false, errors: false}
+    # ClickHouse's logs about itself: the big ones off, the three useful ones kept 7 days.
+    trace_log: {"@remove": "1"}
+    text_log: {"@remove": "1"}
+    metric_log: {"@remove": "1"}
+    asynchronous_metric_log: {"@remove": "1"}
+    opentelemetry_span_log: {"@remove": "1"}
+    latency_log: {"@remove": "1"}
+    query_metric_log: {"@remove": "1"}
+    processors_profile_log: {"@remove": "1"}
+    query_views_log: {"@remove": "1"}
+    query_thread_log: {"@remove": "1"}
+    session_log: {"@remove": "1"}
+    asynchronous_insert_log: {"@remove": "1"}
+    background_schedule_pool_log: {"@remove": "1"}
+    query_log: {database: system, table: query_log, partition_by: event_date, ttl: event_date + INTERVAL 7 DAY DELETE, flush_interval_milliseconds: 30000}
+    part_log: {database: system, table: part_log, partition_by: event_date, ttl: event_date + INTERVAL 7 DAY DELETE, flush_interval_milliseconds: 30000}
+    error_log: {database: system, table: error_log, partition_by: event_date, ttl: event_date + INTERVAL 7 DAY DELETE, flush_interval_milliseconds: 60000}
+  small-user.yaml: |
+    profiles:
+      default:
+        max_threads: 4
+        max_memory_usage: 1500000000
+        max_bytes_before_external_group_by: 500000000
+        max_bytes_before_external_sort: 500000000
+        query_profiler_real_time_period_ns: 0
+        query_profiler_cpu_time_period_ns: 0
+---
+apiVersion: v1
+kind: Service
+metadata: {name: clickhouse, namespace: watch, labels: {app: clickhouse}}
+spec:
+  clusterIP: 10.43.0.204   # fixed: Prometheus on this machine reads port 9363
+  selector: {app: clickhouse}
+  ports: [{name: http, port: 8123}, {name: native, port: 9000}, {name: metrics, port: 9363}]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: {name: clickhouse, namespace: watch}
+spec:
+  serviceName: clickhouse
+  selector: {matchLabels: {app: clickhouse}}
+  template:
+    metadata: {labels: {app: clickhouse}}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false   # else Kubernetes sets CLICKHOUSE_PORT and friends, which the image reads as its own
+      securityContext: {runAsUser: 101, runAsGroup: 101, fsGroup: 101}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: clickhouse
+          image: clickhouse/clickhouse-server:26.8.36.3
+          env:
+            - {name: CLICKHOUSE_PASSWORD, valueFrom: {secretKeyRef: {name: watch-secrets, key: clickhouse-password}}}
+          readinessProbe: {httpGet: {path: /ping, port: 8123}, periodSeconds: 5}
+          livenessProbe: {httpGet: {path: /ping, port: 8123}, initialDelaySeconds: 60, periodSeconds: 20, timeoutSeconds: 5, failureThreshold: 6}
+          resources: {requests: {cpu: 200m, memory: 1Gi}, limits: {memory: 3Gi}}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/clickhouse}
+            - {name: config, mountPath: /etc/clickhouse-server/config.d/small.yaml, subPath: small.yaml}
+            - {name: config, mountPath: /etc/clickhouse-server/users.d/small-user.yaml, subPath: small-user.yaml}
+      volumes: [{name: config, configMap: {name: clickhouse}}]
+  volumeClaimTemplates:
+    - metadata: {name: data}
+      spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 50Gi}}}

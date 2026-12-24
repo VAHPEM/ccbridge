@@ -1,0 +1,100 @@
+# The one address for traces: a small OpenTelemetry collector in front of Langfuse. It knows Langfuse's keys, so nobody else has to.
+#   products: http://traces.watch.svc.cluster.local:4318    sorted by the namespace the call comes from
+#   factory:  http://127.0.0.1:4318 on the machine itself    a port of its own, open on loopback only
+# The list of projects (traces-projects, watch-projects) is made by ../project.sh.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: traces, namespace: watch}
+---
+# Which namespace has which pod address: all it may read.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: watch-traces}
+rules: [{apiGroups: [""], resources: [pods], verbs: [get, list, watch]}]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: watch-traces}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: watch-traces}
+subjects: [{kind: ServiceAccount, name: traces, namespace: watch}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: traces-base, namespace: watch}
+data:
+  base.yaml: |
+    extensions:
+      health_check: {endpoint: "0.0.0.0:13133"}
+    receivers:
+      otlp/products: {protocols: {http: {endpoint: "0.0.0.0:4318"}}}
+      otlp/factory: {protocols: {http: {endpoint: "0.0.0.0:4319"}}}
+    processors:
+      memory_limiter: {check_interval: 1s, limit_mib: 300, spike_limit_mib: 60}   # above it senders are told to try again
+      # What a sender says about its namespace is thrown away; the address it calls from decides.
+      resource/forget: {attributes: [{key: k8s.namespace.name, action: delete}]}
+      k8s_attributes:
+        extract: {metadata: [k8s.namespace.name]}
+        pod_association: [{sources: [{from: connection}]}]
+      transform/products:
+        error_mode: ignore
+        trace_statements:
+          - set(resource.attributes["langfuse.environment"], resource.attributes["k8s.namespace.name"]) where resource.attributes["langfuse.environment"] == nil and resource.attributes["deployment.environment.name"] == nil and resource.attributes["deployment.environment"] == nil
+      # Claude Code names its token counts in its own way; Langfuse shows tokens and cost only under these names.
+      transform/factory:
+        error_mode: ignore
+        trace_statements:
+          - set(span.attributes["langfuse.observation.type"], "generation") where span.name == "claude_code.llm_request"
+          - set(span.attributes["langfuse.observation.type"], "tool") where span.name == "claude_code.tool"
+          - set(span.attributes["cache_read_tokens"], 0) where span.name == "claude_code.llm_request" and span.attributes["cache_read_tokens"] == nil
+          - set(span.attributes["cache_creation_tokens"], 0) where span.name == "claude_code.llm_request" and span.attributes["cache_creation_tokens"] == nil
+          - set(span.attributes["langfuse.observation.usage_details"], Concat(["{\"input\":", span.attributes["input_tokens"], ",\"output\":", span.attributes["output_tokens"], ",\"cache_read_input_tokens\":", span.attributes["cache_read_tokens"], ",\"cache_creation_input_tokens\":", span.attributes["cache_creation_tokens"], "}"], "")) where span.name == "claude_code.llm_request" and span.attributes["input_tokens"] != nil and span.attributes["output_tokens"] != nil
+    service:
+      extensions: [health_check]
+      telemetry:
+        logs: {level: warn}
+        metrics: {readers: [{pull: {exporter: {prometheus: {host: 0.0.0.0, port: 8888}}}}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: traces, namespace: watch}
+spec:
+  clusterIP: 10.43.0.206   # fixed: Prometheus on this machine reads port 8888
+  selector: {app: traces}
+  ports: [{name: otlp, port: 4318}, {name: metrics, port: 8888}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: traces, namespace: watch}
+spec:
+  strategy: {type: Recreate}   # the port on loopback cannot be held twice
+  selector: {matchLabels: {app: traces}}
+  template:
+    metadata: {labels: {app: traces}}
+    spec:
+      serviceAccountName: traces
+      terminationGracePeriodSeconds: 30
+      securityContext: {fsGroup: 10001}
+      containers:
+        - name: collector
+          image: otel/opentelemetry-collector-k8s:0.167.0
+          args: ["--config=/etc/traces/base.yaml", "--config=/etc/traces/projects.yaml"]
+          env: [{name: GOMEMLIMIT, value: 300MiB}]
+          ports:
+            - {name: products, containerPort: 4318}
+            - {name: factory, containerPort: 4319, hostIP: 127.0.0.1, hostPort: 4318}   # hostIP keeps it off the network
+          readinessProbe: {httpGet: {path: /, port: 13133}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /, port: 13133}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 6}
+          resources: {requests: {cpu: 20m, memory: 64Mi}, limits: {memory: 400Mi}}
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, runAsNonRoot: true, runAsUser: 10001, capabilities: {drop: [ALL]}}
+          volumeMounts:
+            - {name: config, mountPath: /etc/traces, readOnly: true}
+            - {name: keys, mountPath: /keys, readOnly: true}
+      volumes:
+        - name: config
+          projected: {sources: [{configMap: {name: traces-base}}, {configMap: {name: traces-projects}}]}
+        - name: keys   # one file per project: its secret key
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: {name: watch-secrets, items: [{key: project-secret-key, path: products}]}
+              - secret: {name: watch-projects}

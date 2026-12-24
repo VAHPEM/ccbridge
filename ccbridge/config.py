@@ -5,7 +5,9 @@ import os
 import re
 from pathlib import Path
 
-DEFAULTS = {
+from . import siblings
+
+DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main checkout when it exists
     "permission_mode": "auto",          # how Claude Code starts; "auto" = its classifier reviews each action
     "worker_model": "",                 # --model for every new worker job ("" = Claude Code's own default)
     "model": "",                        # older name of worker_model (used when worker_model is "")
@@ -16,12 +18,10 @@ DEFAULTS = {
         "control": {}, "sonnet": {"model": "sonnet"}, "rot100k": {"sets": ["max_session_context_tokens=100000"]}}},
     "ab_experiments": [],               # more experiments, each with its own draws (docs/ab-experiment.md); replaced whole
     # agent-usage-coach, which an arm's features `logfilter` / `handoff` call (docs/ab-experiment.md "Features")
-    "coach_root": "~/agent-usage-coach",    # its checkout (holds the package folder agent_usage_coach/)
-    "coach_python": "",                 # "" = the first python3 / python3.1x on PATH of version 3.12 or later
-    "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
+    "coach_root": "~/agent-usage-coach",    # its checkout (holds agent_usage_coach/); coach_python "" = python3 / 3.1x >= 3.12 on PATH
+    "coach_python": "", "coach_home": "~/.agent-usage-coach",   # logs/<task id> (logfilter), handoff/<task id> (handoff records)
     "handoff_verify_margin": 60,        # seconds added to a handoff task's verify_timeout (the coach's snapshot)
-    "window": True,                     # open a Terminal window that follows each job
-    "notify": True,                     # macOS notification when a job or a task ends
+    "window": True, "notify": True,     # a Terminal window that follows each job; a notification when a job / task ends
     "claude": "",                       # "" = `claude` on PATH, else ~/.local/bin/claude
     "beacon_home": "~/beacon-frozen",   # directory containing the beacon package to run
     "beacon_python": "~/beacon-frozen/py",  # python (with `mcp`) for beacon's CLI, hooks and MCP server
@@ -369,8 +369,8 @@ def coach(cfg):
     """agent-usage-coach as configured -> {python, root, home, pkg, main, version, problem}: `problem` is why it
     cannot be used (None: interpreter >= 3.12 and `<root>/agent_usage_coach/__main__.py` present)."""
     import shutil
-    root, home = expand(cfg.get("coach_root") or DEFAULTS["coach_root"]), expand(cfg.get("coach_home")
-                                                                             or DEFAULTS["coach_home"])
+    root = expand(cfg.get("coach_root") or siblings.locate(DEFAULTS["coach_root"]))
+    home = expand(cfg.get("coach_home") or DEFAULTS["coach_home"])
     pkg = os.path.join(root, "agent_usage_coach")
     out = {"root": root, "home": home, "pkg": pkg, "main": os.path.join(pkg, "__main__.py"), "python": "",
            "version": None, "problem": None}
@@ -419,7 +419,7 @@ def coach_lacks(co, sub):
 
 
 def load() -> dict:
-    cfg = _merge(dict(DEFAULTS), _file())
+    cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
     for var, key in _ENV.items():
         if os.environ.get(var):
             cfg[key] = os.environ[var]

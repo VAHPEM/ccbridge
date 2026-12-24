@@ -167,7 +167,7 @@ def auto_args(p, bare=False):
     """The Mast flags of `task new` / `beacon` (one place, so both parsers say the same)."""
     p.add_argument("--mast", nargs="?", const="", metavar="POLICY",
                    help="with --allow-labhand: the lab tools go through the Mast gateway (mast serve --config POLICY; "
-                        "default: config mast_policy, ~/mast/examples/policy-labhand.toml); the direct labhand tools "
+                        "default: config mast_policy, examples/policy-labhand.toml of the mast checkout); the direct labhand tools "
                         "are denied" + ("" if bare else "; digest / result mark sample-derived text")
                         + ". On by itself for --allow-labhand, a lab hold or --untrusted")
     p.add_argument("--untrusted", metavar="WHAT",

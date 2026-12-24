@@ -384,7 +384,7 @@ def build_parser():
     p = sub.add_parser("refresh-frozen", help="copy the source repo's beacon/ and labhand/ into beacon_home "
                        "(rsync, no --delete) and write FROZEN.json; refused while any job is live")
     p.add_argument("--dry-run", action="store_true", help="only show what would change")
-    p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, ~/labhand)")
+    p.add_argument("--source", help="the repo to copy from (default: config key frozen_source, the labhand checkout)")
     p.set_defaults(fn=cmd_refresh_frozen)
 
     p = sub.add_parser("_window", help=argparse.SUPPRESS)

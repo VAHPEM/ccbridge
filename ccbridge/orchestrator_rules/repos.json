@@ -6,15 +6,15 @@
   },
   "ccbridge": {
     "check": "tests/run_suite.sh --",
-    "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from ~/ccbridge. tests/run_suite.sh: core tests, then the ccbridge-mast and ccbridge-tokaudit tests against this tree."
+    "notes": "The bridge you are using (tasks, worktrees, queue, run board). Tasks here use --worktree yes: the running bridge loads its code from the main checkout. tests/run_suite.sh: core tests, then the ccbridge-mast and ccbridge-tokaudit tests against this tree."
   },
   "ccbridge-mast": {
     "check": "python3 -m pytest -q -p no:cacheprovider tests && /usr/bin/python3 -m pytest -q -p no:cacheprovider tests",
-    "notes": "ccbridge's Mast plugin (ccbridge_mast/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout (env CCBRIDGE_SRC, default ~/ccbridge)."
+    "notes": "ccbridge's Mast plugin (ccbridge_mast/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout: set env CCBRIDGE_SRC to it."
   },
   "ccbridge-tokaudit": {
     "check": "python3 -m pytest -q tests && /usr/bin/python3 -m pytest -q tests",
-    "notes": "ccbridge's token-audit plugin (ccbridge_tokaudit/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout (env CCBRIDGE_SRC, default ~/ccbridge)."
+    "notes": "ccbridge's token-audit plugin (ccbridge_tokaudit/, hook API v1 via ccbridge's ext.py). PRIVATE, local, no remote, never pushed. Tasks here use --worktree yes: the running bridge loads its code. Tests need a ccbridge checkout: set env CCBRIDGE_SRC to it."
   },
   "mast": {
     "check": "~/venvs/mast/bin/python -m pytest -q -p no:cacheprovider tests",

@@ -205,7 +205,7 @@ def linux_rows(row):
 def linux_beacon_fix(error):
     """What to run on Linux for a beacon that does not start: `error` is its Python's output or `beacon_paths`' refusal."""
     if "no beacon package" in error or "'beacon" in error:
-        return "mkdir -p ~/beacon-frozen && ccbridge refresh-frozen (copies it from `frozen_source`, a labhand checkout)"
+        return "mkdir -p ~/beacon-frozen && ccbridge refresh-frozen (copies it from config frozen_source: the labhand checkout beside ccbridge's, else ~/labhand)"
     return LINUX_VENV
 
 

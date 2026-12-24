@@ -6,12 +6,13 @@
 # The container gets a filtered snapshot, read-only, and copies it: tracked and new files as they are now, without
 # ignored files, files named like keys / tokens / env files and a run's wiring (ccbridge/harness.py). A file that git
 # does not track goes in only with a source file's ending (NEW below; `git add` takes any other in). Plugin checkouts
-# (CCBRIDGE_MAST_SRC, CCBRIDGE_TOKAUDIT_SRC, default ~/ccbridge-mast, ~/ccbridge-tokaudit) go in the same way, tracked
+# (CCBRIDGE_MAST_SRC, CCBRIDGE_TOKAUDIT_SRC, default: beside the main checkout, else in ~) go in the same way, tracked
 # files only, when they exist.
 # No variable of this shell, no other folder and no network reaches it.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 TREE=$(dirname "$HERE")
+. "$HERE/sibling.sh"
 PLATFORM="" MEMORY=1500m CPUS=2
 
 die() { echo "run_linux: $1" >&2; exit "${2:-2}"; }
@@ -90,8 +91,8 @@ mkdir "$STAGE/ccbridge" && copy "$TREE" "$STAGE/ccbridge" tracked -c &&
     copy "$TREE" "$STAGE/ccbridge" new -o --exclude-standard || die "could not copy the files of $TREE (a git checkout?)"
 for plugin in mast tokaudit; do
     case $plugin in
-        mast) dir=${CCBRIDGE_MAST_SRC:-$HOME/ccbridge-mast} ;;
-        *) dir=${CCBRIDGE_TOKAUDIT_SRC:-$HOME/ccbridge-tokaudit} ;;
+        mast) dir=${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)} ;;
+        *) dir=${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)} ;;
     esac
     if [ -d "$dir" ]; then
         mkdir "$STAGE/ccbridge-$plugin" && copy "$dir" "$STAGE/ccbridge-$plugin" tracked -c || die "could not copy the files of $dir"

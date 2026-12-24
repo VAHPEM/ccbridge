@@ -147,7 +147,7 @@ run's end reach you and the Eureka as one `req_bg` watch line.
   branch's. The queue's order-dependence detection is trustworthy.
 - Shell: zsh aborts the whole line on an argument starting with `=` (`echo ====`); a scratch folder under
   `~/.ccbridge/scratch` must be new (check first); never `git add -N .` in a worker's tree (it marks the wiring files).
-- Plugin repos (`~/ccbridge-mast`, `~/ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
+- Plugin repos (`ccbridge-mast`, `ccbridge-tokaudit`) are code the board loads: `--worktree yes`; a finish there restarts the board; changing config `plugins` needs `ccbridge serve`.
 - A task whose verifies run several test files or a plugin suite: `ccbridge config <task> verify_timeout=600 --why ...` at creation.
 - A verify that runs the CLAUDE.md test set (12 files, ~5 min serially): `verify_timeout=900`.
 - A verify that runs a worker's tests: under a fake `HOME`, then compare the real `~/.ccbridge/config.json` bytes; a guard only fails, never restores. Verify behaviour or an anchored line, not a broad grep.

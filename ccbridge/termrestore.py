@@ -24,12 +24,12 @@ import os
 import threading
 import time
 
-from . import bootinfo as _boot, config, termrecord
+from . import bootinfo as _boot, config, siblings, termrecord
 
 HOLD_MIN, SPACING_S, WAIT_S, POLL_S, GIVE_UP_S = 3, 120, 60.0, 15.0, 30 * 60.0   # config `boot_hold_min`, ...
 HANDOFF_POLL_S, SAVE_S = 5.0, 120.0
 ENDED_SELF_S = (300.0, 86400.0)       # ended by itself this long before the shutdown: known / guessed shutdown
-CCB = "~/ccbridge/bin/ccbridge term restore"
+CCB = siblings.launcher() + " term restore"
 bootinfo = None                       # bootinfo's contract; tests inject a fake
 _sleep, _now = time.sleep, time.time
 _one = threading.Lock()               # one restore pass per process

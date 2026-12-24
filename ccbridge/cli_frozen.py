@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """CLI: `refresh-frozen [--dry-run] [--source DIR]`: copy the source repo's `beacon/` and `labhand/` (config
-`frozen_source`, default ~/labhand) into beacon_home (the frozen copy every job runs) with
+`frozen_source`, default: labhand beside the main checkout, else ~/labhand) into beacon_home (the frozen copy every job runs) with
 `rsync -a --exclude __pycache__` (no --delete), and record `<beacon_home>/FROZEN.json` (source, commit, dirty,
 time). Refused inside a worker and while any ccbridge job is live (starting included); the check and the copy
 run under `resources.lock()`, which every job start holds from its checks until its meta is written, so no job
@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import time
 
-from . import config, jobs, orchestrator, resources
+from . import config, jobs, orchestrator, resources, siblings
 from .orchestrator import OperationFailed, OrchestratorError
 from .cli_base import UsageError
 
@@ -20,7 +20,7 @@ FROZEN = "FROZEN.json"
 
 
 def _paths(cfg, source=None):
-    src = os.path.realpath(config.expand(source or cfg.get("frozen_source") or "~/labhand"))
+    src = os.path.realpath(config.expand(source or cfg.get("frozen_source") or siblings.locate("~/labhand")))
     dst = os.path.realpath(config.expand(cfg["beacon_home"]))
     missing = [p for p in PARTS if not os.path.isdir(os.path.join(src, p))]
     if missing:

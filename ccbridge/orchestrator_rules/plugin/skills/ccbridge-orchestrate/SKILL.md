@@ -5,7 +5,7 @@ description: "Mechanics for a ccbridge orchestrator pane: run board plan, task d
 
 # ccbridge orchestration mechanics
 
-This file: how to do each step of your rules. `ccbridge` below means `~/ccbridge/bin/ccbridge`; `--help` on any command.
+This file: how to do each step of your rules. `ccbridge` below means the path in your facts block; `--help` on any command.
 
 ## 0. Tools
 - Run ccbridge from Bash; filter output (`| tail -n 20`).
@@ -110,7 +110,7 @@ ccbridge task new --repo <repo> --spec <spec.md> --checklist <ck.md> --plan <pla
   specs say: read the skills those notes name for this kind of work first; load only the tools the step needs.
 
 ## 4. Supervise until done
-- Wake on events: keep ONE `~/ccbridge/bin/ccbridge watch --once --task <id> [--task <id2>] [--plan <plan>]` running
+- Wake on events: keep ONE `ccbridge watch --once --task <id> [--task <id2>] [--plan <plan>]` running
   in the background (Bash `run_in_background`; only your ids; REQ events only: `watch --req REQ-<n>`). It prints
   ONE line per event that needs you (open question, candidate to verify, proposed problem, job ended / needs
   orchestrator, stall, task done), then exits; no event twice per conversation. It starts queued tasks like

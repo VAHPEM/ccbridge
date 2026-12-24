@@ -1,7 +1,7 @@
 #!/bin/bash
 # The whole ccbridge suite, run with cwd = a ccbridge tree (config `merge_suite`, repos.json's ccbridge `check`):
 #   no arguments: core `tests` once, then the tests of each plugin checkout against THIS tree (CCBRIDGE_SRC=$PWD):
-#     env CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC, default ~/ccbridge-mast / ~/ccbridge-tokaudit. Serial.
+#     env CCBRIDGE_MAST_SRC / CCBRIDGE_TOKAUDIT_SRC, default: beside the main checkout, else in ~. Serial.
 #   arguments = test ids (the merge queue's re-run of the failing ones): exactly those ids, against this tree.
 #     Core ids are relative (`tests/...`); a plugin checkout's ids are printed absolute (`<checkout>/tests/...`) in
 #     the FAILED / ERROR lines, so they re-run from this cwd too. A leading `--` is ignored: the queue's command is
@@ -9,8 +9,9 @@
 # Exit non-zero if any part fails or a needed checkout is missing (one line naming its variable).
 TREE=$(pwd -P)
 PYTEST=(python3 -m pytest -q -p no:cacheprovider)
-export CCBRIDGE_MAST_SRC="${CCBRIDGE_MAST_SRC:-$HOME/ccbridge-mast}"
-export CCBRIDGE_TOKAUDIT_SRC="${CCBRIDGE_TOKAUDIT_SRC:-$HOME/ccbridge-tokaudit}"
+. "$(dirname "${BASH_SOURCE[0]}")/sibling.sh"
+export CCBRIDGE_MAST_SRC="${CCBRIDGE_MAST_SRC:-$(sibling "$TREE" ccbridge-mast)}"
+export CCBRIDGE_TOKAUDIT_SRC="${CCBRIDGE_TOKAUDIT_SRC:-$(sibling "$TREE" ccbridge-tokaudit)}"
 [ "${1-}" = "--" ] && shift
 
 checkout() {    # name variable dir -> prints the checkout (symlinks resolved), or the one line and fails

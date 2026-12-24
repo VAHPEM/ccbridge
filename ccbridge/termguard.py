@@ -17,7 +17,7 @@ import stat
 import time
 import uuid
 
-from . import config, proctree
+from . import config, proctree, siblings
 
 USER_FOLDERS = ("Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public",
                 "Applications")
@@ -86,10 +86,11 @@ def protected():
     try:
         cfg = config.load()
     except (SystemExit, Exception):  # noqa: BLE001 - a broken config.json never weakens the checks
-        cfg = dict(config.DEFAULTS)
+        cfg = siblings.apply(dict(config.DEFAULTS), config.DEFAULTS)
     home = config.home()
-    out = [(config.repo_root(), "ccbridge's own checkout"),
+    out = [(config.repo_root(), "ccbridge's own checkout"), (siblings.main_checkout(), "ccbridge's main checkout"),
            (cfg.get("frozen_source") or "~/labhand", "ccbridge's frozen source"), ("~/labhand", "the frozen source"),
+           (siblings.locate("~/labhand"), "the frozen source"),
            (cfg.get("beacon_home") or "~/beacon-frozen", "beacon_home"), ("~/beacon-frozen", "beacon_home"),
            (home, HOME_LABEL), ("~/.ccbridge", HOME_LABEL), (config.tasks_dir(), "ccbridge's tasks"),
            (config.jobs_dir(), "ccbridge's jobs"),

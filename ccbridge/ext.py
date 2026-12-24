@@ -4,11 +4,11 @@
 `ccbridge_mast` (Mast: the gateway untrusted / lab work runs behind) and `ccbridge_tokaudit` (token audit) live
 outside core. Each is loaded once per process from `<path>/ccbridge_<name>/__init__.py`, where `<path>` is the
 config key `plugins.<name>` (`~` expanded like every other path key; empty or missing: the default, the plugin's own
-repository `~/ccbridge-mast` / `~/ccbridge-tokaudit`). The module, or the reason it could not be used, is cached.
+repository `ccbridge-mast` / `ccbridge-tokaudit` beside the main checkout, else in home: `siblings`). The module, or the reason it could not be used, is cached.
 
 Security: plugin code runs in the orchestrator's own process. Its path therefore comes from the config file only,
 never from an environment variable a worker could set, and a path (configured or default) inside a task worktree
-(`worktrees_dir`) is refused. (The default is a fixed path in this code, never derived from the environment but HOME.)
+(`worktrees_dir`) is refused. (The default follows where this code lies, never the environment but HOME.)
 
 Rules: an absent or broken plugin makes `call` return its `default`. Token audit never raises from `call`;
 Mast's hook exceptions propagate (the caller decides), and `require_mast` FAILS CLOSED: untrusted or lab work
@@ -19,7 +19,7 @@ import os
 import sys
 import threading
 
-from . import config
+from . import config, siblings
 
 API_VERSION = 1
 NAMES = ("mast", "tokaudit")
@@ -75,8 +75,9 @@ def plugin_dir(name, cfg=None):
     plugins = cfg.get("plugins") if isinstance(cfg.get("plugins"), dict) else {}
     raw = plugins.get(name) or ""
     default = config.DEFAULTS["plugins"][name]
-    if not isinstance(raw, str) or not raw.strip() or raw.strip() == default:
-        return config.expand(default), False
+    found = siblings.locate(default)
+    if not isinstance(raw, str) or raw.strip() in ("", default, found):     # found: config.load located it already
+        return config.expand(found), False
     return config.expand(raw.strip()), True
 
 

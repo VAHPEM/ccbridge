@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import plugin_checkouts  # noqa: E402
 from test_ccbridge import ROOT, TESTS  # noqa: E402
 from test_tasks import TaskBase  # noqa: E402
 
@@ -453,7 +454,7 @@ class TestLedgerTimeoutAdvice(PlanBase):
         self.assertEqual(self.ledger(t)["problems"][0]["status"], "done")
 
 
-LABHAND = Path.home() / "labhand"
+LABHAND = Path(os.path.expanduser(plugin_checkouts.real_siblings().locate("~/labhand")))
 
 
 class TestLedgerTimeoutPending(PlanBase):

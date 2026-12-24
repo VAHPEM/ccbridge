@@ -5,6 +5,7 @@ import argparse
 from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, ext, orch_vlint, orchestrator, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
+from .cli_app import app_parser
 from .cli_autostart import cmd_autostart, cmd_serve
 from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_resources, cmd_tick
 from .cli_frozen import cmd_refresh_frozen
@@ -380,6 +381,7 @@ def build_parser():
                     "it starts without a login (lingering)")
     p.set_defaults(fn=cmd_autostart)
 
+    app_parser(sub)
     p = sub.add_parser("cleanup", help="close the Terminal windows of jobs that are no longer running")
     p.add_argument("--dry-run", action="store_true", help="only list what would be closed")
     p.set_defaults(fn=cmd_cleanup)

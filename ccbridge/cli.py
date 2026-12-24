@@ -56,6 +56,7 @@ from .cli_term import (  # noqa: F401
     cmd_term
 )
 from .cli_remote import cmd_device, cmd_remote  # noqa: F401
+from .cli_app import cmd_app  # noqa: F401
 from .cli_autostart import (  # noqa: F401
     cmd_autostart, cmd_serve
 )

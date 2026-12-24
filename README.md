@@ -1050,6 +1050,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `stray list [--all]` / `stray ack PID... \| --all [--force]` | processes left after a job ended (not killed: outside the job's dir), one line each with the jobs it overlapped and its kill-tag attribution / mark yours (pid + start time) so they are no longer warned about; a tagged one needs `--force`; `ack` exits 1 when nothing was acknowledged, 2 inside a worker (see Process cleanup) |
 | `term open [--port N] [--print] [--rotate]` / `term logout` | the Terminal tab's login link: prints it and opens it in the default browser (`--print`: only print; inside a pane or Claude Code session it is never printed, `--print` refused); the secret is created on first use, `--rotate` makes a new one and ends every login / `logout` ends every login and open terminal connection; refused inside a worker |
 | `term prompt REPO [--pane N]` / `term argv REPO PANE [--fresh]` | the Terminal tab: the instructions a Claude Code pane gets (rules + facts + override) / the command a pane runs (argv, cwd, env key names, never values) |
+| `app` / `app install \| uninstall \| status` | Linux: the run board in its own full-screen window, logged in, without a browser (F11: a normal window) / its launcher in the app menu and icon on the desktop; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
 | `log [--repo PATH] [--level info\|warn\|error] [--source NAME] [-v] MESSAGE` | append one line to the run board's Log tab (stream "Claude"); the one command a worker may run (see "Log tab") |
@@ -1422,6 +1423,19 @@ Paste one block at a time and wait until it has ended.
 - **Repo delete and forget** move to your Trash (`~/.local/share/Trash`), where a file manager can restore from. A folder
   on another disk than that Trash is refused.
 - **A folder whose name is not UTF-8** (an old disk, an unpacked archive) gets no task or plan: rename it first.
+
+**The run board as a desktop app (Linux).** Once, in a terminal of the desktop, from the main checkout:
+
+```bash
+ccbridge app install      # a launcher in the app menu and an icon on the desktop
+ccbridge app status       # there, current and trusted?
+```
+
+A click on the icon (or `ccbridge app`) opens the board in its own window, full screen and logged in to the Terminal
+tab, without a browser; a board that is not running is started first. F11 or the buttons at the top lead back to a normal
+window or the desktop, a second click brings the open window to the front, and closing it stops no work. It needs
+`python3-gi`, `gir1.2-gtk-3.0` and `gir1.2-webkit2-4.1` (Ubuntu's desktop has them). Details, keys and what was
+tested: `docs/desktop-app.md`.
 
 **What does not exist on Linux:**
 

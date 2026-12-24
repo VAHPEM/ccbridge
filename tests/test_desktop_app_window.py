@@ -1,0 +1,303 @@
+# -*- coding: utf-8 -*-
+"""`ccbridge app`: the window's behaviour on a fake `gi`, the board's start, what may load, the command."""
+import argparse
+import json
+import os
+import subprocess
+import sys
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import deskapp_fakes as f  # noqa: E402
+from ccbridge import boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
+from ccbridge.cli_base import UsageError  # noqa: E402
+
+BOARD = f"http://127.0.0.1:{f.PORT}"
+
+
+class Window(f.Case):
+    def opened(self, **kw):
+        a = f.window(self, **kw)
+        a.on_activate(None)
+        return a
+
+    def state(self, a, flags):
+        a.on_window_state(None, SimpleNamespace(new_window_state=flags))
+
+    def test_desktop_app_window_first_start_is_full_screen_and_loads_the_board(self):
+        a = self.opened()
+        a.win.fullscreen.assert_called_once_with()
+        a.bar.set_visible.assert_called_with(True)          # the mouse's way back to the desktop
+        a.web.get_uri.return_value = None
+        a.on_cookie(mock.Mock(), None)
+        a.web.load_uri.assert_called_once_with(BOARD + "/#/terminal")
+        a.stack.set_visible_child_name.assert_called_with("web")
+        a.web.get_uri.return_value = BOARD + "/#/log"       # Reload: the tab Ve was on stays
+        a.on_cookie(mock.Mock(), None)
+        a.web.reload.assert_called_once_with()
+
+    def test_desktop_app_window_second_start_brings_the_open_one_to_the_front(self):
+        a = self.opened()
+        win = a.win
+        a.on_activate(None)
+        self.assertIs(a.win, win)
+        self.assertEqual(win.present.call_count, 2)
+        self.assertEqual(a.g.Gtk.ApplicationWindow.call_count, 1)
+        self.assertEqual(self.ensure.call_count, 1)
+        a.g.Gtk.Application.assert_called_once_with(application_id="com.vahpem.ccbridge")
+
+    def test_desktop_app_window_f11_switches_and_the_last_state_is_remembered(self):
+        a = self.opened()
+        self.assertTrue(a.on_key(None, f.key(f.F11)))
+        a.win.unfullscreen.assert_called_once_with()
+        self.state(a, f.MAX)
+        a.bar.set_visible.assert_called_with(False)
+        self.assertEqual(deskapp.load_state()["fullscreen"], False)
+        self.assertEqual(deskapp.load_state()["maximized"], True)
+        b = f.window(self)
+        b.on_activate(None)
+        b.win.fullscreen.assert_not_called()
+        b.win.maximize.assert_called_once_with()
+        b.on_key(None, f.key(f.F11))
+        b.win.fullscreen.assert_called_once_with()
+        self.state(b, f.FULL)
+        self.assertTrue(deskapp.load_state()["fullscreen"])
+
+    def test_desktop_app_window_size_kept_and_the_close_itself_is_no_new_state(self):
+        a = self.opened()
+        self.state(a, 0)
+        a.win.get_size.return_value = (1000, 700)
+        self.assertTrue(a.on_delete())
+        self.state(a, f.FULL)
+        got = deskapp.load_state()
+        self.assertEqual((got["width"], got["height"], got["fullscreen"]), (1000, 700, False))
+
+    def test_desktop_app_window_bad_state_file_means_the_defaults(self):
+        path = deskapp.app_dir() / "window.json"
+        for text in ("", "[]", "{", '{"fullscreen": "no", "width": true, "height": 3, "x": 1}'):
+            path.write_text(text)
+            self.assertEqual(deskapp.load_state(), deskapp.DEFAULT_STATE, text)
+
+    def test_desktop_app_window_other_keys_go_to_the_page(self):
+        a = self.opened()
+        a.stack.get_visible_child_name.return_value = "web"
+        for k in (f.key(ord("r"), f.CTRL), f.key(ord("c"), f.CTRL), f.key(ord("w"), f.CTRL), f.key(f.F11, f.SHIFT),
+                  f.key(ord("T"), f.CTRL | f.SHIFT), f.key(0xff1b)):
+            self.assertFalse(a.on_key(None, k), k)
+        a.web.execute_editing_command.assert_not_called()
+        for ch, cmd in (("C", "Copy"), ("V", "Paste")):
+            self.assertTrue(a.on_key(None, f.key(ord(ch), f.CTRL | f.SHIFT)))
+            a.web.execute_editing_command.assert_called_with(cmd)
+
+    def test_desktop_app_window_middle_click_pastes_the_selection_once(self):
+        a = self.opened()
+        a.web.get_zoom_level.return_value = 1.0
+        clip = a.g.Gtk.Clipboard.get.return_value
+        clip.request_text.side_effect = lambda fn: fn(None, "sel")
+        press = SimpleNamespace(button=2, x=5, y=6, type=a.g.Gdk.EventType.BUTTON_PRESS)
+        self.assertTrue(a.on_press(a.web, press))
+        a.g.Gtk.Clipboard.get.assert_called_once_with(a.g.Gdk.SELECTION_PRIMARY)
+        self.assertEqual(a.web.call_async_javascript_function.call_args[0][2], {"x": 5.0, "y": 6.0, "text": "sel"})
+        self.assertTrue(a.on_release(a.web, press))         # WebKit's own paste comes with the release
+        self.assertFalse(a.on_release(a.web, press))
+        self.assertFalse(a.on_press(a.web, SimpleNamespace(button=1, x=5, y=6)))
+        a.on_target(None, mock.Mock(**{"context_is_link.return_value": True}), 0)
+        self.assertFalse(a.on_press(a.web, press))          # a link: WebKit asks on_policy
+        self.assertFalse(a.on_release(a.web, press))
+
+    def test_desktop_app_window_double_middle_click_pastes_twice(self):
+        a = self.opened()
+        a.web.get_zoom_level.return_value = 1.0
+        a.g.Gtk.Clipboard.get.return_value.request_text.side_effect = lambda fn: fn(None, "sel")
+        T = a.g.Gdk.EventType
+        for kind in (T.BUTTON_PRESS, T.BUTTON_RELEASE, T.BUTTON_PRESS, T.DOUBLE_BUTTON_PRESS, T.BUTTON_RELEASE,
+                     T.BUTTON_PRESS, T.TRIPLE_BUTTON_PRESS, T.BUTTON_RELEASE):       # as GTK 3 sends three fast clicks
+            ev = SimpleNamespace(button=2, x=5, y=6, type=kind)
+            handler = a.on_release if kind == T.BUTTON_RELEASE else a.on_press
+            self.assertTrue(handler(a.web, ev), kind)       # never WebKit's own paste as well
+            if kind == T.DOUBLE_BUTTON_PRESS:
+                self.assertEqual(a.web.call_async_javascript_function.call_count, 2)
+        self.assertEqual(a.web.call_async_javascript_function.call_count, 3)
+
+    def test_desktop_app_window_close_ends_only_the_window(self):
+        a = self.opened()
+        with mock.patch.object(os, "kill") as kill, mock.patch.object(subprocess, "Popen") as popen:
+            a.close()
+            a.close()
+            a.on_shutdown(None)
+        a.app.quit.assert_called_once_with()
+        kill.assert_not_called()
+        popen.assert_not_called()
+
+    # ---- the board does not answer
+    def test_desktop_app_window_starting_page_then_the_reason_when_it_fails(self):
+        a = f.window(self, board="port 1 is taken")
+        seen = []
+        a.background = lambda work: (seen.append(a.title.set_text.call_args[0][0]), work())
+        a.on_activate(None)
+        self.assertEqual(seen, ["Starting the board…"])
+        a.detail.set_text.assert_called_with("port 1 is taken")
+        a.stack.set_visible_child_name.assert_called_with("status")
+        a.again.set_visible.assert_called_with(True)
+        self.mint.assert_not_called()
+        self.ensure.return_value = None                     # "Try again"
+        a.start()
+        self.mint.assert_called_once()
+
+    def test_desktop_app_window_an_unexpected_error_is_shown_too(self):
+        a = f.window(self)
+        self.ensure.side_effect = RuntimeError("boom")
+        a.on_activate(None)
+        a.detail.set_text.assert_called_with("RuntimeError: boom")
+        self.assertFalse(a.busy)
+
+    def test_desktop_app_window_load_error_shown_but_not_a_refused_link(self):
+        a = self.opened()
+        a.stack.set_visible_child_name.reset_mock()
+        err = mock.Mock(message="Connection refused")
+        err.matches.return_value = True
+        self.assertTrue(a.on_load_failed(None, None, "x", err))
+        a.stack.set_visible_child_name.assert_not_called()
+        err.matches.return_value = False
+        a.on_load_failed(None, None, "x", err)
+        a.detail.set_text.assert_called_with("Connection refused")
+
+    # ---- only the board's origin
+    def navigate(self, a, uri, kind=0, clicked=True):
+        d = mock.MagicMock()
+        act = d.get_navigation_action.return_value
+        act.get_request.return_value.get_uri.return_value = uri
+        act.is_user_gesture.return_value = clicked
+        return a.on_policy(a.web, d, kind), d
+
+    def test_desktop_app_window_outside_link_opens_in_the_browser_only(self):
+        a = self.opened()
+        launch = a.g.Gio.AppInfo.launch_default_for_uri
+        for kind in (0, 1):
+            launch.reset_mock()
+            handled, d = self.navigate(a, "https://example.org/x", kind)
+            self.assertTrue(handled)
+            d.ignore.assert_called_once_with()
+            self.assertEqual(launch.call_args[0][0], "https://example.org/x")
+        launch.reset_mock()
+        self.assertTrue(self.navigate(a, "https://example.org/x", clicked=False)[0])
+        launch.assert_not_called()
+        a.web.load_uri.assert_not_called()
+        handled, d = self.navigate(a, BOARD + "/#/log")
+        self.assertFalse(handled)
+        d.ignore.assert_not_called()
+        self.assertTrue(self.navigate(a, BOARD + "/#/log", 1)[0])       # a new window for the board: in place
+        a.web.load_uri.assert_called_once_with(BOARD + "/#/log")
+
+    def test_desktop_app_window_origin_is_exact(self):
+        for uri in (BOARD, BOARD + "/", BOARD + "/?a#/terminal"):
+            self.assertEqual(deskapp.decide(uri, f.PORT, clicked=False), "load", uri)
+        for uri in (f"http://127.0.0.1:{f.PORT}0/", "http://127.0.0.1/", f"https://127.0.0.1:{f.PORT}/",
+                    f"http://localhost:{f.PORT}/", f"http://a@127.0.0.1:{f.PORT}/",
+                    f"http://127.0.0.1:{f.PORT}@evil.example/", f"http://127.0.0.1:{f.PORT}.evil.example/"):
+            self.assertEqual(deskapp.decide(uri, f.PORT), "browser", uri)
+            self.assertEqual(deskapp.decide(uri, f.PORT, clicked=False), "drop", uri)
+        for uri in ("file:///etc/passwd", "javascript:alert(1)", "data:text/html,x", "about:blank", "", None, "http://["):
+            self.assertEqual(deskapp.decide(uri, f.PORT), "drop", uri)
+
+
+class Board(f.Case):
+    def test_desktop_app_window_board_started_only_when_nothing_answers(self):
+        self.patch(mock.patch.object(deskapp, "OWN_WAIT", 0))
+
+        def run(answers, serve=(0, ""), own=True):
+            with mock.patch.object(deskapp, "own_board", return_value=own), \
+                    mock.patch.object(boardserver, "_answers", side_effect=answers), \
+                    mock.patch.object(deskapp, "serve", return_value=serve) as s:
+                return deskapp.ensure_board(f.PORT), s.call_count
+        self.assertEqual(run([True]), (None, 0))
+        why, n = run([False])
+        self.assertEqual(n, 0)
+        self.assertIn("another program", why)
+        self.assertEqual(run([None, True]), (None, 1))
+        self.assertEqual(run([None, None], (1, "not started: see graph-server.log")),
+                         ("not started: see graph-server.log", 1))
+        self.assertIn("nothing answers", run([None, None])[0])
+        why, n = run([True], own=False)                     # the mark header alone is no proof
+        self.assertEqual(n, 0)
+        self.assertIn("another program", why)
+        self.assertIn("no login", run([None, True], own=False)[0])
+
+    def test_desktop_app_window_board_just_started_may_still_write_its_pid(self):
+        with mock.patch.object(boardserver, "_answers", return_value=True), \
+                mock.patch.object(deskapp.time, "sleep"), \
+                mock.patch.object(deskapp, "own_board", side_effect=[False, True]):
+            self.assertIsNone(deskapp.ensure_board(f.PORT))
+
+    def test_desktop_app_window_serve_is_this_checkouts_with_the_users_environment(self):
+        os.environ.update(CCBRIDGE_KILL_TAG="t", WEBKIT_DISABLE_DMABUF_RENDERER="1", DESKTOP_STARTUP_ID="x")
+        with mock.patch.object(subprocess, "run", return_value=mock.Mock(returncode=0, stdout="run board: up\n")) as r:
+            self.assertEqual(deskapp.serve(), (0, "run board: up"))
+        (argv,), kw = r.call_args
+        self.assertEqual(argv, [str(deskapp.config.repo_root() / "bin" / "ccbridge"), "serve"])
+        for gone in ("CCBRIDGE_KILL_TAG", "WEBKIT_DISABLE_DMABUF_RENDERER", "DESKTOP_STARTUP_ID"):
+            self.assertNotIn(gone, kw["env"])
+        self.assertEqual(kw["env"]["CCBRIDGE_HOME"], os.environ["CCBRIDGE_HOME"])
+        self.assertIn(str(self.home / ".local" / "bin"), kw["env"]["PATH"].split(":"))
+        self.assertTrue(kw["start_new_session"])
+
+
+class Command(f.Case):
+    def app(self, op=None):
+        return cli_app.cmd_app(argparse.Namespace(op=op))
+
+    def test_desktop_app_window_command_starts_a_process_of_its_own(self):
+        os.environ.update(WAYLAND_DISPLAY="wayland-0", CLAUDE_X="1")
+        p = mock.Mock(**{"wait.side_effect": subprocess.TimeoutExpired("x", 3)})
+        with mock.patch.object(deskapp, "python", return_value="/py"), \
+                mock.patch.object(cli_app.orchestrator, "refuse_inside_worker"), \
+                mock.patch.object(cli_app.subprocess, "Popen", return_value=p) as popen, mock.patch("builtins.print"):
+            self.assertEqual(self.app(), 0)
+            (argv,), kw = popen.call_args
+            self.assertEqual(argv, ["/py", "-m", "ccbridge.deskapp_win"])
+            self.assertTrue(kw["start_new_session"])
+            self.assertEqual(kw["env"]["PYTHONPATH"].split(":")[0], str(deskapp.config.repo_root()))
+            self.assertNotIn("CLAUDE_X", kw["env"])
+            self.assertEqual(os.stat(deskapp.app_dir() / "app.log").st_mode & 0o777, 0o600)
+            p.wait.side_effect = None
+            p.wait.return_value = 0                          # an open window took over
+            self.assertEqual(self.app(), 0)
+            p.wait.return_value = 1
+            self.assertEqual(self.app(), 1)
+
+    def test_desktop_app_window_refusals_name_the_reason(self):
+        for v in ("DISPLAY", "WAYLAND_DISPLAY"):
+            os.environ.pop(v, None)
+        with self.assertRaisesRegex(UsageError, "no display"):
+            self.app()
+        os.environ["DISPLAY"] = ":0"
+        with mock.patch.object(deskapp, "python", return_value=None), self.assertRaisesRegex(UsageError, "apt install"):
+            self.app()
+        with self.in_worker(), self.assertRaises(orch_base.OrchestratorError):
+            self.app()
+        with mock.patch.object(proctree, "_linux", lambda: False), self.assertRaisesRegex(UsageError, "Linux only"):
+            self.app()
+
+    def test_desktop_app_window_main_sets_the_options_of_its_own_process(self):
+        os.environ["XDG_ACTIVATION_TOKEN"] = "tok"
+        os.environ.pop("WEBKIT_DISABLE_DMABUF_RENDERER", None)
+        g = f.fake_gi()
+        with mock.patch.object(deskapp_win.App, "run", return_value=0):
+            self.assertEqual(deskapp_win.main(g), 0)
+        self.assertEqual(os.environ["WEBKIT_DISABLE_DMABUF_RENDERER"], "1")
+        self.assertEqual(os.environ["DESKTOP_STARTUP_ID"], "tok")
+        g.GLib.set_prgname.assert_called_once_with("com.vahpem.ccbridge")
+        with self.in_worker(), self.assertRaises(orch_base.OrchestratorError):
+            deskapp_win.main(g)
+
+    def test_desktop_app_window_state_file_is_plain_json(self):
+        deskapp.save_state(dict(deskapp.DEFAULT_STATE, extra=1))
+        self.assertEqual(json.loads((deskapp.app_dir() / "window.json").read_text()), deskapp.DEFAULT_STATE)
+        self.assertEqual(os.stat(deskapp.app_dir()).st_mode & 0o777, 0o700)
+
+
+if __name__ == "__main__":
+    unittest.main()

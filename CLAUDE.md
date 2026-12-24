@@ -17,14 +17,15 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `cli_parser.py` | `build_parser`: argparse, help order |
 | `cli_base.py` | helpers |
 | `cli_jobs.py` | single jobs, readers |
-| `cli_tasks.py` | `task new/list/show/continue/finish/abandon/note/hold` |
+| `cli_tasks.py` | `task *` |
 | `cli_ledger.py` | `questions`, `answer`, `verify`, `problem(s)`, `accept`, `reject`, `pick`, `reopen`, `lead` |
 | `cli_plans.py` | `plan ...` and `graph` |
 | `cli_board.py` | `resources`, `board`, `tick` |
 | `cli_admin.py` | `config`, `doctor`, `cleanup`, `_window` |
 | `cli_stray.py` | `stray list` / `ack`, `doctor` rows |
 | `cli_frozen.py` | `refresh-frozen` |
-| `cli_term.py` | `term open` / `logout` / `prompt` / `argv` |
+| `cli_term.py` | `term *` |
+| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_install.py` | `app`: Linux window, launcher |
 | `cli_autostart.py` `autostart_linux.py` | `serve`, `autostart` |
 | `orchestrator.py` | facade: every `orch_*` name |
 | `orch_base.py` | `refuse_inside_worker`, `ledger_op` |

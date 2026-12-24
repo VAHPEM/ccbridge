@@ -1,0 +1,360 @@
+# -*- coding: utf-8 -*-
+"""The window of `ccbridge app`: GTK 3 + WebKitGTK 4.1 through `gi`, imported only in `load_gi` (the suite passes a
+fake one). Everything that needs no window is in `deskapp`.
+
+One `Gtk.Application` per user (`APP_ID` on the session bus): a second start only activates the first, which comes to
+the front. The page is WebKit's only one; other origins never load (`on_policy`). In full screen a slim bar at the
+top holds Reload, Exit full screen, Minimize and Close; a normal window has them in its title bar. Keys: F11, and
+Ctrl+Shift+C / Ctrl+Shift+V as in every Linux terminal; all others go to the page. Closing the window ends only this
+process: the board is a process of its own."""
+import os
+import signal
+import sys
+import threading
+
+from . import config, deskapp, orchestrator
+
+CSS = b"""
+.ccbar { background: #161b22; color: #e6edf3; border-bottom: 1px solid #30363d; padding: 0 4px; }
+.ccbar button { background: transparent; color: #e6edf3; border: none; box-shadow: none; text-shadow: none;
+  min-height: 24px; padding: 0 10px; border-radius: 4px; }
+.ccbar button:hover { background: #30363d; }
+.ccstatus { background: #0d1117; color: #e6edf3; }
+.ccstatus .title { font-size: 20px; font-weight: bold; }
+"""
+
+# The middle click's paste, `text` = the primary selection: into the terminal or the text field under the pointer
+PASTE_JS = """
+const el = document.elementFromPoint(x, y), term = el && el.closest(".xterm");
+const box = term ? term.querySelector("textarea") : el && el.closest("input, textarea");
+if (!box) return;
+box.focus();
+if (!term) { document.execCommand("insertText", false, text); return; }
+const data = new DataTransfer();
+data.setData("text/plain", text);
+box.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+"""
+
+
+def load_gi():
+    """-> the GObject modules the window uses, as one namespace."""
+    from types import SimpleNamespace
+
+    import gi
+    for name, version in (("Gtk", "3.0"), ("Gdk", "3.0"), ("WebKit2", "4.1"), ("Soup", "3.0")):
+        gi.require_version(name, version)
+    from gi.repository import Gdk, Gio, GLib, Gtk, Soup, WebKit2
+    return SimpleNamespace(Gdk=Gdk, Gio=Gio, GLib=GLib, Gtk=Gtk, Soup=Soup, WebKit2=WebKit2)
+
+
+def in_thread(work):
+    threading.Thread(target=work, daemon=True).start()
+
+
+class App:
+    def __init__(self, g, port, background=in_thread):
+        self.g, self.port, self.background = g, int(port), background
+        self.state = deskapp.load_state()
+        self.win = self.web = self.login = None
+        self.busy = self.closing = self.on_link = self.pasting = False
+        self.app = g.Gtk.Application(application_id=deskapp.APP_ID)
+        self.app.connect("activate", self.on_activate)
+        self.app.connect("shutdown", self.on_shutdown)
+
+    def run(self):
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):      # the login record is dropped then too
+            self.g.GLib.unix_signal_add(self.g.GLib.PRIORITY_DEFAULT, sig, self.on_signal)
+        return self.app.run(None)
+
+    def on_signal(self):
+        self.close()
+        return False
+
+    # ---- building
+    def on_activate(self, _app):
+        if self.win is None:
+            self.build()
+            self.win.show_all()
+            self.show_bar()
+            self.start()
+        self.win.present()                # a second start: the open window comes to the front
+
+    def build(self):
+        Gtk, Gdk = self.g.Gtk, self.g.Gdk
+        css = Gtk.CssProvider()
+        css.load_from_data(CSS)
+        Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        Gtk.Window.set_default_icon_name(deskapp.APP_ID)
+        self.win = win = Gtk.ApplicationWindow(application=self.app, title="ccbridge")
+        win.set_default_size(self.state["width"], self.state["height"])
+        head = Gtk.HeaderBar(title="ccbridge", show_close_button=True)
+        head.pack_start(self.button("Reload", self.reload))
+        head.pack_end(self.button("Full screen (F11)", self.toggle))
+        win.set_titlebar(head)
+        self.bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
+        self.bar.get_style_context().add_class("ccbar")
+        self.bar.pack_start(self.button("Reload", self.reload), False, False, 0)
+        for text, fn in (("✕ Close", self.close), ("– Minimize", win.iconify), ("Exit full screen (F11)", self.toggle)):
+            self.bar.pack_end(self.button(text, fn), False, False, 0)
+        self.stack = Gtk.Stack()
+        self.stack.add_named(self.status_page(), "status")
+        self.web = self.web_view()
+        self.stack.add_named(self.web, "web")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.pack_start(self.bar, False, False, 0)
+        box.pack_start(self.stack, True, True, 0)
+        win.add(box)
+        win.connect("key-press-event", self.on_key)
+        win.connect("window-state-event", self.on_window_state)
+        win.connect("delete-event", self.on_delete)
+        if self.state["maximized"]:
+            win.maximize()
+        if self.state["fullscreen"]:
+            win.fullscreen()
+
+    def button(self, text, fn):
+        b = self.g.Gtk.Button(label=text)
+        b.set_can_focus(False)            # a click leaves the keyboard in the terminal
+        b.connect("clicked", lambda _b: fn())
+        return b
+
+    def status_page(self):
+        Gtk = self.g.Gtk
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_valign(Gtk.Align.CENTER)
+        self.spinner, self.title, self.detail = Gtk.Spinner(), Gtk.Label(), Gtk.Label()
+        self.title.get_style_context().add_class("title")
+        self.detail.set_line_wrap(True)
+        self.detail.set_selectable(True)
+        self.detail.set_can_focus(False)
+        self.detail.set_max_width_chars(100)
+        self.again = self.button("Try again", self.start)
+        self.again.set_halign(Gtk.Align.CENTER)
+        for w in (self.spinner, self.title, self.detail, self.again):
+            box.pack_start(w, False, False, 0)
+        outer = Gtk.Box()
+        outer.get_style_context().add_class("ccstatus")
+        outer.pack_start(box, True, True, 0)
+        return outer
+
+    def web_view(self):
+        WebKit2 = self.g.WebKit2
+        base = str(deskapp.app_dir() / "web")
+        data = WebKit2.WebsiteDataManager(base_data_directory=base, base_cache_directory=base + "-cache")
+        # no proxy: the only address is this machine's. Cookies stay in memory: no persistent storage is ever set
+        data.set_network_proxy_settings(WebKit2.NetworkProxyMode.NO_PROXY, None)
+        self.ctx = WebKit2.WebContext.new_with_website_data_manager(data)
+        self.ctx.connect("download-started", lambda _c, d: d.cancel())
+        web = WebKit2.WebView.new_with_context(self.ctx)
+        web.get_settings().set_property("javascript-can-access-clipboard", True)      # the board's Copy buttons
+        web.connect("decide-policy", self.on_policy)
+        web.connect("mouse-target-changed", self.on_target)
+        web.connect("button-press-event", self.on_press)
+        web.connect("button-release-event", self.on_release)
+        web.connect("create", lambda _w, _a: None)
+        web.connect("permission-request", self.on_permission)
+        web.connect("load-failed", self.on_load_failed)
+        web.connect("web-process-terminated", self.on_crash)
+        return web
+
+    # ---- the board: started off the main loop, then loaded with a login
+    def start(self):
+        if self.busy or self.closing:
+            return
+        self.busy = True
+        self.status("Starting the board…", "")
+
+        def work():
+            try:
+                why = deskapp.ensure_board(self.port)
+                login = None if why else deskapp.mint(self.port, self.login)
+            except Exception as e:  # noqa: BLE001 - whatever it is, the window shows it
+                why, login = f"{type(e).__name__}: {e}", None
+            self.g.GLib.idle_add(self.started, why, login)
+        self.background(work)
+
+    def started(self, why, login):
+        self.busy = False
+        if self.closing:                  # closed meanwhile: on_shutdown did not know this login
+            deskapp.forget(login)
+        elif why:                         # the covered page may still send its cookie to whatever holds the port
+            deskapp.forget(self.login)    # the next good start makes a new one
+            self.login = None
+            self.status("The board could not be opened", why, failed=True)
+        else:
+            self.login = login
+            Soup = self.g.Soup
+            c = Soup.Cookie.new(deskapp.termauth.cookie_name(self.port), login, "127.0.0.1", "/api/term",
+                                deskapp.termauth.MAX_AGE)
+            c.set_http_only(True)
+            c.set_same_site_policy(Soup.SameSitePolicy.STRICT)
+            self.ctx.get_cookie_manager().add_cookie(c, None, self.on_cookie)
+        return False
+
+    def on_cookie(self, jar, result):
+        try:
+            jar.add_cookie_finish(result)
+        except Exception as e:  # noqa: BLE001 - GLib.Error: the board still opens, its Terminal tab locked
+            print(f"login cookie not set: {e}", file=sys.stderr, flush=True)
+        uri = self.web.get_uri()
+        self.stack.set_visible_child_name("web")
+        if uri and deskapp.own(uri, self.port):
+            self.web.reload()             # the tab Ve was on stays
+        else:
+            self.web.load_uri(deskapp.board_url(self.port))
+        self.web.grab_focus()
+
+    def reload(self):
+        self.start()                      # the same way as at the start: a stopped board, an ended login
+
+    def status(self, title, detail, failed=False):
+        self.title.set_text(title)
+        self.detail.set_text(detail)
+        self.again.set_visible(failed)
+        self.spinner.set_visible(not failed)
+        (self.spinner.stop if failed else self.spinner.start)()
+        self.stack.set_visible_child_name("status")
+
+    def on_load_failed(self, _web, _event, uri, error):
+        W = self.g.WebKit2
+        if error.matches(W.NetworkError.quark(), W.NetworkError.CANCELLED) or \
+                error.matches(W.PolicyError.quark(), W.PolicyError.FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE):
+            return True                   # a refused link or a second load: the page shown stays
+        self.status("The board could not be opened", error.message, failed=True)
+        return True
+
+    def on_crash(self, _web, reason):
+        self.status("The page's process ended", str(getattr(reason, "value_nick", reason)), failed=True)
+
+    # ---- only the board loads here
+    def on_policy(self, web, decision, kind):
+        T = self.g.WebKit2.PolicyDecisionType
+        if kind == T.RESPONSE:
+            return False
+        act = decision.get_navigation_action()
+        uri, new = act.get_request().get_uri(), kind == T.NEW_WINDOW_ACTION
+        todo = deskapp.decide(uri, self.port, act.is_user_gesture(), new)
+        if todo == "load" and not new:
+            return False                  # WebKit goes on
+        decision.ignore()
+        if todo == "load":
+            web.load_uri(uri)
+        elif todo == "browser":
+            self.browse(uri)
+        return True
+
+    def browse(self, uri):
+        ctx = self.g.Gdk.Display.get_default().get_app_launch_context()
+        keep = deskapp.child_env()
+        for k in os.environ:
+            if k not in keep:
+                ctx.unsetenv(k)
+        try:
+            self.g.Gio.AppInfo.launch_default_for_uri(uri, ctx)
+        except Exception as e:  # noqa: BLE001 - GLib.Error: no browser; the board stays
+            print(f"link not opened: {e}", file=sys.stderr, flush=True)
+
+    def on_permission(self, _web, request):
+        request.deny()                    # camera, location, notifications, ...: the board asks for none
+        return True
+
+    # ---- keys and window state
+    def on_key(self, _win, ev):
+        Gdk = self.g.Gdk
+        mods = ev.state & self.g.Gtk.accelerator_get_default_mod_mask()
+        if ev.keyval == Gdk.KEY_F11 and not mods:
+            self.toggle()
+            return True
+        if mods == (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
+            cmd = {"c": "Copy", "v": "Paste"}.get(chr(Gdk.keyval_to_unicode(ev.keyval)).lower())
+            if cmd and self.stack.get_visible_child_name() == "web":
+                self.web.execute_editing_command(cmd)
+                return True
+        return False
+
+    def on_target(self, _web, hit, _mods):
+        self.on_link = hit.context_is_link()
+
+    def on_press(self, web, ev):
+        """A middle click pastes the primary selection. WebKit's own hands the page's paste handler (xterm.js) the
+        clipboard instead: other text than the one selected, into a shell."""
+        if ev.button != 2:
+            return False
+        self.pasting = not self.on_link
+        if self.on_link:
+            return False
+        if ev.type != self.g.Gdk.EventType.BUTTON_PRESS:
+            return True                   # GTK's extra event for a double or triple click: its press has pasted
+        x, y = ev.x / web.get_zoom_level(), ev.y / web.get_zoom_level()
+        V = self.g.GLib.Variant
+
+        def got(_clip, text):
+            if text:
+                args = V("a{sv}", {"x": V("d", x), "y": V("d", y), "text": V("s", text)})
+                web.call_async_javascript_function(PASTE_JS, -1, args, None, None, None, None)
+        self.g.Gtk.Clipboard.get(self.g.Gdk.SELECTION_PRIMARY).request_text(got)
+        return True
+
+    def on_release(self, _web, ev):
+        """WebKit pastes at the release: not after `on_press` did."""
+        done, self.pasting = ev.button == 2 and self.pasting, self.pasting and ev.button != 2
+        return done
+
+    def toggle(self):
+        (self.win.unfullscreen if self.state["fullscreen"] else self.win.fullscreen)()
+
+    def show_bar(self):
+        self.bar.set_visible(self.state["fullscreen"])
+
+    def on_window_state(self, _win, ev):
+        if self.closing:
+            return False
+        S = self.g.Gdk.WindowState
+        new = dict(self.state, fullscreen=bool(ev.new_window_state & S.FULLSCREEN))
+        if not new["fullscreen"]:
+            new["maximized"] = bool(ev.new_window_state & S.MAXIMIZED)
+        if new != self.state:
+            self.state = new
+            self.show_bar()
+            deskapp.save_state(new)
+        return False
+
+    # ---- the end
+    def on_delete(self, *_a):
+        self.close()
+        return True
+
+    def close(self):
+        if self.closing:
+            return
+        if self.win is not None:
+            if not (self.state["fullscreen"] or self.state["maximized"]):
+                self.state["width"], self.state["height"] = self.win.get_size()
+            deskapp.save_state(self.state)
+        self.closing = True
+        self.app.quit()
+
+    def on_shutdown(self, _app):
+        self.closing = True
+        deskapp.forget(self.login)
+        self.login = None
+
+
+def main(g=None):
+    """The window's process (`python -m ccbridge.deskapp_win`, started by `cli_app`), until it is closed."""
+    orchestrator.refuse_inside_worker()
+    os.environ.update({k: v for k, v in deskapp.RENDERER.items() if k not in os.environ})
+    token = os.environ.get("XDG_ACTIVATION_TOKEN") or os.environ.get("DESKTOP_STARTUP_ID")
+    g = g or load_gi()
+    if token:        # importing Gtk took the click's token out of the environment; a second start passes it to the
+        os.environ["DESKTOP_STARTUP_ID"] = token        # open window, which GNOME else does not bring to the front
+    g.GLib.set_prgname(deskapp.APP_ID)    # the Wayland app id: GNOME groups the window under the launcher's icon
+    g.GLib.set_application_name("ccbridge")
+    return App(g, int(config.load()["graph_port"])).run()
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except orchestrator.OrchestratorError as e:
+        sys.exit(f"ccbridge: {e}")

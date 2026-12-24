@@ -179,12 +179,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def answer(self, head):
-        from . import webapi, weblogs, webremote, webterm
+        from . import webapi, webremote, webterm
         if not self.host_ok():
             return self.refuse()
         if webremote.route(self, "HEAD" if head else "GET", head):   # remote: approved devices only (webremote)
-            return None
-        if weblogs.route(self, head=head):           # the Log tab (`/api/term/logs*`): read-only
             return None
         if webterm.route(self, "HEAD" if head else "GET", head=head):
             return None

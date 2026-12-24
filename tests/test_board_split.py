@@ -43,7 +43,7 @@ class BoardSplitFiles(WebBase):
         for name in ADDON_JS:                         # an add-on: on disk, listed, small, but no board_* file
             self.assertIn(name, BOARD_JS)
             self.assertTrue(os.path.isfile(os.path.join(WEB, name)), name)
-        self.assertEqual(listed(), ["logs.js"] + BOARD_JS)
+        self.assertEqual(listed(), BOARD_JS)
         for name in BOARD_JS:
             self.assertLessEqual(len(read(name).splitlines()), MAX_LINES, name)
 
@@ -52,7 +52,7 @@ class BoardSplitFiles(WebBase):
         self.assertEqual((st, h["content-type"], h["content-security-policy"]),
                          (200, "text/html; charset=utf-8", webapi.CSP))
         srcs = re.findall(r'<script src="([^"]+)"', body.decode())
-        self.assertEqual(len(srcs), 1 + len(BOARD_JS))
+        self.assertEqual(len(srcs), len(BOARD_JS))
         for path in srcs:
             st, h, body = self.req(path)
             self.assertEqual((st, h["content-type"]), (200, "text/javascript; charset=utf-8"), path)
@@ -90,7 +90,7 @@ class BoardSplitBoot(unittest.TestCase):
             """ % json.dumps([d, names, hashes]))
 
     def test_board_split_boot_home_repo_plan_task(self):
-        home, repo, plan, task = self.boot(listed(), ["#/", "#/r/ccbridge", PLAN_URL, PAGE_URL])
+        home, repo, plan, task = self.boot(listed(), ["#/plans", "#/r/ccbridge", PLAN_URL, PAGE_URL])
         self.assertIn("Token usage", home[1])
         self.assertIn("All runs", repo[1])
         self.assertIn("Run board: one page for a whole run", plan[1])
@@ -106,14 +106,14 @@ class BoardSplitBoot(unittest.TestCase):
             if name in ADDON_JS:
                 continue                              # an add-on beside the board: see the test below
             with self.assertRaises(AssertionError, msg=name):
-                self.boot([n for n in listed() if n != name], ["#/", "#/r/ccbridge", PLAN_URL])
+                self.boot([n for n in listed() if n != name], ["#/plans", "#/r/ccbridge", PLAN_URL])
 
     def test_board_split_boot_without_addons(self):
         """An add-on (ADDON_JS) is loaded beside the board, not part of it: without it the board still comes up whole,
         only the add-on's part is missing (control.js: the header's Stop all / Restart all buttons)."""
         self.assertTrue(ADDON_JS)
         for name in ADDON_JS:
-            home, repo, plan = self.boot([n for n in listed() if n != name], ["#/", "#/r/ccbridge", PLAN_URL])
+            home, repo, plan = self.boot([n for n in listed() if n != name], ["#/plans", "#/r/ccbridge", PLAN_URL])
             self.assertIn("Token usage", home[1], name)
             self.assertIn("All runs", repo[1], name)
             self.assertIn("Wave 1", plan[1], name)

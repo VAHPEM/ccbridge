@@ -250,7 +250,7 @@ function serve(srv, st) {
 const ST = %s;
 async function start(hash, st) {
   let S = null;
-  const t = await H.boot({ hash: hash || "#/", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(st || ST)); } });
+  const t = await H.boot({ hash: hash || "#/plans", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(st || ST)); } });
   await H.settle();
   return Object.assign(t, { S, ctl: t.$("ctl"), btn: (text) => t.$("ctl").findAll((e) => e.tagName === "BUTTON" && e.textContent.startsWith(text))[0],
     dlg: () => t.doc.body.byClass("ctldlg")[0] || null,
@@ -268,15 +268,15 @@ def page(body):
 class ControlPage(unittest.TestCase):
     def test_control_buttons_on_every_tab(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           const row = (tt) => ({ kids: tt.ctl.childNodes.map((e) => e.tagName + ":" + txt(e)), title: tt.btn("Restart").getAttribute("title"),
             stop: tt.btn("Stop all").disabled, restart: tt.btn("Restart").disabled });
           const res = { home: row(t) };
           await t.go("#/terminal"); res.term = row(t);
-          await t.go("#/logs"); res.logs = row(t);
+          await t.go("#/map"); res.map = row(t);
           return res;
         """)
-        for tab in ("home", "term", "logs"):
+        for tab in ("home", "term", "map"):
             r = out[tab]
             self.assertEqual(r["kids"], ["SPAN:", "BUTTON:Pause", "BUTTON:Stop all", "BUTTON:Restart all (2)"], tab)
             self.assertEqual((r["stop"], r["restart"]), (False, False), tab)   # the header's place: index_html test
@@ -284,7 +284,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_buttons_index_html_header(self):
         html = read("index.html")
-        self.assertRegex(html, r'<div class="navline">\s*<nav id="nav"[^>]*></nav>\s*<div id="dev" class="dev"></div>\s*<div id="ctl" class="ctl"')
+        self.assertRegex(html, r'<div id="tools" class="tools"></div>\s*<div id="dev" class="dev"></div>\s*<div id="ctl" class="ctl"')
         self.assertIn('<script src="/web/control.js" defer></script>', html)
         self.assertLess(html.index("board_repo_dialog.js"), html.index("control.js"))   # makeApi first
         self.assertLess(html.index("control.js"), html.index('"/web/board.js"'))
@@ -295,7 +295,7 @@ class ControlPage(unittest.TestCase):
           const res = {};
           for (const [state, since] of [["stopped", "2026-12-11T09:30:00Z"], ["stopping", null], ["restarting", null], ["running", null]]) {
             const st = clone(ST); st.state = state; st.since = since; st.waiting = [];
-            const t = await start("#/", st);
+            const t = await start("#/plans", st);
             res[state] = [txt(t.ctl.childNodes[0]), t.btn("Stop all").disabled, t.btn("Restart").disabled, txt(t.btn("Restart")), t.ctl.className];
           }
           return res;
@@ -307,7 +307,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_buttons_read_on_board_poll_throttled_and_not_hidden(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           const n0 = t.S.gets.length;
           for (let i = 0; i < 3; i++) { clock += 1000; await t.timers.fire(); }
           const n1 = t.S.gets.length;                        // 3 board polls within 5 s: no new read
@@ -326,7 +326,7 @@ class ControlPage(unittest.TestCase):
     def test_control_buttons_locked_without_login(self):
         out = page("""
           let S = null;
-          const t = await H.boot({ hash: "#/", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(ST)); S.tokenStatus = 401; } });
+          const t = await H.boot({ hash: "#/plans", control: C, now: () => clock, setup: (srv) => { S = serve(srv, clone(ST)); S.tokenStatus = 401; } });
           await H.settle();
           const b = t.$("ctl").findAll((e) => e.tagName === "BUTTON");
           return b.map((x) => [x.disabled, x.getAttribute("title")]);
@@ -337,7 +337,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_stop(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.btn("Stop all").click(); await H.settle();
           const d = t.dlg();
           const first = { role: d.getAttribute("role"), modal: d.getAttribute("aria-modal"), title: txt(d.byClass("ctlt")[0]),
@@ -367,7 +367,7 @@ class ControlPage(unittest.TestCase):
 
     def _names(self, panes, waiting, key="stopped", act="Stop all"):
         return page("""
-          const t = await start("#/", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
+          const t = await start("#/plans", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
           t.S.pv = { %s: { jobs: [], panes: %s, merge: [], vms: [] }, errors: [] };
           t.btn(%s).click(); await H.settle();
           return { body: txt(t.dlg().byClass("ctlbody")[0]), tip: t.btn("Restart").getAttribute("title") };
@@ -400,7 +400,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_restart_orphans_checkboxes(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.btn("Restart").click(); await H.settle();
           const d = t.dlg();
           const cbs = d.findAll((e) => e.tagName === "INPUT");
@@ -423,7 +423,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_suggested_default_adopt_and_tab_trap(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.btn("Restart").click(); await H.settle();
           const order = [];
           const at = () => t.doc.activeElement.tagName + ":" + txt(t.doc.activeElement);
@@ -443,7 +443,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_errors_shown(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.S.fail = { status: 500, body: { error: "stop / restart all: OSError" } };
           t.btn("Stop all").click(); await H.settle();
           return { body: txt(t.dlg().byClass("ctlbody")[0]), ok: t.dbtn("Stop all (safe, up to 5 min)").disabled, close: !!t.dbtn("Close") };
@@ -455,7 +455,7 @@ class ControlPage(unittest.TestCase):
         # a VM look macOS refused (Automation, -1743) is a warning, not an error: the dialog and the result still say it
         out = page("""
           const W = "lab VMs: macOS refused Automation (-1743) to the process running this; allow it in System Settings";
-          const t = await start("#/");
+          const t = await start("#/plans");
           const pre = { stopped: { jobs: [], panes: [], merge: [], vms: [] }, errors: [], warnings: [W] };
           t.S.fail = { status: 200, body: Object.assign(clone(ST), { preview: pre }) };
           t.btn("Stop all").click(); await H.settle();
@@ -480,7 +480,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_safe_stop_dialog_offers_safe_and_now(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.S.pv = { stopped: { jobs: [{ job: "j1", task: "t1" }], panes: [], merge: [], vms: [],
             bg: [{ kind: "launchd", what: "launchd job com.vahpem.req43-pipeline", label: "com.vahpem.req43-pipeline" }] },
             errors: [], grace_min: 3, busy: [{ kind: "jobs", what: "job j1 (task t1)", why: "1 tool call(s) running" }] };
@@ -504,7 +504,7 @@ class ControlPage(unittest.TestCase):
           const nr = [{ kind: "launchd", label: "com.vahpem.ve-own", what: "launchd job com.vahpem.ve-own (/bin/zsh)",
             why: "found, not started by ccbridge by record: not stopped" }];
           const st = clone(ST); st.notrec = nr;
-          const t = await start("#/", st);
+          const t = await start("#/plans", st);
           const title = t.btn("Stop all").getAttribute("title");
           t.S.pv = { stopped: { jobs: [], panes: [], merge: [], vms: [], bg: [] }, errors: [], grace_min: 5, busy: [], notrec: nr };
           t.btn("Stop all").click(); await H.settle();
@@ -522,7 +522,7 @@ class ControlPage(unittest.TestCase):
         out = page("""
           const st = clone(ST); st.state = "stopping"; st.since = "2026-12-11T09:00:00+00:00"; st.waiting = [];
           st.stopping = %s; st.stopping.deadline_ts = clock / 1000 + 125;
-          const t = await start("#/", st);
+          const t = await start("#/plans", st);
           const a = [txt(t.ctl.childNodes[0]), t.btn("Stop all").disabled, t.btn("Restart").disabled, t.ctl.className,
             t.btn("Stop all").getAttribute("title"), t.btn("Restart").getAttribute("title")];
           const n = t.S.gets.length;
@@ -540,7 +540,7 @@ class ControlPage(unittest.TestCase):
         out = page("""
           const st = clone(ST); st.state = "stopping"; st.since = "2026-12-11T09:00:00+00:00"; st.waiting = [];
           st.stopping = %s; st.stopping.deadline_ts = clock / 1000 + 125;
-          const t = await start("#/", st);
+          const t = await start("#/plans", st);
           t.btn("Stop all").click(); await H.settle();
           const body = txt(t.dlg().byClass("ctlbody")[0]);
           const btns = t.dlg().findAll((e) => e.tagName === "BUTTON").map(txt);
@@ -554,7 +554,7 @@ class ControlPage(unittest.TestCase):
 
     def test_control_dialog_safe_results_stopping_and_cancelled(self):
         out = page("""
-          const t = await start("#/");
+          const t = await start("#/plans");
           t.btn("Stop all").click(); await H.settle();
           t.S.fail = { status: 200, body: { stopped: { jobs: [], panes: [{ repo: "/Users/ve/ccbridge", pane: 1 }], merge: [], vms: [], bg: [] },
             errors: [], stopping: Object.assign(%s, { deadline_ts: clock / 1000 + 300 }) } };

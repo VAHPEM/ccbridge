@@ -66,13 +66,13 @@ class TermStatic(unittest.TestCase):
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
-                                                  "/web/eureka_tab.js", "/web/overview_tab.js"])
+                                                  "/web/eureka_tab.js", "/web/machine.js", "/web/machine.css"])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/logs.css", "/web/eureka_tab.css", "/web/overview_tab.css", "/web/mobile.css",
-                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png", "/web/logs.js"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
+                         sorted(["/web/board.css", "/web/eureka_tab.css", "/web/shell.css", "/web/mobile.css",
+                                 "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
         css = read("board.css")
@@ -133,17 +133,20 @@ class TabRoute(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return {home, termBefore, term, picked, repo: t.$("nav").childNodes.map((a) => txt(a.childNodes[1]))};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on"], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", ""], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])
+        def rail(on):
+            return [[n + ("2" if n == "Plans" else ""), "#/" + ("" if n == "Home" else n.lower()), "rl on" if n == on else "rl"]
+                    for n in ("Home", "Plans", "Terminal", "Eureka", "Map", "Machine")]
+        self.assertEqual(out["home"], rail("Plans"))
         self.assertEqual(out["termBefore"], [])                       # nothing terminal runs on the board routes
-        self.assertEqual(out["term"], [["Repositories7", "#/", ""], ["Overview2", "#/overview", "hot"], ["Terminal", "#/terminal", "on"], ["Eureka", "#/eureka", ""], ["Log", "#/logs", ""]])  # no count
-        self.assertEqual(out["picked"][2], ["Terminal", "#/terminal/mast", "on"])   # the tab keeps the last repo
-        self.assertEqual(out["repo"], ["Repositories", "Overview", "Terminal", "Eureka", "Log"])    # repo pages keep the global row (FP)
+        self.assertEqual(out["term"], rail("Terminal"))              # no count
+        self.assertEqual(out["picked"][2], ["Terminal", "#/terminal/mast", "rl on"])   # the tab keeps the last repo
+        self.assertEqual(out["repo"], ["Home", "Plans", "Terminal", "Eureka", "Map", "Machine"])    # repo pages keep the global row (FP)
 
     def test_route_parse_serialize(self):
         out = run_node("""
           const P = (h) => { const r = B.parseRoute(h); return [r.view, r.term, B.routeHash(r)]; };
           return ["#/terminal", "#/terminal/", "#/terminal/mast", "#/terminal/my%20repo", "#/terminal/..",
-                  "#/terminal/a%2Fb", "#/terminal/%E0%A4%A", "#/terminal/a/b", "#/terminal?q=x", "#/", "#/r/mast"].map(P);
+                  "#/terminal/a%2Fb", "#/terminal/%E0%A4%A", "#/terminal/a/b", "#/terminal?q=x", "#/plans", "#/r/mast"].map(P);
         """)
         self.assertEqual(out[0], ["terminal", None, "#/terminal"])
         self.assertEqual(out[1], ["terminal", None, "#/terminal"])
@@ -154,7 +157,7 @@ class TabRoute(unittest.TestCase):
         self.assertEqual(out[6], ["terminal", None, "#/terminal"])
         self.assertEqual(out[7][0], "home")
         self.assertEqual(out[8], ["terminal", None, "#/terminal"])
-        self.assertEqual(out[9], ["home", None, "#/"])
+        self.assertEqual(out[9], ["plans", None, "#/plans"])
         self.assertEqual(out[10], ["repo", None, "#/r/mast"])
 
     def test_route_back_forward_reload_keep_selection(self):
@@ -184,7 +187,7 @@ class TabRoute(unittest.TestCase):
           const t = await H.boot({shell: true, hash: "#/terminal/mast"});
           await t.openAll();
           const live = t.WS.live().length;
-          await t.go("#/");
+          await t.go("#/plans");
           const home = {cls: t.page().className, term: t.page().byClass("term").length, repos: t.page().byClass("repo").length,
                         live: t.WS.live().length, ro: t.RO.all.every((o) => o.off), disposed: t.xt().every((x) => x.disposed),
                         filter: t.$("filter").className};
@@ -303,7 +306,7 @@ class Sidebar(unittest.TestCase):
 
     def test_sidebar_repos_error_retries(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.down = true;
           await t.go("#/terminal");
           const err = txt(t.page().byClass("tlist")[0]);
@@ -399,7 +402,7 @@ class Panes(unittest.TestCase):
 
     def test_pane_start_failure_shows_message(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.fail["/api/term/start"] = "spawn failed";
           await t.go("#/terminal/mast");
           const c = t.cards()[0];
@@ -627,7 +630,7 @@ class SplitLayout(unittest.TestCase):
         could hand out a number the server still knows (pane 2, exited)."""
         out = run_node("""
           const p = (s, c) => ({state: s, exit_code: c === undefined ? null : c});
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           t.ts.panes.mast = [p("running"), p("running"), p("exited", 3)];
           t.ts.holdPanes = true;
           await t.go("#/terminal/mast");
@@ -797,7 +800,7 @@ class ClaudePanes(unittest.TestCase):
           const t = await H.boot({hash: "#/terminal/mast"});
           await t.openAll();
           const before = t.timers.delays().filter((v) => v === T.POLL_MS || v === 15000).length;
-          await t.go("#/");
+          await t.go("#/plans");
           const n = t.ts.log.length;
           await t.timers.fire(); await t.timers.fire();
           return {before, after: t.timers.delays().filter((v) => v === 15000).length,
@@ -882,7 +885,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_switch_while_starting(self):
         out = run_node("""
-          const t = await H.boot({hash: "#/"});
+          const t = await H.boot({hash: "#/plans"});
           t.ts.hold = true;                                       // start answers wait
           await t.go("#/terminal/mast");
           const held = t.ts.waiters.length;
@@ -898,7 +901,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_switch_while_reading_panes(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           t.ts.holdPanes = true;                                  // GET /api/term/panes answers wait
           await t.go("#/terminal/mast");
           await t.go("#/terminal/labhand");
@@ -912,7 +915,7 @@ class Protocol(unittest.TestCase):
 
     def test_protocol_403_refetches_token(self):
         out = run_node("""
-          const t = await H.boot({shell: true, hash: "#/"});
+          const t = await H.boot({shell: true, hash: "#/plans"});
           await t.go("#/terminal");                               // token fetched (the locked probe)
           t.ts.token = H.TOKEN2;                                  // ... a new server start in between
           await t.go("#/terminal/mast");
@@ -997,7 +1000,7 @@ class Reconnect(unittest.TestCase):
           await t.timers.fire();
           const afterExit = [t.WS.all.length, txt(t.cards()[1].byClass("tst")[0])];
           t.WS.all[1].drop();                                     // a drop, then the user leaves before the retry
-          await t.go("#/");
+          await t.go("#/plans");
           const board = (v) => v === 2500 || v === 1000;          // the board's poll (1 s on home with running runs); a retry here is 500
           const left = t.timers.delays().filter((v) => !board(v) && v !== 0);
           await t.timers.fire(); await t.timers.fire();
@@ -1020,7 +1023,7 @@ class Fallback(unittest.TestCase):
                      ws: t.WS.all.length, assets: t.assets};
           t.btn(c[0], "Stop").click(); await t.settle();
           r.stopped = txt(c[0].byClass("tst")[0]);
-          await t.go("#/");
+          await t.go("#/plans");
           r.home = [t.page().className, t.page().byClass("repo").length];
           return r;
         """)
@@ -1040,7 +1043,7 @@ class Fallback(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return [msg, t.page().className, t.$("nav").childNodes.map(txt)[0]];
         """)
-        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Repositories7"])
+        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Home"])
 
     def test_fallback_adapter_documented_api(self):
         out = run_node("""
@@ -1376,7 +1379,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertTrue(out["href"].startswith("#/r/ccbridge/run/"))
         self.assertEqual(out["hash"], out["href"])
         self.assertIsNone(out["closed"])
-        self.assertEqual(out["tab"], ["on", "hot", "", "", ""])                     # Repositories selected
+        self.assertEqual(out["tab"], ["rl", "rl on", "rl", "rl", "rl", "rl"])       # Plans selected
 
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """
@@ -1505,7 +1508,7 @@ class RepoIdleBadge(unittest.TestCase):
           t.ts.quiet = {ccbridge: null, mast: {kind: "waiting", since: 6, open_tasks: 1}};
           await t.timers.fire();
           const fewer = look();
-          await t.go("#/");
+          await t.go("#/plans");
           t.ts.quiet = {};
           await t.timers.fire();
           const home = t.doc.title;

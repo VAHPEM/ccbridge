@@ -7,6 +7,7 @@ GET /api/run/<id>.json   <beacon_runs>/<id>/graph.json unchanged (beacon writes 
                          413 with a JSON error above `webread.JSON_MAX`); a plan with decision markers: plus
                          `ccbridge_decisions` (`plan_graph`)
 GET /api/eureka.json     goals, REQs, ideas (`webeureka.eureka_doc`, docs/design/EUREKA.md Board plan)
+GET /api/home.json       what Home shows: plans, needs you, just finished, lanes, queue (`boardfacts.home`)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
                          every other path under /web/vendor/ is 404
@@ -89,12 +90,12 @@ def eureka_body(root):
     return _stable_body("eureka", doc, lambda: now)
 
 
-def overview_body(_root=None):
-    """overview.json (docs/overview.md "Contract: feed"), encoded; the same bytes (ETag) while its content holds."""
-    from . import overview_feed           # late: it reads the stores runs.json reads
-    doc = dict(overview_feed.build())
+def home_body(root):
+    """home.json (`boardfacts.home`), encoded; the same bytes (ETag) while its content holds."""
+    from . import boardfacts              # late: it reads the runs.json document this module builds
+    doc = boardfacts.home(root)
     now = doc["generated"]
-    return _stable_body("overview", doc, lambda: now)
+    return _stable_body("home", doc, lambda: now)
 
 
 def contained(root, *parts):
@@ -327,12 +328,12 @@ def route(h, head=False):
     -> True when answered, False for every other path (served as static beacon_runs)."""
     path = h.path.split("?", 1)[0].split("#", 1)[0]
     root, web = h.directory, getattr(h, "web_dir", None) or str(DEFAULT_WEB)
-    if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json", "/api/overview.json"):
+    if path in ("/api/runs.json", "/api/runs-delta.json", "/api/eureka.json", "/api/home.json"):
         try:
             if path == "/api/runs-delta.json":
                 body, st = delta_body(root, h.path.partition("?")[2].partition("#")[0]), 200
             else:
-                body, st = {"/api/runs.json": runs_body, "/api/eureka.json": eureka_body}.get(path, overview_body)(root), 200
+                body, st = {"/api/runs.json": runs_body, "/api/eureka.json": eureka_body}.get(path, home_body)(root), 200
         except Exception as e:  # noqa: BLE001 - never a traceback page: the board shows the error
             body, st = json.dumps({"error": f"{path[5:]} failed: {type(e).__name__}"}).encode(), 500
         _send(h, st, body, JSON_TYPE, (), head)

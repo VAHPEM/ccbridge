@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from ccbridge import cli, config, logorch, orch_base, orch_comm, orch_ident, orch_plans, overview_relay, proctree
+from ccbridge import cli, config, orch_base, orch_comm, orch_ident, orch_plans, overview_relay, proctree
 from ccbridge.orch_base import OrchestratorError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -102,8 +102,6 @@ class TestOverviewRelayMarked:
         assert m["ve_relay"]["via"] == "overview" and m["ve_relay"]["turn"].startswith("00000000-")
         assert stored()[-1]["ve_relay"] == m["ve_relay"]
         assert orch_comm.line_of(m).startswith("Ve via Overview: please pause")
-        row = logorch.row(json.dumps(stored()[-1]).encode())
-        assert row["text"].startswith("Ve via Overview: please pause")
 
     def test_typed_turn_with_a_reminder_span_still_marked(self, home):
         write(home, entry(f"{WORDS}\n<system-reminder>context</system-reminder>"))
@@ -240,7 +238,6 @@ class TestOverviewRelayRecheck:
         with open(config.orch_dir() / "messages.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(forged) + "\n")
         assert orch_comm.line_of(forged).startswith("msg overview -> you: ")
-        assert not logorch.row(json.dumps(forged).encode())["text"].startswith("Ve via")
         orch_ident.set_as("app:beta")
         assert [m["ve_marked"] for m in orch_comm.inbox("app:beta", peek=True)] == [False]   # stored flag replaced
 

@@ -4,8 +4,8 @@
 const fs = require("fs");
 const path = require("path");
 
-const IDS = ["crumb", "nav", "dev", "ctl", "filter", "banner", "page"];
-const ATTR_OK = /^(class|id|role|title|href|type|value|data-k|data-fixed|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint)$/;
+const IDS = ["crumb", "nav", "tools", "dev", "ctl", "filter", "banner", "page"];
+const ATTR_OK = /^(class|id|role|title|href|type|value|data-k|data-fixed|aria-label|aria-hidden|aria-expanded|aria-current|aria-selected|aria-haspopup|aria-modal|tabindex|disabled|placeholder|autocomplete|autocapitalize|spellcheck|enterkeyhint|aria-pressed|aria-controls|aria-activedescendant|viewBox|preserveAspectRatio|d)$/;
 
 /** Like the browser's NodeList: indexable, length, forEach, iterable; no map / filter. */
 class NodeList {
@@ -32,6 +32,7 @@ class El {
   constructor(tag, doc) {
     this.nodeType = 1; this.tagName = tag.toUpperCase(); this.doc = doc; this.childNodes = []; this.parentNode = null;
     this.attrs = {}; this.listeners = {}; this.scrollTop = 0; this.scrollLeft = 0; this._value = ""; this._open = false;
+    this.style = { setProperty(k, v) { this[k] = String(v); } };
   }
   _m() { if (connected(this)) this.doc.mutations++; }
   get value() {
@@ -91,6 +92,8 @@ class El {
   }
   click() { return this.dispatch("click"); }
   focus() { this.doc.activeElement = this; }
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
+  getBoundingClientRect() { return { left: 100, top: 0, width: 1000, height: 100 }; }
   blur() { if (this.doc.activeElement === this) this.doc.activeElement = null; }
   scrollIntoView() {
     let n = this; while (n.parentNode) n = n.parentNode;
@@ -112,6 +115,7 @@ function makeDoc() {
   const doc = { title: "", hidden: false, listeners: {}, scrolled: [], activeElement: null, readyState: "complete", mutations: 0 };
   doc.body = new El("body", doc);
   doc.createElement = (t) => new El(t, doc);
+  doc.createElementNS = (ns, t) => new El(t, doc);
   for (const id of IDS) {
     const e = new El(id === "filter" ? "input" : "div", doc);
     e.attrs.id = id;
@@ -241,13 +245,15 @@ async function boot(opts) {
     "/api/run/t1127-090533-ccbridge-run-board-page.json": { status: 200, body: fixture("task_graph.json") },
   };
   const doc = makeDoc();
-  const win = makeWin(opts.hash);
+  doc.hidden = !!opts.hidden;                          // opened in a background tab
+  if (opts.home) { const f = new El("div", doc); f.attrs.id = "found"; doc.body.append(f); }   // the search list
+  const win = makeWin(opts.hash === undefined ? "#/plans" : opts.hash);
   const srv = makeServer(routes);
   const timers = makeTimers();
   const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
   if (opts.setup) opts.setup(srv, runs);
   const app = board.createApp({ document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), logs: opts.logs, control: opts.control });
+    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, loadMachine: opts.loadMachine });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);

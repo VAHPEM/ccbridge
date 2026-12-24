@@ -2,8 +2,7 @@
 """Eureka panes named by owner and REQ (Ve, 11 Dec 2026: "các eureka chưa được đặt tên"): `eureka_names.name` is the
 one function ("Eureka <owner> · REQ-<n>: <title>", "· ✓ REQ-<n>: <title>" once it finished one, "Eureka <owner>"),
 the name follows req take / result / fail and the owner's plans on the next poll at no file read when nothing
-changed, and every site carries it: the Terminal pane API (`termpoll`), the Log tab (`logwho.orch_display`, the who
-table), Stop all / Restart all (`stopall_parts.public` / `stopall.status`), the Eureka tab rows (`webterm_eurekas`).
+changed, and every site carries it: the Terminal pane API (`termpoll`), Stop all / Restart all (`stopall_parts.public` / `stopall.status`), the Eureka tab rows (`webterm_eurekas`).
 Temporary CCBRIDGE_HOME only: no pane is started."""
 import builtins
 import contextlib
@@ -15,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ccbridge import eureka_names, eureka_store, jobs, logwho, names, names_store, orch_ident, stopall, \
+from ccbridge import eureka_names, eureka_store, jobs, names, names_store, orch_ident, stopall, \
     stopall_parts, tasks, termctx, termidle, termpoll, termscan, termsess, termwait, webterm_eurekas
 
 Q = ("Re-filing of REQ-22 (canceled 10 Dec 07:39 only because its budget ran out before the second run), "
@@ -40,8 +39,6 @@ class Base(unittest.TestCase):
         names_store._roots.clear()
         eureka_names.forget()
         self.addCleanup(eureka_names.forget)
-        logwho.forget()
-        self.addCleanup(logwho.forget)
         self.repo = self.tmp / "ccbridge"
         (self.repo / ".git").mkdir(parents=True)
         self.other = self.tmp / "mast"
@@ -280,22 +277,6 @@ class Sites(Base):
         self.assertEqual(got["k2"][0]["label"], "Eureka mast")
         self.assertNotIn("label", got["gone"][0])                          # no path known: "pane 7"
         self.assertEqual(panes["waiting"]["k1"][1]["label"], "Eureka ccbridge · REQ-1: shared work")
-
-    def test_eureka_names_sites_log_who_table_and_threads(self):
-        self.req(None, "working", title="shared work")
-        self.plan("plan of p1", "ccbridge/p1")
-        self.assertEqual(logwho.orch_display("ccbridge/eureka"), "Eureka ccbridge · REQ-1: shared work")
-        self.assertEqual(logwho.orch_display("ccbridge/eureka", repo=True), "Eureka ccbridge · REQ-1: shared work")
-        self.assertEqual(logwho.orch_display("ccbridge/p1"), "P1: plan of p1")          # plan pane: unchanged
-        self.assertEqual(logwho.orch_display("ccbridge/p2"), "ccbridge · pane 2")
-        rows = [{"identity": "ccbridge/eureka", "repo": str(self.repo), "repos": [], "alive": True, "last_seen": 0,
-                 "status": "", "plans": [], "waits": []}]
-        from ccbridge import orch_aware
-        with mock.patch.object(orch_aware, "who", lambda now=None: rows):
-            table = logwho.who_table(now=100)
-        self.assertEqual(table[0]["name"], "Eureka · ccbridge")
-        from ccbridge import logorch
-        self.assertIs(logorch.logwho.orch_display, logwho.orch_display)   # threads name people through this seam
 
     def test_eureka_names_sites_stop_all_restart_all_lists(self):
         self.plan("plan of p1", "ccbridge/p1")

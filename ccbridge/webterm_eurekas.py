@@ -241,10 +241,8 @@ def route(h, method):
 
 def ws_pane(h, key, pane_s):
     """The WebSocket's pane: `webterm.pane_of` (digits 0..7) or an `e:<owner>` pid that is valid and listed by
-    `eureka_ids.live(key, its repo path)`, or "ov" under the Overview pane's key (`overview_ids`); None otherwise (400)."""
-    from . import overview_ids, webterm
-    if pane_s == overview_ids.PID:
-        return pane_s if key == overview_ids.key() else None
+    `eureka_ids.live(key, its repo path)`; None otherwise (400)."""
+    from . import webterm
     if not eureka_ids.is_owned(pane_s):
         return webterm.pane_of(pane_s)
     rp = webterm.repo_path(h, key)

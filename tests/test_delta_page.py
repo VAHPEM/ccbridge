@@ -39,10 +39,10 @@ const boot = (doc, hash, extra) => {
     ["/api/run/" + PAGE + ".json"]: {status: 200, body: H.fixture("task_graph.json")}}, extra || {});
   return H.boot({hash, routes});
 };
-const VIEWS = ["#/", "#/r/ccbridge", "#/r/mast", "#/r/ccbridge?tab=needs", "#/r/ccbridge?tab=plans", "#/r/ccbridge?side=claude",
+const VIEWS = ["#/plans", "#/r/ccbridge", "#/r/mast", "#/r/ccbridge?tab=needs", "#/r/ccbridge?tab=plans", "#/r/ccbridge?side=claude",
   "#/r/ccbridge/run/" + PAGE, "#/r/ccbridge/run/" + PAGE + "/timeline", "#/r/ccbridge/run/t9-gone", "#/r/mast/run/t1-cross-a",
   "#/r/ccbridge/plan/" + PLAN, "#/r/ccbridge/plan/" + PLAN + "/tasks", "#/r/ccbridge/plan/" + PLAN + "/checklist",
-  "#/r/mast/plan/t1127-084800-plan-publish-mast", "#/logs"];
+  "#/r/mast/plan/t1127-084800-plan-publish-mast", "#/"];
 const shot = (t) => [t.doc.title, ...["crumb", "nav", "page"].map((i) => dump(t.$(i))),
   ...t.doc.body.byClass("dlgbk").map(dump)].join("\\n");
 const dump = (e) => (e.nodeType === 3 ? e.nodeValue : "<" + e.tagName + " " + JSON.stringify(e.attrs) + ">" + e.childNodes.map(dump).join("") + "</>");
@@ -116,13 +116,13 @@ class DeltaPage(unittest.TestCase):
           return {stale, skipped};
         """)
         self.assertEqual(out["stale"], [])
-        for view in ("#/", "#/r/ccbridge", "#/r/ccbridge/run/" + PAGE, "#/r/ccbridge/plan/" + PLAN, "#/logs"):
+        for view in ("#/plans", "#/r/ccbridge", "#/r/ccbridge/run/" + PAGE, "#/r/ccbridge/plan/" + PLAN, "#/"):
             self.assertGreater(out["skipped"][view], 0, view)          # and it does save renders
 
     def test_delta_page_shown_now_with_a_dialog(self):
         out = self.run_js("""
           const stale = [];
-          for (const [h, pick] of [["#/", "tk:repo:ccbridge"], ["#/r/ccbridge", "tk:run:" + PAGE], ["#/", "tk:u7:mast"]]) {
+          for (const [h, pick] of [["#/plans", "tk:repo:ccbridge"], ["#/r/ccbridge", "tk:run:" + PAGE], ["#/plans", "tk:u7:mast"]]) {
             const d = base();
             const t = await boot(d, h);
             await t.timers.fire();
@@ -138,10 +138,10 @@ class DeltaPage(unittest.TestCase):
 
     def test_delta_page_relative_times_move_on(self):
         out = self.run_js("""
-          const t = await boot(base(), "#/");
+          const t = await boot(base(), "#/plans");
           let now = t.NOW;
           const u = await (async () => {
-            const doc = H.makeDoc(), win = H.makeWin("#/"), srv = H.makeServer(t.routes), timers = H.makeTimers();
+            const doc = H.makeDoc(), win = H.makeWin("#/plans"), srv = H.makeServer(t.routes), timers = H.makeTimers();
             const a = H.board.createApp({document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
               clearTimeout: timers.clearTimeout, now: () => now});
             a.start(); await H.settle();
@@ -208,7 +208,7 @@ class DeltaPage(unittest.TestCase):
 
     def test_delta_page_asks_for_changes_since_what_it_holds(self):
         out = self.run_js("""
-          const t = await boot(base(), "#/");
+          const t = await boot(base(), "#/plans");
           const first = t.srv.log[0];
           const v = t.app.state.held.version;
           const n = t.srv.log.length;
@@ -237,7 +237,7 @@ class DeltaPage(unittest.TestCase):
           const res = {};
           for (const name of Object.keys(bad)) {
             const d = base();
-            const t = await boot(d, "#/");
+            const t = await boot(d, "#/plans");
             const v = t.app.state.held.version;
             const next = clone(d); next.runs[0].title = "after the bad delta"; next.needs = [];
             t.routes["/api/runs.json"] = {status: 200, body: next};
@@ -247,7 +247,7 @@ class DeltaPage(unittest.TestCase):
             await t.timers.fire();
             const paths = t.srv.log.slice(n).map((l) => [l.path.split("?")[0] === "/api/runs-delta.json", l.path.includes("since"), !!l.inm])
               .filter((x) => x[0]).map((x) => x.slice(1));
-            const u = await boot(clone(next), "#/");
+            const u = await boot(clone(next), "#/plans");
             res[name] = [paths, shot(t) === shot(u), t.$("banner").className, t.app.state.held.version !== "bb"];
           }
           return res;
@@ -258,7 +258,7 @@ class DeltaPage(unittest.TestCase):
     def test_delta_page_failures_never_show_half(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(d, "#/");
+          const t = await boot(d, "#/plans");
           const v = t.app.state.held.version;
           const page = () => dump(t.$("page"));
           const p0 = page();
@@ -282,7 +282,7 @@ class DeltaPage(unittest.TestCase):
           delete t.routes["/api/runs-delta.json"];
           const next = clone(d); next.runs = []; next.repos = []; next.needs = [];
           await poll(t, next);
-          const u = await boot(clone(next), "#/");
+          const u = await boot(clone(next), "#/plans");
           res.empty = [dump(t.$("page")) === dump(u.$("page")), t.$("banner").className, t.app.state.runs.length];
           await poll(t, d);
           res.full = page() === p0;
@@ -298,7 +298,7 @@ class DeltaPage(unittest.TestCase):
     def test_delta_page_server_restart(self):
         out = self.run_js("""
           const d = base();
-          const t = await boot(d, "#/");
+          const t = await boot(d, "#/plans");
           const next = clone(d); next.runs[0].title = "since the restart";
           const v = t.app.state.held.version;
           t.routes["/api/runs-delta.json?since=" + v] = {status: 200, body: {version: "dd", doc: next}};
@@ -380,8 +380,8 @@ class DeltaPage(unittest.TestCase):
           d.runs.find((r) => r.id === PLAN).links.P1 = "t1-linked";
           const run = (n, id) => n.runs.find((r) => r.id === id);
           for (const [h, name, edit] of [
-            ["#/", "last run", (n) => { run(n, done[0].id).status = "abandoned"; }],
-            ["#/", "need run", (n) => { run(n, done[1].id).title = "renamed"; }],
+            ["#/plans", "last run", (n) => { run(n, done[0].id).status = "abandoned"; }],
+            ["#/plans", "need run", (n) => { run(n, done[1].id).title = "renamed"; }],
             ["#/r/ccbridge/plan/" + PLAN, "linked", (n) => { run(n, "t1-linked").title = "renamed"; }]]) {
             const t = await boot(clone(d), h);
             await t.timers.fire();

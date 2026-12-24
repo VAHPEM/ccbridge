@@ -209,7 +209,7 @@ const REPOS = [
 async function boot(opts) {
   opts = opts || {};
   const doc = W.makeDoc();
-  const win = W.makeWin(opts.hash);
+  const win = W.makeWin(opts.hash === undefined ? "#/plans" : opts.hash);
   win.location.host = "127.0.0.1:8765";
   Object.assign(win, opts.win || {});                      // opts.win: more of the browser (visualViewport, matchMedia)
   win.location.protocol = "http:";

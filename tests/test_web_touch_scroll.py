@@ -185,7 +185,7 @@ class Swipe(unittest.TestCase):
           const before = touchListeners();
           touch("touchstart", [[50, 100]]);
           const during = touchListeners();
-          await t.go("#/");
+          await t.go("#/plans");
           const after = touchListeners(), gone = x.disposed;
           touch("touchmove", [[50, 300]]);
           return [before, during, after, gone, dirs()];
@@ -196,7 +196,7 @@ class Swipe(unittest.TestCase):
         out = js("""
           swipe([50, 100], [50, 200], 5, 5); dirs();
           const on = t.timers.delays().includes(16);
-          await t.go("#/");
+          await t.go("#/plans");
           const off = t.timers.delays().includes(16);               // cancelled, not only harmless: a card can be mounted again
           for (let i = 0; i < 5; i++) await t.timers.fire();
           return [on, off, dirs()];
@@ -223,7 +223,7 @@ class Static(unittest.TestCase):
         src = {n: code_only(read(n)) for n in os.listdir(WEB) if n.endswith(".js")}
         self.assertEqual([n for n in src if re.search(r"\.create\(p\.body", src[n])], ["term_card.js"])   # the one mount
         self.assertIn("p.offTouch = A.touchScroll(p);", src["term_card.js"])
-        for n in ("term.js", "eureka_tab.js", "overview_tab.js"):
+        for n in ("term.js", "eureka_tab.js"):
             self.assertRegex(src[n], r"\bmount\(p, ad\)", n)
 
     def test_css_leaves_vertical_swipes_to_the_script(self):

@@ -13,7 +13,6 @@ HELP = """
   const hide = (t) => { t.doc.hidden = true; t.doc.dispatch("visibilitychange"); };
   const show = (t) => { t.doc.hidden = false; t.doc.dispatch("visibilitychange"); };
 """
-LOGS = "const L = require(%s);\n" % json.dumps(os.path.join(WEB, "logs.js"))
 
 
 @unittest.skipIf(NODE is None, "node not installed")
@@ -127,29 +126,6 @@ class Terminal(unittest.TestCase):
         """)
         self.assertEqual(out, {"after": [1, 1], "next": [2, 1], "hidden": 0, "shown": [4, 1],
                                "errors": ["injected", "injected"]})
-
-
-@unittest.skipIf(NODE is None, "node not installed")
-class Logs(unittest.TestCase):
-    def test_visibility_log_poll_pauses_and_resumes_at_once(self):
-        out = run_node(HELP + LOGS + """
-          let reads = 0;
-          const fetch = async () => { reads++; return { status: 200, text: async () => JSON.stringify({streams: []}) }; };
-          const t = await H.boot({hash: "#/", logs: {createLogs: (e) => L.createLogs(Object.assign({}, e, {fetch}))}});
-          await t.go("#/logs");
-          const open = reads;
-          hide(t);
-          for (let i = 0; i < 3; i++) await t.timers.fire();
-          await t.go("#/"); await t.go("#/logs");               // shown again while the page is hidden
-          const hidden = reads - open;
-          const timers = t.timers.delays();
-          show(t); await t.settle();
-          const back = reads - open;
-          const next = t.timers.delays().includes(15000);
-          await t.timers.fire();
-          return {open, hidden, timers, back, next, then: reads - open};
-        """)
-        self.assertEqual(out, {"open": 1, "hidden": 0, "timers": [], "back": 1, "next": True, "then": 2})
 
 
 if __name__ == "__main__":

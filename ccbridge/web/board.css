@@ -9,21 +9,17 @@
 --fg:#1f2328;--mu:#59636e;--ac:#0969da;--ok:#1a7f37;--run:#9a6700;--bad:#cf222e;--need:#8250df;--needfg:#8250df;
 --hover:#f3f4f6;--on:#eaeef2;--btn:#f6f8fa;--logfg:#1f2328;--lineno:#8c959f;--spark:#2da44e88;--lbl:#ddf4ff;--tsel:#0969da40;--tcyan:#1b7c83;color-scheme:light}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--f);min-width:800px}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 var(--f)}
 a{color:var(--ac);text-decoration:none}a:hover{text-decoration:underline}
 :focus-visible{outline:2px solid var(--ac);outline-offset:-2px}
 .hidden{display:none !important}
 .top{background:var(--inset);border-bottom:1px solid var(--bd);padding:14px 32px 0}
-.topline{display:flex;align-items:center;gap:16px}
 .crumb{display:flex;align-items:center;gap:8px;font-size:16px;height:32px;flex:1;min-width:0}
 .crumb .o{color:var(--fg)}.crumb .s{color:var(--mu)}.crumb .b{font-weight:600}
 .crumb .pill{margin-left:8px;font-size:12px;border:1px solid var(--bd);border-radius:2em;padding:0 8px;color:var(--mu);
 white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .filter{width:260px;background:var(--bg);color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:5px 10px;font:14px var(--f)}
-.nav{display:flex;gap:4px;margin-top:10px}
-/* header: Stop all / Restart all (control.js) at the right of the tabs' line, and their dialog */
-.navline{display:flex;align-items:flex-end;gap:16px}.navline .nav{flex:1;min-width:0}
-.navbtn{display:none}   /* a phone's tabs menu (mobile.css) */
+/* header: Stop all / Restart all (control.js), and their dialog */
 .ctl{display:flex;align-items:center;gap:8px;padding-bottom:6px;font-size:12px}.ctlstate{color:var(--mu)}
 .ctl.stopped .ctlstate{color:var(--bad);font-weight:600}.ctl.paused .ctlstate{color:var(--fg);font-weight:600}.ctl.held .ctlstate{color:var(--mu);font-style:italic}
 .dev{position:relative;padding-bottom:6px;font-size:12px}.devwait .devtoggle{background:var(--bad);color:#fff;font-weight:600}
@@ -37,15 +33,14 @@ white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40ch}
 .ctllist{margin:4px 0 8px;padding-left:20px}.ctllist li{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.ctllist.ctlerr li,.ctllist.ctlwarn li{white-space:normal}.ctlmu{color:var(--mu)}.ctlerr{color:var(--bad)}.ctlwarn{color:var(--bad);opacity:.85}
 .ctlorph{list-style:none;padding-left:0}.ctlorphl{display:flex;gap:8px;align-items:baseline;cursor:pointer}
 .ctlrow{display:flex;gap:8px;justify-content:flex-end;margin-top:12px}.ctldanger{background:var(--bad);color:#fff}
-.nav a,.subnav a{display:flex;gap:8px;align-items:center;padding:8px 12px;color:var(--fg);border-bottom:2px solid transparent}
-.nav a:hover,.subnav a:hover{text-decoration:none;background:var(--hover);border-radius:6px 6px 0 0}
-.nav a.on,.subnav a.on{border-bottom-color:#f78166;font-weight:600}
-.nav a.hot .c{background:var(--run);color:var(--bg);font-weight:700}
-.nav .c,.subnav .c,.bh .c{background:var(--bd);border-radius:2em;padding:0 7px;font-size:12px;font-weight:500}
+.subnav a{display:flex;gap:8px;align-items:center;padding:8px 12px;color:var(--fg);border-bottom:2px solid transparent}
+.subnav a:hover{text-decoration:none;background:var(--hover);border-radius:6px 6px 0 0}
+.subnav a.on{border-bottom-color:#f78166;font-weight:600}
+.subnav .c,.bh .c{background:var(--bd);border-radius:2em;padding:0 7px;font-size:12px;font-weight:500}
 .subnav{display:flex;gap:4px;border-bottom:1px solid var(--bd);margin-bottom:16px}
 .banner{background:#f851491a;border-bottom:1px solid var(--bad);color:var(--bad);padding:6px 32px;font-size:13px}
-.page{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;padding:24px 32px;max-width:1440px}
-.dash{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;padding:24px 32px;max-width:1440px}
+.page{display:grid;grid-template-columns:260px minmax(0,1fr);gap:24px;padding:24px 32px}
+.dash{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:32px;padding:24px 32px}
 main{min-width:0}
 /* status icons, drawn in CSS (no inline SVG, no images) */
 .ico{display:inline-block;width:16px;height:16px;flex:none;border-radius:50%;position:relative;vertical-align:text-bottom}

@@ -115,7 +115,7 @@
       if (!rows.length) b.append(empty("No sessions in the last 7 days."));
       return b;
     }
-    function renderHome(page) {
+    function renderPlans(page) {
       page.className = "dash";
       const main = add(el("main"), titleRow(null, "Repositories"));
       const q = S.route.q;
@@ -311,6 +311,6 @@
       add(page, repoSide(r.project, r), main);
     }
 
-    Object.assign(A, { renderHome, repoSide, renderRepo });
+    Object.assign(A, { renderPlans, repoSide, renderRepo });
   });
 })();

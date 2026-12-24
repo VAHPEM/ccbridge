@@ -105,6 +105,8 @@ def _active(e):
 def _queue(bt):
     out = []
     for e in sorted(termrecord.read_record().values(), key=_active, reverse=True):
+        if e["pane"] == termrecord.OVERVIEW:        # its tab is gone: nothing on the board shows or stops that pane
+            continue
         state, why = classify(e, bt)
         out.append({"key": e["key"], "repo": e["repo"], "pane": e["pane"], "state": state or "pending",
                     "why": why, "watch": bool(e.get("watch")), "at": None})
@@ -131,7 +133,7 @@ def first_message(pane, bt, armed, mid, asked=None, owns=False):
     from . import termrestart
     when = _iso(bt)
     extra = " It was in the middle of a turn when the Mac went down." if mid else ""
-    if armed or pane == "ov":        # the Overview pane always re-arms its watch (resumed by `_claude`, as panes 1-6)
+    if armed:
         return termrestart.rearm(pane, f"the Mac restarted at {when}", asked) + extra
     head = f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same conversation."
     return (f"{head}{extra} Continue where you were." if mid else f"{head} Your open tasks' jobs may have been cut: "

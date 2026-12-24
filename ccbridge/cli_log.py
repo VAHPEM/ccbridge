@@ -28,14 +28,14 @@ def cmd_log(args):
 
 
 def add_parser(sub):
-    p = sub.add_parser("log", help="append one line to the board's Log tab (stream Claude) in plain English for a "
+    p = sub.add_parser("log", help="append one line to today's log file of the repo in plain English for a "
                        "reader who knows no internal ids: what happened and why it matters (a merge, a decision with "
                        "its reason, a problem and what was tried); never secrets or raw sample text. Workers may run it")
     p.add_argument("--repo", metavar="PATH", help="the repo (default: the git top level of the cwd; a worktree "
                    "maps to its main repo)")
     p.add_argument("--level", choices=logs.LEVELS, default="info")
     p.add_argument("--kind", choices=logs.KINDS, default="progress", help="what the line is (default: progress, "
-                   "hidden in the Log tab's default view; merge, decision, problem, milestone, needs-ve are shown)")
+                   "routine; merge, decision, problem, milestone, needs-ve are the notable ones)")
     p.add_argument("--source", default="claude", metavar="NAME", help="what wrote it (default: claude)")
     p.add_argument("-v", "--verbose", action="store_true", help="print the day file's path")
     p.add_argument("message", nargs="+", metavar="MESSAGE", help=f"the line: one sentence, at most {logs.MSG_CHARS} "

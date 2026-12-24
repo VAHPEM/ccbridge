@@ -290,7 +290,7 @@ EJS = """
   };
   /** The Terminal harness's board, plus /api/term/eurekas (t.eu.rows, version t.eu.v) and the restart POST. */
   async function boot(rows, opts) {
-    const t = await H.boot(Object.assign({hash: "#/"}, opts || {}));
+    const t = await H.boot(Object.assign({hash: "#/plans"}, opts || {}));
     t.eu = {rows, v: "0000000000000001", memory: {ok: true, why: "swap free 9000 MB"}};
     const inner = t.ts.handle;
     t.ts.handle = async (p, o) => {
@@ -351,13 +351,12 @@ class EurekaTabUI(unittest.TestCase):
           const routes = ["#/eureka", "#/eureka/mast", "#/eureka/a/b"].map((h) => { const r = B.parseRoute(h); return [r.view, r.eureka, B.routeHash(r)]; });
           return {home, on, picked, back, routes, gets: t.gets()};
         """)
-        self.assertEqual(out["home"], [["Repositories7", "#/", "on", "page"], ["Overview2", "#/overview", "hot", None],
-                                       ["Terminal", "#/terminal", "", None],
-                                       ["Eureka", "#/eureka", "", None], ["Log", "#/logs", "", None]])
-        self.assertEqual(out["on"][3], ["Eureka3", "#/eureka", "on", "page"])      # 3 live: carol waits for her open
-        self.assertEqual(out["on"][0][2:], ["", None])
-        self.assertEqual(out["picked"], [["Eureka3", "#/eureka/mast", "on", "page"], "mast"])
-        self.assertEqual(out["back"], ["Eureka3", "#/eureka/mast", "", None])       # the tab keeps the last repo
+        self.assertEqual(out["home"], [["Home", "#/", "rl", None], ["Plans2", "#/plans", "rl on", "page"], ["Terminal", "#/terminal", "rl", None],
+                                ["Eureka", "#/eureka", "rl", None], ["Map", "#/map", "rl", None], ["Machine", "#/machine", "rl", None]])
+        self.assertEqual(out["on"][3], ["Eureka3", "#/eureka", "rl on", "page"])      # 3 live: carol waits for her open
+        self.assertEqual(out["on"][0][2:], ["rl", None])
+        self.assertEqual(out["picked"], [["Eureka3", "#/eureka/mast", "rl on", "page"], "mast"])
+        self.assertEqual(out["back"], ["Eureka3", "#/eureka/mast", "rl", None])       # the tab keeps the last repo
         self.assertEqual(out["routes"], [["eureka", None, "#/eureka"], ["eureka", "mast", "#/eureka/mast"], ["home", None, "#/"]])
 
     def test_asleep_label_card_says_asleep_only_by_the_flag(self):

@@ -93,59 +93,6 @@ def gather(now=None, keep=None):
     return out
 
 
-def _merge_places():
-    """{task id: (queue name, place)}: 1 = next in its queue, 0 = merging now."""
-    out = {}
-    for n in mergeq.names():
-        st = mergeq.read(n)
-        for i, e in enumerate([e for e in st.get("queue") or () if isinstance(e, dict) and e.get("task")]):
-            out.setdefault(e["task"], (n, i + 1))
-        b = st.get("running") or {}
-        for tid in (b.get("tasks") or [e.get("task") for e in b.get("entries") or () if isinstance(e, dict)]):
-            if tid:
-                out[tid] = (n, 0)
-    return out
-
-
-def _questions(t):
-    """Open questions in the task's beacon run (its graph.json, the board's cached reader); 0 when none / unknown."""
-    from . import webread                     # here: the board's reader, cached by the file's stat
-    run = t.data.get("beacon_" + "run") if t is not None else None
-    g = webread.read_graph(os.path.join(run, "graph.json")) if isinstance(run, str) and run else None
-    return len(g.get("questions") or ()) if isinstance(g, dict) else 0
-
-
-def who(now=None):
-    """The Log tab's "who is doing what" rows (`logwho.who_table` words them): `gather`'s identity, repo(s), alive,
-    last seen, status line and open plans ({"id", "state"}), plus `waits`: per queued task {"task", "what": "hold",
-    "hold"} (a hold another task has or is first in line for) or {"task", "what": "slot"} (no hold in the way: a job
-    slot), per merge-queue entry {"task", "what": "merge", "queue", "pos"} (1 = next, 0 = merging now), per open
-    task or plan with open questions {"task", "what": "question", "count"}. Read-only."""
-    k = {}
-    entries = gather(now, keep=k)
-    places = _merge_places()
-    out = []
-    for e in entries:
-        waits = []
-        for tid in e["queued"]:
-            t = k["tasks"].get(tid)
-            bl = resources.blockers(tid, resources.task_holds(t), k["held"], k["queued"]) if t is not None else []
-            waits += [{"task": tid, "what": "hold", "hold": r} for r in sorted({b[0] for b in bl})] \
-                or [{"task": tid, "what": "slot"}]
-        for m in e["merge"]:
-            if m["task"] in places:
-                q, pos = places[m["task"]]
-                waits.append({"task": m["task"], "what": "merge", "queue": q, "pos": pos})
-        for item in e["plans"] + e["tasks"]:
-            n = _questions(k["tasks"].get(item["id"]))
-            if n:
-                waits.append({"task": item["id"], "what": "question", "count": n})
-        out.append({"identity": e["identity"], "repo": e["repo"], "repos": e["repos"], "alive": e["alive"],
-                    "last_seen": e["last_seen"], "status": e["status"], "status_ts": e["status_ts"],
-                    "plans": [{"id": p["id"], "state": p["state"]} for p in e["plans"]], "waits": waits})
-    return out
-
-
 def owner_of(t):
     """Who `t` is listed under: its `owner`; else a plan's derived owner (`legacy-unknown` when none), a task's or
     review's plan owner (`effective_owner`). None: nobody."""

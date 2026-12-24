@@ -91,7 +91,7 @@ def cmd_overview_watch(args):
 
 
 def cmd_overview_restart(args):
-    """The Overview tab's Restart from the CLI: a NEW conversation (overview_pane.server_restart). Exit 2 + the text
+    """Restart of the Overview pane: a NEW conversation (overview_pane.server_restart). Exit 2 + the text
     when it is not open, Stop all holds, or one restart runs already."""
     orchestrator.refuse_inside_worker()     # it stops and starts a pane: the orchestrator's call
     try:

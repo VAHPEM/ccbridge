@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Reading the board's Log tab streams (read-only, bounded): "claude" (`ccbridge log`'s day files, logs.py) and
-"mast" (Mast audit logs, only through the Mast plugin's `log_*` hooks: absent or broken -> one row says so) and "orch"
-(messages between orchestrators, logorch.py).
+"""Reading the log streams (read-only, bounded): "claude" (`ccbridge log`'s day files, logs.py) and "mast" (Mast audit
+logs, only through the Mast plugin's `log_*` hooks: absent or broken -> one row says so). No page of the board shows
+them any more; the Mast plugin's repository reads them until the database replaces these files.
 
 Only tails are read: a page reads files backwards from a cursor, newest line first, at most `READ_MAX` bytes and
 `FILES_MAX` files per request, and stops at `WINDOW` matching lines, numbered into pages of `PAGE` (filters first;
@@ -20,8 +20,8 @@ import threading
 import time
 
 from . import config, logs, logwho, tasks, termalias, termctx
-from .logfile import LINE_MAX, _open, _size, count_lines, read_back  # noqa: F401  (logorch, tests)
-from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin and logorch)
+from .logfile import LINE_MAX, _open, _size, count_lines, read_back  # noqa: F401  (re-exported)
+from .logrow import FIELD_MAX, NO_MAST, mast_hook, parsed, text  # noqa: F401  (re-exported for the Mast plugin)
 
 READ_MAX = 512 * 1024
 CHUNK = 128 * 1024
@@ -38,7 +38,7 @@ _split = {}                        # day file -> (signature, `_stretches`' answe
 TTL = 10.0                # seconds a value derived from the task.json files is kept at most (`kept`)
 _kept, _kept_lock = {}, threading.Lock()  # name -> (inputs' signature, made at (monotonic), value)
 MSG_MAX = 4400            # a message is at most logs.MAX_MSG bytes plus its cut mark
-STREAMS = ("claude", "mast", "orch")
+STREAMS = ("claude", "mast")
 SNAP_KEEP, _snaps, _snap_lock = 256, {}, threading.Lock()   # windows kept: token -> ((file id, end, skip), ...)
 
 
@@ -366,17 +366,13 @@ def matcher(stream, level="", by="", q=""):
     return match
 
 
-def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False, all_rows=False, thread="",
-          notices=False):
+def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False, all_rows=False):
     """Page `number` of the window at `cursor` of `stream` / `key` (newest first). `long`: include the "claude" lines
     whose message is over LONG_MAX characters (else counted in "hidden"; the files are only read). `all_rows`:
     include the "claude" progress lines (`logwho.progress`; else counted in "hidden_progress"). BadRequest for an
-    unknown stream or key, a bad cursor or a page number out of 1..WINDOW / PAGE. "orch" pages conversations, and
-    `thread` (only there) sends one of them whole, `notices` lists notice-only ones too (logorch.query)."""
+    unknown stream or key, a bad cursor or a page number out of 1..WINDOW / PAGE."""
     if not isinstance(number, int) or not 1 <= number <= WINDOW // PAGE:
         raise BadRequest("bad page")
-    if thread and stream != "orch":
-        raise BadRequest("bad thread")
     if stream == "claude":
         src = claude_views(key).get(key)
         if src is None:
@@ -394,9 +390,6 @@ def query(stream, key, cursor=None, level="", by="", q="", number=1, long=False,
             raise BadRequest("unknown repo")
         files = [(f, p, None) for f, p, _m in src["files"][:FILES_MAX]]
         parse = lambda raw: mast_hook("log_row", raw)[0] or {"bad": True, "text": NO_MAST}  # noqa: E731
-    elif stream == "orch":
-        from . import logorch                  # here: logorch reads through this module
-        return logorch.query(key, cursor, level, by, q, number=number, thread=thread, notices=notices)
     else:
         raise BadRequest("unknown stream")
     hide = None
@@ -438,6 +431,5 @@ def index():
         fresh = [(p, None) for _f, p, m in src["files"][:FILES_MAX] if datetime.date.fromtimestamp(m) == today]
         n, more = count(fresh)
         masts.append({"key": key, "name": src["name"], "today": n, "more": more})
-    from . import logorch
     return {"streams": [{"id": "claude", "name": "Claude", "repos": mine},
-                        {"id": "mast", "name": "Mast", "repos": masts}, logorch.index_entry()], "page": PAGE}
+                        {"id": "mast", "name": "Mast", "repos": masts}], "page": PAGE}

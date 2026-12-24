@@ -89,7 +89,7 @@ class TerminalRepoList(unittest.TestCase):
 class Dialogs(unittest.TestCase):
     def names(self, panes, waiting, key="stopped", act="Stop all"):
         return page("""
-          const t = await start("#/", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
+          const t = await start("#/plans", { state: "running", since: null, by: null, stopped: {}, waiting: %s });
           t.S.pv = { %s: { jobs: [], panes: %s, merge: [], vms: [] }, errors: [] };
           t.btn(%s).click(); await H.settle();
           const lis = t.dlg().findAll((e) => e.tagName === "LI").map((li) => [txt(li), li.getAttribute("title")]);

@@ -15,7 +15,7 @@
     const now = () => (env.now ? env.now() : Date.now());
     const S = {
       route: parseRoute(""), runs: [], byId: new Map(), repos: [], needs: [], handling: [], slots: { running: null, max: null }, termWaiting: null, termQuiet: null,
-      usage: { total_7d: null }, dlg: null, navOpen: false, lastTerm: null, lastLog: { stream: null, key: null },
+      usage: { total_7d: null }, dlg: null, lastTerm: null, homeName: "", homeSum: "", eurekaLive: 0, lastEureka: null,
       eureka: null, eurekaSig: "null",                // null: no endpoint (an older server) or no answer yet
       held: null,                                     // runs.json as the page holds it: {version, doc}
       quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,
@@ -306,12 +306,12 @@
       if (S.stopped || doc.hidden) return;
       S.timer = env.setTimeout(tick, delay === undefined ? pace() : delay);
     }
-    /** A board view polls sooner while a run runs (its job writes every few s; the Terminal and Log pages show no job
-        rows: 2.5 s) until `LIVE_QUIET` runs polls in a row found nothing new (a "running" no job writes to: back to
+    /** A board view polls sooner while a run runs (its job writes every few s; the Terminal page shows no job rows:
+        2.5 s) until `LIVE_QUIET` runs polls in a row found nothing new (a "running" no job writes to: back to
         2.5 s until runs.json changes again); a failure's backoff is never shortened. */
     function pace() {
       const v = S.route.view;
-      return nextDelay(S.errors, v !== "terminal" && v !== "logs" && S.quiet < LIVE_QUIET && S.runs.some(isRunning));
+      return nextDelay(S.errors, v !== "terminal" && S.quiet < LIVE_QUIET && S.runs.some(isRunning));
     }
     function pollSoon() { if (S.busy) S.again = true; else schedule(0); }
     function banner() {

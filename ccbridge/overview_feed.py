@@ -19,7 +19,7 @@ TEXT_MAX = 200
 KINDS = ("plan_started", "plan_finished", "step_closed", "merge_done", "merge_failed", "merge_conflict", "job_failed",
          "job_lost", "job_stalled", "req_done", "req_inconclusive", "needs_ve", "milestone")     # last 2: overview_logs
 SEVERE = ("merge_failed", "merge_conflict", "job_failed", "job_lost")
-NOTIFY = SEVERE + ("plan_finished",)
+NOTIFY = SEVERE                             # a plan's finish: plan_notice, with "needs you"
 WAKE_NOW, WAKE_BATCH = ("needs_ve",) + SEVERE, ("plan_finished", "step_closed", "milestone")   # the rest never wakes
 CLOSED = ("done", "abandoned")              # a plan step settled (orch_board "plan complete")
 REQ_OPEN = ("submitted", "working", "input_required")

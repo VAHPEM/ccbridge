@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""The Claude stream's default view (logread.query / weblogs): only important rows unless `all=1` (old kind-less
+"""The Claude stream's default view (logread.query): only important rows unless `all=1` (old kind-less
 rows and warn / error rows kept, progress hidden and counted in "hidden_progress"), paging and filters on the
 filtered set; every row's readable `who` (logwho) from the task dossier, cached per request."""
 import json
@@ -69,28 +69,6 @@ def test_log_important_filters_and_long(home, repo):
     assert out["hidden"] == 1 and out["hidden_progress"] == 1
     assert q(repo, long=True)["hidden_progress"] == 2
     assert q(repo, long=True, all_rows=True)["total"] == 4
-
-
-class TestLogImportantApi(ServerBase):
-    def setUp(self):
-        super().setUp()
-        put(self.repo, "merged", kind="merge")
-        put(self.repo, "chatter", kind="progress")
-        self.page = f"/api/term/logs/claude/{logs.repo_key(str(self.repo))}"
-
-    def get(self, path):
-        return self.req(path, "GET", headers={"Cookie": self.cookie})
-
-    def test_log_important_api_all_param(self):
-        st, _h, b = self.get(self.page)
-        doc = json.loads(b)
-        self.assertEqual((st, [r["msg"] for r in doc["lines"]], doc["hidden_progress"]), (200, ["merged"], 1))
-        st, _h, b = self.get(self.page + "?all=1")
-        self.assertEqual((st, len(json.loads(b)["lines"])), (200, 2))
-        st, _h, b = self.get(self.page + "?all=0&long=1")
-        self.assertEqual((st, len(json.loads(b)["lines"])), (200, 1))
-        for bad in ("?all=2", "?all=yes", "?all=1&all=11"):
-            self.assertEqual(self.get(self.page + bad)[0], 400, bad)
 
 
 def dossier(home, tid, **data):

@@ -198,80 +198,49 @@
     // ---- top bar
     /** A repo with runs, or one only the Token usage box knows (usage, no runs). */
     function usageRepo(project) { return S.repos.concat(S.usage.others || []).find((y) => y.project === project) || null; }
-    /** Running plans (the Overview tab's label): the feed's `running` once board.js read it, else from runs.json. */
-    function overviewCount() { return Number.isInteger(S.overviewRunning) ? S.overviewRunning : B.runningPlans(S.runs); }
-    // ---- a phone (mobile.css, <= 600 px): the tabs fold into one button on the title line, beside "ccbridge"; a tap
-    // opens them as a dropdown list (the same #nav, shown by its class `navopen`); choosing a tab, a tap outside or
-    // Escape closes it. Desktop: the button is hidden (board.css) and #nav is the row of tabs as before.
-    let navBtn = null;
-    /** Inside `box` (the node or one of its ancestors)? */
-    function within(n, box) { for (let i = 0; n && i < 64; i++, n = n.parentNode) if (n === box) return true; return false; }
-    function setNavOpen(on) {
-      S.navOpen = !!on;
-      setClass($("nav"), S.navOpen ? "nav navopen" : "nav");
-      if (navBtn) navBtn.setAttribute("aria-expanded", S.navOpen ? "true" : "false");
-    }
-    function paintNavMenu(name, needs) {
-      if (!navBtn) {
-        const crumbEl = $("crumb");
-        const line = crumbEl && crumbEl.parentNode;
-        if (!line) return;
-        navBtn = el("button", "navbtn");
-        navBtn.setAttribute("type", "button");
-        navBtn.setAttribute("aria-haspopup", "true");
-        const kids = line.childNodes;
-        line.insertBefore(navBtn, kids[Array.prototype.indexOf.call(kids, crumbEl) + 1] || null);   // right of the crumb
-        navBtn.addEventListener("click", () => setNavOpen(!S.navOpen));
-        // a tap outside (pointerdown: iOS sends no click for a tap on a plain element) or on one of the tabs closes it
-        doc.addEventListener("pointerdown", (e) => { if (S.navOpen && !within(e.target, navBtn) && !within(e.target, $("nav"))) setNavOpen(false); });
-        doc.addEventListener("click", (e) => { if (S.navOpen && within(e.target, $("nav"))) setNavOpen(false); });
-        setNavOpen(false);
+    /** Pages that read nothing of runs.json but the counts above them. */
+    const OWN = ["home", "eureka", "map", "machine"];
+    /** The rail: one link per page, in this order; a repo's, plan's and task's pages belong to Plans. */
+    const RAIL = [["home", "Home"], ["plans", "Plans"], ["terminal", "Terminal"], ["eureka", "Eureka"], ["map", "Map"], ["machine", "Machine"]];
+    function railOf(view) { return RAIL.some((x) => x[0] === view) ? view : "plans"; }
+    function renderRail(r) {
+      const on = railOf(r.view);
+      const nav = el("div");
+      // a count beside a label: what needs Ve on Plans, the panes that wait for him on Terminal, live Eurekas on Eureka
+      const counts = { plans: S.needs.length, terminal: S.termWaiting > 0 ? S.termWaiting : 0, eureka: S.eurekaLive };
+      const words = { plans: "need you", terminal: "wait for you", eureka: "run" };
+      const to = { terminal: { view: "terminal", term: S.lastTerm }, eureka: { view: "eureka", eureka: on === "eureka" ? r.eureka : S.lastEureka } };
+      for (const [view, label] of RAIL) {
+        const a = anchor(routeHash(to[view] || { view }), "rl" + (view === on ? " on" : ""));
+        const n = counts[view];
+        add(a, add(el("span", "ri ri-" + view)), el("span", null, label), n > 0 ? el("span", "c" + (view === "eureka" ? "" : " need"), String(n)) : null);
+        a.childNodes[0].setAttribute("aria-hidden", "true");
+        if (n > 0) a.setAttribute("title", n + " " + words[view]);
+        if (view === on) a.setAttribute("aria-current", "page");
+        nav.append(keyed(a, "tab:" + view));
       }
-      if (navBtn.textContent === name + (needs > 0 ? String(needs) : "") + " ▾") return;
-      navBtn.replaceChildren(...[el("span", "nbn", name), needs > 0 ? el("span", "c need", String(needs)) : null,
-        el("span", "nbv", " ▾")].filter(Boolean));
-      navBtn.setAttribute("title", needs > 0 ? needs + (needs === 1 ? " needs you" : " need you") : name);
+      morphKids($("nav"), nav);
     }
     function renderTop() {
       const r = S.route;
       const run = r.id ? S.byId.get(r.id) : null;
       const project = run ? run.project : r.project;
       const crumb = el("div");
-      if (!project) crumb.append(anchor("#/", "o b", "ccbridge"));
-      else {
+      if (project) {
         const repo = usageRepo(project);
         const path = repo ? repo.repo : (run ? run.repo : "");
-        add(crumb, anchor("#/", "s", "ccbridge"), el("span", "s", "/"), icon("i-repo"),
+        add(crumb, anchor("#/plans", "s", "Plans"), el("span", "s", "/"), icon("i-repo"),
           anchor(routeHash({ view: "repo", project }), "o b", project), path ? el("span", "pill", shortHome(path)) : null);
+      } else {
+        add(crumb, el("span", "o b", r.view === "home" ? S.homeName || "ccbridge" : RAIL.find((x) => x[0] === railOf(r.view))[1]),
+          r.view === "home" && S.homeSum ? el("span", "s csum", S.homeSum) : null);
       }
-      // one top row on every page (home, repo, plan, task): the repo's own views live in its left column
-      const nav = el("div");
-      const term = r.view === "terminal";
-      const logs = r.view === "logs";
-      const eur = r.view === "eureka";
-      const ov = r.view === "overview";
-      // a count on Repositories (its rows; the Terminal tab lists the same repos, less the missing-folder ones), on
-      // Overview (running plans across repos, always shown; `hot` from 2 on) and on Eureka (live Eurekas across repos,
-      // from the Eureka tab's own poll: S.eurekaLive; none before its first visit)
-      const repoTab = add(anchor("#/", term || logs || eur || ov ? "" : "on"), icon("i-repo"), el("span", null, "Repositories"), el("span", "c", String(S.repos.length)));
-      const nRun = overviewCount();
-      const ovTab = add(anchor("#/overview", (ov ? "on" : "") + (nRun >= 2 ? (ov ? " hot" : "hot") : "")), icon("i-overview"),
-        el("span", null, "Overview"), el("span", "c", String(nRun)));
-      ovTab.setAttribute("title", nRun + (nRun === 1 ? " plan runs" : " plans run") + " across repositories");
-      const termTab = add(anchor(routeHash({ view: "terminal", term: S.lastTerm }), term ? "on" : ""), icon("i-term"),
-        el("span", null, "Terminal"));
-      const eurTab = add(anchor(routeHash({ view: "eureka", eureka: eur ? r.eureka : S.lastEureka }), eur ? "on" : ""), icon("i-eureka"),
-        el("span", null, "Eureka"), S.eurekaLive > 0 ? el("span", "c", String(S.eurekaLive)) : null);
-      const logTab = add(anchor(routeHash(logs ? r : { view: "logs", logStream: S.lastLog.stream, logKey: S.lastLog.key }),
-        logs ? "on" : ""), icon("i-log"), el("span", null, "Log"));
-      (term ? termTab : logs ? logTab : eur ? eurTab : ov ? ovTab : repoTab).setAttribute("aria-current", "page");
-      add(nav, keyed(repoTab, "tab:repos"), keyed(ovTab, "tab:overview"), keyed(termTab, "tab:term"), keyed(eurTab, "tab:eureka"),
-        keyed(logTab, "tab:logs"));
       morphKids($("crumb"), crumb);
-      morphKids($("nav"), nav);
-      const name = term ? "Terminal" : logs ? "Log" : eur ? "Eureka" : ov ? "Overview" : "Repositories";
-      paintNavMenu(name, S.needs.length + (S.termWaiting > 0 ? S.termWaiting : 0));
-      setClass($("filter"), r.view === "home" || r.view === "repo" ? "filter" : "filter hidden");
+      renderRail(r);
+      const f = $("filter");
+      setClass(f, r.view === "home" || r.view === "plans" || r.view === "repo" ? "filter" : "filter hidden");
+      const ph = r.view === "home" ? "Find a plan, task or repository  (Ctrl K)" : "Filter  ( / )";
+      if (f.getAttribute("placeholder") !== ph) { f.setAttribute("placeholder", ph); f.setAttribute("aria-label", r.view === "home" ? "Find a plan, task or repository" : "filter"); }
       const t = tabTitle(S.needs, S.termWaiting, S.termQuiet);
       if (doc.title !== t) doc.title = t;
     }
@@ -305,10 +274,10 @@
       const projects = [r.project, run ? run.project : null].filter(Boolean);
       const out = [S.loaded, S.repos.length, S.needs.length, S.termWaiting, S.termQuiet, new Date(t).toDateString(),
         ...projects.map((p) => (usageRepo(p) || {}).repo),
-        ...(r.view === "home" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t)), overviewCount()];
-      if ((r.view === "logs" || r.view === "eureka" || r.view === "overview") && !S.dlg) return out;   // no runs.json read (own polls)
+        ...(r.view === "plans" ? S.repos : run ? [run] : []).map((x) => fmtAgo(x.updated, t))];
+      if (OWN.includes(r.view) && !S.dlg) return out;   // no runs.json read (own polls)
       const items = S.needs.concat(S.handling);
-      if (r.view === "home" && !S.dlg) {
+      if (r.view === "plans" && !S.dlg) {
         out.push(S.repos, S.needs, S.handling, S.slots, S.usage.others, S.usage.total_7d, S.usage.total_1h, S.usage.api);
         for (const x of S.repos) if (x.last_run) out.push(S.byId.get(x.last_run.id));
         for (const n of items) out.push(S.byId.get(n.run));
@@ -329,6 +298,6 @@
     }
 
     Object.assign(A, { shownNow, idTip, orphanChip, adoptHint, tokSpan, alertChip, needBadge, handlingByRun, runRow, box, empty, sideLink, titleRow,
-      needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop, setNavOpen });
+      needsLine, handlingLine, pager, runList, tabBar, breadcrumb, usageRepo, renderTop });
   });
 })();

@@ -61,7 +61,7 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
 | `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
 | `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` `eureka_sleep.py` | API |
-| `overview_ids.py` `overview_pane.py` `webterm_overview.py` | Overview pane |
+| `overview_ids.py` `overview_pane.py` | Overview pane |
 | `contract.py` | worker text |
 | `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |
 | `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, pane data |
@@ -75,9 +75,10 @@ tasks, ledger review, finish. `docs/ARCHITECTURE.md`: internals, invariants in f
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
 | `harness.py` | wired files; test snapshot filter |
 | `jobkill.py` / `jobstray.py` | job kill at stop/end; strays |
-| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` `logorch.py` `weblogs.py` | Log tab |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
-| `ccbridge/web/` | board, Terminal, Log: `logs.js` |
+| `boardfacts.py` `plan_notice.py` | Home's facts; plan notices |
+| `ccbridge/web/` | board; Home: `home.js`; Terminal |
 | `tests/` | fakes; `test_*.py` per area |
 | `docs/LESSONS.md` | traps: read before tests |
 

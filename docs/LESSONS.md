@@ -640,9 +640,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** `tests/conftest.py` turns `ccbridge/webwriter.py` (the background runs writer) OFF so a change shows at once; only `tests/test_runs_writer.py` turns it on. A harness copied from the suite times request builds, not what Ve's board does.
 - **Rule:** a harness measuring the board runs the server with the runs writer ON (the default).
 
-## A new module: CLAUDE.md map and byte limit
+## A new module: the file map and the size caps
 - **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
-- **Rule:** add the module to the map in the same change, tighten other lines to stay under the limit, and re-check after merging main.
+- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and in `docs/ARCHITECTURE.md` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.

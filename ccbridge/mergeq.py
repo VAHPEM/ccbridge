@@ -304,11 +304,11 @@ _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new
 
 def spawn(name):
     """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.mergeq_run <name>`; new session,
-    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker and no kill tag,
+    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker, kill tag or telemetry variable,
     so no pane's stop reaches it and `task finish`'s worker guard sees the orchestrator's own process."""
-    from . import ledgerio, termlaunch          # here: the board server imports this module without them
+    from . import ledgerio, termlaunch, traceon     # here: the board server imports this module without them
     drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + GUARDED)
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in traceon.clean(os.environ).items() if k not in drop}
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     d = qdir(name)
     pidf = d / "runner.pid"

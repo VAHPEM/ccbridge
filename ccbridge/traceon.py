@@ -1,9 +1,18 @@
 # -*- coding: utf-8 -*-
 """The switch of Claude Code's own telemetry: metrics to Prometheus (config `metrics_otlp_url`) and traces to Langfuse
-(`traces_otlp_url`), each "" = off. Both off, `otlp` and `tracetree` are not even imported and the environment of a job or
-pane is untouched. Used by the two that start sessions, `runner` and `ptyhost`, and by the
-board (`webruns`)."""
+(`traces_otlp_url`), each "" = off. Both off, `otlp` and `tracetree` are not even imported and `start` leaves the environment
+as it is; what a job or the merge runner inherited is gone before that (`clean`). Used by the two that start sessions,
+`runner` and `ptyhost`, and by the board (`webruns`)."""
 from . import config
+
+# what turns telemetry on, redirects it, puts text on spans or hangs them elsewhere, besides every OTEL_*
+NAMES = ("CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "ENABLE_ENHANCED_TELEMETRY_BETA",
+         "ENABLE_BETA_TRACING_DETAILED", "BETA_TRACING_ENDPOINT", "CLAUDE_CODE_OTEL_DIAG_STDERR", "TRACEPARENT", "TRACESTATE")
+
+
+def clean(env):
+    """`env` without any telemetry variable: the caller's (a traced pane's) never reach a job or the merge runner."""
+    return {k: v for k, v in env.items() if not k.startswith("OTEL_") and k not in NAMES}
 
 
 def check_config(cfg):

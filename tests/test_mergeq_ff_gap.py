@@ -89,8 +89,7 @@ class TestMergeqFfGap(MQBase):
         self.assertEqual(self.head(), ff["head"])
         self.assert_done(a, b)
         self.assertIn("not re-tested", self.results()[a.id]["detail"])
-        self.assertEqual(self.events().count(mergeq.FF_DONE), 1)
-        self.assertEqual(self.log_tab().count(mergeq.FF_DONE), 1)
+        self.assertEqual((self.log_tab(), self.events().count(mergeq.FF_DONE)), ("", 1))      # events.log is what is read
         self.assertNotIn("re-run from the start", self.events())
 
     def test_ff_gap_after_ff_all_told_ff_done_only_clears(self):

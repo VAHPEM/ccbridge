@@ -3,6 +3,7 @@
   "container": "support-llm", "port": 8000, "gpu": "RTX PRO 4500", "cpus": "8,9,24,25",
   "repo": "meta-models/Muse-Glimmer-1.5-30B-NVFP4"
  },
+ "sonnet": {"claude": "sonnet"},
  "qwen3.8": {
   "repo": "nvidia/Qwen3.8-27B-NVFP4-QAD", "port": 8013, "gpu": "RTX PRO 4500", "cpus": "8,9,24,25",
   "image": "vllm/vllm-openai:muse-glimmer-15", "effort_alias": {"high": "xhigh"},

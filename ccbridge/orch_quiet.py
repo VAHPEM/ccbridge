@@ -88,6 +88,13 @@ class _Owners:
         return self._hosts.get(o) is True             # gone or "could not look": not known alive, shown
 
 
+def acted_on(items, cfg):
+    """The items whose line the quiet text shows (`needs_you`), for the caller."""
+    me = orch_ident.identity()
+    owners = _Owners(me, cfg) if orch_ident.valid(me) else None
+    return [i for i in items if not is_merge_done(i) and not (owners and owners.other(i))]
+
+
 def needs_you(pairs, cfg=None, me=None):
     """[(line, item)] of NEEDS YOU -> the lines the reader can act on (+ the collapsed line of other owners)."""
     if me is None:

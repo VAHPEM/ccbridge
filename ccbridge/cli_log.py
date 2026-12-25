@@ -1,44 +1,100 @@
 # -*- coding: utf-8 -*-
-"""CLI: `ccbridge log` (stream "Claude" of the board's Log tab, logs.py). The one command a worker may run:
-it calls no `refuse_inside_worker()`, writes only under `<CCBRIDGE_HOME>/logs/`, and `by` is ccbridge's own.
+"""CLI: `ccbridge log` (logs.py). The one command a worker may run: it calls no `refuse_inside_worker()` for a line, writes only
+under `<CCBRIDGE_HOME>/logs/`, and whose line it is, ccbridge finds out itself.
+
+    store=off   a needs-ve or milestone line goes to the day file `ccbridge overview` reads; the other kinds have no reader: not written
+    store=on    a worker's line is its job's `now` (one, replaced); any other is an event and must name its kind
+    --done ID   Ve did what the needs-ve line ID asked for (store=on; refused inside a worker)
+
 With config `log_lint` (default on) a line naming an internal id (`logs.lint`) is refused: Ve reads these lines."""
-from . import config, logs
+import sys
+
+from . import config, logs, orch_base
 from .cli_base import UsageError
+
+SAID = tuple(k for k in logs.KINDS if k != "progress")
 
 
 def cmd_log(args):
-    message = " ".join(args.message)
-    cfg = config.load()
+    message, cfg = " ".join(args.message), config.load()
+    if args.done is not None:
+        return _done(args, message, cfg)
     if cfg.get("log_lint", config.DEFAULTS.get("log_lint", True)) is not False:
         bad = logs.lint(message)
         if bad:
             raise UsageError(f"refused: the line names the internal id {bad!r}; write for a reader who knows no "
                              "internal ids: say in plain English what happened and why it matters")
     try:
-        path = logs.write(message, repo=args.repo, level=args.level, source=args.source, cfg=cfg,
-                          kind=getattr(args, "kind", "progress"))
+        logs.check(message, args.level, args.source, args.kind)
+        if logs.stored(cfg):
+            return _store(args, message)
+        path = logs.write(message, repo=args.repo, level=args.level, source=args.source, cfg=cfg, kind=args.kind)
     except logs.LogError as e:
         raise UsageError(str(e))
     except OSError as e:
         raise UsageError(f"cannot write the log ({e.strerror or e}: {logs.root()}). In a --mast task this is by design: "
                          "its sandbox denies writes there; carry on without it")
-    if args.verbose:
+    if path is None:
+        print(f"not written: nobody reads a {args.kind or 'progress'} line (kept: {', '.join(logs.READ)})")
+    elif args.verbose:
         print(f"logged to {path}")
     return 0
 
 
+def _store(args, message):
+    by, job = logs.identity()
+    if job:
+        logs.set_now(job, message)
+        if args.kind in SAID:
+            print(f"kept only as what this job does now, until its next line: a worker's {args.kind} line reaches nobody. What only Ve can do: "
+                  "beacon's ask(kind=\"need_info\"), without beacon the report's OPEN; the rest: evidence and notes")
+        elif args.verbose:
+            print(f"the job's line now: {message}")
+        return 0
+    if by == "worker":
+        raise UsageError("refused: this process belongs to a worker, but to no job ccbridge knows")
+    if args.kind not in SAID:
+        raise UsageError(f"--kind: say what the line is, one of {', '.join(SAID)} (progress is not logged)")
+    from . import store_intake
+    ident = store_intake.line(message, args.kind, args.level, logs.resolve_repo(args.repo), by)
+    if args.kind == "needs-ve":
+        print(f"needs-ve {ident}: when Ve has done it: ccbridge log --done {ident}")
+    elif args.verbose:
+        print(f"logged as event {ident}")
+    for ln in store_intake.tick_lines():        # the trusted side is here anyway: what waits comes in
+        print(ln, file=sys.stderr)
+    return 0
+
+
+def _done(args, message, cfg):
+    orch_base.refuse_inside_worker()
+    if message or args.kind:
+        raise UsageError("--done ID stands alone: no message, no --kind")
+    if not logs.stored(cfg):
+        raise UsageError("--done needs the store (config store is off): in the files a needs-ve line is not open or closed, "
+                         "`ccbridge overview` drops it by its age")
+    from . import store_intake
+    try:
+        text, now = store_intake.done(args.done, logs.writer())
+    except logs.LogError as e:
+        raise UsageError(str(e))
+    print(f"{'done' if now else 'was done before'}: {text}")
+    return 0
+
+
 def add_parser(sub):
-    p = sub.add_parser("log", help="append one line to today's log file of the repo in plain English for a "
-                       "reader who knows no internal ids: what happened and why it matters (a merge, a decision with "
-                       "its reason, a problem and what was tried); never secrets or raw sample text. Workers may run it")
+    p = sub.add_parser("log", help="one line for Ve in plain English, for a reader who knows no internal ids: what "
+                       "happened and why it matters; never secrets or raw sample text. Workers may run it (with store=on their "
+                       "line is what the job does now)")
     p.add_argument("--repo", metavar="PATH", help="the repo (default: the git top level of the cwd; a worktree "
                    "maps to its main repo)")
     p.add_argument("--level", choices=logs.LEVELS, default="info")
-    p.add_argument("--kind", choices=logs.KINDS, default="progress", help="what the line is (default: progress, "
-                   "routine; merge, decision, problem, milestone, needs-ve are the notable ones)")
+    p.add_argument("--kind", choices=logs.KINDS, help="what the line is; with store=off only "
+                   "needs-ve and milestone are kept (nobody reads the others), progress never is")
+    p.add_argument("--done", type=int, metavar="ID", help="Ve did what this needs-ve line asked for: close it (store=on)")
     p.add_argument("--source", default="claude", metavar="NAME", help="what wrote it (default: claude)")
-    p.add_argument("-v", "--verbose", action="store_true", help="print the day file's path")
-    p.add_argument("message", nargs="+", metavar="MESSAGE", help=f"the line: one sentence, at most {logs.MSG_CHARS} "
+    p.add_argument("-v", "--verbose", action="store_true", help="print where the line went")
+    p.add_argument("message", nargs="*", metavar="MESSAGE", help=f"the line: one sentence, at most {logs.MSG_CHARS} "
                    "characters (longer is refused)")
     p.set_defaults(fn=cmd_log)
     return p

@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
-"""The "Claude" log stream: `ccbridge log` appends one JSON line `{"at", "repo", "level", "source", "msg", "by",
-"kind"}` (`kind`: one of KINDS; lines written before it have none) to `<CCBRIDGE_HOME>/logs/<repo key>/<YYYY-MM-DD>.jsonl`
-(files 0600, dirs 0700). Every write holds one flock
+"""`ccbridge log`. With config `store` = "on" there is no log file: a worker's line is its job's `now` (`set_now`: a file in
+`logs/inbox/<job>/`), any other one an event (`store_intake.line`). With "off" only a line that somebody reads is written, one of
+the kinds READ (the overview feed: `ccbridge overview`, its watch and notification); any other is checked and dropped.
+
+The file: one JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` in
+`<CCBRIDGE_HOME>/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, dirs 0700). Every write holds one flock
 (`logs/.lock`): the per-writer rate state (`logs/.rate.json`), the day file's size check and the append (one
 `os.write` of the whole line, O_APPEND, never through a symlink) happen under it, so two writers never interleave.
 
@@ -21,6 +24,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import subprocess
 import time
 from pathlib import Path
@@ -28,7 +32,8 @@ from pathlib import Path
 from . import config, jobs, proctree
 
 LEVELS = ("info", "warn", "error")
-KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: hidden by default
+KINDS = ("merge", "decision", "problem", "milestone", "needs-ve", "progress")   # progress: taken for old prompts, never kept
+READ = ("needs-ve", "milestone")                # what `overview_logs` reads: all that is written with store=off
 LINT_RES = (re.compile(r"\b[PF]\d+\b"), re.compile(r"\bt\d{4}-\d{6}"),
             re.compile(r"\b(?=[0-9a-f]*[0-9])(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"))
 MSG_CHARS = 200           # a message is refused above this many characters (one sentence)
@@ -48,6 +53,23 @@ class LogError(Exception):
 
 def root() -> Path:
     return config.home() / "logs"
+
+
+def inbox() -> Path:
+    return root() / "inbox"
+
+
+def stored(cfg=None):
+    """config `store` is "on". Here, not `store.enabled`: a command without the store does not load it."""
+    return (cfg if cfg is not None else config.load()).get("store") == "on"
+
+
+def intake(cfg):
+    """One round of the store's intake for `tick` and `watch` -> lines to show; nothing with store=off."""
+    if not stored(cfg):
+        return []
+    from . import store_intake
+    return store_intake.tick_lines()
 
 
 def repo_key(path):
@@ -103,6 +125,11 @@ def _chain(table):
 
 def writer(snapshot=None):
     """-> the `by` label of this process (see the module doc)."""
+    return identity(snapshot)[0]
+
+
+def identity(snapshot=None):
+    """-> (the `by` label, the id of the job this process works for or None)."""
     table = (snapshot or proctree.ps_table)() or {}
     chain = _chain(table)
     tags = [t for p in reversed(chain) for t in (table[p][3] if len(table[p]) > 3 else ())]
@@ -118,13 +145,13 @@ def writer(snapshot=None):
             j = by_tag.get(t)
             if j is not None:
                 task = j.meta.get("task")
-                return f"{task}/{j.id}" if isinstance(task, str) and task else f"job {j.id}"
+                return (f"{task}/{j.id}" if isinstance(task, str) and task else f"job {j.id}"), j.id
     pane = _pane(table, chain) if table else None
     if pane is not None:
-        return pane
+        return pane, None
     if tags or any(os.environ.get(v) for v in ("BEACON_RUN", "BEACON_WATCHDOG", proctree.TAG_VAR)):
-        return "worker"
-    return "shell"
+        return "worker", None
+    return "shell", None
 
 
 def _pane(table, chain):
@@ -242,10 +269,8 @@ def _line(at, repo, level, source, msg, by, kind=None):
     return (json.dumps(doc, ensure_ascii=False) + "\n").encode("utf-8", "replace")
 
 
-def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None, kind=None):
-    """Append one line; -> the day file's path. LogError when refused (nothing written but the one "log full" line).
-    `kind` None: the line has no `kind` and always shows (ccbridge's own writers: merge queue, plan priority);
-    `ccbridge log` passes one (default "progress")."""
+def check(message, level="info", source="claude", kind=None):
+    """LogError unless this is one line that may be logged."""
     if level not in LEVELS:
         raise LogError(f"--level must be one of {', '.join(LEVELS)}")
     if kind is not None and kind not in KINDS:
@@ -259,6 +284,38 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
         raise LogError(f"the message is {len(message)} characters, over the limit of {MSG_CHARS}: log one sentence "
                        "(what was decided and why, or what failed and what was tried); put details in a task note "
                        "or report")
+
+
+def set_now(job, message):
+    """A worker's line: `logs/inbox/<job>/now.json`, replaced whole. Whose it is says the folder; when, the kernel (`store_intake`)."""
+    check(message)
+    line = "".join(c for c in " ".join(message.split()) if c >= " " and c != "\x7f")
+    d = inbox() / job
+    if not d.is_dir():              # in the box it is there, and nothing around it can be written
+        for x in (root(), inbox(), d):
+            _private_dir(x)
+    tmp = d / f".now.{secrets.token_hex(8)}"
+    try:
+        _append(tmp, json.dumps({"msg": line}, ensure_ascii=False).encode("utf-8", "replace"))
+        os.replace(tmp, d / "now.json")
+    except BaseException:
+        if os.path.lexists(tmp):
+            os.unlink(tmp)
+        raise
+
+
+def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None, kind=None):
+    """One line of ccbridge's own (and, with store=off, of `ccbridge log`). LogError when refused.
+    store=off: -> the day file's path, None for a line of a kind that nobody reads (nothing is written; `kind` None too).
+    store=on: an event from ccbridge itself -> its id; `kind` None: `system`."""
+    check(message, level, source, kind)
+    cfg = cfg if cfg is not None else config.load()
+    if stored(cfg):
+        from . import store_intake
+        return store_intake.line(message, None if kind == "progress" else kind, level, resolve_repo(repo), by or writer(),
+                                 own=source, wait=1)
+    if kind not in READ:
+        return None
     lim = limits(cfg)
     repo = resolve_repo(repo)
     by = by if by is not None else writer()

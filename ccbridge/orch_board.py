@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet,
+from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -240,6 +240,7 @@ def board_items(cfg, include_done=3, factory=None):
 
 
 def _board_items(cfg, include_done, factory):
+    from . import next_step
     quiet, show_rows = orch_quiet.current()
     ts = tasks.all_tasks()
     sts = {t.id: t.status() for t in ts}
@@ -265,9 +266,10 @@ def _board_items(cfg, include_done, factory):
         if dw:      # a plan's decision warnings: one count line here, one signal (tick / watch line) per warning
             dl = f"{len(dw)} decision warning(s): `ccbridge plan decisions {t.id}`"
             a, sig = (f"{a}; {dl}" if a else dl), sorted(set(sig if a else ()) | {s for s, _ in dw})
-        rn = _review_need(cfg, t, v, ts, rcache)
+        rn = review_need.of_view(cfg, t, v, ts, rcache)
         if rn:      # REVIEW-STEP: one non-blocking line (signal per tree state); `review skip` silences it
             a, sig = (f"{a}; {rn['part']}" if a else rn["part"]), sorted(set(sig) | {rn["sig"]})
+        a = a and a + next_step.say(cfg, t, v, ts)      # what a rule does next with it, and when
         if a and factory and v["req"]:
             eurekas = _eurekas(states) if eurekas is None else eurekas
             if v["req"] in eurekas:
@@ -282,7 +284,7 @@ def _board_items(cfg, include_done, factory):
     from .orch_owner import board_items as orphans     # `plan:orphan:<plan>`: the caller's repos only
     from .recover import board_items as recovered      # `recover:capped|refused|waits|held:...` after a restart
     for i in (followups + (token_audit_items(cfg) if factory else []) + merge_items() + _stuck_panes() + orphans(cfg)
-              + recovered(ts)):
+              + recovered(ts) + next_step.items(live)):
         todo.append((f"  {i['attention']}", i))
         items.append(i)
     todo = orch_quiet.needs_you(todo, cfg) if quiet else [ln for ln, _ in todo]
@@ -307,20 +309,6 @@ def _stuck_panes():
         return termidle.stuck()
     except Exception:  # noqa: BLE001 - the pane dirs are best effort: the board never fails for them
         return []
-
-
-def _review_need(cfg, t, v, ts, rcache):
-    """`review_need.warning` of a settled task, else None. `ts`: every task; {impl id: its reviews} is built once
-    per board into `rcache` (one task.json read per task, only when a task is settled)."""
-    if not review_need.settled(v) or review_need.exempt(t.data):
-        return None
-    if "reviews_of" not in rcache:
-        rcache["reviews_of"] = {}
-        for r in ts:
-            of = r.data.get("review_of")
-            if of:
-                rcache["reviews_of"].setdefault(of, []).append(r)
-    return review_need.warning(cfg, t, rcache["reviews_of"].get(t.id, []))
 
 
 def _decision_warnings(t, v, rcache):
@@ -376,7 +364,7 @@ def tick_items(cfg, window=True, only=None):
 
 
 def _tick_items(cfg, window, only=None, factory=True):
-    started, extra, held = [], [], pause.line(cfg)
+    started, extra, held = logs.intake(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
     pause_step.nudge(cfg)
     if factory:
         from .recover import tick_run
@@ -384,6 +372,8 @@ def _tick_items(cfg, window, only=None, factory=True):
         started += orch_reqtasks.release_waiting(cfg)
         started += orch_reqclose.abandon_canceled(cfg)     # a canceled REQ's own open tasks
         from .orch_merge import merge_tick
+        from . import next_step
+        started += next_step.run(cfg, window)       # the only right next step (config next_step), before the automatic round
         started += [] if held else merge_tick()     # a runner for each merge queue with work (a lost batch re-runs)
         from .orch_auto import auto_round
         more, extra = auto_round(cfg, window)       # REQ-16: config auto_round (off by default); `auto:` items

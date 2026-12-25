@@ -127,7 +127,8 @@ ccbridge board                    # every task and job, and what needs the orche
   kept with its branch after the merge or with `--no-commit`, and the output names the backups. `task abandon` names kept backups the same way. Then it commits with `git_name`/`git_email` and
   `commit_trailers` (plus `--trailer`; a trailer the message already holds as a line, ignoring case
   and spacing, also `Key:value` without a space, is not added again; new ones go into the message's own
-  trailer block when it ends in one, else into a new last paragraph), and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
+  trailer block when it ends in one, else into a new last paragraph). Paths below the home folder are
+  written `~/` in every message (and in `--no-commit`'s output): the repositories may be public. For a worktree it merges `ccbridge/<id>` into the branch the checkout was on
   (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
   changes that were already in the checkout when the task started are never swept into the task's
   commit (the task's changes are then left uncommitted). Before anything is torn down, a checkout-mode
@@ -163,7 +164,7 @@ ccbridge board                    # every task and job, and what needs the orche
   starts them.
 - **Priority (arbiter).** Several orchestrators share the job slots, holds and merge queue. `ccbridge plan
   priority PLAN high|normal|low --ve-words "<Ve's words>"` (priorities are Ve's: refused without Ve's words,
-  8+ characters; recorded in the plan, its `decisions.md` and the Log) sets the level its tasks (and their
+  8+ characters; recorded in the plan and its `decisions.md`) sets the level its tasks (and their
   review tasks) take when scheduled; no plan: normal. Queued tasks and merge-queue entries go high first, one
   level up per `arbiter_aging_min` (30) minutes waited (a low task is high after 60 min), then first come
   first served inside a level (default `arbiter=priority`; opt-in `arbiter=priority_rr`: equal levels
@@ -773,11 +774,16 @@ One line about something notable, from an orchestrator pane or a worker. The boa
 (old links open Home); the lines stay in their files, and `ccbridge overview` reads the ones for Ve.
 
 ```
-ccbridge log [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
-ccbridge log --level warn "verify of P2 timed out at 600 s; raised verify_timeout to 900"
+ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
+ccbridge log --kind needs-ve "Plug in the backup disk: tonight's backup has no other place"
+ccbridge log --done ID
 ```
 
-One JSON line `{"at", "repo", "level", "source", "msg", "by"}` goes to
+Only what somebody reads is kept: `needs-ve` and `milestone`. Any other kind, or none, prints "not written" and exits 0. `--done`
+closes a `needs-ve` line and needs the store (`store=on`; there every kind but `progress` is an event, and a worker's line is
+what its job does now).
+
+One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` goes to
 `~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
 never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
 `by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
@@ -785,8 +791,8 @@ for a Terminal pane (a verify run from a pane is worker code: `worker`), `shell`
 (60) lines per writer per minute (more: refused, exit 2); a day file stops at `log_max_day_bytes` (5 MB) with one
 "log full" line, and one writer may write that many bytes a day over all repos together (UTC day); `ccbridge cleanup` removes day files older than `log_keep_days` (14).
 
-What to log (workers are told this in their contract, orchestrators in their rules): notable events: a decision with
-its reason, a measurement, a failure and what was tried. Not chatter; never secrets or raw sample text.
+What to log (workers are told this in their contract, orchestrators in their rules): a stage that is done, or what only
+you can do. Decisions and problems go into the task's evidence and notes; never secrets or raw sample text.
 
 Workers may run `ccbridge log` although they may run no other orchestrator command: it writes only under
 `~/.ccbridge/logs/`, and nothing in ccbridge reads these lines as instructions.
@@ -914,7 +920,7 @@ even a brand-new one, may adopt it. Never another repo's.
   `orphan` line in `watch`.
 - `ccbridge plan adopt PLAN --why "..."`: refused (exit 2, nothing written) unless the plan is orphaned now and you
   belong to its repo: a pane of it, or an app chat that declared it (`ccbridge orch status --repo <path>`) or owns an
-  open task there. The plan and its open tasks / reviews move to you; `decisions.md`, the `ccbridge log` file, a message to the
+  open task there. The plan and its open tasks / reviews move to you; `decisions.md` and a message to the
   old owner and to `repo:<name>`. Two adopters at once: one wins. Afterwards the old owner's writes on the plan and its
   tasks are refused with one line (`refused: plan <id> adopted by <X> at <T> ...`); Ve's own shell never is.
 - `ccbridge plan next PLAN "<text>"`: the plan's next action (one line, at most 300 characters, control characters
@@ -973,7 +979,7 @@ Worker jobs already running go on; a merge batch goes back to the queue, REQ bac
 
 Both also free the memory of the models loaded in the local Ollama (a running request ends first; the next request loads
 the model again): a pause once, when it begins; an app when it opens, and while it is open a model that comes back goes
-once it is unused for a minute. A model loaded during a pause or after the app was closed stays. The `ccbridge log` file says which.
+once it is unused for a minute. A model loaded during a pause or after the app was closed stays. `~/.ccbridge/pause-models.log` says which.
 `"pause_unload_models": false` turns it off; `pause status` and `pause on --dry-run` name the models.
 
 ## Single jobs (no beacon)
@@ -990,6 +996,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
+| `task new ... --review-focus TEXT` / `--review-focus-file F` | what the reviewers of a review that starts by itself hunt for (config `next_step`) |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
 | `plan new --checklist F [--workdir D] [--run R] [--set K=V]` / `plan start\|add\|evidence\|close\|propose PLAN …` / `graph [TASK]` | the orchestrator's own plan; graph URL and run board link |
@@ -1017,7 +1024,8 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `app` / `app install \| uninstall \| status` | Linux: the run board in its own full-screen window, logged in, without a browser (F11: a normal window) / its launcher in the app menu and icon on the desktop; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
-| `log [--repo PATH] [--level info\|warn\|error] [--source NAME] [-v] MESSAGE` | append one line to today's log file of the repo; the one command a worker may run (see "`ccbridge log`") |
+| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
+| `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source. Without `ccbridge/orchestrator_rules/src/` the old texts are used: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove `ccbridge log` day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
@@ -1181,6 +1189,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
+| `next_step` | `"review"` | the next step starts by itself when there is only one right one, in every `tick` / `watch` round: `off`; `review`: a settled task that needs a review gets it (the focus given at creation, a fix round `--since-review`), a review with nothing that counts is closed (in a late round only low findings: listed in decisions.md, `N low findings left` on the task). Then the task waits for its orchestrator. Never accepts, rejects, answers, merges or pushes; Pause, Stop all, limits, held tasks and a command by hand win. The board says what comes next and when; each step is a `by rule: ...` line in decisions.md and in `watch` / `tick` / `board` (docs/ARCHITECTURE.md "The next step by rule") |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
 | `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 

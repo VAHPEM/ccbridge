@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """The rules that teach `ccbridge log` (worker contract LOG_RULE, the orchestrate skill, Eureka's rules, rules.md) say:
-plain English for a reader who knows no internal ids, and pass `--kind` (progress hidden by default); rules.md keeps
+plain English for a reader who knows no internal ids, and pass `--kind` (only kinds somebody reads); rules.md keeps
 its byte limit and its log line no longer than before."""
 from pathlib import Path
 
@@ -17,7 +17,7 @@ def flat(text):
 
 def test_log_rule_plain_worker_contract():
     t = flat(contract.LOG_RULE)
-    for want in ("--kind", "merge, decision, problem, milestone or needs-ve", "progress", "hidden by default",
+    for want in ("--kind milestone|needs-ve", "No other kind is kept", "no progress lines",
                  "Plain English for a reader who knows no internal ids", "P<n>/F<n>", "task ids", "commit hashes",
                  "function names", "what happened and why it matters", "200 characters"):
         assert want in t, want
@@ -29,7 +29,7 @@ def test_log_rule_plain_skill_and_eureka():
         t = flat(path.read_text(encoding="utf-8"))
         # a needs-ve line notifies Ve (the Overview wakes on it): the Factory's only, Eureka asks its orchestrator
         assert ("needs-ve" in t) == (path == SKILL), path.name
-        for want in ("`ccbridge log --kind ", "milestone", "progress hidden",
+        for want in ("`ccbridge log --kind ", "milestone", "no progress lines",
                      "plain English for a reader who knows no internal ids", "what happened, why it matters"):
             assert want in t, (path.name, want)
 

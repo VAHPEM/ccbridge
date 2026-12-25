@@ -95,6 +95,7 @@ def cmd_tick(args):
             was_running = bool(jobs.active_jobs())
             with orch_quiet.view(quiet=not full, rows=full):
                 text, items = orchestrator.tick_items(cfg, window=window)
+            args.rule_items = items         # `cli_rules.after`: the rules of the steps they call for
             block, n_now = _msg_block(me)           # a new message ends the wait too
         fresh = [i for i in items if set(i.get("signals") or ()) - old.get(i["id"], set())]
         if block:
@@ -106,7 +107,7 @@ def cmd_tick(args):
             with watch_round.one():
                 if not jobs.active_jobs():      # it ended just now: show the board as it is now
                     with orch_quiet.view(quiet=not full, rows=full):
-                        text, _ = orchestrator.tick_items(cfg, window=window)
+                        text, args.rule_items = orchestrator.tick_items(cfg, window=window)
                     block = _msg_block(me)[0]
                     print(block + "\n" + text if block else text)
                     return 0

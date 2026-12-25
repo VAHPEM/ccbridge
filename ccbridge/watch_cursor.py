@@ -151,8 +151,9 @@ def owner_eureka(d, tag):
     return f"{repo}#{eureka_ids.of_owner(owner)}"
 
 
-def conversation():
-    """-> (identity, conversation) of the pane above this process, or None (no pane: no cursor). By ancestry only."""
+def _above():
+    """-> (identity, pane dir, host's tag, host's start, an owner's Eureka?, session id or None) of the pane above this
+    process, or None. By ancestry only."""
     from . import orch_base, orch_ident, termctx
     me, _repo, src = orch_ident.whoami()
     if src == "pane" and not orch_ident.valid(me):
@@ -173,6 +174,24 @@ def conversation():
     sid = act.get("sid") if isinstance(act, dict) and isinstance(act.get("sid"), str) else None
     if not sid and isinstance(rec.get("repo"), str) and rec.get("pane") is not None:
         sid = termctx._sessions().get(f"{rec['repo']}#{rec['pane']}")
+    return me, d, tag, start, owned, sid
+
+
+def session():
+    """-> (identity, the pane's Claude session: its id, else its host; the pane dir), or None (no pane above us)."""
+    hit = _above()
+    if not hit:
+        return None
+    me, d, tag, start, _owned, sid = hit
+    return me, (f"s:{sid}" if sid else f"h:{tag}:{start}"), d
+
+
+def conversation():
+    """-> (identity, conversation) of the pane above this process, or None (no pane: no cursor)."""
+    hit = _above()
+    if not hit:
+        return None
+    me, _d, tag, start, owned, sid = hit
     if sid and owned:                       # the host too: a restart with --resume prints the standing lines again
         return me, f"s:{sid}:{tag}"
     return me, (f"s:{sid}" if sid else f"h:{tag}:{start}")

@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
-"""`ccbridge log` is documented: README's own section, docs/ARCHITECTURE.md rows, CLAUDE.md's map and its invariant
+"""`ccbridge log` is documented: README's own section, docs/ARCHITECTURE.md rows, the file map's and the invariant
 that `ccbridge log` is the one command a worker may run (it writes only ~/.ccbridge/logs/, never read as
 instructions)."""
 import unittest
 from pathlib import Path
+
+import test_area_rules
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("logs.py", "cli_log.py", "logread.py")     # logmast.py: in ~/ccbridge-mast
@@ -38,16 +40,19 @@ class LogDocs(unittest.TestCase):
         inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")
         self.assertIn("`ccbridge log` is the one command a worker may run", inv)
 
-    def test_log_docs_claude_md_map_and_invariant(self):
-        text = read("CLAUDE.md")
-        mp = section(text, "\n## Map")
+    def test_log_docs_map_and_invariant(self):
+        mp = read("docs/MAP.md")
         for m in MODULES:
             self.assertIn(m, mp)
-        inv = section(text, "\n## Invariants")
+        inv = section(read("CLAUDE.md"), "\n## Invariants")          # in short for every session
         bullet = inv[inv.index("**Workers cannot reach orchestrator commands**"):]
-        bullet = bullet[:bullet.index("\n- ")]
+        self.assertIn("`ccbridge log`", bullet[:bullet.index("\n- ")])
+        if test_area_rules.PLAIN_COPY:
+            self.skipTest("a plain copy without .claude")
+        area = read(".claude/rules/commands.md")                     # in full when a command's file is opened
+        area = area[area.index("**Workers cannot reach orchestrator commands**"):]
         for want in ("`ccbridge log`", "`~/.ccbridge/logs/`", "never read as instructions"):
-            self.assertIn(want, bullet)
+            self.assertIn(want, area)
 
 
 if __name__ == "__main__":

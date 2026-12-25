@@ -1,7 +1,7 @@
 # ccbridge architecture
 
-The per-file internals behind CLAUDE.md's short map: names, seams, test names, and the full text of every
-invariant and of the test notes. CLAUDE.md is the map read on every turn; open this file by the section (or
+The per-file internals behind the short map in `docs/MAP.md`: names, seams, test names, and the full text of every
+invariant and of the test notes. CLAUDE.md is what every session loads, `.claude/rules/<area>.md` what a session loads when it opens a file of that area; open this file by the section (or
 `rg -n` the name) you need.
 
 ## File map (full)
@@ -1110,7 +1110,7 @@ entry); `plansOf` orders a repo's plans by `plan_order` (`tests/test_web_board_n
 
 ## Invariants in full
 
-CLAUDE.md states each invariant in short; this is the full text, with names, seams and tests.
+CLAUDE.md states in short each invariant that holds for every change, `.claude/rules/<area>.md` those of one area; this is the full text, with names, seams and tests.
 
 - **Standard library only.** It runs under the Mac's plain `python3`. beacon is reached through its
   own python (`ledgerio`, `beacon -m …`), never imported.
@@ -1318,7 +1318,7 @@ CLAUDE.md states each invariant in short; this is the full text, with names, sea
   Tests `tests/test_log_write_cli.py`, `tests/test_log_review_r2.py`.
 
 ### Rules moved from CLAUDE.md
-Moved word for word to keep CLAUDE.md small; they bind like the ones that stayed.
+Once moved here word for word to keep CLAUDE.md small; each is now also in the `.claude/rules/<area>.md` of its area.
 
 - **The board LaunchAgent runs `ProcessType` Interactive.**
 - **A running Eureka pane never sees worker wiring** (tasks get a worktree, bare `beacon` refused; wired: it waits,
@@ -1333,7 +1333,7 @@ Moved word for word to keep CLAUDE.md small; they bind like the ones that stayed
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names
   op and limit, kills the helper's tree, identity-checked.
 
-The full short form of rules that CLAUDE.md now states with less detail:
+The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with less detail:
 
 - **Workers cannot reach orchestrator commands**: `refuse_inside_worker()` guards all that write or start: a Claude
   Code or kill-tagged process (job, ledger helper, verify) passes only under a known pane's PTY host (pid + start

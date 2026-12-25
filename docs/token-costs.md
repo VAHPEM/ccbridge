@@ -124,4 +124,4 @@ changed nothing in the probe (26,093 both ways); it is set to pin the deferral (
 for a conversation that ran without it, and `true` overrides that).
 
 **For a later docs task** (out of this task's scope): README's worker / config sections (`worker_mcp_trim`,
-`worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, CLAUDE.md's `runner.py` row.
+`worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, the `runner.py` row of the file map (now `docs/MAP.md`).

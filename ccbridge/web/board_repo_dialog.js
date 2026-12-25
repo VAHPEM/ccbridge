@@ -113,7 +113,7 @@
     const no = button("tb", usable ? "Cancel" : "Close", d.cancel);
     box.append(el("p", "tdt", (forget ? "Remove “" : "Delete “") + name + (forget ? "” from the list?" : "”?")));
     if (locked) {
-      box.append(el("p", "tderr", "The Terminal login is needed first: in a terminal on this Mac run"));
+      box.append(el("p", "tderr", "The Terminal login is needed first: in a terminal on this computer run"));
       box.append(el("p", null, OPEN_CMD));
       box.append(el("p", null, "and open the link it prints, then try again."));
       row.append(no);

@@ -69,6 +69,16 @@ def span(seconds):
     return f"{m // 1440} d {m % 1440 // 60} h"
 
 
+def merged_with(d):
+    """"merged with <short title>" for a task whose content is in another commit (`task finish --no-commit --in`),
+    else None. A queue merge's own "Merge ccbridge task <id>: " says nothing here."""
+    m = d.get("merged_in")
+    if not isinstance(m, dict) or not m.get("commit"):
+        return None
+    title = re.sub(r"^Merge ccbridge task \S+: ", "", _s(m.get("title")) or "").strip() or _s(m.get("commit"))[:10]
+    return "merged with " + (title if len(title) <= 60 else title[:59].rstrip() + "…")
+
+
 def short(run):
     """"P1 · T6 review" of a run's ref "P1.T6.R1"; its id while it has no number."""
     return re.sub(r" · R\d+$", " review", _s(run.get("ref")).replace(".", " · ")) or run["id"]
@@ -326,7 +336,7 @@ class Facts:
                 ts = self.tasks(r)
                 parts = [count(sum(t["state"] == "done" for t in ts), "task") + " done"] if ts else []
             else:
-                parts = ["merged" if d.get("merged") else "committed" if d.get("commit") else "closed without a change"]
+                parts = ["merged" if d.get("merged") else "committed" if d.get("commit") else merged_with(d) or "closed without a change"]
                 if r.get("total"):
                     parts.append(f"{r.get('done') or 0} of {count(r['total'], 'check')} passed")
             out.append({"id": r["id"], "kind": "plan" if r["kind"] == "plan" else "task", "short": short(r), "title": r["title"],

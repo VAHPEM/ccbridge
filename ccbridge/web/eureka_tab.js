@@ -79,6 +79,7 @@
       restartEureka, setMsg, ask, dropAsk, alive, doc, main, paintName } = A;
     const E = { shown: false, key: null, timer: null, busy: false, v: null, doc: null, cards: new Map(), repos: [],
       live: null, renders: 0, err: "" };
+    A.onOpenCmd = () => { if (E.shown) renderAll(); };
 
     const host = el("div", "eureka");
     host.setAttribute("data-k", "eureka");
@@ -145,7 +146,7 @@
         for (const c of E.cards.values()) dispose(c.p);
         E.cards.clear();
         const box = el("div", "tempty tbig tlocked");
-        box.append(el("p", null, L.LOCKED), el("code", "tcmd", S.openCmd || L.OPEN_CMD));
+        box.append(el("p", null, L.LOCKED), A.lockedCmd());
         list.replaceChildren(box);
         return;
       }

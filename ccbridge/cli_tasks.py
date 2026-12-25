@@ -202,8 +202,11 @@ def cmd_task_finish(args):
     msg = read_text_arg(args.message_file, "message") if args.message_file else args.message
     if getattr(args, "no_queue", False) != bool((getattr(args, "why", None) or "").strip()):
         raise UsageError("--no-queue needs --why \"<reason>\" (and --why goes only with --no-queue)")
+    if getattr(args, "into", None) is not None and not args.no_commit:
+        raise UsageError("--in goes only with --no-commit")
     for line in orchestrator.finish_task(t, cfg, commit=not args.no_commit, message=msg, trailers=args.trailer,
-                                         force=args.force, no_queue_why=getattr(args, "why", None)):
+                                         force=args.force, no_queue_why=getattr(args, "why", None),
+                                         into=getattr(args, "into", None)):
         print(line)
     print(f"task {t.id} done")
     return 0

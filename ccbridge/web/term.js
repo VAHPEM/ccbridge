@@ -26,11 +26,11 @@
    *  getComputedStyle(elem), onChange() (the repo count changed: the board redraws its tab), go(key) (the board
    *  navigates to #/terminal/<key>: a new repository opens). */
   function createTerm(env) {
-    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, OPEN_CMD, LOCKED, validKey } = L;
+    const { renameSeenKey, paneDef, shortPath, normalizePanes, MAX_SHOWN, LOCKED, validKey } = L;
     const A = { env };
     for (const part of L.parts) part(A);
     const { S, closeMenu, dropAsk, dispose, renderList, el, button, openMenu, addPane, buildPane, main, paintGrid,
-      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, copyText, loadRepos, getToken, login, host, plansChanged } = A;
+      api, reposVersion, gotWaiting, ensureAdapter, paneBy, mount, setListed, settle, schedulePoll, lockedCmd, loadRepos, getToken, login, host, plansChanged } = A;
 
     function closeRepo() {
       S.gen++;
@@ -106,12 +106,7 @@
     function lockedView() {
       closeRepo();
       const box = el("div", "tempty tbig tlocked");
-      const open = S.openCmd || OPEN_CMD;
-      const cmd = el("code", "tcmd", open);
-      const copy = button("tcopy", "Copy", "copy the command", () => copyText(open, copy));
-      const row = el("div", "tcmdrow");
-      row.append(cmd, copy);
-      box.append(el("p", null, LOCKED), row);
+      box.append(el("p", null, LOCKED), lockedCmd());
       if (S.loginErr) box.append(el("p", "tbad", S.loginErr));
       main.replaceChildren(box);
     }

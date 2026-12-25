@@ -359,7 +359,7 @@
       if (!A) { box.replaceChildren(el("p", "eu-none", E.failed || "Loading the panes…")); return; }
       if (A.S.locked) {
         dropCards();
-        box.replaceChildren(add(el("div", "eu-card eu-locked"), el("p", null, E.L.LOCKED), el("code", null, A.S.openCmd || E.L.OPEN_CMD)));
+        box.replaceChildren(add(el("div", "eu-card eu-locked"), el("p", null, E.L.LOCKED), A.lockedCmd()));
         return;
       }
       const rows = paneRows(), keys = new Set(rows.map((r) => r.repo + "|" + r.pid));
@@ -657,7 +657,7 @@
         if (E.A) return;
         const A = { env: Object.assign({}, env.termEnv || {}, { document: doc, window: win, fetch: env.fetch, setTimeout: env.setTimeout, clearTimeout: env.clearTimeout }) };
         for (const f of L.parts) f(A);             // a second Terminal view: its own state, token and sockets
-        Object.assign(A, { onEurekaRestart: onRestart, eurekaState });
+        Object.assign(A, { onEurekaRestart: onRestart, eurekaState, onOpenCmd: () => { if (E.on) renderPanes(); } });
         E.L = L;
         E.A = A;
       }).catch(() => { E.failed = "The panes could not be loaded (/web/term.js)."; });

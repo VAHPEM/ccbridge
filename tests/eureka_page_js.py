@@ -33,7 +33,7 @@ PJS = """
       t.log.push({method: (opt && opt.method) || "GET", path: p, token: h["X-CCB-Token"] || null, body, inm: h["If-None-Match"] || null});
       const answer = (status, b) => ({status, headers: {get: (n) => (n.toLowerCase() === "etag" ? t.etag : null)}, text: async () => JSON.stringify(b)});
       if (u.pathname === "/api/eureka.json") return h["If-None-Match"] === t.etag ? answer(304, null) : answer(t.askStatus, t.ask);
-      if (t.locked) return answer(401, {error: "locked"});
+      if (t.locked) return answer(401, Object.assign({error: "locked"}, o.open ? {open: o.open} : {}));
       if (u.pathname === "/api/term/token") return answer(200, {token: H.TOKEN});
       if (h["X-CCB-Token"] !== H.TOKEN) return answer(403, {error: "bad token"});
       if (u.pathname === "/api/term/repos") return answer(200, {repos: [{key: "mast", name: "mast", path: "/w/mast"}, {key: "ccb", name: "ccb", path: "/w/ccb"}]});

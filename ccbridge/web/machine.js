@@ -412,8 +412,14 @@
     }
     const onVisible = () => { if (doc.hidden) stop(); else load(); };
 
+    /** The shell around the page is dark while it is shown (machine.css: html.mach-open). */
+    function shellDark(on) {
+      const top = doc.documentElement;
+      if (top && top.classList) top.classList.toggle("mach-open", on);
+    }
     function mount(host) {
       unmount();
+      shellDark(true);
       const root = el("div", "mach"), head = el("header", "mach-head"), sub = el("span", "mach-sub", "Reading…");
       const ranges = el("div", "mach-ranges");
       ranges.setAttribute("role", "group");
@@ -453,6 +459,7 @@
       stop();
       doc.removeEventListener("visibilitychange", onVisible);
       R.root.remove();
+      shellDark(false);
       R = null;
       S.host = S.last = null;
     }

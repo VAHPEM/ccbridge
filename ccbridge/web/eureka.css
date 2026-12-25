@@ -31,7 +31,7 @@ padding:0 1.33em 1.33em;background:var(--e-bg);color:var(--e-fg);font:15px/1.4 v
 .eu-panes{position:relative;display:flex;flex-direction:column;gap:.8em;min-width:0}
 .eu-cards{display:flex;flex-direction:column;gap:.8em;min-width:0}
 .eu-cards>.eu-none,.eu-locked{padding:1.07em 1.2em;border:1px solid var(--e-bd);border-radius:8px;background:var(--e-card)}
-.eu-locked code{display:block;margin-top:.5em;font:.87em var(--e-mono);overflow-wrap:anywhere}
+.eu-locked .tcmdrow{display:flex;flex-wrap:wrap;align-items:center;gap:.6em;margin-top:.5em}.eu-locked code{min-width:0;font:.87em var(--e-mono);overflow-wrap:anywhere}
 .eu .eu-pane{padding:1.07em 1.2em;display:flex;flex-direction:column;gap:.67em;background:var(--e-card);border-color:var(--e-bd);overflow:visible}
 .eu-pane .tch{flex-wrap:wrap;gap:.4em .67em;padding:0;border:0;background:none}
 /* the name (plan and question) is the card's first and largest line */

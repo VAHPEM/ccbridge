@@ -306,7 +306,7 @@
       try { j = await api("GET", URL + "?preview=" + kind); } catch (e) {
         if (S.dlg !== d) return d;
         body.replaceChildren(el("p", "ctlerr", errOf(e) === "locked"
-          ? "The Terminal login is needed first: in a terminal on this Mac run " + RD.OPEN_CMD + " and open the link it prints."
+          ? "The Terminal login is needed first: in a terminal on this computer run " + RD.OPEN_CMD + " and open the link it prints."
           : "Could not read what it would " + (stop || pz ? "stop" : "start") + ": " + errOf(e)));
         no.textContent = "Close";
         return d;

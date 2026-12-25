@@ -112,7 +112,7 @@
     // show this file's own page, Map and Machine one sentence
     // (`feed`: the shell's own copy of runs.json and eureka.json, so a page need not read them again; it hears of new ones by
     // `changed()`. "/" asks its `search()`)
-    const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon };
+    const feed = { runs: () => S.norm, eureka: () => S.eureka, poll: pollSoon, head: () => $("phead") };
     const PG = {};
     for (const [name, load] of [["plans", env.loadPlans], ["eureka", env.loadEurekaPage], ["map", env.loadMap], ["machine", env.loadMachine]])
       PG[name] = { name, load, mod: null, host: null, on: false, seen: null, state: load ? "" : "absent" };

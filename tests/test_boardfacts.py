@@ -184,6 +184,13 @@ class BoardFacts(FactsBase):
         self.assertEqual([(x["id"], x["kind"], x["result"]) for x in got], [
             ("t-plan", "plan", "1 task done, 2 h 10 min"), ("t-b", "task", "closed without a change, 10 min"), ("t-a", "task", "merged, 51 min")])
 
+    def test_boardfacts_polish_in_commit_home_says_merged_with(self):
+        """`task finish --no-commit --in`: not "closed without a change"; the queue's own prefix and a long title are cut."""
+        self.done("t-a", took=60, ago=30, merged=False, merged_in={"commit": "a" * 40, "title": "Merge ccbridge task t-z: The new board"})
+        self.done("t-b", took=60, ago=60, merged=False, merged_in={"commit": "b" * 40, "title": "x" * 90})
+        self.assertEqual([x["result"] for x in self.facts().just_finished()],
+                         ["merged with The new board, 1 min", "merged with " + "x" * 59 + "…, 1 min"])
+
     def test_boardfacts_paused_plan(self):
         self.plan(steps=["todo"], links={"P1": "t-a"})
         self.task("t-a", status="held")

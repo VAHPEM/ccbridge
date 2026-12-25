@@ -86,6 +86,8 @@ ever held across a subprocess, a network call or a sleep.**
 | `overview/home/*` | overview_ids | the Overview pane's working folder | - | 0 | for ever | file: a working folder |
 | `watch/<conversation>.json` | watch_cursor | `ccbridge watch` | each watch round | - | newest keys | table `cursors` |
 | `watch/<conversation>.lock` | watch_cursor | - | held for the watch's life | - | for ever | file: a process's life |
+| `rulecards.json` | cli_rules (which step's card each conversation was shown) | cli_rules | each command or `watch` event with a card, RMW | - | 14 days after a conversation's last card | table `cursors` |
+| `rulecards.lock` | cli_rules | - | each RMW | 0 | for ever | dropped: transaction |
 | `names.json` | names_store | every view that prints P3 · T2 | each create / rename, RMW | 8.5k | for ever | table `names` |
 | `names.lock` | names_store | - | each RMW | 0 | for ever | dropped: transaction |
 | `plan-notices.json` | plan_notice (a thread of the board server) | plan_notice | when a plan begins to need Ve or ends | 420 | newest 500 | table `cursors` |

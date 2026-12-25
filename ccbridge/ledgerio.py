@@ -260,7 +260,7 @@ def helper_env(beacon_home, base=None):
     (or `base`) with PYTHONPATH = beacon_home, without a Terminal pane's variables (`PANE_VARS`), the markers of a
     Claude Code session we run in (`termlaunch.SESSION_MARKERS`) or any API key (`API_KEYS`), as `runner.child_env`."""
     drop = PANE_VARS + termlaunch.SESSION_MARKERS + termlaunch.API_KEYS
-    env = {k: v for k, v in (os.environ if base is None else base).items() if k not in drop}
+    env = {k: v for k, v in termlaunch.no_screen(os.environ if base is None else base).items() if k not in drop}
     env["PYTHONPATH"] = beacon_home
     return env
 

@@ -1319,6 +1319,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
+| `pane_fullscreen` | `true` | orchestrator and Eureka panes start in Claude Code's fullscreen renderer: the input box stays at the bottom while you scroll (panes started afterwards; a `CLAUDE_CODE_NO_FLICKER` or `CLAUDE_CODE_SCROLL_SPEED` of your own wins); `false`: Claude Code chooses |
 | `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |

@@ -302,6 +302,7 @@ def open_cmd():
     return f"{shown} term open"
 
 
-def open_url(port, secret):
-    """The URL `ccbridge term open` prints / opens: the board's Terminal route, the secret in the fragment."""
-    return f"http://127.0.0.1:{int(port)}/#/terminal?k={secret}"
+def open_url(port, secret, host="127.0.0.1"):
+    """The URL `ccbridge term open` prints / opens: the board's Terminal route, the secret in the fragment. Whoever
+    holds the port gets the secret: ask `boardproof.host` first."""
+    return f"http://{host}:{int(port)}/#/terminal?k={secret}"

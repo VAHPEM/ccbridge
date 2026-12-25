@@ -13,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import deskapp_fakes as f  # noqa: E402
-from ccbridge import boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
+from ccbridge import boardproof, boardserver, cli_app, deskapp, deskapp_win, orch_base, proctree  # noqa: E402
 from ccbridge.cli_base import UsageError  # noqa: E402
 
 BOARD = f"http://127.0.0.1:{f.PORT}"
@@ -218,31 +218,20 @@ class Window(f.Case):
 
 class Board(f.Case):
     def test_desktop_app_window_board_started_only_when_nothing_answers(self):
-        self.patch(mock.patch.object(deskapp, "OWN_WAIT", 0))
-
-        def run(answers, serve=(0, ""), own=True):
-            with mock.patch.object(deskapp, "own_board", return_value=own), \
+        def run(answers, serve=(0, ""), proof=None):
+            with mock.patch.object(boardproof, "host", side_effect=proof, return_value="127.0.0.1"), \
                     mock.patch.object(boardserver, "_answers", side_effect=answers), \
                     mock.patch.object(deskapp, "serve", return_value=serve) as s:
                 return deskapp.ensure_board(f.PORT), s.call_count
+        no = boardproof.NotOwn("held by another account")
         self.assertEqual(run([True]), (None, 0))
-        why, n = run([False])
-        self.assertEqual(n, 0)
-        self.assertIn("another program", why)
         self.assertEqual(run([None, True]), (None, 1))
         self.assertEqual(run([None, None], (1, "not started: see graph-server.log")),
                          ("not started: see graph-server.log", 1))
         self.assertIn("nothing answers", run([None, None])[0])
-        why, n = run([True], own=False)                     # the mark header alone is no proof
-        self.assertEqual(n, 0)
-        self.assertIn("another program", why)
-        self.assertIn("no login", run([None, True], own=False)[0])
-
-    def test_desktop_app_window_board_just_started_may_still_write_its_pid(self):
-        with mock.patch.object(boardserver, "_answers", return_value=True), \
-                mock.patch.object(deskapp.time, "sleep"), \
-                mock.patch.object(deskapp, "own_board", side_effect=[False, True]):
-            self.assertIsNone(deskapp.ensure_board(f.PORT))
+        self.assertEqual(run([True], proof=no), ("held by another account", 0))     # the mark header alone is no proof
+        self.assertEqual(run([False], proof=no), ("held by another account", 0))
+        self.assertEqual(run([None, True], proof=no), ("held by another account", 1))
 
     def test_desktop_app_window_serve_is_this_checkouts_with_the_users_environment(self):
         os.environ.update(CCBRIDGE_KILL_TAG="t", WEBKIT_DISABLE_DMABUF_RENDERER="1", DESKTOP_STARTUP_ID="x")

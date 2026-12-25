@@ -43,6 +43,7 @@ class WriterBase(WebBase):
         webdelta._known.clear()
         webapi._last.clear()
         webapi._runs.clear()
+        self.hold_clock()                                  # before `counted`, which wraps the held build
         self.calls, real = [], webruns.runs_doc           # (thread name) of every runs_doc build
 
         def counted(root, now=None):

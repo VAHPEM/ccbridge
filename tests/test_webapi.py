@@ -79,6 +79,14 @@ class WebBase(unittest.TestCase):
         if pid:
             (d / "runner.pid").write_text(f"{pid}\n")
 
+    def hold_clock(self):
+        """Every runs.json build from here on reads one time: `duration_s` moves in whole minutes, so two reads either
+        side of one would differ."""
+        held, real = time.time(), webruns.runs_doc
+        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None: real(root, held if now is None else now))
+        p.start()
+        self.addCleanup(p.stop)
+
     def req(self, path, method="GET", host=None, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         try:
@@ -581,6 +589,7 @@ class TestRuns(WebBase):
 
 class TestHeaders(WebBase):
     def test_api_headers_etag_304(self):
+        self.hold_clock()
         self.task("t-a", status="queued")
         st, h, body = self.req("/api/runs.json")
         self.assertEqual(h["content-type"], "application/json; charset=utf-8")
@@ -598,6 +607,7 @@ class TestHeaders(WebBase):
         self.assertEqual((sth, bh, hh["etag"]), (200, b"", tag))
 
     def big_board(self):
+        self.hold_clock()
         for i in range(20):
             self.task(f"t-{i}", status="queued", title="tiếng Việt " * 5)
 

@@ -333,6 +333,25 @@ after it. Lines the program printed at an older, narrower width stay that narrow
 wraps; Claude Code wraps its text itself). A host survives the board's restart: one started before this change replays
 the old way until its pane restarts. Tests `tests/test_replay_after_resize.py` (headless Chrome included).
 
+**Scrolling: the input box stays in place.** Claude Code has two renderers. In the classic one the input box is part of
+the scrollback, so it leaves the view with the first wheel notch; in the fullscreen one it is fixed at the bottom and
+the conversation scrolls inside Claude Code. Which one a pane got was Claude Code's choice (26 Dec 2026, 2.1.358: 12 of
+14 running panes fullscreen, 2 classic; why is not known). `termlaunch.screen_env` now gives every orchestrator and
+Eureka pane, however it starts, `CLAUDE_CODE_NO_FLICKER=1` and `CLAUDE_CODE_SCROLL_SPEED=3` (xterm.js sends one event per
+notch); never pane 0. A value set in the board's environment wins; `ccbridge config pane_fullscreen=false` sets neither.
+`CCBRIDGE_PANE_SCREEN` names what ccbridge set, so that a board started from a pane does not take it for the user's;
+`termlaunch.no_screen` drops it from a job's runner, its worker and a verify (a value of the user's own stays).
+- In a fullscreen pane the wheel, a click and a drag go to Claude Code. The page's own selection is Shift+drag; then
+  Ctrl+Shift+C and the middle click work as before. xterm's own scrollback stays empty.
+- A running pane keeps the renderer it started with. Restart the board (it holds the launcher), then stop and start the
+  pane: the conversation is resumed. The rules-changed restart does the same for an idle pane, but only when its rules
+  changed: the environment is not in `termrestart.fingerprint`.
+- The fullscreen renderer sends only changed cells, and nothing on a SIGWINCH at an unchanged size. Once its first frame
+  has left the replay ring, a page opened again would show a few cells on an empty screen. `termframe.Redraw` therefore
+  sets that viewer's first size one row short and the whole size 0.25 s later, which makes it draw everything.
+- Tests: `tests/test_pane_fullscreen.py` (headless Chrome), `tests/test_pane_redraw.py`, `tests/test_termlaunch.py -k
+  fullscreen`; they use `tests/fake_fullscreen.py`, which sets the modes recorded from the real program.
+
 ### `ptyhost` (one pane's PTY host)
 Detached (double fork, own session, re-parented to launchd), reads and deletes spec.json, `spawn` = `os.forkpty`
 (child: own session, the PTY as controlling terminal, size set, kill tag `proctree.TAG_VAR` in its env). One

@@ -27,6 +27,7 @@ it is: its last screen is drawn by its own last redraws, and cutting at a clear 
 shows. Standard library only."""
 import json
 import re
+import time
 
 ALT = (b"1049", b"1047", b"47")
 _DECSET = re.compile(rb"\x1b\[\?([0-9;]*)([hl])")
@@ -121,6 +122,41 @@ class Sizes:
         out = [[max(0, o - start), c, r] for o, c, r in self.log]
         out[0][0] = 0
         return out
+
+
+class Redraw:
+    """Makes a full-screen program draw its whole screen for a viewer whose replay no longer holds it. Such a program
+    (Claude Code's fullscreen renderer) sends only what changed, so after `ptyhost.RING` bytes a page opened again shows
+    those few cells on an empty screen; at an unchanged size a SIGWINCH draws nothing (recorded, 2.1.358: 0 bytes; one row
+    less and back at once: 0 bytes; back after 100 ms: all). So that viewer's first size goes to the PTY one row short,
+    and whole after WAIT. The viewers are told the whole size only: the short screen fits in it."""
+    WAIT = 0.25
+
+    def __init__(self):
+        self.stale, self.back = False, None                # back: (when, the size's payload) still to be set
+
+    def joined(self, modes, ring_len):
+        """A viewer connected; `modes` = the pane's `ptymodes.Modes`."""
+        start = modes.total - ring_len
+        self.stale = self.stale or any(v in modes.on and modes.on[v] < start for v in (1049, 1047, 47))
+
+    def rows(self, payload, rows):
+        """The rows to set now for a viewer's size `payload` (one `ptyhost.winsize` takes) that asks for `rows`."""
+        if rows < 3:                                       # no row to spare; the newest size, so no older one follows
+            self.back, self.stale = None, self.stale or bool(self.back)      # but the whole redraw is still owed
+            return rows
+        if not (self.stale or self.back):
+            return rows
+        self.back = (self.back[0] if self.back else time.monotonic() + self.WAIT, payload)
+        self.stale = False
+        return rows - 1
+
+    def due(self):
+        """The size to set now (once), or None."""
+        if not self.back or time.monotonic() < self.back[0]:
+            return None
+        payload, self.back = self.back[1], None
+        return payload
 
 
 def size_message(cols, rows):

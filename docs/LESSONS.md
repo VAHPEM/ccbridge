@@ -47,6 +47,16 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Rule:** test such rules under a real PTY host too (`tests/test_term_pane_exemption.py`). A script that simulates a
   pane from inside a job removes `CCBRIDGE_KILL_TAG` first.
 
+## One recording of a program does not say how the running ones behave (26 Dec 2026)
+- **Trap:** Claude Code, started once for a recording, came up in its fullscreen renderer. We took that for every pane and
+  looked for the moving input box in the page.
+- **Showed up:** a read-only probe of the running panes: 2 of 14 were in the classic renderer, where the input box scrolls
+  away. The first idea had been right.
+- **Rule:** when a program chooses its own mode, look at the instances that show the fault, and set the mode instead of
+  relying on the choice.
+- **Trap:** a fullscreen program draws nothing on a SIGWINCH at an unchanged size, nor when the size changes and is back at
+  once. A redraw needs a size that differs for about 0.1 s (`termframe.Redraw` waits 0.25 s).
+
 ## Secrets leak through channels nobody thinks of
 - **Trap:** a secret in an env variable, argv, URL query, log or printed output.
 - **Showed up:** `ps -Eww` showed the pane token to any worker; the token reached a 0644 server log; `term open` in a

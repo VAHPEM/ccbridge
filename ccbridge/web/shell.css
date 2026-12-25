@@ -2,14 +2,11 @@
    everything here is measured in (rem: 15 px, 20 px from 3200 px on), so a page restyled later uses them too. The older
    pages keep board.css. No external resource: the icons are data: URIs (the CSP allows img-src data:). */
 :root{--p-bg:#0a0d13;--p-rail:#0e121a;--p-panel:#12161f;--p-line:#1d2432;--p-row:#1a2130;--p-edge:#2a3446;--p-btn:#1c2535;--p-seg:#24304a;
---p-track:#232c3b;--p-cell:#2b3547;--p-thin:#3a465b;--p-fg:#dbe2ee;--p-hi:#f2f5fa;--p-mu:#93a0b5;--p-mu2:#9fabbe;
+--p-track:#232c3b;--p-cell:#6e7a91;--p-thin:#5b6780;--p-fg:#dbe2ee;--p-hi:#f2f5fa;--p-mu:#93a0b5;--p-mu2:#9fabbe;
 --c-1:#4c8dff;--c-2:#17a394;--c-3:#d9774a;--c-4:#b6c2d6;--c-5:#c77dbb;--c-6:#8fae4b;--c-7:#5f7391;
 --c-ok:#3fb950;--c-run:#e0a526;--c-need:#a68cff;--t-ok:#7fd48b;--t-run:#f0c05a;--t-need:#c4b3ff;
 --p-sans:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI","Noto Sans",sans-serif;--p-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,"DejaVu Sans Mono",monospace;
 --rail:6.4rem;--gap:.8rem}
-@media (prefers-color-scheme: light){:root{--p-bg:#f3f5f8;--p-rail:#ffffff;--p-panel:#ffffff;--p-line:#d5dbe5;--p-row:#e4e8ef;--p-edge:#bfc8d6;
---p-btn:#e9eef7;--p-seg:#dbe6fb;--p-track:#dde3ec;--p-cell:#cfd7e3;--p-thin:#a9b4c5;--p-fg:#1d2432;--p-hi:#0a0d13;--p-mu:#56627a;--p-mu2:#4c586e;
---c-1:#2468e0;--c-2:#0c8275;--c-3:#b9562a;--c-4:#5b6b85;--c-ok:#1f8a35;--c-run:#b77f0a;--c-need:#7a5cf0;--t-ok:#1a7431;--t-run:#825800;--t-need:#5f3fd6}}
 html{font-size:15px}
 @media (min-width:3200px){html{font-size:20px}}
 /* ---- rail and header */

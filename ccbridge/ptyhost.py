@@ -20,6 +20,7 @@ state.json (atomic, 0600): {"state": "running"|"exited"|"stopped", "exit_code", 
 itself (leftovers killed); "stopped" = b"k" or SIGTERM. At the end: replay.bin (the ring), state.json, b"x" to every
 client, the socket removed, exit (clients then read state.json). spec "prelude" seeds the ring at "prelude_sizes"."""
 import base64
+import contextlib
 import errno
 import fcntl
 import json
@@ -102,8 +103,9 @@ def proc_info(pid, until=None):
     return (fix(f[:5]), f[5] if len(f) > 5 else "") if len(f) >= 5 else None
 
 
-def spawn(argv, cwd, env, cols, rows):
-    """-> (child pid, master fd). The child: own session, the PTY as controlling terminal and stdio, size set."""
+def spawn(argv, cwd, env, cols, rows, go):
+    """-> (child pid, master fd). The child: own session, the PTY as controlling terminal and stdio, size set. It runs
+    `argv` once a byte comes through the pipe `go`; never when the host died before."""
     pid, master = os.forkpty()
     if pid == 0:                                          # the child: never returns
         try:
@@ -111,6 +113,9 @@ def spawn(argv, cwd, env, cols, rows):
             for s in (signal.SIGPIPE, signal.SIGXFSZ, signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
                 signal.signal(s, signal.SIG_DFL)          # an ignored signal would stay ignored across exec
             os.chdir(cwd)
+            os.close(go[1])
+            if not os.read(go[0], 1):
+                os._exit(127)
             os.execvpe(argv[0], argv, env)
         except BaseException as e:  # noqa: BLE001 - report on the PTY, never fall back into the host's code
             try:
@@ -127,10 +132,8 @@ class Shim:
         self.pid, self.returncode = pid, None
 
     def kill(self):
-        try:
+        with contextlib.suppress(OSError):
             os.kill(self.pid, signal.SIGKILL)
-        except OSError:
-            pass
 
 
 class Host:
@@ -155,7 +158,8 @@ class Host:
         argv, self.billing = billing.pane_argv(s)       # an Eureka pane on the API: apiKeyHelper, no key in env
         env = dict(proctree.tagged_env(env, self.tag), **{HOST_TAG_VAR: self.tag})   # only its own tag
         env, self.relay = traceon.start(env, argv=argv)     # its threads start after the fork
-        self.pid, self.master = spawn(argv, s["cwd"], env, s.get("cols", 80), s.get("rows", 24))
+        go = os.pipe()                     # the program waits until state.json names its host: the gates look there
+        self.pid, self.master = spawn(argv, s["cwd"], env, s.get("cols", 80), s.get("rows", 24), go)
         self.child, self.relay = Shim(self.pid), self.relay and self.relay.start()
         os.set_blocking(self.master, False)
         self.ring += self.modes.feed(self.sizes.prelude(base64.b64decode(s.get("prelude") or ""), RING,
@@ -168,10 +172,11 @@ class Host:
                       "child_start": proctree._start(table[self.pid]) if self.pid in table else None,
                       "tag": self.tag, "started": time.time(), "ended": None, **self.billing}
         write_json(self.p("state.json"), self.state)
-        try:
+        os.write(go[1], b"1")
+        for fd in go:
+            os.close(fd)
+        with contextlib.suppress(FileNotFoundError):
             os.unlink(s["sock"])
-        except FileNotFoundError:
-            pass
         self.lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         old = os.umask(0o177)
         try:
@@ -219,10 +224,8 @@ class Host:
 
     def drop(self, c):
         self.clients.pop(c, None)
-        try:
+        with contextlib.suppress(KeyError, ValueError):
             self.sel.unregister(c)
-        except (KeyError, ValueError):
-            pass
         c.close()
 
     def accept(self):
@@ -356,20 +359,16 @@ class Host:
         self.finish("stopped")
 
     def finish(self, state):
-        try:
+        with contextlib.suppress(Exception):               # the end must still be recorded
             proctree.kill_tree(self.child, self.tag)       # child reaped: only what its tree left behind
-        except Exception:  # noqa: BLE001 - the end must still be recorded
-            pass
         write_bytes(self.p("replay.bin"), bytes(self.ring))
         self.state.update(state=state, exit_code=self.child.returncode, ended=time.time(),
                           sizes=self.sizes.window(self.modes.total, len(self.ring)))
         write_json(self.p("state.json"), self.state)
         msg = frame(b"x", json.dumps({"code": self.child.returncode, "state": state}).encode())
-        try:
+        with contextlib.suppress(OSError):
             if os.stat(self.spec["sock"]).st_ino == self.sock_ino:
                 os.unlink(self.spec["sock"])
-        except OSError:
-            pass
         self.lsock.close()
         end = time.time() + 2
         for c in list(self.clients):

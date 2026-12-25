@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 from ccbridge import config, contract, jobs, jobversion, otlp, otlp_spans, otlp_traces, traceon, tracetree  # noqa: E402
+import ports  # noqa: E402
 import trace_session as session  # noqa: E402
 
 STAND_IN = str(ROOT / "tests" / "trace_session.py")
@@ -70,12 +71,6 @@ class Receiver:
 
     def named(self, name):
         return [dict(s, at=otlp_spans.attributes(s["attributes"])) for s in self.spans if s["name"] == name]
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Case(unittest.TestCase):
@@ -452,10 +447,8 @@ class Off(Case):
         self.assertEqual((r.stdout, r.stderr), ("[]\n", ""))
 
     def test_traces_out_langfuse_away_slow_or_refusing_costs_no_job(self):
-        with socket.socket() as silent:                     # takes the connection, never answers
-            silent.bind(("127.0.0.1", 0))
-            silent.listen(8)
-            urls = [f"http://127.0.0.1:{free_port()}", f"http://127.0.0.1:{silent.getsockname()[1]}"] + \
+        with socket.create_server(("127.0.0.1", 0), backlog=8) as silent:      # takes the connection, never answers
+            urls = [f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}", f"http://127.0.0.1:{silent.getsockname()[1]}"] + \
                 [self.receiver(status=s).url for s in (302, 401, 429, 500)]
             for i, url in enumerate(urls):
                 self.cfg(url)
@@ -465,7 +458,7 @@ class Off(Case):
                 self.assertEqual(job.result["status"], "done")
 
     def test_traces_out_a_full_queue_drops_and_counts(self):
-        relay = otlp_traces.Spans(f"http://127.0.0.1:{free_port()}", self.place())
+        relay = otlp_traces.Spans(f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}", self.place())
         one = json.dumps(session.export(session.turn("s"))).encode()
         with mock.patch.object(otlp_traces, "QUEUE_MAX", 10):
             relay.take(one)
@@ -504,12 +497,12 @@ class Off(Case):
             ({}, 0, 0), ({"resourceSpans": []}, 0, 0), ({"resourceSpans": [{"resource": {}}]}, 0, 0)]
         for doc, kept, lost in [(json.dumps(d).encode(), k, x) for d, k, x in cases] + [
                 (b"", 0, 1), (b"{", 0, 1), (b"\xff", 0, 1), (b"[" * 200000, 0, 1)]:
-            relay = otlp_traces.Spans(f"http://127.0.0.1:{free_port()}", self.place())
+            relay = otlp_traces.Spans(f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}", self.place())
             relay.take(doc)
             self.assertEqual((len(relay.queue), relay.dropped), (kept, lost), doc[:200])
 
     def test_traces_out_a_refused_body_is_counted(self):
-        relay = otlp.Relay(traces=otlp_traces.Spans(f"http://127.0.0.1:{free_port()}", self.place())).start()
+        relay = otlp.Relay(traces=otlp_traces.Spans(f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}", self.place())).start()
         self.addCleanup(relay.close)
         for i, (path, head, body) in enumerate((
                 (relay.traces.path, {"Content-Length": str(otlp.MAX_BODY + 1)}, b""), (relay.traces.path, {"Content-Length": "x"}, b""),

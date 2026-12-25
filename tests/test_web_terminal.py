@@ -31,13 +31,9 @@ def run_node(body, timeout=60):
     return json.loads(p.stdout)
 
 
-def css_vars(css, light):
-    """board.css's :root variables, dark or light."""
-    blocks = re.findall(r":root\{([^}]*)\}", css)
-    out = {}
-    for b in blocks[:2] if light else blocks[:1]:
-        out.update(dict(re.findall(r"(--[a-z]+):([^;]+);", b)))
-    return out
+def css_vars(css):
+    """board.css's :root variables."""
+    return dict(re.findall(r"(--[a-z]+):([^;]+);", re.search(r":root\{([^}]*)\}", css).group(1)))
 
 
 # ---------------------------------------------------------------------------------------------- static checks
@@ -86,20 +82,18 @@ class TermStatic(unittest.TestCase):
         self.assertRegex(part, r"@media \(max-width: 900px\)\{\.term\{grid-template-columns:minmax\(0,1fr\)")
         self.assertIn(".tgrid,.tgrid.n3,.tgrid.n4{grid-template-columns:minmax(0,1fr);grid-template-rows:none", part)
         for v in ("--tsel", "--tcyan"):
-            self.assertIn(v, css_vars(css, False))
-            self.assertIn(v, css_vars(css, True))
+            self.assertIn(v, css_vars(css))
 
     @unittest.skipIf(NODE is None, "node not installed")
     def test_theme_xterm_colours_from_board_variables(self):
         css = read("board.css")
-        for light in (False, True):
-            vs = css_vars(css, light)
-            out = run_node("const v = %s; return {t: T.themeFrom((n) => v[n]), map: T.THEME_VARS};" % json.dumps(vs))
-            for key, var, _ in out["map"]:
-                self.assertIn(var, vs, var)
-                self.assertEqual(out["t"][key], vs[var].strip(), key)
-            self.assertEqual(out["t"]["background"], vs["--bg"])
-            self.assertEqual(out["t"]["foreground"], vs["--fg"])
+        vs = css_vars(css)
+        out = run_node("const v = %s; return {t: T.themeFrom((n) => v[n]), map: T.THEME_VARS};" % json.dumps(vs))
+        for key, var, _ in out["map"]:
+            self.assertIn(var, vs, var)
+            self.assertEqual(out["t"][key], vs[var].strip(), key)
+        self.assertEqual(out["t"]["background"], vs["--bg"])
+        self.assertEqual(out["t"]["foreground"], vs["--fg"])
         out = run_node("return T.themeFrom((n) => n === '--bg' ? 'url(x)' : '');")
         self.assertEqual(out["background"], "#0d1117")      # a bad value falls back
 

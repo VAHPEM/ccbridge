@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
 from ccbridge import graphserver, termauth, termdevice, webremote  # noqa: E402
-from test_webapi import free_port  # noqa: E402
+from ports import own_port  # noqa: E402
 
 RH = "mac.tail1234.ts.net"
 ORIGIN = f"https://{RH}"
@@ -48,7 +48,7 @@ class RemoteBase(unittest.TestCase):
         n.start()
         self.addCleanup(n.stop)
         self.secret = termauth.ensure_secret()
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
         threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (self.srv.shutdown(), self.srv.server_close()))

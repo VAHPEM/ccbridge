@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from ccbridge import cli, config, health, pause, pause_ollama as po, pause_step
+from ports import closed_port
 from test_pause import make
 from test_pause_apps import EXE, GAME, OTHER
 from test_stopall import env  # noqa: F401  (the fixture)
@@ -224,10 +225,8 @@ def test_begin_of_the_next_game_starts_afresh(m):
 
 
 # --- Ollama absent, slow, answering nonsense ---------------------------------------------------------------------------
-def test_ollama_not_running_is_silent(m, monkeypatch, capsys):
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
+def test_ollama_not_running_is_silent(m, monkeypatch, capsys, request):
+    port = closed_port(request.addfinalizer)
     monkeypatch.setenv(po.VAR, f"http://127.0.0.1:{port}")
     assert m.at(0, m.game) == [] and m.at(60) == [] and m.said() == []
     assert cli.main(["pause", "status"]) == 0 and "Ollama" not in capsys.readouterr().out

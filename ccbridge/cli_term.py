@@ -68,7 +68,8 @@ def _open_linux(url, hidden=False):
                     old.unlink()
         fd, page = tempfile.mkstemp(suffix=".html", dir=d)               # mkstemp: 0600, a new file
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write('<!doctype html><meta charset="utf-8"><meta name="referrer" content="no-referrer">'
+            fh.write('<!doctype html><meta charset="utf-8"><meta name="color-scheme" content="dark">'
+                     '<meta name="referrer" content="no-referrer">'
                      f'<meta http-equiv="refresh" content="0;url={html.escape(url)}"><title>ccbridge</title>\n')
         end = time.monotonic() + PAGE_S
         p = subprocess.Popen([opener, page], env=browser_env(), stdin=subprocess.DEVNULL,

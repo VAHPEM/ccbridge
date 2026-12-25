@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """What the Machine page (`webmachine`) reads from this machine itself, because Prometheus does not know it (memory by
-program, a card's power limit and who uses its memory, the next backup) or is away (RAM, disk, the cards).
+program, a card's power limit and who uses its memory, the next backup, the watch backup's folder) or is away (RAM, disk, the cards).
 
 Names only: a process counts under its program (`program`), a known group or the first word of the kernel's short name;
 no command line, path, user or pid ever leaves this module. Commands (`nvidia-smi`, `systemctl`, macOS `ps`) run with
@@ -205,6 +205,33 @@ def _next_backup():
     text = _out(["systemctl", "show", "restic-backup.timer", "-p", "NextElapseUSecRealtime"]) or ""
     m = re.search(r"=.*\s(\d\d:\d\d):\d\d\b", text)
     return m.group(1) if m else None
+
+
+# --- the watch backup (deploy/products/watch/nightly.sh)
+
+WHOLE = re.compile(r"\d{8}-\d{6}")
+
+
+def watch_backup():
+    """(when the newest whole backup was made or None, when the timer was installed); None without `--install`."""
+    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    mark = os.path.join(base, "watch-backup", "folder")
+    try:
+        since = os.path.getmtime(mark)
+        with open(mark, encoding="utf-8") as f:
+            folder = f.read().rstrip("\n")
+    except (OSError, ValueError):
+        return None
+    try:
+        names = sorted((n for n in os.listdir(folder) if WHOLE.fullmatch(n)), reverse=True)
+    except OSError:
+        names = []
+    for name in names:
+        try:
+            return os.path.getmtime(os.path.join(folder, name, "SHA256SUMS")), since
+        except OSError:
+            continue
+    return None, since
 
 
 cards = Kept(_cards, 10)

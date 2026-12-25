@@ -231,6 +231,7 @@ def _csp():
 
 
 PAIR_HTML = b"""<!doctype html><html><head><meta charset="utf-8">
+<meta name="color-scheme" content="dark">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>ccbridge: pair this device</title>
 </head><body><h1>ccbridge</h1><p id="msg">Pairing...</p><script src="/remote/pair.js"></script></body></html>
 """

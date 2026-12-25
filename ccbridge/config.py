@@ -92,8 +92,8 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
-    # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults)
-    "review_min_lines": 100, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
+    # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults); late: by severity left
+    "review_min_lines": 100, "review_late_rounds": True, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
@@ -106,7 +106,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "recover_interrupt_window_s": 600, "hold_health": {}, "hold_health_vm": {}, "boot_panes_max": 2, "boot_min_gap_min": 30, "boot_crash_resume_max": 1,
     "boot_swap_free_min_mb": 2048, "boot_mem_free_min_pct": 15, "boot_start_spacing_s": 120, "boot_hold_min": 3, "boot_wake_plan_h": 24,
     "plugins": {"mast": "~/ccbridge-mast", "tokaudit": "~/ccbridge-tokaudit"},   # dirs of ccbridge_<name>/ (ext.py); never env
-    "store": "off", "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
+    "store": "off", "box": "off", "box_tools": [], "ntfy_topic": "", "ntfy_server": "https://ntfy.sh", "keep_awake": True, "prometheus_url": "http://127.0.0.1:9090", "support_model_url": "", "remote_host": "", "metrics_otlp_url": "", "traces_otlp_url": "", "traces_page_url": "",   # webmachine; store.py: on = PostgreSQL, off = files; the last three: `otlp` ("" = off, loopback only), the board's link; G-16 C ntfy ("" = off), Mac kept awake; remote_host: the Mac's Tailscale Serve name `<name>.ts.net` ("" = off): webremote, remote setup
 }
 
 USAGE_KEYS = tuple(k for k in DEFAULTS if k.startswith("usage_"))
@@ -289,7 +289,7 @@ def validate(cfg):
     if bad is not None:
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
-    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle",
+    for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
                 "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
@@ -325,9 +325,9 @@ def validate(cfg):
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import ext, localmodel, orch_headsup, overview_watch, resources, store, traceon, webmachine        # late: they import config
+    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, localmodel, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, webmachine):
         m.check_config(cfg)
     for key in ("worktree_links", "commit_trailers", "finish_exclude"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):

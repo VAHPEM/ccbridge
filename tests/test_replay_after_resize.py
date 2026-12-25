@@ -34,6 +34,7 @@ from ccbridge import termframe
 # then the live region; a redraw erases the live region's lines (ESC[2K, ESC[1A ...) and prints it again.
 INK = r'''
 import fcntl, os, signal, struct, sys, termios
+signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGWINCH])     # kept until sigwait: none lost, one redraw at a time
 out = os.fdopen(1, "w", encoding="utf-8", newline="")
 prev = 0
 def size():
@@ -55,13 +56,6 @@ def para(c, r):
     return "\n".join(t[i:i + c] for i in range(0, len(t), c)) + "\n"
 last = size()
 draw(para(*last))
-def winch(*_):
-    global last, prev
-    signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGWINCH])   # one redraw at a time (the host signals too)
-    try:
-        redraw()
-    finally:
-        signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGWINCH])
 def redraw():
     global last, prev
     now = size()
@@ -70,9 +64,9 @@ def redraw():
             prev = sum(-(-len(l) // now[0]) or 1 for l in live(last[0]).split("\n")[:-1]) + 1
         last = now
         draw(para(*now))
-signal.signal(signal.SIGWINCH, winch)
 while True:
-    signal.pause()
+    signal.sigwait([signal.SIGWINCH])
+    redraw()
 '''
 
 

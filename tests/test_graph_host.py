@@ -5,7 +5,6 @@ gets 403. ensure_server replaces an older ccbridge's plain http.server and leave
 import http.client
 import os
 import signal
-import socket
 import subprocess
 import sys
 import tempfile
@@ -19,17 +18,12 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import boardserver, ledgerio  # noqa: E402
+from ports import own_port  # noqa: E402
 
 
 def direct(what):
     """`ensure_server`'s result without the direct spawn's reason (no LaunchAgent in tests: `boardserver`)."""
     return what.split(" (directly: ")[0]
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class PatientClock:
@@ -64,7 +58,7 @@ class GraphBase(unittest.TestCase):
         self.runs = self.tmp / "runs"
         (self.runs / "r1").mkdir(parents=True)
         (self.runs / "r1" / "graph.json").write_text('{"schema": "graph", "nodes": []}')
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         self.cfg = {"beacon_runs": str(self.runs), "graph_port": self.port}
         self.patch = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home)})
         self.patch.start()

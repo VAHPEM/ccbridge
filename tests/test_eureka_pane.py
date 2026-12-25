@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from ports import closed_port
 from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 
 from ccbridge import (config, eureka_launch, eureka_pane, termauth, termctx, termlaunch, termrepos, termsess,
@@ -539,7 +540,7 @@ class Endpoint(FakeMixin, ServerBase):
         self.assertTrue(_cookie_ok(self.cookie, self.port))
 
     def test_no_board_server_is_pane_error(self):
-        dead = self.port + 1 if self.port < 65000 else self.port - 1
+        dead = closed_port(self.addCleanup)
         before = self.logins()
         with mock.patch("ccbridge.boardserver.ensure_server", return_value=("x", "not started")):
             with self.assertRaises(eureka_pane.PaneError) as cm:

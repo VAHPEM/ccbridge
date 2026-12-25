@@ -23,12 +23,15 @@ from test_resources import ResBase  # noqa: E402
 from ccbridge import cli_board, config, jobs, orchestrator, resources  # noqa: E402
 
 LIVE = 3
+LEFT = re.compile(r"^WARNING: \d+ process\(es\) left after a job ended.*\n", re.M)
 DURATION = re.compile(r"(?<= job )(\w+) (?:\d+h\d+m|\d+m\d+s|\d+s)\b")
 
 
 def masked(board_text):
-    """The board with each job's elapsed time (digest.fmt_dur) masked: it moves on between two boards."""
-    return DURATION.sub(r"\1 <dur>", board_text)
+    """The board with each job's elapsed time (digest.fmt_dur) masked: it moves on between two boards. Without the line
+    that counts processes left after a job: a sweep also lists what other programs of this user (tests running beside
+    this one) orphaned meanwhile, and that line goes when they end."""
+    return LEFT.sub("", DURATION.sub(r"\1 <dur>", board_text))
 
 
 class Counter:

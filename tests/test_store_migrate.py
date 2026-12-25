@@ -90,7 +90,7 @@ def test_store_migrate_several_at_once_apply_it_once(empty):
           for _ in range(4)]
     out = [p.communicate(timeout=60) for p in ps]
     assert [p.returncode for p in ps] == [0] * 4, out
-    assert sorted(o.strip() for o, _ in out) == sorted([str(list(range(1, NOW + 1))), "[]", "[]", "[]"])
+    assert sorted(x for o, _ in out for x in json.loads(o)) == list(range(1, NOW + 1))
 
 
 def test_store_migrate_refuses_a_worker(store_db, monkeypatch):

@@ -19,6 +19,7 @@ step: always
 - Never put keys, `.env` files, private data, or research, output and temporary folders into the tree.
 - Run only tests related to your change, never the whole suite: it runs once, before the merge. A bug fix needs a test that fails without it.
 - Read your new code again for bugs (limits, error paths, leaks, platform differences) before you propose, and say what you fixed.
+- Every call costs a full turn: send independent beacon calls together in one turn, and view the ledger only when you need it.
 
 ## worker-subagents
 nodes: builder

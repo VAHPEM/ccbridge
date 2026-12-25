@@ -3,7 +3,6 @@ paths:
   - "ccbridge/web/term.js"
   - "ccbridge/web/board.js"
   - "ccbridge/termhook.py"
-  - "ccbridge/orchestrator_rules/rules.md"
   - "tests/test_term_restart.py"
   - "tests/test_termhook_ask.py"
   - "tests/test_termalias.py"

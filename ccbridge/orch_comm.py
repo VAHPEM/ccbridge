@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Orchestrators talk (README "Orchestrators talk"): the store under `config.orch_dir()` (`~/.ccbridge/orch/`).
 
-Contract (the Log tab reads it; change it only with the orchestrator's consent):
+Contract (`logread` and the board read it; change it only with the orchestrator's consent):
 - `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
   rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
   "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",

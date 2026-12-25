@@ -232,6 +232,9 @@ def start_pane(x, cfg, by, when):
     key, repo, pane = x["key"], x["repo"], x["pane"]
     if not os.path.isdir(repo):
         return "skipped", "its folder is gone"
+    if termsess.kind(pane) == "overview":
+        from .overview_pane import GONE
+        return "skipped", GONE
     d = termsess.pane_path(key, pane)
     lives = termsess._lives(termsess._host(termsess.read_state(d)), d)
     if lives is not False:

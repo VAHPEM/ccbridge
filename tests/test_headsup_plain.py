@@ -53,7 +53,7 @@ def test_warn_cli(home, monkeypatch, capsys):
     assert cli.main(["--as", "app:alpha", "orch", "msg", "alpha/p1", text]) == 0
     out, err = capsys.readouterr()
     assert sent == [text] and "sent to" in out
-    assert err.count("warning:") == 3 and "Log tab" in err
+    assert err.count("warning:") == 3 and "Ve reads these messages" in err
 
 
 def test_plain_ok():

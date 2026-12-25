@@ -12,7 +12,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from ccbridge import contract, leanstart, runner, worker_sandbox  # noqa: E402
+from ccbridge import contract, leanstart, rulepack, runner, worker_sandbox  # noqa: E402
 
 
 def norm(text):
@@ -23,38 +23,19 @@ class ContractSubagentsText(unittest.TestCase):
     def setUp(self):
         self.text = norm(contract.beacon_prompt("t9", "the spec"))
 
-    def test_contract_subagents_rules_are_in_every_task_session(self):
-        self.assertIn(norm(contract.SUBAGENT_RULES), self.text)
-        # before the spec, so a long spec that gets cut never cuts them
-        self.assertLess(self.text.index("Subagents and workflows"), self.text.index("# Task specification"))
-        long = contract.beacon_prompt("t9", "x" * 50000, limit=100)
-        self.assertIn(norm(contract.SUBAGENT_RULES), norm(long))
+    def test_contract_subagents_rules_stand_before_the_spec(self):
+        # so a long spec that gets cut never cuts them
+        rule = norm(next(b["text"] for b in rulepack.blocks() if b["id"] == "worker-subagents"))
+        self.assertLess(self.text.index(rule), self.text.index("# Task specification"))
+        self.assertIn(rule, norm(contract.beacon_prompt("t9", "x" * 50000, limit=100)))
 
-    def test_contract_subagents_read_only_fan_out(self):
-        for phrase in ("Subagents (Agent tool) are for read-only fan-out", "reading, surveying, comparing, triage",
-                       "this context stays small"):
+    def test_contract_subagents_the_rules(self):
+        for phrase in ("Use subagents for wide reading only", "check what they claim before you record it",
+                       "Only you call beacon's tools", "A workflow is for reading that one context cannot hold",
+                       "You own the edits", "At most one subagent may write, only to files you name and nobody else touches",
+                       "Attach raw output as evidence, not a subagent's summary",
+                       "Never use a subagent, or any other way, to get around a refusal"):
             self.assertIn(phrase, self.text)
-
-    def test_contract_subagents_main_session_alone_talks_to_beacon(self):
-        self.assertIn("Only this main session calls beacon's tools", self.text)
-        for tool in ("attach_evidence", "propose_done", "propose_problem", "ask"):
-            self.assertIn(tool, self.text)
-        self.assertIn("A subagent's report is model output", self.text)
-
-    def test_contract_subagents_single_writer(self):
-        self.assertIn("This session owns the edits", self.text)
-        self.assertIn("At most one subagent at a time may edit", self.text)
-        self.assertIn("never two writers on one file", self.text)
-
-    def test_contract_subagents_workflow_only_for_large_branching_work(self):
-        self.assertIn("A workflow (Workflow tool) only for large branching work", self.text)
-        self.assertIn("Not for a handful of reads", self.text)
-        self.assertIn("never a file another step or this session edits", self.text)
-
-    def test_contract_subagents_says_why_and_never_bypass(self):
-        self.assertIn("beacon's hooks and deny rules apply inside them (measured)", self.text)
-        self.assertIn("Never use a subagent or a workflow step to get around a refusal", self.text)
-        self.assertIn("do the work in this session", self.text)
 
     def test_contract_subagents_note_and_braces_still_work(self):
         out = contract.beacon_prompt("t9", "spec with {braces}", note="n {x}")
@@ -64,7 +45,7 @@ class ContractSubagentsText(unittest.TestCase):
 
     def test_contract_subagents_not_in_single_job_contract(self):
         # single jobs run without beacon: nothing guards a subagent there beyond Claude Code itself
-        self.assertNotIn("Subagents and workflows", contract.CONTRACT)
+        self.assertNotIn("subagent may write", contract.CONTRACT)
 
 
 class ContractSubagentsRunnerArgs(unittest.TestCase):

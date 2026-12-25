@@ -6,7 +6,6 @@ and the earlier output kept (pane_restart_context). Real PTY hosts on a temporar
 import json
 import os
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -45,12 +44,10 @@ class RestartBase(TermBase):
     def setUp(self):
         super().setUp()
         rules = self.tmp / "rules"
-        shutil.copytree(termlaunch.RULES_DIR / "plugin", rules / "plugin")
-        (rules / "rules.md").write_text("rules v1\n")
-        (rules / "eureka.md").write_text("eureka v1\n")
         self.rules = rules
+        self.write_rules("orchestrator", "rules v1")
+        self.write_rules("eureka", "eureka v1")
         for p in (mock.patch.object(termlaunch, "RULES_DIR", rules),
-                  mock.patch.object(termlaunch, "PLUGIN_DIR", rules / "plugin"),
                   mock.patch.object(termctx, "usage", lambda repo, pane: {"context_tokens": self.tokens}),
                   mock.patch.object(termrestart, "wired", lambda repo: self.wiring)):
             p.start()
@@ -110,8 +107,14 @@ class RestartBase(TermBase):
     def check(self, pane=1):
         return termrestart.check_pane(termsess.pane_path(self.key, pane), self.cfg)
 
-    def change_rules(self):
-        (self.rules / "rules.md").write_text("rules v2\n")
+    def write_rules(self, node, text):
+        """The rule source of one role: one block that every session of it loads."""
+        src = self.rules / "src"
+        src.mkdir(parents=True, exist_ok=True)
+        (src / f"10-{node}.md").write_text(f"## {node}-rule\nnodes: {node}\nstep: always\n{text}\n")
+
+    def change_rules(self, text="rules v2"):
+        self.write_rules("orchestrator", text)
 
 
 class TestRulesStale(RestartBase):
@@ -122,14 +125,13 @@ class TestRulesStale(RestartBase):
         self.change_rules()
         fp1b = termrestart.fingerprint(repo, 1)
         self.assertNotEqual(fp1, fp1b)
-        self.assertEqual(fp7, termrestart.fingerprint(repo, 7), "pane 7 does not load rules.md")
-        (self.rules / "eureka.md").write_text("eureka v2\n")
+        self.assertEqual(fp7, termrestart.fingerprint(repo, 7), "pane 7 does not load the orchestrator's pack")
+        self.write_rules("eureka", "eureka v2")
         self.assertNotEqual(fp7, termrestart.fingerprint(repo, 7))
-        skill = next(p for p in (self.rules / "plugin").rglob("*") if p.is_file())
         before = (termrestart.fingerprint(repo, 1), termrestart.fingerprint(repo, 7))
-        skill.write_text(skill.read_text() + "\nmore\n")
-        self.assertNotEqual(before[0], termrestart.fingerprint(repo, 1))
-        self.assertNotEqual(before[1], termrestart.fingerprint(repo, 7))
+        (self.rules / "src" / "20-card.md").write_text("## a-card\nnodes: orchestrator, eureka\nstep: merge\nread later\n")
+        self.assertEqual(before, (termrestart.fingerprint(repo, 1), termrestart.fingerprint(repo, 7)),
+                         "a step's card is printed when it is needed: no restart for it")
         a, b = termrestart.fingerprint(repo, 1), termrestart.fingerprint(other, 1)
         ov = termlaunch.override_path(termlaunch.repo_name(repo))
         ov.parent.mkdir(parents=True, exist_ok=True)
@@ -183,6 +185,9 @@ class TestRulesStale(RestartBase):
             self.assertEqual(matchers["idle_prompt"], "idle")
             self.assertEqual(matchers["permission_prompt"], "perm")           # waiting too (termhook.STATES)
             self.assertEqual(h["SessionStart"][0]["matcher"], "startup|resume|clear")
+            compact = h["SessionStart"].pop()                                 # a summary drops the cards it was shown
+            self.assertEqual((compact["matcher"], compact["hooks"][0]["command"]),
+                             ("compact", f"touch {termlaunch.DIR_SLOT}/compacted"))
             self.assertTrue(all(e["hooks"][0]["command"].endswith(" " + termlaunch.DIR_SLOT)
                                 for es in h.values() for e in es))
         self.assertIn(termlaunch.DIR_VAR, termlaunch.MARKERS, "never passed on to a nested pane / job")
@@ -266,7 +271,7 @@ class TestRestartWaits(RestartBase):
                     "env": {"PATH": PATH, "TERM": "xterm"}}
         self.assertEqual(termsess.start(self.key, str(self.repo), pane, command=first), "running")
         d = termsess.pane_path(self.key, pane)
-        (self.rules / ("eureka.md" if pane == 7 else "rules.md")).write_text(f"changed for pane {pane}\n")
+        self.write_rules("eureka" if pane == 7 else "orchestrator", f"changed for pane {pane}")
         self.hook(d, "stop")
         self.assertTrue(wait_until(lambda: len((termrestart._scan(d) or {}).get("shells", ())) >= len(commands)))
         # Until its exec the stand-in is `/bin/sh .../bin/ccbridge watch`, the real launcher (the watch): judge the
@@ -724,27 +729,6 @@ class TestRestartRecordCleared(RestartBase):
 
 
 class TestRulesRestartFresh(RestartBase):
-    """A rules change restarts the Overview pane ("ov") in a new conversation (no handoff fork, no rearm note: its
-    first message is `overview_pane.FIRST`); repo panes and the context trigger keep their modes."""
-
-    def setUp(self):
-        super().setUp()
-        (self.rules / "overview.md").write_text("overview v1\n")
-
-    def test_rules_restart_fresh_overview_new_conversation(self):
-        d = self.start("ov")
-        self.hook(d, "stop")
-        (self.rules / "overview.md").write_text("overview v2\n")
-        self.tokens = 200000                                # over pane_resume_max_tokens: still no fork
-        self.assertEqual(self.check("ov"), "restarted")
-        last = self.cmd.calls[-1]
-        self.assertEqual((last["restart"], last["fresh"]), ({"mode": "summary", "handoff": None}, False))
-        e = termrestart.last_restart(os.path.realpath(self.repo), "ov")
-        self.assertEqual((e["mode"], e["trigger"]), ("new", "rules"))
-        self.assertTrue(e["reason"].startswith("rules updated"))
-        self.assertTrue(wait_until(lambda: b"pane restarted (new conversation)" in self.output("ov")))
-        self.assertFalse((d / "restart.json").exists(), "no handoff fork was asked for")
-
     def test_rules_restart_fresh_repo_pane_still_resumes(self):
         d = self.start(1)
         self.hook(d, "stop")
@@ -753,16 +737,12 @@ class TestRulesRestartFresh(RestartBase):
         self.assertEqual(self.cmd.calls[-1]["restart"], {"mode": "resume"})
         self.assertEqual(termrestart.last_restart(os.path.realpath(self.repo), 1)["mode"], "resume")
 
-    def test_rules_restart_fresh_overview_context_trigger_unchanged(self):
+    def test_rules_restart_fresh_overview_pane_is_never_restarted(self):
+        """One still open from an earlier version could not start again: neither its rules nor its context stop it."""
         self.cfg["pane_ctx_restart"] = {"overview": 100000}
         d = self.start("ov")
-        self.hook(d, "prompt")
         self.hook(d, "stop")
-        self.tokens = 200000
-        self.fork('printf "<!-- ccbridge handoff %s -->\\nHANDOFF: overview\\n" "$2" > "$1"')
-        self.assertEqual(self.check("ov"), "handoff being written")   # context: the summary fork as before
-        self.round_until("restarted", "ov")
-        self.assertEqual(self.cmd.calls[-1]["restart"]["mode"], "summary")
-        self.assertIn("HANDOFF: overview", self.cmd.calls[-1]["restart"]["handoff"])
-        e = termrestart.last_restart(os.path.realpath(self.repo), "ov")
-        self.assertEqual((e["mode"], e["trigger"]), ("summary", "context"))
+        self.tokens, calls = 200000, len(self.cmd.calls)
+        self.assertEqual(self.check("ov"), "the Overview pane is gone: not restarted")
+        self.assertEqual(len(self.cmd.calls), calls)
+        self.assertEqual(termsess.status(self.key, "ov")["state"], "running")

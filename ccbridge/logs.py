@@ -257,7 +257,7 @@ def _ends_full(path):
 
 def lint(message):
     """-> the first internal id in `message` (a P<n>/F<n> checklist id, a task id, a git hash), else None.
-    `ccbridge log` refuses such a line (config `log_lint`): Ve reads the Log tab without knowing internal ids."""
+    `ccbridge log` refuses such a line (config `log_lint`): Ve reads the log without knowing internal ids."""
     hits = [(m.start(), m.group(0)) for r in LINT_RES for m in r.finditer(message)]
     return min(hits)[1] if hits else None
 

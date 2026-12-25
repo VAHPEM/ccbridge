@@ -79,7 +79,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
-    # Log tab (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
+    # the factory's log (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)

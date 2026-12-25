@@ -336,7 +336,7 @@ PANE = re.compile(r"^(?P<repo>.+)/p(?P<n>[1-6])$")
 
 
 def owner_label(identity, *, repo=False):
-    """An orchestrator's display name (Terminal pane, Log tab, messages); see the contract in docs/ARCHITECTURE.md."""
+    """An orchestrator's display name (Terminal pane, log, messages); see the contract in docs/ARCHITECTURE.md."""
     ident = str(identity or "")
     pane, app = PANE.match(ident), ident[4:] if ident.startswith("app:") else None
     if ident.endswith("/eureka") and len(ident) > 7:

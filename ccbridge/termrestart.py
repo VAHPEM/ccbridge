@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Terminal tab: a Claude pane (1-6, Eureka 7; never the shell pane 0) restarts by itself when its rules change.
 
-- **Fingerprint**: `fingerprint(repo, pane)` = sha256 of exactly what the pane loads as rules: its pack (`rulepack`), else
-  `rules.md` (1-6) / `eureka.md` (7) and the plugin `orchestrator_rules/plugin/`; panes 1-6 also the repo's override.
+- **Fingerprint**: `fingerprint(repo, pane)` = sha256 of exactly what the pane loads as rules: its pack (`rulepack.rules`);
+  panes 1-6 also the repo's override. An Overview pane still open from an earlier version is never restarted (it could not start).
   `termsess.start` records it in the pane's started.json (with key, repo, pane) before the launcher reads the files. A
   running pane whose fingerprint differs from the current one is **stale**; one recorded before this feature (no
   fingerprint, no hooks) is stale too but never restarts by itself (`auto` false: Ve restarts it).
@@ -22,10 +22,10 @@
   with config `pane_auto_restart=false`. A repo whose checkout holds a worker's wiring (or has a checkout-mode task
   about to wire it) waits: a pane started now would load that wiring.
 - **Context** (`pane_resume_max_tokens`, `termctx.usage` of its conversation): below it, `--resume` (same conversation;
-  Claude Code takes `--append-system-prompt` / `--plugin-dir` per start). Above it, mode summary: while the pane idles,
+  Claude Code takes `--append-system-prompt` per start). Above it, mode summary: while the pane idles,
   a headless Claude Code on a fork of its conversation writes a handoff (`termhandoff`; the pane untouched), then a new
   conversation starts with it as first message; a prompt meanwhile kills the fork (asked again once idle); a failed,
-  timed out or invalid handoff: `--resume`. The Overview pane on a rules change: mode new (no fork, new conversation).
+  timed out or invalid handoff: `--resume`.
 - **Watch**: it ends with the old session. A pane that had it armed (the Eureka pane: always) gets one message at
   start-up (`rearm`: `tick --wait 0`, arm it again, continue), after the handoff in mode summary: no event is lost.
   The page's Stop / Start and Restart (`page_stop`, `page_start`; New conversation: no message) and a repo rename
@@ -61,14 +61,9 @@ _round = threading.Lock()
 
 
 def sources(repo, pane):
-    """[(label, path; a rule pack: its bytes)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
-    rules = termlaunch.RULES_DIR / {"eureka": "eureka.md", "overview": "overview.md"}.get(termsess.kind(pane), "rules.md")
-    pack = rulepack.pack({"claude": "orchestrator"}.get(termsess.kind(pane), termsess.kind(pane)))    # then no plugin
-    out = [("pack", pack.encode())] if pack else [("rules", rules)]
-    for top, dirs, files in os.walk(termlaunch.PLUGIN_DIR) if not pack else ():
-        dirs.sort()
-        out += [("plugin/" + os.path.relpath(os.path.join(top, f), termlaunch.PLUGIN_DIR), Path(top) / f)
-                for f in sorted(files)]
+    """[(label, path; the pack: its bytes)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
+    node = {"claude": "orchestrator", "eureka": "eureka"}.get(termsess.kind(pane))
+    out = [("pack", rulepack.rules(node)[0].encode())] if node else []
     if termsess.kind(pane) == "claude":
         out.append(("override", termlaunch.override_path(termlaunch.repo_name(repo))))
     return out
@@ -123,8 +118,6 @@ def rearm(pane, reason, asked=None):
     """First message (never typed) of a restarted pane whose watch ended with it; `reason`: fixed text, never a file's."""
     notes = " Re-read your notes file." if termsess.kind(pane) == "eureka" else ""
     again = " You had asked Ve something that has no answer yet: end this turn by asking it again." if asked else ""
-    if termsess.kind(pane) == "overview":                  # its own watch: `ccbridge overview watch` (overview_pane)
-        return __import__("ccbridge.overview_pane", fromlist=["x"]).rearm(reason) + again
     return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
             "Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once` in the background again "
             f"(Bash run_in_background) as your rules say, then continue where you were.{again}")
@@ -133,7 +126,7 @@ def rearm(pane, reason, asked=None):
 def note_watch(d, pane):
     """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm)? Then
     REARM says so until a session starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
-    armed = termsess.kind(pane) in ("eureka", "overview") or bool((_scan(d) or {}).get("watch"))
+    armed = termsess.kind(pane) == "eureka" or bool((_scan(d) or {}).get("watch"))
     if armed:
         ptyhost.write_json(str(Path(d) / REARM), {"at": time.time()})
     return armed
@@ -228,7 +221,7 @@ def last_restart(repo, pane):
 
 
 def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules updated", extra=None):
-    """Stop the pane, start it again (`mode` resume | summary | new) with its old output first; logs (+ `extra`:
+    """Stop the pane, start it again (`mode` resume | summary) with its old output first; logs (+ `extra`:
     trigger, session). -> the log entry, or why not when the pane is no longer idle (a prompt sent since the check)."""
     key, repo, pane = rec["key"], rec["repo"], rec["pane"]
     termscan.renew()
@@ -238,11 +231,11 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, cause, asked) if mode != "new" and note_watch(d, pane) else None   # new: FIRST arms it
+    note = rearm(pane, cause, asked) if note_watch(d, pane) else None
     termsess.stop(key, pane)
     how = "new conversation" + (" with a handoff summary" if mode == "summary" else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
-    spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff}   # new: no handoff
+    spec = {"mode": "resume"} if mode == "resume" else {"mode": "summary", "handoff": handoff}
     spec.update({"message": note} if note else {})
     try:
         termrecord.start_owing(Path(d), {"armed": bool(note), "asked": asked} if note else None, lambda: termsess.start(
@@ -346,6 +339,8 @@ def check_pane(d, cfg, now=None):
     pane, key, repo = rec.get("pane"), rec.get("key"), rec.get("repo")
     if not eureka_ids.valid(pane) or pane == 0 or not key or not repo or Path(d) != termsess.pane_path(key, pane):
         return "not a claude pane"
+    if termsess.kind(pane) == "overview":
+        return "the Overview pane is gone: not restarted"
     if not isinstance(repo, str) or not os.path.isdir(repo):      # before a stop: it could not be started again
         return "its repo is not a directory"
     if rec.get("rules") and not (isinstance(rec["rules"], str) and _FP.fullmatch(rec["rules"])):
@@ -378,9 +373,8 @@ def check_pane(d, cfg, now=None):
         if hit and isinstance(got, dict):
             termctxrestart.mark(key, pane, sid)
         return _done(got)
-    new = not hit and termsess.kind(pane) == "overview"   # it keeps nothing across a rules change (watch.json does)
-    if new or not hit and (not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000))):
-        return _done(restart(d, rec, "new" if new else "resume", reason, tokens, now=now, **kw))
+    if not hit and (not tokens or tokens < int(cfg.get("pane_resume_max_tokens", 150000))):
+        return _done(restart(d, rec, "resume", reason, tokens, now=now, **kw))
     turn = _json(Path(d) / "activity.json").get("turn")
     if ask.get("rules") != rec["rules"] or ask.get("turn") != turn:   # no fork for this start and turn yet
         termhandoff.cancel(d, ask)

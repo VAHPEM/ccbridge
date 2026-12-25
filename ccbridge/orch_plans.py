@@ -234,7 +234,7 @@ def plan_priority(plan_ref, level, ve_words):
     try:
         logs.write(f"plan {p.id}: priority {before} -> {level} (Ve's words recorded in its decisions.md)",
                    repo=pd.get("repo") or pd.get("workdir") or None, source="orchestrator")
-    except Exception as e:  # noqa: BLE001 - the Log tab is a view; the dossier and decisions.md hold the record
+    except Exception as e:  # noqa: BLE001 - the log is a view; the dossier and decisions.md hold the record
         return f"plan {p.id}: priority {level} (was {before}); Log line not written: {e}"
     return f"plan {p.id}: priority {level} (was {before}); its tasks take it when they are scheduled"
 

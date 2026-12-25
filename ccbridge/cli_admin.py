@@ -20,7 +20,7 @@ def cmd_cleanup(args):
     for line in untrusted.cleanup(args.dry_run):     # ended bare --mast jobs' wiring (pol-rev3 F9); never raises
         print(line)
     try:
-        for line in logs.cleanup(dry_run=args.dry_run):     # Log tab day files older than log_keep_days
+        for line in logs.cleanup(dry_run=args.dry_run):     # the log's day files older than log_keep_days
             print(line)
     except (logs.LogError, OSError) as e:
         print(f"ccbridge: log cleanup: {e}", file=sys.stderr)

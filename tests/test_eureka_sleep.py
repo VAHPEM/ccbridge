@@ -17,7 +17,7 @@ from test_eureka_sched import env, live, pids, req  # noqa: F401 - `env` is a fi
 
 from ccbridge import (cli, cli_watch, config, eureka_ids, eureka_launch, eureka_names, eureka_pane, eureka_release,
                       eureka_role, eureka_sched, eureka_sleep, eureka_store as store, jobs, orch_board, orch_reqbg,
-                      orch_reqs, orch_reqtasks, orchestrator, reqbg_proc, tasks, termlaunch, termrestart, termscan,
+                      orch_reqs, orch_reqtasks, orchestrator, reqbg_proc, tasks, termrestart, termscan,
                       termsess, webterm, webterm_eurekas)
 from ccbridge.orch_base import OrchestratorError
 
@@ -563,20 +563,6 @@ def test_leftover_command_named_by_req_sleep(e, capsys, monkeypatch, left):
     assert out[0].startswith("REQ-1 asleep since ") and asleep()
     assert out[1:] == ["End your own background commands, then your turn: this pane closes, a fresh Eureka goes on from "
                        "the handoff."] + [f"still running here: pid 300: {SHOWN}"] * bool(left)
-
-
-# ------------------------------------------------------------------------------------------------- 8: the texts
-def test_the_rules_say_so():
-    def flat(p):
-        return " ".join(p.read_text(encoding="utf-8").split())
-    rules = flat(termlaunch.RULES_DIR / "eureka.md")
-    for part in ("Never keep the pane open to wait", "write a handoff file: the REQ, the locked rule, the arms done, the "
-                 "file paths, and what to do on each event", "`ccbridge req sleep REQ --handoff-file F [--until ISO-TIME]`",
-                 "Give the question `--handoff-file F` too",
-                 "End your own background commands before `req sleep` and before `req result`"):
-        assert part in rules, part
-    skill = flat(termlaunch.RULES_DIR / "plugin" / "skills" / "ccbridge-orchestrate" / "SKILL.md")
-    assert "A sleeping Eureka is normal; `req reply` wakes it." in skill.split("## 14.")[1].split("## 15.")[0]
 
 
 # ------------------------------------------------------------------------------------------------- review round 3

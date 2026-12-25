@@ -10,7 +10,7 @@ from .runner import chrome_fields
 
 
 MODEL_HINT = ("model: default (opus). Mechanical work (docs, integration, small fixes): --model sonnet "
-              "(rules section 4).")
+              "(`ccbridge rules step spec`).")
 
 
 # --- tasks --------------------------------------------------------------------------------------

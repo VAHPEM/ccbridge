@@ -23,7 +23,7 @@
       "may": "Start workers, decide, merge, push.",
       "may_not": "Write product code itself, spend money, publish something new.",
       "runs_on": "Claude, in the app or in a Terminal pane",
-      "files": ["ccbridge/orchestrator_rules/rules.md", "ccbridge/orchestrator_rules/roles/orchestrator.md"],
+      "files": ["ccbridge/orchestrator_rules/src/10-orchestrator.md", "ccbridge/orchestrator_rules/src/20-plan.md", "ccbridge/orchestrator_rules/src/30-supervise.md"],
       "next": [
         {"when": ["link.question.median", ">", 300], "say": "Workers waited {link.question.median} for an answer, once {link.question.longest}. One orchestrator does everything: a second one that only answers would remove most of that wait."},
         {"when": ["link.question.longest", ">", 900], "say": "Most answers came after {link.question.median}, but one worker waited {link.question.longest}. Look at what the orchestrator was doing then."},
@@ -39,7 +39,7 @@
       "may": "Start its own test tasks inside a budget.",
       "may_not": "Change the product or another plan.",
       "runs_on": "Claude in its own pane",
-      "files": ["ccbridge/orchestrator_rules/eureka.md", "ccbridge/eureka_sched.py"],
+      "files": ["ccbridge/orchestrator_rules/src/80-eureka.md", "ccbridge/eureka_sched.py"],
       "next": [
         {"when": ["role.eureka.count", ">", 0], "say": "Compare what an answer cost ({usd} of tests here) with what it changed. An answer nobody acted on was too expensive."},
         {"say": "No new question in this range. Give it one that is open and worth an experiment, for example which model is enough for which task."}
@@ -72,7 +72,7 @@
       "may": "Edit its own copy, run tests, ask, propose a result.",
       "may_not": "Merge, push, touch another task, reach the lab without Mast.",
       "runs_on": "Claude Code, several at once",
-      "files": ["ccbridge/contract.py", "ccbridge/orchestrator_rules/roles/builder.md"],
+      "files": ["ccbridge/contract.py", "ccbridge/orchestrator_rules/src/60-worker.md"],
       "next": [
         {"when": ["builder.local.count", ">", 0], "say": "The model on this machine did {builder.local.count} turn(|s). Compare how often the gate sent its work back with the others."},
         {"when": ["role.builder.usd", ">", 0], "say": "A turn cost {usd_each} on average. Smaller tasks on a smaller model are the first thing to test with Eureka."},
@@ -102,7 +102,7 @@
       "may": "Read everything, run demos in a throw-away copy.",
       "may_not": "Edit the code it reviews.",
       "runs_on": "Claude Code, a new session each time",
-      "files": ["ccbridge/orchestrator_rules/roles/reviewer.md", "ccbridge/orch_review.py", "ccbridge/review_delta.py"],
+      "files": ["ccbridge/orchestrator_rules/src/70-reviewer.md", "ccbridge/orch_review.py", "ccbridge/review_delta.py"],
       "next": [
         {"when": ["role.reviewer.findings", ">", 0], "say": "{findings} finding(|s), {link.finding.usd_each} of plan value for each. Watch the later rounds of one task: a round that finds nothing can go."},
         {"when": ["role.reviewer.count", ">", 0], "say": "The reviews of this range found nothing. Check that they looked at the risky part before you trust that."},

@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, rulepack, tasks
+from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -21,31 +21,6 @@ DEMO_TIMEOUT = 600          # seconds one demo may run in `review apply` (its pr
 RSYNC = "rsync -a --exclude .claude --exclude .mcp.json --exclude .git"
 CHECKER = os.path.abspath(review_check.__file__)
 CANDIDATE = '"${BEACON_CANDIDATE:-$PWD}"'
-
-CONTRACT_TEXT = """## Findings contract (`ccbridge review apply` reads exactly these files; anything else is refused)
-- `review/SUMMARY.md`: every finding (or "no findings") and what you checked.
-- `review/findings.json`: a JSON list, `[]` when there are no findings, else one object per finding:
-  `{"id": "F1", "severity": "high|medium|low", "title": "...", "where": "file:line", "demo": "F1_demo.sh",
-  "tests": ["tests/x.py::name", ...]}`. `tests`: the tests that must pass once it is fixed (existing or ones the
-  fix must add; `[]` when none); ids F1, F2, ... in order.
-- `review/F<n>.md`: what is wrong, where (`file:line`), severity, why it matters, how to fix it.
-- `review/F<n>_demo.sh` (executable): hermetic (temp dirs, `HOME` / `CCBRIDGE_HOME` pointing at temp dirs, fakes;
-  never the real `~/.ccbridge`, `~/beacon-runs` or any real repo), takes the tree to test as `$1` (default
-  `review/tree`), finds its own helper files from `$(dirname "$0")` (it is run from a copy of `review/` in another
-  folder), prints a line starting with `DEFECT` (details may follow) and exits 0 while the defect exists,
-  prints `FIXED` and exits 1 once it is fixed.
-  It must print that line on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
-  as `$1` (the rsync excludes above; `git init` it if needed) and only such a line becomes a problem."""
-
-# The rules of a review, for a reviewer without a pack (which holds them): in its spec, else added at the job's start.
-RULES_TEXT = f"""\
-Run only these and the existing tests of every changed file, in your copy; never the whole suite.
-
-{CONTRACT_TEXT}
-
-## Constraints
-Do not commit; never push; do not edit the implementer's worktree or its repo checkout. Never open the \
-board's Terminal tab. You may propose problems (`propose_problem`): they wait for the orchestrator."""
 
 CHECKLIST = """# Independent review
 - [ ] P1: review/SUMMARY.md lists every finding (or says "no findings") and what was checked
@@ -96,7 +71,7 @@ def _scope(impl, base="", since=None):
 
 
 def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
-    """The review task's spec: the facts, and RULES_TEXT without a `reviewer` pack (gone at a start: `missing_rules`)."""
+    """The review task's spec: the facts of this one review (its rules: the `reviewer` pack)."""
     d, wd = impl.data, impl.data["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
     return "\n".join([
@@ -113,13 +88,7 @@ def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
         "## Focus", (focus or "").strip() or "Correctness bugs against the implementer's spec: edge cases, refusals "
         "that change something, lost work, races, invariants of the project's CLAUDE.md, tests that pass without "
         "the change, 3.9 compatibility.", "",
-        f"## Related tests\n{tl}", *([] if rulepack.pack("reviewer") else [RULES_TEXT]), ""])
-
-
-def missing_rules(spec):
-    """What `contract.beacon_prompt` adds after `spec` for a reviewer without a pack; "" when the spec has the rules."""
-    has = any(line.startswith("## Findings contract (") for line in (spec or "").splitlines())
-    return "" if has else "\n\n## Rules of this review (\"these\": the related tests above)\n" + RULES_TEXT
+        f"## Related tests\n{tl}", ""])
 
 
 def stable_checker():

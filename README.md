@@ -665,9 +665,10 @@ instead of resuming; asks first in the page).
 
 **Instructions, without maintaining them per repo.** A Claude Code pane gets its instructions at every start,
 assembled by plain code (no model call) from:
-1. `ccbridge/orchestrator_rules/` in this checkout, the single source for every repo: `rules.md` (the role and the
-   rules), `repos.json` (known repos by folder name: standard check, notes), `plugin/` (the `ccbridge-orchestrate`
-   skill the pane loads: commands, dossier templates, review rounds).
+1. `ccbridge/orchestrator_rules/` in this checkout, the single source for every repo: `src/` (every rule once, tagged
+   with the roles and the step that need it) and `repos.json` (known repos by folder name: standard check, notes). The
+   pane starts with the pack of its role; the rules of a step (a merge, a review, lab work) are printed by that step's
+   command, or by `ccbridge rules step STEP`.
 2. Facts detected at launch: repo name and path, which pane it is, the standard check (from `repos.json`, else the
    repo's CLAUDE.md), the board link, where its notes and reports go. Claude Code reads the repo's own CLAUDE.md
    itself.
@@ -678,7 +679,7 @@ assembled by plain code (no model call) from:
    would not want a pane to read and check it when a pane acts oddly.
 
 To change the rules for every repo, edit the files in `ccbridge/orchestrator_rules/` (they are code: commit
-them); for one repo, write its override file. A running pane keeps the instructions it started with: Stop / Start
+them; `ccbridge rules check` names every fault); for one repo, write its override file. A running pane keeps the instructions it started with: Stop / Start
 it (or New conversation) to use the new ones. `ccbridge term prompt REPO [--pane N]` prints what a pane gets.
 
 **First launch in a repo.** Claude Code asks once per folder whether you trust it (its folder-trust dialog):
@@ -690,7 +691,7 @@ pane's output. After a Mac restart the processes are gone: opening the repo star
 pane resumes its previous conversation (each pane of each repo keeps its own) unless you pick New conversation.
 
 **Rules updated: restarts when idle.** Each Claude Code pane (1-6, and the Eureka pane) records a fingerprint of the
-rules it loaded (`orchestrator_rules/rules.md` or `eureka.md`, the mechanics plugin, the repo's override). When they
+rules it loaded (its role's pack from `orchestrator_rules/src/`, the repo's override). When they
 change, only the affected panes show "rules updated: restarts when idle" and the board server restarts each one by
 itself once it is idle: its turn has ended (Claude Code hooks in the pane's `--settings`), no permission or other prompt
 waits for you, no subagent or background command runs (its own `ccbridge watch` does not count), nobody typed into it
@@ -1067,7 +1068,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
 | `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
-| `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source. Without `ccbridge/orchestrator_rules/src/` the old texts are used: `show` and `step` say so and exit 1 |
+| `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove `ccbridge log` day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
@@ -1103,14 +1104,11 @@ Two levers on the worker side:
 The measurement behind 150000 (443 past worker sessions: context growth per turn, the cost of a fresh session,
 the cap that minimises tokens per working turn) is in [docs/token-costs.md](docs/token-costs.md).
 
-**One token rule, every reader.** `ccbridge/orchestrator_rules/tokens.md` is the single text of the token rule:
-before work, the model by task kind (sonnet for mechanical work, the default model for design, security and
-reviews), parallel jobs within the usage limit, specs that point at files; during work, `rg -n` then line ranges,
-targeted tests only (a worker or reviewer never runs the whole suite: the orchestrator runs it once, before merge),
-small output, a checkpoint past about a third of the context window;
-never at the cost of correctness (no skipped verification, no weaker review). Every worker gets it in its contract
-(`contract.TOKEN_RULES` reads the file), and the orchestrator rules (`rules.md` section 4), Eureka's (`eureka.md`
-section 10) and the plugin skill (section 7) hold it verbatim: `tests/test_tokens_rule.py` fails when one drifts.
+**Token rules by role.** The token rules stand in `ccbridge/orchestrator_rules/src/` like every other rule, and each role
+gets only the ones it can use: an orchestrator which model fits a kind of work and how many jobs may run, a worker how
+to read (`rg -n`, then line ranges) and which tests to run (only the related ones: the orchestrator runs the whole
+suite once, before the merge). No rule trades correctness for tokens. A single job (`ccbridge run`) gets the short text
+`contract.TOKEN_RULES`.
 
 **Usage recorded.** At a job's end, however it ended (done, stopped, failed), the runner stores its token usage in
 `result.json` (`usage`: input, output, cache read, cache write, total, `usd`, sessions, the last-turn context; or
@@ -1327,21 +1325,17 @@ scratch projects under `/tmp`, no beacon, `claude -p … --model haiku --permiss
 ledger; and `setup-project` denies edits to agent definitions (`.claude/agents`), so a worker cannot
 define an agent with a permission mode of its own.
 
-**What the contract allows** (`ccbridge/contract.py`, `SUBAGENT_RULES`, part of every task session's
-prompt): subagents for read-only fan-out (reading, surveying, comparing, triage), so the main context stays
-small; only the main session calls beacon's tools (evidence, propose, ask, …) and checks a subagent's
-claims before recording them; the main session owns the edits, and at most one subagent at a time may edit
-a write set it is given and nothing else touches — never two writers on one file; a workflow only for
-large branching work (dozens of crashes to triage, many parsers to audit), whose steps read and report or
-write files of their own; never a subagent or a workflow step to get around a refusal; if Agent or Workflow
-is refused, the work is done inline.
+**What the rules allow** (block `worker-subagents` in `ccbridge/orchestrator_rules/src/60-worker.md`, part of every
+builder's prompt): subagents for wide reading only, so the main context stays small; only the main session calls
+beacon's tools and checks a subagent's claims before recording them; the main session owns the edits, and at most one
+subagent may write, only to files it is given and nobody else touches; a workflow only for reading that one context
+cannot hold; never a subagent, or any other way, to get around a refusal.
 
 **Why**: the guards beacon relies on (its hook, the deny rules) were shown to hold inside subagents and
 workflow steps, so deeper parallelism does not open a way around them; keeping beacon's channel and the
 edits in the main session keeps one actor accountable to the ledger and avoids write conflicts. ccbridge
 adds **no** permission rule for this (`runner.beacon_command` passes no `--allowedTools`): auto mode, ccbridge's
-default, needs none; outside auto mode Workflow is refused and no allow rule is added to change that
-(the contract then has the work done inline), and an allow rule would only skip the auto-mode classifier,
+default, needs none; outside auto mode Workflow is refused and no allow rule is added to change that, and an allow rule would only skip the auto-mode classifier,
 which is what refused the subagents aimed at beacon's files. beacon's deny rules are never loosened. Single jobs (`ccbridge run`, no beacon) get no
 such rules in their contract. Tests: `tests/test_contract_subagents.py`.
 

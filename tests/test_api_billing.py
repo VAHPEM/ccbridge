@@ -756,27 +756,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-# ---------------------------------------------------------------------------------------------- round 5: Overview pane
-def _overview_real_host(self):
-    """The Overview pane (kind "overview", pane id "ov") on a real PTY host, config api_billing on and a key in the
-    (fake) Keychain and in the server's env: its claude never gets ANTHROPIC_API_KEY, its state names no billing."""
-    (self.home / "config.json").write_text(json.dumps({"api_billing": True}))
-    with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-inherited"}):
-        key, files = self.start("ov")
-    rec = json.loads(files[-1].read_text())
-    self.assertNotIn("ANTHROPIC_API_KEY", rec["env"])
-    self.assertNotIn(billing.SCRUB_VAR, rec["env"])
-    self.assertIsNone(self.helper_of(rec))
-    self.assertNotIn(KEY, json.dumps(rec))
-    self.assertNotIn("billing", termsess.read_state(termsess.pane_path(key, "ov")))
-
-
-TestApiBillingEnvEureka.check_overview_real_host = _overview_real_host
-
-
+# ---------------------------------------------------------------------------------------------- billing goes by pane kind
 def _overview_by_kind(self):
-    """The launcher's Eureka-only billing goes by pane KIND == "eureka": the Overview pane ("ov", a string id like an
-    owned Eureka's "e:<owner>") gets no billing and no key; the owned Eureka pane does get a billing."""
+    """The launcher's Eureka-only billing goes by pane KIND == "eureka": an owned Eureka ("e:<owner>") gets a billing, the
+    Overview pane of earlier versions ("ov", a string id too) no command at all, so no key."""
     from ccbridge import eureka_ids
     self.config(api_billing=True)
     repo = Path(self.tmp.name) / "repo"
@@ -787,20 +770,14 @@ def _overview_by_kind(self):
     self.assertEqual(eureka_ids.kind("ov"), "overview")
     with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "sk-inherited", "CCBRIDGE_CLAUDE": str(fake),
                                       "CLAUDE_CONFIG_DIR": str(Path(self.tmp.name) / "cc")}):
-        c = termlaunch.describe(str(repo), "ov")["command"]
-        self.assertNotIn("billing", c)
-        self.assertNotIn("ANTHROPIC_API_KEY", c["env"])
-        self.assertNotIn(KEY, json.dumps(c))
+        with self.assertRaisesRegex(ValueError, "The Overview pane is gone"):
+            termlaunch.describe(str(repo), "ov")
         self.assertEqual(eureka_ids.kind(eureka_ids.of_owner("app:ve")), "eureka")
         self.assertEqual(termlaunch.describe(str(repo), eureka_ids.of_owner("app:ve"))["command"].get("billing"), "api")
     self.assertEqual(billing.pane_argv({"billing": "api", "role": "overview", "argv": ["x"]}), (["x"], {}))
 
 
 TestApiBillingChoice.check_overview_by_kind = _overview_by_kind
-
-
-def test_api_billing_overview_pane_never_gets_the_key():
-    _case(TestApiBillingEnvEureka, "check_overview_real_host")
 
 
 def test_api_billing_overview_eureka_check_by_kind():

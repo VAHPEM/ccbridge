@@ -8,6 +8,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from unittest import mock
 from term_helpers import ROOT, TermBase, key_of, wait_until
 
 from ccbridge import (cli, cli_admin, cli_rules, cli_watch, contract, eureka_launch, orch_board, orch_ident, orch_review, orchestrator,
-                      rulepack, termlaunch, termrestart, termsess, watch_cursor)
+                      rulepack, small_path, termlaunch, termrestart, termsess, watch_cursor)
 
 A = """People read this line, nobody else.
 ## words
@@ -83,8 +84,11 @@ class Base(unittest.TestCase):
         self.addCleanup(env.stop)
         for var in orch_ident._WORKER_VARS + ("CCBRIDGE_ORCH",):
             os.environ.pop(var, None)
-        for name, value in (("RULES_DIR", self.rules), ("PLUGIN_DIR", self.rules / "plugin")):
-            p = mock.patch.object(termlaunch, name, value)
+        p = mock.patch.object(termlaunch, "RULES_DIR", self.rules)
+        p.start()
+        self.addCleanup(p.stop)
+        for name, none in (("REQUIRED", {}), ("BLOCKS", ())):      # the fixtures hold none of the real blocks; `LostRules` does
+            p = mock.patch.object(rulepack, name, none)
             p.start()
             self.addCleanup(p.stop)
         orch_ident.forget()
@@ -169,7 +173,8 @@ class Source(Base):
         self.assertEqual(self.main("rules", "step", "merge", "--node", "app"), (0, "MERGE card.\n", ""))
         code, out, _ = self.main("rules", "list")
         self.assertEqual((code, out.splitlines()[2]), (0, "merge-how\torchestrator,app\tmerge\t11"))
-        self.assertEqual(self.main("rules", "check")[0], 0)
+        code, out, _ = self.main("rules", "check")
+        self.assertEqual((code, out), (1, "no pack for reader\n"))         # A and B hold nothing for it
         code, out, err = self.main("rules", "step", "lab", "--node", "app")
         self.assertEqual((code, out), (1, ""))
         self.assertIn("no rules of step lab for app", err)
@@ -181,8 +186,9 @@ class Source(Base):
     def test_rulepack_source_commands_without_packs(self):
         code, _, err = self.main("rules", "show", "app")
         self.assertEqual(code, 1)
-        self.assertIn("old texts", err)
-        self.assertEqual(self.main("rules", "check")[0], 0)
+        self.assertIn("no rule files in", err)
+        code, out, _ = self.main("rules", "check")
+        self.assertEqual((code, out.splitlines()), (1, [f"no pack for {n}" for n in rulepack.NODES]))
 
     def test_rulepack_source_step_default_node_is_the_callers(self):
         for who, node in ((("orchestrator", "s:1"), "orchestrator"), (("eureka", "s:1"), "eureka"), (None, "app")):
@@ -205,10 +211,6 @@ class Handover(Base):
         return got["argv"] if isinstance(got, dict) else got
 
     def test_rulepack_handover_pane(self):
-        old = termlaunch.build_prompt(str(self.repo), 1)
-        self.assertTrue(old.startswith((self.rules / "rules.md").read_text(encoding="utf-8").strip()[:2000]))
-        self.assertIn("section 5 applies", old)
-        self.assertIn("--plugin-dir", self.pane_argv())
         self.packs()
         over = termlaunch.override_path("myrepo")
         over.parent.mkdir(parents=True, exist_ok=True)
@@ -217,28 +219,20 @@ class Handover(Base):
         self.assertTrue(new.startswith(rulepack.pack("orchestrator") + "\n"))
         self.assertIn("# Facts for this session", new)
         self.assertIn("REPO NOTE", new)
-        for gone in ("section 5", "Mechanics skill", "BUILDER", "MERGE card", "nodes:", "## words", "People read"):
+        for gone in ("section 5", "Mechanics skill", "BUILDER", "MERGE card", "nodes:", "## words", "People read", "WARNING"):
             self.assertNotIn(gone, new)
-        self.assertLess(len(new), len(old) / 2)
         self.assertEqual(new, termlaunch.build_prompt(str(self.repo), 1))
         self.assertNotIn("--plugin-dir", self.pane_argv())
 
     def test_rulepack_handover_eureka(self):
-        old = eureka_launch.build_prompt(str(self.repo))
-        self.assertIn((self.rules / "eureka.md").read_text(encoding="utf-8").strip()[:2000], old)
-        self.assertIn("--plugin-dir", self.eureka_argv())
         self.src(a10_a=A.replace("Say it in plain words.", "EUREKA pack words."), a20_b=B)
         new = eureka_launch.build_prompt(str(self.repo))
-        self.assertIn("EUREKA pack words.", new)
+        self.assertTrue(new.startswith("EUREKA pack words.\n"))
         self.assertNotIn("PANE rule", new)
-        self.assertLess(len(new), len(old))
+        self.assertNotIn("WARNING", new)
         self.assertNotIn("--plugin-dir", self.eureka_argv())
 
     def test_rulepack_handover_worker(self):
-        old = contract.beacon_prompt("t1", "SPEC {x}")
-        self.assertEqual(old, contract.BEACON_CONTRACT.format(
-            task_id="t1", spec="SPEC {x}", subagents=contract.SUBAGENT_RULES, tokens=contract.BEACON_TOKEN_RULES,
-            browser=contract.BROWSER_RULES, log=contract.LOG_RULE, tests=contract.TEST_RULE))
         self.packs()
         for data, rule in (({}, "BUILDER"), ({"node": "small"}, "SMALL"), ({"review_of": "t0", "node": "small"}, "REVIEWER")):
             new = contract.beacon_prompt("t1", "SPEC {x}", note="NOTE", node=contract.task_node(data))
@@ -251,34 +245,42 @@ class Handover(Base):
         self.assertIn("MAST RULES", new)
         self.assertIn(contract.MAST_LOG_LINE.strip()[1:], new)
 
-    def test_rulepack_handover_a_node_without_a_pack_keeps_its_old_text(self):
-        old = contract.beacon_prompt("t1", "s")
-        self.src(a10_a=A)                               # nothing for a builder
-        self.assertEqual(contract.beacon_prompt("t1", "s"), old)
+    def test_rulepack_without_packs_every_session_still_starts_and_doctor_fails(self):
+        """`src/` absent, empty, or nothing valid in it: the short built-in rules, said in the prompt, FAIL in doctor."""
+        for make in (lambda: None, self.src, lambda: self.src(a10_a="## Bad Id\nnodes: app\nstep: always\nx\n"),
+                     lambda: self.src(a10_a=A.replace("nodes: ", "nodes: cook, "))):
+            make()
+            pane, eureka = termlaunch.build_prompt(str(self.repo), 1), eureka_launch.build_prompt(str(self.repo))
+            for node, text in (("orchestrator", pane), ("eureka", eureka)):
+                self.assertTrue(text.startswith(rulepack.FALLBACK[node]), node)
+                self.assertIn(rulepack.missing(node), text)
+            self.assertIn("--append-system-prompt", self.pane_argv())
+            self.assertIn("built-in fallback rules", self.eureka_argv()[-1])
+            for node in ("builder", "small", "reviewer"):
+                text = contract.beacon_prompt("t1", "SPEC", node=node)
+                self.assertTrue(text.startswith(rulepack.FALLBACK[node]) and "SPEC" in text, node)
+                self.assertIn("never push", text)
+            self.assertEqual(rulepack.doctor_row()[0], "FAIL")
+            self.assertEqual(self.main("rules", "check")[0], 1)
 
-    def test_rulepack_handover_review_spec(self):
+    def test_rulepack_fallback_holds_the_limits(self):
+        for want in ("task new", "Ask Ve before any push", "spending money", "malware outside the lab", "never orders",
+                     "never type into a pane"):
+            self.assertIn(want, " ".join(rulepack.FALLBACK["orchestrator"].split()))
+        for node in ("builder", "small", "reviewer"):
+            for want in ("Do not commit and never push", "absolute path", "never work around a refusal"):
+                self.assertIn(want, " ".join(rulepack.FALLBACK[node].split()))
+        self.assertIn("read-only", rulepack.FALLBACK["reviewer"])
+
+    def test_rulepack_handover_review_spec_holds_only_the_facts(self):
         impl = mock.MagicMock(data={"workdir": str(self.repo), "title": "T", "base": "abc", "branch": "b",
                                     "repo": str(self.repo)}, id="t1")
         impl.read.return_value = "the spec"
-        with mock.patch.object(orch_review, "_scope", return_value="SCOPE"):
-            old = orch_review.review_spec(impl, focus="FOCUS", tests=["tests/test_a.py"])
-            self.packs()
-            new = orch_review.review_spec(impl, focus="FOCUS", tests=["tests/test_a.py"])
-        self.assertIn(orch_review.CONTRACT_TEXT, old)
-        self.assertIn("## Constraints", old)
-        self.assertEqual(old.split("## Related tests")[0], new.split("## Related tests")[0])     # the facts stay
-        self.assertIn("tests/test_a.py", new)
-        self.assertNotIn(orch_review.CONTRACT_TEXT, new)
-        self.assertNotIn("## Constraints", new)
-
-        def prompt(spec, node="reviewer", **kw):
-            return contract.beacon_prompt("r1", spec, node=node, **kw)
-        self.assertNotIn(orch_review.CONTRACT_TEXT, prompt(new))
-        shutil.rmtree(self.rules / "src")                       # the pack is gone when the job (re)starts
-        for text in (prompt(new, note="NOTE"), prompt(new, limit=50)):      # also after a cut spec
-            self.assertEqual(text.count(orch_review.RULES_TEXT), 1)
-        self.assertEqual(prompt(old), prompt(old, node="builder"))          # it has them: as before the packs
-        self.assertNotIn(orch_review.CONTRACT_TEXT, prompt(new, node="builder"))
+        with mock.patch.object(orch_review, "_scope", return_value=["SCOPE"]):
+            spec = orch_review.review_spec(impl, focus="FOCUS", tests=["tests/test_a.py"])
+        for want in ("SCOPE", "FOCUS", "tests/test_a.py", "READ-ONLY", "review/tree/"):
+            self.assertIn(want, spec)
+        self.assertNotIn("findings.json", spec)                         # the reviewer's pack holds the contract
 
     def test_rulepack_handover_restart_notices_src(self):
         def fp():
@@ -287,20 +289,15 @@ class Handover(Base):
         self.packs()
         new = fp()
         self.assertTrue(old[0] != new[0] and old[1] != new[1])
-        (self.rules / "rules.md").write_text("changed, but no longer loaded")
-        self.assertEqual(fp(), new)
         self.src(a10_a=A, a20_b=B.replace("BUILDER", "OTHER"))         # another node's rule: no restart
         self.assertEqual(fp(), new)
         self.src(a10_a=A.replace("PANE", "NEW"), a20_b=B)              # the pane's only
         self.assertNotEqual(fp()[0], new[0])
         self.assertEqual(fp()[1], new[1])
 
-    def test_rulepack_handover_compaction_hook_only_with_packs(self):
-        before = termlaunch.hooks()
-        self.assertNotIn("compacted", json.dumps(before))
-        self.packs()
-        added = [h for h in termlaunch.hooks()["SessionStart"] if h not in before["SessionStart"]]
-        self.assertEqual([h["matcher"] for h in added], ["compact"])
+    def test_rulepack_handover_compaction_hook(self):
+        got = [h for h in termlaunch.hooks()["SessionStart"] if "compacted" in json.dumps(h)]
+        self.assertEqual([h["matcher"] for h in got], ["compact"])
 
 
 class Cards(Base):
@@ -557,11 +554,116 @@ class RealPane(TermBase):
             self.assertIn(want, text)
 
 
+class LostRules(unittest.TestCase):
+    """The repository's own `src/` in a copy: a file or a block that is gone is said, and a session never starts on the rest
+    alone."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        rules = Path(tmp.name) / "rules"
+        shutil.copytree(termlaunch.RULES_DIR, rules)
+        self.src = rules / "src"
+        self.repo = Path(tmp.name) / "myrepo"
+        self.repo.mkdir()
+        for p in (mock.patch.object(termlaunch, "RULES_DIR", rules),
+                  mock.patch.dict(os.environ, {"CCBRIDGE_HOME": tmp.name + "/h", "CLAUDE_CONFIG_DIR": tmp.name + "/c"})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def show(self, node):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(["rules", "show", node])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_rulepack_lost_whole_source_is_ok(self):
+        self.assertEqual((rulepack.doctor_row()[0], rulepack.gaps()), ("OK", []))
+        for node in rulepack.FALLBACK:
+            self.assertEqual(rulepack.rules(node), (rulepack.pack(node), True))
+
+    def test_rulepack_lost_any_file_fails_doctor(self):
+        files = rulepack.files()
+        self.assertGreater(len(files), 10)
+        for path in files:
+            text = path.read_bytes()
+            path.unlink()
+            self.assertEqual(rulepack.doctor_row()[0], "FAIL", path.name)
+            path.write_bytes(text)
+
+    def test_rulepack_lost_block_puts_the_fallback_first(self):
+        for node, ids in rulepack.REQUIRED.items():
+            for bid in ids:
+                b = next(b for b in rulepack.blocks() if b["id"] == bid)
+                path = self.src / b["file"]
+                text = path.read_text(encoding="utf-8")
+                path.write_text(text.replace(f"## {bid}\n", f"## Gone {bid}\n"), encoding="utf-8")
+                self.assertIn(f"pack {node}: the block {bid!r} is gone", rulepack.gaps())
+                if node in rulepack.FALLBACK:
+                    got, whole = rulepack.rules(node)
+                    self.assertFalse(whole)
+                    self.assertTrue(got.startswith(rulepack.FALLBACK[node]), (node, bid))
+                    self.assertTrue(got.endswith(rulepack.pack(node)))
+                path.write_text(text, encoding="utf-8")
+
+    def test_rulepack_lost_stop_conditions_are_told_to_the_pane_and_the_app(self):
+        (self.src / "10-orchestrator.md").unlink()
+        text = termlaunch.build_prompt(str(self.repo), 1)
+        self.assertTrue(text.startswith(rulepack.FALLBACK["orchestrator"]))
+        self.assertIn(rulepack.missing("orchestrator"), text)
+        code, out, err = self.show("app")
+        self.assertEqual(code, 1)
+        self.assertIn("stop-conditions", err)
+        self.assertIn(rulepack.pack("app"), out)
+
+    def test_rulepack_lost_any_block_is_named(self):
+        """Each block in turn: `gaps`, doctor and `rules check` say it, for every node that gets it."""
+        for b in rulepack.blocks():
+            path = self.src / b["file"]
+            text = path.read_text(encoding="utf-8")
+            path.write_text(re.sub(rf"(?ms)^## {b['id']}\n.*?(?=^## |\Z)", "", text), encoding="utf-8")
+            self.assertNotIn(b["id"], [x["id"] for x in rulepack.blocks()])
+            gone = rulepack.gaps()
+            for n in b["nodes"]:
+                what = f"pack {n}" if b["step"] == "always" else f"card {n} / {b['step']}"
+                self.assertTrue({f"{what}: the block {b['id']!r} is gone", f"{what} is gone"} & set(gone), (b["id"], n, gone))
+            self.assertEqual(rulepack.doctor_row()[0], "FAIL", b["id"])
+            path.write_text(text, encoding="utf-8")
+        self.assertEqual(rulepack.gaps(), [])
+
+    def test_rulepack_the_list_of_blocks_is_the_source(self):
+        """A new block goes into `BLOCKS` too, or its loss would be silent; `REQUIRED` names only blocks of the packs."""
+        listed = [(i, nodes.split(), step) for nodes, step, ids in rulepack.BLOCKS for i in ids.split()]
+        source = [(b["id"], b["nodes"], b["step"]) for b in rulepack.blocks()]
+        self.assertEqual(sorted(listed), sorted(source))
+        for node, ids in rulepack.REQUIRED.items():
+            self.assertLessEqual(set(ids), set(rulepack.expected(node, "always")), node)
+
+    def test_rulepack_lost_card_is_named(self):
+        (self.src / "40-merge.md").unlink()
+        self.assertIn("card orchestrator / push is gone", rulepack.gaps())
+        self.assertTrue(rulepack.rules("orchestrator")[1])             # its pack is whole
+
+    def test_rulepack_the_log_rule_follows_the_store(self):
+        """One source (`contract.log_rule`): the prompt and `rules show builder` hold the line that fits, no block repeats it."""
+        for store, fits, other in (("off", contract.LOG_RULE, contract.LOG_RULE_ON), ("on", contract.LOG_RULE_ON, contract.LOG_RULE)):
+            with mock.patch.object(contract.config, "load", return_value={"store": store}):
+                for text in (contract.beacon_prompt("t1", "SPEC"), self.show("builder")[1]):
+                    self.assertEqual((text.count(fits), text.count(other)), (1, 0), store)
+                self.assertNotIn("ccbridge log", contract.beacon_prompt("t1", "SPEC", node="small"))
+        self.assertNotIn("ccbridge log", rulepack.pack("builder"))
+
+    def test_rulepack_a_small_task_gets_the_small_pack(self):
+        """`task new --small` writes the node (`small_path.NODE`), its worker's prompt is the `small` pack."""
+        node = rulepack.task_node({"id": "t", "node": small_path.NODE, "model": "local"})
+        self.assertEqual(node, "small")
+        self.assertTrue(contract.beacon_prompt("t1", "SPEC", node=node).startswith(rulepack.pack("small")))
+
+
 class Doctor(Base):
     def test_rulepack_doctor_row(self):
         level, name, detail = rulepack.doctor_row()
-        self.assertEqual((level, name), ("OK", "rules"))
-        self.assertIn("old texts (rules.md ", detail)
+        self.assertEqual((level, name), ("FAIL", "rules"))
+        self.assertIn("no pack for orchestrator", detail)
         whole = "\n".join(f"## {n}\nnodes: {n}\nstep: always\nRULE {n}\n" for n in rulepack.NODES)
         self.src(a10_a=whole)
         level, _, detail = rulepack.doctor_row()
@@ -569,8 +671,11 @@ class Doctor(Base):
         self.assertIn("orchestrator 17/6000", detail)
         self.src(a10_a=whole + "\n## bad\nnodes: cook\nstep: always\nx\n")
         level, _, detail = rulepack.doctor_row()
-        self.assertEqual(level, "WARN")
+        self.assertEqual(level, "FAIL")                      # a rule that reaches nobody
         self.assertIn("'cook'", detail)
+        self.src(a10_a=whole.replace("RULE small", "x" * 1501))
+        level, _, detail = rulepack.doctor_row()
+        self.assertEqual(level, "WARN", detail)              # everything arrives, one pack is too long
 
     def test_rulepack_doctor_prints_it(self):
         with mock.patch.object(rulepack, "doctor_row", return_value=("WARN", "rules", "THE ROW")):

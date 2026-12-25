@@ -18,7 +18,7 @@ from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, eureka_ids, orch_base, proctree, runner, termlaunch  # noqa: E402
+from ccbridge import config, eureka_ids, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
@@ -55,9 +55,8 @@ class TermBase(unittest.TestCase):
 class TestPrompt(TermBase):
     def test_prompt_has_rules_and_facts(self):
         p = termlaunch.build_prompt(str(self.repo), 2)
-        for phrase in ("ccbridge orchestrator", "`max_parallel` jobs", "Vietnamese", "Ve (VAHPEM)", "Stop conditions",
-                       "watch --once", "in the background", "no file", "ccbridge-orchestrate",
-                       "never answer", "ve0912084386@gmail.com"):
+        self.assertIn(rulepack.pack("orchestrator").strip(), p)
+        for phrase in ("Vietnamese", "watch --once", "in the background", "never answer"):
             self.assertIn(phrase.lower(), p.lower(), phrase)
         self.assertIn("**myrepo**", p)
         self.assertIn(f"`{self.repo}`", p)
@@ -65,7 +64,6 @@ class TestPrompt(TermBase):
         self.assertIn("panes (1, 3, 4, 5) may run", p)
         self.assertIn("http://127.0.0.1:8765/#/r/myrepo", p)
         self.assertIn("ask Ve once", p)                                  # unknown repo: no standard check known
-        self.assertIn("There is no `send_later` here", p)
         self.assertNotIn("Desktop Commander (", p)
 
     def test_prompt_size_under_15kb(self):
@@ -117,14 +115,6 @@ class TestPrompt(TermBase):
                 termlaunch.build_prompt(str(self.repo), pane)
         with self.assertRaises(ValueError):
             termlaunch.build_prompt(str(self.repo / "missing"), 1)
-
-    def test_prompt_rules_single_source_on_disk(self):
-        rules = ROOT / "ccbridge" / "orchestrator_rules"
-        self.assertTrue((rules / "rules.md").is_file())
-        skill = rules / "plugin" / "skills" / "ccbridge-orchestrate" / "SKILL.md"
-        self.assertTrue(skill.read_text().startswith("---\nname: ccbridge-orchestrate\n"))
-        manifest = json.loads((rules / "plugin" / ".claude-plugin" / "plugin.json").read_text())
-        self.assertEqual(manifest["name"], "ccbridge-orchestrator")
 
 
 class TestArgv(TermBase):
@@ -191,7 +181,7 @@ class TestArgv(TermBase):
         self.assertNotIn("-p", a)
         self.assertNotIn("--print", a)
         self.assertEqual(self.opt(a, "--append-system-prompt"), termlaunch.build_prompt(str(self.repo), 1))
-        self.assertEqual(self.opt(a, "--plugin-dir"), str(ROOT / "ccbridge" / "orchestrator_rules" / "plugin"))
+        self.assertNotIn("--plugin-dir", a)
         json.loads(self.opt(a, "--settings"))
         self.assertIn("--session-id", a)
 
@@ -272,48 +262,6 @@ class TestChromeFlag(TermBase):
                     runner.claude_command(dict(meta, resume=True, allow_mac=True), config.load(), "brief"),
                     runner.beacon_command(meta, "APPENDED")):
             self.assertNotIn("--chrome", cmd)
-
-
-class TestChromeRules(TermBase):
-    """What an orchestrator pane is told about the browser: a short section in the rules, the details in the skill."""
-
-    HEADING = "## Browser (Claude in Chrome)"
-    SKILL = termlaunch.PLUGIN_DIR / "skills" / termlaunch.SKILL / "SKILL.md"
-
-    @staticmethod
-    def flat(text):
-        return " ".join(text.split())
-
-    def test_chrome_rules_short_section_in_every_prompt(self):
-        prompt = termlaunch.build_prompt(str(self.repo), 1)
-        self.assertIn(self.HEADING, prompt)
-        body = prompt.split(self.HEADING, 1)[1].split("\n## ", 1)[0].strip()
-        self.assertTrue(3 <= len(body.splitlines()) <= 5, body)
-        for phrase in ("live checks of UI work after a merge", "the run board",
-                       "screenshots Ve asks for", "opens the board link himself", "Never type passwords, keys",
-                       "never act in Ve's accounts beyond the task", "the skill"):
-            self.assertIn(phrase, self.flat(body), phrase)
-        self.assertNotIn("never open it yourself", self.flat(prompt))       # would forbid the live check
-
-    def test_chrome_rules_details_in_the_skill(self):
-        text = self.SKILL.read_text()
-        self.assertIn("## 12. Browser (Claude in Chrome)", text)
-        section = self.flat(text.split("## 12. Browser (Claude in Chrome)", 1)[1].split("\n## ", 1)[0])
-        for phrase in ("term_chrome", "`tabs_context_mcp` first", "new tab of your own tab group",
-                       "close the tabs you opened", "alert / confirm / prompt", "block the extension",
-                       "2-3 failed attempts", "tell Ve", "`read_page` / `find` to screenshots",
-                       "Browser extension is not connected", "`/chrome` -> Reconnect", "`/login` sign-in",
-                       "setup-token", "Terminal tab starts its panes", "when a live check must not"):
-            self.assertIn(phrase, section, phrase)
-
-    def test_skill_lessons_of_29_nov(self):
-        skill = self.flat(self.SKILL.read_text())
-        for phrase in ("a name not used before", "explicit rewrite", "started a task with an old spec",
-                       "`lost` (a machine restart", "the worktree keeps the edits",
-                       "`task continue <task> --note ...`", "re-run it with them idle",
-                       "never relax the check","keeps its old model unless `--model` is passed",
-                       "restarts the board after a merge that changed `ccbridge/*.py`", "`/login` sign-in"):
-            self.assertIn(phrase, skill, phrase)
 
 
 class TestEnv(TermBase):
@@ -399,9 +347,8 @@ class TestSettings(TermBase):
 
     def test_settings_edits_allowed_rules_say_when(self):
         p = " ".join(termlaunch.build_prompt(str(self.repo), 1).split())
-        self.assertIn("Direct edits: the only exceptions", p)
-        for phrase in ("small fix", "too broken to start a worker", "never inside a worktree a worker",
-                       "never on files an open task touches"):
+        for phrase in ("Do not edit a repository yourself", "The one exception", "too broken to start a worker",
+                       "never edit a worker's worktree or files of an open task"):
             self.assertIn(phrase, p)
         self.assertNotIn("You do not edit repository files", p)
 

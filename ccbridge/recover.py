@@ -298,7 +298,7 @@ def _log(cfg, text):
         from . import logs
         logs.write(text[:logs.MSG_CHARS], repo=str(config.repo_root()), level="warn", source="ccbridge",
                    cfg=cfg, by="board")
-    except Exception:  # noqa: BLE001 - the Log tab is best effort
+    except Exception:  # noqa: BLE001 - the log is best effort
         pass
 
 

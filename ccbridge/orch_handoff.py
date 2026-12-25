@@ -9,7 +9,7 @@
   restore's path: orchestrator rules, record entry). Its first message goes through the launch argv (`restart`
   mode "summary": a new conversation whose first message is the text; nothing typed): fixed text and validated
   values only. task.json `handoff` {repo, key, pane, by, ts}: a second handoff while that pane lives is refused.
-  Logged in decisions.md and the Log tab (kind decision). Pane names: main has no pane-name mechanism yet: none set.
+  Logged in decisions.md and the log (kind decision). Pane names: main has no pane-name mechanism yet: none set.
 - `handoff --mine PLAN...`, a LIVE owner's plans of one repo to one new pane: `orch_give`, over the seams here.
 Lock order: `<orch dir>/handoff.lock`, `adopt.lock` (`--mine`), then the plan's flock (`Task.update`)."""
 import datetime
@@ -224,5 +224,5 @@ def _log(text, repo):
     try:
         from . import logs
         logs.write(text[:200], repo=repo or None, source="ccbridge", kind="decision")
-    except Exception:  # noqa: BLE001 - the Log tab is a view: decisions.md holds the record
+    except Exception:  # noqa: BLE001 - the log is a view: decisions.md holds the record
         pass

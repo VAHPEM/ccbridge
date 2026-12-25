@@ -2,8 +2,8 @@
 """REQ-21 G5: the Mast plugin (the `~/ccbridge-mast` checkout, `CCBRIDGE_MAST_SRC`) and `ccbridge/ext.py` are standard library only and Python 3.9
 code (macOS `/usr/bin/python3`). An AST scan fails on an import that is neither the standard library nor ccbridge's
 own (`ccbridge`, `ccbridge_mast`, relative, the test helpers), on `mcp`, on the PyPI package `mast` (Ve's Mast is
-reached through its CLI; the one import of it is the repo-test gate's `mast.gateway.gate`, inside `check`, run by
-Mast's own gateway from the copy `<run>/mast/plugin/ccb_repotest.py`), and on 3.10+ syntax. Then the plugin and
+reached through its CLI; the one import of it is `mast.gateway.gate` in the two gates, repo-test and free lab mode,
+inside `check`, run by Mast's own gateway from the copy in `<run>/mast/plugin/`), and on 3.10+ syntax. Then the plugin and
 ext load on `/usr/bin/python3` itself."""
 import ast
 import importlib.util
@@ -25,7 +25,8 @@ OWN = ("ccbridge", "ccbridge_mast")
 NEWER_STDLIB = ("tomllib",)          # 3.11+: imported only under try / except ImportError
 TEST_ONLY = ("pytest",)              # the test runner, in the tests only
 FORBIDDEN = ("mcp", "mast")
-GATE_IMPORT = ("mast_repotest.py", "mast.gateway.gate")     # Mast's own gateway runs this, never ccbridge
+# Mast's own gateway runs these, never ccbridge: the import stands inside a function, so ccbridge can load the file
+GATE_IMPORTS = (("mast_repotest.py", "mast.gateway.gate"), ("mast_labfree.py", "mast.gateway.gate"))
 
 
 def is_stdlib(name):
@@ -60,6 +61,7 @@ def local_names(path):
 def import_problems(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     local, bad = local_names(path), []
+    inside = {id(n) for f in ast.walk(tree) if isinstance(f, ast.FunctionDef) for n in ast.walk(f)}
     for n in ast.walk(tree):
         if isinstance(n, ast.Import):
             mods = [a.name for a in n.names]
@@ -69,7 +71,7 @@ def import_problems(path):
             continue
         for m in mods:
             top = m.split(".")[0]
-            if (path.name, m) == GATE_IMPORT:
+            if (path.name, m) in GATE_IMPORTS and id(n) in inside:
                 continue
             if top in FORBIDDEN:
                 bad.append(f"{path.name}:{n.lineno}: imports {m} (forbidden)")
@@ -134,6 +136,12 @@ class TestStdlibOnly(unittest.TestCase):
             self.assertTrue(any("(forbidden)" in x and "mcp" in x for x in imports))
             self.assertTrue(any("(forbidden)" in x and "mast" in x for x in imports))
             self.assertEqual(len(syntax_problems(p)), 2, syntax_problems(p))          # `|` annotation, zip(strict=)
+            for gate, name in GATE_IMPORTS:      # allowed in that file and inside a function only
+                g = Path(d) / gate
+                g.write_text(f"def check():\n    from {name} import Decision\n")
+                self.assertEqual(import_problems(g), [])
+                g.write_text(f"from {name} import Decision\n")
+                self.assertEqual(len(import_problems(g)), 1)
             p.write_text("def f(x):\n    match x:\n        case 1:\n            pass\n")
             self.assertTrue(syntax_problems(p))
 

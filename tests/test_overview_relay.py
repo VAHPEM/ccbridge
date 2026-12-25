@@ -312,19 +312,6 @@ class TestOverviewRelayPriority:
             orch_plans.plan_priority("t1-plan", "high", "short")
 
 
-class TestOverviewRelayRulesLean:
-    def test_rules_pointer_line_and_skill_sizes(self):
-        rules = (ROOT / "ccbridge/orchestrator_rules/rules.md").read_text(encoding="utf-8")
-        lines = [x for x in rules.splitlines() if "ccbridge-ve-relay" in x]
-        assert len(lines) == 1 and len(lines[0].encode()) <= 48 and "Ve via Overview:" in lines[0]  # pane prompt cap
-        assert len(rules.encode()) <= 6925                         # test_orchestrator_rules_lean RULES_BEFORE
-        skill = ROOT / "ccbridge/orchestrator_rules/plugin/skills/ccbridge-ve-relay/SKILL.md"
-        text = skill.read_text(encoding="utf-8")
-        assert text.startswith("---\nname: ccbridge-ve-relay\ndescription: ")
-        assert "Ve via Overview:" in text and "orch msg overview" in text
-        assert len(text.encode()) < 4000
-
-
 _real_caller = overview_relay._caller
 _real_transcript = overview_relay._transcript
 
@@ -653,7 +640,7 @@ class TestOverviewRelayRealPane:
 
     def test_real_pane_first_messages_never_marked(self, home):
         from ccbridge import overview_pane
-        for text in (overview_pane.FIRST, overview_pane.REARM.format(why=overview_pane.BY["page"])):
-            write(home, entry(text))
-            assert_plain(*relay(text=text), "")
-            assert overview_relay.check(text, ["app:beta"])[0] is False
+        text = overview_pane.FIRST
+        write(home, entry(text))
+        assert_plain(*relay(text=text), "")
+        assert overview_relay.check(text, ["app:beta"])[0] is False

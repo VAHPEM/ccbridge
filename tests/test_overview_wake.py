@@ -271,10 +271,7 @@ class OverviewNew(Base):
         code, out = self.run_cli("--new", "--json")
         self.assertEqual([e["id"] for e in json.loads(out)["events"]], ["needs_ve:x:3", "job_failed:x:4"])
 
-    def test_new_in_rules_and_docs(self):
-        rules = (ROOT / "ccbridge" / "orchestrator_rules" / "overview.md").read_text(encoding="utf-8")
-        self.assertIn("ccbridge overview --new", rules)
-        self.assertIn("Never ask a repo or an orchestrator for an update", rules)
+    def test_new_in_docs(self):
         doc = (ROOT / "docs" / "overview.md").read_text(encoding="utf-8")
         for word in ("needs_ve", "milestone", "WAKE_NOW", "WAKE_BATCH", "overview --new"):
             self.assertIn(word, doc)

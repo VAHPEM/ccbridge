@@ -4,6 +4,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import sys
 import unittest
 from pathlib import Path
@@ -12,7 +13,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_worker_mcp import Base as McpBase  # noqa: E402
-from ccbridge import cli_admin, config, eureka_launch, leanstart, orch_base, overview_pane, rulepack, runner, termlaunch  # noqa: E402
+from ccbridge import cli_admin, config, eureka_launch, leanstart, orch_base, rulepack, runner, termlaunch  # noqa: E402
 
 SYNC = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False}
 WORKER = dict(SYNC, disableBundledSkills=True)
@@ -45,7 +46,7 @@ class Base(McpBase):
         cfg, repo = config.load(), str(self.proj)
         with mock.patch.object(termlaunch, "session_for", return_value=("0" * 36, False)):
             return {"orchestrator": termlaunch.pane_command(repo, 1)["argv"],
-                    "eureka": eureka_launch.command(repo, cfg), "overview": overview_pane.command(cfg)}
+                    "eureka": eureka_launch.command(repo, cfg)}
 
 
 class LeanStart(Base):
@@ -69,7 +70,6 @@ class LeanStart(Base):
         for role, argv in self.panes().items():
             self.assertEqual(lean_keys(argv), SYNC, role)
             self.assertEqual(value(argv, "--disallowedTools"), None if role == "orchestrator" else "AskUserQuestion", role)
-            self.assertEqual(value(argv, "--plugin-dir"), str(termlaunch.PLUGIN_DIR), role)
 
     def test_lean_start_off_adds_nothing(self):
         self.lean(False)
@@ -172,7 +172,7 @@ class SupervisedSetup(Base):
         if known:
             env["FAKE_BEACON_SUPERVISED"] = "1"
         cmd = orch_base.setup_step(sys.executable, str(self.proj), True)
-        with mock.patch.object(rulepack, "pack", return_value=pack):
+        with mock.patch.object(rulepack, "rules", return_value=(pack or "FALLBACK", bool(pack))):
             orch_base.run_steps(Job, [cmd], env, str(self.proj))
         calls = [json.loads(x) for x in log.read_text().splitlines()]
         self.assertEqual(len(calls), 1)
@@ -193,13 +193,28 @@ class SupervisedSetup(Base):
         self.lean(False)
         self.assertNotIn("--supervised", self.setup_argv(True))
 
+    def test_supervised_setup_not_on_the_fallback(self):
+        """A pack that lost a file is a remainder: the session starts on the fallback, so beacon writes its rules in full."""
+        rules = self.ccb / "rules"
+        shutil.copytree(termlaunch.RULES_DIR, rules)
+        cmd = orch_base.setup_step(sys.executable, "/p", False)
+        knows = mock.Mock(returncode=0, stdout="usage: [--supervised]")
+        with mock.patch.object(termlaunch, "RULES_DIR", rules), \
+                mock.patch.object(leanstart.subprocess, "run", return_value=knows):
+            for node in ("builder", "small", "reviewer"):
+                self.assertEqual(leanstart.supervised_args({"node": node}, cmd, {}), ["--supervised"], node)
+            (rules / "src" / "60-worker.md").unlink()
+            self.assertTrue(rulepack.pack("reviewer"))
+            for node in ("builder", "small", "reviewer", "reader", "nobody"):
+                self.assertEqual(leanstart.supervised_args({"node": node}, cmd, {}), [], node)
+
     def test_supervised_setup_help_that_fails_or_only_looks_alike(self):
         cmd = orch_base.setup_step(sys.executable, "/p", False)
         for rc, text in ((2, "--supervised"), (0, "--supervised-by NAME"), (0, "--no--supervised")):
-            with mock.patch.object(rulepack, "pack", return_value="P"), \
+            with mock.patch.object(rulepack, "rules", return_value=("P", True)), \
                     mock.patch.object(leanstart.subprocess, "run", return_value=mock.Mock(returncode=rc, stdout=text)):
                 self.assertEqual(leanstart.supervised_args({"node": "builder"}, cmd, {}), [], text)
-        with mock.patch.object(rulepack, "pack", return_value="P"), \
+        with mock.patch.object(rulepack, "rules", return_value=("P", True)), \
                 mock.patch.object(leanstart.subprocess, "run", side_effect=OSError("gone")):
             self.assertEqual(leanstart.supervised_args({"node": "builder"}, cmd, {}), [])
 

@@ -1,0 +1,57 @@
+Planning, brainstorm, spec.
+
+## make-plan
+nodes: orchestrator, app
+step: plan
+- Look for prior art first, here and outside, and reuse it or say why not.
+- Write the steps to a new file in `~/.ccbridge/briefs/`, one per line: `- [ ] P<n>: wave <k>: <what must be true>`, each with `verify: <command>` or `note:` under it. The last step checks the whole.
+- Run `ccbridge plan new --checklist <file> --workdir <repo> --title "<title>"` and give Ve the link it prints. A step added later also carries its wave. Then name the plan with `ccbridge rename <plan> "<at most 48 characters>"`.
+- Create every task with `--plan <plan>`. Record your own steps with `ccbridge plan add`, `start`, `evidence`, `close` and `propose`.
+- A wave holds tasks that neither depend on each other nor write the same files. Give work on the same files to one worker. Ve allows up to 24 jobs at once; ccbridge queues what goes beyond its setting `max_parallel`. Put cheap end-to-end probes first; the last wave integrates and tests the whole without fakes.
+- When tasks share names, formats or files, write them into one contract file first, and let every spec cite it.
+- For a goal of more than one wave, let a reviewer check the specs against Ve's words before wave 1.
+
+## mark-decisions
+nodes: orchestrator, app
+step: plan
+Under each step that settles a decision write one line; later use `ccbridge plan decide`:
+- `decision: REQ-<n>` sends it to Eureka. This is the default when success is a number, when several designs, libraries or settings compete, when a new mechanism is to cure a symptom, when security stands against ease, or when an earlier answer came with conditions.
+- `decision: no-req: <reason>` is for a choice that is cheap to undo, has only one sensible option, or was made by Ve (quote them). "Faster to build" is no reason.
+- `decision: build` marks a step that only looks like a decision.
+
+Do not wait for Eureka: start its default and all independent work. Settle every decision warning before the tasks of that step start.
+
+## brainstorm-goal
+nodes: orchestrator, app
+step: brainstorm
+Use this when Ve names a new product or feature, or changes a goal, and no locked brief exists.
+- Rate six categories as Clear, Partial or Missing: functional scope, data, interaction and UX, non-functional, integration, success measurement.
+- Ask in rounds of at most 12 questions, Missing categories first, one decision per question, each with a recommended answer. Look facts up yourself; ask only for decisions. Settle the repository's name here too. Repeat until no category is Missing.
+- Record each question and Ve's answer word for word: `ccbridge goal note <goal> --q "..." --a "..."`. Never invent an answer; an unanswered question stays open.
+- Write the brief with these sections: Problem, Users, Success criteria, Scope, Constraints, Budget, Risks and open assumptions, Coverage (one line per category), Exit. Store it with `ccbridge goal brief <goal> --file <file>`, show it to Ve and revise it.
+- Exit `research`: the problem, users, priorities and limits are clear, the solution is open. Do not pick the solution yourself; file a discovery REQ. Exit `build`: the acceptance criteria can be tested; go straight to a plan.
+- Lock it only after Ve's explicit yes, in their words: `ccbridge goal lock <goal> --approved-by ve --words "<words>" --exit research|build`. For a changed goal start a new one with `ccbridge goal new --supersedes <goal>`.
+- Park an idea that is not worth testing now with `ccbridge idea park`. At the end of the milestone promote or drop each one.
+
+## write-spec
+nodes: orchestrator, app
+step: spec
+- The spec stands alone: the worker sees nothing of your chat. Save it under a new file name; a reused name has started a task with an old spec. Sections: Ve's request in their words, their answers, goal and done criteria, scope in and out, constraints, context with the approaches already ruled out.
+- Point to files, never paste them. State the targets (system, architecture), the files not to touch, the related tests, and the size limit of any capped file. A load test must stop its load even when it fails.
+- If the task uses another repository's tools or resources, read that repository's notes (`~/.ccbridge/term/overrides/<repo>.md`) and its `CLAUDE.md`, and copy in what the worker needs: it cannot read the notes.
+- Lab work: `ccbridge rules step lab` first. Bug fix: tell the worker to run `ccbridge rules step bugfix` first.
+
+## write-checklist
+nodes: orchestrator, app, eureka
+step: spec
+- Write `- [ ] P<n>: <what must be true>` with `verify: <command>` and `note:` lines, one problem per done criterion that can be checked alone, at least two unless it is a probe. One without a `verify:` waits for your own check.
+- A verify exits 0 when the result is right and prints why it fails. It must fail on today's code, for the right reason: a crash or a missing file is no signal. Ask for a test the worker must add, and run only targeted tests; an empty test list must fail, or pytest runs the whole suite.
+- `$BEACON_CANDIDATE` is empty before there is a candidate, so write `${BEACON_CANDIDATE:-$PWD}`. Do not pipe pytest into `tail`: that hides its exit code. Use `grep`, not `rg`, and check behaviour or an anchored line, never a broad pattern. Keep check scripts in `~/.ccbridge/briefs/checks/`, and let a verify that runs a worker's tests use a temporary `HOME`.
+- The time limit is 100 seconds; raise it with `ccbridge config <full task id> verify_timeout=<s> --why "..."`.
+
+## short-path
+nodes: orchestrator, app
+step: spec
+- A very small change (one clear spot, one check) goes by `ccbridge task new --small --title "<title>" --do "<what to change>" --verify "<command>"`; the check must fail on today's code.
+- By itself it takes the local model first, else sonnet, and retries once with sonnet. You check the result; no separate review, unless it outgrows `small_max_lines` or `small_max_files` or touches a risk path.
+- Not for lab work, untrusted files or a REQ: those take the normal path. There use `--model sonnet` for mechanical work and the default model for design, security and review. While an A/B experiment runs, give reviews, docs, research, design and security work `--no-ab`.

@@ -11,7 +11,7 @@ after KEEP_S. Nothing here ever fails the command that ran."""
 import sys
 import time
 
-from . import config, jobs, rulepack, watch_round
+from . import config, contract, jobs, rulepack, watch_round
 
 APP_S = 6 * 3600.0              # an app chat has no session id: its name counts as one conversation this long
 KEEP_S = 14 * 86400.0
@@ -160,10 +160,7 @@ def _own_node():
 def cmd_rules(args):
     """Reads only: workers may run it."""
     if args.op == "check":
-        if not rulepack.present():
-            print(f"no packs in {rulepack.src()}: the old texts are used")
-            return 0
-        faults = rulepack.check()
+        faults = rulepack.gaps() + rulepack.check()
         print("\n".join(faults) or f"rules: no faults in {len(rulepack.blocks())} block(s)")
         return 1 if faults else 0
     if args.op == "list":
@@ -174,10 +171,15 @@ def cmd_rules(args):
     text = rulepack.pack(node) if args.op == "show" else rulepack.card(node, args.step)
     if not text:
         what = f"no pack for {node}" if args.op == "show" else f"no rules of step {args.step} for {node}"
-        print(f"ccbridge: {what}" + ("" if rulepack.present() else ": the old texts are used"), file=sys.stderr)
+        print(f"ccbridge: {what}" + ("" if rulepack.present() else f": no rule files in {rulepack.src()}"), file=sys.stderr)
         return 1
+    gone = rulepack.lost(node) if args.op == "show" else []
+    if gone:
+        print(f"ccbridge: WARNING: rules of {node} are missing ({', '.join(gone)}): tell Ve", file=sys.stderr)
+    if args.op == "show" and node == "builder":
+        text += "\n\n" + contract.log_rule().rstrip()          # as its session gets it (`contract.worker_rules`)
     print(text)
-    return 0
+    return 1 if gone else 0
 
 
 def add_parser(sub):

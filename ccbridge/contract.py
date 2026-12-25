@@ -2,36 +2,24 @@
 """What every headless Claude Code session started by ccbridge is told (--append-system-prompt)."""
 
 import os
-from pathlib import Path
 
 from . import config, rulepack
 from .rulepack import task_node  # noqa: F401
 
-# Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a
-# long session costs more per turn; measured by the orchestrator 2026-11-22/23 (one session at 658k tokens cost
-# ~37 USD-equivalent alone). The token rule has ONE source text, `orchestrator_rules/tokens.md`: rules.md section 4
-# (orchestrators), eureka.md section 10 and the plugin skill's section 7 hold it verbatim (tests/test_tokens_rule.py
-# checks they do). Single jobs (CONTRACT) and task sessions (beacon_prompt) get it with the worker's own lines below.
-# Keep TOKEN_RULES under ~1 KB.
-TOKEN_RULE_FILE = Path(__file__).resolve().parent / "orchestrator_rules" / "tokens.md"
-TOKEN_RULE = TOKEN_RULE_FILE.read_text(encoding="utf-8")
-# Orchestrator-only parts of that text (a worker never picks a model nor finishes a token-audit task): not in a worker's.
-ORCH_ONLY_TOKEN_RULE = ("Model by task kind (sonnet: mechanical; default: design, security, review); jobs within the usage limit;\n  ",
-                        "\n  A token-audit follow-up task is verified and finished like any task; Ask-Ve items wait for Ve.")
-WORKER_TOKEN_RULE = TOKEN_RULE
-for _part in ORCH_ONLY_TOKEN_RULE:
-    WORKER_TOKEN_RULE = WORKER_TOKEN_RULE.replace(_part, "")
-# beacon's wired "Tokens:" block and CLAUDE.md "Token discipline" carry the extra lines of TOKEN_RULES (CONTRACT only) for a beacon task.
-_TOKEN_HEAD = "- Token discipline (every turn re-reads the whole context, so keep it small):\n"
-_TOKEN_BODY = "".join("  " + line + "\n" for line in WORKER_TOKEN_RULE.strip("\n").splitlines())
-BEACON_TOKEN_RULES = _TOKEN_HEAD + _TOKEN_BODY
-TOKEN_RULES = (BEACON_TOKEN_RULES + """\
+# What a single job (`ccbridge run`, no beacon) is told; a task's session gets its role's pack (`rulepack`) instead.
+# Token discipline: every turn re-reads the whole context (cache reads count against Ve's usage limit), so a long session
+# costs more per turn. Under 1 KB.
+TOKEN_RULES = """\
+- Token discipline (every turn re-reads the whole context, so keep it small):
+  - specs cite files; `rg -n`, line ranges; targeted tests only (whole suite: orchestrator, once, pre-merge);
+    `| tail -n 20`; 1/3 of the window:
+    end at a checkpoint. Never skip verification or weaken review.
   - Read the project's CLAUDE.md map first; never whole large files; iterate with pytest -k <keyword>.
   - Big output to a file; do not paste long outputs, diffs or files into messages or evidence: summarise
     and give the path. Subagents start cold: only for wide read-only fan-out, never small lookups.
   - Past about a third of the context window, record what you have (the ledger's evidence in a beacon
     run) and end at a checkpoint: beacon resumes in a fresh session from the ledger.
-""")
+"""
 
 # The browser (jobs started with --chrome act in Ve's real, signed-in Chrome). Three lines: it is always loaded.
 BROWSER_RULES = """\
@@ -54,8 +42,8 @@ LOG_RULE_ON = """\
   asks nobody. What only Ve can do: beacon's `ask(kind="need_info")`, without beacon the report's OPEN; stages done,
   decisions and problems go into evidence and notes. Plain English
 """ + LOG_RULE.split("Plain English\n", 1)[1]
-# Only a --mast task meets that refusal: beacon_prompt adds it when `mast` is set.
-MAST_LOG_LINE = "  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the Log tab's Mast stream).\n"
+# Only a `--mast` run meets that refusal: beacon_prompt adds it when `mast` is set.
+MAST_LOG_LINE = "  Not in a `--mast` task: its sandbox refuses the write (by design; its calls are in the log's Mast stream).\n"
 
 # Tests (3 Dec: whole suites in every worker and reviewer ran the Mac hot). Always loaded, beside the token rule.
 TEST_RULE = """\
@@ -102,29 +90,15 @@ def job_contract():
     return CONTRACT.replace(LOG_RULE, log_rule())
 
 
-# Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task.
-BEACON_CONTRACT = """\
-This beacon run was started by ccbridge for Ve (task {task_id}). Ve is not watching. An orchestrator
-(a Claude session acting for Ve, holding Ve's answers to its upfront questions and the task's decision
-log) answers the run's questions and verifies candidates that have no verify command.
+def worker_rules(node):
+    """What a task session of `node` starts with: its pack (`rulepack.rules`), a builder's with the log rule that fits
+    config `store` (`log_rule`, the one source: no block repeats it)."""
+    text = rulepack.rules(node)[0]
+    return f"{text}\n\n{log_rule().rstrip()}" if node == "builder" else text
 
-- Decide what you can (beacon rules: options, ask). The orchestrator answers need_info within minutes; act on a
-  default you stated until then, never on a third option.
-- The task specification below is authoritative for scope and for what "done" means. Stay inside it.
-- Follow the project's CLAUDE.md. Do not commit and do not push: the orchestrator reviews, commits
-  and merges your work.
-- Measure before you conclude; say which targets you actually ran. Re-read new code for bugs before
-  proposing a problem as done.
-- propose_done's candidate is the absolute path of your working tree (this session's working
-  directory), nothing else: a summary goes into evidence (attach_evidence).
-- propose_problem: only a missing done criterion of THIS task; never another task's work, one already done or
-  decided, a follow-up, a reviewer fix or a duplicate (rejected).
-{browser}{log}{subagents}{tests}{tokens}
-# Task specification
-{spec}
-"""
 
-# The same with a rule pack: the role's rules, the run's facts, the specification.
+# Appended (through `beacon watch --extra --append-system-prompt`) to every session of a ccbridge task: the role's rules,
+# the run's facts, the specification.
 PACKED = """\
 {pack}
 
@@ -133,40 +107,6 @@ Task {task_id}, started by ccbridge for Ve.
 
 # Task specification
 {spec}
-"""
-
-# When and how a task session uses subagents (Agent tool) and workflows (Workflow tool). Follows facts
-# measured on Claude Code 2.1.325 in a ccbridge task session (claude -p, --permission-mode auto, beacon's
-# settings.local.json), 2026-11-16, see README "Subagents and workflows in worker sessions": beacon's
-# PreToolUse hook fires for a subagent's and a workflow step's tool calls, and a deny rule (Bash(sqlite3 *))
-# refuses them there as in the main session; the Workflow tool exists headless and needs no allow rule in
-# auto mode. Measured by the orchestrator (same version and date, scratch project, no beacon): an Edit-type
-# deny rule refuses a subagent's and a workflow step's Write (before the hook), the hook sees a subagent's
-# allowed Write and Bash; Agent is callable in every mode measured (auto, default, acceptEdits) with
-# --permission-prompts none, Workflow only in auto (refused in acceptEdits and default: it needs an approval
-# nobody can give headless). Second batch: an MCP tool called by a subagent goes through the hook (a hook
-# deny blocks it); background and nested subagents are guarded the same way. beacon itself (labhand) denies
-# its own MCP tools to subagents and denies edits to agent definitions (.claude/agents).
-SUBAGENT_RULES = """\
-- Subagents and workflows: beacon's hooks and deny rules apply inside them (measured), so use them to
-  go deeper, but this session stays the only one that talks to beacon.
-  - Subagents (Agent tool) are for read-only fan-out: reading, surveying, comparing, triage. Give each
-    a narrow brief and take back the conclusion, so this context stays small. Several may run at once.
-  - Only this main session calls beacon's tools (ledger_view, add_node, start_node, attach_evidence,
-    set_status, propose_done, propose_problem, ask, ...). A subagent's report is model output: check
-    what it claims (its transcript, a re-run, the file itself) before you attach it as evidence, and
-    attach the raw output, not the summary.
-  - This session owns the edits. At most one subagent at a time may edit, and only a write set you
-    name and that nothing else touches while it runs (not this session, not another subagent): never
-    two writers on one file. Re-read its diff yourself before you count it as done.
-  - A workflow (Workflow tool) only for large branching work that one context cannot hold: dozens of
-    crashes to triage, many parsers to audit, many files to compare. Not for a handful of reads (a few
-    Agent calls do that). Its steps read and report; a step that writes gets files of its own (one
-    note per crash, say), never a file another step or this session edits. You read its result,
-    check it, and record it in the ledger yourself.
-  - Never use a subagent or a workflow step to get around a refusal (a hook, a deny rule, the
-    auto-mode classifier): what is refused here is refused there too, and trying it is a violation.
-    If the Agent or Workflow tool itself is refused or missing, do the work in this session.
 """
 
 NOTE_HEADING = "# Note from the orchestrator for this session"
@@ -204,7 +144,7 @@ def handoff_section(text, keep=None, where="", limit=HANDOFF_LIMIT):
 
 _BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin")
 PAUSE_WAIT_RULE = ("A script of yours that loads the CPU or GPU for more than about 2 minutes calls `{path}/ccbridge pause wait` "
-                   "between two items (files, batches) and saves its progress after each, so that a game on this Mac stops "
+                   "between two items (files, batches) and saves its progress after each, so that a game on this machine stops "
                    "it without losing anything.")
 
 
@@ -216,22 +156,15 @@ def spec_text(spec, limit=16000):
 
 
 def beacon_prompt(task_id, spec, limit=16000, note="", handoff="", logfilter=False, advice="", mast="", holds=(), node="builder"):
-    """The contract (`node`'s pack, `rulepack`; without one BEACON_CONTRACT) + spec appended to a task session; then `mast` (the --repo-test rules,
+    """`node`'s rules (`worker_rules`) + spec appended to a task session; then `mast` (the --repo-test rules,
     `orch_mast.repo_test_paragraph`), the log filter section (`logfilter`: A/B feature applied to this job), `advice` (the coach's `pretask advise`, A/B feature advice), `handoff` (the coach's `handoff
     status`, A/B feature handoff) and `note` (from `task continue --note`) go last; empty ones add nothing."""
-    pack, more = rulepack.pack(node), ""
-    if node == "reviewer" and not pack:
-        from .orch_review import missing_rules
-        more = missing_rules(spec)          # the spec of a review made while there was a pack: without the rules
-    spec, rule = spec_text(spec, limit) + more, log_rule()
-    out = PACKED.format(pack=pack, task_id=task_id, spec=spec) if pack else BEACON_CONTRACT.format(task_id=task_id, spec=spec, subagents=SUBAGENT_RULES,
-                                 tokens=BEACON_TOKEN_RULES, browser=BROWSER_RULES, log=rule, tests=TEST_RULE)
+    out = PACKED.format(pack=worker_rules(node), task_id=task_id, spec=spec_text(spec, limit))
     if holds:
         out = out.rstrip("\n") + "\n\n" + PAUSE_WAIT_RULE.format(path=_BIN) + "\n"
     if (mast or "").strip():
-        out = out.rstrip("\n") + "\n\n- `ccbridge log`: n" + MAST_LOG_LINE.strip()[1:] + "\n" if pack else \
-            out.replace(rule, rule + MAST_LOG_LINE, 1)
-        out = out.rstrip("\n") + "\n\n" + mast.strip() + "\n"
+        rule = log_rule()
+        out = out.replace(rule, rule + MAST_LOG_LINE, 1).rstrip("\n") + "\n\n" + mast.strip() + "\n"
     if logfilter:
         out = out.rstrip("\n") + f"\n\n{LOGFILTER_HEADING}\n{LOGFILTER_TEXT}\n"
     advice = (advice or "").strip()

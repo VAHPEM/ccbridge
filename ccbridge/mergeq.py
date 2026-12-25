@@ -73,7 +73,7 @@ def update(name, fn):
 
 
 def log_event(name, text):
-    """One line in the queue's events.log (flakes, re-tests, recoveries), and in the board's Log tab."""
+    """One line in the queue's events.log (flakes, re-tests, recoveries), and in the factory's log."""
     d = qdir(name)
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(d / "events.log", "a", encoding="utf-8") as fh:
@@ -94,13 +94,13 @@ FF_DONE = "fast-forward done before the restart: finished, not re-tested"
 
 def ff_finished(name, bid, ff, done):
     """The one line for a batch lost after its fast-forward and finished by the next runner: events.log and the
-    board's Log tab (`ccbridge log`; a refused or failed Log write is only noted in events.log)."""
+    factory's log (`ccbridge log`; a refused or failed Log write is only noted in events.log)."""
     text = f"merge queue {name} batch {bid}: {FF_DONE} ({ff['branch']} at {ff['head'][:10]}; {len(done)} task(s))"
     log_event(name, f"{bid}: {FF_DONE} ({', '.join(done) or 'no task left to close'})")
     from . import logs                  # here: logs imports proctree, not needed by the board's readers of this module
     try:
         logs.write(text[:logs.MSG_CHARS], repo=ff.get("repo"), source="mergeq")
-    except Exception as e:  # noqa: BLE001 - the Log tab is a view; events.log holds the record
+    except Exception as e:  # noqa: BLE001 - the log is a view; events.log holds the record
         log_event(name, f"{bid}: Log line not written: {e}")
 
 

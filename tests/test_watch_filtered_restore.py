@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""A watch filtered the way the orchestrator skill prescribes (`| grep --line-buffered ...`, `; echo ...`) is the
+"""A watch with a line filter (`| grep --line-buffered ...`, `; echo ...`) is the
 pane's own watch (`termscan.only_watch`), and a restored idle pane whose orchestrator identity owns open work gets a
 wake-up first message (`termrecord.owns_open`, `termrestore.first_message`). In-process, fakes only: no real pane,
 no real `~/.ccbridge` (the `env` fixture of `test_pane_restore`: scratch CCBRIDGE_HOME, fake starts)."""
@@ -30,11 +30,12 @@ def test_filtered_watch_verbatim_pane3_counts():
     assert termscan.only_watch(line(PANE3))
 
 
-def test_filtered_watch_skill_forms_count():
+def test_filtered_watch_usual_forms_count():
     for ok in ('ccbridge watch | grep --line-buffered -v heads-up',
                'cd ~ && ccbridge watch 2>&1 | command grep --line-buffered -vE "a|b \\(c\\)"',
                'ccbridge watch --plan p-1 2>&1; echo "watch ended"',
                'ccbridge watch; echo ended',
+               'ccbridge watch --once --task t-1 --plan p-1',               # the form of the rules (src/12-pane.md)
                '~/ccbridge/bin/ccbridge watch 2>&1 | grep --line-buffered -E "x y"; echo "watch ended"'):
         assert termscan.only_watch(line(ok)), ok
 
@@ -68,7 +69,7 @@ def test_filtered_watch_lookalikes_stay_background_work():
                 f"ccbridge watch | {g} | {g}",
                 f"ccbridge watch | {g} &",                               # background
                 f"ccbridge watch & {g}",
-                "ccbridge watch | grep -v x",                            # not line-buffered: not the skill's form
+                "ccbridge watch | grep -v x",                            # not line-buffered: its lines come late
                 "ccbridge watch | grep --line-buffered -v a b",          # two patterns / a file operand
                 'ccbridge watch | grep --line-buffered -v "x\\" ; make; echo "',   # escaped closing quote
                 "ccbridge watch | grep --line-buffered -f /etc/x y",

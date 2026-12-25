@@ -31,6 +31,7 @@ def plain(rows):
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="trp", dir="/tmp")
+        self.addCleanup(subprocess.run, ["rm", "-rf", self.tmp])       # cleanups: a skip in a subclass's setUp runs no tearDown
         t = Path(os.path.realpath(self.tmp))
         self.t = t
         self.home, self.claude_dir, self.work = t / "h", t / "cl", t / "w"
@@ -39,11 +40,8 @@ class Base(unittest.TestCase):
         self.envp = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.home), "HOME": str(t),
                                                  "CLAUDE_CONFIG_DIR": str(self.claude_dir)})
         self.envp.start()
+        self.addCleanup(self.envp.stop)
         os.environ.pop("CCBRIDGE_TERM_PANE", None)
-
-    def tearDown(self):
-        self.envp.stop()
-        subprocess.run(["rm", "-rf", self.tmp])
 
     def git(self, path, *args):
         return subprocess.run(["git", *args], cwd=path, capture_output=True, text=True, check=True).stdout

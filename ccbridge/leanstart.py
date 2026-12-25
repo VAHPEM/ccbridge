@@ -23,7 +23,7 @@ WORKER_TOOLS = ("Workflow", "NotebookEdit", "CronCreate", "CronDelete", "CronLis
 _WORKER = {"settings": dict(SYNC_OFF, **{BUNDLED: True}), "tools": WORKER_TOOLS}
 _PANE = {"settings": SYNC_OFF, "tools": ()}
 SETS = {"builder": _WORKER, "small": _WORKER, "reviewer": _WORKER,
-        "orchestrator": _PANE, "overview": _PANE, "eureka": _PANE}
+        "orchestrator": _PANE, "eureka": _PANE}
 
 
 def _cfg(cfg):
@@ -36,7 +36,7 @@ def on(cfg=None):
 
 
 def pane_settings(role, cfg=None):
-    """The `--settings` keys a Terminal, Overview or Eureka pane adds."""
+    """The `--settings` keys a Terminal or Eureka pane adds."""
     return dict(SETS[role]["settings"]) if on(cfg) else {}
 
 
@@ -85,11 +85,12 @@ def job_settings(meta, cfg=None):
 
 def supervised_args(meta, cmd, env, cwd=None, cfg=None):
     """`["--supervised"]` for beacon's setup step `cmd` (beacon then writes only the ledger's rules into the project),
-    else []. Only for a job whose session gets its role's rule pack (`node` in its meta, `rulepack`): without one
-    nothing would replace the rules beacon leaves out. The beacon that runs is asked by its `--help`: an older copy
+    else []. Only for a job whose session gets its role's whole rule pack (`node` in its meta, `rulepack.rules`): the
+    built-in fallback does not replace the rules beacon leaves out. The beacon that runs is asked by its `--help`: an older copy
     refuses an option it does not know."""
     from . import rulepack
-    if not on(cfg) or not meta.get("node") or not rulepack.pack(meta["node"]):
+    node = meta.get("node")
+    if not on(cfg) or node not in rulepack.FALLBACK or not rulepack.rules(node)[1]:
         return []
     try:
         p = subprocess.run(cmd[:4] + ["--help"], cwd=cwd, env=env, capture_output=True, text=True, timeout=60,

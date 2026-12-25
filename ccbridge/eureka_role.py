@@ -265,7 +265,7 @@ def gate(args) -> None:
                 raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data.get('req')}): it finishes "
                                         "only with --no-commit")
         return
-    if what in READS or what == "log":       # log: the Log tab's files
+    if what in READS or what == "log":       # log: the log's files
         return
     if role == UNSURE:
         raise OrchestratorError(f"refused: `ccbridge {what}`: the pane host above this process is not known as a repo "

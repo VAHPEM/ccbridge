@@ -157,7 +157,7 @@ class TestTaskFlow(TaskBase):
         t, _ = self.new_task(extra_env={"FAKE_BEACON_EXTRA_LOG": str(extra)})
         self.tick()
         text = extra.read_text()
-        self.assertIn(f"task {t.id}", text)
+        self.assertIn(f"Task {t.id}", text)
         self.assertIn("# Task specification", text)
         self.assertIn("Ve answered: name = Ada.", text)
 

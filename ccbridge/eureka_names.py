@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """THE name of an Eureka pane (Ve, 11 Dec 2026: "các eureka chưa được đặt tên"), the one function every view calls
-(Terminal pane API, Eureka tab, Log tab, Stop all / Restart all):
+(Terminal pane API, Eureka tab, log, Stop all / Restart all):
 
 Order: working, asleep, finished. The REQ's plan (`req_plan`, else its goal) stands in front of it and replaces the
 owner part (Ve, 17 Dec 2026: "P1: REQ..."):

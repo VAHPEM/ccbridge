@@ -50,8 +50,8 @@ def test_headsup_reply_lines_in_inbox_tick_and_watch(pair, capsys, monkeypatch):
     _a, _b, root, _t0 = pair
     line = f"reply needed: {root['subject']} - ccbridge orch thread {root['id']}"
     assert cli.main(["--as", A, "orch", "inbox"]) == 0
-    out = capsys.readouterr().out
-    assert out.rstrip().endswith(line)
+    out, _, card = capsys.readouterr().out.partition("\nrules for the step `")
+    assert out.endswith(line) and card                                  # the last line; only the step's rules follow it
     assert cli.main(["orch", "inbox", "--as", A]) == 0                             # read, but still not answered
     assert line in capsys.readouterr().out
     assert line in cli_board._msg_block(A)[0]                           # tick

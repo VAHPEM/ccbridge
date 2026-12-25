@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Bounded reads of the Log tab's files (logread re-exports them): `read_back` reads lines backwards from an offset
+"""Bounded reads of the log's files (logread re-exports them): `read_back` reads lines backwards from an offset
 within a byte budget, `count_lines` counts a tail's newlines; never through a symlink, regular files only."""
 import os
 import stat

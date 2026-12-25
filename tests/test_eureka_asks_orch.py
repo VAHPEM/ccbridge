@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Eureka talks only to its orchestrator (Ve, 15 Dec 2026): its pane has no AskUserQuestion tool, its Stop hook sends
 a turn that asks in plain text back once to `ccbridge req ask`, its questions never notify Ve (Claude Code's own
-prompts still do), and eureka.md, its fallback, rules.md and the orchestrate skill say so. Hermetic: temp home, no
+prompts still do), and its rules, their fallback and the orchestrator's `req` card say so. Hermetic: temp home, no
 real CLI, no real osascript / ntfy."""
 import json
 import os
@@ -16,10 +16,9 @@ import test_term_waiting
 import test_termidle
 from term_helpers import TermBase
 
-from ccbridge import config, eureka_ids, eureka_launch, overview_pane, termhook, termidle, termlaunch, termnotify, termpoll, termwait
+from ccbridge import config, eureka_ids, eureka_launch, rulepack, termhook, termidle, termlaunch, termnotify, termpoll, termwait
 
 HOOK = str(Path(termhook.__file__).resolve())
-RULES = termlaunch.RULES_DIR
 OWNER = "my-repo/p3"
 QUESTION = "Both arms tie on cost.\n\nShould I run ten more sessions, or stop here?"
 CAN_VE = "REQ-55 is paused.\n\nCan Ve run launchctl for the guard?"
@@ -62,8 +61,7 @@ class TestNoQuestionTool(TermBase):
         for pane in range(1, 7):
             self.assertNotIn("--disallowedTools", termlaunch.pane_command(str(self.repo), pane, fresh=True)["argv"])
 
-    def test_constant_shared_with_the_overview(self):
-        self.assertIs(overview_pane.NO_TOOLS, termlaunch.NO_TOOLS)
+    def test_constant_is_the_launchers(self):
         with mock.patch.object(termlaunch, "NO_TOOLS", "X"):
             argv = eureka_launch.command(str(self.repo), config.load())
         self.assertEqual(argv[argv.index("--disallowedTools") + 1], "X")
@@ -289,35 +287,29 @@ class TestQuietRepo(test_termidle.IdleBase):
         self.assertEqual(self.wait(), waiting)
 
 
-def test_eureka_md():
-    t = flat((RULES / "eureka.md").read_text(encoding="utf-8"))
-    for want in ("**You talk only to your orchestrator** (the Factory pane that owns the REQ): it decides and answers",
-                 "Never ask Ve, never wait for him, never write \"Can Ve ...\"", "If Ve himself types here, answer him",
-                 "a step auto mode refuses", "(need, options, your recommendation, default)",
-                 "`req ask` your orchestrator; it shows Ve, returns his words", "Only the arm differs.",
-                 "**Goal or budget change** -> your orchestrator", "`ccbridge req bg start", "`api_billing`", "Ve's Mac"):
-        assert want in t
-    for bad in ("ask Ve only", "Factory or Ve", "show them to Ve", "change** -> Ve", "Reply in Vietnamese to Ve",
-                "needs-ve"):
-        assert bad not in t
+def test_eurekas_rules():
+    steps = {b["step"] for b in rulepack.blocks()} - {"always"}
+    pack = flat(rulepack.pack("eureka"))
+    for want in ("Talk only to the orchestrator that owns the REQ. Never ask Ve, never wait for Ve, never write \"Can Ve ...\"",
+                 "If Ve types here", "ccbridge req ask", "your recommendation and your default",
+                 "Where a shared card says to tell or ask Ve, use `req ask` to your orchestrator", "ccbridge req bg start",
+                 "`api_billing`"):
+        assert want in pack, want
+    everything = pack + flat("\n".join(rulepack.card("eureka", s) for s in steps))
+    for bad in ("ask Ve only", "Factory or Ve", "show them to Ve", "Reply in Vietnamese to Ve", "needs-ve"):
+        assert bad not in everything, bad
 
 
-class TestTexts(TermBase):
-    def read(self, rel):
-        return flat((RULES / rel).read_text(encoding="utf-8"))
+def test_eurekas_fallback():
+    t = flat(rulepack.FALLBACK["eureka"])
+    for want in ("Never ask Ve, never wait for them", "decides and answers", "`ccbridge req ask REQ --question",
+                 "auto mode refuses", "Only if Ve types in this pane, answer them"):
+        assert want in t, want
+    assert "ask Ve only" not in t
 
-    def test_fallback(self):
-        t = flat(eureka_launch.FALLBACK)
-        for want in ("Never ask Ve, never wait for him", "decides and answers", "`ccbridge req ask REQ --question",
-                     "auto mode refuses", "Only if Ve himself types in this pane, answer him"):
-            self.assertIn(want, t)
-        self.assertNotIn("ask Ve only", t)
 
-    def test_orchestrator_side(self):
-        rules = self.read("rules.md").split("## 12.", 1)[1]
-        self.assertIn("Eureka talks only to you: you decide its `req_input` (`req reply`); ask Ve only at a stop "
-                      "condition (8).", rules)
-        skill = self.read("plugin/skills/ccbridge-orchestrate/SKILL.md").split("## 14.", 1)[1]
-        self.assertIn("you decide: `ccbridge req reply REQ --answer \"...\"`; ask Ve yourself, only at a stop condition; "
-                      "never send Ve to its pane or leave a `req_input` for Ve.", skill)
-        self.assertNotIn("goes to Ve first", skill)
+def test_the_orchestrators_side():
+    card = flat(rulepack.card("orchestrator", "req"))
+    assert ("When Eureka asks (`req_input`), you answer: `ccbridge req reply <REQ> --answer \"...\"`. Ask Ve only at a stop "
+            "condition, never send Ve to Eureka's pane") in card
+    assert "goes to Ve first" not in card

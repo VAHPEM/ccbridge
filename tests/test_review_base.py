@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_review_loop import ReviewBase  # noqa: E402
 from test_tasks import git  # noqa: E402
 
-from ccbridge import review_need, tasks  # noqa: E402
+from ccbridge import contract, review_need, tasks  # noqa: E402
 
 
 class TestReviewBase(ReviewBase):
@@ -19,6 +19,12 @@ class TestReviewBase(ReviewBase):
             self.assertIn(w, p.stderr)
         self.assertEqual({t.id for t in tasks.all_tasks()}, before)
         self.assertFalse(impl.p("reviews").exists() and any(impl.p("reviews").iterdir()))
+
+    def assert_findings_contract(self, rev):
+        """What the reviewer's session is told: the contract stands in its pack, the spec holds this review's facts."""
+        text = contract.beacon_prompt(rev.id, rev.read("spec.md"), node=contract.task_node(rev.data))
+        for w in ("review/findings.json", "`[]` when there are none", "F<n>_demo.sh", "prints a line starting with `DEFECT`"):
+            self.assertIn(w, text)
 
     def test_base_reviewer_diff_from_the_wave_start(self):
         start = git("rev-parse", "HEAD", cwd=self.repo).strip()
@@ -32,7 +38,7 @@ class TestReviewBase(ReviewBase):
         self.assertIn(f"`git -C {wd} diff {start}`", spec)       # from the wave's start, the full sha
         self.assertIn("tasks merged since then included", spec)
         self.assertNotIn(f"diff {impl.data['base_commit']}`", spec)
-        self.assertIn("review/findings.json", spec)              # the findings contract is unchanged
+        self.assert_findings_contract(rev)
         self.assertEqual(rev.data["review_base"], start)
         self.assertTrue((impl.p("reviews") / rev.id / "pre" / "TAKEN").is_file())
         self.assertIn(f"since {start[:12]}", impl.read("decisions.md"))
@@ -64,7 +70,7 @@ class TestReviewBase(ReviewBase):
         self.assertIn(f"ONLY the fix round since review {rev1.id}: `{patch}`", spec)
         self.assertIn(str(impl.p("reviews") / rev1.id), spec)   # the earlier findings
         self.assertIn(f"git -C {wd} diff", spec)                 # the full diff, for context
-        self.assertIn("review/findings.json", spec)
+        self.assert_findings_contract(rev2)
         self.assertIn("P3: review/findings.json keeps the findings contract", rev2.read("checklist.md"))
         text = patch.read_text()
         self.assertIn("+fixed = 2", text)

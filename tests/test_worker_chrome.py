@@ -171,9 +171,12 @@ class TestWorkerChromeFlag(Base):
         for phrase in ("only to check this task's own work", "own tab", "close the tabs you opened",
                        "never type passwords, keys or secrets", "never act in Ve's accounts", "Terminal tab"):
             self.assertIn(phrase, text)
-        for told in (contract.CONTRACT, contract.beacon_prompt("t1", "spec {braces}")):
-            self.assertEqual(told.count(contract.BROWSER_RULES), 1)
-            self.assertNotIn("{browser}", told)
+        self.assertEqual(contract.CONTRACT.count(contract.BROWSER_RULES), 1)
+        self.assertNotIn("{browser}", contract.CONTRACT)
+        task = " ".join(contract.beacon_prompt("t1", "spec {braces}").split())
+        for phrase in ("use it only to check this task's own page", "in your own tab", "close that tab",
+                       "Never type secrets, act in Ve's accounts or open the board's Terminal tab"):
+            self.assertEqual(task.count(phrase), 1, phrase)
 
 
 class TestWorkerNoChrome(Base):

@@ -41,6 +41,9 @@ def _board(args):
     halt = stopall.line() or cli_pause.line_with_count()               # Stop all / a pause: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
+    from . import termwait
+    for line in termwait.no_watch_lines():      # a pane nothing wakes: said at the pane, no item of anybody's
+        print(line)
     _handed_lines()
     try:                                # API spend (`billing`): today and 7 days, never the key
         from . import billing

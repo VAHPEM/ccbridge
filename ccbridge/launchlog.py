@@ -151,6 +151,8 @@ def parse(command, cwd=None, depth=0):
                 i += 1
                 while i < len(toks) and toks[i].startswith("-"):
                     i += 1
+            elif t.endswith("ccbridge") and toks[i + 1:i + 3] == ["read", "--"]:      # `ccbridge read -- CMD` runs CMD
+                i += 3
             else:
                 break
         if i >= len(toks):

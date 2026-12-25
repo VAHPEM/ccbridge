@@ -136,10 +136,10 @@ class Task:
         else:
             jobs.write_json(self.p("task.json"), dict(d, updated=jobs.now_iso()))
 
-    def save(self):
-        """End of a `new_task(draft=True)`. Files: all is written already. Store on: written now, whole or not at all."""
+    def save(self, asked=""):
+        """End of a `new_task(draft=True)`. Files: all is written already. Store on: written now, whole or not at all. `asked`: `--model`."""
         if self.draft is not None:
-            _store().save(self)
+            _store().save(self, asked)
 
     @contextlib.contextmanager
     def drafting(self, undo=None):
@@ -369,8 +369,8 @@ def all_tasks():
     return sorted((Task(d) for d in root.iterdir() if (d / "task.json").exists()), key=lambda t: t.id)
 
 
-def resolve(ref=None):
-    ts = all_tasks()
+def resolve(ref=None, ts=None):
+    ts = all_tasks() if ts is None else ts
     if not ts:
         raise LookupError("no tasks yet")
     if not ref or ref in ("last", "latest"):

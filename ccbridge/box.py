@@ -9,7 +9,6 @@ starts without its box. `Popen.pid` is bwrap's; `pid(p)` the program's own, the 
 
 Who gets which: `worker`, `checked` (a verify command, a demo), `helper` (beacon's `propose`, which runs a verify), `suite`, `reqbg`; the
 lab's box is `labside.py`, the login in a worker's box `box_login.py`. Standard library only; config imports this at every start: keep it light."""
-import json
 import os
 import select
 import subprocess
@@ -292,15 +291,28 @@ def pid(p):
 
 # --- who gets which ----------------------------------------------------------------------------------------------------
 def task(tid):
-    """A task's data, {} when there is none."""
+    """A task's data, {} when there is none. BoxError when the store does not answer: a box without the tree it is for is none."""
     if not isinstance(tid, str) or not tid or "/" in tid or tid.startswith("."):
         return {}
+    from . import store, tasks
     try:
-        with open(config.tasks_dir() / tid / "task.json", encoding="utf-8") as fh:
-            d = json.load(fh)
+        d = tasks.Task(config.tasks_dir() / tid).data
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
+    except store.StoreError as e:
+        raise BoxError(str(e)) from e
+
+
+def _tasks():
+    """(id, data) of the tasks on the lists, the newest first."""
+    from . import store, tasks, watch_round
+    try:
+        with watch_round.one():             # store on: one question for all versions
+            for t in reversed(list(tasks.all_tasks())):
+                yield t.id, task(t.id)
+    except store.StoreError as e:
+        raise BoxError(str(e)) from e
 
 
 def task_paths(tid):
@@ -322,18 +334,16 @@ def task_paths(tid):
 def task_at(tree):
     """The id of the task whose working tree is `tree`, "" when none."""
     want = os.path.realpath(tree)
-    for p in sorted(config.tasks_dir().glob("*/task.json"), reverse=True):
-        wd = task(p.parent.name).get("workdir")
-        if wd and os.path.realpath(wd) == want:
-            return p.parent.name
+    for tid, d in _tasks():
+        if d.get("workdir") and os.path.realpath(d["workdir"]) == want:
+            return tid
     return ""
 
 
 def run_tree(run):
     """The working tree of the beacon run in folder `run`: its task's, else its bare job's; "" when nobody knows it."""
     want = os.path.realpath(run)
-    for p in sorted(config.tasks_dir().glob("*/task.json"), reverse=True):
-        d = task(p.parent.name)
+    for _tid, d in _tasks():
         if d.get("beacon_run") and os.path.realpath(d["beacon_run"]) == want:
             return d.get("workdir") or ""
     from . import jobs
@@ -348,7 +358,9 @@ def worker(job, meta, cfg, login=None, lab=None):
     now = H / "logs" / "inbox" / job.id
     now.mkdir(parents=True, exist_ok=True, mode=0o700)
     read, trees = task_paths(meta.get("task"))
-    read.append(str(H / "public"))          # what its read commands print (from step 4 on)
+    if cfg.get("store") == "on":            # there before its first file: one written later is seen in the box too
+        (H / "public").mkdir(exist_ok=True, mode=0o700)
+        read.append(str(H / "public"))    # what its read commands print (`store_public`); store off: one from before is stale
     b = Box(cfg, read=read + links(cwd, cfg) + [tree_ok(d) for d in meta.get("add_dirs") or []], write=[str(job.dir), str(now), run, cwd],
             trees=[cwd] + trees, hide=[os.path.join(run, "mast")] if run else [])
     if meta.get("settings_file"):

@@ -27,7 +27,7 @@ import time
 from . import bootinfo as _boot, config, siblings, termrecord
 
 HOLD_MIN, SPACING_S, WAIT_S, POLL_S, GIVE_UP_S = 3, 120, 60.0, 15.0, 30 * 60.0   # config `boot_hold_min`, ...
-HANDOFF_POLL_S, SAVE_S = 5.0, 120.0
+HANDOFF_POLL_S, DUE_S = 5.0, 120.0
 ENDED_SELF_S = (300.0, 86400.0)       # ended by itself this long before the shutdown: known / guessed shutdown
 CCB = siblings.launcher() + " term restore"
 bootinfo = None                       # bootinfo's contract; tests inject a fake
@@ -128,16 +128,16 @@ def _hold_until(d, bt):
 
 
 # --- starting one pane --------------------------------------------------------------------------------------------
-def first_message(pane, bt, armed, mid, asked=None, owns=False):
-    """Fixed text + the boot's ISO time only. None: an idle pane without a watch, owning no open work, just resumes."""
+def first_message(pane, bt, armed, mid, asked=None, owns=False, d=None):
+    """Fixed text, the boot's ISO time, own ids (`d`). None: an idle pane without a watch, owning nothing open."""
     from . import termrestart
     when = _iso(bt)
     extra = " It was in the middle of a turn when the Mac went down." if mid else ""
-    if armed:
-        return termrestart.rearm(pane, f"the Mac restarted at {when}", asked) + extra
+    if armed or mid and owns:
+        return termrestart.rearm(pane, f"the Mac restarted at {when}", asked, d) + extra
     head = f"[ccbridge] The Mac restarted at {when}; ccbridge started this pane again with the same conversation."
-    return (f"{head}{extra} Continue where you were." if mid else f"{head} Your open tasks' jobs may have been cut: "
-            "read your notes, re-arm your watch and continue." if owns else None)
+    return (f"{head}{extra} {termrecord.go_on(d, brief=True)}" if mid else f"{head} Your open tasks' jobs may "
+            f"have been cut: read your notes. {termrecord.go_on(d)}" if owns else None)
 
 
 def _handoff(d, repo, sid):
@@ -387,11 +387,7 @@ def _main(cfg):
                 run_once(cfg)
         except Exception as e:  # noqa: BLE001 - the board server keeps serving
             _warn("restore", e)
-        _sleep(SAVE_S)
-        try:
-            termrecord.save_watch()
-        except Exception as e:  # noqa: BLE001
-            _warn("save", e)
+        _sleep(DUE_S)
 
 
 def _due():
@@ -401,7 +397,8 @@ def _due():
 
 
 def start_once(cfg=None):
-    """`graphserver.serve`: the restore pass (then the record's watch flags) in a daemon thread. None when off."""
+    """`graphserver.serve`: the restore pass in a daemon thread; None when off. The record's samples start either way."""
+    termrecord.start_sampling()
     cfg = config.load() if cfg is None else cfg
     if not cfg.get("restore_panes", True):
         return None

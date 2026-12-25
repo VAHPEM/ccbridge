@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_remote, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_next, cli_orch, cli_parser_overview, cli_read, cli_remote, cli_rules, cli_store, cli_test, ext, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -11,7 +11,7 @@ from .cli_board import add_board_parsers, add_recover_parser, cmd_board, cmd_res
 from .cli_frozen import cmd_refresh_frozen
 from .cli_stray import cmd_stray
 from .cli_term import cmd_term
-from .cli_repo import add_repo_parsers, add_share_parsers, cmd_repo
+from .cli_repo import add_more_parsers, add_repo_parsers, cmd_repo
 from .cli_review import add_review_parsers
 from .cli_watch import cmd_watch
 from .cli_jobs import (cmd_beacon, cmd_digest, cmd_list, cmd_result, cmd_resume, cmd_run, cmd_status, cmd_stop,
@@ -428,7 +428,7 @@ def build_parser():
                         "(no --confirm: only shows what would move)")
     r.add_argument("path", help="the repo path as runs.json gives it")
     r.add_argument("--confirm", metavar="NAME", help="the folder's name, typed again")
-    add_repo_parsers(rsub), add_share_parsers(rsub, one), p.set_defaults(fn=cmd_repo)
+    add_repo_parsers(rsub), add_more_parsers(rsub, one), p.set_defaults(fn=cmd_repo)
 
     p = sub.add_parser("watch", help="one line per event that needs the orchestrator, silent otherwise, "
                        "never twice; starts queued tasks like tick; exits when everything watched is over")
@@ -444,6 +444,6 @@ def build_parser():
     p.set_defaults(fn=cmd_watch)
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
-    cli_log.add_parser(sub), cli_remote.add_parser(sub)   # `log` (workers may run it); `device`, `remote` (G-16)
+    cli_log.add_parser(sub), cli_read.add_parser(sub), cli_remote.add_parser(sub)   # `log`, `read` (workers may run them); `device`, `remote` (G-16)
     cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub), cli_test.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`; `test`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

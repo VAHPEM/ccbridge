@@ -16,8 +16,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, orch_finish, orch_merge,  # noqa: E402
-                      orchestrator, tasks)
+from ccbridge import (cli_watch, config, jobs, mergeq, mergeq_patch, mergeq_run, mergetry, orch_finish,  # noqa: E402
+                      orch_merge, orchestrator, tasks)
 from ccbridge.orch_base import OrchestratorError  # noqa: E402
 DETACH = [sys.executable, "-S", os.path.join(os.path.dirname(os.path.abspath(__file__)), "detach.py")]  # P12
 
@@ -210,9 +210,9 @@ class TestMQFailures(MQBase):
     def test_mq_conflict_leaves_the_batch_the_rest_merges(self):
         a = self.task("a", {"README.md": "hello\nmine\n"})
         b = self.task("b", {"b.txt": "b\n"})
-        (self.repo / "README.md").write_text("hello\ntheirs\n")
-        git("commit", "-q", "-am", "main moved", cwd=self.repo)
         self.enqueue(a, b)
+        (self.repo / "README.md").write_text("hello\ntheirs\n")             # after the enqueue, which refuses a conflict
+        git("commit", "-q", "-am", "main moved", cwd=self.repo)
         self.run_queue()
         res = self.results()
         self.assertEqual((res[a.id]["state"], res[b.id]["state"]), ("conflict", "done"))
@@ -746,13 +746,13 @@ class TestMQRunnerAndEvents(MQBase):
     def test_mq_watch_and_tick_lines_for_the_owner(self):
         a, b = self.task("a", {"a.txt": "a\n"}), self.task("b", {"fail_b.txt": "b\n"})
         c = self.task("c", {"README.md": "other\n"})
-        (self.repo / "README.md").write_text("moved\n")
-        git("commit", "-q", "-am", "moved", cwd=self.repo)
         self.enqueue(a)
         self.run_queue()
         self.enqueue(b)
         self.run_queue()
         self.enqueue(c)
+        (self.repo / "README.md").write_text("moved\n")                      # after the enqueue, which refuses a conflict
+        git("commit", "-q", "-am", "moved", cwd=self.repo)
         self.run_queue()
         lines = []
         with mock.patch.object(orchestrator, "eureka_caller", return_value=("factory", None)):
@@ -821,15 +821,16 @@ class MQReenqueue(MQBase):
     def reenqueue_case(self):
         a = self.task("a", {"README.md": "hello\nmine\n"})
         b = self.task("b", {"b.txt": "b\n"})
+        self.enqueue(a, b)
         (self.repo / "README.md").write_text("hello\ntheirs\n")
         git("commit", "-q", "-am", "main moved", cwd=self.repo)
-        self.enqueue(a, b)
         real, seen = mergeq_patch.run_suite, {}
 
         def suite(*args, **kw):
             if not seen:                    # a has its conflict line; its owner re-enqueues during b's suite
                 seen["pending"] = orchestrator.merge_pending()
-                orchestrator.merge_enqueue(tasks.resolve(a.id), self.cfg)
+                with mock.patch.object(mergetry, "conflict", return_value=None):       # not sure: it queues
+                    orchestrator.merge_enqueue(tasks.resolve(a.id), self.cfg)
                 with self.assertRaisesRegex(OrchestratorError, "already in the merge queue"):
                     orchestrator.merge_enqueue(tasks.resolve(b.id), self.cfg)    # b is still in the batch
             return real(*args, **kw)

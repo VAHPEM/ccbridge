@@ -275,7 +275,7 @@ def rename_dossier(t, title, why=""):
     with tasks.together([t]):
         t.update(lambda d: old.update(title=d.get("title")), title=title)
         t.log_decision("rename", t.id, f"title {old.get('title')!r} -> {title!r}", why)
-    names_store.retitle(t.id, title)
+        names_store.retitle(t.id, title)
     from . import names
     lines = [f"{t.id}: {names.label(t.id)}"]
     if t.data.get("mode") == "plan" and len(title) > PLAN_TITLE_MAX:

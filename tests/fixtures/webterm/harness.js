@@ -65,6 +65,7 @@ function makeTermServer(opts) {
           context_tokens: x.context_tokens === undefined ? null : x.context_tokens, tokens_today: x.tokens_today || 0 });
         if (i && x.state === "running" && x.started !== undefined) e.started = x.started;
         if (i && x.rules !== undefined) e.rules = x.rules;                 // termrestart.marker
+        if (i && x.no_watch !== undefined) e.no_watch = x.no_watch;        // termwait.no_watch
         if (x.name !== undefined) e.name = x.name;                         // termpoll.pane_name
         if (x.plans !== undefined) e.plans = x.plans;
         out.push(e);

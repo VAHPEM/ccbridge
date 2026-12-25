@@ -19,8 +19,12 @@ import pathlib
 import re
 import socket
 import statistics
+import sys
 import time
 import urllib.request
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
+import dossier  # noqa: E402
 
 LADDER = ("sonnet", "opus")
 HEAVY = 3
@@ -72,10 +76,10 @@ def needed(models, rework):
 
 
 def record(d, jobs):
-    t = load(d / "task.json")
+    t = dossier.data(d)
     if t.get("mode") != "beacon" or t.get("status") != "done" or t.get("review_of") or not t.get("merged"):
         return None
-    spec = text(d / "spec.md")
+    spec = dossier.text(d, "spec.md")
     if len(spec.split()) < 40:
         return None
     usd, models = 0.0, []
@@ -83,10 +87,10 @@ def record(d, jobs):
         r, m = load(jobs / j / "result.json"), load(jobs / j / "meta.json")
         usd += r.get("cost_usd") or 0
         models.append(m.get("model") or t.get("model") or "opus")
-    rework = len(REWORK.findall(text(d / "decisions.md")))
+    rework = len(REWORK.findall(dossier.text(d, "decisions.md")))
     models = ["sonnet" if "sonnet" in m else "opus" for m in models] or [t.get("model") or "opus"]
     return {"id": d.name, "repo": pathlib.PurePath(t.get("repo") or "").name, "spec": clean(spec)[:12000],
-            "checklist": clean(text(d / "checklist.md"))[:5000], "models": sorted(set(models)), "jobs": len(models),
+            "checklist": clean(dossier.text(d, "checklist.md"))[:5000], "models": sorted(set(models)), "jobs": len(models),
             "rework": rework, "usd": round(usd, 4), "needed": needed(models, rework),
             "today": "sonnet" if models[0] == "sonnet" else "opus"}
 

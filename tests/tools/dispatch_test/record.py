@@ -15,8 +15,9 @@ import re
 import sqlite3
 import sys
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path[:0] = [str(pathlib.Path(__file__).resolve().parent), str(pathlib.Path(__file__).resolve().parents[1])]
 import common  # noqa: E402
+import dossier  # noqa: E402
 
 KEPT = ("id", "node_id", "problem_id", "kind", "status", "why", "result", "reason", "title", "ok", "accepted")     # of an event's payload
 HEAD = re.compile(r"^## (\S+) · (.*)$", re.M)
@@ -65,10 +66,9 @@ def folders(name):
 
 def tasks():
     for d in folders("tasks"):
-        f = d / "decisions.md"
-        if f.exists():
-            t = json.loads((d / "task.json").read_text())
-            yield d.name, pathlib.Path(str(t.get("repo") or t.get("repo_path") or "?")).name, f.read_text(), t
+        if said := dossier.text(d, "decisions.md"):
+            t = dossier.data(d)
+            yield d.name, pathlib.Path(str(t.get("repo") or t.get("repo_path") or "?")).name, said, t
 
 
 def messages():

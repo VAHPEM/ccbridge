@@ -86,6 +86,7 @@ from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )
+from .cli_read import cmd_read  # noqa: F401
 from .cli_rules import cmd_rules  # noqa: F401
 from .cli_test import cmd_test  # noqa: F401
 from .cli_orch import cmd_orch_list, cmd_orch_status, cmd_orch_msg, cmd_orch_inbox, cmd_orch_thread  # noqa: F401

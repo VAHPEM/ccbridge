@@ -87,23 +87,19 @@ class Tee:
 
 
 # --- the two jobs ----------------------------------------------------------------------------------------------------
-def task(home):
-    from ccbridge import jobs
-    tid = time.strftime("t%m%d-%H%M%S") + "-planted-title"
-    path = home / "tasks" / tid / "task.json"
-    path.parent.mkdir(parents=True)
-    jobs.write_json(path, {"id": tid, "title": "planted-title", "plan": time.strftime("t%m%d-%H%M%S") + "-planted-plan", "jobs": []})
-    return tid, path
+def task():
+    from ccbridge import tasks
+    now = time.strftime("t%m%d-%H%M%S")
+    return tasks.new_task("planted-title", task_id=now + "-planted-title", plan=now + "-planted-plan")
 
 
-def run(a, program, work, tid, path, prompt, before=None):
+def run(a, program, work, t, prompt, before=None):
     from ccbridge import jobs
     sid = before.result["session_id"] if before else str(uuid.uuid4())
-    job = jobs.new_job("planted job title", "claude", task=tid, cwd=str(work), repo="/trace-trial", claude=program, permission_mode="auto",
+    job = jobs.new_job("planted job title", "claude", task=t.id, cwd=str(work), repo="/trace-trial", claude=program, permission_mode="auto",
                        model=a.model, session_id=sid, resume=bool(before), parent=before.id if before else None,
                        max_budget_usd=1.0, billing=None, add_dirs=[], contract=False)
-    data = jobs.read_json(path)
-    jobs.write_json(path, dict(data, jobs=data["jobs"] + [job.id]))
+    t.add_job(job)
     job.p("brief.md").write_text(prompt, encoding="utf-8")
     with open(job.p("runner.log"), "ab") as log:
         subprocess.run([sys.executable, "-c", RUN, str(job.dir)], cwd=str(work), env=dict(os.environ, PYTHONPATH=str(ROOT)),
@@ -251,16 +247,16 @@ def trial(a, program, home):
     (work / f"{word}.txt").write_text("a small file\n")
     tee = Tee(a.traces, lf.head if lf and a.key_traces else {})
     (home / "config.json").write_text(json.dumps({"traces_otlp_url": tee.url, "traces_page_url": a.page, "notify": False}))
-    tid, path = task(home)
+    t = task()
     print("two small jobs run, about a minute ...", flush=True)
-    one = run(a, program, work, tid, path, f"Run this one shell command and nothing else, then answer with one word: cat {word}.txt")
-    two = run(a, program, work, tid, path, "Answer with one word: which kind of file was it?", before=one)
+    one = run(a, program, work, t, f"Run this one shell command and nothing else, then answer with one word: cat {word}.txt")
+    two = run(a, program, work, t, "Answer with one word: which kind of file was it?", before=one)
     raw = (home / "raw.jsonl").read_text(encoding="utf-8") if (home / "raw.jsonl").exists() else ""
     for j in (one, two):
         m = j.meta
         print(f"       {j.id[:15]}: Claude Code {m.get('claude_version')}, {m.get('model_ran')}, instructions "
               f"{(m.get('instructions') or '-')[:12]}, dropped {m.get('trace_dropped')}, unknown {m.get('trace_unknown')}")
-    trace, sent = tracetree.trace_id("task:" + tid), sent_rows(tee.bodies)
+    trace, sent = tracetree.trace_id("task:" + t.id), sent_rows(tee.bodies)
     rows, text = lf.rows(trace, len(sent)) if lf else (sent, b"\n".join(tee.bodies).decode())
     if lf:
         print(f"       {len(sent)} spans sent, {len(rows)} in Langfuse: {a.page.rstrip('/')}/traces/{trace}")

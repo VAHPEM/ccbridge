@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ccbridge import DETACH, Base  # noqa: E402
 
 from ccbridge import autostart_linux as al  # noqa: E402
-from ccbridge import boardserver, cli_autostart, config, graphserver  # noqa: E402
+from ccbridge import boardproof, boardserver, cli_autostart, config, graphserver  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only: a systemd user service")
 ROOT = Path(__file__).resolve().parent.parent
@@ -257,6 +257,7 @@ class TestBoard(LinuxBase):
                 mock.patch.object(boardserver, "_probe", probe):
             _, what = boardserver.ensure_server(cfg)
         self.assertEqual(what, f"replaced the graph server running other code (pid {old}); started by systemd")
+        boardproof.host(cfg["graph_port"], wait=0)       # graph-server.pid names the service's board: it gets the login
         self.assertNotEqual(self.pid(), old)
         self.assertTrue(self.record()["launchd"])
         self.assertEqual(self.calls("restart"), [["restart", "--no-block", UNIT]])

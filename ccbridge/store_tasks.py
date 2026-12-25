@@ -246,13 +246,16 @@ def update(t, change=None, fields=None):
             change(d)
         d.update(fields or {}, updated=jobs.now_iso())
         return copy.deepcopy(d)
+    from . import store_routes
+    over = (fields or {}).get("status") in FINAL and store_routes.facts(t)
     with transaction() as tx:
         row = locked_row(t)
-        d = copy.deepcopy(row["doc"])
-        d.pop(NEED, None)
+        d = {k: v for k, v in copy.deepcopy(row["doc"]).items() if k != NEED}
         if change:
             change(d)
         d.update(fields or {})
+        if over is not False:
+            store_routes.end(tx, t.id, fields["status"], over)
         return _put(tx, row, d)
 
 
@@ -331,13 +334,13 @@ def new_task(make, title, base, exact, doc, heads):
     raise RuntimeError("could not allocate a task directory")
 
 
-def save(t):
+def save(t, asked=""):
     """The draft becomes a task: its row, texts, notes and decision markers in one transaction. When that fails it stays a draft
     (`Task.drafting` cleans up); not when it is unknown whether it was saved."""
     d = t.draft
     if d is None:
         return
-    from . import store_plans
+    from . import store_plans, store_routes
     try:
         with transaction() as tx:
             doc = clean(d["doc"])
@@ -356,6 +359,7 @@ def save(t):
                 _note(tx, t.id, name, body)
             store_plans.put_marks(tx, t.id, d["marks"])
             event(tx, row, "created", f"{c['kind']} created: {c['title']}")
+            store_routes.first(tx, row, doc, d["texts"].get("checklist.md", ""), asked)
     except BaseException as e:
         if getattr(e, "unsure", False):
             t.draft = None

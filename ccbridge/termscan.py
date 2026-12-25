@@ -4,8 +4,12 @@ list once (`ps`); within `one_table()` (a rules round, one read of a repo's pane
 list until `renew()`. The kill tags of job runners outside the pane's tree are read per process
 (`proctree.env_tags`: a system call each, no further `ps`). A shell is the pane's watch by its text (`only_watch`) or
 by its live subtree (`_tree_watch`: a python `-m ccbridge watch` or its launcher, whose own subtree is the watch's, plus only short helpers and forks of the shell) when
-its text names no other program (`_runs_only_helpers`: a loop that sleeps between `make`s is work). Standard library only."""
+its text names no other program (`_runs_only_helpers`: a loop that sleeps between `make`s is work). `exec ccbridge watch`
+replaces its shell: the bare watch process then counts as both (`_bare_watches`); any other command started with `exec`
+is background work (`_execd`: Claude Code gives each command a process group, its MCP servers stay in its own).
+Standard library only."""
 import contextlib
+import os
 import re
 import shlex
 import subprocess
@@ -22,7 +26,7 @@ _QUOTED = r'"(?:[^"`$\\\n]|\\[^"`$\\\n])*"'      # double-quoted, no expansion, 
 _BARE = r"[\w.:=@+,^-]+"
 _PAT = rf"(?![\"']?-)(?:{_QUOTED}|'[^'\n]*'|{_BARE})"   # a `-e` pattern, never option-looking; '...': no expansion
 _CD = r'(?:cd (?:' + _PATH + r'|"(?:\$HOME)?[\w ./+@-]+")(?: &&|;) )?'
-_CORE = rf"(?:{_PATH}/)?ccbridge (?:overview )?watch(?: [\w./:=@+-]+)*(?: 2>&1)?"     # the Overview pane's too
+_CORE = rf"(?:exec )?(?:{_PATH}/)?ccbridge (?:overview )?watch(?: [\w./:=@+-]+)*(?: 2>&1)?"     # the Overview pane's too
 _GREP = (r" \| (?:command )?grep --line-buffered(?: -[EFGivwxinHhsc]+)* "
          rf"(?:(?!\"?-)(?:{_QUOTED}|{_BARE})|-e {_PAT}(?: -e {_PAT})*)")       # pattern: never an option
 _WATCH = re.compile(rf"{_CD}{_CORE}(?:{_GREP})?(?: ?; echo (?:{_QUOTED}|[\w.,:-]+))? *"
@@ -176,9 +180,43 @@ def _tree_watch(pid, kids, cmd):
     return found
 
 
+def _bare_watches(pid, kids, cmd):
+    """The watches under `pid` with no Claude Code shell above them: `exec ccbridge watch` put one in its shell's place.
+    A watch's own subtree (its forks) is not looked at."""
+    out, todo, seen = [], list(kids.get(pid, [])), set()
+    while todo:
+        p = todo.pop()
+        c = cmd.get(p, "")
+        if p in seen or "/shell-snapshots/" in c:
+            continue
+        seen.add(p)
+        if _WATCHER.match(c) or _LAUNCHER.match(c):
+            out.append(p)
+        else:
+            todo += kids.get(p, [])
+    return out
+
+
+def _leads_group(pid):
+    """Does `pid` lead a process group of its own? False when it is gone."""
+    try:
+        return os.getpgid(pid) == pid
+    except OSError:
+        return False
+
+
+def _execd(pid, kids, cmd):
+    """The direct children of the session `pid` that are a command whose `exec` replaced Claude Code's shell: each leads
+    its own process group (measured 25 Dec 2026), an MCP server does not. One that does counts too: no restart when in
+    doubt. Not one that has ended (`<defunct>`)."""
+    return [p for p in kids.get(pid, []) if "/shell-snapshots/" not in cmd.get(p, "")
+            and not cmd.get(p, "").endswith("<defunct>") and _leads_group(p)]
+
+
 def scan(d):
     """What runs under the pane in dir `d`: {"shells": [pids of Claude Code's Bash commands; a fork of one (a
-    `/shell-snapshots/` process under another) is part of it, never an entry], "watch": [those that are
+    `/shell-snapshots/` process under another) is part of it, never an entry; an exec'd
+    command stands for its shell (`_bare_watches`, `_execd`)], "watch": [those that are
     `only_watch` or whose text runs only helpers and live subtree is its watch (`_tree_watch`; the
     watch's own subtree is the watch's)], "jobs": [runners of ccbridge jobs that the
     pane's stop would kill: in its tree, or with its host's kill tag: none that `jobs.spawn_runner` has fully
@@ -200,7 +238,9 @@ def scan(d):
     forks = {k for p in snap for k in kids.get(p, []) if k in snap}
     shells = [p for p in snap if p not in forks]
     watch = [p for p in shells if only_watch(cmd[p]) or _runs_only_helpers(cmd[p]) and _tree_watch(p, kids, cmd)]
-    return {"shells": shells, "watch": watch, "jobs": sorted(runs)}
+    bare = _bare_watches(pid, kids, cmd)
+    shells += bare + [p for p in _execd(pid, kids, cmd) if p not in bare and p not in runs]
+    return {"shells": shells, "watch": watch + bare, "jobs": sorted(runs)}
 
 
 def armed(d):

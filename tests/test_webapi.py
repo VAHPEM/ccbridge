@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -20,16 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
+from ports import own_port  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
        "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def graph(problems, questions=0):
@@ -53,7 +47,7 @@ class WebBase(unittest.TestCase):
                                          "CLAUDE_CONFIG_DIR": str(self.tmp / "claude")})
         p.start()
         self.addCleanup(p.stop)
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
         th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
         th.start()
@@ -78,6 +72,14 @@ class WebBase(unittest.TestCase):
                                                       "started_ts": time.time() - 60}, **m)))
         if pid:
             (d / "runner.pid").write_text(f"{pid}\n")
+
+    def hold_clock(self):
+        """Every runs.json build from here on reads one time: `duration_s` moves in whole minutes, so two reads either
+        side of one would differ."""
+        held, real = time.time(), webruns.runs_doc
+        p = mock.patch.object(webruns, "runs_doc", lambda root, now=None: real(root, held if now is None else now))
+        p.start()
+        self.addCleanup(p.stop)
 
     def req(self, path, method="GET", host=None, headers=None):
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
@@ -581,6 +583,7 @@ class TestRuns(WebBase):
 
 class TestHeaders(WebBase):
     def test_api_headers_etag_304(self):
+        self.hold_clock()
         self.task("t-a", status="queued")
         st, h, body = self.req("/api/runs.json")
         self.assertEqual(h["content-type"], "application/json; charset=utf-8")
@@ -598,6 +601,7 @@ class TestHeaders(WebBase):
         self.assertEqual((sth, bh, hh["etag"]), (200, b"", tag))
 
     def big_board(self):
+        self.hold_clock()
         for i in range(20):
             self.task(f"t-{i}", status="queued", title="tiếng Việt " * 5)
 

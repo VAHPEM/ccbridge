@@ -55,7 +55,7 @@ def enqueue(t, cfg, trailers=None, message=None):
     t.log_decision("merge enqueue", t.id, f"queue={name}; position={pos}", "")
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + (
-        [f"WARNING (not blocking): {rn['line']}"] if rn else [])
+        [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else [])
 
 
 def merge_tick():

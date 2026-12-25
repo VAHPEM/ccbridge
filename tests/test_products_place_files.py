@@ -119,6 +119,13 @@ class TestClosedByDefault(unittest.TestCase):
             self.assertEqual(["192.168.7.9"], foreign_addresses(line), line)
 
 
+def systemctl_that_only_looks(runs, called):
+    """A systemctl for a test: it answers the questions (all of them yes when `runs`, else no); anything else is written
+    into `called`."""
+    return ('#!/bin/sh\ncase "$1" in is-active|is-enabled) exit %d ;; esac\necho "$0 $*" >> "%s"\nexit 1\n'
+            % (0 if runs else 3, called))
+
+
 class TestScripts(unittest.TestCase):
     def run_it(self, *words, **env):
         full = {"PATH": os.environ["PATH"], "HOME": os.environ.get("HOME", "/"), "LC_ALL": "C"}
@@ -145,27 +152,32 @@ class TestScripts(unittest.TestCase):
         """On a machine with or without the cluster: --check only calls programs that look."""
         if os.getuid() == 0:
             self.skipTest("must run without rights")
-        with tempfile.TemporaryDirectory() as scratch:
-            for tool in ("curl", "install", "mv", "ln", "rm", "mkdir", "chmod", "nft", "ip", "iptables", "mktemp"):
-                shim = Path(scratch, tool)
-                real = shutil.which(tool, path=os.environ["PATH"] + ":/usr/sbin:/sbin") or "/bin/false"
-                looks = '[ "$*" = "-4 route show table all" ] && exec %s "$@"\n' % real if tool == "ip" else ""
-                shim.write_text('#!/bin/sh\n%secho "$0 $*" >> "%s/called"\n' % (looks, scratch))
+        for runs in (True, False):
+            with tempfile.TemporaryDirectory() as scratch:
+                for tool in ("curl", "install", "mv", "ln", "rm", "mkdir", "chmod", "nft", "ip", "iptables", "mktemp"):
+                    shim = Path(scratch, tool)
+                    real = shutil.which(tool, path=os.environ["PATH"] + ":/usr/sbin:/sbin") or "/bin/false"
+                    looks = '[ "$*" = "-4 route show table all" ] && exec %s "$@"\n' % real if tool == "ip" else ""
+                    shim.write_text('#!/bin/sh\n%secho "$0 $*" >> "%s/called"\n' % (looks, scratch))
+                    shim.chmod(0o755)
+                shim = Path(scratch, "ss")                                  # the ports of this machine do not matter here
+                shim.write_text("#!/bin/sh\n")
                 shim.chmod(0o755)
-            shim = Path(scratch, "ss")                                  # the ports of this machine do not matter here
-            shim.write_text("#!/bin/sh\n")
-            shim.chmod(0o755)
-            done = self.run_it(PLACE / "admin.sh", "--check", PATH=scratch + ":" + os.environ["PATH"])
-            if "STOP" in done.stdout:
-                self.skipTest("this machine cannot take the cluster: " + done.stdout.strip())
-            self.assertEqual(0, done.returncode, done.stdout)
-            self.assertFalse(Path(scratch, "called").exists(), done.stdout)
-        lines = done.stdout.splitlines()
-        self.assertEqual({"would", "ok"}, {line.split()[0] for line in lines} | {"would"}, done.stdout)
-        for part in ("k3s v", "/etc/rancher/k3s/guard.nft", "/backup/postgres", "restic-excludes", "forwarder models",
-                     "also after a reboot"):
-            self.assertIn(part, done.stdout)
-        self.assertEqual("nothing was changed", lines[-1].split(None, 1)[1])
+                shim = Path(scratch, "systemctl")                           # nor do its services
+                shim.write_text(systemctl_that_only_looks(runs, scratch + "/called"))
+                shim.chmod(0o755)
+                done = self.run_it(PLACE / "admin.sh", "--check", PATH=scratch + ":" + os.environ["PATH"])
+                if "STOP" in done.stdout:
+                    self.skipTest("this machine cannot take the cluster: " + done.stdout.strip())
+                said = "the cluster %s\n%s" % ("runs" if runs else "does not run", done.stdout)
+                self.assertEqual(0, done.returncode, said)
+                self.assertFalse(Path(scratch, "called").exists(), said)
+            lines = done.stdout.splitlines()
+            self.assertEqual({"would", "ok"}, {line.split()[0] for line in lines} | {"would"}, said)
+            for part in ("k3s v", "/etc/rancher/k3s/guard.nft", "/backup/postgres", "restic-excludes", "forwarder models",
+                         "also after a reboot"):
+                self.assertIn(part, done.stdout, said)
+            self.assertEqual("nothing was changed", lines[-1].split(None, 1)[1], said)
 
     def test_products_place_admin_refuses_without_rights_and_unknown_words(self):
         done = self.run_it(PLACE / "admin.sh", "--please")
@@ -227,7 +239,8 @@ class TestScripts(unittest.TestCase):
         for old, new in (("UNITS=/etc/systemd/system", "UNITS=%s/units" % top), ("ETC=/etc/rancher/k3s", "ETC=%s/etc" % top),
                          ("DATA=/var/lib/rancher/k3s", "DATA=%s/data" % top), ("/proc/self/mounts", "%s/mounts" % top),
                          ("/usr/local/bin", "%s/usr" % top), ("/run/", "%s/run/" % top),
-                         ("/usr/lib/systemd/system}", "%s/units}" % top)):
+                         ("/usr/lib/systemd/system}", "%s/units}" % top), ("DUMPS=/backup/postgres", "DUMPS=%s/dumps" % top),
+                         ("EXCLUDES=/etc/restic-excludes", "EXCLUDES=%s/excludes" % top)):
             self.assertIn(old, text)
             text = text.replace(old, new)
         (top / "products" / "admin.sh").write_text(text)
@@ -241,10 +254,38 @@ class TestScripts(unittest.TestCase):
         path.write_text("#!/bin/bash\n%s\n" % body)
         path.chmod(0o755)
 
-    def admin(self, top, *words):
+    def admin(self, top, *words, uid="1000"):
         done = self.run_it(top / "products" / "admin.sh", *words, PATH="%s/bin:/usr/sbin:/usr/bin:/sbin:/bin" % top,
-                           TMPDIR=str(top), SUDO_UID="1000", SUDO_GID="1000", SUDO_USER="somebody")
+                           TMPDIR=str(top), SUDO_UID=uid, SUDO_GID=uid, SUDO_USER="somebody")
         return done, (top / "log").read_text()
+
+    def test_products_place_check_says_whether_the_installed_services_run(self):
+        """Everything in place, so --check gets as far as asking systemctl: both answers, on any machine."""
+        top = self.scratch()
+        (top / "usr" / "k3s").write_text("#!/bin/sh\n")                 # stands for the program, with its own sum
+        (top / "usr" / "k3s").chmod(0o755)
+        script = top / "products" / "admin.sh"
+        wanted = "SHA256=" + hashlib.sha256((top / "usr" / "k3s").read_bytes()).hexdigest()
+        script.write_text(re.sub(r"(?m)^SHA256=[0-9a-f]{64}$", wanted, script.read_text()))
+        uid = str(os.getuid())
+        done, _log = self.admin(top, uid=uid)                           # writes the texts: user.yaml, the forwarders
+        if "STOP" in done.stdout:
+            self.skipTest("this machine cannot take the cluster: " + done.stdout.strip())
+        self.assertEqual(0, done.returncode, done.stdout)
+        (top / "etc" / ".not-applied").unlink()                         # `rm` is a fake here, so is `install`
+        (top / "dumps").mkdir()
+        for runs, word in ((True, "ok"), (False, "would")):
+            with self.subTest(runs=runs):
+                (top / "log").write_text("")
+                (top / "bin" / "systemctl").write_text(systemctl_that_only_looks(runs, top / "called"))
+                done, log = self.admin(top, "--check", uid=uid)
+                self.assertEqual(0, done.returncode, done.stdout)
+                self.assertFalse((top / "called").exists(), done.stdout)
+                self.assertNotRegex(log, r"(?m)^(curl|install|rm|nft|umount) ")
+                lines = done.stdout.splitlines()
+                self.assertEqual([word], [line.split()[0] for line in lines if "also after a reboot" in line], done.stdout)
+                others = [line for line in lines if "also after a reboot" not in line]
+                self.assertEqual({"ok"}, {line.split()[0] for line in others}, done.stdout)
 
     def test_products_place_admin_knows_the_sum_of_every_machine_file(self):
         """After a wanted change in machine/: put the output of `sha256sum *` there into SUMS."""

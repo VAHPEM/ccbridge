@@ -10,9 +10,10 @@ import sys
 import pytest
 
 import store_cluster
-from ccbridge import orch_base, store, store_migrate, store_schema
+from ccbridge import orch_base, store, store_migrate, store_people, store_schema
 
-TWO = "CREATE TABLE extra (a int);\nGRANT SELECT ON extra TO factory_read;"
+NOW = store_schema.LATEST            # what this ccbridge has, before a test adds more
+MORE = "CREATE TABLE extra (a int);\nGRANT SELECT ON extra TO factory_read;"
 
 
 @pytest.fixture
@@ -40,45 +41,45 @@ def connect(up, user, db, secret=None):
 
 
 def test_store_migrate_an_empty_database_gets_the_schema_once(empty):
-    with pytest.raises(store.StoreError, match="version 0, this ccbridge needs 1: ccbridge store migrate"):
+    with pytest.raises(store.StoreError, match=f"version 0, this ccbridge needs {NOW}: ccbridge store migrate"):
         with store.reader():
             pass
     seen = []
-    assert store_migrate.migrate(seen.append) == (0, [1])
-    assert store_migrate.migrate(seen.append) == (1, [])
+    assert store_migrate.migrate(seen.append) == (0, list(range(1, NOW + 1)))
+    assert store_migrate.migrate(seen.append) == (NOW, [])
     assert seen == []                                           # nothing in it: nothing to dump
     with store.reader() as r:
-        assert [m["version"] for m in r.all("SELECT version FROM migrations")] == [1]
+        assert [m["version"] for m in r.all("SELECT version FROM migrations ORDER BY 1")] == list(range(1, NOW + 1))
         owners = r.all("SELECT DISTINCT tableowner FROM pg_tables WHERE schemaname = 'public'")
     assert owners == [{"tableowner": "factory_owner"}]
 
 
 def test_store_migrate_runs_before_first_and_stops_when_it_fails(store_db, monkeypatch):
-    versions(monkeypatch, TWO)
+    versions(monkeypatch, MORE)
 
     def fails(version):
         raise store.StoreError(f"no dump of {version}")
-    with pytest.raises(store.StoreError, match="no dump of 1"):
+    with pytest.raises(store.StoreError, match=f"no dump of {NOW}"):
         store_migrate.migrate(fails)
-    assert store_migrate.facts()["version"] == 1
+    assert store_migrate.facts()["version"] == NOW
     seen = []
-    assert store_migrate.migrate(seen.append) == (1, [2]) and seen == [1]
+    assert store_migrate.migrate(seen.append) == (NOW, [NOW + 1]) and seen == [NOW]
     with store.reader() as r:
         assert r.all("SELECT * FROM extra") == []
 
 
 def test_store_migrate_a_failing_migration_leaves_nothing(store_db, monkeypatch):
-    versions(monkeypatch, TWO, "CREATE TABLE third (a int); SELECT 1/0;")
-    with pytest.raises(store.StoreError, match="migration 3 failed, the store stays at version 2: division by zero"):
+    versions(monkeypatch, MORE, "CREATE TABLE third (a int); SELECT 1/0;")
+    with pytest.raises(store.StoreError, match=f"migration {NOW + 2} failed, the store stays at version {NOW + 1}: division by zero"):
         store_migrate.migrate()
-    assert store_migrate.facts()["version"] == 2
+    assert store_migrate.facts()["version"] == NOW + 1
     assert store_db.admin("SELECT to_regclass('extra') IS NOT NULL, to_regclass('third') IS NULL") == [(True, True)]
 
 
 def test_store_migrate_a_newer_store_is_refused(store_db):
     store_db.admin("INSERT INTO migrations (version, ccbridge) VALUES (99, 'x')")
     for use in (store_migrate.migrate, lambda: store.reader().__enter__()):
-        with pytest.raises(store.StoreError, match="version 99, this ccbridge knows 1: use the newer ccbridge"):
+        with pytest.raises(store.StoreError, match=f"version 99, this ccbridge knows {NOW}: use the newer ccbridge"):
             use()
 
 
@@ -89,7 +90,7 @@ def test_store_migrate_several_at_once_apply_it_once(empty):
           for _ in range(4)]
     out = [p.communicate(timeout=60) for p in ps]
     assert [p.returncode for p in ps] == [0] * 4, out
-    assert sorted(o.strip() for o, _ in out) == ["[1]", "[]", "[]", "[]"]
+    assert sorted(o.strip() for o, _ in out) == sorted([str(list(range(1, NOW + 1))), "[]", "[]", "[]"])
 
 
 def test_store_migrate_refuses_a_worker(store_db, monkeypatch):
@@ -119,6 +120,8 @@ def test_store_migrate_schema_is_the_documents():
     def text(kind):
         return " ".join(" ".join(b for k, b in blocks if k == kind).split())
     assert text("sql") == " ".join(store_schema.V1.split())
+    assert text("sql v2") == " ".join(store_schema.V2.split())
+    assert text("sql claim") == " ".join(store_people.CLAIM.split()) and text("sql give") == " ".join(store_people.GIVE.split())
     assert text("sql roles") == " ".join(store_schema.ROLES.split())
     assert text("sql product") == " ".join(store_schema.PRODUCT.split())
 
@@ -187,3 +190,102 @@ def test_store_migrate_a_product_under_the_real_rules(tmp_path, monkeypatch):
     finally:
         store.close()
         open(os.path.join(up["dir"], "stop"), "w").close()
+
+
+# --- version 2: people -------------------------------------------------------------------------------------------------
+# a row in every table of version 1, as `factory` writes them
+ROWS = """
+INSERT INTO repos (key, path, name) VALUES ('r', '/r', 'r');
+INSERT INTO tasks (id, kind, title, state, repo, doc, created, updated) VALUES ('p', 'plan', 'P', 'active', 'r', '{"a": 1}', now(), now());
+INSERT INTO tasks (id, kind, title, state, repo, plan_id, doc, created, updated, ended) VALUES
+  ('t', 'task', 'T', 'active', 'r', 'p', '{}', now(), now(), NULL), ('o', 'task', 'O', 'done', '/r', 'p', '{}', now(), now(), now());
+INSERT INTO jobs (id, task_id, kind, state, host, doc, created) VALUES ('j', 't', 'beacon', 'running', 'h', '{}', now()), ('q', 't', 'beacon', 'queued', 'h', '{}', now());
+INSERT INTO holds (resource, job_id) VALUES ('vm', 'j');
+INSERT INTO texts VALUES ('t', 'spec', 1, 'x', 'h', true, 've', now());
+INSERT INTO notes (owner, book, actor, body) VALUES ('t', 'progress', 've', 'n');
+INSERT INTO decisions (task_id, step, kind, actor, at, doc) VALUES ('p', 'P1', 'build', 've', now(), '{}');
+INSERT INTO findings VALUES ('t', 'F1', 't', 'low', 'open', 'f', '{}');
+INSERT INTO names VALUES ('p', 'plan', 1, NULL, 'P', NULL, '{}', now());
+INSERT INTO goals (id, state, title, doc, created, updated) VALUES ('g', 'open', 'G', '{}', now(), now());
+INSERT INTO reqs (id, goal_id, state, title, doc, created, updated) VALUES ('rq', 'g', 'open', 'R', '{}', now(), now());
+INSERT INTO ideas (id, state, title, doc, created, updated) VALUES ('i', 'open', 'I', '{}', now(), now());
+INSERT INTO bg_runs VALUES ('rq', 'b', 'done', 'h', NULL, '{}', now());
+INSERT INTO merge_batches (repo, id, state, runner, doc, started) VALUES ('r', 'm', 'open', 'x', '{}', now());
+INSERT INTO merge_queue (repo, task_id, doc, enqueued) VALUES ('r', 't', '{}', now());
+INSERT INTO messages (id, at, sender, recipients, doc) VALUES ('m', now(), 'a', '{b}', '{}');
+INSERT INTO events (kind, from_role, actor, trust, text, job_id, tokens_out) VALUES ('state', 'ccbridge', 'x', 'ccbridge', 's', NULL, NULL), ('usage', 'builder', 'x', 'ccbridge', 'u', 'j', 5);
+INSERT INTO routes (task_id, attempt, doc, chosen, chosen_by, reason) VALUES ('t', 1, '{"kind": "fix", "difficulty": "easy"}', 'opus', 'rule', 'r');
+INSERT INTO cursors (reader, at) VALUES ('w', now());
+INSERT INTO counters VALUES ('P', 2);
+INSERT INTO kv (key, doc, updated) VALUES ('pause', '{}', now());
+INSERT INTO imports (source, path, sha256, bytes, rows, target, at) VALUES ('s', 'f', 'h', 1, 1, 'tasks', now());
+"""
+OWNED = {"tasks", "jobs", "bg_runs", "goals", "reqs", "ideas", "messages", "routes"}         # their rows are Ve's
+OPEN = {"repos", "events"}                                                                  # NULL: shared; the owner of its task
+
+
+def contents(db):
+    """{table: its rows as sorted JSON} of the whole database."""
+    tables = [t for t, in db.admin("SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY 1")]
+    return {t: sorted((x for x, in db.admin(f"SELECT to_jsonb(t) FROM {t} t")), key=json.dumps) for t in tables}
+
+
+@pytest.fixture
+def one(empty, monkeypatch):
+    """A store at version 1 with rows, and the ccbridge of today, which knows version 2."""
+    with monkeypatch.context() as m:
+        for mod, name, value in ((store_schema, "MIGRATIONS", store_schema.MIGRATIONS[:1]), (store_schema, "LATEST", 1), (store, "LATEST", 1)):
+            m.setattr(mod, name, value)
+        assert store_migrate.migrate() == (0, [1])
+        with store.Writer("t").transaction() as tx:
+            tx.run(ROWS)
+        store.close()
+    m = store_schema.MIGRATIONS[:2]
+    for mod, name, value in ((store_schema, "MIGRATIONS", m), (store_schema, "LATEST", 2), (store, "LATEST", 2)):
+        monkeypatch.setattr(mod, name, value)
+    return empty
+
+
+def test_store_migrate_people_keeps_every_row(one):
+    before = contents(one)
+    assert all(before.values()), [t for t, rows in before.items() if not rows]              # a row in every table
+    with pytest.raises(store.StoreError, match="version 1, this ccbridge needs 2: ccbridge store migrate"):
+        with store.reader():
+            pass
+    seen = []
+    assert store_migrate.migrate(seen.append) == (1, [2]) and seen == [1]
+    after = contents(one)
+    assert [(p["id"], p["name"], p["account"], p["state"], p["slots"]) for p in after.pop("people")] == [("ve", "Ve", None, "active", 24)]
+    assert [m["version"] for m in after.pop("migrations")] == [1, 2] and len(before.pop("migrations")) == 1
+    for t, rows in after.items():
+        if t in OWNED | OPEN:
+            assert {r.pop("person") for r in rows} == {"ve" if t in OWNED else None}, t
+        assert rows == before[t], t
+    assert set(after) == set(before)
+    whole = contents(one)
+    assert store_migrate.migrate(seen.append) == (2, []) and seen == [1] and contents(one) == whole      # again: nothing
+
+
+@pytest.mark.parametrize("where", ["start", "middle", "end"])
+def test_store_migrate_people_failing_leaves_version_one(one, monkeypatch, where):
+    """Whatever statement of it fails: version 1 as it was, usable by what knows version 1, and the next try goes through."""
+    good = store_schema.V2
+    at = {"start": 0, "middle": good.index("CREATE INDEX tasks_person"), "end": len(good)}[where]
+    monkeypatch.setattr(store_schema, "MIGRATIONS", (store_schema.MIGRATIONS[0], (2, good[:at] + "\nSELECT 1/0;\n" + good[at:])))
+    shape = "SELECT table_name, column_name, data_type FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2"
+    more = "SELECT proname FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1"
+    before = contents(one), one.admin(shape), one.admin(more)
+    with pytest.raises(store.StoreError, match="migration 2 failed, the store stays at version 1: division by zero"):
+        store_migrate.migrate()
+    assert (contents(one), one.admin(shape), one.admin(more)) == before and store_migrate.facts()["version"] == 1
+    monkeypatch.setattr(store_schema, "MIGRATIONS", (store_schema.MIGRATIONS[0], (2, good)))
+    assert store_migrate.migrate() == (1, [2])
+
+
+def test_store_migrate_people_fills_person_by_itself(store_db):
+    """Code that names no person writes as before: the rows are Ve's, a usage row the one's whose job it was."""
+    with store.Writer("t").transaction() as tx:
+        tx.run(ROWS)
+    got = contents(store_db)
+    assert {r["person"] for t in OWNED for r in got[t]} == {"ve"} and {r["person"] for r in got["repos"]} == {None}
+    assert {(r["kind"], r["person"]) for r in got["events"]} == {("state", None), ("usage", "ve")}

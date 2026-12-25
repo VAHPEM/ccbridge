@@ -244,3 +244,12 @@ def _shutdown(sock):
         sock.shutdown(socket.SHUT_RDWR)
     except OSError:
         pass
+
+
+def recv_or_end(sock, n=65536):
+    """What `sock` has, b"" at its end. A reset is an end too: a pane host that ends while a viewer still waits in its
+    listen queue resets that viewer (Linux), and its page has to learn how the pane ended."""
+    try:
+        return sock.recv(n)
+    except ConnectionResetError:
+        return b""

@@ -87,6 +87,10 @@ the keys: keep it private.** Not saved: the queue and the logs. Langfuse keeps r
 Projects made after the backup are made again by the restore, empty and with the keys they have; the days kept are
 those in `versions.env`, not the backup's.
 
+At night: `./nightly.sh --install` sets a systemd user timer (02:40) that runs a copy of the scripts: install again after
+a change. It keeps the newest 14 whole backups in `/backup/postgres/watch`; a failed run deletes nothing. `--status`
+shows the last and the next one, `--uninstall` removes the timer; the board's "Backup" row warns after 36 hours.
+
 ## Prometheus
 
 It runs on the machine and reaches the fixed addresses without a key. Add the job in `prometheus/scrape.yml` to its
@@ -172,6 +176,6 @@ What VictoriaLogs cannot do: a search finds text with accents only when they are
 
 ## Files
 
-`install.sh`, `keep-days.sh`, `project.sh`, `backup.sh`, `restore.sh` (`objects.sh` helps the last two),
+`install.sh`, `keep-days.sh`, `project.sh`, `backup.sh`, `nightly.sh`, `restore.sh` (`objects.sh` helps backup and restore),
 `versions.env`, and the manifests by part. `try/` is only for measuring again: made-up log lines and traces, the
 sampler, the search comparison, Loki.

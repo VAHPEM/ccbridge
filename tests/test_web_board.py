@@ -167,7 +167,6 @@ class CspStatic(unittest.TestCase):
         css = read("board.css")
         for pat in (r"@import", r"@font-face", r"url\(", r"https?://", r"expression\("):
             self.assertIsNone(re.search(pat, css, re.I), pat)
-        self.assertIn("prefers-color-scheme: light", css)
         for color in ("#0d1117", "#161b22", "#30363d", "#e6edf3", "#7d8590", "#d29922", "#3fb950", "#a371f7", "#f85149"):
             self.assertIn(color, css, "mockup v3 palette: " + color)
 

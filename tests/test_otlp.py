@@ -20,6 +20,8 @@ from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+import ports  # noqa: E402
 from ccbridge import config, jobs, otlp, otlp_metrics, otlp_usage, ptyhost, runner, traceon  # noqa: E402
 
 NODE = shutil.which("node")
@@ -103,12 +105,6 @@ class Receiver:
         return {(m["name"], tuple(sorted(otlp_metrics._attributes(p["attributes"]).items()))): p["asDouble"]
                 for m in rm["scopeMetrics"][0]["metrics"] for p in m["sum"]["dataPoints"]}, \
             otlp_metrics._attributes(rm["resource"]["attributes"])
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 class Case(unittest.TestCase):
@@ -277,14 +273,12 @@ class Env(Case):
         self.assertEqual({dict(ls)["role"] for _, ls in points}, {"job"})
 
     def test_otlp_env_nobody_listens_and_the_worker_does_not_notice(self):
-        _, out, took = self.session(f"http://127.0.0.1:{free_port()}/api/v1/otlp")
+        _, out, took = self.session(f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}/api/v1/otlp")
         self.assertEqual(out, "status 200\n")
         self.assertLess(took, 10)
 
     def test_otlp_env_a_silent_or_refusing_receiver_costs_no_time(self):
-        with socket.socket() as s:                          # takes the connection, never answers
-            s.bind(("127.0.0.1", 0))
-            s.listen(8)
+        with socket.create_server(("127.0.0.1", 0), backlog=8) as s:      # takes the connection, never answers
             with mock.patch.object(otlp, "SEND_TIMEOUT", 0.5), mock.patch.object(otlp, "END_TIMEOUT", 0.5):
                 _, out, took = self.session(f"http://127.0.0.1:{s.getsockname()[1]}")
         self.assertEqual(out, "status 200\n")
@@ -293,7 +287,7 @@ class Env(Case):
             self.assertEqual(self.session(self.receiver(status=status).url)[1], "status 200\n")
 
     def test_otlp_env_sums_kept_until_the_receiver_is_back(self):
-        port = free_port()
+        port = ports.closed_port(self.addCleanup)
         relay = otlp_metrics.Sums(f"http://127.0.0.1:{port}/api/v1/otlp", {}, "i")
         relay.take(json.dumps(export(TURN[:1])).encode())
         self.assertFalse(relay.send())
@@ -345,6 +339,39 @@ class Env(Case):
         with mock.patch.object(ptyhost.proctree, "kill_tree"), self.assertRaises(SystemExit):
             h.finish("stopped")
         self.assertEqual(jobs.read_json(d / "state.json")["state"], "stopped")
+
+    def test_otlp_env_a_host_that_fails_before_its_program_runs(self):
+        """The relay is up and the program waits for the pane's record: the host still ends, and starts no program."""
+        rx = self.receiver()
+        self.cfg(rx.url)
+        d, ran, pid = self.tmp / "pane", self.tmp / "ran", self.tmp / "pid"
+        d.mkdir()
+        (d / "spec.json").write_text(json.dumps({
+            "argv": ["/bin/sh", "-c", f"touch '{ran}'"], "cwd": str(self.tmp), "sock": str(d / "s"), "cols": 80, "rows": 24,
+            "env": dict(os.environ, CCBRIDGE_TERM_PANE="repo:1")}))
+        code = ("import os, sys, threading, time\nfrom ccbridge import ptyhost\ndef fail():\n    time.sleep(0.5)\n"
+                "    with open(sys.argv[2] + '.t', 'w') as f:\n        f.write(f'{os.getpid()} {threading.active_count()}')\n"
+                "    os.replace(sys.argv[2] + '.t', sys.argv[2])\n    raise OSError('no table')\n"
+                "ptyhost.proctree.ps_table = fail\nptyhost.main(sys.argv[1])")
+        subprocess.run([sys.executable, "-c", code, str(d), str(pid)], cwd=str(ROOT), timeout=30, check=True,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def gone():
+            try:
+                os.kill(int(pid.read_text().split()[0]), 0)
+            except FileNotFoundError:
+                return False
+            except ProcessLookupError:
+                return True
+        end = time.time() + 20
+        while not gone() and time.time() < end:
+            time.sleep(0.05)
+        self.assertTrue(gone(), "the host still runs")
+        self.assertGreater(int(pid.read_text().split()[1]), 1)              # its relay was at work
+        state = jobs.read_json(d / "state.json")
+        self.assertEqual((state["state"], state["error"]), ("exited", "OSError: no table"))
+        time.sleep(0.5)
+        self.assertFalse(ran.exists())
 
 
 def series(instance, name, value, **labels):
@@ -429,11 +456,9 @@ for sig in ("METRICS", "TRACES"):
             self.assertEqual(traceon.start(env, job), (env, None))
 
     def test_otlp_both_receivers_away_or_silent_cost_no_time(self):
-        with socket.socket() as s:                          # takes the connection, never answers
-            s.bind(("127.0.0.1", 0))
-            s.listen(8)
+        with socket.create_server(("127.0.0.1", 0), backlog=8) as s:      # takes the connection, never answers
             silent = f"http://127.0.0.1:{s.getsockname()[1]}"
-            for metrics, traces in ((silent, silent), (f"http://127.0.0.1:{free_port()}",) * 2):
+            for metrics, traces in ((silent, silent), (f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}",) * 2):
                 job = self.job()
                 self.both(metrics, traces)
                 urls, took = self.session(job)
@@ -531,7 +556,7 @@ class Usage(Case):
             return self.annotate(self.receiver(result=result).url, **kw)
 
     def test_otlp_usage_no_receiver_and_off_show_nothing(self):
-        for url in ("", f"http://127.0.0.1:{free_port()}/api/v1/otlp"):
+        for url in ("", f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}/api/v1/otlp"):
             runs = self.annotate(url, tries=5)
             self.assertFalse([r for r in runs.values() if "live" in r])
 
@@ -572,7 +597,7 @@ class Usage(Case):
 
     def test_otlp_usage_doctor_off_away_and_no_jobs(self):
         self.assertEqual(self.doctor("")[0][0], "INFO")
-        got = self.doctor(f"http://127.0.0.1:{free_port()}/api/v1/otlp")
+        got = self.doctor(f"http://127.0.0.1:{ports.closed_port(self.addCleanup)}/api/v1/otlp")
         self.assertEqual((len(got), got[0][0]), (1, "WARN"))
         self.assertIn("workers go on", got[0][2])
         self.assertEqual(self.doctor(self.receiver().url)[0][0], "OK")

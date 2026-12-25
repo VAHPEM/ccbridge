@@ -220,7 +220,7 @@ def test_stopall_bg_repo_path_arg_not_taken_for_ccbridge(fos):
 
 def test_stopall_bg_env_not_served_and_private(fos, monkeypatch):
     _real_parts_nothing_else(monkeypatch)
-    secret = {"GITHUB_PAT": "ghp_x1", "DATABASE_URL": "postgres://u:pw_x2@h/db", "MY_DSN": "x3", "NPM_RC": "x4",
+    secret = {"GITHUB_PAT": "ghp_x1", "DATABASE_URL": "postgres://u:pw_x2@h/db", "MY_DSN": "dsn_x3", "NPM_RC": "npm_x4",
               "PIP_INDEX": "https://u:pw_x5@pypi/simple", "LANG": "en_US.UTF-8", "TMPDIR": "/t"}
     fos.procargs = lambda pid: (["/bin/zsh", "-c", "nohup python long.py"], dict(secret, PATH="/usr/bin"))
     old = os.umask(0o022)
@@ -234,7 +234,7 @@ def test_stopall_bg_env_not_served_and_private(fos, monkeypatch):
     assert rec["env"] == {"PATH": "/usr/bin", "LANG": "en_US.UTF-8", "TMPDIR": "/t"}   # an allowlist
     served = json.dumps(stopall.status())
     assert '"env"' not in served and '"argv"' not in served and "long.py" in served
-    for v in ("ghp_x1", "pw_x2", "x3", "x4", "pw_x5"):
+    for v in ("ghp_x1", "pw_x2", "dsn_x3", "npm_x4", "pw_x5"):
         assert v not in f.read_text() and v not in served
 
 

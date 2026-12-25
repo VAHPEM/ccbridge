@@ -375,10 +375,7 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
     def host_to_ws():
         rd, ended = ptyhost.MsgReader(), False
         try:
-            while True:
-                data = conn.recv(65536)
-                if not data:
-                    break
+            while data := termws.recv_or_end(conn):
                 for kind, payload in rd.feed(data):
                     if kind == b"o":
                         ws.send_binary(payload)

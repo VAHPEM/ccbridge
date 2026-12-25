@@ -3,11 +3,10 @@
    told by colour alone: dashes and a word go with it. No external resources. */
 .map{--a-bg:var(--p-bg,#0a0d13);--a-card:var(--p-panel,#12161f);--a-line:var(--p-line,#1d2432);--a-edge:var(--p-edge,#2a3446);--a-seg:var(--p-seg,#24304a);
 --a-fg:var(--p-fg,#dbe2ee);--a-hi:var(--p-hi,#f2f5fa);--a-mu:var(--p-mu2,#9fabbe);--a-mono:var(--p-mono,"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,"DejaVu Sans Mono",monospace);
---a-board:#0d1119;--a-node:#151c2a;--a-off:#10141d;--a-ring:#3b4a68;--a-way:#5b6d8d;--a-idle:#566279;--a-plan:#4c6fae;--a-on:#7db0ff;--a-slow:#e0a526;--a-slowt:#f0c05a;--a-tip:#17213a;--a-tipb:#2f4d80;
+--a-board:#0d1119;--a-node:#151c2a;--a-off:#10141d;--a-ring:#566a96;--a-way:#5b6d8d;--a-idle:#576379;--a-plan:#4c6fae;--a-on:#7db0ff;--a-slow:#e0a526;--a-slowt:#f0c05a;--a-tip:#17213a;--a-tipb:#2f4d80;
 box-sizing:border-box;display:flex;flex-direction:column;gap:.8em;width:100%;min-width:0;height:calc(100vh - var(--map-top,5.6rem));min-height:42em;background:var(--a-bg);color:var(--a-fg);
 font:15px/1.4 var(--p-sans,"IBM Plex Sans",system-ui,-apple-system,"Segoe UI","Noto Sans",sans-serif)}
 @media (min-width:2200px){.map{font-size:17px}}@media (min-width:3200px){.map{font-size:23px}}
-@media (prefers-color-scheme:light){.map{--a-board:#fafbfd;--a-node:#eaf0fa;--a-off:#f6f7fa;--a-ring:#a9b9d6;--a-way:#6b7d9d;--a-idle:#8592a8;--a-plan:#4c6fae;--a-on:#2468e0;--a-slow:#b77f0a;--a-slowt:#825800;--a-tip:#e9f0fd;--a-tipb:#a9c1ec}}
 .map *{box-sizing:border-box}.map [hidden]{display:none!important}
 .map h1,.map h2,.map h3,.map p{margin:0;color:inherit}.map h1,.map h2,.map h3{font-weight:600}
 .map :focus-visible{outline:3px solid var(--a-on);outline-offset:2px}

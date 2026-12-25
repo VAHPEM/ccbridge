@@ -413,7 +413,8 @@ class Cards(Base):
 
     def test_rulepack_card_signals(self):
         steps, t = cli_rules.steps_of, {"id": "t"}
-        for sig, want in (("v:P1", ["verify"]), ("review:need:0:abc", ["review"]), ("merge:done:r:4", ["push"]),
+        for sig, want in (("v:P1", ["verify"]), ("review:need:0:abc", ["review"]), ("review:none:r", []),
+                          ("merge:done:r:4", ["push"]),
                           ("merge:failed:r:4", ["merge-trouble"]), ("merge:conflict:r:4", ["merge-trouble"]),
                           ("req:done:done:yes", ["req-done"]), ("plan:orphan:p:o:0", ["recover"]),
                           ("recover:capped:t:j", ["recover"]), ("q:1", []), ("p:P3", []), ("state:idle:j:", [])):

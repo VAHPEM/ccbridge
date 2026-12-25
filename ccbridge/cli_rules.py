@@ -27,6 +27,8 @@ def steps_of(item, sig):
     kind, _, rest = str(sig).partition(":")
     if kind == "v":
         return ["verify"]
+    if kind == "review" and rest.startswith("none:"):        # "no further review needed" (`review_need.late_round`)
+        return []
     if kind in ("review", "recover"):
         return [kind]
     if kind == "merge":

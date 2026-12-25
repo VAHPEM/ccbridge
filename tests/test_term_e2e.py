@@ -20,7 +20,8 @@ from urllib.parse import urlsplit
 
 import detach          # `term open` refuses what descends from a job: this test may run inside one
 from a_shell import SHELL
-from term_helpers import WSClient, free_port, stop_all_hosts, wait_until
+from ports import own_port
+from term_helpers import WSClient, stop_all_hosts, wait_until
 
 OPEN = f"{Path(__file__).resolve().parent.parent / 'bin' / 'ccbridge'} term open"   # the server's HOME is a temp one
 
@@ -48,7 +49,7 @@ class TestTermE2E(unittest.TestCase):
         env.pop("ZDOTDIR", None)
         self.env = {k: v for k, v in env.items() if not k.startswith(("BEACON", "CLAUDE"))}
         self.cookie = None
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         self.origin = f"http://127.0.0.1:{self.port}"
         log = open(self.tmp / "server.log", "wb")
         self.addCleanup(log.close)

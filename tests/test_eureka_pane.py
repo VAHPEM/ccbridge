@@ -17,7 +17,7 @@ from unittest import mock
 from ports import closed_port
 from term_helpers import ROOT, PATH, ServerBase, TermBase, key_of, wait_until
 
-from ccbridge import (config, eureka_launch, eureka_pane, termauth, termctx, termlaunch, termrepos, termsess,
+from ccbridge import (config, eureka_launch, eureka_pane, rulepack, termauth, termctx, termlaunch, termrepos, termsess,
                       webterm)
 
 
@@ -94,10 +94,9 @@ class Launch(FakeMixin, TermBase):
         b = eureka_launch.command(str(self.repo), cfg)
         self.assertEqual(a[0], str(self.fake))
         self.assertEqual(a[1:3], ["--permission-mode", "auto"])
-        for flag in ("--settings", "--plugin-dir", "--append-system-prompt", "--session-id"):
+        for flag in ("--settings", "--append-system-prompt", "--session-id"):
             self.assertEqual(a.count(flag), 1, flag)
-        self.assertEqual(a[a.index("--plugin-dir") + 1], str(termlaunch.PLUGIN_DIR))
-        for flag in ("--resume", "--chrome", "--model", "--effort", "-p", "--bare"):
+        for flag in ("--plugin-dir", "--resume", "--chrome", "--model", "--effort", "-p", "--bare"):
             self.assertNotIn(flag, a)
         sid_a, sid_b = a[a.index("--session-id") + 1], b[b.index("--session-id") + 1]
         self.assertNotEqual(sid_a, sid_b)                       # a fresh conversation every open
@@ -118,18 +117,19 @@ class Launch(FakeMixin, TermBase):
         self.assertFalse(any("/eureka/**" in r and "scratch" not in r for r in s["allow"]))
         self.assertTrue((self.home / "scratch" / "eureka" / "repo").is_dir())
 
-    def test_prompt_rules_file_and_fallback(self):
-        rules = self.tmp / "eureka.md"
-        with mock.patch.object(eureka_launch, "rules_path", lambda: rules):
+    def test_prompt_pack_and_fallback(self):
+        src = self.tmp / "rules" / "src"
+        with mock.patch.object(termlaunch, "RULES_DIR", src.parent), mock.patch.object(rulepack, "REQUIRED", {}):
             a = eureka_launch.command(str(self.repo), config.load())
             sp = a[a.index("--append-system-prompt") + 1]
-            self.assertIn("built-in fallback", sp)                 # missing file: the fallback, and said so
-            self.assertIn(str(rules), sp)
+            self.assertIn("built-in fallback", sp)                 # no source: the fallback, and said so
+            self.assertIn(str(src), sp)
             self.assertIn("built-in fallback rules: tell Ve", a[-1])
-            rules.write_text("# Eureka rules from the file\nthe REQ loop")
+            src.mkdir(parents=True)
+            (src / "80-eureka.md").write_text("## loop\nnodes: eureka\nstep: always\nThe REQ loop from the source.\n")
             a = eureka_launch.command(str(self.repo), config.load())
             sp = a[a.index("--append-system-prompt") + 1]
-            self.assertTrue(sp.startswith("# Eureka rules from the file"))
+            self.assertTrue(sp.startswith("The REQ loop from the source."))
             self.assertNotIn("fallback", sp)
             self.assertNotIn("fallback", a[-1])
             self.assertIn(str(eureka_launch.notes_path("repo")), sp)

@@ -4,6 +4,7 @@
 import json
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import pytest
 
 import test_ccbridge
 from box_world import cfg, no_bwrap, real_box, run, world  # noqa: F401  (world: a fixture)
-from ccbridge import box, box_check, jobs, ledgerio, mergeq_patch, orch_review, reqbg_proc
+from ccbridge import box, box_check, jobs, leanstart, ledgerio, mergeq_patch, orch_review, reqbg_proc
 from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
@@ -49,6 +50,25 @@ def test_worker_runs_in_its_box(world):  # noqa: F811
     assert job.status() == "done", (job.result, job.p("stderr.log").read_text())
     assert (world.wt / "where.txt").read_text() == "inside\n"
     assert "projects" in (world.wt / "claude.txt").read_text().split()
+
+
+def test_lean_start_reaches_the_command_inside_the_box(world):  # noqa: F811
+    """What the program in the box gets: the lean set, with every deny rule; `lean_starts` false: the same command without the set."""
+    def inside():
+        job = started(world, f"""{mark(world)} > where.txt; for a in "$@"; do printf '%s\\0' "$a"; done > argv.bin""" + OK)
+        assert job.status() == "done", (job.result, job.p("stderr.log").read_text())
+        assert (world.wt / "where.txt").read_text() == "inside\n"
+        shutil.rmtree(job.dir)
+        argv = (world.wt / "argv.bin").read_text().split("\0")[:-1]
+        given = json.loads(argv.pop(argv.index("--settings") + 1))
+        return argv, given
+    argv, given = inside()
+    at = argv.index("--disallowedTools")
+    assert argv[at + 1] == ",".join(leanstart.WORKER_TOOLS)
+    lean = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False, "disableBundledSkills": True}
+    assert {k: given.pop(k) for k in lean} == lean and given["permissions"]["deny"]
+    world.set(box="on", lean_starts=False)
+    assert inside() == (argv[:at] + argv[at + 2:], given)
 
 
 def test_worker_without_a_box_is_not_started(world, monkeypatch):  # noqa: F811
@@ -259,6 +279,16 @@ class TestBeaconJob(test_ccbridge.Base):
         self.assertEqual((job.status(), job.result.get("why")), ("done", "gate_no_open_problems"), job.p("stderr.log").read_text())
         self.assertTrue(job.result["report_path"].endswith("REPORT.md"))
         self.assertEqual([json.loads(x)[0] for x in self.beacon_log.read_text().splitlines()][-1], "watch")
+
+    def test_lean_start_reaches_beacons_worker_inside_the_box(self):
+        self.cc("beacon", "--cwd", str(self.project), "--checklist", str(self.ck), "--wait", "120")
+        self.assertEqual(jobs.resolve().status(), "done")
+        watch = [json.loads(x) for x in self.beacon_log.read_text().splitlines()][-1]
+        extra = watch[watch.index("--extra") + 1:]
+        self.assertEqual(extra[extra.index("--disallowedTools") + 1], ",".join(leanstart.WORKER_TOOLS))
+        given = json.loads(extra[extra.index("--settings") + 1])
+        self.assertIs(given["syncClaudeAiPlugins"], False)
+        self.assertTrue(given["disableBundledSkills"] and given["permissions"]["deny"])
 
     def test_stop_lets_it_end_its_turn(self):
         self.cc("beacon", "--cwd", str(self.project), "--checklist", str(self.ck), extra_env={"FAKE_BEACON_SLEEP": "60"})

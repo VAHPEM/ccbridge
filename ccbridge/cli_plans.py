@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """CLI: `plan new/start/add/evidence/close/propose`, and `graph`."""
 from . import cli_names, config, orchestrator, tasks
-from .cli_base import read_text_arg, title_of
+from .cli_base import UsageError, read_text_arg, title_of
 
 
 # --- plans: the orchestrator's own work, tracked like a beacon run ---------------------------------------
@@ -13,7 +13,7 @@ def cmd_plan_new(args):
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
-    if text and t.p("checklist.md").exists():       # a new run: the warnings of its steps (never a refusal)
+    if text and t.read("checklist.md", None) is not None:       # a new run: the warnings of its steps (never a refusal)
         for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
             print(line)
     return 0
@@ -127,7 +127,23 @@ def cmd_plan_orphans(args):
 def cmd_plan_handoff(args):
     from .orch_base import refuse_inside_worker
     refuse_inside_worker()
-    r = orchestrator.plan_handoff(args.plan, "cli", dry_run=args.dry_run)
+    if args.mine:
+        from . import orch_give
+        if args.back and args.note_file:
+            raise UsageError("--back takes no --note-file: it starts no pane")
+        if args.back:
+            lines = orch_give.back(args.plan, dry_run=args.dry_run)
+        else:
+            try:
+                note = read_text_arg(args.note_file, "note") if args.note_file else None
+            except UnicodeDecodeError:
+                raise UsageError(f"the note {args.note_file} is not UTF-8 text")
+            lines = orch_give.mine(args.plan, note=note, dry_run=args.dry_run)
+        print("\n".join(lines))
+        return 0
+    if len(args.plan) > 1 or args.note_file or args.back:
+        raise UsageError("several plans, --note-file and --back go with --mine")
+    r = orchestrator.plan_handoff(args.plan[0], "cli", dry_run=args.dry_run)
     print(f"plan {r['plan']}: {r['why']}")
     return 0 if r["ok"] else (2 if r["why"].startswith("refused") else 1)
 
@@ -176,7 +192,13 @@ def add_plan_parsers(psub):
                         "orchestrator whose pane is gone (read-only)")
     p.set_defaults(fn=cmd_plan_orphans)
     p = psub.add_parser("handoff", help="start a NEW Claude Code pane (first free slot 1-5 of the plan's repo) that "
-                        "adopts an orphan plan and runs it to its end")
-    p.add_argument("plan")
-    p.add_argument("--dry-run", action="store_true", help="check and name the slot; start nothing")
+                        "adopts an orphan plan and runs it to its end; --mine: your own plans, now")
+    p.add_argument("plan", nargs="+")
+    p.add_argument("--mine", action="store_true", help="hand over plans you own (Ve in a plain shell: anybody's), all of "
+                   "one repo, to one new pane; you stay the owner until it has adopted them")
+    p.add_argument("--note-file", metavar="F", help="with --mine: a note for the pane (at most 4,000 characters; - for "
+                   "stdin)")
+    p.add_argument("--back", action="store_true", help="with --mine, Ve only: give the plans back to the owner before, "
+                   "at once; starts no pane")
+    p.add_argument("--dry-run", action="store_true", help="check, name the slot (--mine: and what would move); start nothing")
     p.set_defaults(fn=cmd_plan_handoff)

@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """Task lifecycle: create a task (worktree decision), start it (beacon init + setup + watch), continue
 it (with a note for the next job), change the resources it holds."""
+import contextlib
 import json
 import os
 import time
 
-from . import ab_experiment, billing, config, ext, jobs, ledgerio, pause, resources, stopall, tasks, untrusted, view
+from . import ab_experiment, billing, config, ext, jobs, leanstart, ledgerio, pause, resources, stopall, tasks, untrusted, view
 from .contract import beacon_prompt, task_node
 from .runner import beacon_command, beacon_env, display_command
 from .orch_base import (
@@ -71,8 +72,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError("the checklist is empty")
     top = worktree.toplevel(repo) if (is_git := worktree.is_repo(repo)) else repo
     if inside(bhome, top):
-        raise OrchestratorError(f"the repo contains the beacon copy that would supervise it ({bhome}); point "
-                                "beacon_home / beacon_python at a frozen copy outside it")
+        raise OrchestratorError(f"the repo contains the beacon copy that would supervise it ({bhome}); point beacon_home / beacon_python at a frozen copy outside it")
     rq = orch_reqtasks.on_create(cfg, req, after, base, sets, worktree_mode, top)
     sets, worktree_mode = rq["sets"], rq["worktree_mode"]
     can_wt = is_git and worktree.has_commits(top)
@@ -82,54 +82,54 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         raise OrchestratorError(str(e)) from e
     held = _mast_hook(why_mast, "held_by", top, mast_info, bhome) if mast_info else []
     mode = mode if mode is not None else cfg["permission_mode"]
-    with eureka_pane.guard_lock():       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
+    with contextlib.ExitStack() as guard:       # the decision and task.json's `worktree` vs. an Eureka pane opening meanwhile
+        guard.enter_context(eureka_pane.guard_lock())
         use_wt, why = eureka_pane.decide_worktree(top, worktree_mode, can_wt, held)
         all_links, base_at = list(cfg["worktree_links"]) + list(links), rq["fields"].get("base_req_commit")
         if no_lab := labcheck.refusal(allow_labhand, mast_info, top, use_wt, base_at, all_links):
             raise OrchestratorError(no_lab)
         # after every refusal: a refused task uses up no draw; one arm per experiment, each from its own blocks
         model, sets, ab_all = ab_experiment.assign([x for x in in_ab if ab_experiment.in_repos(x, top)], model, sets)
-        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt,
-                           model=model, sets=list(sets or []), allow_labhand=allow_labhand,
-                           allow_mac=allow_mac, holds=holds, mast=mast_info, want_chrome=chrome, **(extra or {}),
-                           **({"plan": plan} if plan else {}), **({"mast_auto": mast_auto} if mast_auto else {}),
-                           **ab_experiment.fields(ab_all))
-    auto_log(t, mast_auto)
-    t.p("spec.md").write_text(spec_text, encoding="utf-8")
-    t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
-    lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "")
-             + (" · Mac access (labhand-mac)" if allow_mac else "")
-             + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")]
-    if ab_all:
-        lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
-    fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt,
-              "worktree_reason": why}
-    if use_wt:
-        wt = os.path.join(config.expand(cfg["worktrees_dir"]), t.id)
-        branch = f"ccbridge/{t.id}"
-        try:
-            base_branch, base_commit, linked = worktree.create(top, wt, branch, all_links, base=base_at)
-        except worktree.GitError as e:
-            t.update(status="failed_to_start", error=str(e))
-            raise OperationFailed(f"could not create the worktree: {e}")
-        fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
-        lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})"
-                     + (f"; linked {', '.join(linked)}" if linked else ""))
-        lines += _mast_hook(why_mast, "link_warning", mast_info, links, linked) if mast_info else []
-    else:
-        # what was already changed in the checkout is Ve's, never part of the task's commit
-        fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "",
-                      base_commit=worktree.head(top) if can_wt else "",
-                      dirty_at_start=worktree.status_lines(top) if is_git else [])
-        lines.append(f"works in the checkout {top}")
-    fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
-                  **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
-    t.update(**fields)
+        t = tasks.new_task(title, task_id=task_id, repo=top, mode="beacon", permission_mode=mode, worktree=use_wt, model=model,
+                           sets=list(sets or []), allow_labhand=allow_labhand, draft=True, allow_mac=allow_mac, holds=holds, mast=mast_info,
+                           want_chrome=chrome, **(extra or {}), **({"plan": plan} if plan else {}),
+                           **({"mast_auto": mast_auto} if mast_auto else {}), **ab_experiment.fields(ab_all))
+        if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
+            guard.close()
+        wt, branch, made = os.path.join(config.expand(cfg["worktrees_dir"]), t.id), f"ccbridge/{t.id}", []
+        guard.enter_context(t.drafting(lambda: worktree.drop(top, wt, branch) if made else None))
+        auto_log(t, mast_auto)
+        t.write("spec.md", spec_text)
+        t.write("checklist.md", checklist_text)
+        lines = [f"task {t.id} created" + (f" · holds {', '.join(holds)}" if holds else "") + (" · Mac access (labhand-mac)" if allow_mac else "")
+                 + (f" · lab tools through Mast ({mast_info['policy']})" if mast_info else "")]
+        if ab_all:
+            lines += [ab_experiment.line(a) for a in ab_all] + [f"  {ab_experiment.HINT}"]
+        fields = {"beacon_run": os.path.join(config.expand(cfg["beacon_runs"]), t.id), "worktree": use_wt, "worktree_reason": why}
+        if use_wt:
+            try:
+                base_branch, base_commit, linked = worktree.create(top, wt, branch, all_links, base=base_at, made=made)
+            except worktree.GitError as e:
+                t.update(status="failed_to_start", error=str(e))
+                t.save()
+                raise OperationFailed(f"could not create the worktree: {e}")
+            fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
+            lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else ""))
+            lines += _mast_hook(why_mast, "link_warning", mast_info, links, linked) if mast_info else []
+        else:
+            # what was already changed in the checkout is Ve's, never part of the task's commit
+            fields.update(workdir=top, base_branch=worktree.current_branch(top) if can_wt else "", base_commit=worktree.head(top) if can_wt else "",
+                          dirty_at_start=worktree.status_lines(top) if is_git else [])
+            lines.append(f"works in the checkout {top}")
+        fields.update(pre_wired=is_wired(fields["workdir"]), bak_before=backups_in(fields["workdir"]), **rq["fields"],
+                      **({"status": orch_reqtasks.WAITING} if rq["waiting"] else {} if start else {"status": tasks.HELD}))
+        t.update(**fields)
+        untrusted.repo_test_fill(t)
+        d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
+        t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
+                       f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
+        t.save()
     names_store.allocate(t)     # T<n> of its plan / REQ / repo, a review's R<n> (display only)
-    untrusted.repo_test_fill(t)
-    d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
-    t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
-                   f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
     if rq["waiting"]:
@@ -195,7 +195,7 @@ def _new_task_job(t, d, wd, run, bhome, bpy, cfg):
         orch_reqtasks.apply_caps(cfg, t, d)
     me, more = os.getpid(), dict(billing.with_chrome(cfg, d), **({"holds": holds} if holds else {}))
     # as a bare job's meta: `worker_sandbox.worker_mcp_servers` keeps labhand only for allow_labhand without Mast
-    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None)
+    more.update(allow_labhand=bool(d.get("allow_labhand")), mast=d.get("mast") or None, **leanstart.task_meta(d))
     return jobs.new_job(d["title"], "beacon", cwd=wd, beacon_home=bhome, beacon_python=bpy, beacon_run=run,
                         permission_mode=d.get("permission_mode"), model=d.get("model"), session_id=None, task=t.id,
                         repo=d.get("repo"), starter_pid=me, starter_start=jobs.proc_start(me), **more), None
@@ -210,7 +210,7 @@ def start_task(t, cfg, window=True):
     # lock order: the start lock, then a file's own lock (task.lock / meta.lock); never the other way round
     wd, run = t.data["workdir"], t.data["beacon_run"]
     with resources.lock():       # the start lock: from the checks until the new job's meta is written
-        d = t.data               # as it is now (a `task hold` may have changed its holds meanwhile)
+        d = t.data_now           # as it is now (a `task hold` may have changed its holds meanwhile)
         job, why = _new_task_job(t, d, wd, run, bhome, bpy, cfg)
         if job is None:
             return None, [why]
@@ -233,20 +233,21 @@ def start_task(t, cfg, window=True):
         append = beacon_prompt(t.id, t.read("spec.md"), note=note, handoff=hand, advice=adv, mast=rt, holds=d.get("holds"), node=task_node(d))
         job.p("append_prompt.txt").write_text(append, encoding="utf-8")
         steps, first = [], not os.path.exists(os.path.join(run, "ledger.db"))
-        if first:
-            steps.append(init_steps(bpy, run, str(t.p("checklist.md")), wd, d["title"], d.get("permission_mode"),
-                                    localmodel.sets(cfg, d), defaults=config.beacon_default_sets(cfg)))
         wires = not d.get("pre_wired") and not d.get("wired")
         if wires:
             # with Mast in front, setup does not pre-approve the direct labhand tools (the Mast wiring denies them)
             steps.append(setup_step(bpy, wd, d.get("allow_labhand") and not d.get("mast"), d.get("allow_mac")))
         else:
             _refuse_mac_leak(t, job, wd)      # setup skipped: nothing would re-wire the directory
-        try:
-            out = run_steps(job, steps, beacon_env(job.meta), wd)
-        except OrchestratorError:
-            t.update(status="active", queued_reason=None, waiting_for=None)
-            raise
+        with t.as_file("checklist.md") as path:
+            if first:
+                steps.insert(0, init_steps(bpy, run, path, wd, d["title"], d.get("permission_mode"), localmodel.sets(cfg, d),
+                                           defaults=config.beacon_default_sets(cfg)))
+            try:
+                out = run_steps(job, steps, beacon_env(job.meta), wd)
+            except OrchestratorError:
+                t.update(status="active", queued_reason=None, waiting_for=None)
+                raise
         if wires:
             t.update(wired=True)
             _refuse_mac_leak(t, job, wd)      # a setup-project that kept a labhand-mac server it found
@@ -289,8 +290,7 @@ def mac_leak(wd, allow_mac):
     `--allow-mac` (so it holds no `mac-desktop`), else None."""
     if allow_mac or not _has_mac_server(wd):
         return None
-    return (f"{os.path.join(wd, MCP_CONFIG)} names the labhand-mac server (Mac control), wired before without "
-            f"--allow-mac: run `beacon teardown-project` on {wd}, or start with --allow-mac (a task: recreate it "
+    return (f"{os.path.join(wd, MCP_CONFIG)} names the labhand-mac server (Mac control), wired before without --allow-mac: run `beacon teardown-project` on {wd}, or start with --allow-mac (a task: recreate it "
             "with --allow-mac)")
 
 
@@ -424,12 +424,12 @@ def set_holds(t, holds=(), clear=False, why="", no_mast=False):
         mast_lines = untrusted.hold_check(t, new, no_mast, why)     # refused before the holds change
     except untrusted.MastRefused as e:
         raise OrchestratorError(str(e)) from e
-    t.update(holds=new)
-    t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
+    with tasks.together([t]):
+        t.update(holds=new)
+        t.log_decision("hold", t.id, f"holds: {', '.join(new) or '(none)'} (was {', '.join(old) or '(none)'})", why)
     out = [f"task {t.id} holds {', '.join(new) or 'nothing'} (was {', '.join(old) or 'nothing'})"] + mast_lines
     if kept:
-        out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this "
-                   "Mac's one mouse and keyboard)")
+        out.append(f"{resources.MAC} kept: the task was created with --allow-mac (the labhand-mac tools drive this Mac's one mouse and keyboard)")
     j = t.last_job
     if st == "running" and j is not None:
         now = jobs.holds_now(j)

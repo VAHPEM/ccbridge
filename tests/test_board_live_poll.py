@@ -104,8 +104,8 @@ class LivePoll(unittest.TestCase):
         self.assertEqual(out["changed"], [1000])
 
     def test_live_poll_eureka_and_graph_keep_the_slow_pace(self):
-        """Only runs-delta goes to 1 s while a run runs: eureka.json (built in the request) and the run's graph stay at
-        <= one per 2.5 s (review F3)."""
+        """Only runs-delta goes to 1 s while a run runs: eureka.json (built in the request) stays at <= one per 2.5 s
+        (review F3); a run's page reads no graph.json of its own."""
         out = self.run_js("""
           const d = base();
           const t = await boot(d, "#/r/ccbridge/run/" + PAGE);
@@ -129,8 +129,7 @@ class LivePoll(unittest.TestCase):
         per_min = {k: v * 60000 / out["clock"] for k, v in out["count"].items()}
         self.assertGreaterEqual(per_min["/api/runs-delta.json"], 55, out)
         self.assertLessEqual(per_min["/api/eureka.json"], 24, out)
-        self.assertLessEqual(per_min["graph"], 24, out)
-        self.assertGreaterEqual(per_min["graph"], 15, out)
+        self.assertNotIn("graph", per_min, out)
 
 
 if __name__ == "__main__":

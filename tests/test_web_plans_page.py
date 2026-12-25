@@ -143,6 +143,14 @@ class PlansApi(PlansBase):
         why = [d["why"] for d in self.get("/api/plan/t-plan.json")["decisions"] if d["kind"] == "step"]
         self.assertEqual(why, ["its verdict", "nothing to find out", "a plain (small) switch", "the numbers say so"])
 
+    def test_mergeq_webplans_dequeue_says_the_task_was_taken_out(self):
+        self.log("t-a", ("10:00", "merge enqueue t-a", "queue=proj; position=1"),
+                 ("10:01", "merge dequeue t-a", "queue=proj; position=1\nWhy: one more fix"),
+                 ("10:02", "merge enqueue t-a", "queue=proj; position=2"), ("10:03", "merge dequeue t-a", "queue=proj; position=2"))
+        told = [e["text"] for e in self.get("/api/plan/t-plan.json")["events"] if "merge queue" in e["text"]]
+        self.assertEqual(told, ["Taken out of the merge queue", "Waits in the merge queue",
+                                "Taken out of the merge queue: one more fix", "Waits in the merge queue"])
+
     def test_web_plans_page_api_refusals_and_read_only(self):
         self.get("/api/plan/t-a.json", 404)          # a task is no plan, a plan no task
         self.get("/api/task/t-plan.json", 404)

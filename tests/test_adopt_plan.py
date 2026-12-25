@@ -3,19 +3,20 @@
 and reviews, to an orchestrator of the SAME repo only (a pane of it, an app that declared it by `orch status --repo`
 or owns an open dossier there); every refusal writes nothing (bytes compared); two adopters racing: one wins; after
 an adopt the old owner's write ops are refused with one line, Ve's shell never. Hermetic: scratch CCBRIDGE_HOME."""
-import json
 import threading
 import time
 
 import pytest
+
+from store_both import BOTH, book, saved, setting
 
 from ccbridge import cli, orch_base, orch_comm, orch_ident, orch_owner, proctree, tasks
 
 H = 3600.0
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
+@pytest.fixture(params=BOTH)
+def home(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "ccb"))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR, orch_ident.ENV):
         monkeypatch.delenv(v, raising=False)
@@ -26,7 +27,8 @@ def home(tmp_path, monkeypatch):
     orch_ident.forget()
     for r in ("repoA", "repoB"):
         (tmp_path / r).mkdir()
-    yield tmp_path
+    with setting(request.param, tmp_path / "ccb"):
+        yield tmp_path
     orch_ident.forget()
 
 
@@ -46,7 +48,7 @@ def setup_plan(home, owner="ccbridge/p1", seen_ago=3 * H):
         orch_comm._update_status(owner, last_seen=time.time() - seen_ago)
     repo = str(home / "repoA")
     p = tasks.new_task("split mast", mode="plan", repo=repo, workdir=repo, status="active", owner=owner)
-    p.p("decisions.md").write_text("# Decisions\n", encoding="utf-8")
+    book(p, "# Decisions\n")
     t1 = mk("impl 1", repo=repo, plan=p.id, owner=owner)
     t2 = mk("impl 2", repo=repo, plan=p.id, owner=owner)
     rv = mk("review 1", repo=repo, review_of=t1.id, owner=owner)
@@ -55,12 +57,7 @@ def setup_plan(home, owner="ccbridge/p1", seen_ago=3 * H):
 
 
 def snap(*ts):
-    out = {}
-    for t in ts:
-        for name in ("task.json", "decisions.md"):
-            f = t.p(name)
-            out[str(f)] = f.read_bytes() if f.exists() else None
-    return out
+    return {t.id: saved(t) for t in ts}
 
 
 def run(capsys, *argv):
@@ -71,7 +68,7 @@ def run(capsys, *argv):
 
 def test_adopt_plan_same_repo_pane_moves_open_tasks(home, monkeypatch):
     p, members, fin = setup_plan(home)
-    before_fin = fin.p("task.json").read_bytes()
+    before_fin = saved(fin)
     as_pane(monkeypatch, "ccbridge/p2", home / "repoA")
     lines = orch_owner.adopt(p.id, "pane 1 died at the restart, its plan waits")
     d = p.data
@@ -79,7 +76,7 @@ def test_adopt_plan_same_repo_pane_moves_open_tasks(home, monkeypatch):
     assert set(d["adopted"]) == {"by", "from", "ts", "why", "boot"} and d["adopted"]["from"] == "ccbridge/p1"
     for t in members:
         assert t.data["owner"] == "ccbridge/p2" and t.data["adopted"]["by"] == "ccbridge/p2"
-    assert fin.p("task.json").read_bytes() == before_fin           # FINAL tasks untouched
+    assert saved(fin) == before_fin           # FINAL tasks untouched
     assert lines[0].startswith(f"plan {p.id} adopted: owner ccbridge/p1 -> ccbridge/p2")
     assert sum(1 for ln in lines if ln.startswith("  task ")) == 3
     assert lines[-1] == f"next: run ccbridge plan show {p.id}"
@@ -209,4 +206,4 @@ def test_adopt_race_one_winner(home, monkeypatch):
     assert p.data["owner"] == winner
     assert f"adopted by {winner}" in res[loser][1]
     assert p.read("decisions.md").count("· adopt ") == 1
-    assert json.loads(p.p("task.json").read_text())["adopted"]["by"] == winner
+    assert p.data["adopted"]["by"] == winner

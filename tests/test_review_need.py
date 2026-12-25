@@ -133,7 +133,7 @@ class TestThreshold(unittest.TestCase):
 class NeedBase(ReviewBase):
     def setUp(self):
         super().setUp()
-        self.cc("config", "review_min_lines=100")
+        self.cc("config", "review_min_lines=100", "next_step=off")     # the lines themselves; the rule: test_next_step
 
     def change(self, t, n, name="big.py"):
         """Write `n` lines into the task's tree; the cache key moves like after a job (here: the index's mtime)."""
@@ -156,7 +156,7 @@ class TestWarn(NeedBase):
         self.assertEqual(out.count(want), 1, out)
         self.assertIn("all problems settled", out)                         # the task's own attention stays
         self.assertIn(want, self.cc("board").stdout)
-        self.assertTrue(t.p("review_need.json").is_file())                 # cached by tree state
+        self.assertTrue(review_need._kept(t).get("tree"))                  # cached by tree state
         ws = self.watch_lines()
         self.assertEqual([x for x in ws if "review needed" in x], [f"{t.id}: {want}"])
         rev, _ = self.review_new(t)                                         # a review exists: no more line

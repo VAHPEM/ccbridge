@@ -22,7 +22,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
-from ccbridge import config, contract, jobs, jobversion, otlp, otlp_spans, otlp_traces, traceon, tracetree  # noqa: E402
+from ccbridge import config, contract, jobs, jobversion, otlp, otlp_spans, otlp_traces, rulepack, traceon, tracetree  # noqa: E402
 import ports  # noqa: E402
 import trace_session as session  # noqa: E402
 
@@ -428,7 +428,7 @@ class Versions(Case):
             job.p("append_prompt.txt").write_text(contract.beacon_prompt(tid, spec, note=note))
             got.append(jobversion.instructions(job, str(self.work)))
         self.assertEqual(got[0], got[1])
-        with mock.patch.object(contract, "TEST_RULE", "another rule"):
+        with mock.patch.object(rulepack, "rules", lambda node: ("another rule", True)):
             job.p("append_prompt.txt").write_text(contract.beacon_prompt(tid, spec))
         self.assertNotEqual(jobversion.instructions(job, str(self.work)), got[0])
 

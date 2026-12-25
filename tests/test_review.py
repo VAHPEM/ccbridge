@@ -165,13 +165,17 @@ class TestProblemApproval(TaskBase):
         self.assertEqual([c for c in cmd if c.startswith("problem_approval=")], ["problem_approval=auto"])
 
 
+# the builder pack's sentence (orchestrator_rules/src/60-worker.md)
+PROPOSE_RULE = "Propose a problem only for a missing done criterion of this task, never for other work, a follow-up or a duplicate."
+
+
 class TestContractPropose(unittest.TestCase):
     def test_contract_propose_tells_workers_how_and_that_it_waits(self):
         from ccbridge.contract import beacon_prompt
         text = beacon_prompt("t1", "spec")
         # how to propose, that it waits, and "a sub-step is add_node" are beacon's own wired worker rules
-        self.assertIn("propose_problem: only a missing done criterion of THIS task", text)
-        self.assertLess(text.index("propose_problem"), text.index("# Task specification"))
+        self.assertIn(PROPOSE_RULE, text)
+        self.assertLess(text.index(PROPOSE_RULE), text.index("# Task specification"))
 
 
 class TestContractProposeSession(TaskBase):
@@ -179,7 +183,7 @@ class TestContractProposeSession(TaskBase):
         extra = self.tmp / "extra.txt"
         self.new_task(extra_env={"FAKE_BEACON_EXTRA_LOG": str(extra)})
         self.tick()
-        self.assertIn("propose_problem", extra.read_text())
+        self.assertIn(PROPOSE_RULE, extra.read_text())
 
 
 class TestContinueNote(TaskBase):

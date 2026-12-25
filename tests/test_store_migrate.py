@@ -121,6 +121,7 @@ def test_store_migrate_schema_is_the_documents():
         return " ".join(" ".join(b for k, b in blocks if k == kind).split())
     assert text("sql") == " ".join(store_schema.V1.split())
     assert text("sql v2") == " ".join(store_schema.V2.split())
+    assert text("sql v3") == " ".join(store_schema.V3.split())
     assert text("sql claim") == " ".join(store_people.CLAIM.split()) and text("sql give") == " ".join(store_people.GIVE.split())
     assert text("sql roles") == " ".join(store_schema.ROLES.split())
     assert text("sql product") == " ".join(store_schema.PRODUCT.split())

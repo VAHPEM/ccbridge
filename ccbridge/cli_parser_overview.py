@@ -25,5 +25,5 @@ def add_overview_parsers(sub):
     w.add_argument("--interval", type=float, default=30, metavar="SECONDS")
     w.add_argument("--rounds", type=int, default=None, help=argparse.SUPPRESS)
     w.set_defaults(fn=cmd_overview_watch)
-    r = osub.add_parser("restart", help="restart the open Overview pane in a NEW conversation (the page's Restart)")
+    r = osub.add_parser("restart", help="refused: the Overview pane is gone")
     r.set_defaults(fn=cmd_overview_restart)

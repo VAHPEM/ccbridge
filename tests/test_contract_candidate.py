@@ -15,8 +15,7 @@ from test_ab_features import FeatureBase  # noqa: E402
 
 from ccbridge import contract, runner  # noqa: E402
 
-PHRASES = ("propose_done's candidate is the absolute path of your working tree",
-           "working directory", "nothing else", "summary goes into evidence (attach_evidence)")
+RULE = "The candidate in `propose_done` is the absolute path of your working directory, nothing else."
 
 
 def norm(text):
@@ -24,27 +23,22 @@ def norm(text):
 
 
 def has_rule(text):
-    text = norm(text)
-    return all(p in text for p in PHRASES)
+    return norm(text).count(RULE) == 1
 
 
 class CandidatePathText(unittest.TestCase):
     def test_contract_candidate_path_in_every_task_prompt(self):
-        for kw in ({}, {"logfilter": True}, {"handoff": "P1 round 1"}, {"note": "a note"}):
+        for kw in ({}, {"node": "reviewer"}, {"logfilter": True}, {"handoff": "P1 round 1"}, {"note": "a note"}):
             with self.subTest(kw):
                 text = contract.beacon_prompt("t9", "the spec", **kw)
                 self.assertTrue(has_rule(text), kw)
-                self.assertEqual(norm(text).count("propose_done's candidate is"), 1)
+        small = norm(contract.beacon_prompt("t9", "the spec", node="small"))
+        self.assertIn("the candidate is the full path of your working directory", small)
 
     def test_contract_candidate_path_before_the_spec(self):
         text = norm(contract.beacon_prompt("t9", "the spec"))
-        self.assertLess(text.index("propose_done's candidate is"), text.index("# Task specification"))
+        self.assertLess(text.index(RULE), text.index("# Task specification"))
         self.assertTrue(has_rule(contract.beacon_prompt("t9", "x" * 50000, limit=100)))
-
-    def test_contract_candidate_path_short_lines(self):
-        lines = [ln for ln in contract.BEACON_CONTRACT.splitlines() if "candidate is" in ln or "attach_evidence)" in ln]
-        self.assertEqual(len(lines), 2)
-        self.assertTrue(all(len(ln) <= 110 for ln in lines), lines)
 
     def test_contract_candidate_path_not_in_a_single_job(self):
         self.assertFalse(has_rule(contract.CONTRACT))

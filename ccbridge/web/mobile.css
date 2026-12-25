@@ -35,7 +35,6 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 .fbox{flex:1 1 100%}.found{width:100%}
 .filter{width:100%;font-size:16px;min-height:40px}
 .hclock{display:none}.tools{flex:1 1 100%}.hseg{flex:1}.hseg button{flex:1;min-height:40px;padding:0 .5rem;white-space:nowrap}
-.subnav a{min-height:40px;padding:8px 10px}
 /* Home: one column; two tiles a line, the lanes' names above their charts */
 .hcols{display:flex;flex-direction:column;align-items:stretch}.hmain,.haside{display:contents}.hp-needs{order:-1}   /* what needs Ve comes first */
 .hpage,.ppage{padding:0 12px 12px}.home{min-width:0}
@@ -45,34 +44,21 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 .hcharts{max-height:none}.htasks{margin-right:0;overflow:visible}.hchart .hplot{height:5rem}.htask{padding:.3rem 0}
 .hstate{max-width:9rem}.hbtn,.hsel{min-height:40px}.hbtn{display:inline-flex;align-items:center;justify-content:center}
 .hrow{min-height:44px}.hrp{grid-template-columns:8rem minmax(0,1fr) 3.6rem}
-.subnav{flex-wrap:wrap;overflow-x:visible}
 .ctl{flex-wrap:wrap}
 .banner{padding:6px 12px}
 /* pages: one column */
-.page,.dash{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
-.title{flex-wrap:wrap}
-.bc a,.title .tracel{display:inline-flex;align-items:center;min-height:40px}
+.page{grid-template-columns:minmax(0,1fr);gap:16px;padding:12px;max-width:100%}
 .bh{flex-wrap:wrap;padding:10px 12px;gap:8px}
 .row{grid-template-columns:24px minmax(0,1fr);gap:4px 10px;padding:10px 12px}
 .row>:nth-child(n+3){grid-column:2}
 .row .meta{flex-direction:row;flex-wrap:wrap;gap:4px 12px}
-.row.nrow,.row.hrow,.row.lrow{grid-template-columns:20px minmax(0,1fr)}
-.repo{grid-template-columns:minmax(0,1fr);gap:8px;padding:14px 0}.repo .m{flex-wrap:wrap;gap:6px 14px}
 .sum{gap:12px 24px;padding:12px}
 .graph{padding:16px 12px}
 .sgrid{grid-template-columns:minmax(0,1fr)}
-.st{grid-template-columns:18px 22px minmax(36px,max-content) minmax(0,1fr);padding:8px 12px}.st .r{grid-column:4;text-align:left}
-.st.d1{padding-left:24px}.st.d2{padding-left:36px}.st.d3{padding-left:48px}.st.d4{padding-left:60px}
-.ln{grid-template-columns:40px minmax(0,1fr);padding:0 8px}.ln .no{padding-right:8px}
-.kv{grid-template-columns:96px minmax(0,1fr);padding:0 12px 12px}
-.timeline{padding:8px 12px 12px}
-.usage .urow{grid-template-columns:minmax(0,90px) minmax(0,1fr) 52px}
-.pager{flex-wrap:wrap}
 /* dialogs */
 .dlgbk{padding:calc(12px + env(safe-area-inset-top)) 8px 12px}
 .dlg{padding:14px 14px 16px}
 .dpart{grid-template-columns:90px 64px minmax(0,1fr);gap:8px}.dpart .dpc{display:none}
-.dwin{grid-template-columns:90px 64px minmax(0,1fr);gap:8px}
 .dplan{grid-template-columns:16px minmax(0,1fr) auto;gap:8px}.dplan .dpw,.dplan .dpd{display:none}
 .rdlg{left:8px;right:8px;top:calc(64px + env(safe-area-inset-top))}
 .tconfirm{max-width:calc(100vw - 24px);width:calc(100vw - 24px);top:8px}
@@ -95,17 +81,13 @@ padding:.2rem 4px env(safe-area-inset-bottom);border-right:0;border-top:1px soli
 .tch{gap:6px;padding:6px 8px}
 .tsel{font-size:16px;max-width:110px;min-height:40px}
 .tmenu{max-width:calc(100vw - 24px)}
-/* Eureka: the cards' terminals as tall as the screen allows */
-.ecard .tbody{height:55svh}
 /* tap targets: 40 px at least */
-.tb,.tplus,.tcopy,.ctlb,.pg,.tmi,.sel,.dclose,.dback,.eureq,.eumore,.trepo,.side a,.dplan,.tpickb{min-height:40px}
-.tb,.tplus,.tcopy,.ctlb,.pg{display:inline-flex;align-items:center;justify-content:center}
-.tx,.tdel,.tplans,.repo h3 .rdel{min-width:40px;min-height:40px}
+.tb,.tplus,.tcopy,.ctlb,.tmi,.dclose,.dback,.trepo,.dplan,.tpickb{min-height:40px}
+.tb,.tplus,.tcopy,.ctlb{display:inline-flex;align-items:center;justify-content:center}
+.tx,.tdel,.tplans{min-width:40px;min-height:40px}
 .tdel{top:6px}.tplans{top:6px}
 /* text: 14 px at least (the status icons' glyphs keep their size) */
-.crumb .pill,.ctl,.dev,.ctlb,.ctlbody,.subnav .c,.bh .c,.banner,.side h4,.side .n,.small,.sel,.row .sub,.row .meta,.lbl,
-.need,.chip,.repo .m,.sum div,.col h5,.nowave h5,.job,.job .js,.job .d,.job .jm,.st .id,.st .r,.chev,.log,.kv,.tlh,.tlh .id,
-.tlb,.chip.warn,.repo h3 .chip.warn,.usage .ualert,.usage .urow,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
+.crumb .pill,.ctl,.dev,.ctlb,.ctlbody,.bh .c,.banner,.small,.row .sub,.row .meta,.lbl,
+.need,.chip,.sum div,.col h5,.nowave h5,.job,.job .js,.job .d,.job .jm,.chip.warn,.dsh,.thd,.trepo .tp,.ttitle .pill,.ttitle .thidden,.tmi,.tmn,
 .tctx,.trun,.tch .tst,.tb,.tmsg,.thint,.tcmd,.tcopy,.trst,.twait,.tquiet,.trunning,.tnone,.dplans .dsh .c,.dplan .dps,.dplan .dpw,.dplan .dpd,.dback,
-.dmore,.euh,.eur .id,.eur .euu,.eur .euw,.eureq,.eumore,.repo h3 .rrm,.repo h3 .rmark,
-.elive,.einfo,.erepo,.ewhen,.echip,.title .tracel{font-size:14px}}
+.dmore{font-size:14px}}

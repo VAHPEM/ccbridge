@@ -64,6 +64,13 @@ def auto_round(cfg, window=True):
     return lines, items
 
 
+def rounds(cfg, window=True):
+    """Every automatic step of a tick: the short path's second try (`small_path`, no config switch), then `auto_round`."""
+    from . import small_path
+    first, second = small_path.fallback(cfg, window), auto_round(cfg, window)
+    return first[0] + second[0], first[1] + second[1]
+
+
 def _quiet(s):
     """The ledger has nothing waiting for the orchestrator: no question, candidate or proposal."""
     return not (s.get("questions") or s.get("pending") or s.get("proposed")

@@ -167,7 +167,7 @@ return [side(), node("builder").getAttribute("aria-pressed"), node("orchestrator
         for want in ("Builder", "Writes code and tests", "5 h 22 minof work", "$77.05plan value, at least", "May not", "Merge, push",
                      "Runs on", "Change it here", "What to improve next", "A turn cost $2.08 on average"):
             self.assertIn(want, got[0])
-        self.assertEqual(got[1:], ["true", "false", ["ccbridge/contract.py", "ccbridge/orchestrator_rules/roles/builder.md"]])
+        self.assertEqual(got[1:], ["true", "false", ["ccbridge/contract.py", "ccbridge/orchestrator_rules/src/60-worker.md"]])
 
     def test_web_map_page_advice_follows_the_numbers(self):
         def advice(median, longest, n=3):

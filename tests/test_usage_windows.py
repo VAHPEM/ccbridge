@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from ccbridge import config, termctx, webusage
+from test_web_finder import plans_page
 from test_web_board import NODE, app
 from test_webapi import WebBase
 from test_webusage import REAL_THRESHOLDS, TH, UsageBase, asst, result, usage
@@ -132,20 +133,20 @@ class TestRateApi(WebBase):
 @unittest.skipIf(NODE is None, "node not installed")
 class TestRatePage(unittest.TestCase):
     def test_usage_rate_box_shows_the_last_hour(self):
-        out = app("""
-          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
-          body.usage.total_1h = {input: 3400000, cache_write: 0, cache_read: 0, output: 0, total: 3400000, usd: 0,
-                                 sessions: 1};
-          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
-          const head = () => txt(cls(cls(t.$("page"), "usage")[0], "bh")[0]);
+        out = plans_page("""
+          const head = () => txt(w.all((e) => e.getAttribute("aria-label") === "Repositories")[0].byClass("pl-ph")[0]);
           const res = [head()];
-          body.usage.total_1h = Object.assign({}, body.usage.total_1h, {input: 0, total: 0});
-          await t.timers.fire();
+          const b = JSON.parse(JSON.stringify(runs)); b.usage.total_1h.input = b.usage.total_1h.total = 0;
+          b.repos[0].tokens_1h = Object.assign({}, b.usage.total_1h);      // the header redraws with its rows
+          R["/api/runs.json"] = {status: 200, body: b};
+          for (let i = 0; i < 3; i++) await w.timers.fire();
+          await w.settle();
           res.push(head());
           return res;
-        """)
-        self.assertEqual(out, ["Token usageLast 7 days · 4.0B · last hour 3.4M",
-                               "Token usageLast 7 days · 4.0B · last hour 0"])
+        """, setup="""runs.usage.total_1h = {input: 3400000, cache_write: 0, cache_read: 0, output: 0, total: 3400000,
+          usd: 0, sessions: 1};""")
+        self.assertIn("4.0B tokens in 7 days · 3.4M in the last hour", out[0])
+        self.assertIn("4.0B tokens in 7 days · 0 in the last hour", out[1])
 
 
 class TestBurnWindow(Windows):
@@ -427,22 +428,16 @@ class TestInteractive(PaneBase):
 @unittest.skipIf(NODE is None, "node not installed")
 class TestPanesPage(unittest.TestCase):
     def test_usage_panes_line_in_the_repo_detail(self):
-        out = app("""
-          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+        out = plans_page("""
+          const facts = async (h) => { await w.go(h); return txt(w.all((e) => e.getAttribute("aria-label") === "Repository")[0]); };
+          return [await facts("#/r/ccbridge"), await facts("#/r/mast")];
+        """, "#/r/ccbridge", """
           const n = (total) => ({input: total, cache_write: 0, cache_read: 0, output: 0, total, usd: 0, sessions: 1});
-          const cc = body.repos.find((r) => r.project === "ccbridge");
+          const cc = runs.repos.find((r) => r.project === "ccbridge");
           cc.panes = n(12000000); cc.panes_7d = n(3400000);
-          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
-          const open = (k) => cls(t.$("page"), "tokb").find((b) => b.getAttribute("data-k") === k).click();
-          const lines = () => cls(t.doc.body, "dpanes").map((e) => txt(e));
-          open("tk:repo:ccbridge");
-          const first = lines();
-          cls(t.doc.body, "dclose")[0].click();
-          open("tk:repo:mast");
-          return [first, lines()];
         """)
-        self.assertEqual(out, [["Interactive (Terminal panes and other Claude Code sessions in this repo): 12M · 3.4M in the last 7 days"],
-                               []])
+        self.assertIn("in the Terminal12M tokens, 3.4M in the last 7 days", out[0])
+        self.assertNotIn("in the Terminal", out[1])
 
 
 if __name__ == "__main__":
@@ -514,22 +509,22 @@ class TestRegistryRepos(PaneBase):
 @unittest.skipIf(NODE is None, "node not installed")
 class TestRegistryReposPage(unittest.TestCase):
     def test_usage_registry_repos_in_the_box_and_the_dialog(self):
-        out = app("""
-          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
+        out = plans_page("""
+          const panel = (name) => w.all((e) => e.getAttribute("aria-label") === name)[0];
+          const rows = () => cls(panel("Repositories"), "pl-rrow");
+          const row = rows().find((r) => r.textContent.includes("scratch-repo"));
+          const res = {alerts: txt(panel("Token alerts")), rows: rows().length, repos: runs.repos.length};
+          await w.press(cls(row, "pl-fold")[0]);
+          res.facts = txt(cls(panel("Repositories"), "pl-in")[0]);
+          return res;
+        """, setup="""
           const n = (total) => ({input: total, cache_write: 0, cache_read: 0, output: 0, total, usd: 0, sessions: 1});
-          body.usage.other_repos = [{project: "scratch-repo", repo: "/x/scratch-repo", runs: 0, tokens: n(9e11),
+          runs.usage.other_repos = [{project: "scratch-repo", repo: "/x/scratch-repo", runs: 0, tokens: n(9e11),
             tokens_7d: n(9e11), tokens_24h: n(5000), tokens_1h: n(77), panes: n(9e11), panes_7d: n(9e11),
             alerts: [{kind: "burn", level: "warn", value: 1, text: "20M tokens in 3 h"}]}, {project: "../x"}];
-          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
-          const box = cls(t.$("page"), "usage")[0];
-          const row = cls(box, "urow")[0];
-          const res = [txt(cls(row, "un")[0]), txt(cls(box, "ualert").slice(-1)[0]), cls(t.$("page"), "repo").length];
-          cls(row, "tokb")[0].click();
-          res.push(txt(cls(t.doc.body, "dlg")[0]));
-          return res;
         """)
-        self.assertEqual(out[0], "scratch-repo")
-        self.assertIn("scratch-repo", out[1])
-        for part in ("scratch-repo", "Last 7 days", "Last 24 hours", "Last hour",
-                     "Interactive (Terminal panes"):
-            self.assertIn(part, out[3])
+        self.assertIn("scratch-repo burning fast: 20M tokens in 3 h", out["alerts"])
+        self.assertEqual(out["rows"], out["repos"] + 1)                  # listed with the others, "../x" dropped
+        for part in ("last hour", "last 24 hours", "last 7 days", "in the Terminal900B tokens"):
+            self.assertIn(part, out["facts"])
+

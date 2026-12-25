@@ -209,7 +209,7 @@ def _log(cfg, text, level="info"):
         from . import logs
         logs.write(text[:logs.MSG_CHARS], repo=str(config.repo_root()), level=level, source="ccbridge", cfg=cfg,
                    by="board")
-    except Exception as e:  # noqa: BLE001 - the Log tab is a report, never a reason to fail
+    except Exception as e:  # noqa: BLE001 - the log is a report, never a reason to fail
         print(f"stopall: log: {type(e).__name__}: {e}", file=sys.stderr)
 
 

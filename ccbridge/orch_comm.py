@@ -1,19 +1,20 @@
 # -*- coding: utf-8 -*-
 """Orchestrators talk (README "Orchestrators talk"): the store under `config.orch_dir()` (`~/.ccbridge/orch/`).
 
-Contract (the Log tab reads it; change it only with the orchestrator's consent):
+Contract (`logread` and the board read it; change it only with the orchestrator's consent):
 - `messages.jsonl`: append-only, one JSON object per line, appended under `fcntl.flock` on `messages.lock`, never
   rewritten: {"v": 1, "id": "m-<yyyymmddTHHMMSS>-<6 hex>", "ts": ISO 8601 with offset, "from": identity | "ccbridge",
   "to": [identity | "repo:<name>" | "all", ...], "re": id | null, "urgent": bool, "kind": "msg" | "system",
   "text": at most 1000 chars; additive: "subject", "needs_reply": [identity, ...], "from_plans": [plan id, ...] (a
   "msg" not from ccbridge: the sender's open plans at send time, `orch_owner.open_plans_of`; absent when that lookup
-  failed)}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl` (readers read every `messages*.jsonl`).
+  failed), "moved" / "moved_from": a copy for a plan's new owner of that unread message id (`orch_give.move_mail`),
+  which its old recipient's reader then skips}. Past `ROTATE_BYTES` it is renamed to `messages-<yyyymmdd>[-N].jsonl`
+  (readers read every `messages*.jsonl`).
 - `status.json`: {identity: {"text", "ts", "last_seen", "repo"}}, `write_json` under `status.lock`.
 - `reads.json`: {identity: {"ino", "off"}}: a high-water mark (the active file's inode and the byte offset read up to),
   `write_json` under `reads.lock`. Everything addressed to the identity before the mark counts as read.
-Readers ignore unknown keys and skip (and count) malformed lines. A read starts at a byte offset and parses only the
-lines that may concern the reader (a byte test first): never the whole history per poll. Malformed lines are counted
-among the lines read in full (`inbox --all` / `thread` read every line)."""
+Readers ignore unknown keys, skip and count malformed lines (of those read in full: `inbox --all`, `thread`). A read
+starts at a byte offset and parses only lines that may concern the reader (a byte test first)."""
 import datetime
 import json
 import os
@@ -49,7 +50,7 @@ def new_id():
     return f"m-{datetime.datetime.now().strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(3)}"
 
 
-def _dumps(obj):        # a lone surrogate (a folder name that is not UTF-8): its JSON escape, as in jobs.write_json
+def _dumps(obj):        # a lone surrogate (a folder name not UTF-8): its JSON escape
     return json.dumps(obj, ensure_ascii=False, separators=(", ", ": ")).encode("utf-8", "backslashreplace").decode()
 
 
@@ -108,16 +109,23 @@ def append(sender, to, text, *, re=None, urgent=False, kind="msg", subject=None,
             msg["from_plans"] = orch_owner.open_plans_of(sender)
         except Exception:  # noqa: BLE001
             pass
-    d = _dir()
-    line = (_dumps(msg) + "\n").encode("utf-8")
+    store([msg])
+    return msg
+
+
+def store(msgs):
+    """Append messages under the flock in one write: all of them or (a full disk: OSError) none."""
+    d, data = _dir(), "".join(_dumps(m) + "\n" for m in msgs).encode("utf-8")
     with jobs.locked(d / "messages.lock"):
         _rotate(d)
         fd = os.open(d / MSG, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
         try:
-            os.write(fd, line)
+            size = os.fstat(fd).st_size
+            if os.write(fd, data) != len(data):
+                os.ftruncate(fd, size)
+                raise OSError("the message store took only a part")
         finally:
             os.close(fd)
-    return msg
 
 
 def post(to, text, *, kind="system", urgent=False, re=None, subject=None, needs_reply=None):
@@ -205,17 +213,11 @@ def _read_fh(fh, off, keep=None, stats=None):
 
 
 def read_all(stats=None):
-    out = []
-    for p in files():
-        out += _read_from(p, 0, stats=stats)[0]
-    return out
+    return [m for p in files() for m in _read_from(p, 0, stats=stats)[0]]
 
 
 def find(mid):
-    for m in read_all():
-        if m["id"] == mid:
-            return m
-    return None
+    return next((m for m in read_all() if m["id"] == mid), None)
 
 
 def thread(mid):
@@ -258,6 +260,10 @@ class Reader:
         to = [t for t in m["to"] if isinstance(t, str)]
         return self.me in to or "all" in to or any(t in self.names() for t in to if t.startswith("repo:"))
 
+    def _mine(self, msgs):
+        gone = {m.get("moved") for m in msgs if m.get("moved_from") == self.me}      # they went along with a plan
+        return [m for m in msgs if self.mine(m) and m["id"] not in gone]
+
     def since(self, mark, stats=None):
         """-> (messages for me after `mark` {"ino", "off"}, the new mark). No mark (or an empty store's, ino None):
         every file from its start, rotated ones first (F2: an identity that never read keeps its unread)."""
@@ -281,9 +287,9 @@ class Reader:
                         out, last = out + got, ({"ino": pino, "off": end} if pino else last)
                 mark = None
             if fh is None:
-                return [m for m in out if self.mine(m)], last
+                return self._mine(out), last
             got, off = _read_fh(fh, int((mark or {}).get("off") or 0), self.keep, stats)
-            return [m for m in out + got if self.mine(m)], {"ino": ino, "off": off}
+            return self._mine(out + got), {"ino": ino, "off": off}
         finally:
             if fh:
                 fh.close()
@@ -328,8 +334,7 @@ def unread(me, stats=None):
     """-> (unread messages for `me`, the mark that would make them read). Never writes."""
     if me in (orch_ident.UNKNOWN, None):
         return [], None
-    m = _marks().get(me)
-    return reader(me).since(m if isinstance(m, dict) else None, stats)
+    return follow(me, None, stats=stats)
 
 
 def _mark_locked(d, me, mark):
@@ -352,10 +357,7 @@ def inbox(me, *, peek=False, every=False, stats=None):
     """`orch inbox`: unread messages for `me`, marked read unless `peek` (read and marked under reads.lock: two
     inboxes of one identity never both show a message); `every`: all ever addressed to it. Each gets `ve_marked`
     (computed here, a stored value overwritten): Ve's words relayed by the Overview pane, still proven."""
-    msgs = _inbox(me, peek=peek, every=every, stats=stats)
-    for m in msgs:
-        m["ve_marked"] = ve_marked(m)
-    return msgs
+    return [dict(m, ve_marked=ve_marked(m)) for m in _inbox(me, peek=peek, every=every, stats=stats)]
 
 
 def _inbox(me, *, peek=False, every=False, stats=None):
@@ -396,9 +398,7 @@ def _update_status(me, **fields):
     d = _dir()
     with jobs.locked(d / "status.lock"):
         doc = statuses()
-        cur = dict(doc.get(me) or {})
-        cur.update(fields)
-        doc[me] = cur
+        doc[me] = cur = dict(doc.get(me) or {}, **fields)
         jobs.write_json(d / "status.json", doc)
     return cur
 

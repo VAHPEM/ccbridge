@@ -17,14 +17,13 @@ import socketserver
 import threading
 from urllib.parse import urlsplit
 
+from . import traceon
+
 METRICS, TRACES, PAGE = "metrics_otlp_url", "traces_otlp_url", "traces_page_url"    # receivers' bases; the project's pages
 SERVICE = "ccbridge"            # service.name of what is passed on: Prometheus' label `job`
 INTERVAL_MS = 15000             # how often a session sends its metrics (Claude Code's default: 60000)
 SEND_TIMEOUT, END_TIMEOUT = 5.0, 2.0
 MAX_BODY = 8 << 20
-# variables besides OTEL_* that turn on or redirect what is not asked for, put text on spans or hang them elsewhere
-DROP = ("CLAUDE_CODE_ENHANCED_TELEMETRY_BETA", "ENABLE_ENHANCED_TELEMETRY_BETA", "ENABLE_BETA_TRACING_DETAILED",
-        "BETA_TRACING_ENDPOINT", "CLAUDE_CODE_OTEL_DIAG_STDERR", "TRACEPARENT", "TRACESTATE")
 
 
 # --- the addresses ---------------------------------------------------------------------------------------------------
@@ -60,9 +59,9 @@ def check_config(cfg):
 # --- the environment -------------------------------------------------------------------------------------------------
 def environment(env, attrs, metrics="", traces="", parent=None):
     """`env` with Claude Code's metrics sent to the endpoint `metrics` and its spans to `traces`, these hung below `parent`
-    (a TRACEPARENT); "" = that signal off. Every other signal and all text off. Inherited OTEL_* go: a header or an endpoint
-    of another collector would come along."""
-    out = {k: v for k, v in env.items() if not k.startswith("OTEL_") and k not in DROP}
+    (a TRACEPARENT); "" = that signal off. Every other signal and all text off. Inherited telemetry variables go
+    (`traceon.clean`): a header or an endpoint of another collector would come along."""
+    out = traceon.clean(env)
     out.update({
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1", "OTEL_LOGS_EXPORTER": "none",
         "OTEL_METRICS_EXPORTER": "otlp" if metrics else "none", "OTEL_TRACES_EXPORTER": "otlp" if traces else "none",

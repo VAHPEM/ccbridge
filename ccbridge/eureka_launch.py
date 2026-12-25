@@ -3,14 +3,13 @@
 `e:<owner>`: `eureka_ids`, `owner` below): an interactive CLI session, the Eureka orchestrator (EUREKA.md "Pane plan").
 
 argv = [claude, "--permission-mode", "auto", "--disallowedTools", "AskUserQuestion" (it asks only its orchestrator, with
-`req ask`), "--settings", <settings()>, "--plugin-dir", <the orchestrator plugin>,
-"--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
+`req ask`; with `lean_starts` also `leanstart.PANE_TOOLS`, in the same option), "--settings", <settings()>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
 fresh=True)>: one conversation per owner, initial_prompt(repo)]. The initial prompt is the positional argument
 (interactive mode starts with it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
 REQs), no `--chrome`, no `--model`.
-- `build_prompt`: `orchestrator_rules/eureka.md` (read at every launch; written by another task) + facts (repo,
-  pane, ccbridge, board link, notes file `scratch/eureka/<name>/notes.md`, an owner's `<owner-slug>.md`). A missing / empty rules file
-  gives the built-in `FALLBACK` text, and both prompts say so.
+- `build_prompt`: Eureka's pack (`rulepack.rules`, read at every launch) + facts (repo,
+  pane, ccbridge, board link, notes file `scratch/eureka/<name>/notes.md`, an owner's `<owner-slug>.md`). Without a pack:
+  the built-in fallback text, and both prompts say so.
 - `settings`: edits allowed without asking under `~/.ccbridge/scratch/eureka/`; Edit denied under
   `~/.ccbridge/eureka/` (the REQ store: written by ccbridge commands only) and `~/.ccbridge/term/` (pane state, the
   login secret), Bash command lines naming them too (best effort). Edit rules match every file write.
@@ -18,33 +17,7 @@ The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCB
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import config, eureka_ids, rulepack, termlaunch
-
-RULES_FILE = "eureka.md"
-FALLBACK = """# Eureka orchestrator (built-in fallback rules)
-
-You are the Eureka orchestrator of one repository: you run research / experiment requests (REQs) that the Factory
-(the other orchestrators) sends you, and you report verdicts. The full rules file was missing at launch, so keep to
-these until Ve restores it:
-- Work only through `ccbridge` commands (`ccbridge req list|show|take|rule|result ...`, `ccbridge task ...` with
-  `--req`); never edit files under `~/.ccbridge/eureka/` or `~/.ccbridge/term/` yourself.
-- Never commit, merge or push, never run `task finish` without `--no-commit`, never `req ack` (the Factory acks).
-- An experiment needs its decision rule (`req rule`) before its first task; a verdict follows the analysis.
-- When the budget of a REQ is used up, the verdict is `inconclusive`; say what is missing.
-- Never ask Ve, never wait for him: your orchestrator (the Factory pane that owns the REQ) decides and answers. Ask it
-  with `ccbridge req ask REQ --question "..."`: what is needed, the options, your recommendation, the default. A step
-  auto mode refuses goes to it too. Only if Ve himself types in this pane, answer him.
-- Keep your notes in the notes file named below."""
-
-
-def rules_path():
-    return termlaunch.RULES_DIR / RULES_FILE
-
-
-def rules():
-    """-> (text, from the file?): the pack (`rulepack`), else eureka.md's text, or FALLBACK when it is missing or empty."""
-    text = rulepack.pack("eureka") or termlaunch._read(rules_path())
-    return (text, True) if text else (FALLBACK, False)
+from . import config, eureka_ids, leanstart, rulepack, termlaunch
 
 
 def notes_dir(name):
@@ -65,7 +38,7 @@ def _whose(owner):
             "on this repo; ccbridge opens and closes each (Ve cannot start or close it from the page).")
 
 
-def facts(repo, cfg, from_file=True, owner=None):
+def facts(repo, cfg, packed=True, owner=None):
     name = termlaunch.repo_name(repo)
     lines = [
         "# Facts for this session (generated at launch)",
@@ -76,16 +49,14 @@ def facts(repo, cfg, from_file=True, owner=None):
         f"- Your notes file (REQ ids, state, next actions): `{notes_path(name, owner)}` (edits allowed under "
         f"`{config.home() / 'scratch' / 'eureka'}/`).",
     ]
-    if not from_file:
-        lines.append(f"- WARNING: `{rules_path()}` was missing or empty at launch: you run on the built-in "
-                     "fallback rules above. Tell Ve once.")
+    lines += [] if packed else [rulepack.missing("eureka")]
     return "\n".join(lines)
 
 
 def build_prompt(repo, cfg=None, owner=None):
     cfg = cfg if cfg is not None else config.load()
-    text, from_file = rules()
-    return f"{text}\n\n{facts(repo, cfg, from_file, owner)}\n"
+    text, packed = rulepack.rules("eureka")
+    return f"{text}\n\n{facts(repo, cfg, packed, owner)}\n"
 
 
 def initial_prompt(repo, owner=None, woken=True):
@@ -98,17 +69,18 @@ def initial_prompt(repo, owner=None, woken=True):
     start = f"{cont} Then" if cont else f"Start with `ccbridge req list --repo {repo} --open{mine}`, then"
     text = (f"You are the Eureka orchestrator{who} for {name} ({repo}). {start} start `ccbridge watch --once` in the "
             "background.")
-    if not rules()[1]:
-        text += f" Note: {rules_path()} was missing at launch; you run on the built-in fallback rules: tell Ve."
+    if not rulepack.rules("eureka")[1]:
+        text += " Note: your rule texts were missing at launch; you run on the built-in fallback rules: tell Ve."
     return text
 
 
-def settings():
+def settings(cfg=None):
     """The `--settings` object: Edit allowed under scratch/eureka, denied under eureka/ and term/ (both path forms)."""
     home = config.home()
     allow = termlaunch._forms(home / "scratch" / "eureka")
     deny = [p for d in (home / "eureka", home / "term") for p in termlaunch._forms(d)]
-    return {"permissions": {"allow": termlaunch._rules(("Edit",), allow),
+    return {**leanstart.pane_settings("eureka", cfg),
+            "permissions": {"allow": termlaunch._rules(("Edit",), allow),
                             "deny": termlaunch._rules(("Edit",), deny) + bash_deny()}, "hooks": termlaunch.hooks()}
 
 
@@ -143,9 +115,9 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
-            "--disallowedTools", termlaunch.NO_TOOLS,          # it asks its orchestrator (`req ask`), never Ve
-            "--settings", json.dumps(settings(), separators=(",", ":")),
-            *termlaunch.plugin_args("eureka"),
+            # NO_TOOLS: it asks its orchestrator (`req ask`), never Ve; plus what an orchestrator never uses
+            *leanstart.pane_args("eureka", [termlaunch.NO_TOOLS], cfg),
+            "--settings", json.dumps(settings(cfg), separators=(",", ":")),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])

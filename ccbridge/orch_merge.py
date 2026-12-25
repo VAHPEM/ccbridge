@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
 """The orchestrator's side of the merge queue (docs/ARCHITECTURE.md "Merge queue"): `merge enqueue` (refused
-like the finish it stands for), `merge status`, and the tick / watch step that starts a repo's runner when its
+like the finish it stands for), `merge dequeue`, `merge status`, and the tick / watch step that starts a repo's runner when its
 queue holds work and none runs (a batch whose runner died is re-run from the start)."""
 import os
 import time
 
-from . import jobs, mergeq, review_need
+from . import jobs, mergeq, orch_ident, orch_owner, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -56,6 +56,44 @@ def enqueue(t, cfg, trailers=None, message=None):
     return [f"queued {t.id} in the merge queue of {name} (position {pos}); `ccbridge watch --task {t.id}` says "
             "merge_done / merge_failed / merge_conflict"] + mergeq.ensure_runner(name) + (
         [f"WARNING (not blocking): {rn['line']}"] if rn and rn["kind"] != "none" else [])
+
+
+def dequeue(t, why=None):
+    """Take the queued task `t` out of its repo's merge queue: its owner (or Ve's shell) only, and only while no batch
+    holds it. One read-modify-write under the state's flock, the lock `take` starts a batch under. -> output lines."""
+    refuse_inside_worker()
+    orch_owner.refuse_not_owner(t)
+    me, _repo, src = orch_ident.whoami()
+    owner = orch_owner.effective_owner(t)
+    if src == "worker" or (owner and me not in (owner, orch_ident.UNKNOWN)):
+        raise OrchestratorError(f"refused: only the owner of task {t.id} ({owner or 'unknown'}) takes it out of the "
+                                f"merge queue, this caller is {me}")
+    if not t.data.get("repo"):
+        raise OrchestratorError(f"refused: {t.id} has no repository, so it is in no merge queue")
+    name = mergeq.name_of(t.data["repo"])
+
+    def find(st):
+        """Position in the queue; refused: in the running batch, or not queued."""
+        if any(e["task"] == t.id for e in mergeq.in_batch(st)):      # first: a batch's end may list it in both
+            raise OrchestratorError(f"refused: batch {st['running'].get('id')} with task {t.id} has begun in the merge "
+                                    f"queue of {name}; its result comes as merge_done / merge_failed / merge_conflict")
+        pos = next((i for i, e in enumerate(st["queue"], 1) if e["task"] == t.id), None)
+        if pos is None:
+            raise OrchestratorError(f"refused: task {t.id} is not in the merge queue of {name}")
+        return pos
+
+    def fn(st):
+        pos = find(st)
+        st["queue"] = [e for e in st["queue"] if e["task"] != t.id]
+        return pos
+    find(mergeq.read(name))                 # a repo without a queue: refused before its folder is made
+    pos = mergeq.update(name, fn)           # fn raises: nothing written
+    why = " ".join((why or "").split())
+    mergeq.log_quiet(name, f"{t.id} dequeued by {me} (was position {pos})" + (f": {why}" if why else ""))
+    t.note(f"merge queue: taken out of {name} (was position {pos})" + (f": {why}" if why else ""))
+    t.log_decision("merge dequeue", t.id, f"queue={name}; position={pos}", why)
+    return [f"took {t.id} out of the merge queue of {name} (was position {pos}); `ccbridge merge enqueue {t.id}` "
+            "queues it again"]
 
 
 def merge_tick():

@@ -5,6 +5,9 @@ out) has >= `review_min_lines` added + deleted lines (`git diff --numstat`, `*.m
 path matching its repo's `review_risk_paths` globs (`mergeq.name_of` names the repo; `**/` = any folders, `*` / `?`
 never cross `/`). Docs-only changes, plans, review tasks (`review_of`), `--req` and token-audit tasks never need one.
 
+A task of the short path (`task new --small`) has limits of its own until its first review or skip (`small_path.over`:
+fewer lines, few files, `*.md` counted, no binary file; below them no review whatever `review_min_lines` says).
+
 Never blocking: `tick` / `watch` / `board` show one attention line while a settled task needs a review and has none
 (no task with `review_of` = it) and no `review skip` for its tree; `merge enqueue` / `task finish` print it. After a
 review (or a skip), only the change since its pre-review snapshot (`pre/TREE`) or the skipped tree counts: a fix
@@ -27,7 +30,7 @@ import subprocess
 import tempfile
 import time
 
-from . import jobs, mergeq, review_delta, tasks
+from . import jobs, mergeq, review_delta, small_path, tasks
 
 WIRING = (".claude", ".mcp.json", "CLAUDE.md.beacon-bak", "AGENTS.md", ".codex", ".agents")
 GIT_TIMEOUT = 120
@@ -78,11 +81,13 @@ def min_lines(cfg):
 
 def measure(cfg, repo, rows):
     """rows: [(added, deleted, path)] -> {"lines", "risk": the first changed path matching a risk glob, "files",
-    "docs_only"}. `*.md` files count for neither lines nor risk."""
+    "docs_only", "all_lines", "any_risk"}. `*.md` files count for neither lines nor risk, only for the last two."""
     code = [r for r in rows if not r[2].endswith(".md")]
     rx = [glob_re(g) for g in risk_globs(cfg, repo)]
+    risk = [p for _, _, p in rows if any(r.match(p) for r in rx)]
     return {"lines": sum(a + b for a, b, _ in code), "files": len(rows), "docs_only": bool(rows) and not code,
-            "risk": next((p for _, _, p in code if any(r.match(p) for r in rx)), "")}
+            "risk": next((p for p in risk if not p.endswith(".md")), ""),
+            "all_lines": sum(a + b for a, b, _ in rows), "any_risk": next(iter(risk), "")}      # `small_path.over`
 
 
 def meets(cfg, m):
@@ -223,30 +228,39 @@ def _key(cfg, t):
             wt_sig(d["workdir"], _exclude(cfg))]
 
 
+def _kept(t):
+    return tasks.store_plans().need(t) if tasks.on() else jobs.read_json(t.p("review_need.json"), {}) or {}
+
+
+def _keep(t, c):
+    tasks.store_plans().set_need(t, c) if tasks.on() else jobs.write_json(t.p("review_need.json"), c)
+
+
 def now_tree(cfg, t, fresh=False):
     """The task's tree now: cached in `review_need.json` by `_key` unless `fresh`."""
-    key, f = _key(cfg, t), t.p("review_need.json")
-    c = jobs.read_json(f, {}) or {}
+    key, c = _key(cfg, t), _kept(t)
     if not fresh and c.get("key") == key and c.get("tree"):
         return c["tree"]
     tree = tree_of(t.data["workdir"], _exclude(cfg))
-    jobs.write_json(f, {"key": key, "tree": tree})      # atomic: two panes' ticks write the same content
+    _keep(t, {"key": key, "tree": tree})      # atomic: two panes' ticks write the same content
     return tree
 
 
 def _measured(cfg, t, obase, frm, cbase, to):
     """measure() of the own-change delta (`review_delta.rows`), cached beside the tree (commits and trees are
     immutable: the four shas are the whole key)."""
-    f, pair = t.p("review_need.json"), f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
-    c = jobs.read_json(f, {}) or {}
-    m = (c.get("m") or {}).get(pair)
+    pair = f"{frm}..{to}" if obase == cbase else f"{obase}:{frm}..{cbase}:{to}"
+    m = (_kept(t).get("m") or {}).get(pair)
     if m is None:
         rows = review_delta.rows(t.data["workdir"], obase, frm, cbase, to)
+        if small_path.is_small(t.data):
+            rows = small_path.own_rows(t.data["workdir"], frm, to, rows)
         m = measure(cfg, t.data.get("repo") or t.data["workdir"], rows)
-        c = jobs.read_json(f, {}) or {}
+        if small_path.is_small(t.data):
+            m["binary"] = small_path.binaries(t.data["workdir"], frm, to, rows)
+        c = _kept(t)
         if c.get("tree") == to:
-            c["m"] = {pair: m}
-            jobs.write_json(f, c)
+            _keep(t, dict(c, m={pair: m}))
     return m
 
 
@@ -326,10 +340,12 @@ def check(cfg, t, reviews=None, fresh=False):
             raise
         frm = pre_tree(t, last[1], check=True)      # the snapshot's object was pruned: rebuilt once
         m = _measured(cfg, t, obase, frm, cbase, now) if frm else None
-    if not meets(cfg, m):
+    small = small_path.over(cfg, m) if last is None and small_path.is_small(d) else None
+    if not small and (small is not None or not meets(cfg, m)):     # the short path's own limits, until a review or a skip
         return None
     since = "" if last is None else f" since {last[1]}" if last[1] else " since the skip"
     why = f"{m['lines']} changed lines{since}" + (f"; risk: {m['risk']}" if m["risk"] else "")
+    why = f"small path: {small}: the normal path's review" if small else why
     late = late_round(t, reviews) if rev and cfg.get("review_late_rounds", True) else None
     if late:
         judged, severe = late                       # `rev` may be a later review that never finished
@@ -362,6 +378,20 @@ def warning(cfg, t, reviews=None, fresh=False):
         return None
 
 
+def of_view(cfg, t, v, ts, rcache):
+    """`warning` of a settled task, else None. `ts`: every task; {impl id: its reviews} is built once
+    per board into `rcache` (one task.json read per task, only when a task is settled)."""
+    if not settled(v) or exempt(t.data):
+        return None
+    if "reviews_of" not in rcache:
+        rcache["reviews_of"] = {}
+        for r in ts:
+            of = r.data.get("review_of")
+            if of:
+                rcache["reviews_of"].setdefault(of, []).append(r)
+    return warning(cfg, t, rcache["reviews_of"].get(t.id, []))
+
+
 def skip(cfg, t, why):
     """`review skip`: record the decision for the current tree (task.json `review_skip`, decisions.md). -> lines."""
     why = (why or "").strip()
@@ -371,9 +401,10 @@ def skip(cfg, t, why):
     if d.get("mode") == "plan" or not d.get("workdir") or not os.path.isdir(d["workdir"]):
         raise ValueError(f"{t.id} has no working tree to skip a review of")
     tree = now_tree(cfg, t, fresh=True)
-    t.update(review_skip={"tree": tree, "base": review_delta.own_base(d), "ts": time.time(), "at": jobs.now_iso(),
-                          "why": why})
-    t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
+    base = review_delta.own_base(d)
+    with tasks.together([t]):
+        t.update(review_skip={"tree": tree, "base": base, "ts": time.time(), "at": jobs.now_iso(), "why": why})
+        t.log_decision("review skip", t.id, f"no independent review for tree {tree[:12]}", why)
     return [f"{t.id}: review skipped for its current tree ({tree[:12]}); a later change meeting the threshold "
             "warns again"]
 

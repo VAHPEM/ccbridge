@@ -246,6 +246,10 @@ def route(h, method, head=False):
 def pane_post(h, path, doc):
     """POST start / stop / close / prefs {"repo", "pane", ...}."""
     pane, key = pane_of(doc.get("pane")), doc.get("repo")
+    if doc.get("pane") == "ov":
+        from .overview_pane import GONE
+        send_json(h, 400, {"error": GONE})
+        return True
     if not isinstance(key, str) or not key or pane is None or not isinstance(doc.get("fresh", False), bool):
         send_json(h, 400, {"error": "repo (string) and pane (0..7) required"})
         return True

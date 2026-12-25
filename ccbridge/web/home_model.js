@@ -61,34 +61,37 @@
   function gpuName(g, i) { return str(g && g.name).replace(/^NVIDIA\s+/, "").replace(/^GeForce\s+/, "").replace(/\s+Blackwell\b.*$/, "").slice(0, 40) || "card " + (i + 1); }
   const n_ = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
 
-  /** The machine document made safe: {ok, error (a sentence), now, series, step}. */
+  /** The machine document made safe: {ok, error (a sentence), now, series, step}. After a failed read the lines stay as
+      they are (they end where they ended), the numbers do not: an old one must not look like now. */
   function machine(doc, failed) {
     const d = isObj(doc) ? doc : {};
     const ok = d.ok === true && isObj(d.now) && !failed;
     return { ok, error: ok ? "" : failed || str(d.error).slice(0, 200) || "The machine numbers are not available.", now: ok ? d.now : {},
-      series: ok && isObj(d.series) ? d.series : {}, step: num(d.step) || 60, at: num(d.at) };
+      series: d.ok === true && isObj(d.series) ? d.series : {}, step: num(d.step) || 60, at: num(d.at) };
   }
 
-  /** The tiles on top: [{id, name, value, unit, fill (0..100), tone, note}]. */
+  /** The figures the used part of `total` may need ("99.9"): its room is kept, so that the unit beside it stands still. */
+  const wide = (total) => (total !== null && total < 10 * GB ? 3 : 4);
+  /** The tiles on top: [{id, name, value, w (figures to keep room for), unit, fill (0..100), tone, note}]. */
   function tiles(m, home, now) {
     const x = m.now, out = [];
     const cap = (a, b, word) => (a !== null && b && a / b >= 0.9 ? "almost full, " : "") + word;
     const ram = num(x.ram_used), ramT = num(x.ram_total);
-    out.push({ id: "ram", name: "RAM", value: gb(ram), unit: ramT ? "of " + size(ramT) : "GB", fill: share(ram, ramT), tone: "c1",
+    out.push({ id: "ram", name: "RAM", value: gb(ram), w: wide(ramT), unit: ramT ? "of " + size(ramT) : "GB", fill: share(ram, ramT), tone: "c1",
       note: ram !== null && ramT ? cap(ram, ramT, size(ramT - ram) + " free") : "" });
     const gpus = list(x.gpus);
     gpus.forEach((g, i) => {
       const u = num(g.used), t = num(g.total), l = num(g.load);
-      out.push({ id: "gpu" + i, name: "VRAM, " + gpuName(g, i), value: gb(u), unit: t ? "of " + size(t) : "GB", fill: share(u, t), tone: GPU_COLORS[i % 4],
+      out.push({ id: "gpu" + i, name: "VRAM, " + gpuName(g, i), value: gb(u), w: wide(t), unit: t ? "of " + size(t) : "GB", fill: share(u, t), tone: GPU_COLORS[i % 4],
         note: u !== null && t ? cap(u, t, size(t - u) + " free") + (l !== null ? ", " + Math.round(l) + " % load" : "") : "" });
     });
     if (!gpus.length) out.push({ id: "gpu0", name: "VRAM", value: DASH, unit: "GB", fill: 0, tone: "c2", note: m.ok ? "no graphics card found" : "" });
     const cpu = num(x.cpu), temp = num(x.cpu_temp);
-    out.push({ id: "cpu", name: "CPU", value: cpu === null ? DASH : String(Math.round(cpu)), unit: "%", fill: share(cpu, 100), tone: "c4",
+    out.push({ id: "cpu", name: "CPU", value: cpu === null ? DASH : String(Math.round(cpu)), w: 3, unit: "%", fill: share(cpu, 100), tone: "c4",
       note: temp !== null ? Math.round(temp) + " °C" : "" });
     const sum = (k) => gpus.map((g) => num(g[k])).filter((v) => v !== null).reduce((a, b) => (a === null ? b : a + b), null);
     const pw = sum("power"), pl = sum("power_limit");
-    out.push({ id: "power", name: "GPU power", value: fix(pw, 0), unit: pl ? "of " + Math.round(pl) + " W" : "W", fill: share(pw, pl), tone: "c4",
+    out.push({ id: "power", name: "GPU power", value: fix(pw, 0), w: pl !== null && pl >= 1000 ? 4 : 3, unit: pl ? "of " + Math.round(pl) + " W" : "W", fill: share(pw, pl), tone: "c4",
       note: gpus.map((g, i) => (num(g.temp) === null ? "" : gpuName(g, i).replace(/^RTX /, "") + " " + Math.round(num(g.temp)) + " °C")).filter(Boolean).join(", ") });
     const du = num(x.disk_used), dt = num(x.disk_total), bk = num(x.backup_at);
     const [dv, dun] = size(du).split(" ");
@@ -110,7 +113,8 @@
   function points(s) { return (Array.isArray(s) ? s : []).filter((p) => Array.isArray(p) && num(p[0]) !== null && num(p[1]) !== null).map((p) => [p[0], p[1]]); }
   function nice(v) { for (const s of [1, 2, 4, 8, 10, 16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 160, 192, 256, 384, 512, 768, 1024]) if (v <= s) return s; return Math.ceil(v / 1024) * 1024; }
   /** RAM, VRAM and CPU: [{id, name, unit, max, digits, lines: [{label, tone, pts}]}]; values in the lane's unit. */
-  function lanes(m) {
+  function lanes(m, hold) {
+    hold = hold || ((k, max) => max);
     const scaled = (k, div) => points(m.series[k]).map((p) => [p[0], p[1] / div]);
     const peak = (ls) => Math.max(0, ...ls.map((l) => l.pts.reduce((a, p) => Math.max(a, p[1]), 0)));
     const gpus = list(m.now.gpus);
@@ -119,9 +123,9 @@
       tone: GPU_COLORS[i % 4], pts: scaled("gpu" + i + "_mem", GB) }));
     const cpu = [{ label: "all threads", tone: "c4", pts: scaled("cpu", 1) }];
     const biggest = Math.max(0, ...gpus.map((g) => (num(g.total) || 0) / GB));
-    return [{ id: "ram", name: "RAM in use", unit: "GB", digits: 1, max: nice(peak(ram) * 1.1), lines: ram },
+    return [{ id: "ram", name: "RAM in use", unit: "GB", digits: 1, max: hold("ram", nice(peak(ram) * 1.1)), lines: ram },
       { id: "vram", name: "VRAM", unit: "GB", digits: 1, max: nice(biggest || peak(vram)), lines: vram },
-      { id: "cpu", name: "CPU", unit: "%", digits: 1, max: Math.min(100, nice(Math.max(10, peak(cpu) * 1.1))), lines: cpu }];
+      { id: "cpu", name: "CPU", unit: "%", digits: 1, max: hold("cpu", Math.min(100, nice(Math.max(10, peak(cpu) * 1.1)))), lines: cpu }];
   }
   /** SVG paths in a 1000 x 100 box: {line, area}; a hole in the samples is a hole in the line. */
   function path(pts, t0, t1, max, step) {

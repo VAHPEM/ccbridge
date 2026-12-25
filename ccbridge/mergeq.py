@@ -73,7 +73,7 @@ def update(name, fn):
 
 
 def log_event(name, text):
-    """One line in the queue's events.log (flakes, re-tests, recoveries), and in the board's Log tab."""
+    """One line in the queue's events.log (flakes, re-tests, recoveries), and in the factory's log."""
     d = qdir(name)
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
     with open(d / "events.log", "a", encoding="utf-8") as fh:
@@ -94,13 +94,13 @@ FF_DONE = "fast-forward done before the restart: finished, not re-tested"
 
 def ff_finished(name, bid, ff, done):
     """The one line for a batch lost after its fast-forward and finished by the next runner: events.log and the
-    board's Log tab (`ccbridge log`; a refused or failed Log write is only noted in events.log)."""
+    factory's log (`ccbridge log`; a refused or failed Log write is only noted in events.log)."""
     text = f"merge queue {name} batch {bid}: {FF_DONE} ({ff['branch']} at {ff['head'][:10]}; {len(done)} task(s))"
     log_event(name, f"{bid}: {FF_DONE} ({', '.join(done) or 'no task left to close'})")
     from . import logs                  # here: logs imports proctree, not needed by the board's readers of this module
     try:
         logs.write(text[:logs.MSG_CHARS], repo=ff.get("repo"), source="mergeq")
-    except Exception as e:  # noqa: BLE001 - the Log tab is a view; events.log holds the record
+    except Exception as e:  # noqa: BLE001 - the log is a view; events.log holds the record
         log_event(name, f"{bid}: Log line not written: {e}")
 
 
@@ -180,6 +180,16 @@ def in_batch(st):
     b = st.get("running") or {}
     told = told_since(st, b.get("since_ts"))
     return [e for e in b.get("entries") or [] if e["task"] not in told]
+
+
+def requeue_front(name, entries):
+    """`entries` back to the queue's front, without what a batch's prepare step added."""
+    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
+
+    def fn(st):
+        ids = {e["task"] for e in keep}
+        st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
+    update(name, fn)
 
 
 # --- the runner: one per repo -------------------------------------------------------------------------------------
@@ -294,11 +304,11 @@ _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new
 
 def spawn(name):
     """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.mergeq_run <name>`; new session,
-    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker and no kill tag,
+    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker, kill tag or telemetry variable,
     so no pane's stop reaches it and `task finish`'s worker guard sees the orchestrator's own process."""
-    from . import ledgerio, termlaunch          # here: the board server imports this module without them
+    from . import ledgerio, termlaunch, traceon     # here: the board server imports this module without them
     drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + GUARDED)
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in traceon.clean(os.environ).items() if k not in drop}
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     d = qdir(name)
     pidf = d / "runner.pid"

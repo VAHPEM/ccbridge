@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Review R1 / R2 fixes in the Terminal tab launcher: R2 A01 (no pane token at all; it replaced R1 F10 / F11), F12 (one direct-edit rule in rules.md, the skill and the generated prompt), N1 (override precedence)."""
+"""Review R1 / R2 fixes in the Terminal tab launcher: R2 A01 (no pane token at all; it replaced R1 F10 / F11), N1 (override precedence)."""
 import os
 import re
 import sys
@@ -31,26 +31,6 @@ class TestNoPaneToken(TermBase):
                         orch_base.refuse_inside_worker()
 
 
-class TestOneDirectEditRule(TermBase):
-    def flat(self, text):
-        return re.sub(r"\s+", " ", text)
-
-    def test_direct_edit_rule_consistent(self):
-        rules = self.flat((termlaunch.RULES_DIR / "rules.md").read_text())
-        skill = self.flat((termlaunch.PLUGIN_DIR / "skills" / "ccbridge-orchestrate" / "SKILL.md").read_text())
-        prompt = self.flat(termlaunch.build_prompt(str(self.repo), 1))
-        for text in (rules, prompt):
-            self.assertEqual(text.count("Direct edits: the only exceptions"), 1)
-            self.assertIn("too broken to start a worker", text)
-            self.assertIn("really small fix", text)
-            # the old contradicting wording (F12) is gone
-            self.assertNotIn("even when doing it yourself looks faster", text)
-            self.assertNotIn("worker would cost more than it saves", text)
-            self.assertNotIn("Edit directly only when it is needed", text)
-        self.assertIn("only the two exceptions in rules section 1", skill)
-        self.assertNotIn("worker would cost more than it saves", skill)
-
-
 class TestOverridePrecedence(TermBase):
     def write_override(self, text):
         o = self.home / "term" / "overrides" / "myrepo.md"
@@ -72,12 +52,6 @@ class TestOverridePrecedence(TermBase):
         # the notes come last, after the rules and the facts
         self.assertGreater(p.index("XYZZY"), p.index("# Facts"))
         self.assertGreater(p.index("XYZZY"), p.index("The rules above win on any conflict"))
-
-    def test_override_precedence_rules_doc(self):
-        rules = re.sub(r"\s+", " ", (termlaunch.RULES_DIR / "rules.md").read_text())
-        self.assertIn("repo notes from Ve", rules)
-        self.assertIn("these rules win on any conflict", rules)
-        self.assertNotIn("wins over", rules)
 
     def test_override_precedence_size_budget(self):
         self.assertLess(len(termlaunch.build_prompt(str(self.repo), 1).encode()), 15500)

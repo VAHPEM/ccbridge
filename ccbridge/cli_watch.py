@@ -38,8 +38,8 @@ import os
 import sys
 import time
 
-from . import cli_rules, config, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, stopall, tasks, termsess, \
-    watch_cursor as wc, watch_round
+from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
+    stopall, tasks, termsess, watch_cursor as wc, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -216,6 +216,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     finished, req_ids, entries, steps = state["finished"], state["reqs"], [], []
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
     who = state.get("role") or ("factory", None)
+    if who[0] == eureka_role.UNSURE:        # a failed `ps` at the start must not silence the watch for its life
+        who = state["role"] = orchestrator.eureka_caller()
     (role, repo), owner = who, getattr(who, "owner", None)       # `eureka_role.Owned`: the caller Eureka's owner
     merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
     if role != "factory":       # a Eureka: its owner's REQs and --req tasks only; "eureka?" (owner unknown): none
@@ -285,7 +287,8 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     if req_ids:
         over.append("every watched REQ is acked or canceled" if reqs_over else None)
     over = over if None not in over else []
-    for line in state["cursor"].claim(entries, present):
+    # who asks is not known: neither is what is gone from its board, so the cursor drops nothing
+    for line in state["cursor"].claim(entries, None if role == eureka_role.UNSURE else present):
         out(line)
     rules = cli_rules.deliver(steps, state.setdefault("said", set())) if steps else ""
     if rules:

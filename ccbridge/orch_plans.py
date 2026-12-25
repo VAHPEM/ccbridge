@@ -3,6 +3,7 @@
 (`ccbridge config TASK [K=V]`)."""
 import os
 import re
+import shutil
 import subprocess
 
 from . import config, jobs, ledgerio, names_store, orch_decisions, tasks
@@ -21,7 +22,7 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
     """A plan: the orchestrator's own work tracked like a beacon run (ledger + graph), no Claude Code job.
     With `run` an existing run is adopted. -> (task, lines)."""
     refuse_inside_worker()
-    bhome, bpy = beacon_paths(cfg)
+    beacon_paths(cfg)           # refused before anything exists
     workdir = config.expand(workdir or os.getcwd())
     existing = bool(run) and os.path.exists(os.path.join(config.expand(run), "ledger.db"))
     if not existing and not (checklist_text or "").strip():
@@ -32,10 +33,29 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
         for s in steps:
             if s["marker"] and s["marker"][0] == "req":
                 orch_decisions.check_req(s["marker"][1], s["id"])
-    t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []))
+    t = tasks.new_task(title, repo=workdir, mode="plan", workdir=workdir, worktree=False, sets=list(sets or []), draft=True)
     run = config.expand(run) if run else os.path.join(config.expand(cfg["beacon_runs"]), t.id)
     t.update(beacon_run=run, status="active")
-    names_store.allocate(t)        # P<n> of its repo, under the names lock (display only)
+    if t.draft is None:
+        names_store.allocate(t)        # P<n> of its repo, under the names lock (display only)
+    fresh = not existing and not os.path.exists(run)
+    with t.drafting(lambda: shutil.rmtree(run, ignore_errors=True) if fresh else None):
+        lines = _begin_plan(cfg, t, run, existing, checklist_text, steps, sets)
+    url = write_graph(cfg, t) or board_url(cfg, t)
+    t.update(graph_url=url)
+    lines.append(f"run board: {url}")
+    return t, lines
+
+
+def _saved(t):
+    if t.draft is not None:       # store on: only now is there a plan
+        t.save()
+        names_store.allocate(t)
+
+
+def _begin_plan(cfg, t, run, existing, checklist_text, steps, sets):
+    """Its beacon run, adopted or made. -> lines."""
+    (bhome, bpy), workdir = beacon_paths(cfg), t.data["workdir"]
     lines = [f"plan {t.id} created"]
     if existing:
         lines.append(f"adopted the beacon run {run}")
@@ -43,22 +63,23 @@ def create_plan(cfg, title, checklist_text=None, workdir=None, run=None, sets=()
             lines += adopt_config(bpy, bhome, run, t, sets)
         except OrchestratorError as e:
             t.update(status="failed_to_start", error=str(e)[-800:])
+            _saved(t)
             raise
     else:
-        t.p("checklist.md").write_text(checklist_text, encoding="utf-8")
+        t.write("checklist.md", checklist_text)
         orch_decisions.checklist_markers(t, steps)
-        cmd = init_steps(bpy, run, str(t.p("checklist.md")), workdir, title, None, sets,
-                         defaults=PLAN_SETS + config.beacon_default_sets(cfg))
-        p = subprocess.run(cmd, cwd=workdir, env=beacon_env({"beacon_home": bhome}), capture_output=True, text=True,
-                           timeout=180)
+        with t.as_file("checklist.md") as path:
+            cmd = init_steps(bpy, run, path, workdir, t.data["title"], None, sets,
+                             defaults=PLAN_SETS + config.beacon_default_sets(cfg))
+            p = subprocess.run(cmd, cwd=workdir, env=beacon_env({"beacon_home": bhome}), capture_output=True, text=True,
+                               timeout=180)
         if p.returncode != 0:
             t.update(status="failed_to_start", error=(p.stderr or p.stdout).strip()[-800:])
+            _saved(t)
             raise OperationFailed(f"beacon init failed: {(p.stderr or p.stdout).strip()[-800:]}")
         lines.append(f"beacon run {run}")
-    url = write_graph(cfg, t) or board_url(cfg, t)
-    t.update(graph_url=url)
-    lines.append(f"run board: {url}")
-    return t, lines
+    _saved(t)
+    return lines
 
 
 def _pairs(sets):
@@ -141,12 +162,11 @@ def _release(p, links, tid):
         t = tasks.resolve(tid)
     except LookupError:
         return ""
-    with jobs.locked(t.p("task.lock")):
+    with t.locked():
         td = t.data
         if td.get("plan") != p.id:
             return ""
-        td = {k: v for k, v in td.items() if k != "plan"}
-        jobs.write_json(t.p("task.json"), dict(td, updated=jobs.now_iso()))
+        t.put({k: v for k, v in td.items() if k != "plan"})
     return f"; {t.id} no longer in plan {p.id}"
 
 
@@ -154,7 +174,7 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
     """`plan link PLAN P<n> TASK` (links[P<n>] = task in the plan's task.json; the task's `plan` set when unset) or
     `plan link PLAN P<n> --clear`. The task losing the step (cleared or re-pointed) leaves the plan when no other
     step links it (`_release`). Every task.json changes under its flock (plan's, then one task's at a time), logged
-    in the plan's decisions.md. -> the line to print."""
+    in the plan's decisions.md. Store on: all of it is one transaction. -> the line to print."""
     refuse_inside_worker()
     p = plan_of(plan_ref)
     if not SLOT.fullmatch(slot or ""):
@@ -162,15 +182,16 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
     if clear:
         if task_ref:
             raise OrchestratorError("--clear takes no task")
-        with jobs.locked(p.p("task.lock")):
-            pd = p.data
-            links = dict(pd.get("links") or {})
-            if slot not in links:
-                raise OrchestratorError(f"plan {p.id} has no link for {slot}")
-            gone = links.pop(slot)
-            jobs.write_json(p.p("task.json"), dict(pd, links=links, updated=jobs.now_iso()))
-            note = _release(p, links, gone)
-        p.log_decision("plan link", f"{p.id} {slot}", f"cleared {slot} (was {gone}){note}", why)
+        with tasks.together([p]):
+            with p.locked():
+                pd = p.data
+                links = dict(pd.get("links") or {})
+                if slot not in links:
+                    raise OrchestratorError(f"plan {p.id} has no link for {slot}")
+                gone = links.pop(slot)
+                p.put(dict(pd, links=links))
+                note = _release(p, links, gone)
+            p.log_decision("plan link", f"{p.id} {slot}", f"cleared {slot} (was {gone}){note}", why)
         return f"plan {p.id}: {slot} no longer linked (was {gone}){note}"
     if not task_ref:
         raise OrchestratorError("plan link needs a task (or --clear)")
@@ -180,23 +201,24 @@ def link_plan(plan_ref, slot, task_ref=None, clear=False, why=""):
         raise OrchestratorError(f"task {task_ref}: {e}")
     if t.data.get("mode") == "plan":
         raise OrchestratorError(f"{t.id} is a plan: only a task can be linked to a plan step")
-    with jobs.locked(p.p("task.lock")):          # lock order: the plan's, then one task's at a time
-        with jobs.locked(t.p("task.lock")):
-            pd, td = p.data, t.data
-            other = td.get("plan")
-            if other and other != p.id:
-                raise OrchestratorError(f"task {t.id} already belongs to plan {other}")
+    with tasks.together([p]):
+        with p.locked():          # lock order: the plan's, then one task's at a time (store on: the two tasks' by id)
+            pd = p.data
             links = dict(pd.get("links") or {})
             before = links.get(slot)
-            links[slot] = t.id
-            now = jobs.now_iso()
-            jobs.write_json(p.p("task.json"), dict(pd, links=links, updated=now))
-            if not other:
-                jobs.write_json(t.p("task.json"), dict(td, plan=p.id, updated=now))
-        released = _release(p, links, before) if before and before != t.id else ""
+            with t.locked(before):
+                td = t.data
+                other = td.get("plan")
+                if other and other != p.id:
+                    raise OrchestratorError(f"task {t.id} already belongs to plan {other}")
+                links[slot] = t.id
+                p.put(dict(pd, links=links))
+                if not other:
+                    t.put(dict(td, plan=p.id))
+            released = _release(p, links, before) if before and before != t.id else ""
+        note = f" (replaces {before}{released})" if before and before != t.id else ""
+        p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
     names_store.allocate(t, want=("tp", p.id))     # the plan's next T<n> (its old ref keeps resolving)
-    note = f" (replaces {before}{released})" if before and before != t.id else ""
-    p.log_decision("plan link", f"{p.id} {slot}", f"{slot} -> {t.id}{note}", why)
     return f"plan {p.id}: {slot} -> {t.id}{note}"
 
 
@@ -222,19 +244,18 @@ def plan_priority(plan_ref, level, ve_words):
         raise OrchestratorError(f"refused: from the Overview pane a priority needs Ve's typed words verbatim: {why}; "
                                 "nothing was changed")
     p = plan_of(plan_ref)
-    with jobs.locked(p.p("task.lock")):
-        pd = p.data
-        before = pd.get("priority") or "normal"
-        now = jobs.now_iso()
-        jobs.write_json(p.p("task.json"), dict(pd, priority=level, priority_ve_words=words, priority_set=now,
-                                               updated=now))
-    p.log_decision("plan priority", p.id, f"actor: orchestrator\npriority {before} -> {level}\nVe's words: {words}",
-                   "")
+    with tasks.together([p]):
+        with p.locked():
+            pd = p.data
+            before = pd.get("priority") or "normal"
+            p.put(dict(pd, priority=level, priority_ve_words=words, priority_set=jobs.now_iso()))
+        p.log_decision("plan priority", p.id, f"actor: orchestrator\npriority {before} -> {level}\nVe's words: {words}",
+                       "")
     from . import logs
     try:
         logs.write(f"plan {p.id}: priority {before} -> {level} (Ve's words recorded in its decisions.md)",
                    repo=pd.get("repo") or pd.get("workdir") or None, source="orchestrator")
-    except Exception as e:  # noqa: BLE001 - the Log tab is a view; the dossier and decisions.md hold the record
+    except Exception as e:  # noqa: BLE001 - the log is a view; the dossier and decisions.md hold the record
         return f"plan {p.id}: priority {level} (was {before}); Log line not written: {e}"
     return f"plan {p.id}: priority {level} (was {before}); its tasks take it when they are scheduled"
 
@@ -251,9 +272,10 @@ def rename_dossier(t, title, why=""):
     if not title:
         raise OrchestratorError("give the new title (one line, not empty)")
     old = {}
-    t.update(lambda d: old.update(title=d.get("title")), title=title)
+    with tasks.together([t]):
+        t.update(lambda d: old.update(title=d.get("title")), title=title)
+        t.log_decision("rename", t.id, f"title {old.get('title')!r} -> {title!r}", why)
     names_store.retitle(t.id, title)
-    t.log_decision("rename", t.id, f"title {old.get('title')!r} -> {title!r}", why)
     from . import names
     lines = [f"{t.id}: {names.label(t.id)}"]
     if t.data.get("mode") == "plan" and len(title) > PLAN_TITLE_MAX:

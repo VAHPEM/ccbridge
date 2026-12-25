@@ -43,13 +43,13 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "term_notify_idle": True,           # ... and when a repo has gone quiet (termidle); term_notify false: neither
     "pane_resume_max_tokens": 150_000,  # ... resuming its conversation below this context, else a handoff summary
     "pane_ctx_restart": {},             # REQ-22: repo / <repo>:<pane> -> tokens: idle summary restart (termctxrestart)
-    "worker_chrome": False, "api_billing": False,   # workers' Chrome (never lab) / API billing (`billing.py`)
+    "lean_starts": True, "worker_chrome": False, "api_billing": False,   # lean_starts: leave out what a role never uses (`leanstart.py`); workers' Chrome (never lab) / API billing (`billing.py`)
     "worker_mcp_trim": True,            # workers load only the MCP servers their task needs, schemas deferred (runner)
     "worker_bash_max_output": {},        # repo name -> 4000..128000 chars: bashOutputMaxChars in that repo's workers
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     "mast_bin": "",     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
-    "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
+    "mast_timeout": 30, "lab_free_mode": True,   # seconds per `mast taint` call when digest / result mark a report; lab_free_mode: a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast), false: strict
     # board token alerts (`webusage`): cache = 7 d hit / write share; burn = last usage_burn_hours vs prior 7 d average
     "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
     "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
@@ -79,21 +79,21 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "token_audit_max_tokens": 2_000_000,    # ccbridge stops the audit worker past this
     "token_audit_max_turns": 12,        # the worker's --max-turns
     "token_audit_model": "sonnet",      # the worker's and the follow-up task's --model
-    # Log tab (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
+    # the factory's log (`ccbridge log`, logs.py): lines / writer / min, bytes / day file and writer-day, days kept; lint (logs.lint)
     "log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14, "log_lint": True,
     "merge_queue": {},  # the merge queue (`merge enqueue`, docs/ARCHITECTURE.md "Merge queue"), per repo: off unless true
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
-    "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tasks per suite run; mergeq_yield: min a batch waits for panes
+    "merge_shortlist": ["tests/test_store_inventory.py", "tests/test_store_schema.py"], "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # test files run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
-    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120,     # reminders; auto round
+    "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
     "overview_batch_min": 15, "overview_event_hours": 24, "overview_events_max": 50, "overview_notify": True,  # docs/overview.md
     "overview_model": "sonnet", "overview_relay_max_age_min": 240,      # the Overview pane's model; a relay's max age
     # independent review (`review_need`): a task needs one at >= this many changed lines (*.md not counted) or when
     # it touches its repo's risk globs (repo name -> globs; a repo given here replaces only its own defaults); late: by severity left
-    "review_min_lines": 100, "review_late_rounds": True, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
+    "small_max_lines": 40, "small_max_files": 3, "review_min_lines": 100, "review_late_rounds": True, "review_prompt_cache_ttl": "5m",   # REQ-51: review jobs' prompt cache TTL ("" = off)
     "review_risk_paths": {"ccbridge": [f"ccbridge/{g}" for g in (
         "orch_finish.py", "orch_trailers.py", "worktree.py", "mergeq*.py", "orch_merge.py", "resources.py", "tasks.py",
         "ledgerio.py", "orch_base.py", "**/mast*.py", "**/orch_mast.py", "worker_sandbox.py", "termauth.py", "pty*.py",
@@ -188,6 +188,7 @@ def _merge(cfg, more):
     return cfg
 
 
+GOOD = {}       # path -> `store` as this process's last good `load` had it, or an "on" seen since (`tasks.on`)
 AB_FEATURES = ("logfilter", "handoff", "advice")     # what an arm's `features` may name (wired by task T2b)
 
 
@@ -290,7 +291,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home", "ntfy_topic", "ntfy_server"):
@@ -317,19 +318,19 @@ def validate(cfg):
             raise SystemExit(f"ccbridge: {key} must be an object: repo name -> true / false (or a command)")
     if not isinstance(bm := cfg["worker_bash_max_output"], dict) or any(type(v) is not int or not 4000 <= v <= 128000 for v in bm.values()):
         raise SystemExit("ccbridge: worker_bash_max_output must be an object: repo name -> 4000..128000")
-    if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0:
-        raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
+    if cfg["next_step"] not in ("off", "review"): raise SystemExit("ccbridge: next_step must be off or review")
+    if isinstance(g := cfg["auto_round_grace"], bool) or not isinstance(g, (int, float)) or g < 0: raise SystemExit("ccbridge: auto_round_grace must be a number of seconds >= 0")
     if isinstance(cfg["merge_batch"], bool) or not isinstance(cfg["merge_batch"], int) or cfg["merge_batch"] < 1:
         raise SystemExit("ccbridge: merge_batch must be a whole number >= 1")
     rl, rp = cfg["review_min_lines"], cfg["review_risk_paths"]
     if isinstance(rl, bool) or not isinstance(rl, int) or rl < 1 or not isinstance(rp, dict) or not all(
             isinstance(v, list) and all(isinstance(g, str) and g for g in v) for v in rp.values()):
         raise SystemExit("ccbridge: review_min_lines must be a whole number >= 1, review_risk_paths an object: repo name -> a list of path globs")
-    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, store, traceon, webmachine        # late: they import config
+    from . import box, ext, localmodel, orch_headsup, overview_watch, resources, small_path, store, traceon, webmachine        # late: they import config
     ext.validate_plugins(cfg)
-    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, webmachine):
+    for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, small_path, webmachine):
         m.check_config(cfg)
-    for key in ("worktree_links", "commit_trailers", "finish_exclude"):
+    for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     return cfg
@@ -420,14 +421,13 @@ def coach_lacks(co, sub):
 
 def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
-    for var, key in _ENV.items():
-        if os.environ.get(var):
-            cfg[key] = os.environ[var]
+    cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
     for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
                           ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
         if os.environ.get(var):
             cfg[key] = os.environ[var] if val is None else val
-    return validate(cfg)
+    GOOD[str(path())] = validate(cfg)["store"]
+    return cfg
 
 
 def save(updates, defaults=True):
@@ -444,7 +444,6 @@ def save(updates, defaults=True):
             updates = updates(_merge(dict(DEFAULTS), user))
         cur = _merge(_merge(dict(DEFAULTS), user), updates)
         validate(cur)
-        if not defaults:
-            cur = _merge(user, updates)
+        cur = cur if defaults else _merge(user, updates)
         jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

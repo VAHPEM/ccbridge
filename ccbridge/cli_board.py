@@ -41,6 +41,7 @@ def _board(args):
     halt = stopall.line() or cli_pause.line_with_count()               # Stop all / a pause: one line first
     print(halt + "\n\n" + text if halt else text)
     print(_orch_line())
+    _handed_lines()
     try:                                # API spend (`billing`): today and 7 days, never the key
         from . import billing
         print(billing.line(config.load()))
@@ -55,6 +56,16 @@ def _orch_line():
         return orchestrator.orch_summary(orchestrator.orch_identity())
     except Exception as e:  # noqa: BLE001 - the board itself was printed
         return f"orchestrators: could not read ({type(e).__name__}: {e})"
+
+
+def _handed_lines():
+    """The plans the caller handed to a pane (`plan handoff --mine`): to whom."""
+    try:
+        from . import orch_give
+        for line in orch_give.board_lines(orchestrator.orch_identity()):
+            print(line)
+    except Exception as e:  # noqa: BLE001 - the board itself was printed
+        print(f"handed over: could not read ({type(e).__name__}: {e})")
 
 
 def _msg_block(me):

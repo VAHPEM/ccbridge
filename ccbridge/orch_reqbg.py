@@ -64,7 +64,7 @@ def after(rid, name, what, by, why="", ve_words="", actor="factory"):
             f": {why}" if why else "") + (f" (Ve: \"{ve_words}\")" if ve_words else "")
         logs.write(" ".join(msg.split())[:logs.MSG_CHARS], repo=repo, level="info", source="ccbridge",
                    by="ccbridge", kind="decision")
-    except Exception:  # noqa: BLE001 - the Log tab is a report, never a reason to fail
+    except Exception:  # noqa: BLE001 - the log is a report, never a reason to fail
         pass
 
 

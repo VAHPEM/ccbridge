@@ -107,7 +107,7 @@ class TestForkNotOrphaned(R2Base):
         self.gone(d, ask)
         self.cfg["pane_auto_restart"] = True
         d, ask = self.running_fork()
-        (self.rules / "rules.md").write_text("rules v1\n")        # the rule change is reverted: fresh again
+        self.change_rules("rules v1")        # the rule change is reverted: fresh again
         self.assertEqual(self.check(), "fresh")
         self.gone(d, ask)
         self.change_rules()
@@ -127,7 +127,7 @@ class TestForkNotOrphaned(R2Base):
         self.assertTrue(wait_until(lambda: termsess.status(self.key, 1)["state"] != "running", timeout=10))
         self.assertEqual(self.check(), "not running")
         self.start(1)                                            # started again by hand (fresh rules)
-        (self.rules / "rules.md").write_text("rules v3\n")
+        self.change_rules("rules v3")
         d, ask = self.running_fork()
         host = self.host()
         os.kill(host, 9)                                         # its host died: the next start is a new session

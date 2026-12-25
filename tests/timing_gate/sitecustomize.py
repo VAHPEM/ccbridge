@@ -163,3 +163,18 @@ if _gate:
     install(_path, int(_n))
 if _marks:
     _install_marks(_marks)
+
+STORE_ENV = "CCBRIDGE_TEST_STORE"       # `store_both.StoreOn`: the folder of the store's client
+
+
+def _store_on(client):
+    """Config `store` on, in a child: the client is found, and the box, which that setting turns on too (`box.on`), stays off: what a
+    test's fake worker does is not the box's business (tests/test_box*.py)."""
+    import sys
+    from ccbridge import box
+    sys.path.append(client)
+    box.on = lambda cfg=None: False
+
+
+if os.environ.get(STORE_ENV):
+    _store_on(os.environ[STORE_ENV])

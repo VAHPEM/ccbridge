@@ -33,6 +33,7 @@ class _Round:
         self.files = {}              # path -> (stat signature, marshal bytes; None: not JSON)
         self.rows, self.asked = {}, set()     # pid -> (looked at, (start, command)); (pid, start, tail) asked afresh
         self.table = None
+        self.kept = {}               # `kept()`
 
 
 class Snap(threading.local):
@@ -80,6 +81,11 @@ def one():
 def on():
     """Is a round on in this thread?"""
     return _now.round is not None
+
+
+def kept():
+    """What other modules keep for this round (a dict of theirs, by name); None outside one."""
+    return _now.round.kept if _now.round is not None else None
 
 
 @contextlib.contextmanager

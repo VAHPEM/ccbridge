@@ -1,5 +1,5 @@
 /* ccbridge Terminal tab, what the 15 s poll brings: waiting markers, the rules marker and its Restart, the repo list's
-   version. Eureka panes have no card in this tab (the Eureka tab, eureka_tab.js, polls its own list).
+   version. Eureka panes have no card in this tab (the Eureka page, eureka.js, polls its own list).
    A part of the view: `L.parts` in order, each called once with the view's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
@@ -41,7 +41,7 @@
      *  state is read again behind it and the question's text follows. An answer counts only for what was asked: the
      *  state is read once more, another reason is asked about again, and a pane ccbridge restarted meanwhile is left
      *  alone. Then what Ve would do by hand: stop, and start resuming the same conversation (an Eureka card's Restart
-     *  is the Eureka tab's own: eureka_tab.js). */
+     *  is the Eureka page's own: eureka.js). */
     async function onRulesRestart(p) {
       if (p.busy || p.checking || p.state !== "running") return;
       const seq = p.startSeq, state = p.state;

@@ -5,7 +5,7 @@
    pane runs (or ended by itself with the page open): Stop or x removes it. A pane's header x closes it after an
    in-page confirm and the layout shrinks (a Claude pane's only while the repo has another one); Maximize works per
    pane; every layout change refits the terminals. A sixth Claude pane (from before the limit was 5) keeps its card and
-   runs on until it is closed; it is never started anew. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka tab (eureka_tab.js) shows
+   runs on until it is closed; it is never started anew. Eureka panes (7, `e:<owner>`) have no card here, even while they run: the Eureka page (eureka.js) shows
    them, with these parts (L.parts) as its card chrome and connection.
    The browser side of Contract A (/api/term/*, one WebSocket per pane). board.js loads this file only on the Terminal
    route and hands it a persistent host element that its DOM patcher never touches. Without xterm.js every pane says so
@@ -144,13 +144,14 @@
       if (!first && key === S.key) { focusWanted(); return; }
       S.key = key;
       renderList();
-      if (first) { A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
+      if (first) { A.watchMachine(true); A.readMachine(); loadRepos(); getToken().catch(() => {}); }   // a 401 here shows the locked note at once
       sync();
     }
     /** Leaving the Terminal route: every socket is closed (the panes keep running on the server). */
     function hide() {
       if (!S.shown) return;
       S.shown = false;
+      A.watchMachine(false);
       S.key = null;
       S.want = S.wantSeen = null;
       if (S.reposTimer !== null) { env.clearTimeout(S.reposTimer); S.reposTimer = null; }

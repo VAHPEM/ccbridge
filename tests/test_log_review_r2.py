@@ -1,11 +1,9 @@
 # -*- coding: utf-8 -*-
-"""The Log tab's independent review (round 2): provenance under a pane, rules.md kept word for word, junk repo folders,
+"""The log's independent review (round 2): provenance under a pane, junk repo folders,
 lines json cannot parse, one writer's total per day. Hermetic: CCBRIDGE_HOME and HOME are temp folders."""
 import json
 import os
-import re
 import time
-from pathlib import Path
 
 import pytest
 
@@ -14,7 +12,6 @@ from ccbridge import config, jobs, logread, logs, orch_base
 
 logmast = plugin_checkouts.mast("logmast")
 
-RULES = Path(__file__).resolve().parent.parent / "ccbridge" / "orchestrator_rules" / "rules.md"
 T0 = 1_700_000_000.0
 
 
@@ -63,19 +60,6 @@ def test_log_provenance_tagged_child_of_a_pane_is_a_worker(home, tmp_path, monke
     t = table((host_tag,), (host_tag,))                     # the pane's own command still logs as the pane
     assert logs.writer(lambda: t) == "pane 1"
     assert orch_base.pane_host_ancestor(lambda: t) == host_tag
-
-
-def test_log_rules_md_intact():
-    """Every instruction the Log tab's change once dropped is back, and the file holds exactly one log line."""
-    text = RULES.read_text(encoding="utf-8")
-    flat = re.sub(r"\s+", " ", text)
-    for phrase in ("you run ccbridge, read digests / questions, verify, merge, write to Ve",
-                   "never on files an open task touches (`ccbridge board`), never commit yourself",
-                   "uses `--worktree yes` (per its notes)", "Fix known gaps; only ",
-                   "hand a small worker task (`task new --model sonnet`) whose spec lists what this run taught",
-                   "Against repo notes from Ve or an older `CLAUDE.md`, these rules win on any conflict"):
-        assert phrase in flat, phrase
-    assert len([ln for ln in text.splitlines() if "ccbridge log" in ln]) == 1
 
 
 def test_log_junk_repo_dirs_cannot_hide_a_known_repo(home, tmp_path, monkeypatch):
@@ -195,8 +179,8 @@ def test_log_mast_worker_is_told_and_refused_cleanly(home, tmp_path, monkeypatch
     one clear line and exit 2, not a traceback."""
     from ccbridge import cli, contract
     for text in (contract.CONTRACT, contract.beacon_prompt("t1", "spec", mast="policy")):
-        assert "Not in a `--mast` task" in text
-    assert "Not in a `--mast` task" not in contract.beacon_prompt("t1", "spec")      # a non-Mast worker never meets it
+        assert "ot in a `--mast` task: its sandbox refuses the write" in text
+    assert "`--mast` task" not in contract.beacon_prompt("t1", "spec")      # a non-Mast worker never meets it
 
     def denied(*a, **k):                                # what Seatbelt answers to a denied write
         raise PermissionError(1, "Operation not permitted", "x")

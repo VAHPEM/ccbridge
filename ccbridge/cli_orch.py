@@ -110,7 +110,7 @@ def cmd_orch_msg(args):
     for w in warns:
         print(f"warning: {w}", file=sys.stderr)
     if warns:
-        print("hint: use P/T short names and plain words; Ve reads these messages in the Log tab.", file=sys.stderr)
+        print("hint: use P/T short names and plain words; Ve reads these messages.", file=sys.stderr)
     return 0
 
 

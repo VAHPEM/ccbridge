@@ -9,8 +9,9 @@
   restore's path: orchestrator rules, record entry). Its first message goes through the launch argv (`restart`
   mode "summary": a new conversation whose first message is the text; nothing typed): fixed text and validated
   values only. task.json `handoff` {repo, key, pane, by, ts}: a second handoff while that pane lives is refused.
-  Logged in decisions.md and the Log tab (kind decision). Pane names: main has no pane-name mechanism yet: none set.
-Lock order: `<orch dir>/handoff.lock`, then the plan's flock (`Task.update`)."""
+  Logged in decisions.md and the log (kind decision). Pane names: main has no pane-name mechanism yet: none set.
+- `handoff --mine PLAN...`, a LIVE owner's plans of one repo to one new pane: `orch_give`, over the seams here.
+Lock order: `<orch dir>/handoff.lock`, `adopt.lock` (`--mine`), then the plan's flock (`Task.update`)."""
 import datetime
 import os
 import re
@@ -82,22 +83,28 @@ def recorded(key, repo):
             if isinstance(e, dict) and (e.get("key") in keys or e.get("repo") == repo)}
 
 
+def free_slots(key, repo):
+    taken = recorded(key, repo)
+    return [n for n in SLOTS if n not in taken and not pane_running(key, repo, n)
+            and (termclose.exists(key, n) or not termclose.full(key, n))]
+
+
 def start_pane(key, repo, pane, message):
     from . import termsess
     return termsess.start(key, repo, pane, restart={"mode": "summary", "handoff": message})
 
 
 def started_ours(key, pane, message):
-    """True when the pane's spec.json (written by the start that launched its host) carries `message` in its argv: a
-    host someone else started between the free-slot check and our start (`termsess.start` -> "running") is not ours."""
-    import json
+    """True when the start that launched the pane's host carried `message`: a host someone else started between the
+    free-slot check and our start (`termsess.start` -> "running") is not ours. By started.json `first`, or by the argv in
+    spec.json, which a host deletes as soon as it has read it."""
     from . import termsess
-    try:
-        with open(termsess.pane_path(key, pane) / "spec.json", encoding="utf-8") as f:
-            argv = json.load(f).get("argv")
-    except (OSError, ValueError, AttributeError):
-        return False
-    return isinstance(argv, list) and any(isinstance(a, str) and message in a for a in argv)
+    d = termsess.pane_path(key, pane)
+    spec, started = (jobs.read_json(d / name, None) for name in ("spec.json", "started.json"))
+    argv = spec.get("argv") if isinstance(spec, dict) else None
+    if isinstance(argv, list) and any(isinstance(a, str) and message in a for a in argv):
+        return True
+    return isinstance(started, dict) and started.get("first") == termsess.first_mark(message)
 
 
 def stopped_why():
@@ -165,8 +172,9 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
     if p.status() in tasks.FINAL:
         return dict(res, why=f"refused: plan {p.id} is closed ({p.status()})")
     h = d.get("handoff")
-    if isinstance(h, dict) and isinstance(h.get("pane"), int) and isinstance(h.get("key"), str):
-        if pane_running(h["key"], h.get("repo") or repo, h["pane"]):
+    if isinstance(h, dict) and isinstance(h.get("pane"), int) and isinstance(h.get("key"), str) and not h.get("done"):
+        from . import orch_give                         # (`done`: a `--mine` offer that is used up)
+        if orch_give.same_host(h) and pane_running(h["key"], h.get("repo") or repo, h["pane"]):
             return dict(res, pane=h["pane"], why=f"refused: plan {p.id} was handed off to "
                         f"{os.path.basename(repo)}/p{h['pane']} at {h.get('ts')}, and that pane still runs")
     yes, how = orch_owner.orphaned(p, now, orch_owner.boot_ts(), cfg)
@@ -181,9 +189,7 @@ def _handoff(p, by, dry_run, res, now, lock_ends=False):
         return dict(res, why=f"refused: the Terminal tab's repos could not be read ({type(e).__name__}: {e})"[:300])
     if not key:
         return dict(res, why=f"refused: {repo} is not a repo of the Terminal tab")
-    taken = recorded(key, repo)
-    free = [n for n in SLOTS if n not in taken and not pane_running(key, repo, n)
-            and (termclose.exists(key, n) or not termclose.full(key, n))]
+    free = free_slots(key, repo)
     owner = orch_owner.derived_owner(p)[0]
     from . import orch_ident
     from .termlaunch import repo_name
@@ -218,5 +224,5 @@ def _log(text, repo):
     try:
         from . import logs
         logs.write(text[:200], repo=repo or None, source="ccbridge", kind="decision")
-    except Exception:  # noqa: BLE001 - the Log tab is a view: decisions.md holds the record
+    except Exception:  # noqa: BLE001 - the log is a view: decisions.md holds the record
         pass

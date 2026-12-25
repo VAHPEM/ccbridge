@@ -77,13 +77,15 @@ class TestReviewNew(ReviewBase):
         self.assertNotEqual(d["workdir"], wd)
         self.assertFalse(d.get("ab_experiment"))
         spec = rev.read("spec.md")
-        for want in ("fresh context", f"git -C {wd} diff", f"git -C {wd} status --porcelain",
+        for want in (f"git -C {wd} diff", f"git -C {wd} status --porcelain",
                      f"rsync -a --exclude .claude --exclude .mcp.json --exclude .git {wd}/ review/tree/",
-                     "READ-ONLY", "hunt the double teardown", "tests/a.py tests/b.py", "review/findings.json",
-                     "review/SUMMARY.md", "review/F<n>.md", "review/F<n>_demo.sh",
-                     "prints a line starting with `DEFECT` (details may follow) and exits 0",
-                     "prints `FIXED` and exits 1", str(impl.p("spec.md"))):
+                     "hunt the double teardown", "tests/a.py tests/b.py", str(impl.p("spec.md"))):
             self.assertIn(want, spec)
+        rules = " ".join((rev.last_job.p("append_prompt.txt")).read_text().split())
+        for want in ("read-only for you", "with a fresh view", "review/findings.json", "review/SUMMARY.md",
+                     "review/F<n>.md", "review/F<n>_demo.sh", "prints a line starting with `DEFECT` and exits 0",
+                     "prints `FIXED` and exits 1"):
+            self.assertIn(want, rules)
         ck = rev.read("checklist.md")
         self.assertIn("P1: review/SUMMARY.md", ck)
         self.assertIn("P2: every finding has review/F<n>.md", ck)

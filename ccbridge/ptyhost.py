@@ -166,8 +166,8 @@ class Host:
                                                         s.get("prelude_sizes")))   # earlier output, at its sizes
         # state.json before the socket: a client that connects can read it
         table = proctree.ps_table() or {}                  # the child's identity: a dead host's leftovers
-        me = proc_info(os.getpid())
-        self.state = {"state": "running", "exit_code": None, "host_pid": os.getpid(), "host_start": me and me[0],
+        me = proc_info(os.getpid()) or [proctree._start(table.get(os.getpid(), ()))]     # one failed `ps`: the other's
+        self.state = {"state": "running", "exit_code": None, "host_pid": os.getpid(), "host_start": me[0],
                       "repo": s.get("repo"), "child_pid": self.pid,
                       "child_start": proctree._start(table[self.pid]) if self.pid in table else None,
                       "tag": self.tag, "started": time.time(), "ended": None, **self.billing}

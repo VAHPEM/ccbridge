@@ -1,0 +1,70 @@
+# File map
+
+One row per group of files: what each module is for. Nothing loads this file by itself: look a name up with
+`rg -n NAME docs/MAP.md`. The row with every name, seam and test: `docs/ARCHITECTURE.md`, "File map (full)".
+A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
+
+| file (in `ccbridge/` unless a path) | role |
+|---|---|
+| `__init__.py` `__main__.py` | version, `python -m` |
+| `cli.py` | facade: `main` (exit 1 failed/2 refused/3 running), re-exports `cli_*` |
+| `cli_parser.py` `cli_base.py` | `build_parser`: argparse, help order; helpers |
+| `cli_jobs.py` `cli_tasks.py` `cli_plans.py` `cli_term.py` | single jobs, readers; `task`; `plan`, `graph`; `term` |
+| `cli_ledger.py` | `questions`, `answer`, `verify`, `accept`, `reject` ... |
+| `cli_board.py` `cli_admin.py` | `resources`, `board`, `tick`; `config`, `doctor`, `cleanup` |
+| `cli_stray.py` `cli_frozen.py` | `stray`; `refresh-frozen` |
+| `cli_app.py` `deskapp.py` `deskapp_win.py` `deskapp_install.py` `cli_autostart.py` `autostart_linux.py` | `app`: Linux window; `serve`, `autostart` |
+| `orchestrator.py` `orch_base.py` | facade: every `orch_*` name; `refuse_inside_worker`, `ledger_op` |
+| `orch_tasks.py` | lifecycle |
+| `orch_finish.py` `orch_trailers.py` `orch_incommit.py` | finish, abandon, teardown / trailers / `--in` |
+| `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine` |
+| `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
+| `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
+| `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` | ledger review, `problem`; `review` |
+| `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
+| `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
+| `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |
+| `boardserver.py` `proctree.py` `procenv.py` | `ensure_server`; tree kill, env |
+| `bootinfo.py` `health.py` `recover.py` `recover_jobs.py` | boot, memory, holds, lost jobs |
+| `stopall.py` `stopall_parts.py` `stopall_vms.py` `stopall_bg.py` `stopall_safe.py` `cli_stopall.py` `launchlog.py` `pause.py` `pause_back.py` `pause_step.py` `pause_ollama.py` `cli_pause.py` | stop, pause |
+| `worktree.py` `graphserver.py` | git: commit, merge, backups; board server |
+| `ptyhost.py` `ptymodes.py` `termws.py` `termframe.py` | PTY host, DEC modes, WebSocket, last frame |
+| `termsess.py` `termctx.py` `termrestart.py` `termctxrestart.py` `ctxsched.py` `termscan.py` `termhook.py` `termask.py` `termhandoff.py` `termwait.py` `termnotify.py` `ntfy.py` `keepawake.py` `termidle.py` `termpoll.py` | panes, poll |
+| `termrecord.py` `termrestore.py` `termclose.py` | restore; close |
+| `webterm.py` `webterm_control.py` | `/api/term/*`, control |
+| `termauth.py` `termdevice.py` `webremote.py` `cli_remote.py` | login, cookies; phone |
+| `webapi.py` `webruns.py` `webcache.py` `webparts.py` `websums.py` `webread.py` `webusage.py` `webeureka.py` `webdelta.py` `webwriter.py` `webplans.py` `webplans_git.py` `mapfacts.py` `mapread.py` `webmachine.py` `machine_local.py` `machine_live.py` `webterm_machine.py` | board read API, CSP, runs.json parts |
+| `jobs.py` `jobtokens.py` `jobscan.py` `jobversion.py` | job dir, meta, spawn, `ps_snapshot`, stop/usage |
+| `traceon.py` `otlp.py` `otlp_metrics.py` `otlp_usage.py` `otlp_traces.py` `otlp_spans.py` `tracetree.py` | metrics, traces out; off |
+| `runner.py` | detached: `claude -p` / `beacon watch` child, `result.json` |
+| `stream.py` `digest.py` `view.py` | stream-json, digest, viewer |
+| `windows.py` | closes its Terminal windows |
+| `winstart.py` `winprofile.py` | opens them (nothing typed) / checks |
+| `eureka_store.py` `eureka_role.py` `eureka_analyze.py` `eureka_owner.py` `eureka_names.py` `req_titles.py` `req_plan.py` `req_live.py` | role gate, owner, names; REQ plan, sleeping worker |
+| `orch_goals.py` `orch_reqs.py` `orch_reqchain.py` `orch_ideas.py` `orch_reqtasks.py` `orch_reqitems.py` `orch_reqclose.py` `orch_reqbg.py` `reqbg_proc.py` `reqbg_bwrap.py` `reqbg_stopall.py` | goals, REQs, ideas, `req bg` |
+| `cli_goals.py` `cli_reqs.py` `cli_ideas.py` `cli_reqbg.py` `cli_parser_eureka.py` | CLI |
+| `eureka_pane.py` `eureka_guard.py` `eureka_launch.py` `webterm_eureka.py` `webterm_eurekas.py` `eureka_ids.py` `eureka_sched.py` `eureka_release.py` `eureka_sleep.py` | API |
+| `overview_ids.py` `overview_pane.py` | Overview pane |
+| `contract.py` `rulepack.py` `cli_rules.py` | worker text; rules per role (`orchestrator_rules/src/`) |
+| `termlaunch.py` | `pane_command`: 0 shell, 1-6 claude, 7 Eureka |
+| `termrepos.py` `termrename.py` `termalias.py` `termproject.py` `termdelete.py` `termguard.py` `termforget.py` `cli_repo.py` | repos, pane data |
+| `cli_watch.py` `watch_cursor.py` `watch_round.py` `cli_orch.py` `orch_ident.py` `orch_comm.py` `orch_aware.py` `orch_headsup.py` `overview_relay.py` | talk |
+| `mergeq.py` `mergeq_patch.py` `mergeq_run.py` `mergeq_yield.py` `orch_merge.py` `cli_merge.py` | queue: git, run, yield |
+| `ab_experiment.py` `cli_ab.py` `handoff_wrap.py` | `docs/ab-experiment.md`; handoff |
+| `config.py` `siblings.py` `billing.py` | defaults, `~/.ccbridge/config.json`, `CCBRIDGE_*` env |
+| `ccbridge-mast` / `ccbridge-tokaudit` | plugin repos beside it; API v1 via `ext.py` |
+| `localmodel.py` | `--model local`: loopback only |
+| `small_path.py` | `task new --small` |
+| `untrusted.py` | who needs Mast; fail-closed gates |
+| `worker_sandbox.py` `leanstart.py` `labcheck.py` | worker settings; deny; what a role leaves out; labhand |
+| `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
+| `harness.py` | wired files, test snapshots |
+| `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
+| `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
+| `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `boardfacts.py` `plan_notice.py` | Home's facts; notices |
+| `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
+| `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |
+| `tests/` | fakes, tests |
+| `docs/LESSONS.md` | traps: read before tests |

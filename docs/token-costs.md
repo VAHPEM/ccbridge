@@ -124,4 +124,23 @@ changed nothing in the probe (26,093 both ways); it is set to pin the deferral (
 for a conversation that ran without it, and `true` overrides that).
 
 **For a later docs task** (out of this task's scope): README's worker / config sections (`worker_mcp_trim`,
-`worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, CLAUDE.md's `runner.py` row.
+`worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, the `runner.py` row of the file map (now `docs/MAP.md`).
+
+## Lean starts of orchestrator panes
+
+With config `lean_starts` (default true), Terminal panes 1-6 and Eureka start with `syncClaudeAiSkills: false`,
+`syncClaudeAiPlugins: false`, `disableBundledSkills: true` and these tools denied: Workflow, NotebookEdit, CronCreate,
+CronDelete, CronList, ScheduleWakeup, RemoteTrigger, SavePlugin, EnterWorktree, ExitWorktree, PushNotification
+(`ccbridge/leanstart.py`).
+
+Before, read from the transcript of a real pane started 2026-12-25 at 15:12 with only the two sync settings (sizes in
+characters before its first answer): list of bundled skills 11,357, list of agents 5,144, CLAUDE.md 12,219 (another
+task shrinks it). First request: **50,937 tokens**.
+
+A real pane's first request after this change: measured by the orchestrator.
+
+## Characters per token of the rule texts
+
+About 2.7, not 4. Measured 2026-12-25 in a sonnet session: the usage of the request after reading a whole rule file, minus
+the request before and its output. `80-eureka.md` (9,045 characters) added 3,539 tokens (2.6), `30-supervise.md` (6,634)
+added 2,421 (2.7). Both sums hold the message framing, and the first a path rule of about 500 characters (2.7 with it).

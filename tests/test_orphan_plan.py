@@ -8,6 +8,8 @@ import time
 
 import pytest
 
+from store_both import BOTH, book, setting
+
 from ccbridge import cli, config, orch_base, orch_board, orch_comm, orch_ident, orch_owner, proctree, tasks
 
 H = 3600.0
@@ -32,8 +34,8 @@ accepted
 """
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
+@pytest.fixture(params=BOTH)
+def home(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "ccb"))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR, orch_ident.ENV):
         monkeypatch.delenv(v, raising=False)
@@ -45,7 +47,8 @@ def home(tmp_path, monkeypatch):
     orch_ident.forget()
     (tmp_path / "repoA").mkdir()
     (tmp_path / "repoB").mkdir()
-    yield tmp_path
+    with setting(request.param, tmp_path / "ccb"):
+        yield tmp_path
     orch_ident.forget()
 
 
@@ -53,7 +56,7 @@ def plan(home, owner="app:old", repo="repoA", decisions=None, title="split mast 
     t = tasks.new_task(title, mode="plan", repo=str(home / repo), workdir=str(home / repo), status="active",
                        owner=owner)
     if decisions is not None:
-        t.p("decisions.md").write_text(decisions, encoding="utf-8")
+        book(t, decisions)
     return t
 
 

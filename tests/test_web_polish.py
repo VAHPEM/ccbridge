@@ -8,7 +8,6 @@ import unittest
 from chrome_page import CHROME, WEB, measure
 from eureka_page_js import PJS
 from test_web_board import NODE, read
-from test_web_eureka_tab import EJS
 from test_web_plans_page import PlansPage
 from test_web_terminal import run_node
 
@@ -108,14 +107,6 @@ class Locked(unittest.TestCase):
           return [txt(box.byClass("tcmd")[0]), box.findAll((e) => e.tagName === "BUTTON").map(txt), txt(box)];""" % json.dumps(OPEN))
         self.assertEqual(got[:2], [OPEN, ["Copy"]])
         self.assertIn("this computer", got[2])
-
-    def test_polish_locked_eureka_tab_has_the_command_and_copy(self):
-        got = run_node(EJS + """
-          const t = await boot([], {locked: true});
-          await t.go("#/eureka"); await H.settle();
-          const box = t.page().byClass("tlocked")[0];
-          return [txt(box.byClass("tcmd")[0]), box.findAll((e) => e.tagName === "BUTTON").map(txt)];""")
-        self.assertEqual(got, ["ccbridge term open", ["Copy"]])
 
 
 if __name__ == "__main__":

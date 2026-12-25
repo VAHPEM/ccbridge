@@ -23,11 +23,12 @@ class TokenDiscipline(unittest.TestCase):
 
     def test_token_discipline_in_beacon_prompt(self):
         text = contract.beacon_prompt("t9", "the spec", note="a note")
-        self.assertIn(norm(contract.BEACON_TOKEN_RULES), norm(text))
-        # before the spec, so a spec cut at the limit never cuts the rules
-        self.assertLess(text.index("Token discipline"), text.index("# Task specification"))
-        long = contract.beacon_prompt("t9", "x" * 50000, limit=100)
-        self.assertIn(norm(contract.BEACON_TOKEN_RULES), norm(long))
+        rules = ("Read files by line range after `rg -n`", "send long output to a file", "At a third of your context window",
+                 "end at a checkpoint", "never the whole suite: it runs once, before the merge")
+        long = norm(contract.beacon_prompt("t9", "x" * 50000, limit=100))
+        for rule in rules:          # before the spec, so a spec cut at the limit never cuts the rules
+            self.assertLess(norm(text).index(rule), norm(text).index("# Task specification"))
+            self.assertIn(rule, long)
 
     def test_token_discipline_runner_passes_it(self):
         # the runner appends this very text (--append-system-prompt) to every single job

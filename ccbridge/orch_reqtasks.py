@@ -304,9 +304,9 @@ def release_waiting(cfg, only_req=None) -> list:
 
 def caller():
     """(role, repo) of this process: `eureka_role.caller_role()` (its owner as `.owner`; role "eureka?": a Eureka
-    owning nothing), skipped (factory) while no Eureka pane host lives."""
+    owning nothing), skipped (factory) while surely no Eureka pane host lives."""
     from . import eureka_role
-    if not eureka_role.eureka_alive():
+    if not eureka_role.may_be_under_one():
         return eureka_role.with_owner(("factory", None), None)
     return eureka_role.caller_role()
 

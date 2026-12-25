@@ -1,0 +1,138 @@
+# -*- coding: utf-8 -*-
+"""What belongs to a task or plan beside its own row, in the store (docs/design/STORE.md 2, 2.3; step 5a; the rules: `store_tasks`): a plan's
+decision markers, review_need's record, a review's findings, what waits for a person, hidden tasks.
+
+A `needs-ve` row names its task and plan and no person: it belongs to whoever owns the plan when it is read, so it goes along with
+`plan give`, and only that person closes it (`check_done`). For step 5b: `hide` / `show`; not called yet, also not for a first start that
+was refused (`orch_reqtasks.first_start`)."""
+import copy
+import secrets
+
+from . import store, store_people, store_tasks
+from .store_spool import clean
+
+
+# --- a plan's decision markers -----------------------------------------------------------------------------------------
+def marks(t):
+    """{step: entry}: the last one of each step."""
+    if t.draft is not None:
+        return copy.deepcopy(t.draft["marks"])
+    got = store_tasks.rows("SELECT DISTINCT ON (step) step, doc FROM decisions WHERE task_id = %(id)s ORDER BY step, rev DESC", {"id": t.id})
+    return {r["step"]: r["doc"] for r in got}
+
+
+def marked():
+    """{plan id: a hash of its markers}: another one when a marker is set; not their number, a restored database counts from an older one."""
+    return {r["task_id"]: r["sum"] for r in store_tasks.rows(
+        "SELECT task_id, md5(string_agg(step || ' ' || doc::text, ' ' ORDER BY rev)) AS sum FROM decisions GROUP BY task_id")}
+
+
+def put_marks(tx, tid, entries):
+    """Their rows, in the transaction `tx`."""
+    for step, e in entries.items():
+        tx.run("INSERT INTO decisions (task_id, step, kind, req_id, reason, actor, at, doc) VALUES (%(t)s, %(s)s, %(k)s, %(r)s, %(y)s, %(a)s, "
+               "%(at)s, %(d)s)", {"t": tid, "s": step, "k": e["kind"], "r": e["req"], "y": e["reason"], "a": tx._actor, "at": e["at"], "d": clean(e)})
+
+
+def mark(t, entries):
+    """Set {step: entry}. -> the entries they replace."""
+    if t.draft is not None:
+        old = {s: t.draft["marks"].get(s) for s in entries}
+        t.draft["marks"].update(entries)
+        return old
+    with store_tasks.transaction() as tx:
+        row, have = store_tasks.locked_row(t), marks(t)
+        put_marks(tx, t.id, entries)
+        store_tasks.event(tx, row, "system", f"{row['title']}: decided " + ", ".join(f"{s} {e['req'] or e['kind']}" for s, e in entries.items()))
+    return {s: have.get(s) for s in entries}
+
+
+# --- reviews -----------------------------------------------------------------------------------------------------------
+def need(t):
+    """review_need's record of the task ({} without one)."""
+    got = store_tasks.rows("SELECT doc -> 'review_need' AS need FROM tasks WHERE id = %(id)s", {"id": t.id})
+    return (got[0]["need"] if got else None) or {}
+
+
+def set_need(t, rec):
+    with store_tasks.transaction() as tx:
+        row = store_tasks.locked_row(t)
+        if row["doc"].get(store_tasks.NEED) == rec:
+            return
+        tx.run("UPDATE tasks SET doc = doc || %(d)s::jsonb, version = version + 1, updated = now() WHERE id = %(id)s",
+               {"d": {store_tasks.NEED: clean(rec)}, "id": t.id})
+        store_tasks.event(tx, row, "system", f"{row['title']}: its tree was measured for a review", from_role="ccbridge")
+
+
+def finding(t, rev, f, res):
+    """A finding `f` of review `rev` and what became of it, for lists; its event is written the first time. The file stays the original."""
+    state = "problem" if res.startswith("P") else res.partition(":")[0].partition(" (")[0]
+    with store_tasks.transaction() as tx:
+        row = store_tasks.locked_row(t)
+        new = tx.one("INSERT INTO findings (review_id, id, task_id, severity, state, title, doc) VALUES (%(r)s, %(i)s, %(t)s, %(v)s, %(s)s, %(n)s, "
+                     "%(d)s) ON CONFLICT (review_id, id) DO UPDATE SET state = excluded.state, doc = excluded.doc RETURNING xmax = 0 AS fresh",
+                     {"r": rev.id, "i": f["id"], "t": t.id, "v": f.get("severity"), "s": state, "n": store_tasks.line(f.get("title") or ""),
+                      "d": clean(dict(f, result=res))})
+        if new["fresh"]:
+            store_tasks.event(tx, row, "finding", f"{f['id']} ({f.get('severity')}): {f.get('title')}", from_role="reviewer", to_role="builder", trust="worker")
+
+
+# --- what waits for a person -------------------------------------------------------------------------------------------
+def ask(t, question):
+    """`Task.ask_ve`: the open `needs-ve` row of this task is closed; a `question` opens a new one."""
+    with store_tasks.transaction() as tx:
+        row = store_tasks.locked_row(t)
+        tx.run("UPDATE events SET closed_at = now(), closed_by = %(by)s WHERE closed_at IS NULL AND kind = 'needs-ve' AND task_id = %(id)s "
+               "AND ref LIKE 'ask:%%'", {"by": tx._actor, "id": t.id})
+        if question:
+            store_tasks.event(tx, row, "needs-ve", question, to_role="ve", trust="orchestrator", person=None, ref="ask:" + secrets.token_hex(16))
+
+
+def check_done(tx, ident):
+    """For `log --done` (`store_intake.done`), first in its transaction (the task's row, then the line's, as `ask` locks them): an open line
+    about a plan or task is closed only by the person it belongs to now; one that names neither, by anybody. The question of `task ask-ve`
+    leaves its task's document too."""
+    look = "SELECT coalesce(task_id, plan_id) AS about, ref FROM events WHERE id = %(id)s AND kind = 'needs-ve' AND closed_at IS NULL"
+    e = tx.one(look, {"id": ident})
+    row = tx.one("SELECT t.id, t.kind, t.title, t.plan_id, t.repo, t.person, t.doc ? 'needs_ve' AS asked, p.name FROM tasks t JOIN people p "
+                 "ON p.id = t.person WHERE t.id = %(id)s FOR NO KEY UPDATE OF t", {"id": e["about"]}) if e and e["about"] else None
+    if row is None or tx.one(look, {"id": ident}) is None:                  # closed while this one waited: nothing is left to do
+        return
+    me = store_people.me(tx)
+    if row["person"] != me:
+        raise store.StoreError(f"that line is about {row['id']}, which is {row['name']}'s: only {row['name']} closes it; nothing was changed")
+    if row["asked"] and (e["ref"] or "").startswith("ask:"):
+        tx.run("UPDATE tasks SET doc = doc - 'needs_ve', version = version + 1, updated = now() WHERE id = %(id)s", {"id": row["id"]})
+        store_tasks.event(tx, row, "system", f"{row['title']}: needs_ve changed", from_role="ve", person=me)
+
+
+# --- what a poll asks -------------------------------------------------------------------------------------------------
+def stamp(t):
+    """Changes with the document and with the decisions book: what the files' times said."""
+    got = store_tasks.rows("SELECT version, (SELECT max(id) FROM notes WHERE owner = t.id AND book = 'decisions') AS note FROM tasks t WHERE id = %(id)s",
+               {"id": t.id})
+    return (got[0]["version"], got[0]["note"] or 0) if got else (0, 0)
+
+
+def logged_at(t):
+    """When the decisions book got its last entry (epoch), 0.0 without one."""
+    got = store_tasks.rows("SELECT extract(epoch FROM max(at))::float8 AS at FROM notes WHERE owner = %(id)s AND book = 'decisions'", {"id": t.id})
+    return got[0]["at"] or 0.0
+
+
+# --- for step 5b -------------------------------------------------------------------------------------------------------
+def hide(t, why):
+    """Off every list; the rows stay. `why`: 'forgotten' or 'start undone'."""
+    with store_tasks.transaction() as tx:
+        row = store_tasks.locked_row(t)
+        tx.run("UPDATE tasks SET hidden_at = now(), hidden_why = %(why)s, version = version + 1, updated = now() WHERE id = %(id)s "
+               "AND hidden_at IS NULL", {"id": t.id, "why": why})
+        store_tasks.event(tx, row, "system", f"{row['title']}: hidden ({why})")
+
+
+def show(t):
+    """Back on the lists."""
+    with store_tasks.transaction() as tx:
+        row = store_tasks.locked_row(t)
+        tx.run("UPDATE tasks SET hidden_at = NULL, hidden_why = NULL, version = version + 1, updated = now() WHERE id = %(id)s", {"id": t.id})
+        store_tasks.event(tx, row, "system", f"{row['title']}: shown again")

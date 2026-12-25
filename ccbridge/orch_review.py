@@ -11,7 +11,7 @@ import re
 import shlex
 import shutil
 
-from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, rulepack, tasks
+from . import box, config, jobs, ledgerio, localmodel, review_check, review_need, review_snap, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 from .orch_finish import droppings_in, finish_task
 from .orch_problems import _norm, _state, add_problem, set_verify
@@ -21,31 +21,6 @@ DEMO_TIMEOUT = 600          # seconds one demo may run in `review apply` (its pr
 RSYNC = "rsync -a --exclude .claude --exclude .mcp.json --exclude .git"
 CHECKER = os.path.abspath(review_check.__file__)
 CANDIDATE = '"${BEACON_CANDIDATE:-$PWD}"'
-
-CONTRACT_TEXT = """## Findings contract (`ccbridge review apply` reads exactly these files; anything else is refused)
-- `review/SUMMARY.md`: every finding (or "no findings") and what you checked.
-- `review/findings.json`: a JSON list, `[]` when there are no findings, else one object per finding:
-  `{"id": "F1", "severity": "high|medium|low", "title": "...", "where": "file:line", "demo": "F1_demo.sh",
-  "tests": ["tests/x.py::name", ...]}`. `tests`: the tests that must pass once it is fixed (existing or ones the
-  fix must add; `[]` when none); ids F1, F2, ... in order.
-- `review/F<n>.md`: what is wrong, where (`file:line`), severity, why it matters, how to fix it.
-- `review/F<n>_demo.sh` (executable): hermetic (temp dirs, `HOME` / `CCBRIDGE_HOME` pointing at temp dirs, fakes;
-  never the real `~/.ccbridge`, `~/beacon-runs` or any real repo), takes the tree to test as `$1` (default
-  `review/tree`), finds its own helper files from `$(dirname "$0")` (it is run from a copy of `review/` in another
-  folder), prints a line starting with `DEFECT` (details may follow) and exits 0 while the defect exists,
-  prints `FIXED` and exits 1 once it is fixed.
-  It must print that line on the implementer's tree today: `review apply` runs it with a throw-away copy of that tree
-  as `$1` (the rsync excludes above; `git init` it if needed) and only such a line becomes a problem."""
-
-# The rules of a review, for a reviewer without a pack (which holds them): in its spec, else added at the job's start.
-RULES_TEXT = f"""\
-Run only these and the existing tests of every changed file, in your copy; never the whole suite.
-
-{CONTRACT_TEXT}
-
-## Constraints
-Do not commit; never push; do not edit the implementer's worktree or its repo checkout. Never open the \
-board's Terminal tab. You may propose problems (`propose_problem`): they wait for the orchestrator."""
 
 CHECKLIST = """# Independent review
 - [ ] P1: review/SUMMARY.md lists every finding (or says "no findings") and what was checked
@@ -96,7 +71,7 @@ def _scope(impl, base="", since=None):
 
 
 def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
-    """The review task's spec: the facts, and RULES_TEXT without a `reviewer` pack (gone at a start: `missing_rules`)."""
+    """The review task's spec: the facts of this one review (its rules: the `reviewer` pack)."""
     d, wd = impl.data, impl.data["workdir"]
     tl = " ".join(tests) if tests else "(none named: find them with `grep -rl` of the changed files' names in tests/)"
     return "\n".join([
@@ -113,13 +88,7 @@ def review_spec(impl, focus="", tests=(), base="", since=None, spec=None):
         "## Focus", (focus or "").strip() or "Correctness bugs against the implementer's spec: edge cases, refusals "
         "that change something, lost work, races, invariants of the project's CLAUDE.md, tests that pass without "
         "the change, 3.9 compatibility.", "",
-        f"## Related tests\n{tl}", *([] if rulepack.pack("reviewer") else [RULES_TEXT]), ""])
-
-
-def missing_rules(spec):
-    """What `contract.beacon_prompt` adds after `spec` for a reviewer without a pack; "" when the spec has the rules."""
-    has = any(line.startswith("## Findings contract (") for line in (spec or "").splitlines())
-    return "" if has else "\n\n## Rules of this review (\"these\": the related tests above)\n" + RULES_TEXT
+        f"## Related tests\n{tl}", ""])
 
 
 def stable_checker():
@@ -158,7 +127,7 @@ def review_new(cfg, impl, focus="", tests=(), model="", window=True, base="", si
     if since:
         since["path"] = impl.p("reviews") / rid / "pre" / f"since-{since['rev']}.patch"
     spec = review_spec(impl, focus, tests, base, since and dict(since, patch=since["path"]),
-                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) else None)      # the box shows no other task's dossier
+                       spec=impl.p("reviews") / rid / "pre" / "spec.md" if box.on(cfg) or tasks.on() else None)     # no path to it: the box, the store
     try:        # REQ-20: the implementer's pre-review state, before the review job starts
         review_snap.take(impl, rid, spec, droppings_in(cfg, d["workdir"]))
         if since:
@@ -287,8 +256,7 @@ def _check_pair(impl, rev, skips):
         raise OrchestratorError("refused: a task cannot review itself")
     of = rev.data.get("review_of")
     if not of:
-        raise OrchestratorError(f"refused: {rev.id} is not a review task (no review_of; `ccbridge review new "
-                                f"{impl.id}` starts one); nothing was changed")
+        raise OrchestratorError(f"refused: {rev.id} is not a review task (no review_of; `ccbridge review new {impl.id}` starts one); nothing was changed")
     if of != impl.id:
         raise OrchestratorError(f"refused: {rev.id} reviews {of}, not {impl.id}; nothing was changed")
     if rev.status() == "running":
@@ -313,8 +281,7 @@ def review_apply(cfg, impl, rev, skips=None, window=True):
         raise OrchestratorError(f"refused: no review folder of {rev.id} ({src or 'it has no working directory'})")
     found, errs = review_check.check(src)
     if errs:
-        raise OrchestratorError(f"refused: {src} breaks the findings contract; nothing was changed:\n  "
-                                + "\n  ".join(errs))
+        raise OrchestratorError(f"refused: {src} breaks the findings contract; nothing was changed:\n  " + "\n  ".join(errs))
     unknown = sorted(set(skips) - {f["id"] for f in found})
     if unknown:
         raise OrchestratorError(f"refused: --skip {', '.join(unknown)}: no such finding in {rev.id}; nothing was changed")
@@ -353,16 +320,16 @@ def _apply(cfg, impl, rev, src, dest, found, skips, window):
                 res, line = pid, f"{fid}: DEFECT -> {pid} {head}" + (f" ({note})" if note else "") + (f" [demo: {said}]" if said != "DEFECT" else "")
                 if live:
                     added.append(pid)
-        _record(impl, rev, fid, res)
+        _record(impl, rev, f, res)
         new.append((f, res))
         out.append(line)
     if new:
         n = _round_no(impl.read("spec.md"))
-        impl.append("spec.md", _round_text(n, rev, dest, tree, new))
-        _record(impl, rev, None, None, round_no=n)
-        impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new),
-                          f"independent review {rev.id}")
-        out.append(f"## Round {n} appended to {impl.p('spec.md')}")
+        with tasks.together([impl]):
+            impl.append("spec.md", _round_text(n, rev, dest, tree, new))
+            _record(impl, rev, None, None, round_no=n)
+            impl.log_decision("review apply", rev.id, f"Round {n}: " + "; ".join(f"{f['id']} {res}" for f, res in new), f"independent review {rev.id}")
+        out.append(f"## Round {n} appended to {impl.where('spec.md')}")
     elif found and not failed:
         out.append(f"{rev.id}: every finding was already applied; no new round")
     return _after(cfg, impl, rev, out, added, failed, n if new else None, window)
@@ -401,14 +368,17 @@ def _add(cfg, impl, head, rat, verify, why):
     return p["id"], note, live
 
 
-def _record(impl, rev, fid, res, round_no=None):
+def _record(impl, rev, f, res, round_no=None):
     def change(d):
         r = d.setdefault("reviews", {}).setdefault(rev.id, {})
-        if fid:
-            r.setdefault("findings", {})[fid] = res
+        if f:
+            r.setdefault("findings", {})[f["id"]] = res
         if round_no:
             r["round"] = round_no
-    impl.update(change)
+    with tasks.together([impl]):
+        impl.update(change)
+        if f:
+            impl.finding(rev, f, res)
 
 
 def _round_text(n, rev, dest, tree, new):
@@ -427,7 +397,7 @@ def _after(cfg, impl, rev, out, added, failed, n, window):
     nxt = []
     if added:
         note = (f"Round {n}: the independent review {rev.id} added {', '.join(added)}. Read `## Round {n}` in "
-                f"{impl.p('spec.md')}; each verify runs the review's demo (it must print FIXED) and the named tests.")
+                f"{'your spec' if tasks.on() else impl.p('spec.md')}; each verify runs the review's demo (it must print FIXED) and the named tests.")
         if impl.status() == "running":
             out.append(f"{impl.id} is running: its worker sees {', '.join(added)} in its ledger")
         else:
@@ -442,8 +412,7 @@ def _after(cfg, impl, rev, out, added, failed, n, window):
         except OrchestratorError as e:
             nxt.append(f"`ccbridge task finish {rev.id} --no-commit` ({' '.join(str(e).split())[:300]})")
     if failed:
-        nxt.append(f"retry {', '.join(failed)}: `ccbridge review apply {impl.id} --review {rev.id}` (applied ones "
-                   "are kept)")
+        nxt.append(f"retry {', '.join(failed)}: `ccbridge review apply {impl.id} --review {rev.id}` (applied ones are kept)")
     if nxt:
         raise OperationFailed("\n".join(out + ["next: " + x for x in nxt]))
     return out + [f"next: wait for {impl.id} (`ccbridge tick --wait`), then verify its new problems" if added

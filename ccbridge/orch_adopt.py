@@ -7,10 +7,11 @@ import re
 import time
 
 from . import config, jobs, orch_comm, orch_ident, tasks
-from .orch_base import OrchestratorError, refuse_inside_worker
+from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 
 NEXT_MAX = 300
 HIST_MAX = 5
+MOVING = "moving.json"          # a handoff's move while it is under way (`move`, `finish`)
 # C0, DEL, C1; bidi marks / embeddings / overrides / isolates, zero-width and BOM (they reorder or hide text);
 # line / paragraph separators (a space); lone surrogates (would break the UTF-8 write)
 _CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\ud800-\udfff]")
@@ -111,6 +112,116 @@ def after(args):
 
 
 # --- adopt --------------------------------------------------------------------------------------------------------
+def _unlink(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass                            # `finish` finds nothing left to do
+
+
+def moving():
+    """The handoff's move that was cut off (or is under way): {ts, why, boot, rows [[plan id, old, new, offer ts]]}."""
+    j = jobs.read_json(orch_comm.root() / MOVING, None)
+    return j if isinstance(j, dict) else None
+
+
+def _moved_by(d, new, ts):
+    """Does the dossier `d` carry the record of the move to `new` at `ts`?"""
+    return d.get("owner") == new and (d.get("adopted") or {}).get("ts") == ts
+
+
+def finish(last):
+    """Under adopt.lock, before anything else moves: end a handoff's move that a kill cut off. Anything written, a plan
+    or one of its tasks (closed by now too), makes it begun: from then on it goes forward, messages included; with
+    nothing written the note is dropped. A plan that is not taken any more (offer replaced, another owner, closed) gets
+    its written tasks back after the other plans are written (until then they show that the move had begun) and before
+    the messages, which have no undo. -> (sets as `move`, its why)."""
+    j = moving()
+    if j is None:
+        return [], ""
+    rows, back, begun, every = [], [], False, tasks.all_tasks()
+    for pid, old, new, offer in j["rows"]:
+        p = tasks.Task(config.tasks_dir() / pid)
+        d = p.data
+        if not d:
+            continue
+        is_new = _moved_by(d, new, j["ts"])
+        wrote = [t for t in every if _own().plan_id_of(t.data) == pid and _moved_by(t.data, new, j["ts"])]
+        begun = begun or is_new or bool(wrote)
+        if p.status() not in tasks.FINAL and (is_new or (_own().derived_owner(p)[0] == old
+                                                         and (d.get("handoff") or {}).get("ts") == offer)):
+            rows.append((p, old, new))
+        elif not is_new:
+            back += [(t, p) for t in wrote]
+
+    def give_back(undo):
+        for t, p in back:
+            was = {k: t.data.get(k) for k in ("owner", "adopted")}
+            undo.append(lambda t=t, was=was: t.update(**was))       # a later failure: they show the move again
+            t.update(owner=_own().derived_owner(p)[0], adopted=p.data.get("adopted"))
+    if not (begun and rows):
+        give_back([])
+        _unlink(orch_comm.root() / MOVING)
+        return [], ""
+    sets = move(rows, j["why"], j["boot"], lambda s, undo: (give_back(undo), last(s, undo)), resume=j["ts"])[1]
+    return sets, j["why"]
+
+
+def move(rows, why, boot=None, last=None, resume=None):
+    """The one ownership move, under adopt.lock: `rows` [(plan, old owner, new owner)], each plan with its open tasks /
+    reviews, whole or not at all: any error puts every dossier back, then is raised. A plan's tasks are written before
+    the plan: after a kill in between it is still its old owner's, and `finish` moves the rest. `last(sets, undo)`:
+    a handoff's messages, the final step; such a move is noted in `MOVING` until it is whole, and `finish` (`resume`: its
+    ts) ends one that was killed. -> (ts, sets [(plan, old, new, its members)])."""
+    ts, undo, note = resume or jobs.now_iso(), [], orch_comm._dir() / MOVING
+    sets = [(p, old, new, plan_members(p)) for p, old, new in rows]
+    if last and not resume:
+        jobs.write_json(note, {"ts": ts, "why": why, "boot": boot, "rows": [
+            [p.id, old, new, (p.data.get("handoff") or {}).get("ts")] for p, old, new in rows]})
+
+    def put(t, **fields):               # one task lock at a time
+        was = t.data
+
+        def back(d):
+            for k in fields:
+                d.pop(k, None)
+                if k in was:
+                    d[k] = was[k]
+        undo.append(lambda: t.update(back))
+        t.update(**fields)
+    try:
+        with tasks.together([x for p, _o, _n, members in sets for x in (p, *members)], undo):     # store on: all or nothing by itself
+            for p, old, new, members in sets:
+                if resume and p.data.get("owner") == new:
+                    continue                # written before the kill
+                rec = {"by": new, "from": old, "ts": ts, "why": why, "boot": boot}
+                for t in members:
+                    put(t, owner=new, adopted=rec)
+                more, h = {}, p.data.get("handoff")
+                if last:                    # a handoff: who gave it to whom (`board`), and its offer is used up
+                    more["handed"] = (list(p.data.get("handed") or ()) + [{"from": old, "to": new, "ts": ts}])[-HIST_MAX:]
+                    more.update({"handoff": dict(h, done=ts)} if isinstance(h, dict) else {})
+                put(p, owner=new, owner_source="adopt", adopted=rec, owner_prev=old, **more)
+        if last:
+            last(sets, undo)
+    except BaseException as e:          # Ctrl-C too
+        left = 0
+        for u in reversed(undo):
+            try:
+                u()
+            except Exception:  # noqa: BLE001 - put back what can be
+                left += 1
+        if left:
+            raise OperationFailed(f"the move failed ({type(e).__name__}: {e}) and {left} file(s) could not be put back: "
+                                  "run the same command again, it moves the rest")
+        if last and not resume:
+            _unlink(note)
+        raise
+    if last:
+        _unlink(note)
+    return ts, sets
+
+
 def _belongs(me, my_repo, repo):
     """Does `me` orchestrate `repo` (a realpath)? A pane: its repo. An app: `orch status --repo` declared it, or it
     owns an open dossier there. -> how, or None."""
@@ -139,14 +250,21 @@ def adopt(plan_ref, why, now=None):
         raise OrchestratorError(f"refused: an adopt needs an orchestrator identity; {orch_ident.HOW}")
     p = plan_of(plan_ref)
     before = p.data.get("adopted")
+    from . import orch_give
     own, cfg = _own(), config.load()
     d0 = orch_comm._dir()
     with jobs.locked(d0 / "adopt.lock"):
+        ended = [s for s in orch_give.finish()[0] if s[2] == me]
+        if any(s[0].id == p.id for s in ended):
+            return orch_give.adopted(ended, me)         # the rest of a handoff's move that was killed
         d = p.data
         a = d.get("adopted")
         if a != before and isinstance(a, dict):
             raise OrchestratorError(f"refused: {p.id} was adopted by {a.get('by')} at {a.get('ts')} "
                                     "(you lost the race)")
+        rows = orch_give.offered(p, me)         # `plan handoff --mine` started this pane for it: all its plans, now
+        if rows:
+            return orch_give.accept(rows, me, why)
         t_now = time.time() if now is None else now
         boot = own.boot_ts()
         yes, how = own.orphaned(p, t_now, boot, cfg)
@@ -156,20 +274,14 @@ def adopt(plan_ref, why, now=None):
         if not yes:
             if isinstance(a, dict) and a.get("by") == old:
                 raise OrchestratorError(f"refused: {p.id} was adopted by {old} at {a.get('ts')} ({how})")
-            raise OrchestratorError(f"refused: {p.id} is owned by {old} ({how})")
+            raise OrchestratorError(f"refused: {p.id} is owned by {old} ({how})" + orch_give.void(p, me))
         repo = os.path.realpath(d.get("repo") or d.get("workdir") or "")
         by = _belongs(me, my_repo, repo)
         if not by:
             raise OrchestratorError(f"refused: {me} is no orchestrator of {repo}, the repo of plan {p.id} (a pane of "
                                     f"that repo, `ccbridge orch status --repo {repo}`, or an open task there)")
-        ts = jobs.now_iso()
-        rec = {"by": me, "from": old, "ts": ts, "why": why, "boot": boot}
-        members = plan_members(p)
-        p.update(owner=me, owner_source="adopt", adopted=rec, owner_prev=old)
-        moved = []
-        for t in members:                       # one task lock at a time, after the plan's
-            t.update(owner=me, adopted=rec)
-            moved.append(f"{t.id} ({t.status()})")
+        ts, sets = move([(p, old, me)], why, boot)
+        moved = [f"{t.id} ({t.status()})" for t in sets[0][3]]
         p.log_decision("adopt", p.id, f"owner {old} -> {me} ({by}; was: {how})\ntasks: "
                        + (", ".join(moved) or "none"), why)
         orch_comm._update_status(me, last_seen=time.time())
@@ -243,6 +355,8 @@ def show_lines(plan_ref):
         lines.append(f"adopted by {a.get('by')} from {a.get('from')} at {a.get('ts')}: {a.get('why')}")
     yes, how = own.orphaned(p, time.time(), own.boot_ts(), config.load())
     lines.append(("ORPHAN: " if yes else "owner state: ") + how)
+    from . import orch_give
+    lines += orch_give.show_lines(p)
     lines.append(next_line(d))
     hist = [h for h in d.get("next_hist") or () if isinstance(h, dict)][:-1]
     lines += [f"  earlier ({h.get('by')}, {h.get('ts')}): \"{clean_text(h.get('text'))}\"" for h in hist[::-1]]

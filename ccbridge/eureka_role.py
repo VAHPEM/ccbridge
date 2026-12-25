@@ -10,7 +10,7 @@ Eureka the gate is fail-closed: a command not in its allow list is refused. Work
 `refuse_inside_worker` as before."""
 import os
 
-from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree
+from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree, watch_round
 from .orch_base import OrchestratorError
 
 # Factory: everything but Eureka's own REQ transitions
@@ -96,7 +96,16 @@ def _pane_role_owner(d):
 
 def eureka_alive():
     """A live pane host that is (or cannot be told from) an Eureka pane: a glob of pane states, no process snapshot."""
-    return any(_pane_role(d)[0] != "factory" for d, _t, _s in orch_base._known_pane_hosts().values())
+    return any(_maybe_eureka(d) for d, _t, _s in orch_base._known_pane_hosts().values())
+
+
+def _maybe_eureka(d):
+    return _pane_role(d)[0] != "factory"
+
+
+def may_be_under_one():
+    """Is `caller_role` worth a look: an Eureka pane host lives, or one may (a failed `ps`: unknown is not "none")."""
+    return eureka_alive() or bool(orch_base.perhaps_above(_maybe_eureka))
 
 
 def caller_role(snapshot=None):
@@ -108,13 +117,13 @@ def caller_role(snapshot=None):
 def caller_role_owner(snapshot=None):
     """-> ("eureka", repo realpath, owner) under a live Eureka pane host (owner None = the shared Eureka);
     ("factory", None, None) under no pane host or a Claude / shell pane's; ("eureka?", None, None) when the host
-    maps to >= 2 dirs or to a dir that cannot be told: a Eureka owning nothing (reads and `log` only)."""
-    tag = orch_base.pane_host_ancestor(snapshot)
-    if not tag:
-        return "factory", None, None
-    dirs = [d for d, t, _start in orch_base._known_pane_hosts().values() if t == tag]
-    if not dirs:
-        return "factory", None, None
+    maps to >= 2 dirs or to a dir that cannot be told, or when a failed look (`ps`) leaves open whether an Eureka's
+    host is above (`orch_base.perhaps_above`): a Eureka owning nothing (reads and `log` only)."""
+    with watch_round.one():                  # one look for all its questions
+        tag = orch_base.pane_host_ancestor(snapshot)
+        dirs = [d for d, t, _start in orch_base._known_pane_hosts().values() if t == tag] if tag else []
+        if not dirs:
+            return UNSURE if orch_base.perhaps_above(_maybe_eureka, snapshot) else "factory", None, None
     if len(dirs) > 1:
         return UNSURE, None, None
     role, repo, owner = _pane_role_owner(dirs[0])
@@ -130,7 +139,7 @@ def _role():
     if active():
         c = caller_role()
         return with_owner(tuple(c) + (True,), owner_of_role(c))
-    if eureka_alive():
+    if may_be_under_one():
         c = caller_role()
         if c[0] in EUREKAS:
             return with_owner(tuple(c) + (False,), owner_of_role(c))
@@ -212,12 +221,13 @@ OVERVIEW_OK = READS | ORCH_TALK | {"log", "overview", "plan priority"}
 
 def overview_caller() -> bool:
     """This process runs under the live Overview pane's PTY host (`overview_ids.caller`, ancestry only, never env).
-    One glob first: no live Overview pane host, no process snapshot."""
+    One glob first: no live Overview pane host, no process snapshot. A failed look that leaves it open: yes."""
     from . import overview_ids
-    hosts = orch_base._known_pane_hosts()
-    if not any(overview_ids.is_overview_dir(d) for d, _t, _s in hosts.values()):
-        return False
-    return overview_ids.caller() is True
+    with watch_round.one():
+        hosts = orch_base._known_pane_hosts()
+        if any(overview_ids.is_overview_dir(d) for d, _t, _s in hosts.values()) and overview_ids.caller() is True:
+            return True
+        return bool(orch_base.perhaps_above(overview_ids.is_overview_dir))
 
 
 def _refuse_overview(what):
@@ -255,12 +265,13 @@ def gate(args) -> None:
                 raise OrchestratorError(f"refused: task {t.id} is an Eureka task ({t.data.get('req')}): it finishes "
                                         "only with --no-commit")
         return
-    if what in READS or what == "log":       # log: the Log tab's files
+    if what in READS or what == "log":       # log: the log's files
         return
     if role == UNSURE:
         raise OrchestratorError(f"refused: `ccbridge {what}`: the pane host above this process is not known as a repo "
                                 "pane, Eureka or Overview pane by its dir name (or two pane dirs name that host), so "
-                                "it counts as a Eureka that owns nothing (reads and `log` only); deleting pane dirs "
+                                "it counts as a Eureka that owns nothing (reads and `log` only), or `ps` could not "
+                                "tell who calls (a busy machine: run it again); deleting pane dirs "
                                 "does not fix this: report it to the orchestrator")
     if what in ORCH_TALK:                    # orch: talk only
         return

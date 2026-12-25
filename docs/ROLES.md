@@ -1,17 +1,25 @@
 # Role texts
 
-Four short texts, one per role, in `ccbridge/orchestrator_rules/roles/`. Each reaches only its own role: none is a
-registered skill, so no other session sees even a description of it. Credits: `roles/SOURCES.md`.
+Every rule stands once in `ccbridge/orchestrator_rules/src/NN-<topic>.md`, as a block tagged with the roles ("nodes") and
+the step that need it. A session gets its role's **pack** at the start (the `always` blocks) and a **card** with the rules
+of one step when it reaches that step. Nobody reads another role's rules. Format, caps and code: `docs/ARCHITECTURE.md`,
+"Rule packs". Credits: `roles/SOURCES.md`.
 
-## Who gets which text, and how run 1 wires it
-The texts and `tests/test_role_texts.py` exist now. The wiring is the plan of run 1, done by later tasks of that run.
+## Who gets which text
 
-| role | file | who reads it | wiring in run 1 |
+| role | main files in `src/` | who reads it | how it arrives |
 |---|---|---|---|
-| reviewer | `reviewer.md` | a review task | the review specs point to it (code review, spec review, acceptance) |
-| orchestrator | `orchestrator.md` | orchestrator panes | a section of the plugin skill |
-| eureka | `eureka.md` | Eureka panes (parts 1, 3); the session that reads the web (part 2 only) | a pointer from `orchestrator_rules/eureka.md`; the reading session's prompt = part 2 + the ticket fields + `templates/<kind>.md` |
-| builder | `builder.md` | a worker that fixes a bug | the orchestrator's spec template for bug-fix tasks names it; loading by role is a later run |
+| orchestrator | `10-` to `55-`, `90-index.md` | an orchestrator pane | pack in its system prompt; cards printed by the step's command |
+| app | the same blocks, `14-app.md` instead of `12-pane.md` | an orchestrator in the app chat | `ccbridge rules show app`; cards likewise |
+| builder | `60-worker.md` | a worker of a task | pack in the session's system prompt; `ccbridge rules step bugfix` |
+| small | `60-worker.md` | the worker of a very small change (`task new --small` writes `"node": "small"` into task.json) | pack only |
+| reviewer | `60-worker.md`, `70-reviewer.md` | a review task | pack only; the task's spec holds the facts of that review |
+| eureka | `80-eureka.md` and the shared lab and task blocks | an Eureka pane | pack in its system prompt; cards |
+| reader | `85-reader.md` | the session that reads the web | pack only, with the ticket and `roles/templates/<kind>.md` |
+
+`ccbridge rules list` shows every block, `ccbridge rules show ROLE` and `ccbridge rules step STEP --node ROLE` print what a
+role gets, `ccbridge rules check` names every fault. Without a pack a session starts on a short built-in text and
+`ccbridge doctor` says FAIL.
 
 **One role, one wall inside it.** Eureka is the one door for a question: it looks here, then reads what is published, then
 tests, and stops at the first step that is enough. The session that reads the web gets untrusted text, so it is a session
@@ -23,9 +31,6 @@ list, empty folder, no MCP servers, no secrets in its environment), not only sta
 `templates/` holds one answer template per ticket kind: `landscape`, `constraints`, `component`, `build-pack`,
 `numbers`, `known-issue`. Their headings are an interface: the machine check of an answer looks for them, and so does the
 test. The label slot `[VERIFIED|CITED|ASSUMED]` stands for one of the three.
-
-The files are found like the other rules: by path beside the code (`Path(__file__).parent / "orchestrator_rules"`), from
-the checkout that `bin/ccbridge` runs. `pyproject.toml` lists no data files for `rules.md` either, so nothing was added.
 
 ## What went wrong without the text
 Past-run evidence, from `docs/LESSONS.md` (section titles in quotes). A part without evidence is a bet, to be settled by
@@ -44,5 +49,6 @@ Each text is measured with and without it on the same task set, both arms starte
 removed. Until then, no text here is known to help.
 
 ## Changing a text
-400-700 words, at most three `## ` parts, every numbered step ends on a "Done when" that can be checked. Add a rule only
-for a failure that was seen, and name it above. Leave out what the worker contract or `CLAUDE.md` already says.
+One rule per block, once, in whole sentences, inside the caps (`rulepack.PACK_MAX`, `CARD_MAX`); then `ccbridge rules check`.
+`always` only for what the role needs on every run. Add a rule only for a failure that was seen, and name it above. Leave out
+what beacon's worker rules or `CLAUDE.md` already say. `tests/test_rule_texts.py` pins the rules that must not get lost.

@@ -10,22 +10,82 @@ at once without their context mixing.
     checklist.md   the beacon checklist the run was created from
     decisions.md   append-only: every question / verification the orchestrator settled, and why
     progress.md    append-only: the orchestrator's notes at each check-in
+
+Config `store` "on": all of these are rows of PostgreSQL (`store_tasks`), behind the same methods; the folder keeps what stays a file.
 """
+import contextlib
 import json
 import math
 import os
 import re
+import shutil
+import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel
+from . import config, jobs, localmodel, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
 HELD = "held"        # created without a start (`create_task(start=False)`): no job, no queue place until `task continue`
 
 
+_switch = {"sig": None, "on": False}
+
+
+def on():
+    """Config `store` is "on". Asked at every read: once in a round (`watch_round`), else config.json is read again only when it changed.
+    One that cannot be loaded but says "on" is "on"; else it leaves the answer this process has: never "off" after "on", those writes would go to files."""
+    kept = watch_round.kept()
+    if kept is None:
+        return _on()
+    if "store" not in kept:
+        kept["store"] = _on()
+    return kept["store"]
+
+
+def _on():
+    p = config.path()
+    try:
+        st = os.stat(p)
+        sig = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        sig = (str(p),)
+    if _switch["sig"] != sig:
+        try:
+            now = config.load()["store"]
+        except SystemExit:              # a key of a newer ccbridge, a typo: no reason to end a process that only reads a task
+            from . import store
+            now = store.said(p)
+            if now == "on":             # switched on while this process runs: seen, and kept as the answer it has
+                config.GOOD[str(p)] = now
+            now = config.GOOD.get(str(p)) or now
+            if now is None:
+                raise
+        _switch.update(on=now == "on", sig=sig)
+    return _switch["on"]
+
+
+def _store():
+    from . import store_tasks           # the client is imported only when it connects
+    return store_tasks
+
+
+def store_plans():
+    """The module `store_plans`, loaded only with the store on."""
+    from . import store_plans as module
+    return module
+
+
+def together(ts=(), undo=None):
+    """Store on: everything the block does to tasks is one transaction, the rows of `ts` locked first; no subprocess in it. Off: nothing,
+    each write by itself, as ever."""
+    return _store().together(ts, undo) if on() else contextlib.nullcontext()
+
+
 class Task:
+    draft = None         # store on: a new task that is not saved yet (`save`)
+
     def __init__(self, path):
         self.dir = Path(path)
         self.id = self.dir.name
@@ -35,11 +95,21 @@ class Task:
 
     @property
     def data(self):
+        if on():
+            return _store().data(self)
         return jobs.read_json(self.p("task.json"), {}) or {}
+
+    @property
+    def data_now(self):
+        """`data` for a decision under the start lock (`resources.lock`): never from a round's look (`watch_round`)."""
+        with watch_round.fresh():
+            return self.data
 
     def update(self, _change=None, **fields):
         """Read, change, write task.json under its flock (`task.lock`), so two ccbridge processes never drop each
         other's fields. `_change(data)`: a change computed from the current data inside the lock."""
+        if on():
+            return _store().update(self, _change, fields)
         with jobs.locked(self.p("task.lock")):
             d = self.data
             if _change:
@@ -47,6 +117,42 @@ class Task:
             d.update(fields, updated=jobs.now_iso())
             jobs.write_json(self.p("task.json"), d)
         return d
+
+    @contextlib.contextmanager
+    def locked(self, *later):
+        """For a read-modify-write over more than one task: `data` and `put` inside. Files: the flock of task.json, `later` is not used.
+        Store on: a transaction (or the one under way), and the rows of `later` are locked too, in the store's one order."""
+        if on():
+            with _store().transaction([self, *later]):
+                yield
+        else:
+            with jobs.locked(self.p("task.lock")):
+                yield
+
+    def put(self, d):
+        """Write the whole of task.json (under `locked`)."""
+        if on():
+            _store().put(self, d)
+        else:
+            jobs.write_json(self.p("task.json"), dict(d, updated=jobs.now_iso()))
+
+    def save(self):
+        """End of a `new_task(draft=True)`. Files: all is written already. Store on: written now, whole or not at all."""
+        if self.draft is not None:
+            _store().save(self)
+
+    @contextlib.contextmanager
+    def drafting(self, undo=None):
+        """Around what happens between `new_task(draft=True)` and `save`: ended while still a draft, its folder goes, and `undo()` takes
+        back what the caller made on disk."""
+        try:
+            yield
+        finally:
+            if self.draft is not None:
+                self.draft = None
+                shutil.rmtree(self.dir, ignore_errors=True)
+                if undo:
+                    undo()
 
     def add_job(self, job):
         self.update(lambda d: d.update(jobs=list(d.get("jobs") or []) + [job.id]))
@@ -86,13 +192,70 @@ class Task:
             return "review"         # beacon: no open problems left -> check and finish
         return "needs_orchestrator"  # needs_human, ended, failed, stopped, lost
 
+    def _stored(self, name):
+        return on() and (name in _store().BOOKS or name in _store().TEXTS)
+
     def read(self, name, default=""):
+        if self._stored(name):
+            return _store().read(self, name, default)
         try:
             return self.p(name).read_text(encoding="utf-8")
         except OSError:
             return default
 
+    def write(self, name, text):
+        """The whole text `name` (spec.md, checklist.md)."""
+        if self._stored(name):
+            _store().write(self, name, text)
+        else:
+            self.p(name).write_text(text, encoding="utf-8")
+
+    @contextlib.contextmanager
+    def as_file(self, name):
+        """The path of text `name` for a program that wants a file. Store on: a copy made now, gone at the end."""
+        if not self._stored(name):
+            yield str(self.p(name))
+            return
+        d = tempfile.mkdtemp(prefix="ccbridge-")
+        try:
+            path = os.path.join(d, name)
+            text = self.read(name, None)
+            if text is not None:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text)
+            yield path
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    def where(self, name):
+        """How a message names the text `name`: its path, or whose it is."""
+        return f"{name} of {self.id} (`ccbridge task show {self.id}`)" if self._stored(name) else str(self.p(name))
+
+    def stamp(self):
+        """Changes whenever the document or the decisions book does."""
+        if on():
+            return store_plans().stamp(self)
+        out = []
+        for name in ("task.json", "decisions.md"):
+            try:
+                out.append(os.stat(str(self.p(name))).st_mtime_ns)
+            except OSError:
+                out.append(0)
+        return tuple(out)
+
+    def logged_at(self):
+        """Epoch of the last write to decisions.md, 0.0 without one."""
+        if on():
+            return store_plans().logged_at(self)
+        try:
+            return os.path.getmtime(self.p("decisions.md"))
+        except OSError:
+            return 0.0
+
     def append(self, name, text):
+        if self._stored(name):
+            _store().append(self, name, text)
+            return
         with open(self.p(name), "a", encoding="utf-8") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
@@ -100,9 +263,14 @@ class Task:
         """One entry; its first body line the caller's pane (`orch_trigger.attribution`: `pane=<repo>:<n>; pane_id=..`
         or `pane=-`) unless `attr` is false (the text carries it: a continue's line)."""
         from .orch_trigger import attribution
-        head = attribution() + "\n" if attr else ""
+        head = ((on() and _store().head()) or attribution()) + "\n" if attr else ""
         self.append("decisions.md", f"\n## {jobs.now_iso()} · {op} {target}\n{head}"
                                     f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else ""))
+
+    def finding(self, rev, f, res):
+        """Store on: finding `f` of review `rev` and what became of it, for lists. Files: only `reviews/<rev>/findings.json`."""
+        if on():
+            store_plans().finding(self, rev, f, res)
 
     def ask_ve(self, question=None, clear=False):
         """task.json `needs_ve` = {"question", "since"} set (or removed with `clear`) under the task.json flock and
@@ -118,12 +286,15 @@ class Task:
             old["v"] = d.pop("needs_ve", None)
             if q:
                 d["needs_ve"] = {"question": q, "since": jobs.now_iso()}
-        self.update(change)
-        was = old["v"].get("question") if isinstance(old["v"], dict) else None
-        if clear and not was:
-            return [f"task {self.id}: nothing waited for Ve"]
-        self.log_decision("ask-ve", self.id, f"Ve decides: {q}" if q else f"cleared: {was}",
-                          "a stop condition: only Ve decides" if q else "Ve decided, or the question no longer stands")
+        with together([self]):
+            self.update(change)
+            was = old["v"].get("question") if isinstance(old["v"], dict) else None
+            if on():
+                store_plans().ask(self, q)
+            if clear and not was:
+                return [f"task {self.id}: nothing waited for Ve"]
+            self.log_decision("ask-ve", self.id, f"Ve decides: {q}" if q else f"cleared: {was}",
+                              "a stop condition: only Ve decides" if q else "Ve decided, or the question no longer stands")
         return [(f"task {self.id} waits for Ve: {q}" + (f" (replaces: {was})" if was else "")) if q
                 else f"task {self.id}: Ve's decision cleared ({was})"]
 
@@ -149,10 +320,11 @@ def utf8_only(text, what="the folder"):
     return text
 
 
-def new_task(title, task_id=None, **data):
+def new_task(title, task_id=None, draft=False, **data):
     """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
     review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege).
-    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`)."""
+    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`). `draft`: the caller has more to write and
+    ends it with `Task.save` (store on: nobody else sees the task before)."""
     utf8_only(title, "the title")
     utf8_only(data.get("repo"))
     if "owner" not in data:
@@ -161,9 +333,16 @@ def new_task(title, task_id=None, **data):
             data["owner"] = orch_ident.identity()
         except Exception:  # noqa: BLE001 - `ps` failed: the dossier still gets made
             data["owner"] = orch_ident.UNKNOWN
+    base = task_id or new_id_base(title)
+    if on():
+        t = _store().new_task(Task, title, base, bool(task_id), dict(data, status="new", jobs=[], created=jobs.now_iso(), created_ts=time.time()),
+                              [(name, f"# {name[:-3]} — {title}") for name in ("decisions.md", "progress.md")])
+        if not draft:
+            with t.drafting():
+                t.save()
+        return t
     root = config.tasks_dir()
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    base = task_id or new_id_base(title)
     for i in range(1 if task_id else 100):
         d = root / (base if i == 0 else f"{base}-{i}")
         try:
@@ -183,6 +362,8 @@ def new_task(title, task_id=None, **data):
 
 def all_tasks():
     root = config.tasks_dir()
+    if on():
+        return [Task(root / i) for i in _store().ids()]
     if not root.is_dir():
         return []
     return sorted((Task(d) for d in root.iterdir() if (d / "task.json").exists()), key=lambda t: t.id)

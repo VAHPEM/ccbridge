@@ -232,6 +232,7 @@
             return;
           }
           const b = bytes(d);
+          if (b && p.held) p.held.answered(Date.now());
           if (b) out.write(b);
         });
         ws.addEventListener("close", () => {

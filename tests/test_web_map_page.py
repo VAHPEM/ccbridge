@@ -7,6 +7,7 @@ import os
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 from test_web_board import NODE, WEB, code_only, read, run_node
 
@@ -235,6 +236,23 @@ return [host.byClass("map-line").length, host.byClass("map-node").length, li.tex
                    c=counts({"builder.opus": {"count": 2, "usd": 0.3, "partial": True}, "builder.sonnet": {"count": 2, "usd": 0.004, "partial": True},
                              "builder.fable": {"count": 2, "usd": 0.3}}))
         self.assertEqual(got, [["$0.30+", "at least $0.30"], ["$0.00+", "at least $0.00"], ["<$1", "$0.30"]])
+
+    def test_web_map_page_map_built_two_nodes_in_both_settings(self):
+        body = """await P.mount(host);
+return ["postgresql", "langfuse"].map((i) => { node(i).click(); return [node(i).className.match(/is-(\\w+)/)[1], node(i).textContent, side()]; });"""
+        for cfg, states in (({}, ["idle", "idle"]), ({"store": "on"}, ["used", "idle"]),
+                            ({"traces_otlp_url": "http://127.0.0.1:47318"}, ["idle", "used"])):
+            with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}):
+                with open(os.path.join(d, "config.json"), "w", encoding="utf-8") as fh:
+                    json.dump(cfg, fh)
+                real = mapfacts.map_counts(0, 1, d)
+            got = page(body, c=real)
+            self.assertEqual([x[0] for x in got], states, cfg)
+            for state, face, detail in got:
+                self.assertEqual("not used" in face, state == "idle", face)
+                self.assertEqual("Built, not used in this range" in detail, state == "idle", detail)
+                for bad in ("planned", "47318"):
+                    self.assertNotIn(bad, (face + detail).lower())
 
     def test_web_map_page_counts_have_the_real_shape(self):
         with tempfile.TemporaryDirectory() as d:

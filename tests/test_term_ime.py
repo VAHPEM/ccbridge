@@ -1,0 +1,282 @@
+# -*- coding: utf-8 -*-
+"""Typing through an input method, and a held Backspace. The event sequences are the ones recorded from ibus-unikey (Telex)
+in Chrome, on Wayland (compositions only) and X11 (a keydown 229 before each), and the rewrite of a word already put in
+that other input methods do. The vendored xterm.js through the tab's own adapter in Chrome: each case is what the program
+gets, played onto a line. The held key goes through a card (fake DOM) to programs that answer each key, answer several with
+one output (as Claude Code does), or are stalled."""
+import json
+import os
+import unittest
+
+from chrome_page import CHROME, WEB, live, measure
+from test_web_board import NODE
+from test_web_terminal import run_node
+
+PAGE = """<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="%(web)s/vendor/xterm/xterm.css"><body>
+<div id="t" style="width:600px;height:300px"></div><pre id="out">pending</pre>
+<script>window.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 16);</script>
+<script src="%(web)s/vendor/xterm/xterm.js"></script><script src="%(web)s/vendor/xterm/addon-fit.js"></script><script src="%(web)s/term_base.js"></script><script>
+(async () => {
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms)), res = {};
+  const SELECTED = "OUTPUT LINE 1 of the program\\nOUTPUT LINE 2, which nobody typed";
+  let t, a, out;
+  const view = () => document.querySelector(".composition-view");
+  const key = (key, keyCode, o) => a.dispatchEvent(new KeyboardEvent("keydown", { key, keyCode, bubbles: true, cancelable: true, ...o }));
+  const press = (c) => a.dispatchEvent(new KeyboardEvent("keypress", { key: c, charCode: c.charCodeAt(0), keyCode: c.charCodeAt(0), bubbles: true, cancelable: true }));
+  const put = (data, inputType, isComposing, from) => {            // the browser's own edit: `data` in place of the selection
+    const o = { data, inputType, isComposing, bubbles: true, cancelable: true, composed: true };
+    a.dispatchEvent(new InputEvent("beforeinput", o));
+    a.setRangeText(data || "", from === undefined ? a.selectionStart : from, a.selectionEnd, "end");
+    a.dispatchEvent(new InputEvent("input", o));
+  };
+  const comp = (type, data) => a.dispatchEvent(new CompositionEvent(type, { data, bubbles: true }));
+  /** One word composed as ibus-unikey does; `x11`: with its keydowns. `end` false: still open. */
+  const compose = async (steps, { x11 = false, end = true, gap = 2 } = {}) => {
+    let from = -1;
+    for (const s of steps) {
+      if (x11) key("Process", 229);
+      if (from < 0) { comp("compositionstart", ""); from = a.selectionStart; }
+      comp("compositionupdate", s); put(s, "insertCompositionText", true, from);
+      if (gap) await wait(gap);
+    }
+    if (end) comp("compositionend", steps[steps.length - 1]);
+  };
+  const plain = (c) => { press(c); put(c, "insertText", false); };         // a key the input method lets through, on Wayland
+  const rewrite = (value) => { key("Process", 229); a.value = value; };    // the word replaced in the textarea
+  const select = () => { a.value = SELECTED; a.select(); };                // xterm: the mouse selection, on Linux
+  const line = () => { let l = []; for (const c of Array.from(out.join(""))) { if (c === "\\x7f") l.pop(); else l.push(c); } return l.join(""); };
+  const run = async (name, fn) => {
+    const box = document.getElementById("t"); box.replaceChildren();
+    out = []; t = window.ccbTermParts.makeAdapter(window).create(box, {}, "monospace", 13);
+    t.onData((d) => out.push(d)); t.focus(); a = document.querySelector(".xterm-helper-textarea");
+    const r = await fn(); await wait(20);
+    res[name] = r === undefined ? line() : r; t.dispose();
+  };
+  const TIENG = ["t", "ti", "tie", "tiê", "tiế", "tiến", "tiếng"], VIET = ["v", "vi", "vie", "viê", "viêt", "việt"];
+  await run("rewrite", async () => { rewrite("tiêng"); await wait(5); rewrite("tiếng"); });
+  await run("rewrite_comma", async () => { rewrite("xin tiêng"); await wait(5); rewrite("xin tiếng,"); });
+  await run("rewrite_shorter", async () => { rewrite("xin thuowr"); await wait(5); rewrite("xin thuở"); });
+  await run("rewrite_fast", async () => { for (const v of ["a", "aa", "â", "ân", "ấn", "ấn."]) rewrite(v); });
+  await run("rewrite_decomposed", async () => { rewrite("tie\\u0302ng"); await wait(5); rewrite("tie\\u0302\\u0301ng"); await wait(5); return out; });
+  await run("rewrite_emoji", async () => { rewrite("a\\ud83d\\ude00"); await wait(5); rewrite("ab"); await wait(5); return out; });
+  await run("append", async () => { rewrite("tiếng"); await wait(5); rewrite("tiếng."); await wait(5); return out; });
+  for (const x11 of [false, true]) {
+    const n = x11 ? "_x11" : "_wayland";
+    await run("compose" + n, async () => { await compose([...TIENG, "tiếng "], { x11 }); await compose([...VIET, "việt,"], { x11 }); plain(" "); await wait(5); return out; });
+    await run("select_then_word" + n, async () => { await compose([...TIENG, "tiếng "], { x11 }); select(); await compose([...VIET, "việt,"], { x11 }); });
+    await run("select_in_word" + n, async () => { await compose(VIET.slice(0, 5), { x11, end: false }); select(); await wait(5); await compose(["việt", "việt,"], { x11 }); plain(" "); });
+    await run("select_in_word_dot" + n, async () => { await compose(TIENG, { x11, end: false }); select(); await wait(5); if (x11) key("Process", 229); put("tiếng.", "insertText", false); await wait(5); plain(" "); });
+  }
+  await run("busy_page", async () => { await compose(["rất", "rất "], { gap: 0 }); plain(","); await compose(["hay", "hay "], { gap: 0 }); });
+  await run("preedit", async () => { await new Promise((r) => t.write("abc", r)); await wait(50); await compose(TIENG, { end: false }); const v = view(), r = [out.slice(), v.textContent, getComputedStyle(v).display, parseFloat(v.style.left) > 0 && v.style.left === a.style.left];
+    comp("compositionend", "tiếng"); await wait(5); return [...r, out, getComputedStyle(v).display]; });
+  await run("enter_in_word", async () => { await compose(TIENG, { end: false }); key("Enter", 13); comp("compositionend", "tiếng"); await wait(5); return out; });
+  await run("blur_in_word", async () => { await compose(TIENG, { end: false }); a.blur(); await wait(5); t.focus(); await compose(["a", "a "]); });
+  await run("backspace", async () => { await compose([...TIENG, "tiếng "]); key("Backspace", 8); await compose(["s", "s "]); await wait(5); return out; });
+  await run("backspace_held", async () => { await compose([...TIENG, "tiếng "]); for (let i = 0; i < 40; i++) key("Backspace", 8, { repeat: i > 0 }); return [out.length, line()]; });
+  await run("backspace_229", async () => { rewrite("tiếng"); await wait(5); for (let i = 0; i < 4; i++) { key("Backspace", 229); if (a.value) put("", "deleteContentBackward", false, a.value.length - 1); } });
+  await run("backspace_229_empty", async () => { for (let i = 0; i < 3; i++) key("Backspace", 229); await wait(5); return out; });
+  await run("english", async () => { for (const c of "hello,") key(c, c === "," ? 188 : c.toUpperCase().charCodeAt(0)); key(" ", 32); plain(" "); key("w", 87); key("A", 65, { shiftKey: true }); plain("A"); });
+  await run("dead_key", async () => { key("Dead", 222); key("ê", 69); plain("ê"); await wait(5); return out; });
+  await run("keys", async () => { rewrite("tiếng"); await wait(5); out.splice(0); key("Tab", 9, { shiftKey: true }); key("c", 67, { ctrlKey: true }); key("Enter", 13); return out; });
+  await run("paste", async () => { rewrite("ab"); await wait(5); const d = new DataTransfer(); d.setData("text/plain", "dán, vào");
+    a.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+    put("dán, vào", "insertFromPaste", false); await wait(5); rewrite(a.value + "c"); });             // the browser's own default action
+  document.getElementById("out").textContent = JSON.stringify(res);
+})().catch((e) => { document.getElementById("out").textContent = JSON.stringify({ error: String(e && e.stack || e) }); });
+</script></body>"""
+
+WANT = {
+    "rewrite": "tiếng", "rewrite_comma": "xin tiếng,", "rewrite_shorter": "xin thuở", "rewrite_fast": "ấn.",
+    "rewrite_decomposed": ["tie\u0302ng", "\x7f\x7f\x7fe\u0302\u0301ng"],        # one DEL per character, accents with it
+    "rewrite_emoji": ["a\U0001f600", "\x7fb"], "append": ["tiếng", "."],
+    "compose_wayland": ["tiếng ", "việt,", " "], "compose_x11": ["tiếng ", "việt,", " "],
+    "select_then_word_wayland": "tiếng việt,", "select_then_word_x11": "tiếng việt,",
+    "select_in_word_wayland": "việt, ", "select_in_word_x11": "việt, ",
+    "select_in_word_dot_wayland": "tiếng. ", "select_in_word_dot_x11": "tiếng. ",
+    "busy_page": "rất ,hay ", "preedit": [[], "tiếng", "block", True, ["tiếng"], "none"],
+    "enter_in_word": ["tiếng", "\r"], "blur_in_word": "tiếnga ",
+    "backspace": ["tiếng ", "\x7f", "s "], "backspace_held": [41, ""], "backspace_229": "t", "backspace_229_empty": ["\x7f"] * 3,
+    "english": "hello, wA", "dead_key": ["ê"], "keys": ["\x1b[Z", "\x03", "\r"], "paste": "abdán, vàoc",
+}
+
+# Backspace held for 2 s (a repeat every 30 ms after 500 ms) over a card; the program takes `ms` for each one it
+# gets, or with `all` for all that wait (one output for them, as Claude Code draws)
+HELD = """
+  const run = async (ms, echo, all) => {
+    const t = await H.boot({hash: "#/terminal/mast", panes: {mast: [null, {state: "running", exit_code: null}]}});
+    await t.openAll();
+    const x = t.liveX()[0], ws = t.WS.live()[0], body = x.el, real = Date.now;
+    let now = 1e6, busy = 0, taken = 0, got = 0, done = 0, up = 0, last = 0;
+    Date.now = () => now;
+    try {
+      const before = ws.sent.length;
+      for (; now < 1e6 + 20000; now++) {
+        const at = now - 1e6;
+        if (at === 0 || (at >= 500 && at <= 2000 && (at - 500) %% 30 === 0)) {
+          const ev = { key: "Backspace", keyCode: 8, repeat: at > 0, stopped: false, preventDefault() {}, stopPropagation() { this.stopped = true; } };
+          for (const fn of (body.listeners.keydown || []).slice()) if (!ev.stopped) fn(ev);
+          if (!ev.stopped) x.type("\\x7f");
+          up = now;
+        }
+        got = ws.sent.slice(before).filter((m) => m.type === "input" && m.data === "\\x7f").length;
+        if (!busy && done < got) { busy = now + ms; taken = all ? got : done + 1; }
+        if (busy && now >= busy) { busy = 0; done = taken; last = now; if (echo) ws.bin("x"); }
+      }
+    } finally { Date.now = real; }
+    return { sent: got, done, after: last - up };
+  };
+  return [await run(5, true), await run(65, true, true), await run(95, true, true), await run(50, true), await run(5, false)];
+"""
+
+
+class TermIme(unittest.TestCase):
+    @unittest.skipIf(CHROME is None, "Chrome not installed")
+    def test_term_ime_what_is_shown_reaches_the_program(self):
+        out = measure(PAGE % {"web": WEB.as_uri()})
+        self.assertNotIn("error", out)
+        for name, want in WANT.items():
+            with self.subTest(name):
+                self.assertEqual(out.get(name), want)
+        self.assertEqual(sorted(out), sorted(WANT))
+
+
+REAL = """<!doctype html><meta charset="utf-8"><link rel="stylesheet" href="%(web)s/vendor/xterm/xterm.css">
+<textarea id="src"></textarea><div id="t" style="width:600px;height:300px"></div>
+<script src="%(web)s/vendor/xterm/xterm.js"></script><script src="%(web)s/vendor/xterm/addon-fit.js"></script><script src="%(web)s/term_base.js"></script><script>
+const out = [], t = window.ccbTermParts.makeAdapter(window).create(document.getElementById("t"), {}, "monospace", 13);
+t.onData((d) => out.push(d)); const ready = new Promise((r) => t.write("prompt> \\x1b[?2004h", r));</script>"""
+
+
+class TermRealPaste(unittest.TestCase):
+    """Chrome's own paste: it puts the text into the textarea after xterm sent it, which no synthetic event does."""
+
+    @unittest.skipIf(CHROME is None, "Chrome not installed")
+    def test_term_ime_real_paste_arrives_once(self):
+        pasted = "\x1b[200~một\rhai\r\x1b[201~"
+        with live(REAL % {"web": WEB.as_uri()}) as (call, js):
+            def key(name, code, modifiers, command):
+                for kind in ("rawKeyDown", "keyUp"):
+                    call("Input.dispatchKeyEvent", type=kind, key=name, windowsVirtualKeyCode=code, modifiers=modifiers,
+                         commands=[command] if kind == "rawKeyDown" else [])
+
+            def compose(text, end=True):
+                call("Input.imeSetComposition", text=text, selectionStart=len(text), selectionEnd=len(text))
+                if end:
+                    call("Input.insertText", text=text)
+
+            def paste():
+                key("V", 86, 10, "paste")                              # Ctrl+Shift+V
+
+            def sent():
+                return js("new Promise((r) => setTimeout(() => r(out.splice(0)), 100))")
+
+            js("ready.then(() => 1)")
+            js('src.value = "một\\nhai\\n"; src.focus(); src.select()')
+            key("c", 67, 2, "copy")
+            js("t.focus()")
+            paste()
+            self.assertEqual(sent(), [pasted])
+            compose("tiếng")
+            paste()
+            paste()
+            compose("việt")
+            self.assertEqual(sent(), ["tiếng", pasted, pasted, "việt"])
+            compose("tiếng", end=False)                                # a paste in an open word: the word first
+            paste()
+            self.assertEqual(sent(), ["tiếng", pasted])
+
+    @unittest.skipIf(CHROME is None, "Chrome not installed")
+    def test_term_ime_real_paste_with_other_descriptors_open(self):
+        for n in range(8):                                             # the helper must not mind which numbers it gets
+            with self.subTest(n):
+                extra = [os.dup(1) for _ in range(n)]
+                try:
+                    with live("<!doctype html>") as (_, js):
+                        self.assertEqual(js("1 + 1"), 2)
+                finally:
+                    for fd in extra:
+                        os.close(fd)
+
+    @unittest.skipIf(CHROME is None, "Chrome not installed")
+    def test_term_ime_real_drop_arrives_once(self):
+        dropped = "\x1b[200~một\rhai\r\x1b[201~"
+        with live(REAL % {"web": WEB.as_uri()}) as (call, js):
+            def compose(text, end=True):
+                call("Input.imeSetComposition", text=text, selectionStart=len(text), selectionEnd=len(text))
+                if end:
+                    call("Input.insertText", text=text)
+
+            def drop(mime="text/plain", data="một\nhai\n"):
+                for kind in ("dragEnter", "dragOver", "drop"):
+                    call("Input.dispatchDragEvent", type=kind, x=300, y=150,
+                         data={"items": [{"mimeType": mime, "data": data}], "dragOperationsMask": 1})
+
+            def sent():
+                return js("new Promise((r) => setTimeout(() => r(out.splice(0)), 100))")
+
+            js("ready.then(() => 1)")
+            js("src.focus()")
+            drop()                                                     # the terminal has no focus yet: it gets it
+            self.assertEqual((sent(), js("document.activeElement.className")), ([dropped], "xterm-helper-textarea"))
+            compose("tiếng")
+            drop()
+            drop()
+            compose("việt")
+            self.assertEqual(sent(), ["tiếng", dropped, dropped, "việt"])
+            compose("tiếng", end=False)                                # a drop in an open word: the word first
+            drop()
+            compose("việt")
+            self.assertEqual(sent(), ["tiếng", dropped, "việt"])
+            for kind in ("mousePressed", "mouseReleased"):             # xterm puts its textarea under the mouse
+                call("Input.dispatchMouseEvent", type=kind, x=300, y=150, button="middle", clickCount=1)
+            self.assertEqual(js("document.elementFromPoint(300, 150).className"), "xterm-helper-textarea")
+            sent()
+            drop()
+            compose("nam")
+            self.assertEqual(sent(), [dropped, "nam"])
+            drop("text/html", "<b>x</b>")                              # no plain text: at most once, and no DEL after it
+            compose("ai")
+            self.assertNotIn("\x7f", "".join(sent()))
+
+
+class TermHeldBackspace(unittest.TestCase):
+    @unittest.skipIf(NODE is None, "node not installed")
+    def test_term_ime_held_backspace_only_a_stalled_pane_is_guarded(self):
+        fast, two, three, slow, stalled = run_node(HELD.replace("%%", "%"))
+        for name, r in (("each", fast), ("one output for 2-3", two), ("one output for 3-4", three)):
+            with self.subTest(name):
+                self.assertEqual((r["sent"], r["done"]), (52, 52))      # the press and all 51 repeats
+                self.assertLessEqual(r["after"], 2 * 95)                # ... and it stops with the key
+        self.assertEqual((slow["sent"], slow["done"]), (52, 52))        # 50 ms for each key: all, so a backlog stays (docs)
+        self.assertLessEqual(stalled["sent"], 1 + 16)                   # no output at all: few pile up
+        self.assertGreaterEqual(stalled["sent"], 8)                     # ... but it goes on (a password prompt shows no echo)
+
+    @unittest.skipIf(NODE is None, "node not installed")
+    def test_term_ime_held_limit(self):
+        self.assertEqual(run_node("""
+          require(%s);
+          const L = require(%s), out = {};
+          let h = L.heldLimit();
+          out.presses = Array.from({length: 20}, (_, i) => h.pass(1000 + i, false)).every(Boolean);     // no answer to any
+          for (const every of [1, 2, 3]) {                     // one output for `every` repeats, 100 ms late
+            h = L.heldLimit(); let n = 0; const due = [];
+            for (let t = 0; t < 2000; t++) {
+              if (due[0] === t) { due.shift(); h.answered(t); }
+              if (t %% 30 === 0 && h.pass(t, t > 0) && ++n %% every === 0) due.push(t + 100);
+            }
+            out["every" + every] = n;
+          }
+          for (const rate of [10, 30, 33]) {                   // a pane that wakes up after 2 s
+            h = L.heldLimit(); let n = 0;
+            for (let t = 0; t <= 2000; t += rate) if (h.pass(t, true)) n++;
+            h.answered(2001);
+            out["stalled" + rate] = [n <= 16, h.pass(2002, true), h.pass(2003, true)];
+          }
+          return out;
+        """ % (json.dumps(str(WEB / "term_keys.js")), json.dumps(str(WEB / "term_base.js")))),
+            {"presses": True, "every1": 67, "every2": 67, "every3": 67, **{"stalled%d" % r: [True] * 3 for r in (10, 30, 33)}})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -53,15 +53,9 @@
   const RENAME_STATES = ["renaming", "failed", "partial"];   // a successful rename shows nothing (rename.log has it)
   const SECRET_RE = /^[0-9a-f]{64}$/;
   const OPEN_CMD = "ccbridge term open";   // fallback; a 401's "open" names the serving checkout's bin/ccbridge
-  const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;   // no control characters; non-ASCII paths pass (shown as text)
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
     "this computer run the command below; it opens this page with the secret, which this browser then keeps as a " +
     "cookie (30 days, renewed while you use this tab).";
-  /** A 401 body's text -> its "open" command (the path of the ccbridge serving this board, home as ~), or null. */
-  function openCmdOf(text) {
-    try { const j = JSON.parse(text); return j && typeof j.open === "string" && OPEN_RE.test(j.open) ? j.open : null; }
-    catch (e) { return null; }
-  }
   const NOT_SLASH = "Claude Code's own /restart does not apply ccbridge's rules: use this Restart button";
   const NOT_INSTALLED = "Terminal renderer not installed: xterm.js is missing under /web/vendor/xterm/. " +
     "The pane still runs on the server; Start / Stop work.";
@@ -278,11 +272,6 @@
   }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
-  /** `no_watch` of a pane's entry (termwait.no_watch): {since, tasks}, or null. */
-  function noWatchOf(x) {
-    return x && typeof x === "object" && Number.isFinite(x.since) && x.since > 0
-      ? { since: x.since, tasks: (Array.isArray(x.tasks) ? x.tasks : []).filter(isStr).slice(0, 20).map(str200) } : null;
-  }
   /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, last: {at, mode, reason}|null}, or null. */
   function rulesOf(x) {
     if (!x || typeof x !== "object") return null;
@@ -317,8 +306,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
-      e.noWatch = x.pane > 0 ? noWatchOf(x.no_watch) : null;
-      if (x.pane > 0) Object.assign(e, nameOf(x));           // names.owner_label; the shell keeps "Terminal"
+      if (x.pane > 0) Object.assign(e, nameOf(x), L.noWatchOf(x));  // names.owner_label (the shell keeps "Terminal"), term_poll.js
       by.set(x.pane, e);
     }
     if (!Array.from(by.keys()).some((n) => n > 0)) for (const n of AUTOSTART) by.set(n, blankPane(n));
@@ -374,6 +362,87 @@
     if (p.state === "exited") return p.exitCode === null ? "exited" : "exited (" + p.exitCode + ")";
     return p.state === "waiting" && p.mark ? p.mark : p.state;     // an Eureka card with no pane: working | queued | asleep
   }
+  /** What a person counts as characters: `e` + accents is one, an emoji is one (never UTF-16 units). */
+  const SEG = typeof Intl !== "undefined" && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+  function chars(s) { return SEG ? Array.from(SEG.segment(s), (x) => x.segment) : s.match(/\P{M}\p{M}*|\p{M}+/gu) || []; }
+  /** The keys that turn the text `was` into `now`: a DEL for each character after their common start, then the new end. */
+  function textKeys(was, now) {
+    const a = chars(was), b = chars(now);
+    const n = a.findIndex((c, i) => c !== b[i]), same = n < 0 ? a.length : n;
+    return "\x7f".repeat(a.length - same) + b.slice(same).join("");
+  }
+  /** Text from an input method (keydown 229, compositions, bare `input` events), in place of xterm's own handling: that
+   *  re-reads its hidden textarea from a timer, and sends all of it when a word was rewritten, or nothing when a mouse
+   *  selection was put there. `sent` is the textarea's text the program has; each change goes out at once as its difference.
+   *  Plain keys, paste and the mouse stay xterm's; it knows no drop, so that is here. Returns the function that ends it. */
+  function imeInput(t, elem) {
+    const a = t.textarea, view = a && elem.querySelector(".composition-view");
+    if (!view) return () => {};
+    let sent = "", comp = null, typed = null, timer = 0, was = "", back = false;
+    const send = (now) => { const d = textKeys(sent, now); sent = a.value; if (d) t.input(d, true); };
+    const settle = () => {                                            // what the last keydown 229 did to the textarea
+      if (!timer) return;
+      timer = clearTimeout(timer) || 0;
+      if (!comp && a.value !== was) send(a.value);
+      else if (!comp && back && !was) t.input("\x7f", true);         // nothing to delete here, but in the program there is
+    };
+    const around = () => [a.value.slice(0, a.selectionStart), a.value.slice(a.selectionEnd)];
+    const rebase = () => { if (a.value !== sent) sent = around().join(""); };     // xterm put a selection there / emptied it: not typed
+    const place = () => {                                             // where xterm keeps the textarea: at the cursor
+      const { left, top, height, lineHeight } = a.style, { fontFamily, fontSize } = t.options;
+      if (comp) Object.assign(view.style, { left, top, height, lineHeight, fontFamily: fontFamily || "", fontSize: fontSize + "px" });
+    };
+    const show = (text) => { view.textContent = text; view.classList.toggle("active", !!text); place(); };
+    /** The composition's text out; the textarea counts only as the browser left it (a selection may have replaced it). */
+    const finish = (text) => {
+      if (!comp.done) send(comp.seen === null || comp.seen === a.value ? a.value : comp.around.join(text));
+      comp.done = true;
+    };
+    /** A selection put into the textarea ends a composition with no event; the input method sends that word again. */
+    const drop = () => { comp = null; show(""); }, end = (text) => { if (comp) finish(text); drop(); };
+    const on = {
+      keydown(e) {
+        typed = null; settle();
+        if (comp && ![16, 17, 18, 20, 229].includes(e.keyCode)) finish(comp.text);     // Enter in a word: the word first
+        if (comp || e.keyCode !== 229) return;
+        rebase();
+        [was, back] = [a.value, e.key === "Backspace"];
+        timer = setTimeout(settle, 0);
+      },
+      mousedown: settle,
+      beforeinput(e) {
+        if (comp && e.inputType === "insertText" && !e.isComposing) drop();
+        if (!comp) rebase();
+      },
+      input(e) {
+        e.stopPropagation();
+        if (comp) { comp.seen = a.value; return; }
+        if (/^insertFromPaste/.test(e.inputType) || (e.data && e.data === typed)) { sent = a.value; typed = null; } else send(a.value);     // sent by xterm at its paste / keypress
+      },
+      compositionstart(e) {
+        e.stopPropagation(); drop(); on.keydown({}); rebase();
+        comp = { around: around(), text: "", seen: null, done: false };
+      },
+      compositionupdate(e) { e.stopPropagation(); if (comp) show(comp.text = e.data || ""); },
+      compositionend(e) { e.stopPropagation(); end(e.data || ""); sent = a.value; },
+      dragover(e) { if (e.dataTransfer.types.includes("text/plain")) e.preventDefault(); },      // else the browser refuses the drop
+      drop(e) {                                                       // dropped text goes the way of a paste, wherever it lands
+        const text = e.dataTransfer.getData("text/plain"); if (!text) return;
+        e.preventDefault(); settle(); if (comp) finish(comp.text);
+        t.paste(text); sent = a.value; t.focus();
+      },
+      blur() { settle(); if (comp) end(comp.text); sent = ""; },      // xterm empties the textarea next
+    };
+    const run = (e) => { if (e.target === a || /^(mousedown|drag|drop)/.test(e.type)) on[e.type](e); };
+    for (const n in on) elem.addEventListener(n, run, true);       // before xterm's own listeners
+    t.attachCustomKeyEventHandler((e) => !(e.type === "keydown" && e.keyCode === 229));
+    const subs = [t.onRender(place), t.onKey(({ key, domEvent }) => {
+      if (domEvent.type === "keypress") { typed = key; return; }
+      if (!comp) a.value = key === "\x7f" && a.value === sent ? chars(sent).slice(0, -1).join("") : "";     // as the program's line
+      sent = a.value;
+    })];
+    return () => { clearTimeout(timer); for (const n in on) elem.removeEventListener(n, run, true); for (const s of subs) s.dispose(); };
+  }
   /** xterm.js's documented API behind a small interface; null when the library is not loaded. */
   function makeAdapter(win) {
     const T = win && win.Terminal;
@@ -387,6 +456,7 @@
         const fit = new Fit();
         t.loadAddon(fit);
         t.open(elem);
+        const offIme = imeInput(t, elem);
         return {
           write(b, done) { t.write(b, done); },     // done: once xterm parsed it (a resize must wait for that)
           resize(cols, rows) { t.resize(cols, rows); },
@@ -415,7 +485,7 @@
           reset() { t.reset(); },
           focus() { t.focus(); },
           setTheme(th) { t.options.theme = th; },
-          dispose() { t.dispose(); },
+          dispose() { offIme(); t.dispose(); },
         };
       },
     };
@@ -425,6 +495,6 @@
     THEME_VARS, paneDef, validKey, termHash, shortPath, normalizeRepos, orderRepos, renameLine, normalizeWaiting, waitText, waitSig, normalizeQuiet, quietText, quietSig, normalizeRunning, runningText, runningSig, filterRepos, normalizePanes, paneState, fmtTokens,
     ctxLevel, retryDelay, clampSize, wsUrl, parseServerText, themeFrom, makeAdapter };
 
-  Object.assign(L, LOGIC, { LOGIC, closable, planLabels, openCmdOf, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
+  Object.assign(L, LOGIC, { LOGIC, closable, planLabels, isStr, SECRET_RE, TOKEN_RE, VENDOR_CSS, VENDOR_JS, str, PLUS_KINDS, PLUS_FULL,
     REPOS_RETRY_MS, GONE_TRIES, renameSeenKey, FIT_MS, stateWord, WAIT_KINDS, POLL_MS, LIMIT, normalizeNames, nameTip });
 })();

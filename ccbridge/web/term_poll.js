@@ -7,6 +7,14 @@
   const L = typeof module !== "undefined" && module.exports ? require("./term_base.js") : window.ccbTermParts;
   const { paneDef, MAX_SHOWN, MAX_CLAUDE, AUTOSTART, paneState, normalizePanes, restartCuts, WAIT_KINDS, normalizeWaiting, waitSig, normalizeQuiet, quietSig, normalizeRunning, runningSig, normalizeSlots, normalizeNames, NOT_SLASH, POLL_MS, isStr } = L;
 
+  /** `no_watch` of a Claude pane's entry `x` (termwait.no_watch) -> {noWatch: {since, tasks} or null}. Here for
+   *  normalizePanes, which runs only once every part is loaded: term_base.js is at its length limit. */
+  L.noWatchOf = function (x) {
+    const w = x.no_watch;
+    return { noWatch: w && typeof w === "object" && Number.isFinite(w.since) && w.since > 0
+      ? { since: w.since, tasks: (Array.isArray(w.tasks) ? w.tasks : []).filter(isStr).slice(0, 20).map((t) => t.slice(0, 200)) } : null };
+  };
+
   L.parts.push(function (A) {
     const { env } = A;
     const { alive, paint, api, S, setMsg, ask, doStop, doStart, reattach, renderList, doc, apply, loadRepos, win, attach, view,

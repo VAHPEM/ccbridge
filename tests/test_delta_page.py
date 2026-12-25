@@ -122,37 +122,18 @@ class DeltaPage(unittest.TestCase):
     def test_delta_page_shown_now_with_a_dialog(self):
         out = self.run_js("""
           const stale = [];
-          for (const [h, pick] of [["#/plans", "tk:repo:ccbridge"], ["#/r/ccbridge", "tk:run:" + PAGE], ["#/plans", "tk:u7:mast"]]) {
+          for (const what of ["list", "plan", "tokens"]) {
             const d = base();
-            const t = await boot(d, h);
-            await t.timers.fire();
-            const b = t.$("page").findAll((e) => e.getAttribute("data-k") === pick)[0]
-              || t.$("page").byClass("tokb")[0];
-            b.click();
-            if (!t.app.state.dlg) throw new Error("no dialog " + pick);
-            await sweep(t, d, "dialog " + h + " " + pick, stale);
+            const t = await H.boot({term: true, routes: {"/api/runs.json": {status: 200, body: d},
+              ["/api/run/" + PLAN + ".json"]: {status: 200, body: H.fixture("plan_graph.json")}}});
+            const dlg = await t.plansDlg("ccbridge", what === "list" ? null : PLAN);
+            if (what === "tokens") { dlg().byClass("tokb")[0].click(); await t.settle(); }
+            if (!t.app.state.dlg) throw new Error("no dialog " + what);
+            await sweep(t, d, "dialog " + what, stale);
           }
           return stale;
         """)
         self.assertEqual(out, [])
-
-    def test_delta_page_relative_times_move_on(self):
-        out = self.run_js("""
-          const t = await boot(base(), "#/plans");
-          let now = t.NOW;
-          const u = await (async () => {
-            const doc = H.makeDoc(), win = H.makeWin("#/plans"), srv = H.makeServer(t.routes), timers = H.makeTimers();
-            const a = H.board.createApp({document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-              clearTimeout: timers.clearTimeout, now: () => now});
-            a.start(); await H.settle();
-            return {doc, timers};
-          })();
-          const a = u.doc.getElementById("page").textContent;
-          now += 3 * 86400000;
-          await u.timers.fire();
-          return [a === u.doc.getElementById("page").textContent];
-        """)
-        self.assertEqual(out, [False])
 
     def test_delta_page_content_as_a_full_render(self):
         # a page fed by deltas over many polls reads like one that got the last document whole
@@ -183,28 +164,6 @@ class DeltaPage(unittest.TestCase):
         self.assertEqual(out["bad"], [])
         self.assertGreater(out["deltas"], 100)
 
-    def test_delta_page_option_value_follows_its_text(self):
-        # the status filter's list changes between polls: every reused <option> gets the value of its new text
-        out = self.run_js("""
-          const d = base();
-          d.runs.forEach((r) => { r.status = "running"; });
-          const t = await boot(d, "#/r/ccbridge");
-          await t.timers.fire();
-          const opts = () => t.$("page").findAll((e) => e.tagName === "SELECT")[0].childNodes
-            .map((o) => [o.getAttribute("value"), o.textContent]);
-          const before = opts();
-          const n = clone(d);
-          n.runs.filter((r) => r.project === "ccbridge").forEach((r, i) => { r.status = i % 2 ? "done" : "abandoned"; });
-          await poll(t, n);
-          const u = await boot(clone(n), "#/r/ccbridge");
-          await u.timers.fire();
-          const after = opts();
-          const fresh = u.$("page").findAll((e) => e.tagName === "SELECT")[0].childNodes
-            .map((o) => [o.getAttribute("value"), o.textContent]);
-          return {before, after, fresh};
-        """)
-        self.assertNotEqual(out["before"], out["after"])
-        self.assertEqual(out["after"], out["fresh"])
 
     def test_delta_page_asks_for_changes_since_what_it_holds(self):
         out = self.run_js("""
@@ -366,64 +325,27 @@ class DeltaPage(unittest.TestCase):
         self.assertEqual(out["stale"], [])
         self.assertGreater(out["polls"], 1000)
 
-    def test_delta_page_shown_now_runs_met_only_by_reference(self):
-        # runs a view shows only because something else names them: a repo's last run, a need's run, a plan's linked
-        # task that does not name the plan. Each is edited alone, with nothing else of the view changing.
-        out = self.run_js("""
-          const stale = [];
-          const d = base();
-          const done = d.runs.filter((r) => r.kind !== "plan" && r.id !== PAGE).slice(0, 2);
-          done.forEach((r) => { r.status = "done"; r.open = false; r.job = null; });
-          d.repos[0].active_plans = []; d.repos[0].last_run = {id: done[0].id, title: "x", status: "done"};
-          d.needs = [{run: done[1].id, project: done[1].project, kind: "finish", node: null, who: "ve", text: "n"}];
-          d.runs.push(Object.assign(clone(done[0]), {id: "t1-linked", project: "mast", plan: null, inferred_plan: null}));
-          d.runs.find((r) => r.id === PLAN).links.P1 = "t1-linked";
-          const run = (n, id) => n.runs.find((r) => r.id === id);
-          for (const [h, name, edit] of [
-            ["#/plans", "last run", (n) => { run(n, done[0].id).status = "abandoned"; }],
-            ["#/plans", "need run", (n) => { run(n, done[1].id).title = "renamed"; }],
-            ["#/r/ccbridge/plan/" + PLAN, "linked", (n) => { run(n, "t1-linked").title = "renamed"; }]]) {
-            const t = await boot(clone(d), h);
-            await t.timers.fire();
-            const was = shot(t), n = clone(d); edit(n);
-            await poll(t, n);
-            const a = shot(t);
-            if (a === was) stale.push(name + ": the page never showed it");
-            t.app.state.dirty = true; t.app.render();
-            if (shot(t) !== a) stale.push(name);
-          }
-          return stale;
-        """)
-        self.assertEqual(out, [])
 
     def test_delta_page_shown_now_follows_the_clock(self):
-        # only the clock moves between polls: by an hour (the "ago" texts), then by a day (the calendar day)
+        # only the clock moves between polls, by a day: the plans dialog's "Started" texts follow it
         out = self.run_js("""
-          const stale = [], moved = {};
-          const d = base();
-          const done = d.runs.find((r) => r.kind !== "plan" && r.id !== PAGE);
-          done.status = "done"; done.open = false; done.job = null;
-          d.runs.forEach((r) => { r.updated = "2026-11-27T11:30:00Z"; r.created = "2026-11-27T10:00:00Z"; });
-          d.repos.forEach((r) => { r.updated = "2026-11-27T11:30:00Z"; });
-          for (const h of VIEWS.concat("#/r/ccbridge/run/" + done.id)) for (const ms of [3600e3, 86400e3]) {
-            const other = await boot(clone(d), h);
+          const stale = [], moved = [];
+          for (const what of [null, PLAN]) {
             const clock = {t: Date.UTC(2026, 10, 27, 12)};
-            const doc = H.makeDoc(), win = H.makeWin(h), srv = H.makeServer(other.routes), timers = H.makeTimers();
-            const app = H.board.createApp({document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-              clearTimeout: timers.clearTimeout, now: () => clock.t});
-            const t = {doc, app, timers, $: (i) => doc.getElementById(i)};
-            app.start(); await H.settle(); await timers.fire();
+            const t = await H.boot({term: true, now: () => clock.t, routes: {"/api/runs.json": {status: 200, body: base()},
+              ["/api/run/" + PLAN + ".json"]: {status: 200, body: H.fixture("plan_graph.json")}}});
+            await t.plansDlg("ccbridge", what);
             const was = shot(t);
-            clock.t += ms; await timers.fire();
+            clock.t += 86400e3; await t.timers.fire();
             const a = shot(t);
-            if (a !== was) moved[ms] = (moved[ms] || 0) + 1;
-            app.state.dirty = true; app.render();
-            if (shot(t) !== a) stale.push(h + " +" + ms);
+            moved.push(a !== was);
+            t.app.state.dirty = true; t.app.render();
+            if (shot(t) !== a) stale.push(String(what));
           }
           return {stale, moved};
         """)
         self.assertEqual(out["stale"], [])
-        self.assertEqual(len(out["moved"]), 2, out["moved"])
+        self.assertEqual(out["moved"], [True, True])
 
     def test_delta_page_apply_drops_gone_parts_and_sees_added_keys(self):
         out = self.run_js("""

@@ -86,18 +86,23 @@ class Link(WebBase):
 
 @unittest.skipIf(NODE is None, "node not installed")
 class Page(unittest.TestCase):
+    """The token details of a run, from its row under a plan's board in the Terminal tab's plans dialog (the Plans page's
+    own trace link: test_web_plans_page)."""
     PRE = f"const TRACE = {json.dumps(TRACE)};" + """
       const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
-      const run = body.runs.find((r) => r.id === "t1127-090533-ccbridge-run-board-page");
-      const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
-      const btn = () => cls(t.$("page"), "tokb").find((b) => b.getAttribute("data-k") === "tk:run:" + run.id);
+      const run = body.runs.find((r) => r.id === "t1127-090504-ccbridge-run-board-api");
+      const plan = body.runs.find((r) => r.id === "t1127-085000-plan-run-board");
+      delete plan.links.P1;                             // linked to no step: a row of its own
+      const t = await H.boot({term: true, routes: {"/api/runs.json": {status: 200, body},
+        ["/api/run/" + plan.id + ".json"]: {status: 200, body: H.fixture("plan_graph.json")}}});
+      let d = await t.plansDlg("ccbridge", plan.id);
+      const btn = (kind) => cls(d(), "tokb").find((b) => b.getAttribute("data-k") === "tk:" + (kind || "run") + ":" + run.id);
       const link = (root) => root.findAll((e) => e.tagName === "A" && (e.getAttribute("data-k") || "").startsWith("trace:"))
         .map((a) => ["href", "target", "rel"].map((k) => a.getAttribute(k)).concat(a.textContent));
     """
 
     def test_traces_link_a_running_job_shows_a_dash_and_the_link(self):
         out = app(self.PRE + """
-          await t.go("#/r/ccbridge");
           const res = {row: [btn().tagName, txt(btn())]};
           btn().click(); await t.settle();
           res.before = [link(t.doc.body), txt(cls(t.doc.body, "dlg")[0])];
@@ -106,7 +111,10 @@ class Page(unittest.TestCase):
           res.open = link(t.doc.body);
           run.status = "done"; run.open = false; run.job = null;
           await t.timers.fire(); await t.timers.fire();
-          res.after = [txt(btn()), link(t.doc.body), cls(t.doc.body, "dbig").length];
+          res.after = [link(t.doc.body), cls(t.doc.body, "dbig").length];
+          t.doc.dispatch("keydown", {key: "Escape", target: t.doc.activeElement}); await t.settle();
+          d = await t.plansDlg("ccbridge", plan.id);
+          res.done = txt(btn());
           return res;
         """)
         want = [TRACE, "_blank", "noopener noreferrer", "Trace in Langfuse"]
@@ -114,33 +122,21 @@ class Page(unittest.TestCase):
         self.assertEqual(out["before"][0], [])                      # nothing behind it yet: no link
         self.assertIn("counted when the job ends", out["before"][1])
         self.assertEqual(out["open"], [want])
-        self.assertRegex(out["after"][0], r"^[0-9.]+[kMB]$")
-        self.assertEqual(out["after"][1:], [[want], 1])
+        self.assertEqual(out["after"], [[want], 1])
+        self.assertRegex(out["done"], r"^[0-9.]+[kMB]$")
 
     def test_traces_link_a_running_job_with_metrics_shows_its_live_figure_and_the_link(self):
         out = app(self.PRE + """
           run.live = {total: 1200000, usd: 3.4, active_s: 30, refused: 0, models: {opus: 1200000}};
           run.trace = TRACE;
-          await t.timers.fire();
-          await t.go("#/r/ccbridge");
-          const live = cls(t.$("page"), "tokb").find((b) => b.getAttribute("data-k") === "tk:live:" + run.id);
+          await t.timers.fire(); await t.timers.fire();
+          const live = btn("live"), said = txt(live);
           live.click(); await t.settle();
-          return [txt(live), link(t.doc.body), txt(cls(t.doc.body, "dlg")[0])];
+          return [said, link(t.doc.body), txt(cls(t.doc.body, "dlg")[0])];
         """)
         self.assertEqual(out[:2], ["live 1.2M · $3.40", [[TRACE, "_blank", "noopener noreferrer", "Trace in Langfuse"]]])
         self.assertIn("active 30 s", out[2])
         self.assertNotIn("Tokens: -", out[2])
-
-    def test_traces_link_on_the_runs_own_page(self):
-        out = app(self.PRE + """
-          await t.go("#/r/ccbridge/run/" + run.id);
-          const res = [link(t.$("page"))];
-          run.trace = TRACE;
-          await t.timers.fire(); await t.timers.fire();
-          res.push(link(t.$("page")));
-          return res;
-        """)
-        self.assertEqual(out, [[], [[TRACE, "_blank", "noopener noreferrer", "Trace in Langfuse"]]])
 
     def test_traces_link_nothing_but_a_trace_address_becomes_one(self):
         bad = ["javascript:alert(1)//traces/" + "0" * 32, "http://x/traces/short", "//evil/traces/" + "0" * 32, TRACE + "?x=1",

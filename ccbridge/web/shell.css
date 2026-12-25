@@ -50,8 +50,8 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .top .ctl,.top .dev{padding:0;font-size:.87rem}.top .ctl{gap:.6rem}
 .ctlstate:empty{display:none}.top .ctlb{border:1px solid var(--p-edge);border-radius:7px;padding:.5rem 1rem;font:500 .93rem var(--p-sans);color:var(--p-fg);background:var(--p-btn)}
 .banner{padding:.4rem 1.33rem}
-.page,.dash{max-width:none;padding:.6rem 1.33rem 1.33rem}.tpage{padding:.3rem 1.33rem 1rem}
-.term{height:calc(100vh - 6rem)}.eureka{min-height:calc(100vh - 7rem)}
+.page{max-width:none;padding:.6rem 1.33rem 1.33rem}.tpage{padding:.3rem 1.33rem 1rem}
+.term{height:calc(100vh - 6rem)}
 /* ---- Home */
 .hpage{display:flex;flex:1;min-width:0;min-height:0;padding:0 1.33rem 1.33rem}
 /* Plans scrolls with the window; Map's text line stands under the top bar */

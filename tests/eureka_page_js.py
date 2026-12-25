@@ -26,6 +26,7 @@ PJS = """
     const doc = H.makeDoc(), win = W.makeWin(o.hash || "#/eureka"), timers = W.makeTimers(), WS = H.makeWS();
     doc.off = []; doc.removeEventListener = (k) => { doc.off.push(k); }; win.removeEventListener = (k) => { doc.off.push(k); };
     win.location.host = "127.0.0.1:1"; win.location.protocol = "http:";
+    if (o.vv) win.visualViewport = o.vv;
     const t = {doc, win, timers, WS, rows, v: "1", ask: ask || {reqs: [], ideas: []}, etag: '"a"', log: [], locked: !!o.locked, close: "forgotten", fail: null, askStatus: 200, settle: H.settle};
     let made = null;
     const fetch = async (p, opt) => {
@@ -43,8 +44,9 @@ PJS = """
     };
     t.host = doc.createElement("div"); doc.body.append(t.host);
     t.page = P.create({document: doc, window: win, fetch, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout, loadTerm: async () => { if (o.noTerm) throw new Error("404"); return L; },
-      termEnv: {WebSocket: WS, ResizeObserver: H.makeRO(), getComputedStyle: () => ({getPropertyValue: (n) => H.VARS[n] || ""}), loadAsset: async (url) => { if (url.endsWith("addon-fit.js") && !made) made = H.makeXterm(win); }}});
+      termEnv: {WebSocket: WS, ResizeObserver: H.makeRO(), getComputedStyle: () => ({getPropertyValue: (n) => H.VARS[n] || ""}), loadAsset: async (url) => { if (url.endsWith("addon-fit.js") && !made) made = H.makeXterm(win, o.realXterm); }}});
     t.by = (c) => t.host.byClass(c);
+    t.liveX = () => (made || []).filter((x) => !x.disposed);
     t.card = (label) => t.by("tcard").find((c) => txt(c.byClass("tt")[0]) === label);
     t.btn = (e, label) => e.findAll((x) => x.tagName === "BUTTON" && x.textContent === label)[0];
     t.posts = () => t.log.filter((l) => l.method === "POST").map((l) => [l.path, l.body, l.token === H.TOKEN]);

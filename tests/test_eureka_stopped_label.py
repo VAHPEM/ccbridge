@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""T1: a stopped Eureka pane (its host gone after Stop all / a stop) reads "stopped" in the Eureka tab, not
+"""T1: a stopped Eureka pane (its host gone after Stop all / a stop) reads "stopped" on the Eureka page, not
 "closing" (a close forgets the pane dir in the same call: no row ever waits in between). `webterm_eurekas._state`
-with the pane layer faked (no real pane, no ps), and the tab's page (node harness)."""
+with the pane layer faked (no real pane, no ps), and the page (node harness)."""
 import sys
 import unittest
 from pathlib import Path
@@ -10,7 +10,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from ccbridge import termsess, webterm_eurekas  # noqa: E402
-from test_web_eureka_tab import EJS  # noqa: E402
+from eureka_page_js import PJS  # noqa: E402
 from test_web_terminal import run_node  # noqa: E402
 
 
@@ -32,26 +32,19 @@ class Server(unittest.TestCase):
         self.assertEqual(state_of({}, False), "exited")
 
     def test_eureka_stopped_label_no_closing_left(self):
-        src = (Path(webterm_eurekas.__file__).parent / "web" / "eureka_tab.js").read_text()
+        src = (Path(webterm_eurekas.__file__).parent / "web" / "eureka.js").read_text()
         self.assertIn('"stopped"', src[src.index("const STATES"):src.index("\n", src.index("const STATES"))])
         self.assertNotIn('return "closing"', Path(webterm_eurekas.__file__).read_text())
 
 
 class Page(unittest.TestCase):
     def test_eureka_stopped_label_card_reads_stopped(self):
-        out = run_node(EJS + """
+        out = run_node(PJS + """
           const t = await boot([ROWS.shared, row({pid: "e:mast/p2", owner: "mast/p2", label: "pane 2", state: "stopped"})]);
-          await t.go("#/eureka"); await t.openAll();
-          const c = t.ecard("pane 2");
-          return {chip: txt(c.byClass("echip")[0]), cls: c.className, dot: c.byClass("tdot")[0].className,
-                  shared: txt(t.ecard("shared").byClass("echip")[0]),
+          return {chip: txt(t.card("pane 2").byClass("tst")[0]), shared: txt(t.card("shared").byClass("tst")[0]),
                   posts: t.posts().length};
         """)
-        self.assertEqual(out["chip"], "stopped")
-        self.assertIn("s-stopped", out["cls"])
-        self.assertEqual(out["dot"], "tdot s-stopped")
-        self.assertEqual(out["shared"], "running")
-        self.assertEqual(out["posts"], 0)                                 # nothing started or restarted
+        self.assertEqual(out, {"chip": "stopped", "shared": "running", "posts": 0})   # nothing started or restarted
 
 
 if __name__ == "__main__":

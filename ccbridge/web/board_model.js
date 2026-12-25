@@ -150,25 +150,12 @@
     return all("finish") ? "ready to merge" : all("audit_followup") ? "waiting for orchestrator" : "Claude reviewing";
   }
   function isCliHint(text) { return CLI_HINT_RE.test(str(text)); }
-  /** One page of a list (pages from 1, clamped) and the pager's entries: numbers and "…" for long ranges. */
+  /** One page of a list (pages from 1, clamped). */
   function pageOf(list, page, size) {
     const n = size || PAGE_ROWS;
     const pages = Math.max(1, Math.ceil(list.length / n));
     const cur = Math.min(Math.max(1, page || 1), pages);
     return { rows: list.slice((cur - 1) * n, cur * n), page: cur, pages };
-  }
-  function pagerItems(cur, pages) {
-    if (pages <= 7) return Array.from({ length: pages }, (_, i) => i + 1);
-    let a = Math.max(2, cur - 1);
-    let b = Math.min(pages - 1, cur + 1);
-    if (cur <= 4) { a = 2; b = 5; }
-    if (cur >= pages - 3) { a = pages - 4; b = pages - 1; }
-    const out = [1];
-    if (a > 2) out.push("…");
-    for (let i = a; i <= b; i++) out.push(i);
-    if (b < pages - 1) out.push("…");
-    out.push(pages);
-    return out;
   }
   /** The browser tab's title: "(N) ccbridge" for the runs that need Ve, prefixed by "[W waiting, Q quiet]" for the
    *  Terminal repos whose Claude pane waits for his answer and the other ones where nothing runs any more (runs.json
@@ -182,7 +169,7 @@
   // ---- routes: #/ (Home)  #/plans (every repo's runs)  #/map  #/machine  #/r/<project>[/plans|/needs]  #/r/<project>/plan/<id>[/checklist|/timeline]
   //              #/r/<project>/run/<id>[/timeline]   query: p, status, kind, plan, side, q, page
   //              #/terminal[/<repo key>[/<pane 0-6>]]  (the Terminal tab: term.js, no query; a pane: shown alone)
-  //              #/eureka[/<repo key>]  (the Eureka tab: eureka_tab.js, no query)
+  //              #/eureka[/<repo key>]  (the Eureka page: eureka.js, no query)
   const ROUTE_DEFAULTS = { view: "home", project: null, id: null, tab: "", p: null, status: "", kind: "", plan: "",
     side: "all", q: "", page: 1, term: null, termPane: null, eureka: null };
   const TERM_PANE_RE = /^[0-6]$/;                  // the Terminal tab's cards: the shell, Claude Code 1-5 (6: from before the limit)
@@ -377,6 +364,6 @@
 
   Object.assign(B, { decisionBadge, decisionWarn, tasksOfPlan, problemsOf, childrenOf, waveColumns, planLayout, chunk, unlinkedTasks, DONE_PLANS,
     termProject, plansOf, repoPlans, needsByRun, matchText, runMatches, repoRuns, sideCounts, needSentence, handlingSentence,
-    handlingChip, isCliHint, pageOf, pagerItems, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
+    handlingChip, isCliHint, pageOf, tabTitle, parseRoute, takeSecret, refMatches, refRoute, routeHash, runRoute, splitLines,
     nodeLog, fmtTs, nodeDecisions, timelineItems });
 })();

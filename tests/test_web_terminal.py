@@ -63,13 +63,13 @@ class TermStatic(unittest.TestCase):
         m = re.search(r"const ASSETS = (\[[^\]]*\]);", js)
         self.assertEqual(json.loads(m.group(1)), ["/web/term.js", "/web/vendor/xterm/xterm.js",
                                                   "/web/vendor/xterm/addon-fit.js", "/web/vendor/xterm/xterm.css",
-                                                  "/web/eureka_tab.js"] + ["/web/%s.%s" % (n, x) for n in ("plans", "eureka", "map", "machine", "finder")
+                                                  "/web/home_model.js", "/web/home.js"] + ["/web/%s.%s" % (n, x) for n in ("plans", "eureka", "map", "machine", "finder")
                                                                               for x in ("css", "js")])
         self.assertIn('if (!ASSETS.includes(url)) return Promise.reject(new Error("refused asset"));', js)
         for name in TERM_JS:
             self.assertRegex(name, r"^[a-z0-9_-]+\.(html|js|css|svg)$")   # servable under /web/<name>
         self.assertEqual(sorted(re.findall(r"\s(?:src|href)\s*=\s*\"([^\"]*)\"", read("index.html"))),
-                         sorted(["/web/board.css", "/web/eureka_tab.css", "/web/shell.css", "/web/mobile.css",
+                         sorted(["/web/board.css", "/web/shell.css", "/web/mobile.css",
                                  "/web/manifest.webmanifest", "/web/apple-touch-icon.png"] + ["/web/" + n for n in BOARD_JS]))   # term.js only on demand
 
     def test_theme_term_css_uses_board_variables(self):
@@ -199,11 +199,11 @@ class TabRoute(unittest.TestCase):
         """)
         self.assertEqual(out["live"], 2)
         h = out["home"]
-        self.assertEqual((h["cls"], h["term"], h["repos"], h["live"], h["ro"], h["disposed"]), ("dash", 0, 7, 0, True, True))
-        self.assertEqual(h["filter"], "filter")
+        self.assertEqual((h["cls"], h["term"], h["repos"], h["live"], h["ro"], h["disposed"]), ("tpage", 0, 0, 0, True, True))
+        self.assertEqual(h["filter"], "filter hidden")
         self.assertEqual(h["after"], [])
         self.assertEqual(h["ws"], 2)
-        self.assertEqual(h["repoPage"], "page")
+        self.assertEqual(h["repoPage"], "tpage")
         self.assertEqual(h["again"], [2, 4])
 
     def test_route_terminal_keys_not_taken_by_board_shortcuts(self):
@@ -1009,7 +1009,7 @@ class Fallback(unittest.TestCase):
         self.assertEqual(out["ws"], 0)
         self.assertEqual(out["assets"], ["/web/vendor/xterm/xterm.css", "/web/vendor/xterm/xterm.js"])
         self.assertEqual(out["stopped"], "stopped")
-        self.assertEqual(out["home"], ["dash", 7])
+        self.assertEqual(out["home"], ["tpage", 0])
 
     def test_fallback_term_module_missing(self):
         out = run_node("""
@@ -1018,7 +1018,7 @@ class Fallback(unittest.TestCase):
           await t.go("#/r/ccbridge");
           return [msg, t.page().className, t.$("nav").childNodes.map(txt)[0]];
         """)
-        self.assertEqual(out, ["The terminal view could not be loaded (/web/term.js).", "page", "Home"])
+        self.assertEqual(out, ["The Terminal page could not be opened: 404 /web/term.jsTry again", "tpage", "Home"])
 
     def test_fallback_adapter_documented_api(self):
         out = run_node("""
@@ -1285,19 +1285,15 @@ class TermPlansList(unittest.TestCase):
 
 @unittest.skipIf(NODE is None, "node not installed")
 class TermPlanWaves(unittest.TestCase):
-    def test_term_plan_waves_board_like_plan_page(self):
+    def test_term_plan_waves_board_in_the_dialog(self):
         out = run_node(PLANS_JS + """
-          const t = await H.boot({hash: "#/r/ccbridge/plan/" + %s});
+          const t = await H.boot({hash: "#/terminal"});
           await t.timers.fire();
-          const pageBoard = t.page().byClass("box").find((b) => b.byClass("sum").length);
-          const plan = {sum: txt(pageBoard.byClass("sum")[0]), graph: txt(pageBoard.byClass("graph")[0]),
-                        hrefs: pageBoard.findAll((e) => e.tagName === "A").map((a) => a.getAttribute("href"))};
-          await t.go("#/terminal"); await t.timers.fire();
           t.plansBtn("ccbridge").click(); await t.settle();
           t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
           const d = t.dlg();
           const box = d.byClass("dboard")[0].byClass("box")[0];
-          return {plan, back: [txt(d.byClass("dback")[0]), t.doc.activeElement === d.byClass("dback")[0]],
+          return {back: [txt(d.byClass("dback")[0]), t.doc.activeElement === d.byClass("dback")[0]],
                   title: txt(d.byClass("dtitle")[0]), label: d.getAttribute("aria-label"),
                   sum: txt(box.byClass("sum")[0]), graph: txt(box.byClass("graph")[0]),
                   cols: box.byClass("col").map((c) => txt(c.childNodes[0])), links: box.byClass("link").length,
@@ -1305,16 +1301,13 @@ class TermPlanWaves(unittest.TestCase):
                   card: [txt(box.byClass("jn")[0]), txt(box.byClass("js")[0]), txt(box.byClass("d")[0])],
                   unlinked: d.byClass("unlinked").map((u) => txt(u.byClass("bh")[0])),
                   fetched: t.srv.log.some((l) => l.path === "/api/run/" + %s + ".json"), hash: t.win.location.hash};
-        """ % (json.dumps(PLAN), json.dumps(PLAN)))
+        """ % json.dumps(PLAN))
         self.assertEqual(out["back"], ["‹ Plans", True])
         self.assertEqual(out["title"], "Run board: one page for a whole run")
         self.assertEqual(out["label"], "ccbridge · Run board: one page for a whole run")
-        self.assertEqual(out["sum"], out["plan"]["sum"])                  # the plan page's stats row, same renderer
         self.assertTrue(out["sum"].startswith("StatusIn progressStarted"))
         for k in ("Duration", "Steps2 of 7 done", "Tasks5 · 3 running", "Needs you2"):
             self.assertIn(k, out["sum"])
-        self.assertEqual(out["graph"], out["plan"]["graph"])
-        self.assertEqual(out["hrefs"], out["plan"]["hrefs"])
         self.assertEqual(out["cols"], ["Wave 1", "Wave 2", "Wave 3"])
         self.assertEqual(out["links"], 2)                                 # the connectors between waves
         self.assertEqual(out["card"], ["ccbridge — the run board API (read-only JSON for the page)",
@@ -1356,6 +1349,31 @@ class TermPlanWaves(unittest.TestCase):
         self.assertIsNone(out["closed"])
         self.assertEqual(out["tab"], ["rl", "rl on", "rl", "rl", "rl", "rl"])       # Plans selected
 
+    def test_term_plan_waves_graph_keeps_the_slow_pace(self):
+        """The dialog opens on the Terminal page, which never polls at 1 s: its wave board's graph.json is read at
+        <= one per 2.5 s while a run runs (review F3)."""
+        out = run_node(PLANS_JS + """
+          const t = await H.boot({hash: "#/terminal"});
+          await t.timers.fire();
+          t.plansBtn("ccbridge").click(); await t.settle();
+          t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+          const body = JSON.parse(JSON.stringify(t.srv.routes["/api/runs.json"].body));
+          const from = t.srv.log.length;
+          let clock = 0, i = 0;
+          while (clock < 60000) {
+            const n = JSON.parse(JSON.stringify(body));
+            n.runs[0].title = "t" + (i++);                    // a job writing: runs change at every poll
+            t.srv.routes["/api/runs.json"] = {status: 200, body: n};
+            clock += Math.min(...t.timers.delays());
+            await t.timers.fire();
+          }
+          const paths = t.srv.log.slice(from).map((l) => l.path);
+          const per = (part) => paths.filter((p) => p.includes(part)).length * 60000 / clock;
+          return {runs: per("/api/runs"), graph: per("/api/run/")};
+        """)
+        self.assertLessEqual(out["runs"], 24, out)
+        self.assertTrue(10 <= out["graph"] <= 24, out)
+
     def test_term_plan_waves_many_waves_and_missing_graph(self):
         out = run_node(PLANS_JS + """
           const g = JSON.parse(JSON.stringify(H.board.__g || require(%s)));
@@ -1383,7 +1401,7 @@ class TermPlanWaves(unittest.TestCase):
         self.assertEqual(js.count('"Not linked to a step"'), 1)            # planBoard: one implementation
         self.assertEqual(js.count('kv("Steps"'), 1)
         self.assertEqual(len(re.findall(r"function waveGraph\(", js)), 1)
-        self.assertEqual(len(re.findall(r"(?<!function )planBoard\(plan, g, (r|null)\)", js)), 2)   # the plan page and the dialog
+        self.assertEqual(len(re.findall(r"(?<!function )planBoard\(plan, g\)", js)), 1)   # the plans dialog
         css = read("board.css")
         self.assertRegex(css, r"\.dlg\.dplans\{[^}]*max-height:86vh;overflow:auto")
         self.assertRegex(css, r"\.graph\{[^}]*overflow-x:auto")                  # many waves scroll sideways

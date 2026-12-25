@@ -20,8 +20,8 @@ HOOKS = """createApp validRunId validProblemId validProject iconClass runIcon no
 nextDelay normalizeRuns normalizeGraph planOf tasksOfPlan problemsOf childrenOf waveColumns planLayout chunk COL_MAX
 unlinkedTasks repoRuns sideCounts matchText runMatches tabTitle parseRoute takeSecret routeHash runRoute fmtDur fmtWhen
 fmtAgo fmtCtx sparkLevels progressText shortHome nodeLog nodeDecisions timelineItems isRunning needSentence
-handlingSentence handlingChip isCliHint pageOf pagerItems liveDur PAGE_ROWS HOME_ROWS normalizeEureka eurekaFor
-budgetText eurekaCount statusWord fmtTokens normTokens usageRows termProject repoPlans DONE_PLANS ALERT_CHIP
+handlingSentence handlingChip isCliHint pageOf liveDur PAGE_ROWS normalizeEureka eurekaFor
+budgetText statusWord fmtTokens normTokens termProject repoPlans DONE_PLANS ALERT_CHIP
 ALERT_ADVICE fmtInt fmtPct cacheHit tokenParts normAudit auditLines""".split()
 
 
@@ -86,37 +86,50 @@ class BoardSplitBoot(unittest.TestCase):
                 await H.settle(); await timers.fire();
                 out.push([doc.getElementById("page").className, txt(doc.getElementById("page")), doc.title]);
               }
-              return out;
+              const B = win.ccbBoard;
+              return {pages: out, parts: [B.parts.length, typeof win.ccbRepoDialog, typeof B.createApp]};
             """ % json.dumps([d, names, hashes]))
 
-    def test_board_split_boot_home_repo_plan_task(self):
-        home, repo, plan, task = self.boot(listed(), ["#/plans", "#/r/ccbridge", PLAN_URL, PAGE_URL])
-        self.assertIn("Token usage", home[1])
-        self.assertIn("All runs", repo[1])
-        self.assertIn("Run board: one page for a whole run", plan[1])
-        self.assertIn("Wave 1", plan[1])
-        self.assertIn("P1", task[1])
-        for _, text, title in (home, repo, plan, task):
-            self.assertNotIn("Loading", text)
+    HASHES = ["#/", "#/plans", PLAN_URL, PAGE_URL]
+
+    def check(self, got):
+        """Home is drawn, and every Plans route says the one sentence (no <head> to load plans.js into here: the pages'
+        own scripts are run by test_web_board's test_rail_every_page_really_mounts_its_own_script)."""
+        pages = got["pages"]
+        self.assertEqual(pages[0][0], "hpage")
+        self.assertIn("Needs you", pages[0][1])
+        for cls, text, title in pages[1:]:
+            self.assertTrue(text.startswith("The Plans page could not be opened: "), text)
+        for _, _, title in pages:
             self.assertTrue(title.endswith("ccbridge"), title)
 
+    def test_board_split_boot_home_repo_plan_task(self):
+        self.check(self.boot(listed(), self.HASHES))
+
     def test_board_split_boot_needs_every_file(self):
-        """The check above is no accident: without any one of the board's files the page does not come up."""
+        """The check above is no accident: without any one of the board's files the boot fails or comes out different."""
+        full = self.boot(listed(), self.HASHES)
         for name in BOARD_JS[:-1]:
             if name in ADDON_JS:
                 continue                              # an add-on beside the board: see the test below
-            with self.assertRaises(AssertionError, msg=name):
-                self.boot([n for n in listed() if n != name], ["#/plans", "#/r/ccbridge", PLAN_URL])
+            try:
+                got = self.boot([n for n in listed() if n != name], self.HASHES)
+            except AssertionError:
+                continue
+            self.assertNotEqual(got, full, name)
 
     def test_board_split_boot_without_addons(self):
-        """An add-on (ADDON_JS) is loaded beside the board, not part of it: without it the board still comes up whole,
-        only the add-on's part is missing (control.js: the header's Stop all / Restart all buttons)."""
+        """An add-on (ADDON_JS) is loaded beside the board, not part of it: without it the board still comes up, only the
+        add-on's part is missing (control.js: the header's Stop all / Restart all buttons; home*.js: the Home page says
+        that it could not be opened)."""
         self.assertTrue(ADDON_JS)
         for name in ADDON_JS:
-            home, repo, plan = self.boot([n for n in listed() if n != name], ["#/plans", "#/r/ccbridge", PLAN_URL])
-            self.assertIn("Token usage", home[1], name)
-            self.assertIn("All runs", repo[1], name)
-            self.assertIn("Wave 1", plan[1], name)
+            got = self.boot([n for n in listed() if n != name], self.HASHES)
+            if name in ("home.js", "home_model.js"):
+                self.assertTrue(got["pages"][0][1].startswith("The Home page could not be opened: "), name)
+                self.assertTrue(got["pages"][1][1].startswith("The Plans page could not be opened: "), name)
+            else:
+                self.check(got)
 
     def test_board_split_boot_hooks_keep_their_names(self):
         self.assertEqual(app("return %r.filter((n) => B[n] === undefined);" % HOOKS), [])

@@ -58,15 +58,6 @@
     const cap = b.usd === null ? "?" : (Number.isInteger(b.usd) ? String(b.usd) : b.usd.toFixed(2));
     return r.usage.sessions + "/" + (b.sessions === null ? "?" : b.sessions) + " · $" + r.usage.usd.toFixed(2) + "/$" + cap;
   }
-  /** The home row's count: "Eureka: 1 goal · 2 REQs · 1 idea" (parked ideas only), "" when there is none. */
-  function eurekaCount(project, doc) {
-    const e = eurekaFor(project, doc);
-    const n = (k, word) => (k ? k + " " + word + (k === 1 ? "" : "s") : "");
-    const parked = e.ideas.filter((i) => i.state === "parked").length;
-    const parts = [n(e.goals.length, "goal"), n(e.reqs.length, "REQ"), n(parked, "idea")].filter(Boolean);
-    return parts.length ? "Eureka: " + parts.join(" · ") : "";
-  }
-
   // ---- runs.json (Contract B v2)
   function normalizeRun(r) {
     if (!isObj(r) || !validRunId(r.id)) return null;
@@ -246,7 +237,7 @@
     const runs = list("runs", uniq(dated).sort((a, b) => b.at - a.at).map((x) => x.run));
     const seen = new Set();
     // one row per project; a row without runs (a registered repo, a project's other folder: `webruns.listed_repos`)
-    // may share its project's name and is told apart by its Terminal key (board_repo.js `rowKey`)
+    // may share its project's name and is told apart by its Terminal key (plans.js)
     const rowKey = (x) => (count(x.runs) ? x.project : x.project + "@" + str(x.term_key));
     const repoList = (name, raws) => list(name, each(name, raws, rowKey, normalizeRepo)
       .filter((x) => x && !seen.has(rowKey(x)) && seen.add(rowKey(x))));
@@ -304,6 +295,6 @@
     return { steps, warnings, count };
   }
 
-  Object.assign(B, { normalizeEureka, sleepLabel, eurekaFor, budgetText, eurekaCount, normAudit, auditLines, applyDelta, normalizeRuns,
+  Object.assign(B, { normalizeEureka, sleepLabel, eurekaFor, budgetText, normAudit, auditLines, applyDelta, normalizeRuns,
     normalizeGraph, normDecisions });
 })();

@@ -20,7 +20,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `orch_plans.py` `orch_decisions.py` `orch_owner.py` `orch_adopt.py` `orch_handoff.py` `orch_give.py` | plans, config, decisions; orphans, adopt/next/handoff, `--mine` |
 | `names.py` `names_store.py` `cli_names.py` | short names (P3 · T2), `rename` |
 | `orch_board.py` `orch_quiet.py` | board, signals, tick, quiet |
-| `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` | ledger review, `problem`; `review` |
+| `orch_problems.py` `orch_review.py` `cli_review.py` `review_check.py` `review_snap.py` `review_need.py` `review_delta.py` `review_steps.py` | ledger review, `problem`; `review`; steps the reviewer judges |
 | `orch_auto.py` `orch_trigger.py` `orch_vlint.py` `next_step.py` `cli_next.py` | auto round, `continue` log, verify lint; next step by rule |
 | `resources.py` | `--hold`, THE start lock `lock()`, `arbiter_order` |
 | `tasks.py` `ledgerio.py` | task dossier; channel into beacon's ledger |

@@ -17,12 +17,12 @@ config `auto_round` is true (off by default). Two mechanical steps the orchestra
 Each claim is taken under the task's task.json flock (`orch_reqclose._claim`'s pattern): two ticks of two panes and
 a manual `review apply` / `task continue` give one result (LESSONS "Automatic actions race with manual ones"). The
 round starts nothing while a live job waits for the usage limit (as tick's queue), and never accepts or rejects a
-candidate (REQ-16 C4: the orchestrator's own verify stays). Every action is a `tick` line and a `watch` line `<task>: auto: ...` (signal `auto:<kind>:<id>`); its continue is logged `mode=auto`
+candidate (REQ-16 C4: the orchestrator's own verify stays; the one exception, only with `next_step=all`: `review_steps.settle`). Every action is a `tick` line and a `watch` line `<task>: auto: ...` (signal `auto:<kind>:<id>`); its continue is logged `mode=auto`
 in decisions.md (`orch_trigger`)."""
 import os
 import time
 
-from . import orch_trigger, review_check, tasks
+from . import orch_trigger, review_check, review_steps, tasks
 from .orch_base import WORKER_OPEN, OrchestratorError, ledger_state
 from .orch_board import STALL_WHYS
 
@@ -115,7 +115,9 @@ def _review(cfg, rev, window):
     if _later((rev.id, j.id if j else None, None)) or held_back(impl):
         return None
     s = ledger_state(cfg, rev)
-    if not (_settled(s.get("problems") or []) and _quiet(s)) or not _quiet(ledger_state(cfg, impl)):
+    waits = ledger_state(cfg, impl)     # its steps without a check command wait for this very review
+    if not (_settled(s.get("problems") or []) and _quiet(s)) \
+            or not _quiet(waits if cfg.get("next_step") == "off" else review_steps.without(waits)):
         return _later((rev.id, j.id if j else None, None), mark=True)     # the implementer waits: left to the orchestrator
     if not _claim(rev, REVIEW_CLAIM, {"impl": impl.id}) or rev.status() != "review":
         return None

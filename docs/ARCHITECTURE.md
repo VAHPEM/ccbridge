@@ -56,6 +56,7 @@ invariant and of the test notes. CLAUDE.md is what every session loads, `.claude
 | `ccbridge/review_check.py` | the findings contract's checker, standard library only, no ccbridge import: `check(review_dir)` -> (findings, errors); run as a script by the review checklist's P3 (`python3 <path> review`), imported by `orch_review` (one rule set) |
 | `ccbridge/review_snap.py` | `review new`'s pre-review snapshot (Eureka REQ-20), taken before the review task exists: `take(impl, rid, review_spec, droppings)` -> `<impl dossier>/reviews/<rid>/pre/` (`diff.patch` = `git diff <base_commit> -- .` of the implementer's workdir, `untracked/` = `git ls-files -o --exclude-standard` minus wiring (`WIRING`) and `finish_exclude` droppings, `spec.md`, `review-spec.md`, `TAKEN`); `drop` when no review task was created. Section "Automatic round". |
 | `ccbridge/orch_auto.py` | REQ-16's automatic round (section "Automatic round"): `auto_round(cfg, window)` -> (tick lines, watch items), called by the Factory `tick`; `_review` (a settled review -> `orchestrator.review_apply`, claim `auto_review`), `continue_ready` / `_continue` (only `continue` left -> `orchestrator.continue_task`, claim `auto_continue` = the job id). |
+| `ccbridge/review_steps.py` | steps without a check command, judged by the independent review (section "Automatic round", "Steps without a check command"): `steps` / `without` / `asked` (which), `ask` (the review's spec), `read` (task.json `step_verdicts`), `settle` (only with `next_step=all`), `say` / `show` |
 | `ccbridge/next_step.py` | the next step by rule (section "Automatic round", "The next step by rule"): `run(cfg)` -> tick lines, `next_of` (the one step now), `by_hand` / `_rule_lock` (flocks), `items` / `say` (board), `low_left` |
 | `ccbridge/cli_next.py` | `task new --review-focus / --review-focus-file`, `hand` (rules held off a task while a command by hand runs) |
 | `ccbridge/orch_trigger.py` | the logged `continue` (REQ-16 C1): `capture(t)` before the start -> `Logger.log(job, lines)` after it writes `## <time> · continue <id>` + one `key=value; ...` line; `trigger(t, since)` (the last `TRIGGERS` op since the job end), `last_decision`, `pane()` (pane number / dir from the PTY-host ancestry), `auto_mode()` (a thread-local: continues inside are `mode=auto`), `repo_on(cfg, t)` (config `auto_round`). |
@@ -799,13 +800,14 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
   "Automatic actions race with manual ones"). A ledger that says "not yet" is asked again for that job end only after
   `orch_auto.RECHECK` s (a watch ticks every few seconds); any error of one task is its watch line, never the end of the
   tick. A failed action is not retried: its
-  line says what to do. It never verifies, accepts or rejects anything. Output: a tick line and a watch line
+  line says what to do. It never verifies, accepts or rejects anything (the one exception: "Steps without a check command"). Output: a tick line and a watch line
   `<task>: auto: applied review ... / continued <id> (trigger ..., N s ago) / could not continue ...` (signal
   `auto:review:<rev>` / `auto:continue:<job>`; a read error: `auto:error:<task>`, watch only).
 - **The next step by rule** (`next_step`, `cli_next`), config `next_step` = `off` | `review` (default). Every
   Factory `tick` (so every pane's `watch` round), the place that already notices a job's end, runs `next_step.run` before
   the merge queue's step and the automatic round; no daemon, no model. A task is looked at when its last job ended by
-  itself (`done` / `needs_human` / `ended`), every problem is settled, and no question, candidate or proposed problem is open.
+  itself (`done` / `needs_human` / `ended`), every problem is settled, and no question, candidate or proposed problem is open;
+  a step without a check command does not count as open (next item).
   - Rule 1: `review_need.check` asks for a review -> `review_new` with task.json `review_focus` (else the standard focus); a fix
     round with `--since-review`. Never for a task of the short path (`small_path.is_small`): it has no separate review. Rule 2: a review with nothing that counts is closed: no finding -> `review_apply`; from the third
     reviewed tree on (`review_late_rounds`) only low findings -> finished, the findings listed in decisions.md, their number in
@@ -831,6 +833,23 @@ REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C
     left to the orchestrator, never retried.
   - Seen: decisions.md `by rule: <what> (instead of waiting for <command>)`, a board / tick / watch item with the signal
     `auto:next:<task>:<key>` for 60 min, and on the board `by rule, <when>: <what>` before it happens. Tests `test_next_step.py`.
+- **Steps without a check command** (`review_steps`): the independent review judges them. A step is a candidate
+  (`pending_verification`) without a verify command whose title and note have none of the words `Ve`, `orchestrator`, `human`
+  (any case, plural, in quotes or `_emphasis_` too; not "we've" or `orchestrator_rules`); in doubt it stays theirs. It holds
+  back neither the review nor the automatic round (`without`; with `next_step=off` as before).
+  - Asked (`ask`, in `review_new`): the review's spec gets a section with each step's title, note, candidate and last 8 evidence
+    rows, every line quoted with `> ` and marked as data, and the format of `review/steps.json`: {"P3": {"verdict": "holds" |
+    "does not hold" | "cannot tell", "why"}}. The review's checklist gets P4, `review_check.py review P3 ...`. The review's
+    task.json `steps_asked` = {`steps`: {id: {`candidate`: digest of its text, `stamp`: the ledger's last change of the step}},
+    `tree`: the whole tree, `.claude/` included}. The stamp makes the same text, proposed again after a rejection, another candidate.
+  - Read (`read`, in `review_apply` and in the late round of `next_step`): the implementer's task.json `step_verdicts` = {"P3":
+    {"verdict", "why", "review", "tree"}}, only from the review's own folder. Missing, unknown, without a why, or "does not hold"
+    that names no finding of the review: "cannot tell". An older review never replaces a newer one's verdict.
+  - Settled (`settle`): only with `next_step=all` (no legal config value yet), only "holds", only while the tree and the
+    candidate are the ones judged, nothing else is open, no other review runs and no finding of this one became a problem.
+    The ledger's reason is `judged by review <id>: holds: ...`; the next review is asked about that step again.
+  - Else the orchestrator settles it: board, `tick` and `task show` name the verdict and the command; a verdict on an earlier
+    candidate is named as such, with `review new` instead of the accept. Tests `test_review_steps.py`.
 - **Logged continue** (`orch_trigger`): `continue_task` captures the last job's end and trigger before it starts
   anything and, once the start or queueing succeeded, logs `## <time> · continue <id>` with ONE body line
   `trigger=<op>; mode=auto|manual; job_end_s=<n>; trigger_s=<n>; pane=<repo>:<n>; pane_id=<dir>` (or `pane=-`, G-11 F) (`-` for none;
@@ -1401,7 +1420,8 @@ The full short form of rules that `.claude/rules/` (or CLAUDE.md) states with le
 - **An orchestrator-set verify must fail on current code** (`problem add --verify` / `set-verify` / `task new`'s
   checklist run it first unless `--allow-passing`).
 - **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
-  reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
+  reject a candidate, with one exception: with `next_step=all` a step without a check command that the review of exactly
+  this tree says holds (`review_steps.settle`); every `continue` is logged with its trigger in `decisions.md`.
 - **Plans never touch a checkout** or count as open tasks. A plan checklist's `decision:` lines never reach beacon
   (stripped; markers in `decisions.json`).
 - **Group modules**: an orchestrator function is called as `orchestrator.X` because tests patch it there.

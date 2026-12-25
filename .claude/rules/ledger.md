@@ -30,4 +30,5 @@ paths:
 - **A ledger op running a verify is never cut off before it** (`propose`: `verify_timeout` + margin); a timeout names op
   and limit and kills the helper's tree, identity-checked.
 - **Automatic actions** (`auto_round`, off by default) are claimed once under the task's flock and never accept or
-  reject a candidate; every `continue` is logged with its trigger in `decisions.md`.
+  reject a candidate, with one exception: with `next_step=all` a step without a check command that the review of exactly
+  this tree says holds (`review_steps.settle`); every `continue` is logged with its trigger in `decisions.md`.

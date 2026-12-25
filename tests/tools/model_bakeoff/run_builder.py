@@ -1,28 +1,31 @@
 #!/usr/bin/env python3
-"""Builder runs: Claude Code against a local model server on the frozen tasks, each in a closed room, judged by the
-finished commit's own tests.
+"""Builder runs: Claude Code against a local model server, or with its own model, on the frozen tasks, each in a closed
+room, judged by the finished commit's own tests.
 
   run_builder.py --model LABEL --url http://127.0.0.1:8000 --out DIR [--runs 2] [--at-once 4] [--task ID ...]
+  run_builder.py --model LABEL --claude-model sonnet --out DIR ...      Claude Code's own model, on the plan (claude_plan.py)
 
 Start it from a shell that may start Claude Code (not from a worker). It can be stopped and started again: a run with a
-line in DIR/builder.jsonl is not repeated, except one that ended because the server went away. One line per run."""
+line in DIR/builder.jsonl is not repeated, except one that ended because the server went away or Anthropic refused (login,
+plan limit, overloaded). One line per run."""
 import argparse
 import concurrent.futures as cf
+import contextlib
 import json
 import os
 import pathlib
 import shutil
-import socket
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
 import uuid
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import claude_plan  # noqa: E402
 import judge  # noqa: E402
 import sandbox  # noqa: E402
+from relay import Relay  # noqa: E402
 
 HERE = pathlib.Path(__file__).resolve().parent
 MINUTES, TURNS, MAX_OUTPUT, CONTEXT = 20, 40, 16_000, 131_072      # `--model local`: 40 turns a session, 16,000, 131,072
@@ -77,60 +80,10 @@ def values(name, size):
     return out
 
 
-class Relay:
-    """A unix socket in a folder of ours that leads to the model server: the room has no other way out."""
-
-    def __init__(self, url):
-        host, port = url.split("//", 1)[1].rstrip("/").split(":")
-        if host not in ("127.0.0.1", "localhost"):
-            raise SystemExit("the model server must be on this machine (http://127.0.0.1:PORT)")
-        self.to, self.dir = ("127.0.0.1", int(port)), tempfile.mkdtemp(prefix="bakeoff-relay-")
-        self.sock = socket.socket(socket.AF_UNIX)
-        self.sock.bind(os.path.join(self.dir, "s"))
-        self.sock.listen(64)
-        threading.Thread(target=self._accept, daemon=True).start()
-
-    def _accept(self):
-        while True:
-            try:
-                c, _ = self.sock.accept()
-            except OSError:
-                return
-            threading.Thread(target=self._serve, args=(c,), daemon=True).start()
-
-    def _serve(self, c):
-        try:
-            u = socket.create_connection(self.to, 10)
-            u.settimeout(None)
-        except OSError:
-            return c.close()
-        t = threading.Thread(target=self._pump, args=(c, u), daemon=True)
-        t.start()
-        self._pump(u, c)
-        t.join()
-        c.close()
-        u.close()
-
-    @staticmethod
-    def _pump(a, b):
-        try:
-            while d := a.recv(65536):
-                b.sendall(d)
-        except OSError:
-            pass
-        for s, how in ((b, socket.SHUT_WR), (a, socket.SHUT_RD)):
-            try:
-                s.shutdown(how)
-            except OSError:
-                pass
-
-    def close(self):
-        self.sock.close()
-        shutil.rmtree(self.dir, ignore_errors=True)
-
-
-def command(name, size, prompt, session, resume, turns=TURNS):
-    settings = {"env": values(name, size), "permissions": {"deny": ["WebSearch", "WebFetch"]}}
+def command(name, env, prompt, session, resume, turns=TURNS, own=False):
+    """`own`: Claude Code's own model; the login must bring in nothing of the account."""
+    settings = {"env": env, "permissions": {"deny": list(claude_plan.NOT_HERE if own else ("WebSearch", "WebFetch"))},
+                **(claude_plan.SETTINGS if own else {})}
     return ["/opt/claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--permission-prompts", "none",
             "--permission-mode", "auto", "--resume" if resume else "--session-id", session, "--model", name,
             "--max-turns", str(turns), "--strict-mcp-config", "--setting-sources", "project", "--no-chrome",
@@ -184,15 +137,11 @@ def verdict_on(task, tree, room):
                 "broken": [], "ran": 0, "judge_error": repr(e)[:300]}
 
 
-def one(task, label, n, a, name, size, relay):
-    room = pathlib.Path(a.out) / "runs" / label / task["id"] / str(n)
-    shutil.rmtree(room, ignore_errors=True)
-    tree, home = room / task["repo"], room / "home"
-    home.mkdir(parents=True)
-    judge.export(task["repo"], task["base"], tree)
-    judge.init_git(tree)
+def sessions_of(task, a, name, env, way, room, tree, guest=None):
+    """The model's sessions, until it says it is done or a limit ends them. `way`: the Relay or Tunnel.
+    -> (end, sessions, the counters, minutes)"""
     where = f"{sandbox.WORK}/{task['repo']}"
-    session, t0, sessions, said = str(uuid.uuid4()), time.monotonic(), 0, ""
+    session, t0, sessions = str(uuid.uuid4()), time.monotonic(), 0
     prompt = SAY.format(where=where, text=task["text"])
     total = {"turns": 0, "output_tokens": 0, "input_tokens": 0, "denied": 0, "answers": 0}
     while True:
@@ -202,17 +151,19 @@ def one(task, label, n, a, name, size, relay):
             break
         part = room / f"session{sessions + 1}.jsonl"
         cmd = ["/usr/bin/python3", "-c", sandbox.RELAY, str(PORT), "/relay/s",
-               *command(name, size, prompt, session, bool(sessions), min(TURNS, TURNS_ALL - total["turns"]))]
-        args = sandbox.argv(cmd, [(tree, where), (home, sandbox.HOME)],
-                            [(relay.dir, "/relay"), (os.path.realpath(a.claude), "/opt/claude")],
-                            judge.venv_of(task["repo"]), dict(values(name, size), PYTHONPATH=where), where)
+               *command(name, env, prompt, session, bool(sessions), min(TURNS, TURNS_ALL - total["turns"]), bool(guest))]
+        args = sandbox.argv(cmd, [(tree, where), (room / "home", sandbox.HOME)],
+                            [(way.dir, "/relay"), (os.path.realpath(a.claude), "/opt/claude"),
+                             *(guest.binds if guest else [])],
+                            judge.venv_of(task["repo"]), dict(env, PYTHONPATH=where), where)
         with part.open("wb") as f, (room / "stderr.log").open("ab") as err:
             code, _ = sandbox.run(args, left, f, err)
         if sandbox.STOP.is_set():
             raise Stopped(task["id"])
         sessions += 1
+        if guest:
+            guest.clean()
         got = read_stream(part)
-        said = got["said"] or said
         for k in total:
             total[k] += got.get(k, 0)
         end = "time" if code is None else got["end"] or f"exit {code}"
@@ -222,31 +173,64 @@ def one(task, label, n, a, name, size, relay):
             end = "turns" if total["turns"] >= TURNS_ALL else "tokens"
             break
         prompt = GO_ON
-    minutes = (time.monotonic() - t0) / 60
-    if end not in ("success", "time", "turns", "tokens") and not up(a.url) or end == "error" and void({"end": end, **total}):
+    return end, sessions, total, (time.monotonic() - t0) / 60
+
+
+def last_words(room, sessions, errors):
+    """What the model said last, and the end of the first `errors` bytes of the error output. Read from the run's files when
+    the guest has left: he cleans them (byte for byte, no length changes), and only then may a text be shortened."""
+    said = [read_stream(room / f"session{i + 1}.jsonl")["said"] for i in range(sessions)]
+    with (room / "stderr.log").open("rb") as f:
+        return next((s for s in reversed(said) if s), ""), f.read(errors).decode(errors="replace").strip()[-300:]
+
+
+def one(task, label, n, a, name, size, way):
+    """One run and its line. `way`: the Relay to a model server, or the claude_plan.Plan."""
+    own = isinstance(way, claude_plan.Plan)
+    if own:
+        way.check(a.minutes)                    # before an earlier try's folder goes
+    room = pathlib.Path(a.out) / "runs" / label / task["id"] / str(n)
+    shutil.rmtree(room, ignore_errors=True)
+    tree, home = room / task["repo"], room / "home"
+    home.mkdir(parents=True)
+    judge.export(task["repo"], task["base"], tree)
+    judge.init_git(tree)
+    env = claude_plan.values(name, PORT) if own else values(name, size)
+    with way.guest(room, a.minutes) if own else contextlib.nullcontext() as guest:
+        end, sessions, total, minutes = sessions_of(task, a, name, env, guest.tunnel if own else way, room, tree, guest)
+        errors = (room / "stderr.log").stat().st_size       # git writes there too
+        diff = changes(task["repo"], tree, room)        # before the guest leaves: then git's objects may go
+    said, errors = last_words(room, sessions, errors)
+    more = {"cost_usd": 0}
+    if own:
+        more = claude_plan.record([room / f"session{i + 1}.jsonl" for i in range(sessions)], home, guest, end, a.minutes)
+        name = more.pop("served") or name
+        if more["refused"]:
+            end = "error"
+    elif end not in ("success", "time", "turns", "tokens") and not up(a.url) or end == "error" and void({"end": end, **total}):
         end = "server"
-    no_try = void({"end": end, **total})
+    no_try = void({"end": end, **total, **more})
     if no_try and not said:
-        said = (room / "stderr.log").read_text(errors="replace").strip()[-300:]
-    diff = changes(task["repo"], tree, room)
+        said = errors
     verdict = {"solved": False} if no_try else verdict_on(task, tree, room)
     if sandbox.STOP.is_set():
         raise Stopped(task["id"])
     row = {"model": label, "card": a.card, "served": name, "task": task["id"], "difficulty": task["difficulty"], "run": n, **verdict,
            "minutes": round(minutes, 2), "end": end, "sessions": sessions, **total, "diff_lines": diff.count(b"\n"),
-           "at_once": a.at_once, "limit_min": a.minutes, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "said": said}
+           "at_once": a.at_once, "limit_min": a.minutes, "at": time.strftime("%Y-%m-%dT%H:%M:%S"), "said": said, **more}
     with LOCK, open(pathlib.Path(a.out) / "builder.jsonl", "a") as f:
         f.write(json.dumps(row) + "\n")
-    print(f"{label} {task['id']} run {n}: {'solved' if row['solved'] else 'not solved'} "
+    print(f"{label} {task['id']} run {n}: {'no try' if no_try else 'solved' if row['solved'] else 'not solved'} "
           f"({verdict.get('hidden_passed', 0)}/{verdict.get('hidden', 0)} hidden, {len(verdict.get('broken', []))} "
           f"broken), {row['minutes']} min, {end}", flush=True)
     return row
 
 
 def void(row):
-    """Not a try of the model: its server was gone or refused the first request, or Claude Code ended without a result
-    before the model had answered once (`exit N`: the program or the room did not start)."""
-    return row["end"] == "server" or not row["output_tokens"] and (
+    """Not a try of the model: its server was gone or refused the first request, Anthropic refused at any point (`refused`:
+    login, plan limit, overloaded ...), or Claude Code ended without a result before the model had answered once
+    (`exit N`: the program or the room did not start)."""
+    return row["end"] == "server" or bool(row.get("refused")) or not row["output_tokens"] and (
         row["end"] == "error" or row["end"].startswith("exit ") and not row.get("answers"))
 
 
@@ -268,6 +252,8 @@ def main(argv=None):
     p.add_argument("--card", default="", help="the card it runs on, for the results")
     p.add_argument("--task", action="append")
     p.add_argument("--claude", default=shutil.which("claude") or "claude")
+    p.add_argument("--claude-model", help="Claude Code's own model (e.g. sonnet) on the plan, instead of a server at --url")
+    p.add_argument("--login", help="the login file to copy from (default: Claude Code's own)")
     a = p.parse_args(argv)
     a.url, a.out = a.url.rstrip("/"), os.path.abspath(a.out)
     if not sandbox.have():
@@ -276,20 +262,38 @@ def main(argv=None):
         raise SystemExit(f"no Claude Code program at {a.claude} (--claude)")
     a.claude = found
     pathlib.Path(a.out).mkdir(parents=True, exist_ok=True)
-    try:
-        name, size = served(a.url)
-    except (OSError, ValueError, LookupError) as e:
-        raise SystemExit(f"no model server at {a.url}: {e}")
+    if a.claude_model:
+        name, size, way = a.claude_model, None, claude_plan.Plan(a.claude_model, a.login)
+    else:
+        try:
+            name, size = served(a.url)
+        except (OSError, ValueError, LookupError) as e:
+            raise SystemExit(f"no model server at {a.url}: {e}")
     done = done_rows(pathlib.Path(a.out) / "builder.jsonl")
     todo = [(t, n) for n in range(1, a.runs + 1) for t in tasks(a.task) if (a.model, t["id"], n) not in done]
     print(f"{a.model}: {name}, {len(todo)} runs to do, {a.at_once} at once", flush=True)
-    relay, away = Relay(a.url), 0
+    if a.claude_model:
+        try:
+            claude_plan.sweep()
+            if todo:
+                way.check(a.minutes)
+        except claude_plan.NoLogin as e:
+            raise SystemExit(str(e))
+    else:
+        way = Relay(a.url)
+    away = 0
     sandbox.STOP.clear()
     try:
         with cf.ThreadPoolExecutor(a.at_once) as ex:
-            futures = [ex.submit(one, t, a.model, n, a, name, size, relay) for t, n in todo]
+            futures = [ex.submit(one, t, a.model, n, a, name, size, way) for t, n in todo]
             try:
                 for f in cf.as_completed(futures):
+                    if isinstance(f.exception(), claude_plan.NoLogin):
+                        for x in futures:
+                            x.cancel()
+                        print(f"stopped: {f.exception()}", file=sys.stderr, flush=True)
+                        away += 1
+                        break
                     if f.exception():
                         print("run failed:", repr(f.exception())[:300], file=sys.stderr, flush=True)
                         away += 1
@@ -298,6 +302,8 @@ def main(argv=None):
                             x.cancel()
                         print(("the model server went away or refuses requests; start this again when it answers. "
                                if f.result()["end"] == "server" else
+                               f"{claude_plan.WHY[f.result()['refused']]}; start this again later. "
+                               if f.result().get("refused") else
                                "Claude Code did not start in its room; start this again when that is repaired. ")
                               + f.result()["said"], file=sys.stderr, flush=True)
                         away += 1
@@ -307,7 +313,8 @@ def main(argv=None):
                 sandbox.stop()
                 raise
     finally:
-        relay.close()
+        if not a.claude_model:
+            way.close()
     return 1 if away else 0
 
 

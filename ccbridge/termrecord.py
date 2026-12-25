@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The intended-running record of the Terminal panes (task t1210-165853; tmux-continuum's save): which panes should
 be running, read by `termrestore` after a Mac restart. `<home>/term/intended.json` {"<key>#<pane>": {"key", "repo",
-"pane", "at", "watch", "unwatched"}}, written under `intended.lock` (atomic `jobs.write_json`).
+"pane", "at", "watch", "unwatched", "woken" (`termasleep.note`)}}, written under `intended.lock` (atomic `jobs.write_json`).
 
 - Added by every `termsess.start` that leaves a host running (`note("add")`): the page's Start / Restart, the
   auto-start when a repo is opened, a rules / context restart, `repo rename`'s restart, a restore; never a Eureka
@@ -174,7 +174,7 @@ def seed():
 def save_watch():
     """Record, for each running Claude pane, whether its `ccbridge watch` is armed (read after a crash), and since when
     its own ended or waiting task has nobody watching (`unwatched`; what cannot be read changes nothing)."""
-    from . import termscan, termsess, termwait
+    from . import termasleep, termscan, termsess, termwait
     rec, flags, bare = read_record(), {}, {}
     with termscan.one_table():
         for k, e in rec.items():
@@ -188,10 +188,11 @@ def save_watch():
                     if termsess.kind(e["pane"]) == "claude":
                         bare[k] = d if termscan.armed(d) is False else None
     try:
-        waits = termwait.waiting_work([d for d in bare.values() if d])
+        marked = termasleep.marked(rec)
+        waits = termwait.waiting_events(list({d for d in (*bare.values(), *marked.values()) if d}))
     except Exception as e:  # noqa: BLE001 - unknown: `unwatched` stays as it is
         _warn("waiting work", e)
-        bare, waits = {}, {}
+        bare, waits, marked = {}, {}, {}
 
     def edit(r):
         for k, f in flags.items():
@@ -202,6 +203,10 @@ def save_watch():
                 r[k].setdefault("unwatched", _now())
             elif k in r:
                 r[k].pop("unwatched", None)
+        for k, d in marked.items():         # started again for an event that waits no more: the next one is new
+            left = termasleep.still((r.get(k) or {}).get("woken"), waits.get(d))
+            if k in r and left != r[k].get("woken"):
+                r[k]["woken"] = left
     after = {k: dict(e) for k, e in rec.items()}
     edit(after)
     if after != rec:
@@ -225,16 +230,28 @@ def start_sampling():
     return th
 
 
+def open_of(idents):
+    """{identity: [open task or plan]} of the orchestrators `idents`, by the owner `ccbridge orch list` lists each under
+    (`orch_aware.owner_of`). May raise."""
+    from . import orch_aware, tasks, watch_round
+    out = {}
+    with watch_round.one():             # one `ps`; store on: all documents in one answer
+        for t in tasks.all_tasks():
+            who = orch_aware.owner_of(t)
+            if who in idents and t.status() not in tasks.FINAL:
+                out.setdefault(who, []).append(t)
+    return out
+
+
 def open_work(d):
     """-> [open task or plan] of the orchestrator identity of pane dir `d` (`<repo>/p<N>`, `orch_ident.pane_of_dir`),
-    by the owner `ccbridge orch list` lists it under (`orch_aware.owner_of`); [] when it cannot tell."""
+    as `open_of`; [] when it cannot tell."""
     try:
-        from . import orch_aware, orch_ident, tasks, watch_round
+        from . import orch_ident
         hit = orch_ident.pane_of_dir(d)
         if not hit or hit[0] == orch_ident.UNKNOWN:
             return []
-        with watch_round.one():         # one `ps`; store on: all documents in one answer
-            return [t for t in tasks.all_tasks() if orch_aware.owner_of(t) == hit[0] and t.status() not in tasks.FINAL]
+        return open_of({hit[0]}).get(hit[0], [])
     except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the start goes on
         _warn("owners", e)
         return []
@@ -248,7 +265,11 @@ def owns_open(d):
 def watch_args(d):
     """The arguments " --plan ID --task ID ..." for what the pane in dir `d` owns open (a task of an own plan comes with the plan),
     "" when nothing, more than `IDS_MAX`, or an id not of ccbridge's own form (`ID`): the watch then covers all."""
-    work = open_work(d) if d else []
+    return args_of(open_work(d) if d else [])
+
+
+def args_of(work):
+    """`watch_args` of the open tasks and plans `work`."""
     plans = sorted(t.id for t in work if t.data.get("mode") == "plan")
     alone = sorted(t.id for t in work if t.data.get("mode") != "plan" and t.data.get("plan") not in plans)
     ids = [("--plan", i) for i in plans] + [("--task", i) for i in alone]

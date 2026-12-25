@@ -16,6 +16,7 @@ pane. Since when: `termrecord.save_watch`'s samples (intended.json `unwatched`, 
 later: the pane's start, the last line its watch printed (`watch_cursor`). Standard library only."""
 import json
 import os
+import re
 import sys
 import time
 
@@ -129,32 +130,67 @@ def all_waiting(names=False, ps=True):
 
 
 def waiting_work(dirs):
-    """{pane dir: [task ids]} of the panes in `dirs` that own (`orch_aware.owner_of`) a task that has ended or waits for its
-    orchestrator, as the board lists them (runs.json `needs`; not what waits for Ve, a plan, a held follow-up, or a task
-    in a merge queue). May raise."""
+    """{pane dir: [task ids]} of `waiting_events`. May raise."""
+    return {d: list(work) for d, work in waiting_events(dirs).items()}
+
+
+def _handed_in(root, run, needs):
+    """{problem: when its last candidate came} of `run` (its graph.json under `root`), read for a verification only."""
+    from . import webread
+    if not any(n["kind"] == "verify" for n in needs):
+        return {}
+    return {n["id"]: n.get("handed_in") for n in webread.problems(webread.read_graph(f"{root}/{run}/graph.json"))}
+
+
+def _events(needs, jid, status, came):
+    """[what a task waits for its orchestrator with] from its `needs` (runs.json), [] when nothing: each a name that stays
+    the same while that event waits, and that a later event of the task does not have. A question and a proposal have a
+    number of their own; a verification is told apart by when it was handed in (`came`: the task's next job may run while it
+    waits), left out when unknown (`termasleep.still`); a finish and a job's end by the job `jid` they came with."""
+    out = set()
+    for n in needs:
+        if n["who"] != "orchestrator" or n["kind"] == "audit_followup":
+            continue
+        kind, node = n["kind"], n.get("node") or ""
+        asked = re.match(r"question #(\d+):", n.get("text") or "") if kind == "question" else None
+        what = (asked[1],) if asked else (node,) if kind == "proposal" else \
+            (node, came.get(node)) if kind == "verify" else \
+            (node, jid, status if kind == "job_ended" else "")
+        out.add(" ".join(str(x) for x in (kind, *what) if x))
+    return sorted(out)
+
+
+def waiting_events(dirs):
+    """{pane dir: {task id: [events (`_events`)]}} of the panes in `dirs` that own (`orch_aware.owner_of`) a task that has
+    ended or waits for its orchestrator, as the board lists them (runs.json `needs`; not what waits for Ve, a plan, a held
+    follow-up, or a task in a merge queue). Panes of two repos with one folder name have one identity: each gets its
+    tasks. May raise."""
     from . import boardfacts, orch_aware, orch_ident, tasks
     who = {}
     for d in dirs:
         hit = orch_ident.pane_of_dir(d)
         if hit and hit[0] != orch_ident.UNKNOWN:
-            who[hit[0]] = d
+            who.setdefault(hit[0], []).append(d)
     if not who:
         return {}
     if tasks.on():
         return _waiting_stored(who)
-    facts, out = boardfacts.Facts(), {}
-    runs = {n["run"] for n in facts.doc["needs"] if n["who"] == "orchestrator" and n["kind"] != "audit_followup"}
+    facts, root, out = boardfacts.Facts(), boardfacts.board_root(), {}
+    needs = {}
+    for n in facts.doc["needs"]:
+        needs.setdefault(n["run"], []).append(n)
     for tid, run in facts.of_task.items():
-        if run["id"] not in runs or run["kind"] == "plan" or tid in facts.batch or tid in facts.queue:
+        mine = needs.get(run["id"], ())
+        got = _events(mine, (run.get("job") or {}).get("id"), run.get("status"), _handed_in(root, run["id"], mine))
+        if not got or run["kind"] == "plan" or tid in facts.batch or tid in facts.queue:
             continue
-        d = who.get(orch_aware.owner_of(tasks.Task(config.tasks_dir() / tid)))
-        if d is not None:
-            out.setdefault(d, []).append(tid)
-    return {d: sorted(ids) for d, ids in out.items()}
+        for d in who.get(orch_aware.owner_of(tasks.Task(config.tasks_dir() / tid)), ()):
+            out.setdefault(d, {})[tid] = got
+    return {d: dict(sorted(work.items())) for d, work in out.items()}
 
 
 def _waiting_stored(who):
-    """`waiting_work` with the store on, {identity: pane dir}: the same rule over the open tasks' rows. The board's own list
+    """`waiting_events` with the store on, {identity: [pane dirs]}: the same rule over the open tasks' rows. The board's own list
     reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
     from . import boardfacts, mergeq, orch_aware, pause, store_names, termalias, webparts, webread, webruns
     held, queued, renames, root, out = None, set(), termalias.renames(), boardfacts.board_root(), {}
@@ -162,17 +198,18 @@ def _waiting_stored(who):
         batch, queue = boardfacts.queues(mergeq.read(name))
         queued |= {*batch, *queue}
     for tid, d in store_names.open_docs().items():
-        dir_ = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None
-        rec = webparts._record(d, tid, root, renames) if dir_ is not None else None
+        dirs = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None
+        rec = webparts._record(d, tid, root, renames) if dirs else None
         if rec is None or rec["run"] is None:
             continue
         meta, jst = webruns.job_state(rec["jid"]) if rec["jid"] else (None, None)
         run = dict(rec["run"], status=webparts.task_status(rec["d"], jst))
         held = held or pause.board_view()
         needs = webruns.needs_of(run, webread.read_graph(f"{root}/{run['id']}/graph.json"), dict(rec, meta=meta, jst=jst), held)
-        if any(n["who"] == "orchestrator" and n["kind"] != "audit_followup" for n in needs):
-            out.setdefault(dir_, []).append(tid)
-    return {d: sorted(ids) for d, ids in out.items()}
+        got = _events(needs, rec["jid"], run["status"], _handed_in(root, run["id"], needs))
+        for dir_ in dirs if got else ():
+            out.setdefault(dir_, {})[tid] = got
+    return {d: dict(sorted(work.items())) for d, work in out.items()}
 
 
 def _record():
@@ -192,8 +229,8 @@ def _record():
 
 
 def no_watch(key=None, now=None):
-    """[{"key", "pane", "repo", "since", "tasks"}] of the panes (of the repo `key` only) that own ended or waiting work with
-    no watch armed for more than `NO_WATCH_S`. Looks again now (`ps`, the board's list) at those the samples name only.
+    """[{"key", "pane", "repo", "since", "tasks", "events" (`waiting_events`)}] of the panes (of the repo `key`
+    only) that own ended or waiting work with no watch armed for more than `NO_WATCH_S`. Looks again now (`ps`, the board's list) at those the samples name only.
     Never raises: unknown says nothing."""
     from . import orch_ident, termscan, watch_cursor
     now, found = time.time() if now is None else now, {}
@@ -207,11 +244,11 @@ def no_watch(key=None, now=None):
             since = max(since, _time(e.get("at")) or 0, watch_cursor.printed_at(hit[0]) if hit else 0)
             if now - since > NO_WATCH_S and alive(_json(os.path.join(d, "state.json"))) and termscan.armed(d) is False:
                 found[d] = {"key": e["key"], "pane": e["pane"], "repo": e["repo"], "since": since}
-        work = waiting_work(list(found)) if found else {}
+        work = waiting_events(list(found)) if found else {}
     except Exception as e:  # noqa: BLE001 - one line of a view: never the board's or the poll's failure
         print(f"termwait: no_watch: {type(e).__name__}: {e}", file=sys.stderr)
         return []
-    return [dict(w, tasks=work[d]) for d, w in found.items() if work.get(d)]
+    return [dict(w, tasks=list(work[d]), events=work[d]) for d, w in found.items() if work.get(d)]
 
 
 def no_watch_lines(now=None):

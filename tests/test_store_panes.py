@@ -205,6 +205,9 @@ def test_store_panes_waiting_work_is_what_ended(setting, on, repo, pane, monkeyp
     d2 = pane.with_name("p2")
     assert termwait.waiting_work([pane, d2]) == {pane: sorted([ended.id, failed.id]), d2: [theirs.id]}
     assert termwait.waiting_work([pane.with_name("p4")]) == {}
+    jid = {t.id: t.data["jobs"][-1] for t in (tasks.Task(config.tasks_dir() / i) for i in (ended.id, failed.id))}
+    got = termwait.waiting_events([pane])[pane]
+    assert {i: [e.split()[1] for e in events] for i, events in got.items()} == {i: [j] for i, j in jid.items()}
 
 
 def test_store_panes_waiting_work_without_hidden_ones_in_few_questions(asked, repo, pane):

@@ -738,7 +738,7 @@ class TestStopBlock(TermBase):
             self.assertEqual(self.act(), ("idle", None), broken)
 
     def test_never_fails_load_error_is_no_question(self):
-        with mock.patch.object(termhook, "_termask", None), \
+        with mock.patch.dict(termhook._loaded, clear=True), \
                 mock.patch.object(termhook.importlib.util, "spec_from_file_location", side_effect=OSError):
             self.assertIs(termhook.plain_question(REPORTED), False)
 

@@ -623,6 +623,7 @@ commits' merge (review round 2, F1: no second set of file rules).
   file it is the merge result's own `GUARDS`, so a guard that main got meanwhile runs too. Paths that finish leaves out
   stand as in HEAD, staged or not. Nothing in the caller's tree, index, branches or object store changes. Exit 1: a
   conflict, a conflict marker line that main's file does not have, or a red guard, named; 2: no verdict, never green.
+  Named red guards run once more, one at a time: all passing is green (and says so), a second red is the verdict.
 - **A conflict is said at `merge enqueue`** (`orch_merge.refuse_conflict`, `mergetry.conflict`): what finish would
   commit is tried against the branch's tip before anything is touched. A sure conflict refuses the command and names the
   files and the next step; nothing is torn down, committed or queued. Not sure means queued, as without the try: git

@@ -33,6 +33,8 @@ def test_slow():
         open(os.environ["PREMERGE_TEST_MARK"], "w").write("x")
         time.sleep(60)
 '''
+FLAKY = ('def test_flaky():\n    m = os.environ["PREMERGE_TEST_MARK"]\n    seen = os.path.exists(m)\n'
+         '    open(m, "w").close()\n    assert seen\n')      # red on its first run only
 
 
 def git(*args, cwd):
@@ -109,6 +111,20 @@ class Premerge(unittest.TestCase):
         self.assertEqual(code, 1, out)
         self.assertIn("tests/test_guard.py::test_no_bad", out)
         self.assertNotIn("test_no_wiring", out)
+
+    def test_premerge_flake_passes_alone(self):
+        self.write({"tests/test_guard.py": GUARD + FLAKY})
+        code, out = self.run_it()
+        self.assertEqual(code, 0, out)
+        self.assertIn("4 guard tests passed", out)
+        self.assertIn("1 red under load passed alone: tests/test_guard.py::test_flaky", out)
+
+    def test_premerge_flake_red_twice_stays_red(self):
+        self.write({"tests/test_guard.py": GUARD + FLAKY, "bad.txt": "x\n"})
+        code, out = self.run_it()
+        self.assertEqual(code, 1, out)
+        self.assertIn("tests/test_guard.py::test_no_bad", out)
+        self.assertNotIn("test_flaky", out)
 
     def test_premerge_sees_a_new_and_a_changed_uncommitted_file(self):
         self.write({"bad.txt": "x\n"})

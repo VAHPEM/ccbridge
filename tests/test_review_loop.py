@@ -96,11 +96,10 @@ class TestReviewNew(ReviewBase):
     def test_rl_review_new_plan_model_focus_file(self):
         ck = self.tmp / "plan.md"
         ck.write_text("# Plan\n- [ ] P1 the work\n")
-        self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo))
-        plan = tasks.resolve()
         before = {t.id for t in tasks.all_tasks()}
-        self.new_task(None, None, "--plan", plan.id)
-        impl = self.settle(next(t for t in tasks.all_tasks() if t.id not in before))
+        self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo))
+        plan = self.only_new_task(before)
+        impl = self.settle(self.new_task(None, None, "--plan", plan.id)[0])
         focus = self.tmp / "focus.md"
         focus.write_text("look at the queue order\n")
         rev, _ = self.review_new(impl, "--focus-file", str(focus), "--model", "sonnet")
@@ -110,14 +109,30 @@ class TestReviewNew(ReviewBase):
         self.assertEqual(p.returncode, 2)
         self.assertIn("not both", p.stderr)
 
+    def test_rl_a_new_task_is_found_beside_a_later_id(self):
+        """A plan made in the same second can sort after the new task: the helpers still return theirs."""
+        old = self.new_plan()
+        later = old.dir.with_name("t9999-999999-a-later-plan")
+        old.dir.rename(later)
+        data = json.loads((later / "task.json").read_text())
+        (later / "task.json").write_text(json.dumps(dict(data, id=later.name)))
+        self.assertEqual(tasks.resolve().id, later.name)
+        impl = self.settled_task()
+        self.assertNotIn(impl.id, (later.name, old.id))
+        rev, _ = self.review_new(impl)
+        self.assertEqual(rev.data["review_of"], impl.id)
+        self.assertNotEqual(self.new_plan().id, later.name)
+        self.settle(rev)
+
     def test_review_new_belongs_to_the_owner_of_the_reviewed_task(self):
         """A review started by another identity (a tick / watch round by rule) still belongs to the reviewed
         task's owner: its plan's owner when it has a plan, else its own owner; no known owner: the caller."""
         ck = self.tmp / "plan.md"
         ck.write_text("# Plan\n- [ ] P1 the work\n")
+        before = {t.id for t in tasks.all_tasks()}
         self.cc("plan", "new", "--checklist", str(ck), "--workdir", str(self.repo),
                 extra_env={"CCBRIDGE_ORCH": "app:planowner"})
-        plan = tasks.resolve()
+        plan = self.only_new_task(before)
         self.assertEqual(plan.data["owner"], "app:planowner")
         impl = self.settled_task("--plan", plan.id, extra_env={"CCBRIDGE_ORCH": "app:implowner"})
         rev, _ = self.review_new(impl, extra_env={"CCBRIDGE_ORCH": "app:other"})

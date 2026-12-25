@@ -14,7 +14,7 @@ import pytest
 
 import test_ccbridge
 from box_world import cfg, no_bwrap, real_box, run, world  # noqa: F401  (world: a fixture)
-from ccbridge import box, box_check, jobs, leanstart, ledgerio, mergeq_patch, orch_review, reqbg_proc
+from ccbridge import box, box_check, jobs, leanstart, ledgerio, mergeq_patch, orch_review, reqbg_bwrap, reqbg_proc
 from ccbridge.runner import main as runner_main
 
 pytestmark = real_box
@@ -191,7 +191,8 @@ def test_beacons_helper_for_a_propose(world, monkeypatch):  # noqa: F811
 def test_merge_suite(world, monkeypatch, tmp_path):  # noqa: F811
     out = tmp_path / "suite.log"
     ok, _ = mergeq_patch.run_suite("sh -c " + shlex.quote(mark(world) + "; touch new.txt; echo '1 passed'"), str(world.wt), out, 60)
-    assert ok and out.read_text().startswith("inside\n") and (world.wt / "new.txt").exists()
+    # all of the log, but for a start before it that ended with a mount of another program (it says so)
+    assert ok and out.read_text().rpartition(reqbg_bwrap.AGAIN)[2] == "inside\n1 passed\n" and (world.wt / "new.txt").exists()
     no_bwrap(monkeypatch)
     ok, _ = mergeq_patch.run_suite("touch ran.txt", str(world.wt), out, 60)
     assert not ok and "suite did not start" in out.read_text() and not (world.wt / "ran.txt").exists()

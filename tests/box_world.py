@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-from ccbridge import box, config
+from ccbridge import box, config, reqbg_bwrap
 
 
 def _cannot():
@@ -16,7 +16,10 @@ def _cannot():
     if not sys.platform.startswith("linux"):
         return "not Linux"
     try:
-        p = subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], capture_output=True, timeout=60)
+        for _ in range(reqbg_bwrap.STARTS):         # a mount of another program's that went meanwhile says nothing about this machine
+            p = subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"], capture_output=True, timeout=60)
+            if not p.returncode:
+                break
     except (OSError, subprocess.SubprocessError) as e:
         return str(e)
     if p.returncode:

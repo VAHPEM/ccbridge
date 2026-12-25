@@ -4,6 +4,7 @@
 test_resource_lock_*: semantics (queued while held, started when the holder's job ends however it ends, never a
 stale lock, max_parallel, unrelated tasks). test_resource_cli_*: the CLI and what it shows. test_resource_race_*:
 two real ccbridge processes start holders of the same resource at once; exactly one starts."""
+import contextlib
 import fcntl
 import json
 import os
@@ -172,8 +173,9 @@ class TestResourceLock(ResBase):
             while not j.child_pid and time.time() < deadline:      # the runner writes child.pid once it spawned
                 time.sleep(0.02)
             child, runner = j.child_pid, j.runner_pid
-            os.killpg(child, signal.SIGKILL)       # beacon watch's group
-            os.kill(runner, signal.SIGKILL)
+            os.kill(runner, signal.SIGKILL)        # first: once its child is gone it records an end and is gone itself
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child, signal.SIGKILL)   # beacon watch's group
             for pid in (runner, child):
                 try:
                     os.waitpid(pid, 0)

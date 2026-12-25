@@ -70,6 +70,24 @@ end("success", result="done")
 '''
 
 
+def stop_when(test, there, most=90):
+    """SIGALRM to this process once `there()` is true: the moment itself, not a guess at when the machine gets there. After
+    `most` seconds it comes anyway, so that a run which never gets there fails instead of hanging. Called off at the end of
+    `test`: call it after the signal's handler is set, whose clean-up comes later then."""
+    over = threading.Event()
+
+    def look():
+        end = time.monotonic() + most
+        while time.monotonic() < end and not there():
+            if over.wait(0.05):
+                return
+        os.kill(os.getpid(), signal.SIGALRM)
+    t = threading.Thread(target=look, daemon=True)
+    t.start()
+    test.addCleanup(t.join)
+    test.addCleanup(over.set)
+
+
 def git(repo, *a):
     who = ["-c", "user.name=T", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"]
     return subprocess.run(["git", *who, *a], cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
@@ -206,16 +224,19 @@ class WithoutAModel(unittest.TestCase):
         self.assertEqual((row["end"], row["sessions"], row["turns"]), ("turns", 1, 3))
 
     def test_model_bakeoff_a_stopped_runner_ends_at_once_without_a_line(self):
+        notes, told = self.top / "out" / "runs" / "m" / "t1" / "1" / "home" / "notes.json", []
+
         def stop(*_):
+            told.append((time.monotonic(), notes.exists()))
             raise SystemExit("ended")
         old = signal.signal(signal.SIGALRM, stop)
         self.addCleanup(signal.signal, signal.SIGALRM, old)
         self.addCleanup(sandbox.STOP.clear)
-        signal.alarm(3)
-        t0 = time.monotonic()
+        stop_when(self, notes.exists)                               # the session is there, and sleeps
         with self.assertRaises(SystemExit):
             self.go("SLEEP")
-        self.assertLess(time.monotonic() - t0, 15)
+        self.assertTrue(told[0][1], "the session never came")
+        self.assertLess(time.monotonic() - told[0][0], 15)
         time.sleep(1)
         self.assertFalse((self.top / "out" / "builder.jsonl").exists())
 

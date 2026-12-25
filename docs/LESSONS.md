@@ -1919,3 +1919,32 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Showed up:** only the scan before the push caught it.
 - **Now:** `test_public_text_names_no_machine` fails on this machine's name or home path in a tracked text file; the scan
   of outgoing commits stays the orchestrator's. **Rule:** a spec names no machine.
+
+## Typing through an input method, and a held Backspace (25 Dec 2026)
+
+- **Trap:** xterm.js (6.0.0 and 6.1.0-beta.340) reads input-method text back from its hidden textarea in a timer, as
+  `newValue.replace(oldValue, "")`. A rewritten word ("tiêng" -> "tiếng,") sends the whole textarea.
+- **Showed up:** a long line pasted at a comma. Also, on Linux xterm puts a mouse selection into that textarea: the next
+  composed word was lost; and on a busy page a space overtook its word.
+- **Now:** `imeInput` in `term_base.js` keeps what the program has and sends the difference at once.
+- **Trap:** synthetic events were not what the browser does. ibus-unikey sends no keydown 229 on Wayland, only compositions;
+  a selection put into the textarea ends a composition with no `compositionend`. The first fix passed the synthetic cases
+  and sent a flood of DELs with the real input method.
+- **Trap:** xterm sends the clipboard at `paste` but does not cancel the event, so Chrome then puts the text into the
+  textarea too (`input`, `insertFromPaste`). `imeInput` sent that as typed: every paste went out twice, the second time
+  outside the paste brackets, where a shell runs the lines. The test's synthetic `ClipboardEvent` has no default action.
+- **Now:** such an `input` counts as sent; `test_term_ime_real_paste_arrives_once` pastes with a real key
+  (`chrome_page.live`). **Rule:** a listener on browser events is tested with real input, not only with synthetic events.
+- **Trap:** the fix took `insertFromDrop` for the same case, but xterm has no drop handling: the text was lost, and the next
+  composed word sent a DEL for each dropped character. **Now:** `imeInput` takes the drop itself and sends it as a paste.
+  **Rule:** measure each event kind on its own before it joins a rule ("xterm sends this itself").
+- **Rule:** record the real events first: `gnome-shell --headless` with its own HOME, XDG_RUNTIME_DIR and session bus (also
+  as the system bus, or it follows the desktop's login session), keys through mutter's RemoteDesktop D-Bus interface.
+- **Not reproduced:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host keep no
+  backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
+  quiet 3 to 14 ms after the release. Not measured: Claude Code while it answers, or with its event loop blocked.
+- **Trap:** a made-up program that needs 50 ms per key did go on for 1.0 s, and was taken for the cause. The fix counted one
+  output as the answer to one key; Claude Code draws once for several, so it lost up to two thirds of the repeats.
+- **Now:** `holdBack` in `term_keys.js` is only a guard against a stalled pane: with no output at all, at most 16 repeats in
+  2 s. A program that draws each key slower than the repeat still keeps its backlog.
+- **Rule:** a stand-in shows what could happen, not what did: measure the program of the report before you name the cause.

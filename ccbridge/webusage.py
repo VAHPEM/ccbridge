@@ -35,7 +35,7 @@ import os
 import re
 import threading
 
-from . import config, ext, jobscan, localmodel, termalias, termctx, webcache, webparts, websums
+from . import config, ext, jobscan, localmodel, repoid, termalias, termctx, webcache, webparts, websums
 from .websums import DAY, HOUR, KEYS, compact  # noqa: F401 - re-exported
 
 SRC = {"input": "input_tokens", "cache_write": "cache_creation_input_tokens",
@@ -404,7 +404,7 @@ def _annotate(root, runs, repos, now, reals):
     known = {}                           # a repo the Terminal tab knows, without runs: real path -> its name
     for path in termctx.known_repos():
         if path not in where and os.path.basename(path):
-            where[path] = known[path] = os.path.basename(path)
+            where[path] = known[path] = repoid.label(path)
     panes, per = _pane_sums(root, where, ran, now, hours), {}
     for project in {*parts, *panes}:
         keys |= {(root, project, "panes"), (root, project, "repo")}

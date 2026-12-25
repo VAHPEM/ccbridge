@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import eureka_store as store, jobs
+from . import eureka_store as store, jobs, repoid
 from .orch_base import OrchestratorError
 
 BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget",
@@ -120,7 +120,7 @@ def _repo(repo):
     real = os.path.realpath(os.path.expanduser(repo or ""))
     if not repo or not os.path.isdir(real) or not os.path.exists(os.path.join(real, ".git")):
         raise OrchestratorError(f"not a git repository: {repo}")
-    return real
+    return repoid.main(real)            # goals and REQs belong to the repository: its first clone stands for all
 
 
 def _drafting(gid, d, what):

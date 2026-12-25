@@ -245,7 +245,7 @@ class Logger:
 
 def repo_on(cfg, t):
     """config `auto_round` is true for the task's repo name (off by default)."""
-    from .mergeq import name_of
+    from . import repoid
     repo = t.data.get("repo") or ""
-    return bool(repo) and (cfg.get("auto_round") or {}).get(name_of(repo)) is True
+    return bool(repo) and repoid.setting(cfg.get("auto_round"), repo, strict=False) is True
 

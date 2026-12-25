@@ -557,6 +557,12 @@ not answer within 60 s nothing is moved and the page says "Finder did not answer
 Trash, then retry". A delete killed half-way (server restart) is finished, or undone, on the next listing or
 `repo new`. The log is `~/.ccbridge/term/delete.log`.
 
+**Several clones of one repository.** ccbridge knows a repository by a fixed id, not by its folder: a rename keeps it, and a second
+clone with the same `origin` is the same repository, with one merge queue and one set of short names. `ccbridge repo clones` shows the ids
+and folders; `ccbridge repo join <clone> <repo>` adds a clone by hand, `ccbridge repo leave <clone>` takes it out again. A setting names a
+repository by its folder's name; if two repositories have that name, give the id instead. When the first clone is
+deleted the repository keeps its name, so the settings still count for the other clones.
+
 **+ New (new repository).** The **+ New** button next to the "Repositories" title makes a new repository in your
 home folder, named `new-repository` (`new-repository-2`, ... when that name is taken), with `git init` and an empty
 first commit, and opens it at once (Claude Code 1 starts). Repositories made this way are listed first,

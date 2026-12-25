@@ -24,7 +24,7 @@ import json
 import os
 import threading
 
-from . import config, eureka_sleep, names, req_live, req_plan
+from . import config, eureka_sleep, names, repoid, req_live, req_plan
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -88,9 +88,9 @@ def _num(r):
 def _repo_match(repo):
     """A predicate on a REQ's `repo` path: same real path when `repo` is a path, else the same folder name."""
     if os.sep in str(repo):
-        real = os.path.realpath(repo)
-        return lambda p: isinstance(p, str) and bool(p) and os.path.realpath(p) == real
-    return lambda p: isinstance(p, str) and bool(p) and os.path.basename(os.path.realpath(p)) == repo
+        real = repoid.main(repo)
+        return lambda p: isinstance(p, str) and bool(p) and repoid.main(p) == real
+    return lambda p: isinstance(p, str) and bool(p) and repo in (repoid.name(os.path.realpath(p)), os.path.basename(os.path.realpath(p)))
 
 
 def _taken(r):

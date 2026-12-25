@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, req_plan, req_titles, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -30,7 +30,7 @@ def _repo(repo):
     real = os.path.realpath(os.path.expanduser(repo or ""))
     if not repo or not os.path.isdir(real) or not worktree.is_repo(real):
         raise OrchestratorError(f"not a git repository: {repo}")
-    return real
+    return repoid.main(real)            # as `orch_goals._repo`
 
 
 def _commit(real, base):

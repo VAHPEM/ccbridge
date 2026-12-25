@@ -19,7 +19,7 @@ A plan's run also carries `owner` (task.json `owner`, else derived), `next` (its
 import os
 import time
 
-from . import (billing, config, pause, proctree, resources, tasks, termguard, termwait, traceon, webcache,
+from . import (billing, config, pause, proctree, repoid, resources, tasks, termguard, termwait, traceon, webcache,
                webparts, webread, webusage)
 from .webparts import (ACTIVE, FINAL, RUN_ID, _day, _num, board_route, iso, kind_of, labels, parse_ts,  # noqa: F401
                        project_of, repo_now, route_of, run_name, task_status, ts_of)                # - re-exported
@@ -196,7 +196,7 @@ def listed_repos(projects, registered):
     - each project once: its newest listable path; else a listable registered path of the project's name (the repo
       moved: one row, the registered path, the project's runs); else its newest path ("" without one), `ok` False;
       then its other listable paths;
-    - then each listable registered path whose `termguard.repo_key` no row holds, under its basename.
+    - then each listable registered path whose `termguard.repo_key` no row holds, under its name (`repoid.label`).
     The only difference allowed between the tabs: an `ok` False row (folder gone, no registered match) is on the
     Repositories tab alone, marked missing with its "Remove from list"; the Terminal tab cannot open it. One
     `termguard.listable` (one stat) per distinct path, no subprocess."""
@@ -216,14 +216,14 @@ def listed_repos(projects, registered):
         good = [p for p in paths if ok(p)]
         if not good:
             good = [r["path"] for r in registered if ok(r["path"])
-                    and os.path.basename(os.path.normpath(r["path"])) == proj][:1]
+                    and repoid.label(r["path"]) == proj][:1]
         if not good:
             out.append((proj, paths[0] if paths else "", False, None))
         for n, path in enumerate(good):
             add(proj, path, None if n == 0 else {})
     for r in registered:
         if ok(r["path"]):
-            add(os.path.basename(os.path.normpath(r["path"])) or r["path"], r["path"], r)
+            add(repoid.label(r["path"]), r["path"], r)
     return out
 
 

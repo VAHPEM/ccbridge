@@ -8,7 +8,7 @@ import re
 import time
 from datetime import datetime
 
-from . import config, orch_comm, orch_ident, tasks
+from . import config, orch_comm, orch_ident, repoid, tasks
 
 LEGACY = "legacy-unknown"
 QUIET_MIN = 30                  # orch_aware's APP_ALIVE: an app silent longer reads "quiet", not yet orphaned
@@ -229,13 +229,13 @@ def orphaned(t, now, boot_ts, cfg, hosts=None, seen=None):
 def orphans(cfg, repo=None, now=None):
     """[{"plan", "title", "repo", "owner", "last_seen", "next", "why"}] of the open plans orphaned now (of `repo`)."""
     now = time.time() if now is None else now
-    want = os.path.realpath(repo) if repo else None
+    want = repoid.main(repo) if repo else None
     boot, seen, hosts, out = False, None, None, []      # looked up at the first open plan (no plan: no `sysctl`)
     for t in tasks.all_tasks():
         d = t.data
         if d.get("mode") != "plan" or d.get("status") in tasks.FINAL:
             continue
-        if want and os.path.realpath(d.get("repo") or "") != want:
+        if want and repoid.main(d.get("repo") or "") != want:
             continue
         if boot is False:
             boot, seen = boot_ts(), orch_comm.statuses()
@@ -266,21 +266,21 @@ def orphan_line(o, now=None):
 
 
 def caller_repos():
-    """Realpaths of the repos the caller orchestrates (a pane: its repo; an app: its declared repo, `orch status
+    """The repos (each its first clone, `repoid.main`) the caller orchestrates (a pane: its repo; an app: its declared repo, `orch status
     --repo`, and its open dossiers' repos). None: Ve's shell / an unknown caller, who sees every repo."""
     me, repo, _src = orch_ident.whoami()
     if me == orch_ident.UNKNOWN:
         return None
     if repo:
-        return {os.path.realpath(repo)}
+        return {repoid.main(repo)}
     out = set()
     rec = orch_comm.statuses().get(me) or {}
     if isinstance(rec.get("repo"), str) and rec["repo"]:
-        out.add(os.path.realpath(rec["repo"]))
+        out.add(repoid.main(rec["repo"]))
     for t in tasks.all_tasks():
         d = t.data
         if d.get("owner") == me and d.get("status") not in tasks.FINAL and d.get("repo"):
-            out.add(os.path.realpath(d["repo"]))
+            out.add(repoid.main(d["repo"]))
     return out
 
 
@@ -296,7 +296,7 @@ def board_items(cfg):
         stable = bootinfo.stable_boot(boot)     # the boot's recorded time: a clock adjustment moves the live one
         out = []
         for o in found:
-            if mine is not None and os.path.realpath(o["repo"]) not in mine:
+            if mine is not None and repoid.main(o["repo"]) not in mine:
                 continue
             line = orphan_line(o)
             sig = f"plan:orphan:{o['plan']}:{o['owner']}:{int(stable or 0)}"

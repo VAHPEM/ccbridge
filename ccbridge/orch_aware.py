@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, resources, tasks
+from . import config, jobs, mergeq, names, orch_comm, orch_ident, orch_owner, repoid, resources, tasks
 
 ID_IN_TEXT = re.compile(r"(?<![\w\[-])(?<!· )t\d{4}-\d{6}-[a-z0-9][a-z0-9-]*[a-z0-9]")
 
@@ -300,7 +300,7 @@ def unarmed(to):
         with termscan.one_table():
             for d, _tag, _start in orch_base._known_pane_hosts().values():
                 ident, repo = orch_ident.pane_of_dir(d) or (None, "")
-                if not ident or not ({ident, "all", f"repo:{os.path.basename(repo)}"} & set(to)):
+                if not ident or not ({ident, "all", f"repo:{repoid.name(repo)}"} & set(to)):
                     continue
                 act = jobs.read_json(d / "activity.json", {})
                 if not (isinstance(act, dict) and act) or termrestart._turn(act):

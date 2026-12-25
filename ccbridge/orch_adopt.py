@@ -6,7 +6,7 @@ import os
 import re
 import time
 
-from . import config, jobs, orch_comm, orch_ident, tasks
+from . import config, jobs, orch_comm, orch_ident, repoid, tasks
 from .orch_base import OperationFailed, OrchestratorError, refuse_inside_worker
 
 NEXT_MAX = 300
@@ -226,13 +226,13 @@ def _belongs(me, my_repo, repo):
     """Does `me` orchestrate `repo` (a realpath)? A pane: its repo. An app: `orch status --repo` declared it, or it
     owns an open dossier there. -> how, or None."""
     if my_repo:
-        return "its pane's repo" if os.path.realpath(my_repo) == repo else None
+        return "its pane's repo" if repoid.same(my_repo, repo) else None
     rec = orch_comm.statuses().get(me) or {}
-    if isinstance(rec.get("repo"), str) and rec["repo"] and os.path.realpath(rec["repo"]) == repo:
+    if isinstance(rec.get("repo"), str) and rec["repo"] and repoid.same(rec["repo"], repo):
         return "declared by `orch status --repo`"
     for t in tasks.all_tasks():
         d = t.data
-        if d.get("owner") == me and os.path.realpath(d.get("repo") or "") == repo and t.status() not in tasks.FINAL:
+        if d.get("owner") == me and repoid.same(d.get("repo"), repo) and t.status() not in tasks.FINAL:
             return f"owns the open dossier {t.id}"
     return None
 
@@ -288,7 +288,7 @@ def adopt(plan_ref, why, now=None):
     text = f"your plan {p.id} was adopted by {me} at {ts}: {why}"
     from . import logs
     for fn in ((lambda: orch_comm.post(old, text)) if orch_ident.valid(old) else None,
-               lambda: orch_comm.post(f"repo:{os.path.basename(repo) or 'root'}", text),
+               lambda: orch_comm.post(f"repo:{repoid.name(repo)}", text),
                lambda: logs.write(f"plan {p.id} adopted by {me} from {old}: {why}"[:400], repo=repo or None,
                                   source="orchestrator")):
         try:

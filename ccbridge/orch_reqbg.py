@@ -16,7 +16,7 @@ import re
 import secrets
 import time
 
-from . import config, eureka_store as store, jobs, orch_base
+from . import config, eureka_store as store, jobs, orch_base, repoid
 from .orch_base import OrchestratorError
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
@@ -81,7 +81,7 @@ def _owner(r):
 
 
 def _is_its_eureka(r, c):
-    return c[0] == "eureka" and c[1] == os.path.realpath(r.get("repo") or "") and c[2] == _owner(r)
+    return c[0] == "eureka" and c[1] == repoid.main(r.get("repo") or "") and c[2] == _owner(r)
 
 
 def _eureka_name(r):

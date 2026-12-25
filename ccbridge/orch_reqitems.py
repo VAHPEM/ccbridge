@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, tasks
+from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, tasks
 from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
@@ -140,7 +140,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
-    real = os.path.realpath(repo) if repo else None
+    real = repoid.main(repo) if repo else None
     nopane = nopane_reqs() if role == "factory" else set()
     reqs = store.all_reqs()       # a pane that ran a turn and works a REQ of its owner is at no prompt: no req:untaken
     busy = {_key(r) for r in reqs if r.get("state") in ("working", "input_required") and not eureka_sleep.waits(r)}
@@ -148,7 +148,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     marked = {os.path.realpath(x[0]) for x in eureka_guard.waiting_pids()} if waits else set()
     for r in reqs:
         rid, st = r["id"], r.get("state")
-        if role == "eureka" and os.path.realpath(r.get("repo") or "") != real:
+        if role == "eureka" and repoid.main(r.get("repo") or "") != real:
             continue
         name, lines = os.path.basename(r.get("repo") or ""), chain.lines(r, reqs, cfg) if role == "factory" else {}
         inputs = r.get("input") or []

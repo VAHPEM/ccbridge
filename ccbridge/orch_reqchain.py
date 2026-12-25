@@ -7,9 +7,8 @@ wherever its REQs branch; the idempotency key already folds a repeated question 
 
 Also: a result's `next_arms` (validated here, stored on req.json) and the follow-up warning of an inconclusive REQ
 (`followup_line`: tick / watch / board, never blocking), cleared by a follow-up REQ or `req ack --no-follow-up`."""
-import os
 
-from . import eureka_store as store, jobs
+from . import eureka_store as store, jobs, repoid
 from .orch_base import OrchestratorError
 from .orch_problems import MIN_REASON
 
@@ -73,7 +72,7 @@ def follow_up(prev_ref, real, sessions, usd, cfg, approved_by, words, number):
     if p.get("state") not in store.TERMINAL or p.get("verdict") != "inconclusive":
         raise OrchestratorError(f"refused: {prev} is {p.get('state')} with verdict {p.get('verdict')}: a follow-up "
                                 "needs a finished REQ whose verdict is inconclusive")
-    if os.path.realpath(p.get("repo") or "") != real:
+    if repoid.main(p.get("repo") or "") != real:
         raise OrchestratorError(f"refused: {prev} is a REQ of {p.get('repo')}, not of {real}")
     followups_max(cfg)              # a broken config value refuses before anything is written
     need = []

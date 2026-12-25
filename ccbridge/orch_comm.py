@@ -21,7 +21,7 @@ import os
 import secrets
 import time
 
-from . import config, jobs, orch_base, orch_ident
+from . import config, jobs, orch_base, orch_ident, repoid
 from .orch_base import OrchestratorError
 
 TEXT_MAX = 1000
@@ -250,7 +250,7 @@ class Reader:
 
     def names(self):
         if self._names is None:
-            self._names = {f"repo:{os.path.basename(os.path.realpath(r))}" for r in (self._repos() if self._repos
+            self._names = {f"repo:{repoid.name(os.path.realpath(r))}" for r in (self._repos() if self._repos
                                                                                     else ()) if r}
         return self._names
 
@@ -412,7 +412,7 @@ def set_status(text=None, clear=False, repo=None):
         repo = os.path.realpath(os.path.expanduser(repo))
         if not os.path.isdir(repo):
             raise OrchestratorError(f"refused: --repo {repo} is no directory")
-        if own and os.path.realpath(own) != repo:
+        if own and not repoid.same(own, repo):
             raise OrchestratorError(f"refused: a pane's repo is its pane's ({own})")
     if not clear and (text or repo is None):
         check_text(text, STATUS_MAX, "status")

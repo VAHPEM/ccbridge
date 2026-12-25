@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, proctree, testenv_files as files
+from . import config, proctree, repoid, testenv_files as files
 from .testenv_setup import (DOCKERFILE, ENV_JSON, ENV_MAX, FOLDER, REFUSED, TIMEOUT, USAGE, Setup, SetupError, differs, locate,
                             main_commit, parse, run_git, say, tell)
 
@@ -375,8 +375,8 @@ def run(path=None, argv=(), env_from_tree=False):
 
 def _run(path, argv, env_from_tree):
     tree, repo = locate(path)
-    name = os.path.basename(repo)
-    if name not in config.load()["test_env"]:
+    name = repoid.name(repo)
+    if not repoid.listed(config.load()["test_env"], repo):
         raise SetupError(f"{name} is not in ccbridge's config test_env: no container for its tests", USAGE)
     commit = main_commit(repo)
     try:
@@ -435,7 +435,7 @@ def doctor_rows(cfg, row):
     from . import termrepos
     known = termrepos.known_paths()
     for name in names:
-        repos = [p for p in sorted(known) if os.path.basename(p) == name and os.path.isdir(p)]
+        repos = [p for p in sorted(known) if name in (repoid.name(p), repoid.key(p)) and os.path.isdir(p) and not repoid.further(p)]
         if not repos:
             row("WARN", f"test containers, {name}", "no known repository of that name")
         for repo in repos:

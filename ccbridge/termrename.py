@@ -22,7 +22,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, eureka_ids, ext, resources, store_people, termalias, termguard, termproject, termrepos as tr
+from . import config, eureka_ids, ext, repoid, resources, store_people, termalias, termguard, termproject, termrepos as tr
 
 
 def spellings_of(real):
@@ -98,22 +98,24 @@ def _set_sessions(olds, new, undos):
     return kept
 
 
-def _migrate_pane_dirs(old, new, undos=None):
-    """Move the pane dirs to the new path's keys and repoint their records. Each undo goes to `undos` as its step is
-    made. -> undos."""
+def _migrate_pane_dirs(old, new, undos=None, rid=None):
+    """Move the pane dirs to the new path's keys and repoint their records; those under the repo's id (`rid`) lie right
+    already. Each undo goes to `undos` as its step is made. -> undos."""
     from . import termsess
     undos = [] if undos is None else undos
-    for ok, nk in zip(tr.pane_keys(old), tr.pane_keys(new)):
+    keys = tr.pane_keys(new)
+    for ok, nk in zip(tr.pane_keys(old), [rid or keys[0], keys[1]]):
         for pane in eureka_ids.pids_of(ok):                 # an owner's Eureka moves too, its owner kept
             src, dst = termsess.pane_path(ok, pane), termsess.pane_path(nk, pane)
-            if not src.is_dir() or dst.exists():
+            if not src.is_dir() or (dst.exists() and src != dst):
                 continue
             try:
                 os.unlink(src / "s")                       # a stopped host's stale socket
             except OSError:
                 pass
-            os.rename(src, dst)
-            undos.append(lambda s=src, d=dst: os.rename(d, s))
+            if src != dst:
+                os.rename(src, dst)
+                undos.append(lambda s=src, d=dst: os.rename(d, s))
             for fname in ("state.json", "spec.json", "role.json"):   # role.json: the Eureka pane's role record
                 _rewrite_repo(dst / fname, old, new, undos)
     return undos
@@ -142,7 +144,7 @@ def _rewrite_repo(p, old, new, undos):
 
 
 def per_name_paths(name):
-    """What is keyed by a repo's name: override, reports, Claude and Eureka pane notes (rename and delete)."""
+    """What is keyed by a repo's name (`repoid.label`): override, reports, Claude and Eureka pane notes (rename and delete)."""
     from . import eureka_launch, termlaunch
     return [termlaunch.override_path(name), termlaunch.reports_dir(name), eureka_launch.notes_dir(name)] + [
         termlaunch.notes_path(name, p) for p in termlaunch.CLAUDE_PANES]
@@ -158,7 +160,7 @@ def namesake_of(others, real):
     files include the existing path `f`, or None. By identity, not by name string: APFS ignores case (Foo = foo).
     `others` may hold spellings of `real`, the folder renamed / deleted (`other_folders`): call it while it exists."""
     theirs = [(os.path.basename(p), g) for p in other_folders(others, real)
-              for g in per_name_paths(os.path.basename(p)) if g.exists()]
+              for g in per_name_paths(repoid.label(p)) if g.exists()]
 
     def same_file(a, b):
         try:
@@ -182,7 +184,7 @@ def _per_name_files(old_name, new_name, owner=None, undos=None):
     failure loses none. -> (undos, kept: what was left as is)."""
     undos, kept = [] if undos is None else undos, []
     for a, b in zip(per_name_paths(old_name), per_name_paths(new_name)):
-        if not a.exists():
+        if a == b or not a.exists():                       # the same name: a repository that keeps it (`repoid.label`)
             continue
         if os.path.lexists(b):                             # a dangling link too: never written through or removed
             kept.append(f"{b} exists ({a} left as is)")
@@ -202,12 +204,14 @@ def _per_name_files(old_name, new_name, owner=None, undos=None):
 def _migrate(real, dest, new_name, others, asked=None):
     """Move the folder and everything keyed by its path / name. -> (undos, kept); on failure the exception
     carries the undos done so far as `.undos`."""
-    undo, old_name = [], os.path.basename(real)
+    undo, old_name = [], repoid.label(real)                 # before the move
     try:
         # all before the move, by identity: this folder's other spellings, and the repos that are not it
         aliases, owner = spellings_of(real), namesake_of(others, real)
         if os.path.lexists(dest):                          # re-checked right before the move (R2 B04)
             raise FileExistsError(f"destination exists: {dest}")
+        first = repoid.main(real) == real
+        rid = repoid.move(real, dest, undo)
         os.rename(real, dest)
         undo.append(lambda: os.rename(dest, real))
         rows = tr._read_registry()
@@ -221,8 +225,8 @@ def _migrate(real, dest, new_name, others, asked=None):
         ordered = [real] + sorted(aliases - {real})
         left = _set_sessions(ordered, dest, undo)
         for a in ordered:
-            _migrate_pane_dirs(a, dest, undo)
-        kept = _per_name_files(old_name, new_name, owner, undo)[1]
+            _migrate_pane_dirs(a, dest, undo, rid if first else None)
+        kept = _per_name_files(old_name, repoid.label_after(real, dest), owner, undo)[1]
         store_people.renamed(real, dest, undo, asked)
         return undo, left + kept
     except BaseException as e:

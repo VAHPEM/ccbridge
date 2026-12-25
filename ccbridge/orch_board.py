@@ -4,7 +4,7 @@ import os
 import time
 
 from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
-               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, small_path, stopall, stream, tasks, watch_round)
+               orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, repoid, resources, review_need, small_path, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
 
@@ -207,7 +207,7 @@ def _eurekas(states):
     if out:
         live = _live_eurekas()
         out -= {r["id"] for r in eureka_store.all_reqs() if r["id"] in out and not eureka_sleep.waits(r)
-                and ("eureka", os.path.realpath(r.get("repo") or ""), r.get("owner") or None) not in live}
+                and ("eureka", repoid.main(r.get("repo") or ""), r.get("owner") or None) not in live}
     return out
 
 

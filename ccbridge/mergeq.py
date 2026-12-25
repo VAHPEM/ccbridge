@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""The merge queue's state (docs/ARCHITECTURE.md "Merge queue"): one folder per repo name under
-`<CCBRIDGE_HOME>/mergeq/<name>/` holding `state.json` (queue, running batch, last results; read-modify-write under
+"""The merge queue's state (docs/ARCHITECTURE.md "Merge queue"): one folder per repo under
+`<CCBRIDGE_HOME>/mergeq/<name>/` (`folder_of`; `<name>-<id>` when another repo has that one) holding `state.json` (queue, running batch, last results; read-modify-write under
 its flock), `runner.lock` (held by the one live runner: the kernel drops it when the runner dies), `runner.log`,
 `runs/` (each suite run's output) and `events.log`. Also the runner's start (`ensure_runner`: detached, no model)
 and the events `tick` / `watch` turn into lines (`items`). No orchestrator import: `orch_finish` uses `queue_on`."""
@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-from . import config, jobs
+from . import config, jobs, repoid
 
 RESULTS_KEEP = 40                       # results kept per repo (`merge status`, events)
 FAILING_KEEP = 50                       # failing test ids kept per result (`failing_total`: all of them)
@@ -26,16 +26,39 @@ NAME_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 
 
 def name_of(repo):
-    """The repo's name as config keys it (`termlaunch.repo_name`: basename of the normalised path)."""
-    return os.path.basename(os.path.normpath(str(repo))) or "root"
+    """The repo's name as config keys it: basename of the normalised path, for a further clone that of the first one."""
+    return repoid.name(repo)
+
+
+def folder_of(repo, record=False):
+    """What `qdir`, `read`, `update` ... take for a repo: one queue for all its clones (`repoid.queue_folder`)."""
+    return repoid.queue_folder(repo, record)
+
+
+def folder_from(text):
+    """`folder_of` for a path or a name a person gives; a name that two repos have is refused with both paths."""
+    if os.sep in text or text.startswith("~") or os.path.isdir(os.path.join(text, ".git")):
+        return folder_of(os.path.expanduser(text))
+    hits = repoid.named(text)
+    if len(hits) > 1:
+        repoid.only(hits[0])
+    return folder_of(hits[0]) if hits else name_of(text)
 
 
 def queue_on(cfg, repo):
-    return bool(repo) and (cfg.get("merge_queue") or {}).get(name_of(repo)) is True
+    return bool(repo) and repoid.setting(cfg.get("merge_queue"), repo) is True
 
 
 def suite_command(cfg, repo):
-    return (cfg.get("merge_suite") or {}).get(name_of(repo)) or ""
+    return repoid.setting(cfg.get("merge_suite"), repo) or ""
+
+
+def suite_to_run(cfg, repo):
+    """`suite_command` for the runner, which cannot test without one."""
+    cmd = suite_command(cfg, repo)
+    if not cmd:
+        raise ValueError(f"no suite command for {name_of(repo)} (config merge_suite): nothing was tested")
+    return cmd
 
 
 def qdir(name):

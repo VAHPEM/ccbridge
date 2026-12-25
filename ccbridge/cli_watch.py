@@ -39,7 +39,7 @@ import sys
 import time
 
 from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    stopall, tasks, termsess, watch_cursor as wc, watch_round
+    repoid, stopall, tasks, termsess, watch_cursor as wc, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -123,7 +123,7 @@ def _eureka_filter(all_t, task_ids, plan_ids, plan_of):
 
     def concerns(item):
         return (item["id"] in reqs or item.get("from_task") in mine or bool(mine & set(item.get("blocks") or ()))
-                or (bool(item.get("repo")) and os.path.realpath(item["repo"]) in repos))
+                or (bool(item.get("repo")) and repoid.main(item["repo"]) in repos))
     return concerns
 
 
@@ -131,13 +131,13 @@ def _watched_reqs(req_ids):
     """The `--req` REQs now -> (every one is acked or canceled, the real paths of the open ones' repos)."""
     reqs = [store.read_req(rid) for rid in sorted(req_ids)]
     return (all(r.get("ack") or r.get("state") == "canceled" for r in reqs),
-            {os.path.realpath(r.get("repo") or "") for r in reqs if r.get("state") in store.OPEN})
+            {repoid.main(r.get("repo") or "") for r in reqs if r.get("state") in store.OPEN})
 
 
 def _eureka_pane_in(item, repos):
     """Is `item` the stuck Eureka pane of one of `repos`?"""
     return (item.get("kind") == "pane" and item["id"].rsplit(":", 1)[-1] == str(termsess.EUREKA_PANE)
-            and os.path.realpath(item.get("repo") or "") in repos)
+            and repoid.main(item.get("repo") or "") in repos)
 
 
 def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=None, window=True, out=None,

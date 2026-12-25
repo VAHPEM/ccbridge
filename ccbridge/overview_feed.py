@@ -10,7 +10,7 @@ import os
 import threading
 import time
 
-from . import config, jobs, mergeq, overview_logs, tasks, webparts, webread
+from . import config, jobs, mergeq, overview_logs, repoid, tasks, webparts, webread
 from .orch_adopt import clean_text
 
 SCHEMA = "ccbridge.overview/1"
@@ -83,7 +83,7 @@ def plan_short(tid):
 
 def repo_name(path):
     """The repo folder's name as data (control characters stripped)."""
-    return clean_text(mergeq.name_of(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
+    return clean_text(repoid.label(path))[:TEXT_MAX] if isinstance(path, str) and path else ""
 
 
 def _queues():

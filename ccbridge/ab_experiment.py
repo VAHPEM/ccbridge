@@ -11,7 +11,7 @@ import os
 import random
 import time
 
-from . import config, jobkill, jobs, jobtokens, tasks
+from . import config, jobkill, jobs, jobtokens, repoid, tasks
 
 ROTATION_KEY = "max_session_context_tokens"
 # printed by `task new` (when it drew an arm) and `ab status`: the only place orchestrators are told
@@ -55,7 +55,7 @@ def eligible(cfg, model="", sets=(), req=None, after=None, extra=None, no_ab=Fal
 def in_repos(ab, repo):
     """Whether the experiment takes a task of `repo` (a path): `repos` absent or empty = every repo."""
     names = ab.get("repos") or []
-    return not names or os.path.basename(os.path.normpath(str(repo))) in names
+    return not names or repoid.name(repo) in names or repoid.key(str(repo)) in names
 
 
 def draw(ab):

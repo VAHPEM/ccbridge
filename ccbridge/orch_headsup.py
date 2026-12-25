@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, resources, review_need, tasks
+from . import config, harness, jobs, mergeq, names, orch_aware, orch_comm, orch_ident, repoid, resources, review_need, tasks
 
 STATE = "headsup.json"
 HEAVY = 3                       # an owner running this many slots hears about a long slot wait
@@ -317,7 +317,7 @@ class Round:
                  and not self.data[t.id].get("review_of") and os.path.isdir(self.data[t.id].get("workdir") or "")]
         by_repo = {}
         for t in open_:
-            by_repo.setdefault(os.path.realpath(self.data[t.id].get("repo") or ""), []).append(t.id)
+            by_repo.setdefault(repoid.main(self.data[t.id].get("repo") or ""), []).append(t.id)
         files, last = {}, None
         for repo, tids in sorted(by_repo.items()):
             if len({self.owner(x) for x in tids}) < 2:
@@ -349,7 +349,7 @@ class Round:
     def merge_first(self, repo, x, y, last):
         """The task of x, y the merge queue's arbiter would take first (since: its enqueue time, else now)."""
         try:
-            q = mergeq.read(mergeq.name_of(repo)).get("queue") or []
+            q = mergeq.read(mergeq.folder_of(repo)).get("queue") or []
         except (ValueError, OSError):
             q = []
         enq = {e.get("task"): e.get("enqueued_ts") for e in q if isinstance(e, dict)}

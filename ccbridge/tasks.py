@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, jobs, localmodel, watch_round
+from . import config, jobs, localmodel, repoid, watch_round
 from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
@@ -323,10 +323,10 @@ def utf8_only(text, what="the folder"):
 def new_task(title, task_id=None, draft=False, **data):
     """`task_id`: exactly this id (FileExistsError when it is taken), else a fresh one. Every dossier (task, plan,
     review) records `owner`: the creating orchestrator's identity (`orch_ident`; a string, never a privilege).
-    A title or folder that is not UTF-8 is refused before anything is written (`utf8_only`). `draft`: the caller has more to write and
-    ends it with `Task.save` (store on: nobody else sees the task before)."""
+    A title or folder not in UTF-8 is refused before anything is written. `draft`: the caller ends it with `Task.save`."""
     utf8_only(title, "the title")
-    utf8_only(data.get("repo"))
+    if utf8_only(data.get("repo")) and not on():
+        repoid.meet(data["repo"])
     if "owner" not in data:
         from . import orch_ident
         try:

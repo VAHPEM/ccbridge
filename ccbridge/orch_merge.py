@@ -5,7 +5,7 @@ queue holds work and none runs (a batch whose runner died is re-run from the sta
 import os
 import time
 
-from . import jobs, mergeq, mergetry, orch_ident, orch_owner, review_need
+from . import jobs, mergeq, mergeq_clones, mergetry, orch_ident, orch_owner, repoid, review_need
 from .orch_base import OrchestratorError, refuse_inside_worker
 from .orch_finish import finish_checks
 
@@ -41,8 +41,13 @@ def enqueue(t, cfg, trailers=None, message=None):
     if d.get("req"):
         raise OrchestratorError(f"task {t.id} is an Eureka task ({d['req']}): it finishes only with --no-commit")
     repo = d.get("repo")
+    repoid.meet(repo or ".")                 # the queue is the repository's: whose clone this is must be written down
     name = mergeq.name_of(repo or "")
-    if not mergeq.queue_on(cfg, repo):
+    try:
+        on = mergeq.queue_on(cfg, repo) and (mergeq.suite_command(cfg, repo) or True)
+    except repoid.Ambiguous as e:
+        raise OrchestratorError(f"refused: {e}") from e
+    if not on:
         raise OrchestratorError(f"the merge queue is off for {name} (config merge_queue): `ccbridge task finish "
                                 f"{t.id}` merges directly")
     if not d.get("worktree") or not d.get("base_branch"):
@@ -53,13 +58,15 @@ def enqueue(t, cfg, trailers=None, message=None):
     why = merge_refusal(t, cfg)
     if why:
         raise OrchestratorError(f"refused: {why}")
+    name = mergeq.folder_of(repo, record=True)
     refuse_conflict(t, cfg, name)
     rn = review_need.warning(cfg, t, fresh=True)       # printed, never a refusal; before the runner may start
     entry = {"task": t.id, "trailers": list(trailers or []), "message": message,
              "enqueued": jobs.now_iso(), "enqueued_ts": time.time()}
 
     def fn(st):
-        st["repo"] = st.get("repo") or str(repo)
+        if not st.get("repo") or not os.path.isdir(st["repo"]) or repoid.further(st["repo"]):
+            st["repo"] = str(mergeq_clones.first(repo))
         if any(e["task"] == t.id for e in list(st["queue"]) + mergeq.in_batch(st)):   # told: it left its batch
             return False
         st["queue"].append(entry)
@@ -86,7 +93,7 @@ def dequeue(t, why=None):
                                 f"merge queue, this caller is {me}")
     if not t.data.get("repo"):
         raise OrchestratorError(f"refused: {t.id} has no repository, so it is in no merge queue")
-    name = mergeq.name_of(t.data["repo"])
+    name = mergeq.folder_of(t.data["repo"])
 
     def find(st):
         """Position in the queue; refused: in the running batch, or not queued."""
@@ -129,7 +136,7 @@ def merge_items():
 
 def merge_status(repo=None):
     """`merge status [--repo R]`: each queue, its running batch and its last results. -> text."""
-    names = [mergeq.name_of(repo)] if repo else mergeq.names()
+    names = [mergeq.folder_from(repo)] if repo else mergeq.names()
     if not names:
         return "no merge queue has been used yet"
     out = []

@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, proctree
+from . import config, proctree, repoid
 
 BASE = "new-repository"
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -184,6 +184,7 @@ def create(parent="~"):
         try:
             _git(path, "init", "-q")
             _git(path, "commit", "-q", "--allow-empty", "-m", "Initial commit")
+            repoid.meet(path)
             rows = [r for r in _read_registry() if os.path.realpath(r["path"]) != path]
             _write_registry(rows + [{"name": name, "path": path, "created_ts": int(time.time())}])
         except BaseException:
@@ -202,6 +203,7 @@ def register(real):
         rows = _read_registry()
         if any(os.path.realpath(r["path"]) == real for r in rows):
             return False
+        repoid.meet(real)
         _write_registry(rows + [{"name": os.path.basename(real) or real, "path": real,
                                  "created_ts": int(time.time())}])
     return True
@@ -317,8 +319,8 @@ def in_use(real):
 
 # --- rename: migration --------------------------------------------------------------------------
 def pane_keys(real):
-    """Every key the pane manager may use for a repo: sha256(real path)[:12] (webterm) and the real path."""
-    return [hashlib.sha256(real.encode("utf-8", "surrogateescape")).hexdigest()[:12], real]
+    """Every key the pane manager may use for a folder: its repo's id (webterm; `repoid.pane_id`) and the real path."""
+    return [repoid.pane_id(real), real]
 
 
 def pane_dir_path(key, pane):

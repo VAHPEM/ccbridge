@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import config, names, small_path, termalias, webcache, webread
+from . import config, names, repoid, small_path, termalias, webcache, webread
 from .webread import _list, _str, read_json
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -83,9 +83,9 @@ def kind_of(d):
 
 
 def project_of(d):
-    """A run's `project`: the basename of its task's repo, "other" without one."""
+    """A run's `project`: the name of its task's repo (`repoid.label`), "other" without one."""
     repo = _str(d.get("repo"))
-    return os.path.basename(os.path.normpath(repo)) if repo else "other"
+    return repoid.label(repo) if repo else "other"
 
 
 def board_route(d, tid, root):
@@ -115,6 +115,7 @@ def repo_now(d, renames=None):
     """`d` (a task.json, goal, REQ or idea) with `repo` where that repo is after `ccbridge repo rename` (`termalias`)."""
     repo = d.get("repo")
     now = termalias.current(repo, _created(d), renames)
+    now = repoid.main(now) if isinstance(now, str) and now and repoid.further(now) else now        # a further clone: the same row
     return d if now == repo else dict(d, repo=now)
 
 

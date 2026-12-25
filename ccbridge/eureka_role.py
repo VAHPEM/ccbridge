@@ -10,7 +10,7 @@ Eureka the gate is fail-closed: a command not in its allow list is refused. Work
 `refuse_inside_worker` as before."""
 import os
 
-from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree, watch_round
+from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree, repoid, watch_round
 from .orch_base import OrchestratorError
 
 # Factory: everything but Eureka's own REQ transitions
@@ -169,7 +169,7 @@ def _own_req(ref, repo, what, owner=None):
     """The REQ `ref` of the caller Eureka's repo AND owner (the shared Eureka: owner None), else refused."""
     from .eureka_owner import owner_of
     rid, r = _req_repo(ref)
-    if os.path.realpath(r.get("repo") or "") != repo:
+    if repoid.main(r.get("repo") or "") != repoid.main(repo):
         raise OrchestratorError(f"refused: {rid} belongs to another repo ({r.get('repo')}); Eureka of {repo} may "
                                 f"not run `{what}` on it")
     if owner_of(r) != owner:
@@ -187,12 +187,12 @@ def turn(rid, r, owner):
     from .eureka_owner import owner_of
     if r.get("state") != "submitted":
         return
-    real = os.path.realpath(r.get("repo") or "")
+    real = repoid.main(r.get("repo") or "")
 
     def age(x):
         return (x.get("created_ts") or 0, eureka_store._num(x["id"], "REQ"))
     for x in eureka_store.all_reqs(dirs_only=True):
-        if x["id"] == rid or owner_of(x) != owner or os.path.realpath(x.get("repo") or "") != real:
+        if x["id"] == rid or owner_of(x) != owner or repoid.main(x.get("repo") or "") != real:
             continue
         if eureka_sleep.waits(x):                 # it sleeps, or waits for its own pane
             continue
@@ -288,7 +288,7 @@ def gate(args) -> None:
         rq = getattr(args, "req", None)
         if not rq:
             _refuse("task new without --req")
-        if os.path.realpath(os.path.expanduser(getattr(args, "repo", "") or "")) != repo:
+        if repoid.main(os.path.expanduser(getattr(args, "repo", "") or "")) != repoid.main(repo):
             raise OrchestratorError(f"refused: Eureka of {repo} creates tasks on its own repo only")
         rid, r = _own_req(rq, repo, what, owner)
         if r.get("state") not in eureka_store.OPEN:

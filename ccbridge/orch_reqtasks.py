@@ -11,7 +11,7 @@ import os
 import shutil
 import time
 
-from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, worktree
+from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, repoid, tasks, worktree
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -165,12 +165,12 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
     for flag, val in (("--req", req), ("--base", base)):
         if val and worktree_mode == "no":
             raise OrchestratorError(f"{flag} needs a worktree: drop --worktree no")
-    real = os.path.realpath(repo) if repo else None
+    real = repoid.main(repo) if repo else None
     if req:
         rid, r = _req(req)
         if r.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {r.get('state')}: `task new --req` needs an open REQ")
-        if real and os.path.realpath(r.get("repo") or "") != real:
+        if real and repoid.main(r.get("repo") or "") != real:
             raise OrchestratorError(f"refused: {rid} is a REQ of {r.get('repo')}, not of {repo}")
         if _rule_missing(r):
             raise OrchestratorError(f"refused: {rid} is an experiment without a locked rule: `ccbridge req rule "
@@ -338,7 +338,7 @@ def req_task_filter(repo, owner=None):
         if rid not in cache:
             try:
                 r = store.read_req(rid)
-                cache[rid] = os.path.realpath(r.get("repo") or "") == real and owner_of(r) == owner
+                cache[rid] = repoid.main(r.get("repo") or "") == real and owner_of(r) == owner
             except LookupError:
                 cache[rid] = False
         return cache[rid]

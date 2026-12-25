@@ -20,12 +20,11 @@ that asked is put to sleep so (a later one did work that this handoff lacks: it 
 
 The handoff's text is for Eureka only: no list, line or prompt holds it, only its path. What woke it is named by an
 item key of fixed characters (`_safe`), without a task's error text, never by a worker's words. Standard library only."""
-import os
 import re
 import time
 from datetime import datetime
 
-from . import eureka_store as store, jobs
+from . import eureka_store as store, jobs, repoid
 from .orch_base import OrchestratorError
 
 WORKED = ("working", "input_required")
@@ -307,7 +306,7 @@ def settle(cfg, docs, real=None, now=None, lines=None):
     now, out = time.time() if now is None else now, []
     lines = [] if lines is None else lines
     for r in docs:
-        if r.get("state") in WORKED and (real is None or os.path.realpath(r["repo"]) == real):
+        if r.get("state") in WORKED and (real is None or repoid.main(r["repo"]) == real):
             try:
                 r = _settle_one(cfg, r, now, lines)
             except Exception as e:  # noqa: BLE001 - the others still settle

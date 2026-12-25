@@ -14,7 +14,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, names_store, termalias
+from . import config, names_store, repoid, termalias
 
 TITLE_MAX = 60
 _lock = threading.Lock()
@@ -43,9 +43,9 @@ def _build(doc):
 
     def repo_of(e):
         """(display name, identity: the root path now); refs are keyed by the identity, never the name alone."""
-        rk = repos.key(e.get("path"), e.get("created"))
-        rnames.setdefault(os.path.basename(rk).lower(), set()).add(rk)
-        return os.path.basename(rk), rk
+        n = repoid.name(rk) if (rk := repos.key(e.get("path"), e.get("created"))) else ""
+        rnames.setdefault(n.lower(), set()).add(rk)
+        return n, rk
 
     def add(key, tid):
         keys.setdefault(key.lower(), set()).add(tid)
@@ -94,10 +94,10 @@ def _build(doc):
 
 
 def index():
-    """The index, rebuilt only when the store or the rename files changed (four stats per call, no open)."""
+    """The index, rebuilt only when the store, the rename files or the list of repositories changed (stats only, no open)."""
     term = config.home() / "term"       # what `termalias.renames()` reads: the record, the status, the log
     key = (names_store.stamp(), _stat(termalias.record_path()), _stat(term / "rename_status.json"),
-           _stat(term / "rename.log"))
+           _stat(term / "rename.log"), repoid.table())
     with _lock:
         if _cache["key"] != key or _cache["ix"] is None:
             _cache["ix"], _cache["key"] = _build(names_store.read()), key

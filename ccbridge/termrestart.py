@@ -66,7 +66,7 @@ def sources(repo, pane):
     node = {"claude": "orchestrator", "eureka": "eureka"}.get(termsess.kind(pane))
     out = [("pack", rulepack.rules(node)[0].encode())] if node else []
     if termsess.kind(pane) == "claude":
-        out.append(("override", termlaunch.override_path(termlaunch.repo_name(repo))))
+        out.append(("override", termlaunch.override_path(termlaunch.files_name(repo))))
     return out
 
 

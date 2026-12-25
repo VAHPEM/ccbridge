@@ -49,7 +49,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     "mast_bin": "",     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
-    "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
+    "mast_timeout": 30, "lab_free_mode": True,   # seconds per `mast taint` call when digest / result mark a report; lab_free_mode: a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast), false: strict
     # board token alerts (`webusage`): cache = 7 d hit / write share; burn = last usage_burn_hours vs prior 7 d average
     "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
     "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
@@ -290,7 +290,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake", "lean_starts"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home", "ntfy_topic", "ntfy_server"):

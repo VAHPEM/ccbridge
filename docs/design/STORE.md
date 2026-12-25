@@ -267,7 +267,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
-`home.json`, `plans.json`, `machine.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. A checkout's wiring folder is part of the row `<repo>/*`. A name
+`home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
 

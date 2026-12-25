@@ -11,6 +11,7 @@ GET /api/home.json       what Home shows: plans, needs you, just finished, lanes
 GET /api/plans.json, /api/plan/<id>.json, /api/task/<id>.json   the Plans page's own facts (`webplans`)
 GET /api/map.json        the Map page: web/map.json and its counts, ?range=today|7d|plan&plan=ID (`mapfacts`)
 GET /api/machine.json    this machine's numbers, ?range=30m|2h|today|7d (`webmachine`)
+GET /api/machine-live.json   its numbers of the last second, ?since=T (`machine_live`)
 GET /                  <web_dir>/index.html          GET /web/<name>   <web_dir>/<name> (html / js / css / svg)
 GET /web/vendor/xterm/<f>  <web_dir>/vendor/xterm/<f>, f exactly one of `VENDOR` (the vendored xterm.js build);
                          every other path under /web/vendor/ is 404
@@ -36,6 +37,7 @@ TYPES = {"html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf
          "css": "text/css; charset=utf-8", "svg": "image/svg+xml",
          "webmanifest": "application/manifest+json", "png": "image/png"}   # Add to Home Screen (G-16)
 VENDOR_PREFIX = "/web/vendor/xterm/"
+LIVE = "/api/machine-live.json"                    # asked once a second by every open page: never in the log
 VENDOR = {"xterm.js": TYPES["js"], "addon-fit.js": TYPES["js"], "xterm.css": TYPES["css"]}
 JSON_TYPE = "application/json; charset=utf-8"
 # xterm.js (Terminal tab) injects <style> elements (theme, cell size) and sets style="" on cells for 24-bit
@@ -358,6 +360,14 @@ def route(h, head=False):
             st, body = webmachine.body(h.path.partition("?")[2].partition("#")[0])
         except (Exception, SystemExit) as e:  # noqa: BLE001 - a broken config too: the page shows the error
             st, body = 500, json.dumps({"error": f"machine.json failed: {type(e).__name__}"}).encode()
+        _send(h, st, body, JSON_TYPE, (), head)
+        return True
+    if path == LIVE:                               # the numbers of the last second (machine_live)
+        from . import machine_live                # late: it imports webmachine
+        try:
+            st, body = machine_live.body(h.path.partition("?")[2].partition("#")[0])
+        except (Exception, SystemExit) as e:  # noqa: BLE001 - the page then says that nothing is live
+            st, body = 500, json.dumps({"error": f"machine-live.json failed: {type(e).__name__}"}).encode()
         _send(h, st, body, JSON_TYPE, (), head)
         return True
     if path.startswith("/api/run/") and path.endswith(".json"):

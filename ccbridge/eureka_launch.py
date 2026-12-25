@@ -18,7 +18,7 @@ The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCB
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import config, eureka_ids, termlaunch
+from . import config, eureka_ids, rulepack, termlaunch
 
 RULES_FILE = "eureka.md"
 FALLBACK = """# Eureka orchestrator (built-in fallback rules)
@@ -42,8 +42,8 @@ def rules_path():
 
 
 def rules():
-    """-> (text, from the file?): eureka.md's text, or FALLBACK when it is missing or empty."""
-    text = termlaunch._read(rules_path())
+    """-> (text, from the file?): the pack (`rulepack`), else eureka.md's text, or FALLBACK when it is missing or empty."""
+    text = rulepack.pack("eureka") or termlaunch._read(rules_path())
     return (text, True) if text else (FALLBACK, False)
 
 
@@ -145,7 +145,7 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             "--disallowedTools", termlaunch.NO_TOOLS,          # it asks its orchestrator (`req ask`), never Ve
             "--settings", json.dumps(settings(), separators=(",", ":")),
-            "--plugin-dir", str(termlaunch.PLUGIN_DIR),
+            *termlaunch.plugin_args("eureka"),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])

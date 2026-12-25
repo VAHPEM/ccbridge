@@ -31,7 +31,12 @@ def _print_marked(args, read):
 
 
 def cmd_questions(args):
-    return _print_marked(args, orchestrator.questions_text)
+    def read(cfg, t):
+        text = orchestrator.questions_text(cfg, t)
+        if "\n  #" in text:                       # an open question's line
+            args.rule_steps = ("questions",)
+        return text
+    return _print_marked(args, read)
 
 
 def cmd_answer(args):

@@ -117,8 +117,9 @@ def cmd_orch_msg(args):
 def cmd_orch_inbox(args):
     orchestrator.refuse_inside_worker()      # message texts are for orchestrators, not workers
     me = orchestrator.orch_identity()
-    stats = {}
+    stats, unread = {}, orchestrator.orch_unread(me)[0] if args.all else None
     msgs = orchestrator.orch_inbox(me, peek=args.peek, every=args.all, stats=stats)
+    args.rule_steps = ("messages",) if (unread if args.all else msgs) else ()
     if args.json:
         print(json.dumps(msgs, indent=2, ensure_ascii=False))
         return 0

@@ -418,6 +418,7 @@ def describe(repo_path, pane, *, fresh=False, model=None, effort=None, restart=N
             d.mkdir(parents=True, exist_ok=True)
         sid, resume = session_for(repo, pane, fresh=fresh)
         argv = [find_claude(cfg), "--permission-mode", PERMISSION_MODE,
+                *leanstart.pane_args("orchestrator", cfg=cfg),
                 "--settings", json.dumps(settings(cfg), separators=(",", ":")),
                 "--append-system-prompt", build_prompt(repo, pane, cfg)]
         argv += ["--resume", sid] if resume else ["--session-id", sid]

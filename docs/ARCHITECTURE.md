@@ -448,8 +448,10 @@ edited, ran a test, called beacon's tools, and was still refused `sqlite3`, a ne
 settings. **Workers and reviewers** (`SETS`): settings `syncClaudeAiSkills: false`, `syncClaudeAiPlugins: false`,
 `disableBundledSkills: true` (in `worker_settings`) and `--disallowedTools` with the 15 `WORKER_TOOLS` (SendMessage and Monitor
 stay). `disableBundledSkills` saves only together with a denied Workflow (alone it costs 3,848), so a job that allows Workflow
-does not get it. **Terminal, Overview and Eureka panes**: only the two sync settings (about 6,800, the two worker rows added; the
-full set was not measured reliably on a pane); `--plugin-dir` stays. **Kept**: the synced plugins for `--allow-labhand`,
+does not get it. **Panes 1-6 and Eureka**: the two sync settings, `disableBundledSkills: true` and the 11 `PANE_TOOLS` in one
+`--disallowedTools` (`leanstart.pane_args`; Eureka's `AskUserQuestion` first in the same option); Monitor, SendMessage, Agent,
+TaskStop, web and MCP tools, `--plugin-dir` and `--chrome` stay. A real pane's first request after this change: measured by the
+orchestrator (before: 50,937 tokens, `docs/token-costs.md`). **Kept**: the synced plugins for `--allow-labhand`,
 `--untrusted`, a lab hold, Mast (reverse-engineering tools) and `--allow-mac` (desktop plugin); a tool in a job's
 `allowed_tools`; `--chrome`. The token audit's worker is unchanged. No set holds a deny rule, a hook or a mode:
 `tests/test_lean_start.py` compares them per role. **beacon's setup** gets `--supervised` (beacon writes only the ledger's rules,

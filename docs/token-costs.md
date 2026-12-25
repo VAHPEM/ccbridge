@@ -125,3 +125,16 @@ for a conversation that ran without it, and `true` overrides that).
 
 **For a later docs task** (out of this task's scope): README's worker / config sections (`worker_mcp_trim`,
 `worker_claudeai_connectors`), `docs/ARCHITECTURE.md`'s worker command line, CLAUDE.md's `runner.py` row.
+
+## Lean starts of orchestrator panes
+
+With config `lean_starts` (default true), Terminal panes 1-6 and Eureka start with `syncClaudeAiSkills: false`,
+`syncClaudeAiPlugins: false`, `disableBundledSkills: true` and these tools denied: Workflow, NotebookEdit, CronCreate,
+CronDelete, CronList, ScheduleWakeup, RemoteTrigger, SavePlugin, EnterWorktree, ExitWorktree, PushNotification
+(`ccbridge/leanstart.py`).
+
+Before, read from the transcript of a real pane started 2026-12-25 at 15:12 with only the two sync settings (sizes in
+characters before its first answer): list of bundled skills 11,357, list of agents 5,144, CLAUDE.md 12,219 (another
+task shrinks it). First request: **50,937 tokens**.
+
+A real pane's first request after this change: measured by the orchestrator.

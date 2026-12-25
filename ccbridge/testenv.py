@@ -23,7 +23,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import config, testenv_files as files
+from . import config, proctree, testenv_files as files
 from .testenv_setup import (DOCKERFILE, ENV_JSON, ENV_MAX, FOLDER, REFUSED, TIMEOUT, USAGE, Setup, SetupError, differs, locate,
                             main_commit, parse, run_git, say, tell)
 
@@ -92,7 +92,7 @@ def started(pid):
     except (OSError, IndexError):
         pass
     try:
-        os.kill(pid, 0)
+        proctree.probe(pid)
     except ProcessLookupError:
         return ""
     except OSError:

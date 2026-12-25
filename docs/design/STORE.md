@@ -146,7 +146,7 @@ None here yet; layout from `eureka_store.py`.
 | `mergeq/<repo>/runner.pid` | mergeq | mergeq, stop | per runner | 7 | rewritten | file: written by the detach stub |
 | `mergeq/<repo>/runner.log` | mergeq | a person | append | 0 | for ever | file: must work when the store does not |
 | `mergeq/<repo>/suite.json` | mergeq_patch | mergeq_run, stop | per suite run | 59 | rewritten | table `merge_batches` (`suite_pid`, `suite_start`) |
-| `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
+| `mergeq/<repo>/runs/<batch>-<n>.out`, `<batch>-<n>-alone.out`, `<batch>-<n>-together.out`, `<batch>-<n>-short.out`, `<batch>-<n>-culprit.out` | mergeq_run, mergeq_patch | merge status, a person | each suite run | 4.2k | newest 5 batches | file: raw output of a child |
 | `mergeq/<repo>/wt/*` | mergeq_run | the suite | each batch | 27M in all | rewritten | file: a git worktree |
 | `config.json` | config | everything | when Ve changes it | 5.4k | for ever | file: a person edits it |
 | `config.lock` | config | - | each `config` write | 0 | for ever | file: goes with config.json |
@@ -270,7 +270,8 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
-`home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. A checkout's wiring folder is part of the row `<repo>/*`. A name
+`home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line.
+`test_store_inventory.py` and `test_store_schema.py` are the merge queue's short list (config `merge_shortlist`). A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
 

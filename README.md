@@ -50,6 +50,7 @@ ccbridge review skip TASK --why "generated fixtures only"   # no review for this
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge merge enqueue TASK       # a repo with the merge queue on: full suite per batch, then the finish
+ccbridge merge dequeue TASK       # its owner takes it out again, while its batch has not begun (--why ...)
 ccbridge merge status             # queues, the running batch, last results (merge_done / _failed / _conflict)
 ccbridge task finish TASK --no-queue --why "hotfix"   # a direct merge although the repo's queue is on
 ccbridge board                    # every task and job, and what needs the orchestrator

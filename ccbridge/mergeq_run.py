@@ -2,11 +2,13 @@
 """The merge queue's runner (`python -m ccbridge.mergeq_run <repo name>`; docs/ARCHITECTURE.md "Merge queue"): a plain
 detached process, one per repo (`runner.lock`), no model. It takes up to `merge_batch` queued tasks FIFO and runs each
 through `orchestrator.finish_prepare` (every refusal check, teardown, the finish commit: finish's own code), merges
-those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full suite there once, and only
+those commits onto main in ONE temp worktree exactly as finish merges, runs the repo's full suite there once (first the
+short list, config `merge_shortlist`: red there = red, no full suite), and only
 then moves main, once, by fast-forwarding it to that tested commit; `finish_close` ends each task. Main is never moved
 for part of a batch: a refusal or error leaves main as it was, that task leaves the batch, the rest are re-tested. Red:
 the failing tests alone, then (passing) with the batch's changed test files in one session (pass / no changed test
-file: a flake, counted, re-run once; fail: order-dependent, red); one task fails, several are bisected; innocent ones
+file: a flake, counted, re-run once; fail: order-dependent, red); one task fails, of several the one at fault is named
+by the failed tests alone on main + each task (`mergeq_patch.culprits`), unclear: they are bisected; innocent ones
 merge after a passing run of exactly what is merged. Main moved, or a task changed since its test: re-test first. A
 prepared task not merged stays in review (worktree and branch kept). Stop all (`stopall`): no batch starts; one whose
 suite it killed goes back to the queue's front (`stopall.halting`) and the runner exits."""
@@ -17,6 +19,7 @@ import traceback
 
 from . import config, jobs, mergeq, mergeq_yield, orchestrator, pause, resources, stopall, tasks, worktree
 from . import mergeq_patch as mp
+from .mergeq import requeue_front
 from .orch_base import identity
 
 RETESTS = 5         # re-tests of one batch (main moved, a patch changed, a refusal) before it goes back to the queue
@@ -43,14 +46,13 @@ class Run:
         if conflicts and not check_flake:        # a subset of a batch that merged together: a failure
             return False, None, [], conflicts
         self.n += 1
-        out = self.out = self.dir / "runs" / f"{self.id}-{self.n}.out"
-        mergeq.update(self.name, lambda st: st["running"] and st["running"].update(
-            out=str(out), base=base, tasks=list(merged)))
+        self.show(base, merged)
         if conflicts:
             return None, None, [], conflicts
         tested = {"head": head, "tree": mp.tree_of(self.wt)}        # before the suite can touch the index
         cmd, limit = mergeq.suite_command(self.cfg, self.repo), float(self.cfg.get("merge_timeout") or 3600)
-        ok, ids = stopall.halting(mp.run_suite, cmd, self.wt, out, limit)     # Stop all: Halt, the batch goes back
+        ok, ids = mp.short_then_suite(self, cmd, limit, base, merged, head)
+        tested["out"] = str(self.out)
         if check_flake:
             self.order_dep = None
         if not ok and check_flake and ids:
@@ -61,6 +63,13 @@ class Run:
                 mergeq.update(self.name, lambda st: st.update(flakes=int(st.get("flakes") or 0) + 1))
                 return self.test(base, entries)
         return ok, (tested if ok else None), ids, {}
+
+    def show(self, base, merged, kind=""):
+        """The next run's output file (`self.out`), also in the state (`merge status`)."""
+        n = f"{self.n}{kind}"
+        self.out = self.dir / "runs" / f"{self.id}-{n}.out"
+        mergeq.update(self.name, lambda st: st["running"] and st["running"].update(
+            out=str(self.out), base=base, tasks=list(merged)))
 
     def _together(self, cmd, limit, ids, base, head):
         """Failing tests that passed alone, again in ONE session with the batch's changed test files (path order).
@@ -142,15 +151,6 @@ def _arbiter(live, datas, front, cfg):
     return [e for e in live if e["task"] in front] + [w["entry"] for w in resources.arbiter_order(ws, time.time(), cfg)]
 
 
-def requeue_front(name, entries):
-    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
-
-    def fn(st):
-        ids = {e["task"] for e in keep}
-        st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
-    mergeq.update(name, fn)
-
-
 def run_batch(run, entries):
     for _ in range(RETESTS):
         entries = _prepare(run, entries)
@@ -206,12 +206,25 @@ def _prepare(run, entries):
 
 
 def _red(run, base, entries, ids):
-    """A red batch. -> (the entries whose exact set passed, its test), the culprits failed, the untested rest queued."""
+    """A red batch. -> (the entries whose exact set passed, its test), the culprits failed, the untested rest queued.
+    Several tasks: `mp.culprits` names those at fault by small runs, the rest is a new batch (its own whole suite
+    run); nobody named (an order-dependent failure passes alone: not asked): `_isolate`."""
     if len(entries) == 1:
         _result(run.name, entries[0], "failed", run.why(f"suite failed: {', '.join(ids[:8]) or 'see the output'}"),
                 failing=ids, **({"out": str(run.out)} if run.out else {}))
         return [], None
-    ok, tested, culprits, rest = _isolate(run, base, [], None, entries, (ids, run.out))
+    fail = (ids, run.out)               # the batch's own output: each small run moves `run.out`
+    named = [] if run.order_dep else mp.culprits(run, base, entries, ids)
+    for e, (fids, out) in named:
+        _result(run.name, e, "failed", f"suite failed with it (its failed tests fail on {run.branch} {base[:10]} + this "
+                f"task alone): {', '.join(fids[:8])}", failing=fids, out=str(out))
+    if named:
+        at_fault = [e["task"] for e, _ in named]
+        rest = [e for e in entries if e["task"] not in at_fault]
+        run.note(f"at fault: {', '.join(at_fault)}; back to the queue: {', '.join(e['task'] for e in rest) or '-'}")
+        requeue_front(run.name, rest)
+        return [], None
+    ok, tested, culprits, rest = _isolate(run, base, [], None, entries, fail)
     for e, (fids, out) in culprits:
         _result(run.name, e, "failed", run.why(f"suite failed with it (bisected): "
                                               f"{', '.join(fids[:8]) or 'see the output'}"),
@@ -279,9 +292,8 @@ def _merge(run, base, entries, tested):
         return []
     if mp.rev(run.repo, run.branch) != tested["head"]:
         run.note(f"{run.branch} is not the tested {tested['head'][:10]} after the fast-forward: check {run.branch}")
-    out = run.dir / "runs" / f"{run.id}-{run.n}.out"
     ff = {"head": tested["head"], "tree": tested["tree"], "ts": time.time(), "repo": str(run.repo),
-          "branch": run.branch, "out": str(out), "commits": {e["task"]: e["commit"] for e in entries}}
+          "branch": run.branch, "out": tested["out"], "commits": {e["task"]: e["commit"] for e in entries}}
     run.ff = ff                         # a runner error from here on: finish, never `failed` (`_work`)
     try:
         mergeq.update(run.name, lambda st: st["running"] and st["running"].update(ff=ff))  # a restart: finish
@@ -316,18 +328,6 @@ def _close(cfg, name, bid, entries, ff, n, after=""):
         raise err
 
 
-def _ff_gone(ff):
-    """Why a lost batch's recorded fast-forward cannot be trusted (None: `ff.head` holds the tested tree and is on
-    the branch, i.e. main still holds exactly what the suite passed)."""
-    try:
-        if mp.rev(ff["repo"], f"{ff['head']}^{{tree}}") != ff["tree"]:
-            return f"{ff['head'][:10]} does not hold the tested tree {str(ff['tree'])[:10]}"
-        p = worktree.git(["merge-base", "--is-ancestor", ff["head"], ff["branch"]], ff["repo"], check=False)
-        return None if p.returncode == 0 else f"{ff['head'][:10]} is no longer on {ff['branch']}"
-    except Exception as ex:  # noqa: BLE001 - cannot check: re-test (the safe side)
-        return f"fast-forward {str(ff.get('head'))[:10]} not checkable ({ex})"
-
-
 def recover_ff(name, cfg):
     """A batch lost AFTER its fast-forward (`running.ff`, written right after `--ff-only`): its tasks are finished
     without a suite re-run when `ff.head` still holds the tested tree and is on the branch; otherwise the record is
@@ -339,7 +339,7 @@ def recover_ff(name, cfg):
     if not ff:
         return False
     bid = lost.get("id")
-    why = _ff_gone(ff) if isinstance(ff, dict) and isinstance(ff.get("commits"), dict) else "bad record"
+    why = mp.ff_gone(ff) if isinstance(ff, dict) and isinstance(ff.get("commits"), dict) else "bad record"
     if why:
         mergeq.log_event(name, f"{bid}: found after its fast-forward, but {why}: re-test")
         mergeq.update(name, lambda st: st["running"] and st["running"].pop("ff", None))

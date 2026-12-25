@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""CLI: `merge enqueue <task> [--trailer T ...] [--message M]` and `merge status [--repo R]` (the merge queue)."""
+"""CLI: `merge enqueue <task> [--trailer T ...] [--message M]`, `merge dequeue <task> [--why W]` and `merge status [--repo R]` (the merge queue)."""
 from . import config, orchestrator, tasks
 from .cli_base import read_text_arg
 
@@ -9,6 +9,11 @@ def cmd_merge_enqueue(args):
     t = tasks.resolve(args.task)
     msg = read_text_arg(args.message_file, "message") if args.message_file else args.message
     print("\n".join(orchestrator.merge_enqueue(t, cfg, trailers=args.trailer, message=msg)))
+    return 0
+
+
+def cmd_merge_dequeue(args):
+    print("\n".join(orchestrator.merge_dequeue(tasks.resolve(args.task), why=args.why)))
     return 0
 
 
@@ -28,6 +33,10 @@ def add_parser(sub):
     q.add_argument("--message")
     q.add_argument("--message-file")
     q.set_defaults(fn=cmd_merge_enqueue)
+    q = msub.add_parser("dequeue", help="take a queued task out again: its owner only, only while its batch has not begun")
+    q.add_argument("task")
+    q.add_argument("--why", help="the reason, for the queue's and the task's log")
+    q.set_defaults(fn=cmd_merge_dequeue)
     q = msub.add_parser("status", help="each queue, its running batch (tasks, base, since, suite output), results")
     q.add_argument("--repo", help="only this repo (path or name)")
     q.set_defaults(fn=cmd_merge_status)

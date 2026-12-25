@@ -193,7 +193,7 @@ def mine(refs, *, note=None, dry_run=False):
         _offer(plans, {"repo": repo, "key": key, "pane": pane, "by": who, "ts": jobs.now_iso(), "to": to,
                        "host": _host(key, pane), "note": note, "plans": [[p.id, _owner(p)] for p in plans]})
     for p in plans:
-        with contextlib.suppress(OSError):                  # task.json holds the record
+        with contextlib.suppress(OSError, OperationFailed):     # the plan holds the record; the store may be down
             p.log_decision("handoff", p.id, f"offered to {to} by {who}: it owns the plan once it has adopted it", "",
                            attr=False)
     orch_handoff._log(f"{who} hands {n} of {name} to a new orchestrator in pane {pane}.", repo)
@@ -204,11 +204,13 @@ def mine(refs, *, note=None, dry_run=False):
 def _offer(plans, rec):
     """The offer into every plan's `handoff`, or into none (then the pane just started is stopped again)."""
     was = [(p, p.data.get("handoff")) for p in plans]
+    back = list(was)                                        # store on: one transaction, nothing to put back
     try:
-        for p, _h in was:
-            p.update(handoff=dict(rec, **{"from": _owner(p)}))
+        with tasks.together(plans, back):
+            for p, _h in was:
+                p.update(handoff=dict(rec, **{"from": _owner(p)}))
     except BaseException as e:
-        for p, h in was:
+        for p, h in back:
             with contextlib.suppress(Exception):
                 p.update(lambda d, h=h: d.pop("handoff", None) if h is None else d.update(handoff=h))
         why = ""

@@ -93,7 +93,7 @@ def log_of(tid):
             op, target = m.group(2), ""
             for known in ("answer", "accept problem", "reject problem", "problem add (partial)", "problem add", "plan decide",
                           "plan link", "review new", "review apply", "review skip", "set verify", "task finish", "task abandon",
-                          "task new", "merge enqueue"):
+                          "task new", "merge enqueue", "merge dequeue"):
                 if op.startswith(known):
                     op, target = known, op[len(known):].strip()
                     break
@@ -350,6 +350,8 @@ class Facts:
                     say(e["at"], "Stopped for good" + (": " + _cut(why, 300) if why else ""))
                 elif op == "merge enqueue":
                     say(e["at"], "Waits in the merge queue")
+                elif op == "merge dequeue":
+                    say(e["at"], "Taken out of the merge queue" + (": " + _cut(why, 300) if why else ""))
                 elif op in ("reopen", "reject"):
                     say(e["at"], f"{name.get(target) or target} goes back to its worker" + (": " + _cut(why, 300) if why else ""))
                 elif op in ("ask-ve", "adopt", "handoff", "rename"):

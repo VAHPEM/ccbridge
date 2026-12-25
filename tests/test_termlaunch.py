@@ -18,7 +18,7 @@ from mac_only import mac_branch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-from ccbridge import config, eureka_ids, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
+from ccbridge import config, eureka_ids, leanstart, orch_base, proctree, rulepack, runner, termlaunch  # noqa: E402
 
 FAKE_CLAUDE = str(ROOT / "tests" / "fake_claude.py")
 
@@ -331,7 +331,9 @@ class TestSettings(TermBase):
         self.assertNotIn("deny", p)
         argv = self.argv(1)
         self.assertNotIn("deny", self.opt(argv, "--settings"))
-        self.assertFalse([a for a in argv if a.lower().startswith("--disallowed")])
+        denied = self.opt(argv, "--disallowedTools").split(",")          # the lean set only: no file or shell tool
+        self.assertEqual(denied, list(leanstart.PANE_TOOLS))
+        self.assertFalse({"Edit", "Write", "Read", "Bash"} & set(denied))
         for sub in ("briefs", "scratch", "reports"):
             self.assertIn(f"Edit(/{self.home}/{sub}/**)", p["allow"])
         self.assertTrue(all(r.split("(", 1)[1].startswith("//") for r in p["allow"]))

@@ -184,8 +184,9 @@ def pretask_advice(cfg, t, job, wd):
     if co["problem"]:
         jobkill.log(job, [f"advice: none, the coach is not usable: {co['problem']}"])
         return ""
-    args = ["pretask", "advise", "--repo", wd, "--spec", str(t.p("spec.md")), "--checklist", str(t.p("checklist.md"))]
-    r, why = _coach_call(co, args, wd if os.path.isdir(wd) else None, ADVICE_TIMEOUT)
+    with t.as_file("spec.md") as spec, t.as_file("checklist.md") as checklist:
+        args = ["pretask", "advise", "--repo", wd, "--spec", spec, "--checklist", checklist]
+        r, why = _coach_call(co, args, wd if os.path.isdir(wd) else None, ADVICE_TIMEOUT)
     if r is None:
         jobkill.log(job, [f"advice: none, {why}"])
         return ""

@@ -62,7 +62,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |
 | `overview_feed.py` `overview_logs.py` `overview_watch.py` `cli_overview.py` `cli_parser_overview.py` | Overview |
-| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
+| `store.py` `store_schema.py` `store_migrate.py` `store_people.py` `store_tasks.py` `store_plans.py` `store_spool.py` `store_intake.py` `cli_store.py` | PostgreSQL, off |
 | `boardfacts.py` `plan_notice.py` | Home's facts; notices |
 | `box.py` `box_check.py` `box_job.py` `box_login.py` `box_seal.py` `labside.py` `lab_relay.py` | the box: workers, verifies, suites; lab beside it; off |
 | `ccbridge/web/` | board; pages `home.js` `plans.js` `term.js` `eureka.js` `map.js` `machine.js`; Ctrl K `finder.js` |

@@ -4,7 +4,10 @@ and nowhere else; config `lean_starts` (default true; false: the start as it was
 
 Measured 2026-12-25 on Claude Code 2.1.358 (sonnet): a worker's first request 43,756 tokens, with the worker set 29,836.
 `disableBundledSkills` saves tokens only together with a denied Workflow tool (alone it costs 3,848), so the two go
-together. Panes: only the two sync settings (more was not measured reliably there).
+together. Panes 1-6 and Eureka: the two sync settings, `disableBundledSkills` and `PANE_TOOLS` (an orchestrator draws no
+charts, publishes no artifacts, edits no notebooks; Monitor, SendMessage, Agent, TaskStop, web and MCP tools stay, and
+so does AskUserQuestion in panes 1-6). A headless measurement of a pane was not reliable: a real pane's first request
+after this set is measured by the orchestrator (before: 50,937 tokens, `docs/token-costs.md`).
 
 Only tools and skills are left out: no set names a hook, a permission rule or a mode. What a task asks for stays:
 - lab or untrusted work (`--allow-labhand`, `--untrusted`, a lab hold, Mast) keeps the plugins synced from claude.ai (the
@@ -21,7 +24,9 @@ WORKER_TOOLS = ("Workflow", "NotebookEdit", "CronCreate", "CronDelete", "CronLis
                 "RemoteTrigger", "SavePlugin", "ListAgents", "EnterWorktree", "ExitWorktree", "ListMcpResourcesTool",
                 "ReadMcpResourceTool", "ReadMcpResourceDirTool")       # SendMessage and Monitor stay
 _WORKER = {"settings": dict(SYNC_OFF, **{BUNDLED: True}), "tools": WORKER_TOOLS}
-_PANE = {"settings": SYNC_OFF, "tools": ()}
+PANE_TOOLS = ("Workflow", "NotebookEdit", "CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger",
+              "SavePlugin", "EnterWorktree", "ExitWorktree", "PushNotification")
+_PANE = {"settings": _WORKER["settings"], "tools": PANE_TOOLS}
 SETS = {"builder": _WORKER, "small": _WORKER, "reviewer": _WORKER,
         "orchestrator": _PANE, "eureka": _PANE}
 
@@ -38,6 +43,13 @@ def on(cfg=None):
 def pane_settings(role, cfg=None):
     """The `--settings` keys a Terminal or Eureka pane adds."""
     return dict(SETS[role]["settings"]) if on(cfg) else {}
+
+
+def pane_args(role, own=(), cfg=None):
+    """A pane's one `--disallowedTools` option (the flag takes a list: an option must follow it): the pane's `own`
+    denied tools, then its role's set; [] when there is none."""
+    tools = list(dict.fromkeys([*own, *(SETS[role]["tools"] if on(cfg) else ())]))
+    return ["--disallowedTools", ",".join(tools)] if tools else []
 
 
 def _job_set(meta, cfg):

@@ -49,7 +49,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "worker_claudeai_connectors": False,  # ... and claude.ai connectors (Gmail, Drive, ...) only when this is true
     "mast_bin": "",     # Mast (--mast): the gateway in front of a worker's lab tools. "" = `mast` on PATH, else ~/venvs/mast/bin/mast
     "mast_policy": "~/mast/examples/policy-labhand.toml",   # `--mast` without a value uses this policy
-    "mast_timeout": 30,                 # seconds per `mast taint` call when digest / result mark a report
+    "mast_timeout": 30, "lab_free_mode": True,   # seconds per `mast taint` call when digest / result mark a report; lab_free_mode: a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast), false: strict
     # board token alerts (`webusage`): cache = 7 d hit / write share; burn = last usage_burn_hours vs prior 7 d average
     "usage_min_tokens": 5_000_000,      # a repo's 7 d tokens below this never raise the cache alert
     "usage_cache_hit_min": 0.90,        # cache_read / (input + cache_write + cache_read) below this: cache alert
@@ -85,7 +85,7 @@ DEFAULTS = {       # a `~/<repo>` of siblings.REPOS: the folder beside the main 
     "merge_suite": {"ccbridge": "tests/run_suite.sh --"},   # repo name -> suite command (`--`: rerun_argv keeps the script)
     "merge_timeout": 3600, "stopall_grace_min": 5,  # s per suite run (group killed after); safe Stop all's limit, min
     "pause_apps": [], "pause_app_quiet_min": 10, "pause_unload_models": True,   # pause.py: [{"name", "path"}]: no new work while one is open + min; pause_ollama.py
-    "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # tasks per suite run; mergeq_yield: min a batch waits for panes
+    "merge_shortlist": ["tests/test_store_inventory.py", "tests/test_store_schema.py"], "merge_batch": 3, "mergeq_restore_wait_max_min": 20,   # test files run before a batch's whole suite (those the tree has); tasks per suite run; mergeq_yield: min a batch waits for panes
     "auto_round": {},                   # REQ-16's automatic round (`orch_auto`, every tick / watch), per repo: off unless true
     "heads_up": True, "heads_up_slot_wait_min": 20, "heads_up_overlap_min": 5,     # orch_headsup: who collides
     "heads_up_reply_min": 15, "heads_up_reply_repeat_min": 60, "auto_round_grace": 120, "next_step": "review",  # reminders; auto round; next_step.py: off | review
@@ -188,6 +188,7 @@ def _merge(cfg, more):
     return cfg
 
 
+GOOD = {}       # path -> `store` as this process's last good `load` had it, or an "on" seen since (`tasks.on`)
 AB_FEATURES = ("logfilter", "handoff", "advice")     # what an arm's `features` may name (wired by task T2b)
 
 
@@ -290,7 +291,7 @@ def validate(cfg):
         raise SystemExit(f"ccbridge: pane_ctx_restart{' key ' + repr(bad) if bad else ''} must be an object: repo or "
                          f"<repo>:<pane> -> tokens >= {CTX_MIN} | false | a non-empty {{\"YYYY-MM-DD\": tokens | false}}")
     for key in ("term_chrome", "worker_chrome", "pane_auto_restart", "term_notify", "term_notify_idle", "review_late_rounds",
-                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake", "lean_starts"):
+                "worker_mcp_trim", "worker_claudeai_connectors", "log_lint", "api_billing", "keep_awake", "lab_free_mode", "lean_starts"):
         if not isinstance(cfg[key], bool):
             raise SystemExit(f"ccbridge: {key} must be true or false")
     for key in ("frozen_source", "mast_bin", "mast_policy", "coach_root", "coach_python", "coach_home", "ntfy_topic", "ntfy_server"):
@@ -329,7 +330,7 @@ def validate(cfg):
     ext.validate_plugins(cfg)
     for m in (resources, orch_headsup, overview_watch, traceon, store, box, localmodel, small_path, webmachine):
         m.check_config(cfg)
-    for key in ("worktree_links", "commit_trailers", "finish_exclude"):
+    for key in ("worktree_links", "commit_trailers", "finish_exclude", "merge_shortlist"):
         if not isinstance(cfg[key], list) or not all(isinstance(x, str) for x in cfg[key]):
             raise SystemExit(f"ccbridge: {key} must be a list of strings")
     return cfg
@@ -420,14 +421,13 @@ def coach_lacks(co, sub):
 
 def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
-    for var, key in _ENV.items():
-        if os.environ.get(var):
-            cfg[key] = os.environ[var]
+    cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
     for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
                           ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
         if os.environ.get(var):
             cfg[key] = os.environ[var] if val is None else val
-    return validate(cfg)
+    GOOD[str(path())] = validate(cfg)["store"]
+    return cfg
 
 
 def save(updates, defaults=True):
@@ -444,7 +444,6 @@ def save(updates, defaults=True):
             updates = updates(_merge(dict(DEFAULTS), user))
         cur = _merge(_merge(dict(DEFAULTS), user), updates)
         validate(cur)
-        if not defaults:
-            cur = _merge(user, updates)
+        cur = cur if defaults else _merge(user, updates)
         jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

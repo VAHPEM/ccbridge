@@ -7,6 +7,8 @@ import time
 
 import pytest
 
+from store_both import BOTH, setting
+
 from ccbridge import (cli, logs, orch_base, orch_comm, orch_handoff, orch_ident, orch_owner, proctree, tasks,
                       termlaunch, termrecord, termsess)
 
@@ -14,8 +16,8 @@ H = 3600.0
 REAL_STARTED_OURS = orch_handoff.started_ours
 
 
-@pytest.fixture
-def home(tmp_path, monkeypatch):
+@pytest.fixture(params=BOTH)
+def home(request, tmp_path, monkeypatch):
     monkeypatch.setenv("CCBRIDGE_HOME", str(tmp_path / "ccb"))
     for v in ("BEACON_RUN", "BEACON_WATCHDOG", "CLAUDECODE", proctree.TAG_VAR, orch_ident.ENV):
         monkeypatch.delenv(v, raising=False)
@@ -25,7 +27,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(orch_owner, "boot_ts", lambda: time.time() - 10 * H)
     orch_ident.forget()
     (tmp_path / "repoA").mkdir()
-    yield tmp_path
+    with setting(request.param, tmp_path / "ccb"):
+        yield tmp_path
     orch_ident.forget()
 
 
@@ -233,8 +236,7 @@ def test_plan_handoff_slot_taken_before_start(home, panes, monkeypatch):
     r = orch_handoff.handoff(p.id, "board")
     assert r["ok"] is False and r["pane"] == 1 and "started by someone else" in r["why"]
     assert "handoff" not in tasks.Task(p.dir).data and not panes.logged
-    dec = p.dir / "decisions.md"
-    assert not dec.exists() or "handed off" not in dec.read_text()
+    assert "handed off" not in p.read("decisions.md")
     # the real seam: spec.json written by our start carries the message in its argv; another start's does not
     import json
     d = termsess.pane_path("k1", 3)

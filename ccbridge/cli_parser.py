@@ -445,5 +445,5 @@ def build_parser():
     cli_parser_overview.add_overview_parsers(sub)    # `overview`, `overview watch` (docs/overview.md)
     cli_ab.add_parser(sub), cli_ab.add_advise_parser(sub)     # `ab`; `advise`: the coach's `pretask split`
     cli_log.add_parser(sub), cli_remote.add_parser(sub)   # `log` (workers may run it); `device`, `remote` (G-16)
-    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub)   # `merge enqueue|status`; `rename`, `names show|backfill`; `store`; `rules`
+    cli_merge.add_parser(sub), cli_names.add_parser(sub), cli_store.add_parser(sub), cli_rules.add_parser(sub)   # `merge enqueue|dequeue|status`; `rename`, `names show|backfill`; `store`; `rules`
     return cli_orch.add_parser(sub, ap)    # `orch list|status|msg|inbox|thread`, global `--as`; returns ap

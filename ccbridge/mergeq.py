@@ -182,6 +182,16 @@ def in_batch(st):
     return [e for e in b.get("entries") or [] if e["task"] not in told]
 
 
+def requeue_front(name, entries):
+    """`entries` back to the queue's front, without what a batch's prepare step added."""
+    keep = [{k: v for k, v in e.items() if k not in ("head", "msg", "status", "commit")} for e in entries]
+
+    def fn(st):
+        ids = {e["task"] for e in keep}
+        st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
+    update(name, fn)
+
+
 # --- the runner: one per repo -------------------------------------------------------------------------------------
 def runner_free(name):
     """True when no runner holds `runner.lock` (a live runner holds it for its whole life)."""
@@ -294,11 +304,11 @@ _DETACH = ("import subprocess, sys; p = subprocess.Popen(sys.argv[2:], start_new
 
 def spawn(name):
     """Start the runner for repo `name`: a plain detached process (`python -m ccbridge.mergeq_run <name>`; new session,
-    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker and no kill tag,
+    double fork, no inherited pipes), never a Claude job. Its environment carries no session marker, kill tag or telemetry variable,
     so no pane's stop reaches it and `task finish`'s worker guard sees the orchestrator's own process."""
-    from . import ledgerio, termlaunch          # here: the board server imports this module without them
+    from . import ledgerio, termlaunch, traceon     # here: the board server imports this module without them
     drop = set(termlaunch.SESSION_MARKERS + termlaunch.API_KEYS + ledgerio.PANE_VARS + GUARDED)
-    env = {k: v for k, v in os.environ.items() if k not in drop}
+    env = {k: v for k, v in traceon.clean(os.environ).items() if k not in drop}
     env["PYTHONPATH"] = os.pathsep.join(x for x in (str(config.repo_root()), env.get("PYTHONPATH")) if x)
     d = qdir(name)
     pidf = d / "runner.pid"

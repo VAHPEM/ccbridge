@@ -64,7 +64,9 @@ class OverviewPaneGone(OverviewPaneBase):
         repo = Path(self.tmp.name) / "work" / "myrepo"
         repo.mkdir(parents=True)
         for pane in (1, 6):
-            self.assertNotIn("--disallowedTools", termlaunch.pane_command(str(repo), pane, fresh=True)["argv"], pane)
+            argv = termlaunch.pane_command(str(repo), pane, fresh=True)["argv"]
+            denied = argv[argv.index("--disallowedTools") + 1].split(",") if "--disallowedTools" in argv else []
+            self.assertNotIn("AskUserQuestion", denied, pane)
 
     def test_launch_ov_pid_in_eureka_ids(self):
         self.assertEqual(eureka_ids.norm("ov"), "ov")

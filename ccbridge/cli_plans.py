@@ -13,7 +13,7 @@ def cmd_plan_new(args):
     print("\n".join(lines))
     print(f"  dossier {t.dir}")
     print(cli_names.line(t))
-    if text and t.p("checklist.md").exists():       # a new run: the warnings of its steps (never a refusal)
+    if text and t.read("checklist.md", None) is not None:       # a new run: the warnings of its steps (never a refusal)
         for line in orchestrator.new_step_lines(t, orchestrator.split_checklist(text)[1]):
             print(line)
     return 0

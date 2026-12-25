@@ -251,5 +251,5 @@ def cmd_task_note(args):
     orchestrator.refuse_inside_worker()
     t = tasks.resolve(args.task)
     t.note(args.text)
-    print(f"noted in {t.p('progress.md')}")
+    print(f"noted in {t.where('progress.md')}")
     return 0

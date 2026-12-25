@@ -105,7 +105,11 @@ def split_checklist(text):
 # --- the store ---------------------------------------------------------------------------------------------
 def read(t):
     """{step: entry} of plan `t` (empty when it has no decisions.json)."""
-    doc = jobs.read_json(t.p("decisions.json"), {})
+    if tasks.on():
+        from . import store_plans
+        doc = {"steps": store_plans.marks(t)}
+    else:
+        doc = jobs.read_json(t.p("decisions.json"), {})
     steps = doc.get("steps") if isinstance(doc, dict) else None
     if not isinstance(steps, dict):
         return {}
@@ -121,14 +125,17 @@ def _well_formed(v):
 def write_markers(t, markers, why):
     """Set {step: (kind, req, reason)} in `t`'s decisions.json, under its flock (read-modify-write). -> the entries
     they replaced ({step: entry})."""
+    now = jobs.now_iso()
+    new = {sid: {"kind": kind, "req": req, "reason": reason, "by": "orchestrator", "at": now, "why": why}
+           for sid, (kind, req, reason) in markers.items()}
+    if tasks.on():
+        from . import store_plans
+        return store_plans.mark(t, new)
     with jobs.locked(t.p("decisions.lock")):
         doc = jobs.read_json(t.p("decisions.json"), {})
         doc = doc if isinstance(doc, dict) and isinstance(doc.get("steps"), dict) else {"v": 1, "steps": {}}
-        now, old = jobs.now_iso(), {}
-        for sid, (kind, req, reason) in markers.items():
-            old[sid] = doc["steps"].get(sid)
-            doc["steps"][sid] = {"kind": kind, "req": req, "reason": reason, "by": "orchestrator", "at": now,
-                                 "why": why}
+        old = {sid: doc["steps"].get(sid) for sid in new}
+        doc["steps"].update(new)
         doc["v"] = 1
         jobs.write_json(t.p("decisions.json"), doc)
     return old
@@ -169,11 +176,12 @@ def decide(cfg, plan_ref, step, req=None, no_req=None, build=False, why=""):
         raise OrchestratorError(f"plan {p.id} has no step {step}")
     mark = (("req", check_req(req, step), None) if req is not None else
             ("no_req", None, check_reason(no_req, step)) if no_req is not None else ("build", None, None))
-    before = write_markers(p, {step: mark}, why).get(step)
-    before = before if _well_formed(before) else None
-    text = marker_text({"kind": mark[0], "req": mark[1]})
-    p.log_decision("plan decide", f"{p.id} {step}", f"{step}: {text}" + (f" ({mark[2]})" if mark[2] else "")
-                   + (f" (was {marker_text(before)})" if before else ""), why)
+    with tasks.together([p]):
+        before = write_markers(p, {step: mark}, why).get(step)
+        before = before if _well_formed(before) else None
+        text = marker_text({"kind": mark[0], "req": mark[1]})
+        p.log_decision("plan decide", f"{p.id} {step}", f"{step}: {text}" + (f" ({mark[2]})" if mark[2] else "")
+                       + (f" (was {marker_text(before)})" if before else ""), why)
     return f"plan {p.id}: {step} -> {text}" + (f" (was {marker_text(before)})" if before else "")
 
 

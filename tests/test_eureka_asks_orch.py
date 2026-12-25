@@ -16,7 +16,7 @@ import test_term_waiting
 import test_termidle
 from term_helpers import TermBase
 
-from ccbridge import config, eureka_ids, eureka_launch, rulepack, termhook, termidle, termlaunch, termnotify, termpoll, termwait
+from ccbridge import config, eureka_ids, eureka_launch, leanstart, rulepack, termhook, termidle, termlaunch, termnotify, termpoll, termwait
 
 HOOK = str(Path(termhook.__file__).resolve())
 OWNER = "my-repo/p3"
@@ -42,7 +42,7 @@ class TestNoQuestionTool(TermBase):
     def check(self, argv):
         self.assertEqual(argv.count("--disallowedTools"), 1)
         i = argv.index("--disallowedTools")
-        self.assertEqual(argv[i + 1], "AskUserQuestion")
+        self.assertEqual(argv[i + 1].split(","), ["AskUserQuestion", *leanstart.PANE_TOOLS])
         self.assertTrue(argv[i + 2].startswith("--"), "the flag takes a list: it must not eat the first message")
 
     def test_shared_and_owner_first_start_and_restart(self):
@@ -59,12 +59,13 @@ class TestNoQuestionTool(TermBase):
         for pane in (7, eureka_ids.of_owner(OWNER)):
             self.check(termlaunch.pane_command(str(self.repo), pane, fresh=True)["argv"])
         for pane in range(1, 7):
-            self.assertNotIn("--disallowedTools", termlaunch.pane_command(str(self.repo), pane, fresh=True)["argv"])
+            argv = termlaunch.pane_command(str(self.repo), pane, fresh=True)["argv"]
+            self.assertNotIn("AskUserQuestion", argv[argv.index("--disallowedTools") + 1].split(","))
 
     def test_constant_is_the_launchers(self):
         with mock.patch.object(termlaunch, "NO_TOOLS", "X"):
             argv = eureka_launch.command(str(self.repo), config.load())
-        self.assertEqual(argv[argv.index("--disallowedTools") + 1], "X")
+        self.assertEqual(argv[argv.index("--disallowedTools") + 1].split(",")[0], "X")
 
 
 class TestStopHook(TermBase):

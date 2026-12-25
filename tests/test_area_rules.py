@@ -73,7 +73,7 @@ KEPT = {
                "`tick` and `watch`"),
     "mast": ("Untrusted work gets Mast", "--no-mast --why", "fail closed", "config `plugins`", "API_VERSION", "loopback"),
     "big-output": ("Never read a large file whole", "offset/limit", "tail -n 20"),
-    "store": ("docs/design/STORE.md",),
+    "store": ("docs/design/STORE.md", "one short transaction", "tasks.together"),
     "rules": ("orchestrator_rules/src",),
     "tests": ("docs/LESSONS.md", "120 lines", "tests/test_web_terminal.py"),
 }
@@ -114,15 +114,15 @@ class AreaRules(unittest.TestCase):
 
     def test_area_rules_every_module_group_has_its_area(self):
         """The file where a rule is enforced loads the area that states it."""
-        for path, areas in {"ccbridge/orch_tasks.py": {"commands", "jobs", "tasks", "ledger", "mast"},
+        for path, areas in {"ccbridge/orch_tasks.py": {"commands", "jobs", "tasks", "ledger", "mast", "store"},
                             "ccbridge/orch_finish.py": {"commands", "tasks", "mast"},
                             "ccbridge/runner.py": {"jobs", "mast"}, "ccbridge/ledgerio.py": {"ledger", "jobs"},
                             "ccbridge/termdelete.py": {"panes", "jobs"}, "ccbridge/webterm.py": {"board", "panes"},
                             "ccbridge/reqbg_bwrap.py": {"eureka"}, "ccbridge/web/board.js": {"board"},
-                            "ccbridge/orch_plans.py": {"plans", "ledger"}, "ccbridge/untrusted.py": {"mast"},
+                            "ccbridge/orch_plans.py": {"plans", "ledger", "store"}, "ccbridge/untrusted.py": {"mast"},
                             # the billing gate; making and ending a login; who passes the guard; Eureka wiring
                             "ccbridge/cli_tasks.py": {"jobs", "tasks", "ledger", "mast"},
-                            "ccbridge/cli_review.py": {"jobs", "ledger"}, "ccbridge/next_step.py": {"jobs", "ledger"},
+                            "ccbridge/cli_review.py": {"jobs", "ledger"}, "ccbridge/next_step.py": {"jobs", "ledger", "store"},
                             "ccbridge/cli_reqs.py": {"jobs", "eureka"}, "ccbridge/cli_term.py": {"board", "panes"},
                             "ccbridge/deskapp.py": {"board", "commands"}, "ccbridge/deskapp_win.py": {"board"},
                             "ccbridge/eureka_pane.py": {"board", "eureka", "panes"},
@@ -131,7 +131,12 @@ class AreaRules(unittest.TestCase):
                             "ccbridge/eureka_role.py": {"commands", "eureka"},
                             "ccbridge/reqbg_proc.py": {"commands", "eureka"},
                             "ccbridge/cli_jobs.py": {"eureka", "jobs", "mast"},
-                            "ccbridge/termrestart.py": {"eureka", "panes"}}.items():
+                            "ccbridge/termrestart.py": {"eureka", "panes"},
+                            # `tasks.together`: a block that is one transaction of the store
+                            "ccbridge/tasks.py": {"tasks", "store"}, "ccbridge/review_need.py": {"tasks", "store"},
+                            "ccbridge/orch_adopt.py": {"plans", "store"}, "ccbridge/orch_give.py": {"plans", "store"},
+                            "ccbridge/orch_decisions.py": {"plans", "store"},
+                            "ccbridge/orch_review.py": {"ledger", "store"}}.items():
             loaded = {n for n, p in RULES.items() if any(glob_re(g).fullmatch(path) for g in patterns(read(p)))}
             self.assertLessEqual(areas, loaded, path)
 

@@ -50,6 +50,7 @@ ccbridge review skip TASK --why "generated fixtures only"   # no review for this
 ccbridge task continue TASK --note "keep the old flag as an alias"   # relaunch; the note reaches the worker
 ccbridge task finish TASK         # teardown beacon, commit, merge a worktree, close
 ccbridge merge enqueue TASK       # a repo with the merge queue on: full suite per batch, then the finish
+ccbridge merge dequeue TASK       # its owner takes it out again, while its batch has not begun (--why ...)
 ccbridge merge status             # queues, the running batch, last results (merge_done / _failed / _conflict)
 ccbridge task finish TASK --no-queue --why "hotfix"   # a direct merge although the repo's queue is on
 ccbridge board                    # every task and job, and what needs the orchestrator
@@ -1219,6 +1220,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `finish_exclude` | `.codex/ AGENTS.md .agents/` | untracked paths (root-relative; `dir/` = a directory without tracked files) a finish commit never stages |
 | `ab_experiment` | `enabled: false` | the A/B experiment on new tasks (`ccbridge ab status`): [docs/ab-experiment.md](docs/ab-experiment.md) |
 | `frozen_source` | `labhand` beside the main ccbridge checkout, else `~/labhand` (the text `~/labhand` counts as this default; so do `mast_policy`, `coach_root` and `plugins`) | the repo `refresh-frozen` copies `beacon/` and `labhand/` from |
+| `lab_free_mode` | `true` | a worker acts freely in the lab machines its task holds while the lab is sealed (ccbridge-mast); `false`: strict |
 | `traces_otlp_url` / `traces_page_url` | `""` / `""` | where traces go (loopback only; `""`: off) / the Langfuse project's pages for the board's links (see "Traces in Langfuse") |
 | `graph_port` | `8765` | the local server of the run board |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
@@ -1227,7 +1229,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
-| `lean_starts` | `true` | sessions leave out what their role never uses (see "Lean starts"); `false`: the start as before |
+| `lean_starts` | `true` | sessions leave out what their role never uses, panes and Eureka too (see "Lean starts"); `false`: the start as before |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
 | `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
@@ -1259,8 +1261,9 @@ loaded through `ccbridge/ext.py`, config `plugins.mast`); the full text: `~/ccbr
 Sessions that ccbridge starts leave out what their role never uses. Measured on 2026-12-25 (Claude Code 2.1.358): a
 worker's first request had 43,756 tokens, now 29,836 (32 % less). Workers and reviewers start without the skills and
 plugins synced from claude.ai, without the bundled skills and without 15 tools (Workflow, Cron, notebook, worktree and
-others); Terminal and Eureka panes only without the synced skills and plugins (about 6,800 tokens, estimated from the
-worker's numbers). Permissions, deny rules and hooks are the same as before. Lab, untrusted and `--allow-mac` tasks keep
+others). Terminal panes 1-6 and Eureka start without the synced skills and plugins, without the bundled skills and
+without Workflow, Cron, ScheduleWakeup, notebook, worktree, RemoteTrigger, SavePlugin and PushNotification (a real
+pane's first request after this change: measured by the orchestrator; before: 50,937 tokens). Permissions, deny rules and hooks are the same as before. Lab, untrusted and `--allow-mac` tasks keep
 the synced plugins, and `--chrome` works as before. `ccbridge config lean_starts=false` brings the old start back;
 `ccbridge doctor` (row `rules`) says which one is on.
 

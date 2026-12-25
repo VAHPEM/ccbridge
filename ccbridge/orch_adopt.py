@@ -135,9 +135,9 @@ def finish(last):
     rows, begun = [], False
     for pid, old, new, offer in j["rows"]:
         p = tasks.Task(config.tasks_dir() / pid)
-        if not (p.dir / "task.json").exists():
-            continue
         d = p.data
+        if not d:
+            continue
         is_new = d.get("owner") == new and (d.get("adopted") or {}).get("ts") == j["ts"]
         begun = begun or is_new
         if p.status() not in tasks.FINAL and (is_new or (_own().derived_owner(p)[0] == old
@@ -172,17 +172,18 @@ def move(rows, why, boot=None, last=None, resume=None):
         undo.append(lambda: t.update(back))
         t.update(**fields)
     try:
-        for p, old, new, members in sets:
-            if resume and p.data.get("owner") == new:
-                continue                # written before the kill
-            rec = {"by": new, "from": old, "ts": ts, "why": why, "boot": boot}
-            for t in members:
-                put(t, owner=new, adopted=rec)
-            more, h = {}, p.data.get("handoff")
-            if last:                    # a handoff: who gave it to whom (`board`), and its offer is used up
-                more["handed"] = (list(p.data.get("handed") or ()) + [{"from": old, "to": new, "ts": ts}])[-HIST_MAX:]
-                more.update({"handoff": dict(h, done=ts)} if isinstance(h, dict) else {})
-            put(p, owner=new, owner_source="adopt", adopted=rec, owner_prev=old, **more)
+        with tasks.together([x for p, _o, _n, members in sets for x in (p, *members)], undo):     # store on: all or nothing by itself
+            for p, old, new, members in sets:
+                if resume and p.data.get("owner") == new:
+                    continue                # written before the kill
+                rec = {"by": new, "from": old, "ts": ts, "why": why, "boot": boot}
+                for t in members:
+                    put(t, owner=new, adopted=rec)
+                more, h = {}, p.data.get("handoff")
+                if last:                    # a handoff: who gave it to whom (`board`), and its offer is used up
+                    more["handed"] = (list(p.data.get("handed") or ()) + [{"from": old, "to": new, "ts": ts}])[-HIST_MAX:]
+                    more.update({"handoff": dict(h, done=ts)} if isinstance(h, dict) else {})
+                put(p, owner=new, owner_source="adopt", adopted=rec, owner_prev=old, **more)
         if last:
             last(sets, undo)
     except BaseException as e:          # Ctrl-C too

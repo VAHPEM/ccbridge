@@ -38,8 +38,8 @@ import os
 import sys
 import time
 
-from . import config, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, stopall, tasks, termsess, \
-    watch_cursor as wc, watch_round
+from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
+    stopall, tasks, termsess, watch_cursor as wc, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -155,7 +155,7 @@ def watch(cfg, task_ids=(), plan_ids=(), *, req_ids=(), interval=10.0, rounds=No
     with watch_round.one():
         state = {"cursor": cursor if cursor is not None else wc.Memory(), "finished": set(), "errors": 0,
                  "role": orchestrator.eureka_caller(), "reqs": set(req_ids), "me": orchestrator.orch_identity(),
-                 "msg_mark": None}
+                 "msg_mark": None, "said": set()}
     n = 0
     while True:
         n += 1
@@ -213,9 +213,11 @@ def _messages(state, out):
 
 def _round(cfg, task_ids, plan_ids, state, window, out):
     """One watch round. -> True when everything watched (tasks, `--req` REQs) is over."""
-    finished, req_ids, entries = state["finished"], state["reqs"], []
+    finished, req_ids, entries, steps = state["finished"], state["reqs"], [], []
     reqs_over, req_repos = _watched_reqs(req_ids)       # before the items: a REQ's end comes after its line
     who = state.get("role") or ("factory", None)
+    if who[0] == eureka_role.UNSURE:        # a failed `ps` at the start must not silence the watch for its life
+        who = state["role"] = orchestrator.eureka_caller()
     (role, repo), owner = who, getattr(who, "owner", None)       # `eureka_role.Owned`: the caller Eureka's owner
     merging = orchestrator.merge_pending()      # before the items: a queued task's end waits for its merge_* line
     if role != "factory":       # a Eureka: its owner's REQs and --req tasks only; "eureka?" (owner unknown): none
@@ -242,6 +244,11 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     def plan_of(tid):
         t = all_t.get(tid)
         return t.data.get("plan") if t else None
+
+    def told(item, sig):                        # built only when new: its step's rules follow the lines (`cli_rules`)
+        line = event_line(item, sig)
+        steps.extend(cli_rules.steps_of(item, sig) if line else ())
+        return line
     concerns = _eureka_filter(all_t, task_ids, plan_ids, plan_of)
 
     def shown(item):
@@ -265,7 +272,7 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
             continue
         for sig in item.get("signals") or ():
             entries.append((wc.item_key(item, sig), wc.cls_of_sig(sig),
-                            lambda item=item, sig=sig: event_line(item, sig)))     # built only when new
+                            lambda item=item, sig=sig: told(item, sig)))
     over = []                                          # what is watched and has ended
     if task_ids or plan_ids:
         mine = [t for t in all_t.values() if watched(t.id, task_ids, plan_ids, plan_of)
@@ -280,8 +287,12 @@ def _round(cfg, task_ids, plan_ids, state, window, out):
     if req_ids:
         over.append("every watched REQ is acked or canceled" if reqs_over else None)
     over = over if None not in over else []
-    for line in state["cursor"].claim(entries, present):
+    # who asks is not known: neither is what is gone from its board, so the cursor drops nothing
+    for line in state["cursor"].claim(entries, None if role == eureka_role.UNSURE else present):
         out(line)
+    rules = cli_rules.deliver(steps, state.setdefault("said", set())) if steps else ""
+    if rules:
+        out(rules)
     if over:
         out("watch: " + " and ".join(over))
     return bool(over)

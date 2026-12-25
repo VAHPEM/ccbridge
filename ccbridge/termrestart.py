@@ -1,11 +1,10 @@
 # -*- coding: utf-8 -*-
 """Terminal tab: a Claude pane (1-6, Eureka 7; never the shell pane 0) restarts by itself when its rules change.
 
-- **Fingerprint**: `fingerprint(repo, pane)` = sha256 of exactly what the pane loads as rules: `rules.md` (panes 1-6) or
-  `eureka.md` (pane 7), every file of the mechanics plugin `orchestrator_rules/plugin/`, and for panes 1-6 the repo's
-  override `~/.ccbridge/term/overrides/<name>.md` (so an override change hits only that repo's panes). `termsess.start`
-  records it in the pane's started.json (with key, repo, pane) before the launcher reads the files. A running pane
-  whose recorded fingerprint differs from the current one is **stale**; one recorded before this feature (no
+- **Fingerprint**: `fingerprint(repo, pane)` = sha256 of exactly what the pane loads as rules: its pack (`rulepack`), else
+  `rules.md` (1-6) / `eureka.md` (7) and the plugin `orchestrator_rules/plugin/`; panes 1-6 also the repo's override.
+  `termsess.start` records it in the pane's started.json (with key, repo, pane) before the launcher reads the files. A
+  running pane whose fingerprint differs from the current one is **stale**; one recorded before this feature (no
   fingerprint, no hooks) is stale too but never restarts by itself (`auto` false: Ve restarts it).
 - **Idle** (`idle`): the pane's Claude Code hooks (`termhook.py`, in its `--settings`) say its turn ended (Stop after
   the last UserPromptSubmit; or StopFailure, or Notification idle_prompt: an Esc-interrupted turn runs no Stop) with
@@ -47,8 +46,8 @@ import threading
 import time
 from pathlib import Path
 
-from . import (config, eureka_ids, ptyhost, ptymodes, termctxrestart, termhandoff, termlaunch, termrecord, termscan,
-               termsess, termwait)
+from . import (config, eureka_ids, ptyhost, ptymodes, rulepack, termctxrestart, termhandoff, termlaunch, termrecord,
+               termscan, termsess, termwait)
 from .termscan import only_watch, scan as _scan  # noqa: F401 - what runs under a pane
 
 QUIET = 180.0                 # seconds without typing before a restart
@@ -62,10 +61,11 @@ _round = threading.Lock()
 
 
 def sources(repo, pane):
-    """[(label, path)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
+    """[(label, path; a rule pack: its bytes)] of what pane `pane` of `repo` loads as rules (see the module docstring)."""
     rules = termlaunch.RULES_DIR / {"eureka": "eureka.md", "overview": "overview.md"}.get(termsess.kind(pane), "rules.md")
-    out = [("rules", rules)]
-    for top, dirs, files in os.walk(termlaunch.PLUGIN_DIR):
+    pack = rulepack.pack({"claude": "orchestrator"}.get(termsess.kind(pane), termsess.kind(pane)))    # then no plugin
+    out = [("pack", pack.encode())] if pack else [("rules", rules)]
+    for top, dirs, files in os.walk(termlaunch.PLUGIN_DIR) if not pack else ():
         dirs.sort()
         out += [("plugin/" + os.path.relpath(os.path.join(top, f), termlaunch.PLUGIN_DIR), Path(top) / f)
                 for f in sorted(files)]
@@ -78,7 +78,7 @@ def fingerprint(repo, pane):
     h = hashlib.sha256()
     for label, path in sources(repo, pane):
         try:
-            data = Path(path).read_bytes()
+            data = path if isinstance(path, bytes) else Path(path).read_bytes()
         except OSError:
             data = b"\0missing"
         h.update(f"{label}\0{len(data)}\0".encode() + data)

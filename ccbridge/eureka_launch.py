@@ -18,7 +18,7 @@ The env is `termlaunch.pane_env()` (no secret, no API key, no job marker) + `CCB
 added by `termlaunch.describe`. Standard library only."""
 import json
 
-from . import config, eureka_ids, termlaunch
+from . import config, eureka_ids, leanstart, rulepack, termlaunch
 
 RULES_FILE = "eureka.md"
 FALLBACK = """# Eureka orchestrator (built-in fallback rules)
@@ -42,8 +42,8 @@ def rules_path():
 
 
 def rules():
-    """-> (text, from the file?): eureka.md's text, or FALLBACK when it is missing or empty."""
-    text = termlaunch._read(rules_path())
+    """-> (text, from the file?): the pack (`rulepack`), else eureka.md's text, or FALLBACK when it is missing or empty."""
+    text = rulepack.pack("eureka") or termlaunch._read(rules_path())
     return (text, True) if text else (FALLBACK, False)
 
 
@@ -103,12 +103,13 @@ def initial_prompt(repo, owner=None, woken=True):
     return text
 
 
-def settings():
+def settings(cfg=None):
     """The `--settings` object: Edit allowed under scratch/eureka, denied under eureka/ and term/ (both path forms)."""
     home = config.home()
     allow = termlaunch._forms(home / "scratch" / "eureka")
     deny = [p for d in (home / "eureka", home / "term") for p in termlaunch._forms(d)]
-    return {"permissions": {"allow": termlaunch._rules(("Edit",), allow),
+    return {**leanstart.pane_settings("eureka", cfg),
+            "permissions": {"allow": termlaunch._rules(("Edit",), allow),
                             "deny": termlaunch._rules(("Edit",), deny) + bash_deny()}, "hooks": termlaunch.hooks()}
 
 
@@ -144,8 +145,8 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
             "--disallowedTools", termlaunch.NO_TOOLS,          # it asks its orchestrator (`req ask`), never Ve
-            "--settings", json.dumps(settings(), separators=(",", ":")),
-            "--plugin-dir", str(termlaunch.PLUGIN_DIR),
+            "--settings", json.dumps(settings(cfg), separators=(",", ":")),
+            *termlaunch.plugin_args("eureka"),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:
         return head + ["--resume", sid] + ([first] if first else [])

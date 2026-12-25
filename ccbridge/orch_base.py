@@ -5,7 +5,7 @@ import os
 import subprocess
 import time
 
-from . import config, jobs, ledgerio, proctree, watch_round
+from . import config, jobs, leanstart, ledgerio, proctree, watch_round
 from .harness import WIRED_FILES   # noqa: F401  (the files beacon's setup-project changes)
 from .runner import beacon_env
 
@@ -157,6 +157,53 @@ def pane_host_ancestor(snapshot=None):
     return tag
 
 
+def perhaps_above(mine, snapshot=None):
+    """For a gate that `pane_host_ancestor` gave no host: [pane dir] of the panes `mine(dir)` whose host may still be
+    above this process, because a look failed: `ps` could not tell whether the host lives, its start was never recorded
+    or differs, no process table, or a parent that ended while it was listed. Unknown counts as above. []: surely none
+    (every such host is gone, or the whole ppid chain is known without it, or a job of its own runs below it).
+    No such pane says running: no `ps`."""
+    from . import termsess
+    left = {}
+    for st_path in (config.home() / "term").glob("*/state.json"):
+        d, st = st_path.parent, termsess.read_state(st_path.parent)
+        if termsess._host(st) and mine(d) and termsess.host_alive(st, d) is not False:
+            left[d] = st
+    if not left:
+        return []
+    table = (snapshot or watch_round.table)() or {}
+    chain, pid = [], os.getpid()
+    while pid in table and pid > 1 and pid not in chain:
+        chain.append(pid)
+        pid = table[pid][0]
+    if pid > 1 and not _other_users(pid):          # the chain breaks off: what is above is not known
+        return list(left) if chain or _runs(pid) else []         # (asked for a process that ended: nothing is above it)
+    foreign = {t for p in chain for t in (table[p][3] if len(table[p]) > 3 else ())}
+    return [d for d, st in left.items() if st["host_pid"] in chain and not (
+        st.get("host_start") == proctree._start(table[st["host_pid"]]) and foreign - {st.get("tag")})]
+
+
+def _runs(pid):
+    try:
+        proctree.probe(pid)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        pass
+    return True
+
+
+def _other_users(pid):
+    """Is `pid` a live process of another user (which `ps` may hide)? No pane host runs as one."""
+    try:
+        proctree.probe(pid)
+    except PermissionError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
 def beacon_paths(cfg):
     bhome, bpy = config.expand(cfg["beacon_home"]), config.expand(cfg["beacon_python"])
     if not os.path.isfile(os.path.join(bhome, "beacon", "__init__.py")):
@@ -183,6 +230,8 @@ def run_steps(job, steps, env, cwd):
     with open(job.p("setup.log"), "a", encoding="utf-8") as log:
         for cmd in steps:
             name = cmd[3]
+            if name == "setup-project":
+                cmd = cmd + leanstart.supervised_args(job.meta, cmd, env, cwd)
             log.write("$ " + " ".join(cmd) + "\n")
             try:
                 p = subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=180)

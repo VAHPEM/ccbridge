@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import config, names, termalias, webcache, webread
+from . import config, names, small_path, termalias, webcache, webread
 from .webread import _list, _str, read_json
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -103,6 +103,7 @@ def labels(d, kind):
     out = [] if kind == "plan" else ["worktree" if d.get("worktree") else "checkout"]
     out += [name for key, name in (("allow_labhand", "labhand"), ("mast", "mast"), ("allow_mac", "mac"))
             if d.get(key)]
+    out += ["small", f"model {d.get('model')}"] if small_path.is_small(d) else []
     return out
 
 

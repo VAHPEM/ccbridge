@@ -12,10 +12,9 @@ import subprocess
 import sys
 import time
 
-from . import (
-    billing, config, jobkill, jobs, jobtokens, jobversion, localmodel, proctree, stream, traceon, worker_sandbox
-)
-from .contract import CONTRACT
+from . import (billing, box, config, jobkill, jobs, jobtokens, jobversion, leanstart, localmodel, proctree, stream, traceon,
+               worker_sandbox)
+from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
 
@@ -86,14 +85,14 @@ def claude_command(meta, cfg, prompt):
     cmd += mcp_args(meta, cfg)
     if meta.get("setting_sources") is not None:  # "" = no user / project / local settings can widen the job
         cmd += ["--setting-sources", str(meta["setting_sources"])]
-    for flag, key in (("--allowedTools", "allowed_tools"), ("--disallowedTools", "disallowed_tools")):
-        if meta.get(key):
-            cmd += [flag, ",".join(meta[key])]
+    if meta.get("allowed_tools"):
+        cmd += ["--allowedTools", ",".join(meta["allowed_tools"])]
+    cmd += leanstart.tool_args(meta, cfg)        # its own `disallowed_tools` and what its role never uses
     cmd.append(chrome_flag(meta))
     cmd += ["--settings", worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
-                                                         api_helper=meta.get("api_key_helper"))]   # deny-only (+ helper)
+                                                         api_helper=meta.get("api_key_helper"), meta=meta)]   # deny-only (+ helper, lean)
     if meta.get("contract", True):
-        cmd += ["--append-system-prompt", CONTRACT]
+        cmd += ["--append-system-prompt", job_contract()]
     return cmd
 
 
@@ -106,10 +105,8 @@ BEACON_BOOT = ("import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); "
                "runpy.run_module('beacon', run_name='__main__', alter_sys=True)")
 
 
-# No --allowedTools / --dangerously-skip-permissions for the Agent or Workflow tool: measured on Claude Code
-# 2.1.325 (2026-11-16), both run headless in auto mode with no allow rule, and beacon's hooks and deny rules
-# apply inside them. An allow rule would only skip the auto-mode classifier, which refused subagents aimed at
-# beacon's files; in another permission mode (Ve's explicit choice) the contract says to do the work inline.
+# No --allowedTools / --dangerously-skip-permissions for the Agent or Workflow tool: both run headless in auto mode (2.1.325) under
+# beacon's hooks and deny rules; an allow rule would only skip the auto-mode classifier. Another permission mode: contract, inline.
 def beacon_command(meta, append_prompt=None, cfg=None):
     cmd = [meta["beacon_python"], "-c", BEACON_BOOT, meta["beacon_home"], "watch", "--run", meta["beacon_run"],
            "--cwd", meta["cwd"], "--no-prompts"]
@@ -123,7 +120,8 @@ def beacon_command(meta, append_prompt=None, cfg=None):
     # A task with the A/B feature `logfilter` has them in a file with its hook (`meta.settings_file`, orch_problems).
     cmd += ["--extra", "--settings", meta.get("settings_file") or
             worker_sandbox.worker_settings(mcp_opt_in(meta), repo=meta.get("repo") or meta.get("cwd"),
-                                           api_helper=meta.get("api_key_helper")), chrome_flag(meta), *turns]
+                                           api_helper=meta.get("api_key_helper"), meta=meta),
+            *leanstart.tool_args(meta, cfg), chrome_flag(meta), *turns]
     cmd += watch_mcp(meta, cfg)[0]
     if append_prompt:
         cmd += ["--append-system-prompt", append_prompt]
@@ -160,13 +158,8 @@ def append_prompt_of(job):
         return None
 
 
-# Never inherited into a run's environment: Claude Code bills the API when ANTHROPIC_API_KEY is set, and beacon's
-# lighthouse / decider / classifier call the API with BEACON_API_KEY. The orchestrator plays those roles.
-# The tuple itself is `termlaunch.API_KEYS` (imported above: ledgerio and jobs strip it too). No env ever gets the
-# key: a job whose meta says billing api (bare or beacon) gets `apiKeyHelper` in its Claude Code's --settings
-# (`billing.helper_meta`, the Keychain read command), which Claude Code runs itself.
-
-
+# Never inherited into a run (`termlaunch.API_KEYS`): Claude Code bills the API when ANTHROPIC_API_KEY is set, beacon's roles use
+# BEACON_API_KEY. A billing-api job gets `apiKeyHelper` in its --settings instead (`billing.helper_meta`), run by Claude Code itself.
 def child_env():
     """The environment for Claude Code / beacon: ours, minus any API key (the subscription login is
     used, no model calls are billed), minus the markers of a Claude Code session we run in (an orchestrator pane:
@@ -197,7 +190,7 @@ def display_command(cmd, prompt=None, append_prompt=None):
     for c in cmd:
         if prompt is not None and c == prompt:
             out.append("<brief.md>")
-        elif c == CONTRACT:
+        elif c in (CONTRACT, job_contract()):
             out.append("<contract>")
         elif c == BEACON_BOOT:
             out.append("<beacon bootstrap>")
@@ -281,17 +274,22 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         env, cmd = localmodel.child_env(state["cfg"], env), localmodel.with_settings(state["cfg"], cmd)
     # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
     env, state["relay"] = traceon.start(env, job, metered=not local)
-    child = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=err, text=True, encoding="utf-8", errors="replace", start_new_session=True)
-    state["child"] = child
-    state["watch"] = jobkill.Watch(child.pid, state.get("tag")).start()   # G1: the job's processes, seen
-    job.p("child.pid").write_text(f"{child.pid}\n")
+    kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": err, "text": True,
+          "encoding": "utf-8", "errors": "replace", "start_new_session": True}
+    if box.on(state.get("cfg")):
+        from . import box_job
+        child = box_job.start(job, cmd, state, **kw)        # the box, or no start at all
+    else:
+        child = subprocess.Popen(cmd, **kw)
+    state["child"], pid = child, box.pid(child)
+    state["watch"] = jobkill.Watch(pid, state.get("tag")).start()   # G1: the job's processes, seen
+    job.p("child.pid").write_text(f"{pid}\n")
     state["guard"] = localmodel.Guard(state["cfg"], child).start() if local else None
     state["noting"] = jobversion.Noting(job)    # version and model now: this runner may not live to the end
     state["noting"].start()
     if stop_requested(job) or state.get("stop"):
         try:
-            os.killpg(child.pid, signal.SIGKILL)
+            os.killpg(pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
     return child
@@ -339,7 +337,7 @@ def fresh_settings(meta):
     if meta.get("settings_file"):
         try:
             worker_sandbox.write_worker_settings(meta["settings_file"], mcp_opt_in(meta), meta.get("settings_hook"),
-                                                meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"))
+                                                meta.get("repo") or meta.get("cwd"), meta.get("api_key_helper"), meta)
         except OSError:
             return dict(meta, settings_file=None)
     return meta
@@ -385,6 +383,8 @@ def _end_sweep(job, state, status):
     """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
     watch = state.get("watch")
     seen = watch.stop() if watch else {}
+    if state.get("beside"):
+        state["beside"].stop()      # the lab side, the login's copy
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):
         from . import untrusted
@@ -403,7 +403,7 @@ def main(job_dir):
         child = state.get("child")
         if child and child.poll() is None:
             try:
-                os.kill(child.pid, signal.SIGINT if signum == signal.SIGINT else signal.SIGTERM)
+                os.kill(box.pid(child), signal.SIGINT if signum == signal.SIGINT else signal.SIGTERM)
             except ProcessLookupError:
                 pass
 
@@ -411,7 +411,7 @@ def main(job_dir):
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
-               kill_tag=state["tag"], **jobkill.adopter())
+               kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began())
     try:
         meta = localmodel.prepare(cfg, meta)    # `--model local`: refused here, before any child
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it

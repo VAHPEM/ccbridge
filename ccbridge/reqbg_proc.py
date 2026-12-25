@@ -19,7 +19,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import config, proctree, reqbg_bwrap
+from . import box, box_check, config, proctree, reqbg_bwrap
 
 PKG_PARENT = str(Path(__file__).resolve().parent.parent)      # `-m ccbridge.reqbg_proc` imports from here
 OWN_VARS = ("CCBRIDGE_HOME", config.FORBID_VAR)               # the wrapper's own: never the run's
@@ -129,8 +129,11 @@ def sandboxed(run, home=None):
     return [SANDBOX_EXEC, "-p", profile(home), "--"] + list(run)
 
 
-def popen(run, home=None, cwd=None, **kw):
-    """`subprocess.Popen` of `run` in this system's sandbox."""
+def popen(run, home=None, cwd=None, out=None, **kw):
+    """`subprocess.Popen` of `run` in this system's sandbox; with the box on in the box, where it writes only its folder `out`."""
+    cfg = config.load()
+    if box.on(cfg):
+        return box.popen(box.reqbg(cfg, cwd or os.getcwd(), str(out)), run, cwd, **kw)
     if proctree._linux():
         return reqbg_bwrap.popen(run, home, cwd, **kw)
     return subprocess.Popen(sandboxed(run, home), cwd=cwd, **kw)
@@ -140,7 +143,8 @@ def preflight(home=None):
     """Fail closed (P6): raise RuntimeError unless the sandbox works here (`sandbox-exec` there, the profile valid; on
     Linux a tiny run under bubblewrap whose limits hold): a run never starts unconfined."""
     if proctree._linux():
-        why = reqbg_bwrap.probe(home)
+        cfg = config.load()
+        why = box_check.probe(cfg) if box.on(cfg) else reqbg_bwrap.probe(home)
         if why:
             raise RuntimeError(why)
         return
@@ -301,13 +305,14 @@ def main(argv):
     run = argv[5:] if len(argv) > 4 and argv[4] == "--" else argv[4:]
     env = {k: v for k, v in os.environ.items() if k not in OWN_VARS}
     from .orch_base import REQBG_VAR
+    from .orch_reqbg import out_dir
     env[REQBG_VAR] = f"{rid}/{name}"     # P5: a child that leaves the session (setsid) is still refused by it
     began = time.time()
     signal.signal(signal.SIGHUP, signal.SIG_IGN)
     _own_start(rid, name, token)
     try:
         make_gate()
-        p = popen(run, cwd=cwd, env=env, stdin=subprocess.DEVNULL)
+        p = popen(run, cwd=cwd, out=out_dir(rid, name), env=env, stdin=subprocess.DEVNULL)
         code = p.wait()
     except (OSError, RuntimeError) as e:  # no program / folder / sandbox: exit 127 at once, never unconfined
         print(f"ccbridge req bg: could not start {run[:1]}: {e}", file=sys.stderr)

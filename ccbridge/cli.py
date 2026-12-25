@@ -11,7 +11,7 @@ import subprocess
 import sys
 
 from . import __version__, config, digest, eureka_role, jobs, orchestrator, resources, tasks, view, windows  # noqa: F401
-from . import orch_ident, orch_owner, watch_round
+from . import cli_next, cli_rules, orch_ident, orch_owner, watch_round
 from .orchestrator import OperationFailed, OrchestratorError
 from .worktree import GitError
 from .runner import beacon_command, beacon_env, claude_command, display_command  # noqa: F401
@@ -86,6 +86,7 @@ from .cli_store import cmd_share, cmd_store  # noqa: F401
 from .cli_log import (  # noqa: F401
     cmd_log
 )
+from .cli_rules import cmd_rules  # noqa: F401
 from .cli_orch import cmd_orch_list, cmd_orch_status, cmd_orch_msg, cmd_orch_inbox, cmd_orch_thread  # noqa: F401
 from .cli_parser import (  # noqa: F401
     build_parser
@@ -111,11 +112,13 @@ def main(argv=None):
             resolve_refs(args)          # short names (P3.T2, S<n>, C<n>) -> ids, before any gate or handler
             eureka_role.gate(args)      # the role table (Ve's shell / Cowork: one glob): before any handler
             orch_owner.guard(args)      # an adopted plan: its old owner's write ops refused (nothing written)
-        code = args.fn(args) or 0
+        with cli_next.hand(args):       # a command on a task: no step by rule meanwhile
+            code = args.fn(args) or 0
         if code == 0:
             orch_owner.after(args)      # an older plan's first plan op writes its owner once
         if not args.command.startswith("_") and args.command != "serve":   # not the runner / window / server
             orchestrator.orch_touch()   # the caller's last_seen: at most one small write a minute, never fails
+        cli_rules.after(args, code)     # the rules of the step this command belongs to, once per conversation
         return code
     except OperationFailed as e:        # before OrchestratorError, its base class
         print(f"ccbridge: {e}", file=sys.stderr)

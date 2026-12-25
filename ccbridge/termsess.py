@@ -243,6 +243,7 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                 extra = {"asked_at": asked} if asked else {}
                 if restart and (restart.get("message") or restart.get("handoff")):
                     extra["own_turn"] = True
+                    extra["first"] = first_mark(restart.get("handoff"))      # whose start this was: `orch_handoff`
                 slot = json.dumps(shlex.quote(str(d)))[1:-1]       # where its hooks write: in --settings, no env
                 cmd = dict(cmd, argv=[str(a).replace(termlaunch.DIR_SLOT, slot) for a in cmd["argv"]])
                 ptyhost.write_json(str(d / "started.json"), {"model": _flag(cmd["argv"], "--model"),
@@ -283,6 +284,11 @@ def start(key, repo_path, pane, *, fresh=False, cols=80, rows=24, command=None, 
                     return "exited"                   # the child ended at once (exit code in state.json)
                 time.sleep(0.02)
             raise TermError(f"pane host did not start: {_tail(d / 'host.log')}")
+
+
+def first_mark(text):
+    """started.json `first`: a digest of the handoff text a session began with, None: none."""
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest() if text else None
 
 
 def _flag(argv, name):

@@ -1,0 +1,387 @@
+# -*- coding: utf-8 -*-
+"""The box (docs/design/STORE.md, section 3): every process that runs what a worker wrote starts through `popen` here when config
+`store` or `box` is "on" (`on`); with both off nobody calls it and today's code runs unchanged.
+
+An ALLOW-list under bubblewrap: the disk read-only, then /run, /tmp, /srv, the backup, the home and the ccbridge home H empty, then the needed
+bound back. Order is precedence (the last mount wins): tools, own folders, git (read-only again), what stays hidden inside them.
+The last step inside is `box_seal.py`; it reports on a pipe, so `popen` returns only when the box stands, else BoxError: nothing ever
+starts without its box. `Popen.pid` is bwrap's; `pid(p)` the program's own, the one to interrupt (bwrap dies of a SIGINT, and all with it).
+
+Who gets which: `worker`, `checked` (a verify command, a demo), `helper` (beacon's `propose`, which runs a verify), `suite`, `reqbg`; the
+lab's box is `labside.py`, the login in a worker's box `box_login.py`. Standard library only; config imports this at every start: keep it light."""
+import json
+import os
+import select
+import subprocess
+import sys
+import time
+
+from . import config
+
+BWRAP = "/usr/bin/bwrap"                # by path: PATH is the caller's
+PYTHON = "/usr/bin/python3"             # the seal's: a system one, visible in every box
+SEAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), "box_seal.py")
+SEAL_IN = "/run/ccbridge-box/seal.py"
+START_S = 60.0                          # a box stands in about 0.05 s; a very busy machine
+EMPTY = ("/run", "/tmp", "/var/tmp", "/srv", "/backup", "/mnt", "/media")
+UNSET = ("DBUS_SESSION_BUS_ADDRESS", "DBUS_SYSTEM_BUS_ADDRESS", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY",
+         "SSH_AUTH_SOCK", "SSH_AGENT_PID", "GPG_AGENT_INFO", "DOCKER_HOST", "LIBVIRT_DEFAULT_URI", "TMUX", "TMUX_TMPDIR", "TMPDIR")
+HOLDS = {"docker": "/run/docker.sock", "libvirt": "/run/libvirt/libvirt-sock"}      # a hold's one socket (as good as root)
+HOME_TOOLS = ("venvs", ".local/bin", ".local/lib", ".local/share/claude", ".local/share/uv", ".local/share/ccbridge", ".cache/ccbridge", ".gitconfig")
+CACHES = (".cache/uv", ".cache/pip")    # readable; what is written to them in the box is thrown away with it
+# never bound, whoever names them (a config, a link a worker left): below the home, below H
+SECRET_HOME = (".ssh", ".gnupg", ".config", ".docker", ".kube", ".labhand", ".mast", ".local/share/keyrings", ".claude", ".claude.json")
+SECRET_H = ("store", "spool", "term", "orch", "overview", "config.json", "lab", "app", "logs", "jobs")
+SECRET_LINKS = (".env", ".ssh_keys")    # of config `worktree_links`: keys, not in the box
+
+
+class BoxError(OSError):
+    """The box cannot be made: the start is refused (an OSError, as any program that did not start)."""
+
+
+def on(cfg=None):
+    cfg = cfg or config.load()
+    return "on" in (cfg.get("store"), cfg.get("box"))
+
+
+def check_config(cfg):
+    v = {True: "on", False: "off"}.get(cfg["box"], cfg["box"]) if isinstance(cfg["box"], (bool, str)) else None
+    if v not in ("on", "off"):
+        raise SystemExit("ccbridge: box must be on or off")
+    cfg["box"] = v
+    t = cfg["box_tools"]
+    if not isinstance(t, list) or not all(isinstance(x, str) and x.startswith(("/", "~/")) for x in t):
+        raise SystemExit("ccbridge: box_tools must be a list of absolute paths")
+    for x in t:
+        if secret(os.path.expanduser(x)):
+            raise SystemExit(f"ccbridge: box_tools: {x} would show the box what it hides")
+
+
+# --- paths -------------------------------------------------------------------------------------------------------------
+def users():
+    """The user's home: by $HOME and by the password database (the suite sets another $HOME)."""
+    import pwd
+    out = [os.path.expanduser("~")]
+    try:
+        out.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:
+        pass
+    return list(dict.fromkeys(os.path.realpath(u) for u in out if os.path.realpath(u) != "/"))
+
+
+def homes():
+    return list(dict.fromkeys(os.path.realpath(h) for h in [str(config.home())] + [os.path.join(u, ".ccbridge") for u in users()]))
+
+
+def under(p, top):
+    return p == top or p.startswith(top.rstrip("/") + "/")
+
+
+def secret(p):
+    """True when a bind of `p` would show something the box hides: `p` is a hidden place, lies in a secret one, or holds one."""
+    p = os.path.realpath(p)
+    hidden = [os.path.join(u, x) for u in users() for x in SECRET_HOME] + [os.path.join(h, x) for h in homes() for x in SECRET_H]
+    hidden = [os.path.realpath(x) for x in hidden]
+    return any(under(p, x) or under(x, p) for x in hidden) or any(under(x, p) for x in list(EMPTY) + users() + homes()) \
+        or any(under(p, x) for x in ("/run", "/srv", "/backup"))
+
+
+def git_parts(tree):
+    """(the repository's `.git` folder, the tree's `.git` file or None) of the working tree at or above `tree`; (None, None) without one.
+    Read from the files, checked: a `.git` file somebody planted opens nothing but a real repository that names this tree back."""
+    d = os.path.realpath(tree)
+    while not os.path.lexists(os.path.join(d, ".git")):
+        if os.path.dirname(d) == d:
+            return None, None
+        d = os.path.dirname(d)
+    p = os.path.join(d, ".git")
+    if os.path.islink(p):
+        return None, None
+    if os.path.isdir(p):
+        return p, None
+    try:
+        with open(p, encoding="utf-8") as fh:
+            own = os.path.realpath(os.path.join(d, fh.read(4096).partition("gitdir:")[2].strip()))
+        with open(os.path.join(own, "gitdir"), encoding="utf-8") as fh:
+            back = os.path.realpath(os.path.join(own, fh.read(4096).strip()))
+        common = os.path.dirname(os.path.dirname(own))
+    except (OSError, ValueError):
+        return None, None
+    real = back == p and os.path.basename(os.path.dirname(own)) == "worktrees" and os.path.isdir(os.path.join(common, "objects"))
+    return (common, p) if real and not secret(common) else (None, None)
+
+
+def links(tree, cfg):
+    """What the tree's links to the main checkout point at (config `worktree_links`: `.venv`, `node_modules`), never a key file. Taken
+    from the main checkout, not from the link: a worker can point its own link anywhere."""
+    common, gitfile = git_parts(tree)
+    if not gitfile:
+        return []
+    main = os.path.dirname(common)
+    return [os.path.join(main, n) for n in cfg.get("worktree_links") or []
+            if os.path.basename(n) not in SECRET_LINKS and os.path.islink(os.path.join(os.path.dirname(gitfile), n))]
+
+
+def tools(cfg):
+    """`{tools}`: the programs, read-only."""
+    us = users()
+    out = [str(config.repo_root()), config.expand(cfg.get("beacon_home") or "")] + [os.path.join(u, x) for u in us for x in HOME_TOOLS]
+    out += [str(config.home() / "review_check")]
+    for p in (sys.prefix, sys.base_prefix, os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))):
+        if any(under(os.path.realpath(p), u) for u in us):
+            out.append(p)
+    return [p for p in out if p and not secret(p)] + [config.expand(x) for x in cfg.get("box_tools") or []]
+
+
+def tree_ok(tree):
+    """`tree`, unless it holds a hidden place (a task that works in the home itself): BoxError."""
+    if not tree or secret(tree):
+        raise BoxError(f"{tree} holds what the box hides: work in a folder of its own, or in a worktree")
+    return tree
+
+
+# --- a box -------------------------------------------------------------------------------------------------------------
+class Box:
+    """What one box shows: `read` / `write` paths, `trees` (working trees: their git is read-only), `hide` (folders inside `write` that
+    stay empty), `files` ({path inside: text}), `at` ([(outside, inside)] read-only binds to another place), `links` ({path: target})."""
+
+    def __init__(self, cfg, read=(), write=(), trees=(), hide=(), files=None, at=(), symlinks=None, sockets=(), tool_paths=None, strict=False):
+        self.tools = list(tools(cfg) if tool_paths is None else tool_paths)
+        self.read, self.write, self.trees, self.hide = list(read), list(write), list(trees), list(hide)
+        self.files, self.at, self.symlinks = dict(files or {}), list(at), dict(symlinks or {})
+        self.sockets, self.strict = list(sockets), strict       # strict: a REQ run, today's limits on top (`reqbg_bwrap`)
+
+    def argv(self, cwd, seal_fd, data):
+        """bwrap's arguments up to `--`. `data(text)` -> an fd bwrap reads `text` from. A path that is not there is left out."""
+        out = [BWRAP, "--unshare-ipc"] + ([] if self.strict else ["--die-with-parent"])      # a REQ run's `cmd &` outlives it, as today
+
+        def bind(how, *paths):
+            for p in paths:
+                if p and os.path.exists(p):
+                    real = os.path.realpath(p)
+                    out.extend([how, real, real])
+                    if os.path.abspath(p) != real:              # its other spelling: a link on the way is not in the box
+                        out.extend([how, real, os.path.abspath(p)])
+        out += ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"]
+        if self.strict:
+            from . import reqbg_bwrap
+            import glob
+            out[1:1] = ["--unshare-user", "--disable-userns", "--unshare-pid", "--unshare-uts", "--unshare-cgroup-try", "--cap-drop", "ALL"]
+            bind("--dev-bind", *sorted(p for g in reqbg_bwrap.GPUS for p in glob.glob(g)))
+        for d in list(dict.fromkeys([d for d in EMPTY if os.path.isdir(d)] + users() + [h for h in homes() if os.path.isdir(h)])):
+            out += ["--tmpfs", d]
+        dns = os.path.realpath("/etc/resolv.conf")
+        if dns.startswith("/run/"):
+            bind("--ro-bind", dns)
+        bind("--ro-bind", *self.tools)
+        for c in [os.path.join(u, x) for u in users() for x in CACHES]:
+            if os.path.isdir(c):
+                out += ["--overlay-src", c, "--tmp-overlay", c] if _overlay() else ["--ro-bind", c, c]
+        bind("--ro-bind", *self.read)
+        bind("--bind", *self.write)
+        for t in self.trees:
+            common, gitfile = git_parts(t)
+            bind("--ro-bind", common, gitfile)
+        for d in self.hide:
+            if os.path.isdir(d):
+                out += ["--tmpfs", d, "--remount-ro", d]
+        for src, dest in self.at:
+            out += ["--ro-bind", src, dest]
+        for path, text in self.files.items():
+            out += ["--perms", "0600", "--file", str(data(text)), path]
+        for path, target in self.symlinks.items():
+            out += ["--symlink", target, path]
+        bind("--bind", *self.sockets)
+        if self.strict:
+            out += ["--dir", reqbg_bwrap.MARK]
+        with open(SEAL, encoding="utf-8") as fh:
+            out += ["--ro-bind-data", str(data(fh.read())), SEAL_IN]
+        for k in UNSET:
+            out += ["--unsetenv", k]
+        if self.strict:
+            out += ["--seccomp", str(data(reqbg_bwrap.bpf()))]
+        return out + ["--chdir", os.path.realpath(cwd), "--", PYTHON, "-I", "-S", SEAL_IN, str(seal_fd)]
+
+
+_HELP = []
+
+
+def _overlay():
+    """True when this bwrap can lay a throw-away layer over a folder (0.11)."""
+    if not _HELP:
+        try:
+            _HELP.append(subprocess.run([BWRAP, "--help"], capture_output=True, text=True, timeout=20).stdout)
+        except (OSError, subprocess.SubprocessError):
+            _HELP.append("")
+    return "--tmp-overlay" in _HELP[0]
+
+
+def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
+    """`subprocess.Popen` of the list `cmd` in `box`, once the box stands; BoxError when it cannot. `leader`: `cmd` leads a session of its
+    own (`pid(p)` is then also its process group). `keep`: open files the program gets."""
+    if not sys.platform.startswith("linux"):
+        raise BoxError("the box needs Linux (bubblewrap): it is off with store=off and box=off")
+    if not os.access(BWRAP, os.X_OK):
+        raise BoxError(f"no {BWRAP}, and nothing starts without its box: sudo apt install bubblewrap")
+    fds, cwd = [], cwd or os.getcwd()
+
+    def data(text):
+        fd = os.memfd_create("ccbridge-box")
+        fds.append(fd)
+        left = memoryview(text if isinstance(text, bytes) else text.encode("utf-8"))
+        while left:
+            left = left[os.write(fd, left):]
+        os.lseek(fd, 0, os.SEEK_SET)
+        return fd
+    r, w = os.pipe()
+    p = None
+    try:
+        argv = box.argv(cwd, w, data) + ["1" if leader else "0"] + [os.fspath(c) for c in cmd]
+        p = subprocess.Popen(argv, cwd=cwd, pass_fds=[w, *keep] + fds, **kw)
+    except OSError as e:
+        raise BoxError(f"the box did not start: {e}") from e
+    finally:
+        for fd in fds + [w] + ([] if p else [r]):
+            os.close(fd)
+    try:
+        said = _said(p, r)
+    except BaseException:
+        _end(p)
+        raise
+    finally:
+        os.close(r)
+    if not said.startswith("ok "):
+        _end(p)
+        raise BoxError("the box did not start: " + (said[3:] if said.startswith("no ") else said or f"bwrap ended (exit {p.returncode}); "
+                       "its own words are in the error output"))
+    p.box_pid = int(said[3:])
+    return p
+
+
+def _said(p, r):
+    """The seal's one line; "" when bwrap ended without one."""
+    got, end = b"", time.monotonic() + START_S
+    while b"\n" not in got:
+        if time.monotonic() > end:
+            return f"no no word from it in {START_S:g} s"
+        if select.select([r], [], [], 0.2)[0]:
+            part = os.read(r, 4096)
+            if not part:
+                break
+            got += part
+        elif p.poll() is not None:
+            break
+    return got.decode("utf-8", "replace").strip()
+
+
+def _end(p):
+    p.kill()
+    p.wait()
+    for fh in (p.stdin, p.stdout, p.stderr):
+        if fh:
+            fh.close()
+
+
+def pid(p):
+    """The program's own pid (`p`'s when it runs without a box)."""
+    return getattr(p, "box_pid", p.pid)
+
+
+# --- who gets which ----------------------------------------------------------------------------------------------------
+def task(tid):
+    """A task's data, {} when there is none."""
+    if not isinstance(tid, str) or not tid or "/" in tid or tid.startswith("."):
+        return {}
+    try:
+        with open(config.tasks_dir() / tid / "task.json", encoding="utf-8") as fh:
+            d = json.load(fh)
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def task_paths(tid):
+    """What a box of task `tid` reads of the dossiers: its own; for a review also the tree under review and its reviews. -> (paths, trees)"""
+    d = task(tid)
+    if not d:
+        return [], []
+    out, trees, of = [str(config.tasks_dir() / tid)], [], d.get("review_of")
+    impl = task(of)
+    if impl:
+        out.append(str(config.tasks_dir() / of / "reviews"))
+        wd = impl.get("workdir")
+        if wd and not secret(wd):
+            out.append(wd)
+            trees.append(wd)
+    return out, trees
+
+
+def task_at(tree):
+    """The id of the task whose working tree is `tree`, "" when none."""
+    want = os.path.realpath(tree)
+    for p in sorted(config.tasks_dir().glob("*/task.json"), reverse=True):
+        wd = task(p.parent.name).get("workdir")
+        if wd and os.path.realpath(wd) == want:
+            return p.parent.name
+    return ""
+
+
+def run_tree(run):
+    """The working tree of the beacon run in folder `run`: its task's, else its bare job's; "" when nobody knows it."""
+    want = os.path.realpath(run)
+    for p in sorted(config.tasks_dir().glob("*/task.json"), reverse=True):
+        d = task(p.parent.name)
+        if d.get("beacon_run") and os.path.realpath(d["beacon_run"]) == want:
+            return d.get("workdir") or ""
+    from . import jobs
+    return next((j.meta.get("cwd") or "" for j in jobs.all_jobs() if j.meta.get("beacon_run")
+                 and os.path.realpath(j.meta["beacon_run"]) == want), "")
+
+
+def worker(job, meta, cfg, login=None, lab=None):
+    """A worker with beacon's watch, its tools and every verify they start. `login`: `box_login.Login`; `lab`: `labside.Lab` or None."""
+    from . import box_login
+    H, cwd, run = config.home(), tree_ok(meta["cwd"]), meta.get("beacon_run")
+    now = H / "logs" / "inbox" / job.id
+    now.mkdir(parents=True, exist_ok=True, mode=0o700)
+    read, trees = task_paths(meta.get("task"))
+    read.append(str(H / "public"))          # what its read commands print (from step 4 on)
+    b = Box(cfg, read=read + links(cwd, cfg) + [tree_ok(d) for d in meta.get("add_dirs") or []], write=[str(job.dir), str(now), run, cwd],
+            trees=[cwd] + trees, hide=[os.path.join(run, "mast")] if run else [])
+    if meta.get("settings_file"):
+        b.read.append(meta["settings_file"])
+    if not (meta.get("mast") or meta.get("allow_labhand") or meta.get("untrusted")):
+        b.sockets = [HOLDS[h] for h in meta.get("holds") or [] if h in HOLDS]
+    box_login.add(b, meta, login)
+    if lab:
+        b.read.append(lab.folder)
+    return b
+
+
+def checked(cfg, tree, cwd=None):
+    """A verify command or a review's demo: it writes the tree it checks. `cwd`: where it starts, when that is not the tree."""
+    read, trees = task_paths(task_at(tree_ok(tree)))
+    return Box(cfg, read=read + links(tree, cfg) + ([cwd] if cwd and os.path.realpath(cwd) != os.path.realpath(tree) else []),
+               write=[tree], trees=[tree] + trees)
+
+
+def helper(cfg, tree, run):
+    """beacon's helper process for an orchestrator's `propose`: it runs the verify and writes the ledger."""
+    b = checked(cfg, tree)
+    b.write.append(run)
+    b.hide.append(os.path.join(run, "mast"))
+    return b
+
+
+def suite(cfg, wt):
+    """A merge suite: it also reads the plugins' checkouts, whose tests run too."""
+    more = [config.expand(x) for x in (cfg.get("plugins") or {}).values() if isinstance(x, str) and x]
+    return Box(cfg, read=[p for p in more if not secret(p)] + links(wt, cfg), write=[wt], trees=[wt])
+
+
+def reqbg(cfg, cwd, out):
+    """A REQ background run: it reads the repository it starts in and Eureka's scratch, and writes its own folder `out`."""
+    common, gitfile = git_parts(cwd)
+    top = os.path.dirname(gitfile or common) if common else cwd
+    return Box(cfg, read=[p for p in (top, cwd) if not secret(p)] + [str(config.home() / "scratch" / "eureka")], write=[out], trees=[cwd],
+               strict=True)

@@ -2,6 +2,7 @@
 `Tunnel` to the few hosts a Claude Code session needs for its model: a CONNECT proxy that looks at the first line only and
 passes the encrypted bytes on as they are."""
 import collections
+import contextlib
 import os
 import re
 import shutil
@@ -25,7 +26,9 @@ class Relay:
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.bind(os.path.join(self.dir, "s"))
         self.sock.listen(64)
-        threading.Thread(target=self._accept, daemon=True).start()
+        self.over = False
+        self.thread = threading.Thread(target=self._accept, daemon=True)
+        self.thread.start()
 
     def _accept(self):
         while True:
@@ -33,6 +36,8 @@ class Relay:
                 c, _ = self.sock.accept()
             except OSError:
                 return
+            if self.over:
+                return c.close()
             threading.Thread(target=self._serve, args=(c,), daemon=True).start()
 
     def _serve(self, c):
@@ -65,10 +70,15 @@ class Relay:
                 pass
 
     def close(self):
+        """The thread ends first, then its socket's number is given back: a thread still on its way into accept(), or in
+        one the system starts again, goes by the number, and would take the connections of the next socket that gets it."""
+        self.over = True
         try:
             self.sock.shutdown(socket.SHUT_RDWR)        # wakes the thread that waits in accept()
-        except OSError:
-            pass
+        except OSError:                                 # macOS: a listening socket cannot be shut down; a visitor wakes it
+            with contextlib.suppress(OSError), socket.socket(socket.AF_UNIX) as s:
+                s.connect(os.path.join(self.dir, "s"))
+        self.thread.join()
         self.sock.close()
         shutil.rmtree(self.dir, ignore_errors=True)
 

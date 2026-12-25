@@ -210,8 +210,8 @@ def remote_setup(args):
         print(f"tailscale serve failed (exit {code}): {(err or out).strip()[:500]}")
         return 1
     if in_session():
-        print(f"phone URL (secret not shown inside a Claude Code session / pane; run `ccbridge remote setup` in "
-              f"your own shell): https://{name}/#/terminal")
+        print(f"phone URL (secret not shown inside a Claude Code session / pane, or when `ps` cannot tell; run "
+              f"`ccbridge remote setup` in your own shell): https://{name}/#/terminal")
     else:
         print(f"open on the iPhone (Safari, Tailscale on): https://{name}/#/terminal?k={termauth.ensure_secret()}")
     print("then approve it here: `ccbridge device list`, `ccbridge device approve CODE`")

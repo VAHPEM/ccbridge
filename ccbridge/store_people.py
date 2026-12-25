@@ -16,7 +16,8 @@ from . import logs, orch_base, orch_ident, store
 CLAIM = r"""
 SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
 WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = ANY (j.wants))
-     AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)),
+     AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)
+     AND NOT EXISTS (SELECT 1 FROM tasks t WHERE t.id = j.task_id AND t.hidden_at IS NOT NULL)),
  share AS (
   SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
          (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
@@ -78,8 +79,8 @@ def writer(what):
     return store.writer(_actor(who)), who
 
 
-def _actor(who):
-    name = orch_ident.identity()
+def _actor(who, asked=None):
+    name = asked or orch_ident.identity()
     return who if name == orch_ident.UNKNOWN else name
 
 
@@ -100,8 +101,8 @@ def sees(tx, person, repo):
 
 
 def _task(tx, task_id):
-    row = tx.one("SELECT t.id, t.kind, t.repo, t.plan_id, t.person, t.ended, p.name FROM tasks t JOIN people p ON p.id = t.person "
-                 "WHERE t.id = %(id)s", {"id": task_id})
+    row = tx.one("SELECT t.id, t.kind, t.repo, t.plan_id, t.person, t.ended, t.hidden_why, p.name FROM tasks t "
+                 "JOIN people p ON p.id = t.person WHERE t.id = %(id)s", {"id": task_id})
     if row is None:
         raise LookupError(f"no task or plan {task_id} in the store")
     return row
@@ -109,7 +110,8 @@ def _task(tx, task_id):
 
 def check_change(tx, person, task_id):
     """Refuse a change (answer, note, accept, merge ...) of a task or plan in another's private repository. In a shared one both
-    may, whoever's it is. -> the task's row {"id", "kind", "repo", "plan_id", "person", "ended", "name"}."""
+    may, whoever's it is. -> the task's row {"id", "kind", "repo", "plan_id", "person", "ended", "hidden_why",
+    "name"}."""
     row = _task(tx, task_id)
     if row["repo"] is not None and not sees(tx, person, row["repo"]):
         raise store.StoreError(f"{task_id} is in a private repository of somebody else: nothing was changed")
@@ -117,10 +119,12 @@ def check_change(tx, person, task_id):
 
 
 def check_start(tx, person, task_id):
-    """`check_change`, and the task is one's own: a job runs on the Claude plan of the task's person."""
+    """`check_change`, and the task is one's own (a job runs on the Claude plan of the task's person) and not hidden."""
     row = check_change(tx, person, task_id)
     if row["person"] != person:
         raise store.StoreError(f"{task_id} is {row['name']}'s: a job starts only for a plan of one's own, take the plan over first")
+    if row["hidden_why"]:
+        raise store.StoreError(f"{task_id} is hidden ({row['hidden_why']}): no job starts for it")
     return row
 
 
@@ -176,7 +180,8 @@ def give(tx, plan, to, by):
     if row["person"] == to:
         return False
     shut = tx.one("SELECT r.name, p.name AS whose FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) JOIN people p ON p.id = r.person "
-                  "WHERE (t.id = %(plan)s OR t.plan_id = %(plan)s) AND t.ended IS NULL AND r.person <> %(to)s LIMIT 1", {"plan": plan, "to": to})
+                  "WHERE (t.id = %(plan)s OR t.plan_id = %(plan)s) AND t.ended IS NULL AND t.hidden_at IS NULL AND r.person <> %(to)s LIMIT 1",
+                  {"plan": plan, "to": to})
     if shut:
         raise store.StoreError(f"{shut['name']} is private to {shut['whose']}, who has to run ccbridge repo share {shut['name']} first: "
                                "nothing was changed")
@@ -223,7 +228,7 @@ def private_repo(tx, path, by):
     if row["person"] == by:
         return False
     other = tx.one("SELECT t.id, p.name FROM tasks t JOIN people p ON p.id = t.person WHERE t.repo IN (%(key)s, %(path)s) AND t.ended IS NULL "
-                   "AND t.person <> %(by)s ORDER BY t.created LIMIT 1", {"key": row["key"], "path": row["path"], "by": by})
+                   "AND t.hidden_at IS NULL AND t.person <> %(by)s ORDER BY t.created LIMIT 1", {"key": row["key"], "path": row["path"], "by": by})
     if other:
         raise store.StoreError(f"{other['name']} has open work in {row['name']} ({other['id']}): nothing was changed")
     _set_repo(tx, row, by, by, "private")
@@ -232,7 +237,7 @@ def private_repo(tx, path, by):
 
 def move_repo(tx, old, new, by):
     """The repository of the folder `old` lies in `new` now (`repo rename`): its row, so whose it is, and its tasks go along. A row
-    that `new` had is of a folder that is gone: it is written over, and the old one is left shared."""
+    that `new` had is of a folder that is gone: it is written over, and the old one is left shared. -> what `put_back` needs."""
     row, there = _repo(tx, old), _repo(tx, new)
     for r in (row, there):
         if r:
@@ -243,10 +248,27 @@ def move_repo(tx, old, new, by):
     if row or there:                                                # `person` is always set: the trigger `repo_private` looks at the new key
         tx.run("UPDATE repos SET key = %(key)s, path = %(path)s, name = %(name)s, person = %(person)s, doc = %(doc)s WHERE key = %(at)s",
                dict(now, at=(there or row)["key"]))
-    tx.run("UPDATE tasks SET repo = CASE repo WHEN %(old)s THEN %(new)s ELSE %(key)s END, version = version + 1, updated = now() "
-           "WHERE repo IN (%(old)s, %(was)s)", {"old": old, "new": new, "key": now["key"], "was": row["key"] if row else logs.repo_key(old)})
+    tasks = tx.all("UPDATE tasks SET repo = CASE repo WHEN %(old)s THEN %(new)s ELSE %(key)s END, version = version + 1, updated = now() "
+                   "WHERE repo IN (%(old)s, %(was)s) RETURNING id, old.repo, old.updated",
+                   {"old": old, "new": new, "key": now["key"], "was": row["key"] if row else logs.repo_key(old)})
     if row:
         _note(tx, by, f"{row['name']}: renamed to {now['name']}", repo=now["key"])
+    return {"row": row, "there": there, "key": now["key"], "name": now["name"], "tasks": tasks}
+
+
+def put_back(tx, moved, by):
+    """Undo a `move_repo` (its result): its rows and its tasks are as they were, also those of a repository that `new` was once."""
+    row, there = moved["row"], moved["there"]
+    if row or there:                                                # private again only at the end: until then tasks of both lie here
+        tx.run("UPDATE repos SET key = %(key)s, path = %(path)s, name = %(name)s, person = NULL, doc = %(doc)s WHERE key = %(at)s",
+               dict(there or row, at=moved["key"]))
+    for t in moved["tasks"]:
+        tx.run("UPDATE tasks SET repo = %(repo)s, updated = %(updated)s, version = version + 1 WHERE id = %(id)s", t)
+    for r in (row, there):
+        if r and r["person"]:
+            tx.run("UPDATE repos SET person = %(person)s WHERE key = %(key)s", {"person": r["person"], "key": r["key"]})
+    if row:
+        _note(tx, by, f"{row['name']}: not renamed to {moved['name']} after all", repo=row["key"])
 
 
 def rename_refusal(old, new):
@@ -264,15 +286,20 @@ def rename_refusal(old, new):
     return None
 
 
-def renamed(old, new, undos):
+def asks():
+    """For `termrename`: who runs this command, for the detached helper, which cannot tell any more. None: the store is off."""
+    return orch_ident.identity() if store.enabled() else None
+
+
+def renamed(old, new, undos, asked=None):
     """For `termrename`, after the folder was moved: `move_repo`, when the store is on. Its undo goes to `undos` first: an error
     (a connection lost while saving, Ctrl-C) does not say that nothing was saved. The command was guarded when it began; its
-    detached helper has left the pane, which `store.writer` would take for a worker."""
+    detached helper has left the pane, which `store.writer` would take for a worker, and gets who asked (`asks`) from the command."""
     if not store.enabled():
         return
     with store.reader() as r:
         who = me(r)
-    w, sent = store.Writer(_actor(who)), []                         # sent: the transaction's id, once all but its COMMIT is done
+    w, sent = store.Writer(_actor(who, asked)), []                  # sent: the transaction's id and what it moved, once all but its COMMIT is done
 
     def undo():
         if not sent:
@@ -280,11 +307,11 @@ def renamed(old, new, undos):
         try:
             with w.transaction() as tx:
                 if w._saved(tx, sent[0]):
-                    move_repo(tx, new, old, who)
+                    put_back(tx, sent[1], who)
         except store.StoreError as e:
             raise store.StoreError(f"the store may have {os.path.basename(old)} as {new} now ({e}); if it was private, run "
                                    f"ccbridge repo private {old} when the store is back") from e
     undos.append(undo)
     with w.transaction() as tx:
-        move_repo(tx, old, new, who)
-        sent.append(tx.one("SELECT pg_current_xact_id()::text AS x")["x"])
+        moved = move_repo(tx, old, new, who)
+        sent.extend((tx.one("SELECT pg_current_xact_id()::text AS x")["x"], moved))

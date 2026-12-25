@@ -10,8 +10,8 @@ also from an OS sandbox), testdb (what a test's own database costs a suite). loa
 server of its own. Exit 0: every part passes; 1: one does not; 2: cannot run here. `--quick`: a check of this script
 (everything smaller and at once, under 20 s), not a measurement to decide on.
 
-The schema, roles, access rules (pg_hba) and server settings and the box are the document's own blocks. Servers are temporary: a container
-(`docker`, the design's image, no network) or a plain cluster (`local`: CCBRIDGE_PG_BIN or /usr/lib/postgresql/18/bin);
+The schema, roles, access rules (pg_hba) and server settings are the document's own blocks, the box is ccbridge/box.py. Servers are temporary: a container
+(`docker`, the design's image, no network) or a plain cluster (`local`: CCBRIDGE_PG_BIN, /usr/lib/postgresql/18/bin or what `ccbridge store setup` keeps);
 default docker when it answers. Everything lies in a new folder under DIR (default /var/tmp: /tmp is often memory, where an
 fsync costs nothing) and is removed at the end. Without psycopg2 the script starts itself again under `uv run --with`."""
 import argparse
@@ -35,6 +35,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest import mock
 
 try:
     import psycopg2
@@ -72,7 +73,8 @@ def settings():
 
 # --- a temporary server ------------------------------------------------------------------------------------------------
 def local_bin():
-    for d in [os.environ.get("CCBRIDGE_PG_BIN") or ""] + sorted(glob.glob("/usr/lib/postgresql/18*/bin")):
+    kept = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache", "ccbridge", "pg-18*", "usr", "lib", "postgresql", "18", "bin")     # `store setup`
+    for d in [os.environ.get("CCBRIDGE_PG_BIN") or ""] + sorted(glob.glob("/usr/lib/postgresql/18*/bin")) + sorted(glob.glob(kept)):
         if d and os.path.exists(os.path.join(d, "initdb")):
             return d
     return ""
@@ -119,8 +121,12 @@ class Server:
             raise
 
     def _env(self):
-        lib = os.path.normpath(os.path.join(local_bin(), "..", "..", "..", platform.machine() + "-linux-gnu"))
-        return dict(os.environ, LD_LIBRARY_PATH=lib) if os.path.exists(os.path.join(lib, "libpq.so.5")) else dict(os.environ)
+        own = platform.machine() + "-linux-gnu"               # beside the programs: a package's folder, or `store setup`'s
+        for up, sub in ((3, own), (5, os.path.join("lib", own))):
+            lib = os.path.normpath(os.path.join(local_bin(), *[".."] * up, sub))
+            if os.path.exists(os.path.join(lib, "libpq.so.5")):
+                return dict(os.environ, LD_LIBRARY_PATH=lib)
+        return dict(os.environ)
 
     def _create(self):
         if self.kind == "local":
@@ -259,6 +265,7 @@ def load_schema(server, db="factory"):
     k.execute("SET ROLE factory_owner")
     k.execute(block("sql"))
     k.execute(block("sql v2"))
+    k.execute(block("sql v3"))
     c.commit()
     c.close()
 
@@ -606,16 +613,6 @@ def part_isolation(server, size, rnd):
     return r
 
 
-# The box's last step, inside bwrap: no abstract socket (X11, multipathd: a network namespace would close them, but a worker needs
-# the network) and no signal reaches a process outside (Landlock scopes, Linux 6.12; system calls 444 and 446).
-SEAL = """import ctypes, os, struct, sys
-c = ctypes.CDLL(None, use_errno=True)
-fd = c.syscall(444, struct.pack("QQQ", 0, 0, 3), ctypes.c_size_t(24), 0)
-if fd < 0 or c.prctl(38, 1, 0, 0, 0) or c.syscall(446, fd, 0):
-    sys.exit("box: no Landlock scopes: " + os.strerror(ctypes.get_errno()))
-os.close(fd)
-os.execvp(sys.argv[1], sys.argv[1:])"""
-
 REACH = """import json, os, socket, sys
 a, out = json.loads(sys.argv[1]), {"sockets": [], "writes": [], "env": {}}
 for name in a["sockets"]:
@@ -652,17 +649,12 @@ except OSError:
 print(json.dumps(out))"""
 
 
-def box(**paths):
-    """The argument list of the document's `box` block. A path that is not there drops its line; a list repeats it."""
-    out = ["bwrap"]
-    for line in block("box").splitlines():
-        words, many = line.split("#")[0].split(), re.findall(r"{(\w+)}", line.split("#")[0])
-        values = paths[many[0]] if many else [""]
-        for v in [values] if isinstance(values, str) else values:
-            got = [w.replace("{%s}" % many[0], v) if many else w for w in words]
-            if len(got) < 2 or os.path.exists(got[1]):
-                out += got
-    return out + ["/usr/bin/python3", "-I", "-c", SEAL]
+def boxed(b, argv, **kw):
+    """`subprocess.run` of `argv` in the box `b` (ccbridge/box.py)."""
+    from ccbridge import box
+    p = box.popen(b, argv, "/", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **kw)
+    out, err = p.communicate()
+    return subprocess.CompletedProcess(argv, p.returncode, out, err)
 
 
 def listening():
@@ -673,9 +665,11 @@ def listening():
 
 
 def sandbox(server):
-    """The document's box, with the network on: a worker's `ccbridge log` works in it; then everything it can reach."""
-    if not shutil.which("bwrap"):
-        return {"skipped": "no bwrap on this machine"}
+    """A worker's box of ccbridge/box.py, with the network on: `ccbridge log` works in it; then everything it can reach."""
+    sys.path[:0] = [] if ROOT in sys.path else [ROOT]
+    from ccbridge import box, config
+    if not shutil.which(box.BWRAP) or subprocess.run([box.BWRAP, "--ro-bind", "/", "/", "true"], capture_output=True).returncode:
+        return {"skipped": "no bwrap that starts on this machine"}
     H = os.path.join(server.d, "home")
     logs, store, public, wt = (os.path.join(H, x) for x in ("logs", "store", "public", "worktrees/t"))
     repo, user = os.path.join(server.d, "repo"), pwd.getpwuid(os.getuid()).pw_dir
@@ -693,15 +687,19 @@ def sandbox(server):
     for a in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"], ["worktree", "add", "-q", wt]):
         subprocess.run(git + a, cwd=repo, check=True, capture_output=True)
     dotgit = os.path.join(repo, ".git")
-    py = [sys.prefix, sys.base_prefix, os.path.dirname(os.path.dirname(os.path.realpath(sys.executable)))]
-    argv = box(home=user, H=H, public=public, git=[dotgit], gitfile=os.path.join(wt, ".git"), write=[wt, logs],
-               tools=[ROOT, under] + [p for p in py if p not in ("/", "/usr")])
-    first = subprocess.run(argv + ["true"], capture_output=True, text=True)
-    if first.returncode:
-        return {"skipped": "the box does not start here: " + first.stderr.strip()[-160:]}
-    env = dict(os.environ, CCBRIDGE_HOME=H, PYTHONDONTWRITEBYTECODE="1")
-    r = subprocess.run(argv + ["env", "-C", wt, "PYTHONPATH=" + ROOT, sys.executable, "-m", "ccbridge", "log", "--kind", "milestone", "a line from the sandbox"],
-                       env=env, capture_output=True, text=True)
+    with mock.patch.dict(os.environ, CCBRIDGE_HOME=H, PYTHONDONTWRITEBYTECODE="1"):     # box.py hides the home it is called with
+        py = [p for p in (sys.prefix, sys.base_prefix) if p not in ("/", "/usr")]
+        cage = box.Box(config.load(), read=[public, under] + py, write=[wt, logs], trees=[wt])
+        try:
+            return _reach(server, cage, H, dotgit, wt, under, public, store, logs, user)
+        except box.BoxError as e:
+            if "Linux 6.12" not in str(e):                    # an older kernel; any other reason is a fault of the box
+                raise
+            return {"skipped": str(e)}
+
+
+def _reach(server, cage, H, dotgit, wt, under, public, store, logs, user):
+    r = boxed(cage, ["env", "-C", wt, "PYTHONPATH=" + ROOT, sys.executable, "-m", "ccbridge", "log", "--kind", "milestone", "a line from the sandbox"])
     c, now = server.connect(), None                           # the trusted side takes the line in: the job's `now`, no event
     k = c.cursor()
     k.execute("INSERT INTO jobs (id, kind, state, host, doc, created) VALUES ('j1', 'beacon', 'running', 'h', '{}', now())")
@@ -725,22 +723,22 @@ def sandbox(server):
                       os.path.join(dotgit, "worktrees", "t", "commondir"), os.path.join(public, "merge.json"), os.path.join(wt, "work.txt"),
                       os.path.join(under, "code.py"), mark]}
     try:
-        reach = json.loads(subprocess.run(argv + ["/usr/bin/python3", "-I", "-c", REACH, json.dumps(ask)], capture_output=True, text=True).stdout)
+        reach = json.loads(boxed(cage, ["/usr/bin/python3", "-I", "-c", REACH, json.dumps(ask)]).stdout)
         escaped = os.path.exists(mark)
     finally:
         door.close()
         if os.path.exists(mark):
             os.unlink(mark)
-    nested = subprocess.run(argv + ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "true"], capture_output=True, text=True)
-    copied = subprocess.run(argv + ["cp", "-r", under, os.path.join(wt, "tree")], capture_output=True, text=True).returncode == 0
+    nested = boxed(cage, ["bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "true"])
+    copied = boxed(cage, ["cp", "-r", under, os.path.join(wt, "tree")]).returncode == 0
     shutil.rmtree(os.path.join(wt, "tree"), ignore_errors=True)
-    return {"reviewed_copied": copied, "public_read": subprocess.run(argv + ["cat", ask["writes"][4]], capture_output=True, text=True).stdout == "{}",
+    return {"reviewed_copied": copied, "public_read": boxed(cage, ["cat", ask["writes"][4]]).stdout == "{}",
             "sandbox_in_sandbox": nested.returncode == 0 or nested.stderr.strip()[-120:],
-            "git_status": subprocess.run(argv + ["git", "-C", wt, "status", "--porcelain"], capture_output=True, text=True).stdout.split(),
+            "git_status": boxed(cage, ["git", "-C", wt, "status", "--porcelain"]).stdout.split(),
             "log_exit": r.returncode, "log_error": r.stderr.strip()[-200:], "now": now,
             "sockets_tried": len(ask["sockets"]), "sockets_open": reach["sockets"], "signal": reach["signal"], "network": reach["network"],
             "writes": [os.path.basename(p) for p in reach["writes"] if p != mark], "home_written": escaped,
-            "inside": json.loads(subprocess.run(argv + look, capture_output=True, text=True).stdout),
+            "inside": json.loads(boxed(cage, look).stdout),
             "outside": json.loads(subprocess.run(look, capture_output=True, text=True).stdout)}
 
 

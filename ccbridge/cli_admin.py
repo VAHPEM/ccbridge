@@ -203,6 +203,8 @@ def linux_rows(row):
         row(level, "REQ background runs", detail)
     except Exception as e:  # noqa: BLE001 - a doctor row never breaks doctor
         row("WARN", "REQ background runs", f"could not tell: {e}")
+    from . import box_check
+    box_check.doctor_rows(config.load(), row)
     for prog, package, level, why in LINUX_PROGRAMS:
         path = shutil.which(prog) if prog else proctree.PS if _executable(proctree.PS) else None
         row("OK" if path else level, prog or "ps", path or f"not found: {why}: sudo apt install {package}")
@@ -316,6 +318,8 @@ def cmd_doctor(args):
     if not (os.environ.get("BEACON_API_KEY") or os.environ.get("BEACON_API_KEY_FILE")):
         row("INFO", "BEACON_API_KEY", "not set: beacon's lighthouse / decider / classifier fall back; "
                                      "the orchestrator answers what reaches it")
+    from . import rulepack
+    row(*rulepack.doctor_row(cfg))
     from .cli_store import doctor_rows as store_rows
     store_rows(cfg, row)
     hold_rows(cfg, row)

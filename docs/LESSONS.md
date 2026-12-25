@@ -33,6 +33,12 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Showed up:** `tests/test_term_ptyhost.py::TestPtyHost::test_exit_code_reported` failed once in a whole suite under
   load (status `('running', None)` instead of `('exited', 7)`) and passed 5 of 5 alone: a candidate for
   `tests/timing_gate/`. Not fixed in the 5-6 Dec run.
+- **Trap: a "load flake" that was a real fault (25 Dec).** A listener closed while its own thread waits in `accept()`: the
+  thread goes by the descriptor's number, so it takes the connections of the next socket that gets it. **Rule:** `shutdown`,
+  join the thread, then `close` (`tests/tools/model_bakeoff/relay.py`; the moment forced: `tests/test_load_robust_relay.py`).
+- **Trap: a gate that read a failed `ps` as "no pane above".** Under load `ps` may fail or be late. **Rule:** in a gate unknown
+  is not "none": refuse and say so (`orch_base.perhaps_above`, `tests/test_load_robust_gate.py`). A long-lived process
+  never keeps the unsure answer: `watch` asks again each round.
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.

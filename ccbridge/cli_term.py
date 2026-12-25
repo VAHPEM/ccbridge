@@ -8,8 +8,8 @@ every orchestrator command that writes state.
 `term open [--port N] [--print] [--rotate]` builds the Terminal tab's login URL (`termauth.open_url`: the board's
 `#/terminal` route, the secret in the fragment), creating the secret on first use (`--rotate`: a new one, every login
 and open terminal connection ends), prints it and opens it in the default browser unless `--print`. Inside a Claude
-Code session (CLAUDECODE) or a run board pane (`orch_base.pane_host_ancestor`) it never prints the URL (R2 A04: a
-pane's output lands in its Claude transcript / replay): it only opens the browser, and `--print` is refused. The
+Code session (CLAUDECODE) or a run board pane (`in_session`; also when it cannot tell) it never prints the URL (R2 A04:
+a pane's output lands in its Claude transcript / replay): it only opens the browser, and `--print` is refused. The
 URL is handed to `osascript` on stdin (`open location`), never in an argv: `ps` shows every process's arguments to
 every local user. Linux: `xdg-open` gets the path of a page only Ve can read that leads to the URL (`_open_linux`).
 Guarded (a worker must not get the secret).
@@ -26,7 +26,7 @@ import sys
 import tempfile
 import time
 
-from . import config, orch_base, orchestrator, proctree, termauth, termlaunch
+from . import config, orch_base, orchestrator, proctree, termauth, termlaunch, watch_round
 from .cli_base import UsageError
 
 
@@ -110,10 +110,12 @@ def term_open(args):
     hidden = in_session()
     if hidden and args.print:
         raise orchestrator.OrchestratorError("refused: `term open --print` inside a Claude Code session or a board "
-                                             "pane would put the secret into its transcript; run it in your own shell")
+                                             "pane would put the secret into its transcript; run it in your own shell "
+                                             "(there already? `ps` could not tell who asks: run it again)")
     secret = termauth.rotate() if args.rotate else termauth.ensure_secret()
     url = termauth.open_url(port, secret)
-    print("opening the Terminal tab login in the browser (URL not shown inside a Claude Code session / pane)"
+    print("opening the Terminal tab login in the browser (URL not shown inside a Claude Code session / pane, or when "
+          "`ps` cannot tell)"
           if hidden else url)
     if args.rotate:
         print("new secret: every login and open terminal ended; log in again with `ccbridge term open`")
@@ -127,8 +129,12 @@ def term_open(args):
 
 
 def in_session():
-    """True inside a Claude Code session or under a run board pane's PTY host: no secret may be printed there."""
-    return bool(os.environ.get("CLAUDECODE")) or orch_base.pane_host_ancestor() is not None
+    """True inside a Claude Code session or under a run board pane's PTY host, or when a failed look (`ps`) leaves open
+    whether one is above (`orch_base.perhaps_above`): no secret may be printed there."""
+    if os.environ.get("CLAUDECODE"):
+        return True
+    with watch_round.one():                  # one look for both questions
+        return orch_base.pane_host_ancestor() is not None or bool(orch_base.perhaps_above(lambda d: True))
 
 
 def term_logout():

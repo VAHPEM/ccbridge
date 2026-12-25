@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""What the first look at the new board showed: Machine darkens the whole shell, a plan's page has one head row,
+"""What the first look at the new board showed: the shell is dark, a plan's page has one head row,
 the locked note names no Mac and has its command with Copy."""
 import json
 import re
@@ -9,7 +9,6 @@ from chrome_page import CHROME, WEB, measure
 from eureka_page_js import PJS
 from test_web_board import NODE, read
 from test_web_eureka_tab import EJS
-from test_web_machine import PAGE as MACHINE_PAGE
 from test_web_plans_page import PlansPage
 from test_web_terminal import run_node
 
@@ -43,12 +42,10 @@ CONTRAST = """
 
 @unittest.skipIf(CHROME is None, "no Chrome")
 class Dark(unittest.TestCase):
-    def test_polish_machine_dark_rail_and_header(self):
-        dark = measure(shell_page("mach-open", CONTRAST))
-        self.assertGreaterEqual(min(dark["labels"]), 4.5, dark)
-        self.assertLess(max(dark["backs"]), 0.05, dark)
-        light = measure(shell_page("", CONTRAST))                      # headless Chrome asks for the light scheme
-        self.assertGreater(min(light["backs"]), 0.5, light)
+    def test_polish_dark_rail_and_header(self):
+        got = measure(shell_page("", CONTRAST))                        # headless Chrome asks for the light scheme
+        self.assertGreaterEqual(min(got["labels"]), 4.5, got)
+        self.assertLess(max(got["backs"]), 0.05, got)
 
     def test_polish_one_row_hides_the_shells_breadcrumb(self):
         got = measure(shell_page("", """
@@ -56,24 +53,6 @@ class Dark(unittest.TestCase):
           const before = shown(); document.getElementById("phead").append(document.createElement("div"));
           document.getElementById("out").textContent = JSON.stringify([before, shown()]);"""))
         self.assertEqual(got, [True, False])
-
-
-@unittest.skipIf(NODE is None, "node not installed")
-class DarkClass(unittest.TestCase):
-    def test_polish_machine_dark_class_only_while_the_page_is_shown(self):
-        got = run_node_machine("""
-          const seen = new Set();
-          const extra = (doc) => { doc.documentElement = { classList: { toggle: (c, on) => (on ? seen.add(c) : seen.delete(c)) } }; };
-          const t = await page(undefined, undefined, extra); const open = [...seen];
-          t.p.unmount(); return [open, [...seen]];""")
-        self.assertEqual(got, [["mach-open"], []])
-
-
-def run_node_machine(body):
-    from test_web_board import run_node as board_node
-    src = MACHINE_PAGE.replace("async function page(d, extra) {", "async function page(d, extra, onDoc) {")
-    src = src.replace("  doc.body.append(host);\n", "  doc.body.append(host);\n  if (onDoc) onDoc(doc);\n")
-    return board_node(src + body)
 
 
 @unittest.skipIf(NODE is None, "node not installed")

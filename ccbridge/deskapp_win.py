@@ -14,12 +14,16 @@ import threading
 
 from . import config, deskapp, orchestrator
 
+# the board is dark whatever the system says (web/shell.css --p-bg): so is the window before the page has loaded
+BACK = "#0a0d13"
+
 CSS = b"""
+.ccwindow { background: #0a0d13; }
 .ccbar { background: #161b22; color: #e6edf3; border-bottom: 1px solid #30363d; padding: 0 4px; }
 .ccbar button { background: transparent; color: #e6edf3; border: none; box-shadow: none; text-shadow: none;
   min-height: 24px; padding: 0 10px; border-radius: 4px; }
 .ccbar button:hover { background: #30363d; }
-.ccstatus { background: #0d1117; color: #e6edf3; }
+.ccstatus { background: #0a0d13; color: #e6edf3; }
 .ccstatus .title { font-size: 20px; font-weight: bold; }
 """
 
@@ -81,11 +85,13 @@ class App:
 
     def build(self):
         Gtk, Gdk = self.g.Gtk, self.g.Gdk
+        Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)   # title bar, buttons
         css = Gtk.CssProvider()
         css.load_from_data(CSS)
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
         Gtk.Window.set_default_icon_name(deskapp.APP_ID)
         self.win = win = Gtk.ApplicationWindow(application=self.app, title="ccbridge")
+        win.get_style_context().add_class("ccwindow")
         win.set_default_size(self.state["width"], self.state["height"])
         head = Gtk.HeaderBar(title="ccbridge", show_close_button=True)
         head.pack_start(self.button("Reload", self.reload))
@@ -146,6 +152,9 @@ class App:
         self.ctx = WebKit2.WebContext.new_with_website_data_manager(data)
         self.ctx.connect("download-started", lambda _c, d: d.cancel())
         web = WebKit2.WebView.new_with_context(self.ctx)
+        back = self.g.Gdk.RGBA()
+        back.parse(BACK)
+        web.set_background_color(back)                  # WebKit's own is white until the page paints
         web.get_settings().set_property("javascript-can-access-clipboard", True)      # the board's Copy buttons
         web.connect("decide-policy", self.on_policy)
         web.connect("mouse-target-changed", self.on_target)

@@ -26,7 +26,7 @@ import sys
 import tempfile
 import time
 
-from . import config, orch_base, orchestrator, proctree, termauth, termlaunch, watch_round
+from . import boardproof, config, orch_base, orchestrator, proctree, termauth, termlaunch, watch_round
 from .cli_base import UsageError
 
 
@@ -112,8 +112,13 @@ def term_open(args):
         raise orchestrator.OrchestratorError("refused: `term open --print` inside a Claude Code session or a board "
                                              "pane would put the secret into its transcript; run it in your own shell "
                                              "(there already? `ps` could not tell who asks: run it again)")
+    try:
+        host = boardproof.host(port, v6=True)
+    except boardproof.NotOwn as e:           # before `--rotate` too: a refusal changes nothing
+        print(e, file=sys.stderr)
+        return 1
     secret = termauth.rotate() if args.rotate else termauth.ensure_secret()
-    url = termauth.open_url(port, secret)
+    url = termauth.open_url(port, secret, host)
     print("opening the Terminal tab login in the browser (URL not shown inside a Claude Code session / pane, or when "
           "`ps` cannot tell)"
           if hidden else url)

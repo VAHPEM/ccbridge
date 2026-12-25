@@ -19,7 +19,7 @@ from unittest import mock
 from mac_only import mac_branch
 from term_helpers import ServerBase, TermBase
 
-from ccbridge import cli, cli_term, graphserver, orch_base, proctree, termauth, termsess, webterm
+from ccbridge import boardproof, cli, cli_term, graphserver, orch_base, proctree, termauth, termsess, webterm
 
 REAL_RUN = subprocess.run   # the tests below fake `subprocess.run` for the browser only, never for proctree's `ps`
 
@@ -332,6 +332,12 @@ class TestLogQuery(ServerBase):
 
 
 class TestTermOpen(TermBase):
+    def setUp(self):
+        super().setUp()                      # no board runs here: whose it is, is test_term_open_own_board's
+        p = mock.patch.object(boardproof, "host", return_value="127.0.0.1")
+        p.start()
+        self.addCleanup(p.stop)
+
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

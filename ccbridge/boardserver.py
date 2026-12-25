@@ -35,8 +35,9 @@ def server_url(cfg):
 def _headers(url):
     import urllib.error
     import urllib.request
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))     # a proxy cannot reach this loopback
     try:
-        with urllib.request.urlopen(url, timeout=2) as r:
+        with opener.open(url, timeout=2) as r:
             return r.headers
     except urllib.error.HTTPError as e:
         return e.headers

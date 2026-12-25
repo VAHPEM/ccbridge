@@ -4,7 +4,8 @@ the board server (docs/design/EUREKA.md "Pane plan").
 
 CLI side (Ve's process): `ensure_open(cfg, repo)` -> "running" | "already running": (1) `termrepos.register(real)`
 (the repo becomes a Terminal repo if it was not one), (2) `boardserver.ensure_server(cfg)` (under launchd when the
-LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC"), (3) a one-shot login minted
+LaunchAgent is loaded: the pane's host is then attributed to the board, LESSONS "TCC") and `boardproof.host` (only
+one's own board gets the login), (3) a one-shot login minted
 here (`termauth.new_login(port, secret, ttl=LOGIN_TTL)`: it evicts no browser login and, marked `fixed`, is never
 renewed), `GET /api/term/token` with its cookie, then `POST /api/term/eureka {"repo": key, "op": "open"}` with cookie, `X-CCB-Token` and the board's own
 `Origin`, (4) `termauth.revoke(value)` in a `finally`, on every path. `close(cfg, repo)` does the same with
@@ -222,16 +223,23 @@ def _real(repo):
 
 
 def _http(port, method, path, headers, body=None):
-    """-> (status, JSON doc or {}) from the board on 127.0.0.1:port; PaneError when it cannot be reached."""
+    """-> (status, JSON doc or {}) from the board on 127.0.0.1:port; PaneError when it cannot be reached. The headers
+    hold a login: once connected, and before they are sent, whose board has the port is looked at again."""
+    from . import boardproof
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=HTTP_TIMEOUT)
     try:
         data = json.dumps(body).encode() if body is not None else None
         hdrs = dict(headers, Host=f"127.0.0.1:{port}")
         if data is not None:
             hdrs.update({"Content-Type": "application/json", "Content-Length": str(len(data))})
+        c.connect()
+        if boardproof.check(port) is None:
+            raise PaneError(f"board server on port {port} ended meanwhile")
         c.request(method, path, body=data, headers=hdrs)
         r = c.getresponse()
         raw = r.read(65536)
+    except boardproof.NotOwn as e:
+        raise PaneError(str(e)) from e
     except (OSError, http.client.HTTPException) as e:
         raise PaneError(f"board server not reachable on port {port}: {type(e).__name__}: {e}") from e
     finally:
@@ -246,7 +254,7 @@ def _http(port, method, path, headers, body=None):
 def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
     """The one-shot login, GET the token, POST /api/term/eureka; the login is revoked on every path. `keep()`
     (reap's close) is asked again once the board runs, right before the POST: true -> "kept", nothing sent."""
-    from . import boardserver, termauth
+    from . import boardproof, boardserver, termauth
     try:
         _, what = boardserver.ensure_server(cfg)
     except Exception as e:  # noqa: BLE001 - any failure to start the board is "no board server"
@@ -254,6 +262,10 @@ def _post(cfg, real, op, keep=None, by=None, pid=eureka_ids.SHARED):
     if keep is not None and keep():
         return "kept"
     port = int(cfg["graph_port"])
+    try:
+        boardproof.host(port, wait=2.0)      # `ensure_server` has waited for the start
+    except boardproof.NotOwn as e:
+        raise PaneError(str(e) + (f" ({what})" if what and what != "already running" else "")) from e
     value = termauth.new_login(port, termauth.ensure_secret(), ttl=LOGIN_TTL)
     try:
         auth = {"Cookie": f"{termauth.cookie_name(port)}={value}", "Origin": f"http://127.0.0.1:{port}"}

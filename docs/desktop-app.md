@@ -17,9 +17,9 @@ and logged in to the Terminal tab. No browser takes part. On a Mac the command s
 - **Links** to other addresses open in the default browser; only the board itself loads in the window. Downloads and
   requests for camera, location or notifications are refused.
 - **The board does not answer:** the app runs `ccbridge serve` and shows "Starting the board…"; a failure shows its
-  reason and "Try again". A login is given only when the port is held by the board
-  you started: the process that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
-  Another program on the port gets none, even one that answers like the board.
+  reason and "Try again". A login is given only when the board answers and the port is held by a
+  process of your own account that `~/.ccbridge/graph-server.pid` names, checked at the start and at every "Reload".
+  Any other program gets none, even one that answers like the board.
 - **The window does not open:** run `ccbridge app` in a terminal, it prints the reason; the window's output is in
   `~/.ccbridge/app/app.log`.
 

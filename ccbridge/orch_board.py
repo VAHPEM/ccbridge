@@ -3,7 +3,7 @@
 import os
 import time
 
-from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, orch_decisions, orch_quiet,
+from . import (config, digest, eureka_sleep, eureka_store, ext, jobs, jobtokens, ledgerio, logs, orch_decisions, orch_quiet,
                orch_reqclose, orch_reqtasks, names, orch_headsup, pause, pause_step, resources, review_need, stopall, stream, tasks, watch_round)
 from .orch_base import OrchestratorError, ledger_state
 from .orch_tasks import start_task
@@ -376,7 +376,7 @@ def tick_items(cfg, window=True, only=None):
 
 
 def _tick_items(cfg, window, only=None, factory=True):
-    started, extra, held = [], [], pause.line(cfg)
+    started, extra, held = logs.intake(cfg), [], pause.line(cfg)       # store=on: the spool, the workers' lines
     pause_step.nudge(cfg)
     if factory:
         from .recover import tick_run

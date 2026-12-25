@@ -316,10 +316,11 @@ class Guard:
     def _end(self, why):
         if self._done.is_set() or self.child.poll() is not None:
             return
+        from . import box
         self.why = why
         for sig, group in ((signal.SIGINT, False), (signal.SIGTERM, True), (signal.SIGKILL, True)):
             try:
-                (os.killpg if group else os.kill)(self.child.pid, sig)
+                (os.killpg if group else os.kill)(box.pid(self.child), sig)
             except (ProcessLookupError, PermissionError):
                 return
             if self._done.wait(GRACE_S):

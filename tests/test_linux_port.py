@@ -646,14 +646,19 @@ class TestLinuxSteadyStart(Base):
 
         def table(*a):
             return {p: (1, p, st, "") for p, st, _c in jobstray.orphans(0)}
+
+        def kill_found(find):
+            now = table()
+            hit.extend(find(now))
+            return [(p, now[p][2], "") for p in find(now)]
         with mock.patch.object(jobstray, "cwds", lambda pids=(): {p: str(self.tmp / "w") for p in pids}), \
                 mock.patch.object(jobstray, "_other_job_dirs", lambda d: []), \
                 mock.patch.object(jobstray, "OWN", ()), \
                 mock.patch.object(proctree, "ps_table", table), \
-                mock.patch.object(proctree, "kill_found", lambda find: hit.extend(find(table())) or []):
+                mock.patch.object(proctree, "kill_found", kill_found):
             lines = jobkill.sweep(job, {}, why="ccbridge stop")
         self.assertNotIn("failed", " ".join(lines))
-        return hit
+        return sorted(set(hit))         # the fake process stays: every look finds it
 
     def test_linux_steady_start_stop_spares_an_older_daemon(self):
         (self.tmp / "w").mkdir()

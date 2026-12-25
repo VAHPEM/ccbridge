@@ -166,7 +166,7 @@ class TestRenameBoardTimes(AliasBase):
             return [r["msg"] for r in logread.query("claude", key)["lines"]]
 
         def log(msg, repo):
-            logs.write(msg, repo=repo, by="t")
+            logs.write(msg, repo=repo, by="t", kind="milestone")
             time.sleep(1.1)                                 # a line's time has whole seconds
         self.run_at("t-mast", self.x, mast=True)
         audit = self.runs / "t-mast" / "mast" / "audit"

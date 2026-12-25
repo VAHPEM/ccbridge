@@ -12,7 +12,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import worktree
+from . import box, config, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
@@ -135,9 +135,10 @@ def run_suite(cmd, wt, out_path, timeout, ids=None):
     rec = suite_record(wt)
     with open(out_path, "wb") as fh:
         try:
-            p = subprocess.Popen(argv, cwd=str(wt), stdin=subprocess.DEVNULL, stdout=fh, stderr=subprocess.STDOUT,
-                                 start_new_session=True)
-        except OSError as e:
+            how = {"cwd": str(wt), "stdin": subprocess.DEVNULL, "stdout": fh, "stderr": subprocess.STDOUT, "start_new_session": True}
+            cfg = config.load()
+            p = box.popen(box.suite(cfg, str(wt)), argv, **how) if box.on(cfg) else subprocess.Popen(argv, **how)
+        except (OSError, box.BoxError) as e:
             fh.write(f"suite did not start: {e}\n".encode())
             return False, []
         try:

@@ -19,6 +19,12 @@ ROOT = Path(__file__).resolve().parent.parent
 CFG = {"log_max_per_min": 60, "log_max_day_bytes": 5_000_000, "log_keep_days": 14}
 
 
+@pytest.fixture(autouse=True)
+def every_kind(monkeypatch):
+    """Day files from before store.py's step 3 hold lines of every kind: `write` makes such files here."""
+    monkeypatch.setattr(logs, "READ", logs.KINDS + (None,))
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     h = tmp_path / "home"
@@ -67,10 +73,10 @@ def fake_job(home, jid, tag, task="t9-demo"):
 def test_log_write_cli_line_modes_and_shell_by(home, repo):
     sub = repo / "sub"
     sub.mkdir()
-    r = run_cli(["log", "--level", "warn", "--source", "bench", "measured", "3.2 s"], home, sub)
+    r = run_cli(["log", "--kind", "milestone", "--level", "warn", "--source", "bench", "measured", "3.2 s"], home, sub)
     assert r.returncode == 0, r.stderr
     [ln] = lines(home, repo)
-    assert set(ln) == {"at", "repo", "level", "source", "msg", "by", "kind"} and ln["kind"] == "progress"
+    assert set(ln) == {"at", "repo", "level", "source", "msg", "by", "kind"} and ln["kind"] == "milestone"
     assert (ln["repo"], ln["level"], ln["source"], ln["msg"], ln["by"]) == (str(repo), "warn", "bench",
                                                                          "measured 3.2 s", "shell")
     datetime.datetime.fromisoformat(ln["at"])
@@ -87,36 +93,36 @@ def test_log_write_cli_worktree_maps_to_main_repo(home, repo, tmp_path):
     wt = tmp_path / "wt"
     subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(wt)], check=True)
     assert logs.resolve_repo(str(wt)) == str(repo)
-    assert run_cli(["log", "from worktree"], home, wt).returncode == 0
+    assert run_cli(["log", "--kind", "milestone", "from worktree"], home, wt).returncode == 0
     assert lines(home, repo)[0]["msg"] == "from worktree"
 
 
 def test_log_write_cli_cwd_outside_git_refuses(home, tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
-    r = run_cli(["log", "x"], home, plain)
+    r = run_cli(["log", "--kind", "milestone", "x"], home, plain)
     assert r.returncode == 2 and "--repo" in r.stderr
-    assert run_cli(["log", "--repo", str(plain), "x"], home, tmp_path).returncode == 0   # explicit folder: as is
+    assert run_cli(["log", "--kind", "milestone", "--repo", str(plain), "x"], home, tmp_path).returncode == 0   # explicit folder: as is
 
 
 def test_log_write_cli_worker_logs_but_stays_refused(home, repo):
     tag = "ab" * 16
     fake_job(home, "j-0001", tag)
     worker = {"CCBRIDGE_KILL_TAG": tag, "CLAUDECODE": "1"}
-    r = run_cli(["log", "decided X because Y"], home, repo, worker)
+    r = run_cli(["log", "--kind", "milestone", "decided X because Y"], home, repo, worker)
     assert r.returncode == 0, r.stderr
     assert lines(home, repo)[-1]["by"] == "t9-demo/j-0001"
     for cmd in (["cleanup"], ["tick"], ["graph"]):
         r = run_cli(cmd, home, repo, worker)
         assert r.returncode == 2 and "refused" in r.stderr, (cmd, r.stderr)
-    r = run_cli(["log", "x"], home, repo, {"CCBRIDGE_KILL_TAG": "cd" * 16, "BEACON_RUN": "r"})   # unknown tag
+    r = run_cli(["log", "--kind", "milestone", "x"], home, repo, {"CCBRIDGE_KILL_TAG": "cd" * 16, "BEACON_RUN": "r"})   # unknown tag
     assert r.returncode == 0 and lines(home, repo)[-1]["by"] == "worker"
 
 
 def test_log_write_cli_caller_cannot_set_by(home, repo):
     r = run_cli(["log", "--by", "pane 1", "x"], home, repo)
     assert r.returncode == 2
-    r = run_cli(["log", "x"], home, repo, {"CCBRIDGE_TERM_PANE": "repo:1", "CCBRIDGE_TERM_HOST_TAG": "ef" * 16})
+    r = run_cli(["log", "--kind", "milestone", "x"], home, repo, {"CCBRIDGE_TERM_PANE": "repo:1", "CCBRIDGE_TERM_HOST_TAG": "ef" * 16})
     assert r.returncode == 0 and lines(home, repo)[-1]["by"] == "shell"
 
 
@@ -215,7 +221,7 @@ def test_log_write_cli_cleanup_old_days(home, repo, tmp_path, monkeypatch, capsy
 def test_log_write_cli_two_writers_never_interleave(home, repo):
     (home / "config.json").write_text(json.dumps({"log_max_per_min": 1000}))
     code = ("import sys; from ccbridge import logs\n"
-            "for i in range(60): logs.write(sys.argv[1] * (100 + i), repo=sys.argv[2], by=sys.argv[1])")
+            "for i in range(60): logs.write(sys.argv[1] * (100 + i), repo=sys.argv[2], by=sys.argv[1], kind='milestone')")
     env = dict(os.environ, CCBRIDGE_HOME=str(home), PYTHONPATH=str(ROOT))
     ps = [subprocess.Popen([sys.executable, "-c", code, w, str(repo)], env=env) for w in ("A", "B", "C")]
     assert all(p.wait(timeout=120) == 0 for p in ps)
@@ -241,7 +247,7 @@ def test_log_msg_limit_201_refused_nothing_written(home, repo, capsys):
         logs.write("x" * 201, repo=str(repo), cfg=CFG, by="shell")
     assert not list((home / "logs").rglob("*.jsonl"))
     with pytest.raises(cli.UsageError):
-        cli.cmd_log(argparse.Namespace(message=["x" * 100, "y" * 101], repo=str(repo), level="info",
+        cli.cmd_log(argparse.Namespace(message=["x" * 100, "y" * 101], repo=str(repo), level="info", kind="milestone", done=None,
                                        source="claude", verbose=False))
     assert not list((home / "logs").rglob("*.jsonl"))
 

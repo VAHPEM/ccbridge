@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from . import config, jobs, localmodel
+from .orch_trailers import tilde
 
 FINAL = ("done", "abandoned")
 HELD = "held"        # created without a start (`create_task(start=False)`): no job, no queue place until `task continue`
@@ -131,7 +132,7 @@ class Task:
 
 
 def new_id_base(title):
-    return "t" + time.strftime("%m%d-%H%M%S") + "-" + jobs.slug(title, 24)
+    return "t" + time.strftime("%m%d-%H%M%S") + "-" + jobs.slug(tilde(title), 24)      # the id goes into commit messages
 
 
 def utf8_only(text, what="the folder"):

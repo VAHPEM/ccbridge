@@ -284,6 +284,7 @@ def test_refused_by_the_gate_for_another_owners_eureka(bgenv, monkeypatch):
 
 @run_sandbox
 def test_pause_logged_in_history_log_tab_and_one_watch_line_each(bgenv, monkeypatch):
+    monkeypatch.setattr("ccbridge.logs.READ", ("decision",))         # written, so that the test sees what is said
     rid = bgenv.req()
     start(bgenv, rid, "pipe", "sleep 30")
     bgenv.factory()

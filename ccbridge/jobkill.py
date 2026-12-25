@@ -27,6 +27,7 @@ import time
 from . import bootinfo, jobstray, proctree
 
 WATCH_EVERY = 3.0
+LOOKS = 20                       # a sweep's looks, at most
 
 
 def _group_mates(table, pids, spare):
@@ -66,6 +67,15 @@ def adopter():
         if os.getppid() == pid:         # else it ended meanwhile: the start time may be missing or another's
             return {"adopter": [pid, start]} if start else {}
     return {}
+
+
+def began():
+    """The runner's meta field {"runner_start": its own start as `ps` shows it}: no process of the job is older. For a sweep
+    without the runner (`jobs.stop` after it died). Linux only, where `ps` counts from a boot time cut to a whole second:
+    a process shows a start up to a second before the wall clock's, so `started_ts` would make a young daemon older
+    than its job. macOS records the wall clock's own time."""
+    from . import jobs
+    return {"runner_start": jobs.proc_start(os.getpid())} if proctree._linux() else {}
 
 
 def snapshot_tree(root, tag):
@@ -138,7 +148,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     """Kill every process of the job still alive; -> the lines logged."""
     tag = job.meta.get("kill_tag")
     dirs = [d for d in tuple(getattr(seen, "dirs", ())) + (job.meta.get("cwd"),) if d]
-    since, started = getattr(seen, "since", None), job.meta.get("started_ts")
+    since, started = getattr(seen, "since", None) or jobstray.epoch(job.meta.get("runner_start")), job.meta.get("started_ts")
     try:
         if not since and started is not None:
             # the wall clock's, while start times go by the boot's first clock (`proctree.steady`): the later of the
@@ -151,7 +161,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     if not tag and not seen and not roots:
         return []
     spare = [p for p in (job.meta.get("runner_pid"),) if p and p != os.getpid()]
-    listed, spared = [], []             # spared: for the log only (Linux, `jobstray._shed`)
+    listed, spared, killed, failed = [], [], [], []     # spared: for the log only (Linux, `jobstray._shed`)
     try:
         takes = job.meta.get("adopter")
         if job.meta.get("runner_pid") == os.getpid():       # the runner itself: who takes its orphans now
@@ -162,16 +172,47 @@ def sweep(job, seen=None, roots=(), why="job ended"):
                     job.update(**now)                       # for the sweep of `jobs.stop`, after the runner's
                 except Exception:     # noqa: BLE001 - a full disk must not cost the kill
                     pass
-        stray, listed = jobstray.strays(dirs, since, spare, tag, spared, takes)     # pol-rev5 F4
-        seen.update({p: st for p, st in stray.items() if p not in seen})
-        killed = proctree.kill_found(lambda t: find(t, tag, seen, roots, spare))
+        # Known processes and orphans (pol-rev5 F4) in one loop: a killed one can have left an orphan, and one that ended
+        # by itself inside a look can have left a child that look does not show. So a single quiet look proves nothing:
+        # two in a row end it. Only a killed one is done with; one that was found and not killed (a failed `ps`) is tried again
+        owed, quiet = {}, 0         # owed {pid: start}: found, not killed, and no `ps` since then showed it gone
+        for _ in range(LOOKS):
+            named, dead, shown = {}, {k[:2] for k in killed}, []
+
+            def look(t):
+                shown.append(True)                      # a `ps` that worked: it names every owed one still there
+                out = find(t, tag, {**seen, **owed}, roots, spare)
+                named.update({p: proctree._start(t[p]) for p in out if p in t})
+                return out
+            got = [k for k in proctree.kill_found(look) if k[:2] not in dead]
+            killed += got
+            dead |= {k[:2] for k in got}
+            spared = []
+            stray, listed = jobstray.strays(dirs, since, spare, tag, spared, takes)
+            stray = {p: st for p, st in stray.items() if (p, st) not in dead}
+            missed = {**{p: st for p, st in named.items() if (p, st) not in dead}, **stray}
+            owed = {**{p: st for p, st in owed.items() if not shown and (p, st) not in dead}, **missed}
+            quiet = 0 if got or missed else quiet + 1
+            if quiet == 2:
+                break
+        else:
+            failed = [f"kill sweep ({why}): gave up after {LOOKS} looks: processes of the job may still run"]
+        table = proctree.ps_table() if owed else None
+        still = {p: st for p, st in owed.items() if not table or proctree._start(table.get(p) or ()) == st}
+        if still:                   # however the loop ended: two looks whose `ps` failed are quiet ones too
+            failed.append(f"kill sweep ({why}): found but not killed: pid {', '.join(map(str, sorted(still)))}")
+        for p, st in still.items():
+            if p not in {x[0] for x in listed}:
+                row = (table or {}).get(p) or ()
+                listed.append((p, st, row[4] if len(row) > 4 else "?"))
     except Exception as e:      # noqa: BLE001 - a sweep never fails the stop / the job's end
-        lines = [f"kill sweep ({why}) failed: {type(e).__name__}: {e}"]
-    else:
-        lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed]
-        if not lines and not spared:
-            lines = [f"kill sweep ({why}): no process of the job left"]
-    left = listed + [x for x in spared if x not in listed]
+        failed += [f"kill sweep ({why}) failed: {type(e).__name__}: {e}"]
+    lines = [f"kill sweep ({why}): killed pid {pid} ({exe or '?'}, started {st})" for pid, st, exe in killed] + failed
+    if not lines and not spared:
+        lines = [f"kill sweep ({why}): no process of the job left"]
+    dead = {k[:2] for k in killed}                      # a last look can still show one whose kill is on its way
+    listed = [x for x in listed if tuple(x[:2]) not in dead]
+    left = listed + [x for x in spared if x not in listed and tuple(x[:2]) not in dead]
     lines += _left_lines(left, tag, getattr(job, "id", None) or "this job", why)
     if listed and hasattr(job, "update"):
         try:

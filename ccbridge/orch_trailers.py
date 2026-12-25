@@ -1,11 +1,28 @@
 # -*- coding: utf-8 -*-
 """A finish commit's message and trailers (orch_finish re-exports them): trailer dedupe, appending to a trailer
-block, the default message from the ledger's problems."""
+block, the default message from the ledger's problems, and `tilde`: no message names the home folder."""
+import os
 import re
 
 from . import stream
 
 TRAILER_RE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9-]*)[ \t]*:(.*)$")
+
+
+def tilde(text):
+    """`text` with the home folder's path (as named and resolved) written `~`: the repositories are public. A longer
+    name (`<home>2`) and another path that only holds it (`/mnt<home>`) stay; `-I<home>` and `file://<home>` do not."""
+    home = os.path.expanduser("~")
+    homes = {h.rstrip("/") for h in (home, os.path.realpath(home))} - {""}
+    if not text or not homes:
+        return text
+    found = "|".join(re.escape(h) for h in sorted(homes, key=len, reverse=True))
+
+    def sub(m):
+        pre = m.group(1)
+        other = re.search(r"\w", pre) and not re.fullmatch(r"-[A-Za-z]+", pre)
+        return m.group(0) if other else pre + "~"
+    return re.sub(r"""([^\s'"`=:,;@()\[\]{}<>|]*)(?:%s)(?![\w-]|\.[\w-])""" % found, sub, text)
 
 
 def _trailer_key(line):
@@ -51,11 +68,11 @@ def with_trailers(message, trailers):
 
 
 def _default_message(t, s, trailers):
-    lines = [t.data["title"][:72], ""]
+    lines = [tilde(t.data["title"])[:72], ""]      # shortened before any cut: a cut path would keep the name
     for p in (s or {}).get("problems", []):
-        cand = stream.one_line(p.get("candidate") or "", 160)
-        lines.append(f"- {p['id']} {stream.one_line(p['title'], 90)}: {p['status']}" + (f" ({cand})" if cand else ""))
-    lines += ["", f"ccbridge task {t.id}; beacon run {t.data.get('beacon_run')}."]
+        cand = stream.one_line(tilde(p.get("candidate") or ""), 160)
+        lines.append(f"- {p['id']} {stream.one_line(tilde(p['title']), 90)}: {p['status']}" + (f" ({cand})" if cand else ""))
+    lines += ["", f"ccbridge task {t.id}; beacon run {tilde(str(t.data.get('beacon_run')))}."]
     if trailers:
         lines += [""] + list(trailers)
     return "\n".join(lines) + "\n"

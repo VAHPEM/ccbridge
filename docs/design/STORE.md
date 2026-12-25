@@ -63,6 +63,7 @@ ever held across a subprocess, a network call or a sleep.**
 |---|---|---|---|---|---|---|
 | `logs/<repo>/<day>.jsonl` | logs | logread, overview_logs | each `ccbridge log`, append | 2.4k / 4.6k | 14 days | table `events`; a worker's line: table `jobs` (`now_text`) |
 | `logs/inbox/<job>/now.json` | (new: logs) | store_intake | each `ccbridge log` of a worker, replaces the last | - | the job's life | file: the one place a worker may write (section 3) |
+| `spool/<job>-<n>.json` | store_spool (the job's runner, from step 6 on) | store_spool, store_intake | each record of a runner; gone once its row is there | - | seconds; while the server is down | file: what waits for the server (3.1) |
 | `logs/<repo>/repo.json` | logs | logread | once per repo | 87 / 117 | for ever | table `repos` |
 | `logs/.rate.json` | logs | logs | each line, RMW | 68 | rewritten | dropped: one line per job, nothing adds up |
 | `logs/.day.json` | logs | logs | each line, RMW | 3.0k | rewritten | dropped: as above |
@@ -241,6 +242,8 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/srv/stacks/postgres/data/*`, `/srv/stacks/postgres/run/*` | (PostgreSQL; cli_store makes them) | PostgreSQL; `run/`: store | always | 67M | for ever | file: the store itself and its socket |
 | `/srv/stacks/postgres/dump/*.dump` | cli_store | a person | before each migration | - | newest 2 | file: the way back from a migration |
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
+| `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; `renew.lock` till the next boot | file: in memory, the login's copy without what renews it (section 3) |
+| `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |
 | `<repo>/*` | worktree, harness, termproject | git, Claude Code | per task | - | the repo's | file: the user's checkout |
 
@@ -257,7 +260,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
-`launchlog.py`, `_test.py`.
+`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
 `home.json`, `plans.json`, `machine.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. A checkout's wiring folder is part of the row `<repo>/*`. A name
@@ -452,6 +455,28 @@ GRANT EXECUTE ON FUNCTION prune_events(interval, int) TO factory;
 Every change of a task, job, REQ or batch state writes its `events` row **in the same transaction**; an answer, `accepted` or `rejected`
 row closes the row it answers. There is no Log tab and no `ccbridge log` line of progress: a worker's `ccbridge log` sets its job's `now_text`
 (section 3), an orchestrator's writes an event and must name its kind (`decision`, `problem`, `milestone`, `merge`, `needs-ve`).
+ccbridge's own lines become `system` events.
+
+**Until then, `store=off` (built in step 3).** Only a line somebody reads is written: `needs-ve` and `milestone` (`ccbridge overview`, its notices, the
+Map's count). `log --done` refuses: the files know no "done". What is no longer written, who read it, and where its fact is
+(tests: `store_log_quiet`). Its last reader was the Log tab, which is gone; `logread.py` stays for the Mast plugin and still shows old files:
+
+| line that stops | where the fact is |
+|---|---|
+| `ccbridge log` of kind `progress`, or without a kind | nowhere, on purpose: the job's stream and digest show what it does |
+| `ccbridge log` of kind `merge`, `decision`, `problem` | the queue's `events.log`; the task's `decisions.md`, its evidence and notes. A line typed only here is lost, and the command says "not written" |
+| plan priority, `plan adopt`, `plan handoff` | the plan's `decisions.md` and `task.json` |
+| a batch finished after a restart | the queue's `events.log` |
+| `req bg` start, pause, resume, stop, end | the REQ's history |
+| Stop all, Restart all; pause, continue, an app closed | `stopall.json`; `pause.json`, both on the board; what a detached step did: `pause-step.log` |
+| recover, panes after a restart | `boot.json`, a notification (macOS only); the network stayed down: that notification and `recover.log` |
+| Ollama's memory | `pause-models.log` |
+| an Eureka that waits | the round's line in `tick`, `eureka/sched.json` |
+| a heads-up round that failed | stderr of `tick` / `watch` (new: it was only in the log) |
+
+With `store=on` and two people (step 1b): a line's `events.person` is the one whose Linux account runs the command (`store_people.me`; nobody fits:
+refused). Open for step 5: a `needs-ve` line about a plan or task names it, so that it goes along with `give`; whether `log --done` may close
+the other person's line (now both may). The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
 
 | rule | how |
 |---|---|
@@ -761,10 +786,10 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 | passwords `H/store/<role>.pass` (0600 in a 0700 folder; never in an environment variable, argument or `config.json`), the server's socket `/srv/stacks/postgres/run/` (no TCP port exists), `H/spool/`, other tasks | not there |
 | Docker (`docker` group) and libvirt (`libvirt` group: a VM may mount the host's disk): both as good as root | not there; a job with the hold `docker` or `libvirt` gets that one socket (see the holes) |
 | the user's bus (`systemd-run --user` starts a program outside), ssh and gpg agents, `~/.ssh`, tokens in `~/.config` | not there |
-| `{tools}`, read-only | the ccbridge checkout in use, the client's folder (6.3), beacon, `~/venvs`, `~/.local/bin`, `~/.local/share/claude`, `~/.local/share/uv`, `~/.cache/ccbridge`, `~/.gitconfig`, `H/review_check/`, the reviews of its task, `H/lab/<job>/`; a review: the tree under review (below); more by config `box_tools` |
+| `{tools}`, read-only | the ccbridge checkout in use, the client's folder (6.3), beacon, `~/venvs`, `~/.local/bin`, `~/.local/lib` (packages of `pip install --user`: pytest here), `~/.local/share/claude`, `~/.local/share/uv`, `~/.cache/ccbridge`, `~/.gitconfig`, `H/review_check/`, the reviews of its task, `H/lab/<job>/`; a review: the tree under review (below); more by config `box_tools` |
 | the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `stash` do not: the orchestrator commits |
-| start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `npm`) | the box has an empty home of its own: what is written there is gone at its end |
-| `~/.claude` | read-only (settings, hooks, plugins, skills run in panes later), but writable: `projects/<its folder>/`, `session-env/`, `shell-snapshots/`, `.credentials.json` (the token is renewed); `~/.claude.json` as a copy of its own |
+| start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |
+| `~/.claude` | read-only (settings, hooks, plugins, skills run in panes later), but writable: `projects/<its folder>/`; everything else Claude Code writes there is the box's own and gone with it; `~/.claude.json` as a copy without other projects and MCP servers. **The login** (step 2, instead of a writable `.credentials.json`: Claude Code renews it by a rename, so a bound file goes stale, and a renewal in the box would use up the refresh token every pane shares): a copy with the access token alone, in memory, which the runner replaces when the real file changes; renewing stays outside |
 | other processes | `/proc/<pid>/root`, `/proc/<pid>/mem`: refused by the kernel (the box is a user namespace of its own); no signal |
 | the network | on: a worker needs it. Ports on `127.0.0.1` are in reach, so each needs a login of its own; `doctor` lists those listening |
 
@@ -788,8 +813,26 @@ lab box, 1 in the worker's; the labhand checkout is only in the lab box, the pas
 `setuid` programs (`sudo`, `crontab`) do nothing in the box (no new privileges). Processes keep their ids (no pid namespace), so
 `refuse_inside_worker` and the tree kill from outside work as today; Claude Code's own sandbox and Mast's start inside it. **Measured** with the block above,
 network on (part `isolation` of `store_bench.py`, run by `test_store_bench_quick_isolation`): not one of the listening sockets outside accepts a
-connect, only the worktree is written, a tree under review is read and copied but not written, `git status` and `ccbridge log` work, a sandbox starts inside. When step 2 has `box.py`, the bench calls it instead
-of building the box itself. **Not tried:** a real Claude Code worker in it (this task may not start one); that is the first act of step 2, with the `~/.claude` row.
+connect, only the worktree is written, a tree under review is read and copied but not written, `git status` and `ccbridge log` work, a sandbox starts inside. The bench calls `ccbridge/box.py`.
+**Tried with step 2:** `tests/tools/box_trial.py` and `box_trial_sessions.py` run the same work with the box and without, with the same result:
+
+| what | without | in the box |
+|---|---|---|
+| start of a box (median of 40) | - | about 30 ms |
+| a real worker under beacon (hooks, tools, telemetry; in the box its login was replaced while it worked), one run each | 50 s | 52 s |
+| a real review of it, with a finding | not run | 47 s |
+| that review's demo | 0.08 s | 0.12 s |
+| a verify command (54 tests) | 6.2 s | 6.2 s |
+| a REQ background run | 0.15 s | 0.16 s |
+| the whole merge suite by the queue's command, merged with `main` (5,851 core tests, 282 of the plugins) | 255 s | 190 s |
+
+The suite's times are one run each on a busy machine: they show no cost of the box, and no gain either. In the box one more test is skipped (labhand's
+checkout is in the lab box alone), and one failed that passes alone: a race in stopping a job, seen in 9 of 504 tries without the box and 15 of 504 in it.
+
+**As built, beyond the block above:** `/mnt` and `/media` are empty too; an IPC namespace of its own; the last step (`box_seal.py`) reports on a
+pipe, so a start returns only once the box stands. A REQ run keeps today's limits on top (no user namespaces, seccomp) and is not tied to its starter's
+life (`cmd &` outlives it, as today). **The store's tests in a box** need no Docker: `~/.cache/ccbridge/pg-18.7/` and the client are readable, the
+suite's server lies in the box's own `/tmp` (6.4). Until step 3 a boxed worker's `ccbridge log` line goes to its own empty home and is lost.
 
 | who | reaches the store | may write | held by |
 |---|---|---|---|
@@ -802,9 +845,10 @@ of building the box itself. **Not tried:** a real Claude Code worker in it (this
 
 **Intake.** The board server each second, else `tick`, `watch` or any command of the trusted side, reads each inbox: a plain file only
 (`O_NOFOLLOW`, no FIFO: a worker could point the name at a password), at most 1 kB, control characters out. The **folder** names the job, never
-the content. It sets `jobs.now_text` and `now_at` (the file's time, never later than now) of that live job, no event; a repeat changes nothing. A
+the content. It sets `jobs.now_text` and `now_at` (the file's change time, which no program can set; never later than now) of that live job, no event; a repeat changes nothing. A
 worker's words (`now_text`; `events` with `trust='worker'`: questions, proposals, findings from the ledger) are marked on the board, close no
-question, change no state, and no code reads them as an instruction.
+question, change no state, and no code reads them as an instruction. A worker's `log --kind needs-ve` is only its `now` too: the command says so and
+names beacon's `ask`, and with `store=on` the worker's contract says it as well. An ended job's inbox goes, folders in it included.
 
 **Inside the database:** `factory` cannot change history (no UPDATE or DELETE on `events`, `notes`, `texts`, `decisions`, `messages`),
 `factory_read` cannot see `spool_key`, a product's role cannot connect to `factory`, nobody but `postgres` is a superuser and that role
@@ -827,9 +871,9 @@ is reachable only inside the container (`docker exec -u postgres`, for the night
 
 | who | what happens |
 |---|---|
-| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits |
+| job runner, end of a job | first writes `H/spool/<job>-<n>.json` (temp file, `fsync`, rename), signed with HMAC-SHA256 by the job's `spool_key`, which it got at the start and keeps in memory; then the row; then it deletes the file. Without a server the file waits. The file cannot be written (disk full): the row is written all the same; only when that fails too the runner gets the error. If the server went away while saving, the row may be there all the same: step 6 looks at the row before it repeats such a `save` (a repeat is a new record) |
 | a worker's result, its `now` line, a hook's event | already files (`jobs/<id>/`, `logs/inbox/<job>/`): they wait |
-| who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown. **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
+| who takes the spool in | the board server each second, else any command of the trusted side; each file one transaction, `ref` unique: a repeat adds nothing, a wrong signature is refused and shown once (20 new ones per round, the rest in the next rounds). **A signed end beats `lost`**: it replaces that state and its result, also late; a newer job of the task goes on, and the orchestrator gets a `problem` event that both exist |
 | orchestrator commands, a job's start | wait 5 s, then exit 1 and change nothing: `the store is down (no socket at ...). Start it: docker compose -f /srv/stacks/postgres/compose.yaml up -d` |
 | board | keeps the last view with its time and the same sentence in a red bar; tries every second |
 | merge runner | pauses between steps; a merge done in git but not in the table is found again by its commit trailer, never repeated |

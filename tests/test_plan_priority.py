@@ -32,7 +32,7 @@ class PlanPriorityTest(PlanLinkBase):
         p = self.prio(plan, "urgent", "--ve-words", WORDS, check=False)
         self.assertEqual(p.returncode, 2)
 
-    def test_plan_priority_recorded_in_dossier_decisions_and_log(self):
+    def test_plan_priority_recorded_in_dossier_and_decisions(self):
         plan, _ = self.plan()
         p = self.prio(plan, "high", "--ve-words", WORDS)
         self.assertIn("priority high (was normal)", p.stdout)
@@ -44,8 +44,7 @@ class PlanPriorityTest(PlanLinkBase):
         self.assertIn("actor: orchestrator", dec)
         self.assertIn("priority normal -> high", dec)
         self.assertIn(WORDS, dec)
-        logged = "".join(f.read_text() for f in (self.home / "logs").rglob("*") if f.is_file())
-        self.assertIn(f"plan {plan.id}: priority normal -> high", logged)
+        self.assertFalse((self.home / "logs").exists())             # nobody read that line: decisions.md holds the record
         self.prio(plan, "low", "--ve-words", WORDS)
         self.assertEqual(tasks.resolve(plan.id).data["priority"], "low")
         self.assertIn("priority high -> low", plan.read("decisions.md"))

@@ -247,7 +247,7 @@ def _plan_graph(rid, root, path):
         hit = _dec_cache.get(rid)
     ids = hit["reqs"] if hit and hit["dec"] == dec else (_req_ids(t) if dec else ())
     key = (gst, dec, _stat_key(t.p("checklist.md")), is_open,
-           tuple(_stat_key(eureka_store.req_dir(i) / "req.json") for i in ids))
+           eureka_store.stamps(ids) if tasks.on() else tuple(_stat_key(eureka_store.req_dir(i) / "req.json") for i in ids))
     if hit and hit["key"] == key:
         return hit["body"]
     with open(path, "rb") as fh:

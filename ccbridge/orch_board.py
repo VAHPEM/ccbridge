@@ -196,7 +196,7 @@ def _req_mark(rid, state):
 
 def _req_states():
     """{REQ id: state}; no goal / REQ ever: nothing is read or created."""
-    if not (config.home() / "eureka").is_dir():
+    if not eureka_store.here():
         return {}
     return {r["id"]: r.get("state") for r in eureka_store.all_reqs()}
 

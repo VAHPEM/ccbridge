@@ -11,7 +11,7 @@ import os
 import shutil
 import time
 
-from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, worktree
+from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, tasks, watch_round, worktree
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -113,6 +113,7 @@ def _caps(given, sessions, usd, cut=(0, 0.0)) -> tuple:
     return int(num("budget_sessions", int, sessions)) + cut[0], f"{usd:.2f}".rstrip("0").rstrip(".")
 
 
+@watch_round.anew()         # it decides under the start lock: REQ, tasks and jobs as they are now, never from the round around it
 def start_caps(t, d) -> tuple:
     """Beacon's caps for a `--req` task's run at a job start (under the start lock): the run's own use plus what the
     REQ has left, less what its other running `--req` tasks may still spend (the caps they were handed), at most the
@@ -228,6 +229,7 @@ def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
             link_task(rid, t.id)
 
 
+@watch_round.anew()         # as `start_caps`
 def start_refusal(d: dict):
     """Why this task may not start now, or None (called under the start lock: no Eureka lock; writes only
     `mark_lost`'s notes)."""

@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from datetime import datetime
 
-from . import config, eureka_ids, eureka_release, eureka_sleep, jobs
+from . import config, eureka_ids, eureka_release, eureka_sleep, jobs, tasks
 
 MAX_DEFAULT = 6                      # Ve: "6 (= số pane)"; also the ceiling of `eureka_max`
 OPEN_PER_ROUND = 2                   # opens a round at most: a tick never spends minutes opening
@@ -57,6 +57,9 @@ def lock():
 # --- reading ---------------------------------------------------------------------------------------------------
 def _reqs():
     """Every readable req.json with a string id and repo (malformed files skipped)."""
+    if tasks.on():
+        from . import eureka_store
+        return [r for r in eureka_store.all_reqs() if isinstance(r.get("repo"), str)]
     base, out = config.home() / "eureka" / "reqs", []
     try:
         names = sorted(os.listdir(base))

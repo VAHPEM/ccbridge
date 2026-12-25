@@ -181,7 +181,7 @@ class Work:
                     self.jobs.setdefault(top, []).append((name, m.get("status")))
         self.no_reqs = None                            # why the REQs could not be read: `of` is unknown then
         try:
-            if (config.home() / "eureka").is_dir():
+            if eureka_store.here():
                 for r in eureka_store.all_reqs(dirs_only=True):
                     self.reqs.setdefault(self._id(webruns.repo_now(r, renames).get("repo")), []).append(r)
         except Exception as e:  # noqa: BLE001 - the tasks' and jobs' counts go on

@@ -151,7 +151,7 @@ class Flows(FlowBase):
         rid = self.ok(*argv, "--question", "Is new  faster?").split()[0]
         out = self.ok(*argv, "--question", "is NEW faster? ")
         self.assertTrue(out.startswith(f"existing {rid}"), out)
-        self.assertEqual(len(list((store.root() / "reqs").iterdir())), 1)
+        self.assertEqual(len(store.all_reqs()), 1)
         self.assertEqual(set(self.panes), {self.real})                 # one pane (the hook is idempotent)
         self.ok("req", "cancel", rid, "--why", "asked the wrong way")
         rid2 = self.ok(*argv, "--question", "Is new faster?").split()[0]
@@ -162,7 +162,7 @@ class Flows(FlowBase):
         self.req_task(rid)
         with self.as_eureka():
             out = self.ok("eureka", "analyze", rid, "--runs", self.file("runs.jsonl", runs_text(0)))
-            a = json.loads((store.req_dir(rid) / "analysis.json").read_text())
+            a = json.loads(store.text(rid, "analysis.json"))
             self.assertTrue(a["aa"])
             self.assertIn(a["suggested_verdict"], ("inconclusive", "reject"))
             self.refused("req", "result", rid, "--verdict", "adopt", "--file", self.file("r.md", "adopt?"))
@@ -237,7 +237,7 @@ class Flows(FlowBase):
         err = self.refused("req", "new", "--repo", self.repo, "--title", "t", "--kind", "discovery", "--question", "what?",
                            "--decision", "d", "--goal", "G-1")
         self.assertIn("exit build", err)
-        self.assertFalse((store.root() / "reqs").is_dir() and list((store.root() / "reqs").iterdir()))
+        self.assertEqual(store.all_reqs(), [])
         self.assertEqual(self.panes, [])
         g = [ln for ln in watch_lines() if "goal_locked" in ln]
         self.assertEqual(len(g), 1)

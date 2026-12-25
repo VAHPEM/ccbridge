@@ -162,7 +162,7 @@ def test_req_new_experiment_rules(env, capsys):
     assert run(capsys, *base, "--from-task", t, "--default", "keep", "--budget-usd", "-1")[0] == 2
     assert run(capsys, *base, "--from-task", t, "--default", "keep", "--blocks", "nosuch")[0] == 2
     assert run(capsys, "req", "new", "--repo", str(env.tmp), *base[4:], "--from-task", t, "--default", "k")[0] == 2
-    assert not (store.root() / "reqs").exists() or not list((store.root() / "reqs").iterdir())
+    assert store.all_reqs() == []
     code, out, _ = run(capsys, *base, "--from-task", t, "--default", "keep", "--base", env.first[:10],
                        "--budget-sessions", "2", "--budget-usd", "3.5", "--blocks", t)
     assert code == 0 and out.startswith("REQ-1 created (submitted)")
@@ -178,7 +178,7 @@ def test_req_new_duplicate_key_is_idempotent(env, capsys):
     assert run(capsys, *base, "--question", "Is  new faster?")[0] == 0
     code, out, _ = run(capsys, *base, "--question", "is new   FASTER? ")
     assert code == 0 and out.splitlines() == ["existing REQ-1 (submitted)", "Eureka pane of repo: running"]
-    assert sorted(p.name for p in (store.root() / "reqs").iterdir()) == ["REQ-1"]
+    assert [r["id"] for r in store.all_reqs()] == ["REQ-1"]
     assert env.panes == [env.real, env.real]                     # the pane is ensured each time (idempotent there)
     assert run(capsys, "req", "cancel", "REQ-1", "--why", "changed my mind")[0] == 0
     code, out, _ = run(capsys, *base, "--question", "Is new faster?")
@@ -250,7 +250,7 @@ def test_req_rule_locks_once(env, capsys):
     assert code == 0 and out.strip() == f"rule of {rid} locked (sha256 {store.sha256_text(text)})"
     d = store.read_req(rid)
     assert d["state"] == "working" and d["history"][-1]["why"] == "rule locked"     # rule implies take
-    assert oct(os.stat(store.req_dir(rid) / "rule.json").st_mode & 0o777) == "0o444"
+    assert store.on() or oct(os.stat(store.req_dir(rid) / "rule.json").st_mode & 0o777) == "0o444"
     code, _, err = run(capsys, "req", "rule", rid, "--file", _file(env, "rule.json", text))
     assert code == 2 and "already locked" in err
     run(capsys, "req", "cancel", rid, "--why", "stop it")
@@ -285,15 +285,15 @@ def test_eureka_analyze(env, capsys, monkeypatch):
         raise ValueError("line 2: not JSON")
     monkeypatch.setattr(orch_reqs, "_analyze", malformed)
     code, _, err = run(capsys, "eureka", "analyze", rid, "--runs", runs)
-    assert code == 2 and "line 2" in err and not (store.req_dir(rid) / "analysis.json").exists()
+    assert code == 2 and "line 2" in err and store.text(rid, "analysis.json") is None
     monkeypatch.setattr(orch_reqs, "_analyze", lambda rule, text: dict(env.analysis, seen=rule))
     code, out, _ = run(capsys, "eureka", "analyze", rid, "--runs", runs)
     assert code == 0 and out.splitlines()[-1] == "suggested_verdict: adopt"
-    a = json.loads((store.req_dir(rid) / "analysis.json").read_text())
+    a = json.loads(store.text(rid, "analysis.json"))
     d = store.read_req(rid)
     assert a["rule_sha256"] == d["rule_sha256"] and a["seen"] == RULE
     assert a["runs_sha256"] == store.sha256_text(runs.read_text())
-    assert d["analysis_sha256"] == store.sha256_file(store.req_dir(rid) / "analysis.json")
+    assert d["analysis_sha256"] == store.sha256_text(store.text(rid, "analysis.json").decode())
     assert json.loads(run(capsys, "eureka", "analyze", rid, "--runs", runs, "--json")[1])["best_arm"] == "new"
 
 
@@ -309,14 +309,13 @@ def test_req_result_refusals_and_override(env, capsys):
     runs = _file(env, "runs.jsonl", "{}\n")
     run(capsys, "eureka", "analyze", rid, "--runs", runs)
     # an analysis made against another rule (sha recorded consistently, so only the rule sha differs)
-    ap = store.req_dir(rid) / "analysis.json"
-    good = ap.read_text()
+    good = store.text(rid, "analysis.json").decode()
     other = json.dumps(dict(json.loads(good), rule_sha256="0" * 64))
-    store.update_req(rid, lambda d: (store.write_file(ap, other), d.update(analysis_sha256=store.sha256_text(other))))
+    store.update_req(rid, lambda d: (store.put_text(rid, "analysis.json", other), d.update(analysis_sha256=store.sha256_text(other))))
     code, _, err = run(capsys, *res, "adopt")
     assert code == 2 and "another rule" in err
     run(capsys, "eureka", "analyze", rid, "--runs", runs)
-    ap.write_text(good.replace("adopt", "reject"))                         # edited behind the store's back
+    store.update_req(rid, lambda d: store.put_text(rid, "analysis.json", good.replace("adopt", "reject")))      # edited behind the store's back
     assert "does not match" in run(capsys, *res, "reject")[2]
     run(capsys, "eureka", "analyze", rid, "--runs", runs)
     code, _, err = run(capsys, *res, "reject")
@@ -325,14 +324,14 @@ def test_req_result_refusals_and_override(env, capsys):
     assert run(capsys, *res, "reject", "--why", "long enough reason")[0] == 2  # --why without --override
     code, _, err = run(capsys, *res, "reject", "--override", "--why", "short")
     assert code == 2 and "at least" in err
-    assert store.read_req(rid)["state"] == "working" and not (store.req_dir(rid) / "result.md").exists()
+    assert store.read_req(rid)["state"] == "working" and store.text(rid, "result.md") is None
     rj = _file(env, "result.json", {"verdict": "reject", "summary": "s", "predictions": []})
     code, out, _ = run(capsys, *res, "reject", "--override", "--why", "guardrail noise seen", "--json", rj)
     assert code == 0 and out.strip() == f"{rid} completed verdict reject (override)"
     d = store.read_req(rid)
     assert d["override"] == {"why": "guardrail noise seen", "suggested": "adopt"} and d["verdict"] == "reject"
-    assert (store.req_dir(rid) / "result.md").read_text() == "new is faster"
-    assert json.loads((store.req_dir(rid) / "result.json").read_text())["verdict"] == "reject"
+    assert store.text(rid, "result.md") == b"new is faster"
+    assert json.loads(store.text(rid, "result.json"))["verdict"] == "reject"
     assert run(capsys, *res, "reject")[0] == 2                                # completed is final
 
 
@@ -417,7 +416,7 @@ def test_req_ack_once(env, capsys):
     code, _, err = run(capsys, "req", "ack", rid, "--none", "--why", "again")
     assert code == 2 and f"already acked {ack['at']}: task {t}: acting on it" in err
     assert store.read_req(rid)["ack"] == ack
-    assert f"req ack {rid}" in tasks.resolve(t).p("decisions.md").read_text()
+    assert f"req ack {rid}" in tasks.resolve(t).read("decisions.md")
     rid2 = _experiment(env, capsys, "other")
     run(capsys, "req", "fail", rid2, "--why", "x")
     assert run(capsys, "req", "ack", rid2, "--none", "--why", "nothing to do")[1].strip() == f"{rid2} acked: none: " \
@@ -435,7 +434,7 @@ def test_req_observe(env, capsys):
     t = _task(env)
     assert run(capsys, *obs, "--task", t)[0] == 0
     assert run(capsys, *obs[:-1], "nan")[0] == 2
-    lines = (store.req_dir(rid) / "observations.jsonl").read_text().splitlines()
+    lines = store.shown_text(rid, "observations.jsonl").splitlines()
     assert len(lines) == 1 and json.loads(lines[0])["value"] == 12.5 and json.loads(lines[0])["task"] == t
 
 
@@ -450,7 +449,7 @@ def test_req_list_and_show(env, capsys):
     assert run(capsys, "req", "list", "--repo", str(env.tmp))[1].strip() == "no REQs"
     assert len(json.loads(run(capsys, "req", "list", "--json")[1])) == 2
     code, out, _ = run(capsys, "req", "show", rid)
-    assert code == 0 and f"{rid} submitted · experiment · {env.real}" in out and "files: req.json" in out
+    assert code == 0 and f"{rid} submitted · experiment · {env.real}" in out and ("files: req.json" in out or store.on())
     assert json.loads(run(capsys, "req", "show", rid, "--json")[1])["key"] == store.read_req(rid)["key"]
     assert run(capsys, "req", "show", "REQ-42")[0] == 2
 
@@ -516,7 +515,7 @@ def test_goal_exit_cli_required_and_discovery_needs_research(env, capsys):
     code, _, err = run(capsys, "req", "new", "--repo", env.repo, "--title", "t", "--kind", "discovery", "--question", "What?",
                        "--decision", "d?", "--goal", "G-1")
     assert code == 2 and "--exit research" in err
-    assert not list((store.root() / "reqs").glob("REQ-*")) and env.panes == []
+    assert store.all_reqs() == [] and env.panes == []
 
 
 # --- Round 2: rule method judgment / stats 'continue' -----------------------------------------------

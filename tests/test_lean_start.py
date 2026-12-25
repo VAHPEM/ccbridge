@@ -19,6 +19,8 @@ SYNC = {"syncClaudeAiSkills": False, "syncClaudeAiPlugins": False}
 WORKER = dict(SYNC, disableBundledSkills=True)
 TOOLS = ("Workflow,NotebookEdit,CronCreate,CronDelete,CronList,ScheduleWakeup,PushNotification,RemoteTrigger,SavePlugin,"
          "ListAgents,EnterWorktree,ExitWorktree,ListMcpResourcesTool,ReadMcpResourceTool,ReadMcpResourceDirTool")
+PANE_TOOLS = ("Workflow,NotebookEdit,CronCreate,CronDelete,CronList,ScheduleWakeup,RemoteTrigger,SavePlugin,EnterWorktree,"
+              "ExitWorktree,PushNotification")
 FAKE = Path(__file__).resolve().parent / "fake_beacon"
 
 
@@ -66,10 +68,20 @@ class LeanStart(Base):
         for kept in ("SendMessage", "Monitor", "Agent", "WebSearch", "TaskStop"):
             self.assertNotIn(kept, TOOLS.split(","))
 
-    def test_lean_start_panes_get_only_the_two_sync_settings(self):
-        for role, argv in self.panes().items():
-            self.assertEqual(lean_keys(argv), SYNC, role)
-            self.assertEqual(value(argv, "--disallowedTools"), None if role == "orchestrator" else "AskUserQuestion", role)
+    def test_lean_start_panes_get_the_pane_set(self):
+        cfg, repo = config.load(), str(self.proj)
+        with mock.patch.object(termlaunch, "session_for", return_value=("0" * 36, False)):
+            panes = {n: termlaunch.pane_command(repo, n)["argv"] for n in range(1, 7)}
+            panes["eureka"] = eureka_launch.command(repo, cfg)
+        for pane, argv in panes.items():
+            self.assertEqual(lean_keys(argv), WORKER, pane)
+            own = "AskUserQuestion," if pane == "eureka" else ""
+            self.assertEqual(value(argv, "--disallowedTools"), own + PANE_TOOLS, pane)
+            self.assertEqual(argv.count("--disallowedTools"), 1, pane)
+            self.assertTrue(argv[argv.index("--disallowedTools") + 2].startswith("--"), pane)    # the flag takes many
+            self.assertIn("--chrome" if pane != "eureka" else "--append-system-prompt", argv, pane)
+        for kept in ("SendMessage", "Monitor", "Agent", "WebSearch", "WebFetch", "TaskStop", "AskUserQuestion"):
+            self.assertNotIn(kept, PANE_TOOLS.split(","))
 
     def test_lean_start_off_adds_nothing(self):
         self.lean(False)
@@ -78,6 +90,7 @@ class LeanStart(Base):
             self.assertNotIn("--disallowedTools", argv)
         for role, argv in self.panes().items():
             self.assertEqual(lean_keys(argv), {}, role)
+            self.assertEqual(value(argv, "--disallowedTools"), None if role == "orchestrator" else "AskUserQuestion", role)
 
     def test_lean_start_no_guard_is_weaker_per_role(self):
         def starts():
@@ -98,10 +111,10 @@ class LeanStart(Base):
             self.assertEqual({k: v for k, v in new_s.items() if k not in WORKER}, old_s, role)
             self.assertEqual(value(argv, "--permission-mode"), "auto", role)
             # nothing else of the command differs: only the settings' text and the denied tools
-            if "--disallowedTools" in argv and "--disallowedTools" not in old:
-                i = argv.index("--disallowedTools")
-                del argv[i:i + 2]
             for a in (argv, old):
+                if "--disallowedTools" in a:
+                    i = a.index("--disallowedTools")
+                    del a[i:i + 2]
                 a[a.index("--settings") + 1] = "S"
             self.assertEqual(argv, old, role)
 

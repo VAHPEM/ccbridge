@@ -3,7 +3,7 @@
 `e:<owner>`: `eureka_ids`, `owner` below): an interactive CLI session, the Eureka orchestrator (EUREKA.md "Pane plan").
 
 argv = [claude, "--permission-mode", "auto", "--disallowedTools", "AskUserQuestion" (it asks only its orchestrator, with
-`req ask`), "--settings", <settings()>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
+`req ask`; with `lean_starts` also `leanstart.PANE_TOOLS`, in the same option), "--settings", <settings()>, "--append-system-prompt", build_prompt(repo, cfg), "--session-id", <a fresh uuid: termlaunch.session_for(repo, pid,
 fresh=True)>: one conversation per owner, initial_prompt(repo)]. The initial prompt is the positional argument
 (interactive mode starts with it), so the page never types into the pane. No `--resume` (every open is a new conversation: the state lives in the
 REQs), no `--chrome`, no `--model`.
@@ -115,7 +115,8 @@ def command(repo, cfg=None, resume=False, first=None, owner=None):
     notes_dir(termlaunch.repo_name(repo)).mkdir(parents=True, exist_ok=True)
     sid, stored = termlaunch.session_for(repo, eureka_ids.of_owner(owner), fresh=not resume)   # its own conversation
     head = [find_claude(cfg), "--permission-mode", termlaunch.PERMISSION_MODE,
-            "--disallowedTools", termlaunch.NO_TOOLS,          # it asks its orchestrator (`req ask`), never Ve
+            # NO_TOOLS: it asks its orchestrator (`req ask`), never Ve; plus what an orchestrator never uses
+            *leanstart.pane_args("eureka", [termlaunch.NO_TOOLS], cfg),
             "--settings", json.dumps(settings(cfg), separators=(",", ":")),
             "--append-system-prompt", build_prompt(repo, cfg, owner)]
     if resume and stored:

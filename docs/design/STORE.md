@@ -48,6 +48,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `jobs/<id>/stream.jsonl` | runner | digest, view, webusage | every model turn, append | 122k | for ever | file: a worker's transcript |
 | `jobs/<id>/stderr.log` | runner | digest, board | append | 0 / 523 | for ever | file: raw output of a child |
 | `jobs/<id>/watch.out` | runner | view, board | append | 422 / 645 | for ever | file: raw output of a child |
+| `jobs/<id>/out/<n>.txt` | cli_read, helper_read | the worker, by the path it was told | each `ccbridge read -- CMD`, append | at most 50 MB | newest 50 a job | file: raw output of a child |
 | `jobs/<id>/runner.log` | jobs, jobkill | board, digest | append | 77 / 18k | for ever | file: must work when the store does not |
 | `jobs/<id>/setup.log` | orch_base | errors shown by `task` | append | 4.4k / 5.3k | for ever | file: raw output of git and beacon |
 | `jobs/<id>/window.log` | windows | cleanup | macOS only | - | for ever | dropped: an event when closing fails |
@@ -271,7 +272,7 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
-`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`,
+`launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`, `managed-settings.json` (Claude Code's; only read),
 `harness.py`, `env.json` (`<repo>/tests/container/`, a person's; only read). `testenv_files.py`'s patterns of names, for what a snapshot leaves
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,

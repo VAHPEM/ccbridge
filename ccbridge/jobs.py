@@ -7,7 +7,7 @@ One job = one detached runner process = one `claude -p` invocation (kind "claude
     meta.json       what was asked: kind, cwd, title, session, mode, command (CLI at creation, then runner)
     meta.lock       the flock every read-modify-write of meta.json holds (`Job.update`)
     brief.md        the prompt sent to Claude Code (kind claude) / checklist.md (kind beacon)
-    runner.pid      pid of the runner (written once at the start, read by everyone)
+    runner.pid      pid of the runner (written once at the start, read by everyone); runner.lock: held while it lives
     child.pid       pid of claude / beacon watch (written once by the runner)
     stream.jsonl    Claude Code's stream-json output, line by line (kind claude)
     watch.out       beacon watch's stdout (kind beacon)

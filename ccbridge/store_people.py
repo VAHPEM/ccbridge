@@ -1,0 +1,290 @@
+# -*- coding: utf-8 -*-
+"""People in the store (docs/design/STORE.md 2, 2.2 and 3.2): whose a plan, a task, a job and a repository is, who sees it, who may
+change or start it, each one's worker slots, the claim of a queued job and a plan that changes hands.
+
+There is one person until somebody adds a second: `people` has the row `ve`, the columns `person` default to it, and nothing here has
+to be called for that one to work. Every function takes an open transaction `tx` (`store.writer(...).transaction()`, for `people`,
+`me`, `sees` and the two `check_*` a reader's too), so the caller writes its own rows and events in the same one; a refusal is a
+`StoreError` and rolls all of it back. `person`, `by` and `to` are ids of `people`.
+The private repositories are order, not secrecy: both people are administrators."""
+import os
+import pwd
+
+from . import logs, orch_base, orch_ident, store
+
+# take a queued job, if a slot of its person's share or an idle one is free and nobody holds what it wants (2.2)
+CLAIM = r"""
+SELECT pg_advisory_xact_lock(hashtextextended('slots', 0));
+WITH free AS (SELECT * FROM jobs j WHERE state = 'queued' AND NOT EXISTS (SELECT 1 FROM holds h WHERE h.resource = ANY (j.wants))
+     AND NOT EXISTS (SELECT 1 FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) WHERE t.id = j.task_id AND r.person <> j.person)),
+ share AS (
+  SELECT p.id, p.slots, (SELECT count(*) FROM jobs j WHERE j.person = p.id AND j.state <> 'queued' AND j.ended IS NULL) AS used,
+         (SELECT count(*) FROM free f WHERE f.person = p.id AND p.seen > now() - interval '1 minute') AS waiting FROM people p),
+ room AS (SELECT sum(slots) - sum(used) AS n,
+                 coalesce(sum(least(waiting, greatest(slots - used, 0))) FILTER (WHERE id <> %(person)s), 0) AS kept FROM share),
+ next AS (
+  SELECT j.id, j.wants FROM jobs j JOIN share s ON s.id = j.person CROSS JOIN room r
+   WHERE j.id = %(id)s AND j.person = %(person)s AND j.id IN (SELECT id FROM free)
+     AND r.n > CASE WHEN s.used < s.slots THEN 0 ELSE r.kept END
+     FOR UPDATE OF j SKIP LOCKED),
+ held AS (INSERT INTO holds (resource, job_id) SELECT unnest(wants), id FROM next)
+UPDATE jobs SET state = 'starting', claimed = now(), version = version + 1 FROM next WHERE jobs.id = next.id RETURNING jobs.id;
+"""
+# a plan with its open tasks, their reviews and what is queued for them; what is over or runs stays (2)
+GIVE = r"""
+WITH mine AS (UPDATE tasks SET person = %(to)s, version = version + 1, updated = now()
+               WHERE (id = %(plan)s OR plan_id = %(plan)s OR review_of IN (SELECT id FROM tasks WHERE plan_id = %(plan)s))
+                 AND ended IS NULL AND person <> %(to)s RETURNING id)
+UPDATE jobs SET person = %(to)s, version = version + 1 FROM mine WHERE jobs.task_id = mine.id AND jobs.state = 'queued';
+"""
+
+
+# --- who ---------------------------------------------------------------------------------------------------------------
+def people(tx):
+    """The rows of `people` [{"id", "name", "account", "state", "slots", "seen"}], the first one first."""
+    return tx.all("SELECT id, name, account, state, slots, seen FROM people ORDER BY id <> 've', id")
+
+
+def me(tx):
+    """The id of the person this process works for: the only one there is, or the one whose Linux account runs it."""
+    active = [p for p in people(tx) if p["state"] == "active"]
+    if len(active) == 1 and active[0]["account"] is None:
+        return active[0]["id"]
+    try:
+        login = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        login = str(os.getuid())
+    for p in active:
+        if p["account"] == login:
+            return p["id"]
+    raise store.StoreError(f"the Linux account {login} is no active person of this store: nothing was changed")
+
+
+def person(tx, pid):
+    """The row of an active person; StoreError names those there are."""
+    rows = {p["id"]: p for p in people(tx) if p["state"] == "active"}
+    if pid not in rows:
+        raise store.StoreError(f"nobody here is {pid}; there is {', '.join(rows)}: nothing was changed")
+    return rows[pid]
+
+
+def writer(what):
+    """(a writer, the caller's id) for a command about `what`; refused in a worker and while the store is off."""
+    orch_base.refuse_inside_worker()
+    if not store.enabled():
+        raise orch_base.OrchestratorError(f"the store is off (config store=off), {what} are kept only in it: nothing was changed")
+    with store.reader() as r:
+        who = me(r)
+    return store.writer(_actor(who)), who
+
+
+def _actor(who):
+    name = orch_ident.identity()
+    return who if name == orch_ident.UNKNOWN else name
+
+
+def _note(tx, by, text, **more):
+    """The `decision` event of a change: worded here, by the person or by an orchestrator for him."""
+    tx.event("decision", "ve" if tx._actor == by else "orchestrator", text[:500], person=by, **more)
+
+
+# --- who sees and changes what -----------------------------------------------------------------------------------------
+def sees_sql(column):
+    """The condition for a list's WHERE: `column` (a `repo`) is no private repository of somebody else than %(person)s."""
+    return f"NOT EXISTS (SELECT 1 FROM repos seen WHERE {column} IN (seen.key, seen.path) AND seen.person <> %(person)s)"
+
+
+def sees(tx, person, repo):
+    """Whether `repo` (key or path) is on this person's lists: shared, his own, or not known to be anybody's."""
+    return tx.one(f"SELECT {sees_sql('%(repo)s')} AS yes", {"repo": repo, "person": person})["yes"]
+
+
+def _task(tx, task_id):
+    row = tx.one("SELECT t.id, t.kind, t.repo, t.plan_id, t.person, t.ended, p.name FROM tasks t JOIN people p ON p.id = t.person "
+                 "WHERE t.id = %(id)s", {"id": task_id})
+    if row is None:
+        raise LookupError(f"no task or plan {task_id} in the store")
+    return row
+
+
+def check_change(tx, person, task_id):
+    """Refuse a change (answer, note, accept, merge ...) of a task or plan in another's private repository. In a shared one both
+    may, whoever's it is. -> the task's row {"id", "kind", "repo", "plan_id", "person", "ended", "name"}."""
+    row = _task(tx, task_id)
+    if row["repo"] is not None and not sees(tx, person, row["repo"]):
+        raise store.StoreError(f"{task_id} is in a private repository of somebody else: nothing was changed")
+    return row
+
+
+def check_start(tx, person, task_id):
+    """`check_change`, and the task is one's own: a job runs on the Claude plan of the task's person."""
+    row = check_change(tx, person, task_id)
+    if row["person"] != person:
+        raise store.StoreError(f"{task_id} is {row['name']}'s: a job starts only for a plan of one's own, take the plan over first")
+    return row
+
+
+# --- worker slots and the claim ----------------------------------------------------------------------------------------
+def claim(tx, job_id, person):
+    """Take a queued job for its person's runner: True, and it is `starting` with its holds. False: not now (no slot, a hold is
+    taken, it is gone or somebody else's). `store.Duplicate`: another claim or a job in the same tree was faster, also not now, and
+    the transaction is lost: let the error out of it."""
+    return bool(tx.run(CLAIM, {"id": job_id, "person": person}))
+
+
+def set_slots(tx, slots, by):
+    """Set worker slots {person: number}, the others keep theirs. -> `people` as it is then. The total is their sum."""
+    tx.run("SELECT pg_advisory_xact_lock(hashtextextended('slots', 0))")            # no claim counts half of it
+    changed = 0
+    for pid, n in slots.items():
+        person(tx, pid)
+        changed += tx.run("UPDATE people SET slots = %(n)s, version = version + 1 WHERE id = %(id)s AND slots <> %(n)s", {"id": pid, "n": n})
+    rows = people(tx)
+    if not sum(p["slots"] for p in rows):
+        raise store.StoreError("with no slot at all nothing would ever start: nothing was changed")
+    if changed:
+        _note(tx, by, slots_text(rows))
+    return rows
+
+
+def slots_text(rows):
+    active = [p for p in rows if p["state"] == "active"]
+    return f"worker slots: {', '.join('%s %d' % (p['id'], p['slots']) for p in active)} (together {sum(p['slots'] for p in active)})"
+
+
+def parse_slots(words):
+    """["ve=12", "bo=12"] -> {"ve": 12, "bo": 12}."""
+    out = {}
+    for w in words:
+        pid, eq, n = w.partition("=")
+        if not (pid and eq and n.isascii() and n.isdigit() and int(n) <= 1000) or pid in out:
+            raise orch_base.OrchestratorError(f"{w!r}: give each person once, as PERSON=NUMBER (0 to 1000), like ve=12")
+        out[pid] = int(n)
+    return out
+
+
+# --- a plan changes hands ----------------------------------------------------------------------------------------------
+def give(tx, plan, to, by):
+    """Give a plan to `to`: its open tasks, their reviews and queued jobs go along, a running job ends under the old owner. `by` is
+    the owner (he gives it) or `to` (he takes it). False: it is `to`'s already. The caller has looked for the worktree and the run."""
+    tx.run("SELECT 1 FROM tasks WHERE id = %(id)s FOR UPDATE", {"id": plan})        # two at once take turns
+    row, new = _task(tx, plan), person(tx, to)
+    if row["kind"] != "plan" or row["ended"] is not None:
+        raise store.StoreError(f"{plan} is {'over' if row['kind'] == 'plan' else 'no plan'}: only an open plan changes hands")
+    if by not in (row["person"], to):
+        raise store.StoreError(f"{plan} is {row['name']}'s: only its owner gives it away, or the one who gets it takes it")
+    if row["person"] == to:
+        return False
+    shut = tx.one("SELECT r.name, p.name AS whose FROM tasks t JOIN repos r ON t.repo IN (r.key, r.path) JOIN people p ON p.id = r.person "
+                  "WHERE (t.id = %(plan)s OR t.plan_id = %(plan)s) AND t.ended IS NULL AND r.person <> %(to)s LIMIT 1", {"plan": plan, "to": to})
+    if shut:
+        raise store.StoreError(f"{shut['name']} is private to {shut['whose']}, who has to run ccbridge repo share {shut['name']} first: "
+                               "nothing was changed")
+    tx.run(GIVE, {"plan": plan, "to": to})
+    _note(tx, by, f"plan {'taken over from ' + row['name'] if by == to else 'given to ' + new['name']}", repo=row["repo"], plan_id=plan)
+    return True
+
+
+# --- repositories ------------------------------------------------------------------------------------------------------
+def _repo(tx, path, lock="FOR UPDATE"):
+    """The locked row of the repository in the folder `path` (its real path), or None: the store has not met it, so it is shared."""
+    return tx.one("SELECT key, path, name, person, doc FROM repos WHERE key = %(key)s OR path = %(path)s "
+                  f"ORDER BY key <> %(key)s LIMIT 1 {lock}", {"key": logs.repo_key(path), "path": path})
+
+
+def _set_repo(tx, row, person, by, text):
+    tx.run("UPDATE repos SET person = %(person)s WHERE key = %(key)s", {"person": person, "key": row["key"]})
+    _note(tx, by, f"{row['name']}: {text}", repo=row["key"])
+
+
+def _not_anothers(tx, row, by):
+    if row["person"] not in (None, by):
+        whose = tx.one("SELECT name FROM people WHERE id = %(id)s", {"id": row["person"]})["name"]
+        raise store.StoreError(f"{row['name']} is private to {whose}: only {whose} can change that, nothing was changed")
+
+
+def share_repo(tx, path, by):
+    """Make a repository everybody's again. False: it was."""
+    row = _repo(tx, path)
+    if row is None or row["person"] is None:
+        return False
+    _not_anothers(tx, row, by)
+    _set_repo(tx, row, None, by, "shared")
+    return True
+
+
+def private_repo(tx, path, by):
+    """Make a repository private to `by`; refused while somebody else has open work in it. False: it was."""
+    if _repo(tx, path) is None:
+        tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
+               {"key": logs.repo_key(path), "path": path, "name": os.path.basename(path)})
+    row = _repo(tx, path)
+    _not_anothers(tx, row, by)
+    if row["person"] == by:
+        return False
+    other = tx.one("SELECT t.id, p.name FROM tasks t JOIN people p ON p.id = t.person WHERE t.repo IN (%(key)s, %(path)s) AND t.ended IS NULL "
+                   "AND t.person <> %(by)s ORDER BY t.created LIMIT 1", {"key": row["key"], "path": row["path"], "by": by})
+    if other:
+        raise store.StoreError(f"{other['name']} has open work in {row['name']} ({other['id']}): nothing was changed")
+    _set_repo(tx, row, by, by, "private")
+    return True
+
+
+def move_repo(tx, old, new, by):
+    """The repository of the folder `old` lies in `new` now (`repo rename`): its row, so whose it is, and its tasks go along. A row
+    that `new` had is of a folder that is gone: it is written over, and the old one is left shared."""
+    row, there = _repo(tx, old), _repo(tx, new)
+    for r in (row, there):
+        if r:
+            _not_anothers(tx, r, by)
+    now = {"key": logs.repo_key(new), "path": new, "name": os.path.basename(new), "person": row and row["person"], "doc": row["doc"] if row else {}}
+    if row and there:
+        tx.run("UPDATE repos SET person = NULL WHERE key = %(key)s", {"key": row["key"]})
+    if row or there:                                                # `person` is always set: the trigger `repo_private` looks at the new key
+        tx.run("UPDATE repos SET key = %(key)s, path = %(path)s, name = %(name)s, person = %(person)s, doc = %(doc)s WHERE key = %(at)s",
+               dict(now, at=(there or row)["key"]))
+    tx.run("UPDATE tasks SET repo = CASE repo WHEN %(old)s THEN %(new)s ELSE %(key)s END, version = version + 1, updated = now() "
+           "WHERE repo IN (%(old)s, %(was)s)", {"old": old, "new": new, "key": now["key"], "was": row["key"] if row else logs.repo_key(old)})
+    if row:
+        _note(tx, by, f"{row['name']}: renamed to {now['name']}", repo=now["key"])
+
+
+def rename_refusal(old, new):
+    """For `termrepos._refusal`, before and after the panes stop: the reason when the store is on and is away, or one of the two
+    folders is somebody else's private repository; else None."""
+    if store.enabled():
+        try:
+            with store.reader() as r:
+                who = me(r)
+                for row in (_repo(r, old, ""), _repo(r, new, "")):
+                    if row:
+                        _not_anothers(r, row, who)
+        except store.StoreError as e:
+            return str(e)
+    return None
+
+
+def renamed(old, new, undos):
+    """For `termrename`, after the folder was moved: `move_repo`, when the store is on. Its undo goes to `undos` first: an error
+    (a connection lost while saving, Ctrl-C) does not say that nothing was saved. The command was guarded when it began; its
+    detached helper has left the pane, which `store.writer` would take for a worker."""
+    if not store.enabled():
+        return
+    with store.reader() as r:
+        who = me(r)
+    w, sent = store.Writer(_actor(who)), []                         # sent: the transaction's id, once all but its COMMIT is done
+
+    def undo():
+        if not sent:
+            return
+        try:
+            with w.transaction() as tx:
+                if w._saved(tx, sent[0]):
+                    move_repo(tx, new, old, who)
+        except store.StoreError as e:
+            raise store.StoreError(f"the store may have {os.path.basename(old)} as {new} now ({e}); if it was private, run "
+                                   f"ccbridge repo private {old} when the store is back") from e
+    undos.append(undo)
+    with w.transaction() as tx:
+        move_repo(tx, old, new, who)
+        sent.append(tx.one("SELECT pg_current_xact_id()::text AS x")["x"])

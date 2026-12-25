@@ -313,7 +313,7 @@ def test_pgstore_cli_status(stack, docker, capsys):
     code, out = run(capsys, "status")
     assert code == 0, out
     for line in ("config store: off", f"stack: {stack}", "container: running, restart unless-stopped, memory 83MiB",
-                 "server: PostgreSQL 18.7, up since ", "TCP: none", "schema: version 1, ", "4 files, 0600", "backup: no backup yet"):
+                 "server: PostgreSQL 18.7, up since ", "TCP: none", f"schema: version {store_schema.LATEST}, ", "4 files, 0600", "backup: no backup yet"):
         assert line in out
     os.chmod(store.folder() / "barman.pass", 0o640)
     code, out = run(capsys, "status")
@@ -337,24 +337,25 @@ def test_pgstore_cli_no_store_yet(home, docker, capsys):
 
 
 def test_pgstore_cli_migrate_dumps_first(stack, docker, capsys, monkeypatch):
-    assert "version 1: nothing to do" in run(capsys, "migrate")[1] and not (stack / "dump").exists()
-    monkeypatch.setattr(store_schema, "MIGRATIONS", store_schema.MIGRATIONS + ((2, "CREATE TABLE extra (a int)"),))
-    monkeypatch.setattr(store_schema, "LATEST", 2)
-    monkeypatch.setattr(store, "LATEST", 2)
+    now = store_schema.LATEST
+    assert f"version {now}: nothing to do" in run(capsys, "migrate")[1] and not (stack / "dump").exists()
+    monkeypatch.setattr(store_schema, "MIGRATIONS", store_schema.MIGRATIONS + ((now + 1, "CREATE TABLE extra (a int)"),))
+    monkeypatch.setattr(store_schema, "LATEST", now + 1)
+    monkeypatch.setattr(store, "LATEST", now + 1)
     (docker / "nodump").touch()
     code, out = run(capsys, "migrate")
     assert code == 1 and "the dump before the migration failed, nothing was changed: pg_dump: error: no" in out
-    assert store_migrate.facts()["version"] == 1 and os.listdir(stack / "dump") == []
+    assert store_migrate.facts()["version"] == now and os.listdir(stack / "dump") == []
     (docker / "nodump").unlink()
     for old in ("v0-20260101-000000", "v0-20260102-000000"):
         (stack / "dump" / f"before-migration-{old}.dump").touch()
     (stack / "dump" / "mine.dump").touch()
     code, out = run(capsys, "migrate")
-    assert code == 0 and "version 2 (was 1)" in out
+    assert code == 0 and f"version {now + 1} (was {now})" in out
     left = sorted(os.listdir(stack / "dump"))
     assert len(left) == 3 and left[0] == "before-migration-v0-20260102-000000.dump" and left[2] == "mine.dump"
     assert (stack / "dump" / left[1]).read_text() == "DUMP\n" and mode(stack / "dump" / left[1]) == 0o600
-    assert "pg_create_restore_point('before_migration_v1')" in (docker / "argv").read_text()
+    assert f"pg_create_restore_point('before_migration_v{now}')" in (docker / "argv").read_text()
 
 
 def test_pgstore_cli_product(stack, docker, capsys):
@@ -397,7 +398,7 @@ def rows(cfg):
 def test_pgstore_cli_doctor_rows_when_on(stack, docker):
     got = rows({"store": "on"})
     assert [r[:2] for r in got] == [("OK", "store"), ("OK", "store passwords"), ("WARN", "store backup")]
-    assert "PostgreSQL 18.7, schema version 1" in got[0][2]
+    assert f"PostgreSQL 18.7, schema version {store_schema.LATEST}" in got[0][2]
     p = store.folder() / "server.json"
     p.write_text(json.dumps(dict(json.loads(p.read_text()), run="/nonexistent/run")))
     os.chmod(store.folder() / "factory_read.pass", 0o644)

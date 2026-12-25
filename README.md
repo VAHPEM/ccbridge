@@ -127,7 +127,8 @@ ccbridge board                    # every task and job, and what needs the orche
   kept with its branch after the merge or with `--no-commit`, and the output names the backups. `task abandon` names kept backups the same way. Then it commits with `git_name`/`git_email` and
   `commit_trailers` (plus `--trailer`; a trailer the message already holds as a line, ignoring case
   and spacing, also `Key:value` without a space, is not added again; new ones go into the message's own
-  trailer block when it ends in one, else into a new last paragraph), and for a worktree merges `ccbridge/<id>` into the branch the checkout was on
+  trailer block when it ends in one, else into a new last paragraph). Paths below the home folder are
+  written `~/` in every message (and in `--no-commit`'s output): the repositories may be public. For a worktree it merges `ccbridge/<id>` into the branch the checkout was on
   (fast-forward, else a merge commit; a conflict aborts and keeps the branch). In checkout mode,
   changes that were already in the checkout when the task started are never swept into the task's
   commit (the task's changes are then left uncommitted). Before anything is torn down, a checkout-mode

@@ -382,8 +382,7 @@ def run_beacon(job, meta, cfg, state):
 
 def _end_sweep(job, state, status):
     """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
-    watch = state.get("watch")
-    seen = watch.stop() if watch else {}
+    seen = state["watch"].stop() if state.get("watch") else {}
     for part in filter(None, (state.get("broker"), state.get("beside"))):       # tests in a container; the lab side, the login
         part.stop()
     jobkill.sweep(job, seen, why=f"job {status}")
@@ -392,6 +391,7 @@ def _end_sweep(job, state, status):
         jobkill.log(job, untrusted.strip_job(job, f"bare --mast job {status}"))     # never raises: cleanup retries
 
 
+@jobkill.alone
 def main(job_dir):
     job = jobs.Job(job_dir)
     meta = job.meta

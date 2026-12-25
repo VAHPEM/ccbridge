@@ -1996,3 +1996,10 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **What happened:** the broker's server ignored SIGTERM while it cleaned up; a run it was just starting inherited that through exec, could not
   be ended, and its container outlived the job. **Now:** a handler that does nothing, which exec resets to the default.
   **Rule:** `SIG_IGN` is inherited by every program started after it, by any thread: use an empty handler where a child may still start.
+
+## A lock file that is unlinked guards nothing for who opened it before (25 Dec 2026)
+- **Trap:** a runner opened `<job>.lock`, then locked it. In between another runner's sweep found the lock free, removed
+  the folder and unlinked the file: the first one held a lock on a file without a name, and later sweeps could not see it.
+- **Showed up:** `bwrap: Can't find source path .../ccbridge-box/<job>`, now and then, when test files ran side by side.
+- **Rule:** after the lock compare the open file with the one at the path (`box_login._locked`), in the starter and in the
+  sweeper; touch what the lock guards only after that. Simplest: never unlink a lock file.

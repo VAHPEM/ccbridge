@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
-"""A job's child in its box (`runner.spawn_child`, only when the box is on): the lab side first (`labside`), then the login's copy
-(`box_login`), then the worker (`box.worker`). One of them missing: nothing is started, what stands is taken down (fail closed)."""
+"""A job's child in its box (`runner.spawn_child`, only when the box is on): the login's copy first (`box_login`: it refuses a
+second runner of the job before that touches the first one's lab), then the lab side (`labside`), then the worker (`box.worker`).
+One of them missing: nothing is started, what stands is taken down (fail closed)."""
 import os
 
 from . import box, box_login, labside
@@ -26,15 +27,15 @@ def start(job, cmd, state, **kw):
     up = state["beside"] = Beside()
     try:
         lab = login = None
+        if os.path.exists(os.path.join(box_login.claude_dir(), box_login.NAME)):
+            login = box_login.Login(job.id, meta.get("claude"))
+            up.parts.append(login)
+            login.start()
         if labside.needed(meta):
             lab = labside.Lab(job, meta, cfg)
             up.parts.append(lab)
             lab.start(kw["env"])
             cmd = labside.with_relay(cmd, meta, job.id)
-        if os.path.exists(os.path.join(box_login.claude_dir(), box_login.NAME)):
-            login = box_login.Login(job.id, meta.get("claude"))
-            up.parts.append(login)
-            login.start()
         b = box.worker(job, meta, cfg, login, lab)
         if state.get("broker"):
             b.read.append(os.path.dirname(state["broker"].sock))        # `ccbridge test`: a mount of its own, so nobody replaces it

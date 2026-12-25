@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """`ccbridge log` is documented: README's own section, docs/ARCHITECTURE.md rows, the file map's and the invariant
-that `ccbridge log` is the one command a worker may run (it writes only ~/.ccbridge/logs/, never read as
+that `ccbridge log` and `ccbridge read` are the commands a worker may run (`log` writes only ~/.ccbridge/logs/, never read as
 instructions)."""
 import unittest
 from pathlib import Path
@@ -38,7 +38,7 @@ class LogDocs(unittest.TestCase):
         mast = [ln for ln in read("docs/ARCHITECTURE.md").splitlines() if ln.startswith("| `~/ccbridge-mast`")]
         self.assertTrue(mast and "`logmast`" in mast[0], mast)          # the Mast stream's module: the plugin repo
         inv = section(read("docs/ARCHITECTURE.md"), "\n## Invariants in full")
-        self.assertIn("`ccbridge log` is the one command a worker may run", inv)
+        self.assertIn("`ccbridge log` and `ccbridge read` are the commands a worker may run", inv)
 
     def test_log_docs_map_and_invariant(self):
         mp = read("docs/MAP.md")

@@ -26,8 +26,9 @@
   a headless Claude Code on a fork of its conversation writes a handoff (`termhandoff`; the pane untouched), then a new
   conversation starts with it as first message; a prompt meanwhile kills the fork (asked again once idle); a failed,
   timed out or invalid handoff: `--resume`.
-- **Watch**: it ends with the old session. A pane that had it armed (the Eureka pane: always) gets one message at
-  start-up (`rearm`: `tick --wait 0`, arm it again, continue), after the handoff in mode summary: no event is lost.
+- **Watch**: it ends with the old session. A pane that had it armed, or owns an open plan or task whatever was seen of
+  its watch (the Eureka pane: always), gets one message at start-up (`rearm`: `tick --wait 0`, arm one watch over what
+  it owns, continue; in a pause: look only), after the handoff in mode summary: no event is lost.
   The page's Stop / Start and Restart (`page_stop`, `page_start`; New conversation: no message) and a repo rename
   (`termrename._stop_panes`, `after_rename`) do the same.
 - **Output**: the old host's replay ring is given to the new host (`termsess.start(prelude=)`) followed by one
@@ -114,19 +115,20 @@ def _background(d):
     return "background command running" if len(got["shells"]) > len(got["watch"]) else ""
 
 
-def rearm(pane, reason, asked=None):
-    """First message (never typed) of a restarted pane whose watch ended with it; `reason`: fixed text, never a file's."""
+def rearm(pane, reason, asked=None, d=None):
+    """First message (never typed) of a restarted pane that goes on by itself; `reason`: fixed text, never a file's; `d`:
+    its dir, for the ids it owns (a Eureka's watch is over its REQs: none)."""
     notes = " Re-read your notes file." if termsess.kind(pane) == "eureka" else ""
     again = " You had asked Ve something that has no answer yet: end this turn by asking it again." if asked else ""
-    return (f"[ccbridge] This pane was restarted ({reason}); its `ccbridge watch` ended with the old session.{notes} "
-            "Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once` in the background again "
-            f"(Bash run_in_background) as your rules say, then continue where you were.{again}")
+    return (f"[ccbridge] This pane was restarted ({reason}); a `ccbridge watch` of the old session ended with it.{notes} "
+            f"{termrecord.go_on(d if termsess.kind(pane) == 'claude' else None)}{again}")
 
 
 def note_watch(d, pane):
-    """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm)? Then
-    REARM says so until a session starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
-    armed = termsess.kind(pane) == "eureka" or bool((_scan(d) or {}).get("watch"))
+    """Before a stop of the pane in `d`: has its session its watch armed (the Eureka pane always has one to arm), or does
+    the pane own open work (no look at processes proves that nothing watched it)? Then REARM says so until a session
+    starts there (`termsess.start` removes it), whoever starts it. -> the answer."""
+    armed = termsess.kind(pane) == "eureka" or bool((_scan(d) or {}).get("watch")) or termrecord.owns_open(Path(d))
     if armed:
         ptyhost.write_json(str(Path(d) / REARM), {"at": time.time()})
     return armed
@@ -231,7 +233,7 @@ def restart(d, rec, mode, reason, tokens, handoff=None, now=None, cause="rules u
         return why
     _drop_ask(d, _json(Path(d) / "restart.json"))
     asked = _asked(d)
-    note = rearm(pane, cause, asked) if note_watch(d, pane) else None
+    note = rearm(pane, cause, asked, d) if note_watch(d, pane) else None
     termsess.stop(key, pane)
     how = "new conversation" + (" with a handoff summary" if mode == "summary" else "")
     sep = _sep(reason, "same conversation" if mode == "resume" else how)
@@ -306,7 +308,7 @@ def after_rename(stopped, spellings, dest):
             d = termsess.pane_path(nk, pane)
             asked = _asked(d)
             armed = pane and any((p / REARM).exists() for p in (d, termsess.pane_path(key, pane)))
-            spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked)} if armed else None
+            spec = {"mode": "resume", "message": rearm(pane, "its repo was renamed", asked, d)} if armed else None
             old = termsess.replay(nk, pane) + _sep(reason, "in the new path")
             got = termrecord.start_owing(d, {"armed": True, "asked": asked} if armed else None, lambda: termsess.start(
                 nk, dest, pane, prelude=old, restart=spec, asked=asked))

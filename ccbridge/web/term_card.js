@@ -49,7 +49,7 @@
         if (!alive(p) || seq !== p.startSeq) return;
         const s = paneState(normalizePanes(j), p.def.pane);
         p.started = s.started;
-        p.rules = s.rules || null;                  // the new session's: a stale marker is gone
+        p.rules = s.rules || null; p.noWatch = null;   // the new session's: a stale marker is gone
         paint(p);
       }, () => null);                               // the next poll reads it
     }
@@ -365,7 +365,7 @@
     function apply(p, s, keep, keepRun) {
       paintName(p, s);
       if (!keep) { p.model = s.model; p.effort = s.effort; }
-      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; }
+      if (!keepRun) { p.started = s.started; p.rules = s.rules || null; p.noWatch = s.noWatch || null; }
       p.ctx = s.context_tokens;
       p.today = s.tokens_today;
       if (p.selModel) { p.selModel.value = p.model || "default"; p.selEffort.value = p.effort || "default"; }

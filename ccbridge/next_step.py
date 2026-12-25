@@ -246,7 +246,10 @@ def _close(cfg, rev, ts, s):
         else:
             with jobs.locked(impl.p("review.lock")):
                 orch_review._copy(src, dest)
-            impl.update(lambda d: d.setdefault(LOW, {}).update({rev.id: len(found)}))
+            with tasks.together([impl]):
+                impl.update(lambda d: d.setdefault(LOW, {}).update({rev.id: len(found)}))
+                for f in found:
+                    impl.finding(rev, f, "left")
             orchestrator.finish_task(rev, cfg, commit=False)
             text = (f"review {rev.id} closed: only low findings in a late round, no problem made of them: "
                     + "; ".join(f"{f['id']} {' '.join(f['title'].split())[:100]}" for f in found[:8])
@@ -279,14 +282,8 @@ def blocked(cfg):
 
 
 def _stamp(t, m):
-    out = [t.id, m]
-    for name in ("task.json", "decisions.md"):
-        try:
-            out.append(os.stat(str(t.p(name))).st_mtime_ns)
-        except OSError:
-            out.append(0)
     j = t.last_job
-    return (*out, j.id if j else "")
+    return (t.id, m, *t.stamp(), j.id if j else "")
 
 
 def run(cfg, window=True):

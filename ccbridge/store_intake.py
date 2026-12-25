@@ -213,7 +213,10 @@ def line(text, kind, level, repo, by, own=None, wait=store.WAIT):
 def done(ident, by):
     """Ve did what a `needs-ve` line asked for: it is closed. -> (its text, True) or (text, False) when it was closed before."""
     w = store.writer(by)
+    from . import store_plans
     with w.transaction() as tx:
+        if 0 < ident < 2**63:
+            store_plans.check_done(tx, ident)
         row = tx.one("SELECT kind, text, closed_at FROM events WHERE id = %(id)s FOR UPDATE", {"id": ident}) if 0 < ident < 2**63 else None
         if row is None or row["kind"] != "needs-ve":
             raise logs.LogError(f"no needs-ve line has the id {ident}" + ("" if row is None else f" (it is a {row['kind']})"))

@@ -156,7 +156,7 @@ class TestWarn(NeedBase):
         self.assertEqual(out.count(want), 1, out)
         self.assertIn("all problems settled", out)                         # the task's own attention stays
         self.assertIn(want, self.cc("board").stdout)
-        self.assertTrue(t.p("review_need.json").is_file())                 # cached by tree state
+        self.assertTrue(review_need._kept(t).get("tree"))                  # cached by tree state
         ws = self.watch_lines()
         self.assertEqual([x for x in ws if "review needed" in x], [f"{t.id}: {want}"])
         rev, _ = self.review_new(t)                                         # a review exists: no more line

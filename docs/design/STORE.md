@@ -25,7 +25,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/review_need.json` | review_need | review start, finish | per review check | 555 / 576 | for ever | table `tasks` (`doc.review_need`) |
 | `tasks/<id>/task.lock` | tasks, orch_plans | - | each RMW | 0 | for ever | dropped: transaction |
 | `tasks/<id>/decisions.lock` | orch_decisions | - | each RMW | 0 | for ever | dropped: transaction |
-| `tasks/<id>/adopt.lock` | orch_adopt | - | each adopt | 0 | for ever | dropped: transaction |
+| `orch/adopt.lock` | orch_adopt, orch_give | - | each adopt, each handoff by an owner | 0 | for ever | file: held while a pane starts; the move itself is one transaction |
 | `tasks/<id>/review.lock` | orch_review | - | held over a review apply (git, copies) | 0 | for ever | file: held across subprocesses |
 | `tasks/<id>/step.want`, `step.lock` | next_step | next_step | each command by hand on the task, each step by rule | 0 | for ever | file: flocks held across subprocesses (a review's start, a verify), the kernel drops them with their process |
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
@@ -483,8 +483,9 @@ Map's count). `log --done` refuses: the files know no "done". What is no longer 
 | a heads-up round that failed | stderr of `tick` / `watch` (new: it was only in the log) |
 
 With `store=on` and two people (step 1b): a line's `events.person` is the one whose Linux account runs the command (`store_people.me`; nobody fits:
-refused). Open for step 5: a `needs-ve` line about a plan or task names it, so that it goes along with `give`; whether `log --done` may close
-the other person's line (now both may). The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
+refused). A `needs-ve` line about a plan or task names it (`task_id`, `plan_id`) and no person: it is whose the plan or task is when it is read, so it goes
+along with `give`, and `log --done` closes it only for that person; a line that names neither, both may close (`store_plans.check_done`, step 5a). Closing a
+question of `task ask-ve` takes it out of the task's document too. `ccbridge log` cannot name a task yet: such a line names neither. The spool and the inbox need no person: both follow the job's row, and its usage gets the job's person by trigger.
 
 | rule | how |
 |---|---|
@@ -1054,7 +1055,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 2 | the box for workers, review tasks, REQ background runs, merge suites, verify commands and review demos; off until `store=on`, `box=on` tries it earlier; the lab side and its relay; the tree under review; in the Mast plugin's repo: `server_entry` names the relay, its list gets the box's paths | new `box.py`, `labside.py`; `orch_review.py`, `worker_sandbox.py`, `runner.py`, `reqbg_proc.py`, `mergeq_patch.py`, `ledgerio.py`, `tests/tools/store_bench.py` | - | B |
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
-| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`; `tasks.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
+| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`; `tasks.py`, `box.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
 | 6 | jobs (`Job.meta`, `update`, `result`), holds, claim, merge queue, with their events and usage; `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`; `jobs.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py` | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py`, `billing.py` | 1b, 5 | A |
 | 7b | messages, cursors, single documents (`kv`) | new `store_kv.py`; `orch_comm.py`, `orch_headsup.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py` | 1b | C |
@@ -1066,6 +1067,22 @@ today's file code beside its own. A step's number is its name; the order is the 
 At once: 1 and 2; then 1b and 3; then 5; then 6, 7a and 7b; then 4. After that 8, 10, 11, one by one; 9 whenever its two weeks are over. Step 1 stays as it is built. Steps side by side share no file, step 4 needs every step that fills a table its queries read, and
 every module that names a file with fate `table` is in a step (`tests/test_store_schema.py` checks all three; only in a help text: `cli_parser_eureka`). Step 8 has a
 test of the same kind: each write site the inventory's scan finds has the guard. The new pages wait for none of them: they need only `boardfacts.py`. While `store=off`, each step's tests run in both settings (one fixture parameter).
+
+**Step 5 in two halves.** 5a (built): `tasks`, `texts`, `notes`, `decisions`, `findings`, the lines a task or plan waits with. 5b: names, `routes`, repositories,
+forget / restore / undone start (`store_plans.hide` / `show` wait for it), `public/*.json` in the box, and `box.py`: its `task`, `task_at` and `run_tree` open `task.json`
+and, with the store on, would give a reviewer's box no tree to read. What 5a found or does otherwise than written above:
+
+- **A new task is a draft** until all of it is known (worktree, checklist, plan): one `INSERT` at the end, so a server that goes down leaves no task. Its folder,
+  made first, claims the id and goes again.
+- **`FOR NO KEY UPDATE`**, plans before tasks, each by id: a new task may name a plan whose row is locked.
+- **The versions of all rows are one question per round** of `board` / `tick` / `watch`, valid 0.25 s or until this process writes; a change reads its row again under the
+  lock, and a start reads its task anew under the start lock (`Task.data_now`). 100 tasks: 21 questions a board, 42 a tick, the same time as files (one question per read: 952 and 3,331, 4 and 8 times as long), and one more for whose lists they are.
+- **Lists** (`tasks.all_tasks`, so `task list`, `board`, `tick`, `watch`) leave out hidden rows and another person's private repositories; `Task.data` by id does not.
+- **A `config.json` that cannot be loaded** (a key of a newer ccbridge, a typo) does not end a process that reads a task: it keeps the answer it has for `store`.
+- **After a restore** version numbers come again: what a process keeps goes with its connection, a plan's markers are told apart by a hash of their content.
+- `review_need`'s record is in `tasks.doc` under its own key and not in `Task.data`. A program that takes a path gets a copy made for it (`Task.as_file`).
+- Read directly, and in no step: the measuring tools `tests/tools/dispatch_test/*`, `trace_trial.py` and `model_bakeoff/decider.py` open `task.json`. The other direct
+  readers are in steps 4, 5b, 6 and 7a; the plugins' repositories go through `tasks.Task`.
 
 ### 5.1 The switch to two accounts
 

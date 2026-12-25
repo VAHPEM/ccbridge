@@ -61,11 +61,18 @@ def enabled(cfg=None):
     return (cfg or config.load())["store"] == "on"
 
 
+def said(p):
+    """`store` as the config file `p` has it, whatever else is wrong in there; None: that cannot be told."""
+    with contextlib.suppress(OSError, ValueError, AttributeError, SystemExit), open(p, encoding="utf-8") as fh:
+        return check_config({"store": json.load(fh).get("store", "off")})
+
+
 def check_config(cfg):
     v = {True: "on", False: "off"}.get(cfg["store"], cfg["store"]) if isinstance(cfg["store"], (bool, str)) else None
     if v not in ("on", "off"):
         raise SystemExit("ccbridge: store must be on or off")
     cfg["store"] = v
+    return v
 
 
 # --- where it is -------------------------------------------------------------------------------------------------------

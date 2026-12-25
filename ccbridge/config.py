@@ -188,6 +188,7 @@ def _merge(cfg, more):
     return cfg
 
 
+GOOD = {}       # path -> `store` as this process's last good `load` had it, or an "on" seen since (`tasks.on`)
 AB_FEATURES = ("logfilter", "handoff", "advice")     # what an arm's `features` may name (wired by task T2b)
 
 
@@ -420,14 +421,13 @@ def coach_lacks(co, sub):
 
 def load() -> dict:
     cfg = siblings.apply(_merge(dict(DEFAULTS), _file()), DEFAULTS)
-    for var, key in _ENV.items():
-        if os.environ.get(var):
-            cfg[key] = os.environ[var]
+    cfg.update({key: os.environ[var] for var, key in _ENV.items() if os.environ.get(var)})
     for var, key, val in (("CCBRIDGE_NO_WINDOW", "window", False), ("CCBRIDGE_NO_NOTIFY", "notify", False),
                           ("CCBRIDGE_MAX_PARALLEL", "max_parallel", None), ("CCBRIDGE_GRAPH_PORT", "graph_port", None)):
         if os.environ.get(var):
             cfg[key] = os.environ[var] if val is None else val
-    return validate(cfg)
+    GOOD[str(path())] = validate(cfg)["store"]
+    return cfg
 
 
 def save(updates, defaults=True):
@@ -444,7 +444,6 @@ def save(updates, defaults=True):
             updates = updates(_merge(dict(DEFAULTS), user))
         cur = _merge(_merge(dict(DEFAULTS), user), updates)
         validate(cur)
-        if not defaults:
-            cur = _merge(user, updates)
+        cur = cur if defaults else _merge(user, updates)
         jobs.write_json(p, cur)         # its temp file is this process's own
     return cur

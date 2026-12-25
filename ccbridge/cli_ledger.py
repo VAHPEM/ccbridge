@@ -125,7 +125,7 @@ def cmd_problem_add(args):
     _r, lines = orchestrator.add_problem(cfg, t, args.title, args.rationale, verify=args.verify,
                                          allow_passing=args.allow_passing, why=args.why)
     print("\n".join(lines))
-    print(f"logged in {t.p('decisions.md')}"
+    print(f"logged in {t.where('decisions.md')}"
           + (f"; `ccbridge task continue {t.id} --note ...` hands it to the worker"
              if t.data.get("mode") != "plan" and t.status() != "running" else ""))
     if t.data.get("mode") == "plan" and isinstance(_r, dict) and _r.get("id"):     # warnings, never a refusal

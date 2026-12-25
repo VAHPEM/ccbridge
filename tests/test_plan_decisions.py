@@ -37,7 +37,7 @@ class DecisionsBase(EurekaBase):
         return (made[0] if made else None), code, out, err
 
     def store_of(self, t):
-        return json.loads(t.p("decisions.json").read_text())
+        return {"v": 1, "steps": orch_decisions.read(t)} if tasks.on() else json.loads(t.p("decisions.json").read_text())
 
     def set_status(self, t, pid, status):
         run = t.data["beacon_run"]
@@ -65,8 +65,8 @@ class TestChecklist(DecisionsBase):
         self.assertEqual(steps["P3"]["by"], "orchestrator")
         self.assertNotIn("looks like a decision", out)       # every step marked
         without = "\n".join(ln for ln in text.splitlines() if "decision:" not in ln) + "\n"
-        self.assertEqual(t.p("checklist.md").read_text(), without)      # what beacon reads
-        self.assertIn("plan decide", t.p("decisions.md").read_text())
+        self.assertEqual(t.read("checklist.md"), without)      # what beacon reads
+        self.assertIn("plan decide", t.read("decisions.md"))
 
     def test_checklist_beacon_split_matches_beacon_parser(self):
         """The real beacon parser's numbering and notes (`beacon/cli.py`), copied: items under `- `, notes kept."""
@@ -104,7 +104,7 @@ class TestChecklist(DecisionsBase):
         self.assertEqual((e["kind"], e["req"], e["why"], e["by"]), ("no_req", None, "Ve decided", "orchestrator"))
         self.ok("plan", "decide", t.id, "P1", "--build", "--why", "plain build step")
         self.assertEqual(self.store_of(t)["steps"]["P1"]["kind"], "build")
-        dec = t.p("decisions.md").read_text()
+        dec = t.read("decisions.md")
         self.assertIn(f"plan decide {t.id} P2", dec)
         self.assertIn("Why: Ve decided", dec)
 

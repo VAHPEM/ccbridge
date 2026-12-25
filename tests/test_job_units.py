@@ -319,14 +319,24 @@ def test_the_kernels_memory_kill_of_a_child_leaves_the_job(world, sd):
     unit, group = job.meta["unit"], Path(jobunit.CGROUP + job.meta["unit_cgroup"][0])
     if not (group / "memory.max").exists():
         pytest.skip("the memory controller is not delegated to a user's units here")
-    assert sd.ctl("set-property", "--runtime", unit, "MemoryMax=200M", "MemorySwapMax=0").returncode == 0
     eater = ("import os, sys; open(sys.argv[1] + '/cgroup.procs', 'w').write(str(os.getpid())); "
              "open('/proc/self/oom_score_adj', 'w').write('1000'); x = bytearray(400 << 20)")
-    p = subprocess.run([sys.executable, "-c", eater, str(group)], capture_output=True, text=True, timeout=60)
+    # The job shares the limit: one of its processes asking for memory before the eater's is free would be killed too.
+    runner, its = job.runner_pid, [int(x) for x in (group / "cgroup.procs").read_text().split()]
+    assert {runner, w["pid"], w["kid"]} <= set(its)
+    try:
+        for pid in its:
+            os.kill(pid, signal.SIGSTOP)
+        assert sd.ctl("set-property", "--runtime", unit, "MemoryMax=200M", "MemorySwapMax=0").returncode == 0
+        p = subprocess.run([sys.executable, "-c", eater, str(group)], capture_output=True, text=True, timeout=60)
+    finally:
+        for pid in its:
+            os.kill(pid, signal.SIGCONT)
     assert p.returncode == -signal.SIGKILL, p
-    assert "oom_kill 1" in (group / "memory.events").read_text().splitlines()
+    assert int(dict(x.split() for x in (group / "memory.events").read_text().splitlines())["oom_kill"]) >= 1
     time.sleep(1)
-    assert job.status() == "running" and alive(w["pid"]) and alive(job.runner_pid) and sd.jobs() == [unit]
+    assert job.status() == "running" and job.runner_pid == runner and sd.jobs() == [unit]
+    assert all(map(alive, (runner, w["pid"], w["kid"])))
     world.go()
     assert until(lambda: job.status() == "done"), world.log(job)
 

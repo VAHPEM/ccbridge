@@ -6,6 +6,7 @@ import base64
 import hashlib
 import io
 import json
+import os
 import socket
 import struct
 import threading
@@ -15,7 +16,7 @@ from unittest import mock
 
 from term_helpers import ServerBase, WSClient
 
-from ccbridge import termsess, termws
+from ccbridge import ptyhost, termsess, termws
 
 MiB = 1024 * 1024
 
@@ -150,6 +151,36 @@ class TestFrames(WSBase):
         self.assertEqual((ex or {}).get("type"), "exit")
         self.assertIsInstance(ex["code"], int)
         self.assertEqual(c.close_code(), 1000)
+
+    def test_exit_text_frame_while_the_ended_host_still_goes(self):
+        """A host records its end, closes its socket and only then goes (`ptyhost.finish`). A viewer that was in its listen
+        queue, and one that comes now, learn the end and its code although the host process is still there."""
+        d = termsess.pane_dir(self.key, 0)
+        path = str(self.tmp / "q.sock")
+        lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(lsock.close)
+        lsock.bind(path)
+        lsock.listen(1)
+        waiting = threading.Event()
+
+        def queued(key, pane):
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(path)
+            waiting.set()
+            return conn
+        with mock.patch.object(termsess, "attach", queued):
+            c = self.open()
+            self.assertTrue(waiting.wait(10))
+        st = termsess.read_state(d)
+        self.addCleanup(ptyhost.write_json, str(d / "state.json"), st)     # the cleanup of the hosts reads it
+        ptyhost.write_json(str(d / "state.json"), dict(st, state="stopped", exit_code=-9, ended=time.time()))
+        os.unlink(termsess.sock_path(d))
+        lsock.close()
+        self.assertEqual(c.read_until(lambda o: False)[1], {"type": "exit", "code": -9})
+        with mock.patch.object(termsess, "attach", lambda key, pane: None):
+            c2 = self.open()
+            self.assertEqual(c2.read_until(lambda o: False)[1], {"type": "exit", "code": -9})
+        self.assertEqual(termsess.status(self.key, 0)["state"], "running")      # the host was there all the time
 
 
 class TestProtocolErrors(WSBase):

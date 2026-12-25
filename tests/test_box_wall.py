@@ -184,7 +184,8 @@ def test_no_program_starts_outside(wall):
     b, own = make(wall, "worker")
     mark = own / "started-outside"
     env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{os.getuid()}/bus")
-    for c in (["systemd-run", "--user", "--collect", "touch", mark], ["sudo", "-n", "touch", mark], ["at", "now", "-f", "/dev/null"]):
+    # systemd-run by path: PATH has the suite's refusing shim first, which would prove nothing about the box
+    for c in (["/usr/bin/systemd-run", "--user", "--collect", "touch", mark], ["sudo", "-n", "touch", mark], ["at", "now", "-f", "/dev/null"]):
         assert run(b, ["/bin/sh", "-c", 'command -v "$0" >/dev/null || exit 9; exec "$0" "$@"', *c], env=env)[0] != 0, c
     assert not mark.exists()
 

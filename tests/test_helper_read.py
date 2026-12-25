@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """`ccbridge read` (cli_read.py, helper_read.py, helper_judge.py): the short of a long output, the command's own exit code, no rule
 passed behind the prefix, no process left after a signal. Every output here is invented."""
+import contextlib
 import json
 import os
 import re
@@ -445,19 +446,33 @@ def test_helper_read_two_quick_signals_keep_the_grace(box, pause, code, cleaned)
     assert (p.returncode, (box / "proj" / "clean").exists()) == (code, cleaned)
 
 
+HANG_S = 30     # the grace where CMD must end by itself: a loaded machine may give it no time for seconds, so this only ends a hang
+
+
+@contextlib.contextmanager
+def term_once_up(box):
+    """TERM to this process once the command wrote `up`; one that comes too late must not end the test run."""
+    def send():
+        until(box / "proj" / "up")
+        os.kill(os.getpid(), signal.SIGTERM)
+    sender = threading.Thread(target=send)
+    mine = signal.signal(signal.SIGTERM, lambda *_: None)
+    try:
+        sender.start()
+        yield
+    finally:
+        sender.join()
+        signal.signal(signal.SIGTERM, mine)
+
+
 def test_helper_read_a_signal_after_a_broken_reading(box, monkeypatch, capfd):
     def broken(*_):
         raise OSError(24, "Too many open files")
     monkeypatch.setattr(cli_read, "run", broken)
-    timer = threading.Timer(1, os.kill, (os.getpid(), signal.SIGTERM))
-    mine = signal.signal(signal.SIGTERM, lambda *_: None)       # a TERM that comes too late must not end the test run
-    try:
-        timer.start()
+    monkeypatch.setattr(helper_stop, "GRACE_S", HANG_S)
+    with term_once_up(box):
         t = time.time()
-        assert cli_read.read_command(["sh", "-c", "echo $$; exec sleep 60"]) == 143 and time.time() - t < 20
-    finally:
-        timer.cancel()
-        signal.signal(signal.SIGTERM, mine)
+        assert cli_read.read_command(["sh", "-c", "echo $$; echo up > up; exec sleep 60"]) == 143 and time.time() - t < 20
     assert gone(int(capfd.readouterr().out))
 
 
@@ -468,16 +483,43 @@ def test_helper_read_a_signal_reaches_the_command_when_the_process_table_breaks_
         raise OSError(24, "Too many open files")
     monkeypatch.setattr(cli_read, "run", broken)
     monkeypatch.setattr(helper_stop.Stop, "_find", broken)
-    monkeypatch.setattr(helper_stop, "GRACE_S", 0.5)
-    timer = threading.Timer(1, os.kill, (os.getpid(), signal.SIGTERM))
+    monkeypatch.setattr(helper_stop, "GRACE_S", 0.5 if breaks else HANG_S)
+    trap = "trap '' TERM; " if breaks else ""
+    with term_once_up(box):
+        assert cli_read.read_command(["sh", "-c", trap + "echo up > up; exec sleep 60"]) == (137 if breaks else 143)
+
+
+@pytest.mark.parametrize("reading", ["broken before", "breaks in the look the signal comes in", "breaks in the look for the signal"])
+def test_helper_read_a_signal_during_a_look_that_fails_is_no_kill(box, monkeypatch, reading):
+    """The process table breaks around the signal: CMD gets the TERM, once, and its time to clean up."""
+    line = "trap 'echo x >> clean; sleep 0.3; exit 7' TERM; echo up > up; while :; do sleep 0.05; done"
+    find, sent = helper_stop.Stop._find, []
+
+    def look(self, table):
+        found = find(self, table)
+        if not sent and (box / "proj" / "up").exists():
+            sent.append(1)
+            os.kill(os.getpid(), signal.SIGTERM)
+            until(box / "proj" / "up")                      # Python runs the handler at its next chance, a call of a function
+            assert self.got == [signal.SIGTERM]
+            if reading == "breaks in the look for the signal":
+                return found
+        if sent:
+            raise OSError(24, "Too many open files")
+        return found
+
+    def broken(*_):
+        raise OSError(24, "Too many open files")
+    if reading == "broken before":
+        monkeypatch.setattr(cli_read, "run", broken)
+    monkeypatch.setattr(helper_stop.Stop, "_find", look)
+    monkeypatch.setattr(helper_stop, "GRACE_S", HANG_S)
     mine = signal.signal(signal.SIGTERM, lambda *_: None)
     try:
-        timer.start()
-        trap = "trap '' TERM; " if breaks else ""
-        assert cli_read.read_command(["sh", "-c", trap + "exec sleep 60"]) == (137 if breaks else 143)
+        assert cli_read.read_command(["bash", "-c", line]) == 7
     finally:
-        timer.cancel()
         signal.signal(signal.SIGTERM, mine)
+    assert (box / "proj" / "clean").read_text() == "x\n"
 
 
 def test_helper_read_another_signal_within_a_second_is_passed_on(box):

@@ -39,6 +39,12 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap: a gate that read a failed `ps` as "no pane above".** Under load `ps` may fail or be late. **Rule:** in a gate unknown
   is not "none": refuse and say so (`orch_base.perhaps_above`, `tests/test_load_robust_gate.py`). A long-lived process
   never keeps the unsure answer: `watch` asks again each round.
+- **Trap: "no deadline yet" read as "deadline over" (25 Dec).** A TERM that came while `ccbridge read` looked at the process
+  table, and that look failed, met `until or 0`: KILL at once. **Rule:** whoever knows how far a signal got passes it on when
+  the look fails (`helper_stop.Stop.step`); a test sends the signal inside the look, not after a time.
+- **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
+  a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
+  reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.

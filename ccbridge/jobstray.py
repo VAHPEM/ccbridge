@@ -32,7 +32,7 @@ import os
 import subprocess
 import time
 
-from . import proctree
+from . import jobunit, proctree
 
 SYSTEM = ("/System/", "/Library/", "/Applications/", "/usr/", "/sbin/", "/private/var/", "/opt/homebrew/Caskroom/")
 OWN = ("-m ccbridge", "ccbridge.graphserver", "ccbridge _runner")
@@ -201,7 +201,8 @@ def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None
     dirs, unsure = _job_dirs(dirs), {}
     if since is None:
         return {}, []
-    found = [o for o in orphans(since, adopter, meta, unsure) if o[0] not in spare and not any(s in o[2] for s in OWN)]
+    found = [o for o in orphans(since, adopter, meta, unsure) if o[0] not in spare and not any(s in o[2] for s in OWN)
+             and not jobunit.in_unit(o[0])]             # a job's unit says whose it is, and ends it
     if not found:
         return {}, []
     table = proctree.ps_table() or {}

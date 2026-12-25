@@ -171,15 +171,18 @@ class _Flock:
         os.close(self.fd)
 
 
-def status(key, pane):
-    """-> {"pane", "kind", "state", "exit_code"} (Contract A's pane entry)."""
+def status(key, pane, recorded=False):
+    """-> {"pane", "kind", "state", "exit_code"} (Contract A's pane entry). `recorded`: for a viewer whose connection ended or
+    was refused, an end that the host recorded counts at once. The host writes state.json, closes its socket and only then
+    goes: for a moment it is still "running" to everyone who needs it gone."""
     d = pane_dir(key, pane)
     s = connect(d)
     if s is not None:
         s.close()
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     st = read_state(d)
-    if _lives(_host(st), d) is not False:    # whatever it records: it lives, or `ps` cannot tell
+    told = recorded and st.get("state") in ("exited", "stopped")
+    if not told and _lives(_host(st), d) is not False:    # whatever it records: it lives, or `ps` cannot tell
         return {"pane": pane, "kind": kind(pane), "state": "running", "exit_code": None}
     state = st.get("state")
     if state not in ("exited", "stopped"):

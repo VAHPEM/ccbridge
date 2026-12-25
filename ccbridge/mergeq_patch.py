@@ -255,9 +255,10 @@ def _failing_on(run, base, entries, ids):
     run.n += 1
     run.show(base, merged, "-culprit")
     cmd, limit = mergeq.suite_command(run.cfg, run.repo), float(run.cfg.get("merge_timeout") or 3600)
+    left = getattr(run, "left", lambda: limit)          # `merge_checks`: one limit for all its runs
     ids = [i for i in ids if os.path.exists(os.path.join(str(run.wt), i.split("::")[0]))]
     while ids:
-        ok, bad = stopall.halting(run_suite, cmd, run.wt, run.out, limit, ids)
+        ok, bad = stopall.halting(run_suite, cmd, run.wt, run.out, min(limit, left()), ids)
         if ok:
             break
         gone = _missing(run.out, ids)

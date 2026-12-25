@@ -1387,7 +1387,12 @@ under `/home`. An orphan's parent is pid 1 or the user's own `systemd --user` (`
 parent of the whole login session: Stop all and pause climb from a kill-tagged process only through tagged ones
 (`procenv.top`), and take the tree only when the parent of its top is one of those two. The sweep after a job kills an
 orphan for its folder only when that process surely has no environment, or has the job's kill tag (`jobstray`); there the
-parent can also be any other child subreaper, the one that took the job's runner (meta `adopter`, `jobkill.adopter`; looked up again when the runner sweeps). "Started during the job" goes by `ps`
+parent can also be any other child subreaper, the one that took the job's runner (meta `adopter`, `jobkill.adopter`; looked up again while
+the runner watches and when it sweeps). While that one lives the runner notes its strays (meta `adopter_held`: the job's) and the
+children of its ancestors (meta `adopter_above`, `adopter_others`: not the job's). Once it is dead, a sweep kills only the former; a
+look-alike under one of the ancestors is listed and left alive. When the runner itself was passed on, its new parent is the adopter, and
+only its children in `adopter_others` are spared (rule: `jobkill`, module docstring). A daemon in the folder of another running job
+inside this job's folder is left to that job's sweep (Linux), if that one can see it by its parent (`jobstray._seen`). "Started during the job" goes by `ps`
 alone, never by the wall clock: Linux's `ps` shows a start up to a second early, so the runner notes its own (meta
 `runner_start`). Each look of the sweep kills what it knows first and looks for orphans after that; two looks in a row that find nothing
 end it. One it found but did not kill stays noted until it is killed or a `ps` that worked no longer shows it: it is tried again, and

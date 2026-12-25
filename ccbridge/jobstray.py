@@ -16,6 +16,10 @@ What ccbridge does about it (`jobkill.sweep`):
            carries this job's kill tag. One with any other environment, or one that cannot be read, is never killed,
            only listed; under a system path (`/usr/bin/python3 server.py`, but also the user's terminal) it gets a
            line in runner.log and nothing else: `doctor` and `board` stay quiet about it.
+           Linux, when the job's adopter has died: `jobkill`, module docstring.
+           Linux, a job folder inside another one's: a process that started after the inner job did, in the inner folder and
+           without this job's tag, is left to the inner job's sweep while that job runs (`_theirs`), if that sweep can see
+           it at all, by its parent (`_seen`); else it is judged here like any other.
 - listed   every other orphan of this user started during the job, outside the system / app paths, is recorded
            in the job's meta (`stray`: pid, start, command) and logged; `doctor` and `board` list those still alive
            (same pid AND start time), so a person can look at them.
@@ -63,9 +67,12 @@ def cwds(pids=None):
     return res
 
 
-def orphans(since, adopter=None):
+def orphans(since, adopter=None, meta=None, unsure=None):
     """-> [(pid, start text, command)] of this user's orphans (parent: `procenv.adopters`) started at or after `since`
-    (epoch). `adopter`: [pid, start] of one more process that takes orphans (`jobkill.adopter`), while it is still that one."""
+    (epoch). `adopter`: [pid, start] of one more process that takes orphans (`jobkill.adopter`), while it is still that one.
+    By the job's `meta` (`jobkill`, module docstring), when it is gone: also those noted in `adopter_held`; and the children of
+    the living ones of `adopter_above`. `unsure` (a dict) gets {pid: True} for the latter, which may be no orphans at all, and
+    {pid: False} for one of the others that is noted in `adopter_others`: neither may be killed."""
     from . import procenv
     try:
         r, fix = proctree.steady(lambda: subprocess.run(
@@ -77,11 +84,24 @@ def orphans(since, adopter=None):
     rows = [f for f in (ln.split(None, 9) for ln in r.stdout.splitlines())
             if len(f) == 10 and all(x.isdigit() for x in f[:3])]
     adopt = procenv.adopters({int(f[0]): (int(f[2]), f[9]) for f in rows})
-    if adopter:
-        adopt |= {int(f[0]) for f in rows if [int(f[0]), fix(f[4:9])] == list(adopter)}
+    live = {(int(f[0]), fix(f[4:9])): f[3] for f in rows} if adopter else {}
+    held, above, state = set(), set(), live.get(tuple(adopter or ()))
+    if state:
+        adopt.add(adopter[0])
+    others = {tuple(x) for x in (meta or {}).get("adopter_others") or []} if adopter and unsure is not None else set()
+    if adopter and unsure is not None and (state or "Z").startswith("Z"):       # a zombie holds nobody any more
+        held = {tuple(x) for x in (meta or {}).get("adopter_held") or []} & set(live)
+        above = {x[0] for x in (meta or {}).get("adopter_above") or [] if tuple(x) in live} - adopt
     for f in rows:
-        if int(f[1]) != me or int(f[2]) not in adopt or int(f[0]) in adopt:
+        pid, parent = int(f[0]), int(f[2])
+        if int(f[1]) != me or pid in adopt or pid in above:
             continue
+        if parent not in adopt and (pid, fix(f[4:9])) not in held:
+            if parent not in above:
+                continue
+            unsure[pid] = True
+        elif (pid, fix(f[4:9])) in others:
+            unsure[pid] = False
         if f[3].startswith("Z"):        # dead, its parent never reaped it: nothing is left running
             continue
         st = fix(f[4:9])
@@ -97,14 +117,38 @@ def _inside(path, dirs):
 
 
 def _other_job_dirs(mine):
-    """The working dirs of the other running jobs (one job per working tree)."""
+    """{working dir: meta} of the other running jobs (one job per working tree)."""
     try:
         from . import jobs
-        dirs = [os.path.realpath(j.meta.get("cwd") or "") for j in jobs.active_jobs()]
+        metas = [j.meta for j in jobs.active_jobs()]
+        dirs = {os.path.realpath(m["cwd"]): m for m in metas if m.get("cwd")}
     except Exception:     # noqa: BLE001
-        return []
+        return {}
     home = os.path.realpath(os.path.expanduser("~"))
-    return [d for d in dirs if d and d not in mine and not _inside(home, [d])]
+    return {d: m for d, m in dirs.items() if d not in mine and not _inside(home, [d])}
+
+
+def _seen(others, pid, table):
+    """{working dir: when the job started, None: unknown} of those `others` (`_other_job_dirs`) whose own sweep looks at `pid`.
+    Linux: its parent takes everybody's orphans (`procenv.adopters`) or that job's: the parent its runner has in the same
+    `table`, or the recorded one. What is not known (a process missing in `table`, a job without both) counts as seen."""
+    from . import procenv
+    parent = table[pid][0] if pid in table and proctree._linux() else None
+    if parent in table and parent not in procenv.adopters({parent: (table[parent][0], " ".join((procenv.args(parent) or [()])[0]))}):
+        takes = {d: {(m.get("adopter") or [None])[0], (table.get(m.get("runner_pid")) or [None])[0]} - {None}
+                 for d, m in others.items()}
+        others = {d: m for d, m in others.items() if not takes[d] or parent in takes[d]}
+    return {d: epoch(others[d].get("runner_start")) for d in others}
+
+
+def _theirs(path, start, tags, mine, others, tag):
+    """Linux: is a process in `path` another running job's to judge, though this job's rule by folder could claim it? The
+    deepest job folder around it counts. Not when it is older than that job, or carries this job's kill tag."""
+    if not proctree._linux() or tag in tags:
+        return False
+    own = max([len(d) for d in mine if _inside(path, [d])], default=0)
+    return any(len(d) > own and _inside(path, [d]) and (others[d] is None or (epoch(start) or 0) >= others[d])
+               for d in others)
 
 
 def _shed(pid, tag):
@@ -116,36 +160,72 @@ def _shed(pid, tag):
     return env is not None and (not env or tag in proctree._var_tags(env))
 
 
-def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None):
+def _own_group(pid, table):
+    """Its group is killed with it: only one that leads its group, or whose leader is gone."""
+    pg = table[pid][1] if pid in table else None
+    return pg is not None and (pg == pid or pg not in table)
+
+
+def _job_dirs(dirs):
+    home = os.path.realpath(os.path.expanduser("~"))
+    return [d for d in (os.path.realpath(x) for x in dirs if x) if not _inside(home, [d])]
+
+
+def held(table, adopter, since, dirs, tag):
+    """Linux, for the runner's watch: {pid: start} of the living `adopter`'s children that `strays` would kill now."""
+    dirs = _job_dirs(dirs)
+    if since is None or not dirs or proctree._start(table.get(adopter[0]) or ()) != adopter[1]:
+        return {}
+    found = {p: row[2] for p, row in table.items() if row[0] == adopter[0] and p != os.getpid()
+             and (epoch(row[2]) or 0) >= since and _own_group(p, table) and not (row[3] and tag not in row[3])}
+    where = cwds(list(found)) if found else {}
+    found = {p: st for p, st in found.items() if p in where and _inside(where[p], dirs) and _shed(p, tag)}
+    jobs_ = _other_job_dirs(dirs) if found else {}
+    return {p: st for p, st in found.items() if not _theirs(where[p], st, table[p][3], dirs, _seen(jobs_, p, table), tag)}
+
+
+def others(table, above, since, tag):
+    """Linux, for the runner's watch while the job's adopter lives: {pid: start} of the children that the processes `above` it
+    ([[pid, start], ...]) have now. The kernel passes them no orphan of the job then: none of these is the job's."""
+    above = {p for p, st in above if proctree._start(table.get(p) or ()) == st}
+    return {p: row[2] for p, row in table.items() if row[0] in above and p not in above and tag not in row[3]
+            and (epoch(row[2]) or 0) >= (since or 0)}
+
+
+def strays(dirs, since, spare=(), tag=None, spared=None, adopter=None, meta=None):
     """-> ({pid: start} to kill: orphans inside the job's dirs, [(pid, start, command)] to list: the others). Never
     a dir that is $HOME, / or holds $HOME (a job run from ~ would claim every orphan); never an orphan that carries
     another job's kill tag in its environment. `spared` (a list) gets those that only `_shed` saved from the kill, also
-    one whose system path keeps it out of the second list: the caller logs them, so that none goes unsaid."""
-    home = os.path.realpath(os.path.expanduser("~"))
-    dirs = [d for d in (os.path.realpath(x) for x in dirs if x) if not _inside(home, [d])]
+    one whose system path keeps it out of the second list: the caller logs them, so that none goes unsaid. `meta`: the job's,
+    for `orphans`; an unsure one inside the job's dirs is said like any other, and listed when it would be killed otherwise."""
+    dirs, unsure = _job_dirs(dirs), {}
     if since is None:
         return {}, []
-    found = [o for o in orphans(since, adopter) if o[0] not in spare and not any(s in o[2] for s in OWN)]
+    found = [o for o in orphans(since, adopter, meta, unsure) if o[0] not in spare and not any(s in o[2] for s in OWN)]
     if not found:
         return {}, []
     table = proctree.ps_table() or {}
     found = [o for o in found if not (o[0] in table and len(table[o[0]]) > 3 and table[o[0]][3]
                                       and tag not in table[o[0]][3])]
     where = cwds([o[0] for o in found]) if found else {}
-    others = _other_job_dirs(dirs)
+    running = _other_job_dirs(dirs)
     kill, listed = {}, []
     for pid, st, cmd in found:
-        pg = table[pid][1] if pid in table else None        # its group is killed with it: only a group of its own
-        own_group = pg is not None and (pg == pid or pg not in table)    # or one whose leader is gone
-        ours = bool(dirs) and own_group and pid in where and _inside(where[pid], dirs)
-        if ours and _shed(pid, tag):
+        ours = bool(dirs) and _own_group(pid, table) and pid in where and _inside(where[pid], dirs)
+        others = _seen(running, pid, table)
+        if ours and _theirs(where[pid], st, table[pid][3], dirs, others, tag):
+            continue                                        # another running job's: its own sweep decides
+        shed = ours and _shed(pid, tag)
+        if shed and pid not in unsure:
             kill[pid] = st
             continue
-        if pid in where and _inside(where[pid], others):
-            continue                                        # another running job's: its own sweep decides
+        if not ours and unsure.get(pid):
+            continue                                        # a child of the adopter's ancestor: nothing hints at the job
+        if not ours and pid in where and _inside(where[pid], others):
+            continue                                        # as above
         if ours and spared is not None:
             spared.append((pid, st, cmd[:200]))
-        if not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]:
+        if shed or (not cmd.startswith(SYSTEM) and ".app/" not in cmd.split(" ", 1)[0]):
             listed.append((pid, st, cmd[:200]))
     return kill, listed
 

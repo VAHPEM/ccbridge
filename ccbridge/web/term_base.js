@@ -20,7 +20,7 @@
       : n === EUREKA_PANE ? { pane: n, kind: "eureka", title: "Eureka" } : { pane: n, kind: "claude", title: "Claude Code " + n };
   }
   /** The cards shown, in order, for the open panes (numbers or {pane} entries): [0] (the shell) + Claude panes 1..6, each
-   *  when open. Eureka panes (7, `e:<owner>`) never get a card here: they live in the Eureka tab (eureka_tab.js). */
+   *  when open. Eureka panes (7, `e:<owner>`) never get a card here: they live in the Eureka page (eureka.js). */
   function cards(panes) {
     const nums = new Set((Array.isArray(panes) ? panes : []).map((x) => (x && typeof x === "object" ? x.pane : x)));
     const claude = [];

@@ -34,6 +34,18 @@ def run_js(body, timeout=60):
     return json.loads(p.stdout)
 
 
+def plans_page(body, hash_="#/plans", setup=""):
+    """A started Plans page on the fixture board: `w` = D.page, `R` its routes, `runs` the runs.json body (`setup` may
+    change both before the page starts)."""
+    return run_js(f"""
+      const runs = D.H.fixture("runs.json"), R = {{"/api/runs.json": {{status: 200, body: runs}}}};
+      {setup}
+      const w = await D.page({json.dumps(hash_)}, R);
+      const cls = (root, name) => root.byClass(name), txt = (e) => (e ? e.textContent : null);
+      {body}
+    """)
+
+
 # a run as runs.json has it, and the routes of a board with some
 RUNS = """
 const run = (id, title, o) => Object.assign({id, kind: "task", title, status: "running", open: true, project: "ccbridge", repo: "/x/ccbridge", worktree: true, labels: [], plan: null,

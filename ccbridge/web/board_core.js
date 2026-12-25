@@ -20,8 +20,8 @@
       norm: null, held: null,                               // runs.json as the page holds it: {version, doc}
       quiet: 0, slowAt: -Infinity, slowGap: 0,        // runs polls unchanged in a row; eureka / graphs last asked: when,
                                                       // and the poll intervals since (timers that do not follow the clock)
-      memory: null, shown: null, loaded: false, graphs: new Map(), cache: new Map(), open: new Set(),
-      errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true, scrollKey: null,
+      memory: null, shown: null, loaded: false, graphs: new Map(), cache: new Map(),
+      errors: 0, timer: null, busy: false, again: false, stopped: false, dirty: true,
     };
     const $ = (id) => doc.getElementById(id);
 
@@ -54,7 +54,6 @@
     // change are kept as they are (focus, text selection, an open <select>, scroll offsets, expanded rows).
     function keyOf(x) {
       if (x.nodeType !== 1) return null;
-      if (x._keep) return x._key;
       const k = x.getAttribute("data-k");
       if (k !== null) return x.tagName + "|" + k;
       const h = x.tagName === "A" ? x.getAttribute("href") : null;
@@ -74,48 +73,6 @@
       if (nv !== null && o.value !== nv) o.value = nv;
     }
 
-    // ---- reuse: a part of a view built from the same inputs as the element now on the page is not built again. `reuse`
-    // hands out a stub (same tag and key, no content) that stands for that element; the patcher keeps the element as it
-    // is when the stub meets it, else builds the part after all. Inputs (`deps`) are compared by identity
-    // (`normalizeRuns` hands out the same object for what did not change) or value (texts, numbers).
-    let reused = new Map();                          // key -> {deps, node}: the parts of the last render
-    let reusing = new Map();                         // the same for the render under way
-    let stubs = [];                                  // the stubs handed out by the render under way
-    function reuseBegin() { reused = reusing; reusing = new Map(); stubs = []; }
-    function sameDeps(a, b) { return a.length === b.length && a.every((x, i) => x === b[i]); }
-    function reuse(key, deps, build) {
-      const was = reused.get(key);
-      const entry = { deps, node: null };
-      reusing.set(key, entry);
-      let e;
-      if (was && was.node && sameDeps(was.deps, deps)) {
-        e = doc.createElement(was.node.tagName);
-        e._key = keyOf(was.node);                      // the stub matches by its element's key (no attribute copied)
-        e._keep = was.node;
-        e._build = build;
-        stubs.push(e);
-      } else entry.node = e = build();               // the patcher moves `node` to the element it lands on
-      e._entry = entry;
-      return e;
-    }
-    /** A stub that did not meet its element: the part, built now. */
-    function built(stub) {
-      stub._used = true;
-      const e = stub._build();
-      e._entry = stub._entry;
-      stub._entry.node = e;
-      return e;
-    }
-    /** After a patch: a stub that came onto the page inside a new element (one the patcher inserted whole) is built. */
-    function settle() {
-      for (let i = 0; i < stubs.length; i++) {        // `built` may hand out more
-        const s = stubs[i];
-        if (s._used || !s.isConnected) continue;
-        const e = built(s);
-        s.parentNode.insertBefore(e, s);
-        s.parentNode.removeChild(s);
-      }
-    }
     function morphKids(o, n) {
       const olds = Array.from(o.childNodes);
       const news = Array.from(n.childNodes);
@@ -144,10 +101,8 @@
         if (m) {
           node = m;
           if (m.nodeType === 3) { if (m.nodeValue !== nc.nodeValue) m.nodeValue = nc.nodeValue; }
-          else if (nc._keep === m) nc._used = true;                     // a stub on its own element: kept as it is
-          else morph(m, nc._keep ? built(nc) : nc);
-        } else if (nc._keep) node = built(nc);
-        if (nc._entry) nc._entry.node = node;
+          else morph(m, nc);
+        }
         const at = o.childNodes[i] || null;
         if (at !== node) o.insertBefore(node, at);
       });
@@ -244,13 +199,10 @@
       else S.graphs.set(id, { status: "error", code: r.status, g: null });
       S.dirty = true;
     }
-    /** Only the run the page shows needs its graph.json; the others' caches are dropped. */
+    /** Only the plans dialog's wave board needs a graph.json; the others' caches are dropped. */
     function graphIds() {
-      const v = S.route.view;
-      const ids = !(A.ownPage && A.ownPage(v)) && (v === "plan" || v === "run" || v === "legacy") && validRunId(S.route.id) ? [S.route.id] : [];
-      const dp = S.dlg && S.dlg.src.kind === "plans" ? S.dlg.src.plan : null;      // the plans dialog's wave board
-      if (validRunId(dp) && !ids.includes(dp)) ids.push(dp);
-      return ids;
+      const dp = S.dlg && S.dlg.src.kind === "plans" ? S.dlg.src.plan : null;
+      return validRunId(dp) ? [dp] : [];
     }
     function prune() {
       const keep = new Set(graphIds());
@@ -375,7 +327,6 @@
       grabSecret();
       if (!hs || hs.k !== entryKey) win.history.replaceState({ k: entryKey }, "", win.location.hash || "#/");
     }
-    function nodeKey(runId, nodeId) { return "n:" + runId + ":" + nodeId; }
     /** `ccbridge term open`'s secret: out of the address bar and this history entry before anything else. */
     function grabSecret() {
       const ts = takeSecret(win.location.hash);
@@ -390,13 +341,7 @@
       const byRef = refRoute(r, S.runs, S.byId);          // `#/r/<repo>/plan/P3`: the page of its id, whose URL shows it
       if (byRef) { win.history.replaceState({ k: entryKey }, "", routeHash(byRef)); r = parseRoute(routeHash(byRef)); }
       S.route = r;
-      if (S.rdlg && A.pageOfRoute(prev) !== A.pageOfRoute(r)) S.rdlg.done();
       if (S.dlg && S.dlg.from !== A.pageOfRoute(r)) { S.dlg = null; A.dropDlg(); }
-      if (r.p && r.id && (r.p !== prev.p || r.id !== prev.id)) {      // a deep link opens the node and its parents
-        let id = r.p;
-        for (let i = 0; i < 64 && id; i++) { S.open.add(nodeKey(r.id, id)); id = id.includes(".") ? id.slice(0, id.lastIndexOf(".")) : null; }
-        S.scrollKey = r.p;
-      }
       const f = $("filter");
       if (f.value !== r.q && doc.activeElement !== f) f.value = r.q;
       prune();
@@ -404,13 +349,8 @@
       A.render();
       if (r.id !== prev.id || r.view !== prev.view) pollSoon();
     }
-    function toggle(key) {
-      if (S.open.has(key)) S.open.delete(key); else S.open.add(key);
-      S.dirty = true;
-      A.render();
-    }
 
-    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, reuse, reuseBegin, settle, setClass, tick,
-      pollSoon, navigate, onDocClick, onPopState, startHistory, nodeKey, applyRoute, toggle });
+    Object.assign(A, { doc, win, now, S, $, el, add, anchor, icon, keyed, listen, onClick, morphKids, setClass, tick,
+      pollSoon, navigate, onDocClick, onPopState, startHistory, applyRoute });
   });
 })();

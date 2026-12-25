@@ -252,8 +252,12 @@ async function boot(opts) {
   const timers = makeTimers();
   const NOW = Date.UTC(2026, 10, 27, 12, 0, 0);
   if (opts.setup) opts.setup(srv, runs);
-  const app = board.createApp({ document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
-    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, loadMachine: opts.loadMachine });
+  // `term`: a Terminal page that only keeps what the shell hands it; its "plans" opens the plans dialog (`plansDlg`)
+  let termEnv = null;
+  const loadTerm = opts.term ? async () => ({ createTerm: (env) => { termEnv = env; return { host: doc.createElement("div"), show() {}, hide() {} }; } })
+    : opts.loadTerm;
+  const app = board.createApp({ loadTerm, document: doc, window: win, fetch: srv.fetch, setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout, now: opts.now || (() => NOW), control: opts.control, home: opts.home, copy: opts.copy, loadPlans: opts.loadPlans, loadMachine: opts.loadMachine });
   app.start();
   await settle();
   const $ = (id) => doc.getElementById(id);
@@ -262,7 +266,19 @@ async function boot(opts) {
   const follow = async (a) => { if (!a) throw new Error("no such link"); await go(a.getAttribute("href")); };
   const links = (root) => (root || doc.body).findAll((e) => e.tagName === "A" && e.getAttribute("href"));
   const linkTo = (text, root) => links(root).find((a) => a.textContent.includes(text));
-  return { board, app, doc, win, srv, timers, routes, runs, $, settle, fixture, go, follow, links, linkTo, NOW };
+  /** The Terminal tab's plans dialog of repo `name`; `plan`: then that plan's row (its board). */
+  const plansDlg = async (name, plan) => {
+    await go("#/terminal"); await settle();
+    termEnv.plans.open({ key: name, name });
+    await settle();
+    const dlg = () => doc.body.byClass("dlg")[0];
+    if (plan) {
+      dlg().byClass("dplan").find((b) => b.getAttribute("data-k") === "pl:" + plan).click();
+      await settle(); await timers.fire();
+    }
+    return dlg;
+  };
+  return { plansDlg, board, app, doc, win, srv, timers, routes, runs, $, settle, fixture, go, follow, links, linkTo, NOW };
 }
 
 module.exports = { boot, board, fixture, makeDoc, makeWin, makeServer, makeTimers, settle, El, Text };

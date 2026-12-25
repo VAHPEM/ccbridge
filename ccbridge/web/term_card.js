@@ -373,7 +373,7 @@
       A.paintWait(p);
     }
 
-    // the Eureka tab (eureka_tab.js) replaces this; the Terminal tab has no Eureka card
+    // the Eureka page (eureka.js) replaces this; the Terminal tab has no Eureka card
     const onEurekaRestart = () => {};
     Object.assign(A, { onEurekaRestart, paintName, paint, removePane, refreshStarted, buildPane, addPane, mount, unmount, apply, dispose, paintClose, paintGrid });
   });

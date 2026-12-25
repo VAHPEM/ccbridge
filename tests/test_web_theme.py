@@ -118,8 +118,6 @@ class Rules(unittest.TestCase):
                     low.append("%s %s: %.2f" % (name, selector, ratio(fg, bg)))
         self.assertEqual(low, [])
         self.assertGreater(seen, 10)
-        count = [d for n, s, d in rules() if n == "board.css" and s == ".side a.on .n"]
-        self.assertEqual(count, [{"color": "var(--fg)"}])
 
     def test_theme_no_text_is_faded(self):
         # disabled controls, the ornament before a row's figure, and the chart's cross-hair and range bar (no text)

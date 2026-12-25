@@ -1,6 +1,6 @@
 /* The Terminal tab, loaded by term.js after every other sheet: repositories with their panes' marks on the left, the open
    one's panes in a grid that fills the screen, the machine's figures on the title line. Everything is scoped under
-   .term: the Eureka cards, which share the parts, keep eureka_tab.css. Colours: the shell's tokens (shell.css), the
+   .term: the Eureka cards, which share the parts, keep eureka.css. Colours: the shell's tokens (shell.css), the
    board's where a page has no shell. Sizes: rem, so a very large screen's bigger root size scales all of it. No colour
    stands alone: every state is also a word, a tooltip or a shape. Icons: data: URIs (the CSP's img-src). */
 .term{--t-panel:var(--p-panel,var(--sub));--t-line:var(--p-line,var(--bdm));--t-edge:var(--p-edge,var(--bd));--t-btn:var(--p-btn,var(--btn));

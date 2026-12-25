@@ -313,10 +313,9 @@ class Page(unittest.TestCase):
         f1 = claude_frame(120, 40, 1)
         data = ENTER + f1 + EXIT
         parts = termframe.view_parts(data, [[0, 120, 40]])
-        from test_web_eureka_tab import EJS
-        out = run_node(EJS + PRE + """
-          const t = await boot([row({pid: "e:mast/p2", owner: "mast/p2", label: "pane 2", state: "stopped"})], {realXterm: true});
-          await t.go("#/eureka"); await t.openAll();
+        from eureka_page_js import PJS
+        out = run_node(PJS + PRE + """
+          const t = await boot([row({pid: "e:mast/p2", owner: "mast/p2", label: "pane 2", state: "stopped"})], null, {realXterm: true});
           const v = t.WS.all.filter((w) => w.url.endsWith("pane=" + encodeURIComponent("e:mast/p2")))[0];
           const x = t.liveX()[0];
           send(v, %s); v.recv('{"type":"exit","code":null}'); v.drop();

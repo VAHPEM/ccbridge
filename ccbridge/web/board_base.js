@@ -24,7 +24,6 @@
   const MAX_BACKOFF_MS = 30000;
   const MAX_RUNS = 5000;
   const PAGE_ROWS = 20;
-  const HOME_ROWS = 8;                  // home: repositories per page (key `page`)
   const COL_MAX = 6;           // boxes per wave sub-column: a longer wave wraps into more sub-columns
   const CLI_HINT_RE = /`|\bccbridge\s/;
   // the attributes the DOM patcher (morph) copies from a freshly built element to the one in the document: the same
@@ -250,15 +249,6 @@
     burn: "Check this repository's running jobs; rotate (end and resume) sessions whose context per turn is large, "
       + "since every turn re-reads that whole context.",
   };
-  /** The Token usage box's rows: repos with tokens in the 7 days, largest first, top `n`, each with a bar level
-   *  0..20 scaled to the largest. */
-  function usageRows(repos, n) {
-    const rows = repos.filter((x) => x.tokens_7d && x.tokens_7d.total > 0)
-      .map((x) => ({ project: x.project, total: x.tokens_7d.total }))
-      .sort((a, b) => b.total - a.total || a.project.localeCompare(b.project)).slice(0, n || 6);
-    const max = rows.length ? rows[0].total : 1;
-    return rows.map((r) => Object.assign(r, { level: Math.max(1, Math.round((r.total * 20) / max)) }));
-  }
   /** 14 activity counts -> bar levels 0..10 (0 only for an empty day). */
   function sparkLevels(act) {
     const max = Math.max(1, ...act);
@@ -270,10 +260,10 @@
   }
   function shortHome(p) { return str(p).replace(/^\/(Users|home)\/[^\/]+\//, "~/"); }
 
-  Object.assign(B, { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, PAGE_ROWS, HOME_ROWS,
+  Object.assign(B, { REQ_ID_RE, GOAL_ID_RE, IDEA_ID_RE, IDEA_STATES, GOAL_EXITS, MAX_RUNS, PAGE_ROWS,
     COL_MAX, CLI_HINT_RE, MORPH_ATTRS, KINDS, SIDES, NEED_KINDS, CLOSED_RUN, hasOwn, isStr, isObj, str, count, num,
     byPid, validRunId, validProblemId, validProject, iconClass, runIcon, words, statusWord, nodeWord, parseWave,
     POLL_MS, LIVE_QUIET, stripTitle, runName, nodeName, runApi, safeHref, traceHref, nextDelay, timeOf, isRunning, planOf, fmtDur, liveDur, fmtWhen, fmtAgo, fmtCtx,
-    fmtTokens, normTokens, normLive, liveText, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE, usageRows,
+    fmtTokens, normTokens, normLive, liveText, fmtInt, fmtPct, cacheHit, tokenParts, ALERT_CHIP, normAlert, ALERT_ADVICE,
     sparkLevels, progressText, shortHome });
 })();

@@ -184,7 +184,7 @@ class TermSplitBoot(unittest.TestCase):
             for how in ("missing", "broken"):
                 with self.subTest(name=name, how=how):
                     out = self.boot(**{how: name})
-                    self.assertIn("The terminal view could not be loaded (/web/term.js).", out.get("page", ""), out)
+                    self.assertIn("The Terminal page could not be opened: ", out.get("page", ""), out)
                     self.assertNotIn("Loading", out["page"])
 
     def test_term_split_boot_hooks_keep_their_names(self):

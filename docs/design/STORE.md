@@ -183,7 +183,7 @@ None here yet; layout from `eureka_store.py`.
 | `store/<role>.pass` | cli_store | store | once | 49 | for ever | file: a secret |
 | `store/freeze`, `store/freeze.lock` | (new: store_freeze) | every write path | per import / `store off` | - | the marker: until its end; the lock: for ever | file: stops every write, also while the server is down |
 | `before-store-<date>/*`, `replaced-<date>/*` | (new: store_import) | a person; the way back | per import; per `store off` | - | until Ve deletes them | file: the originals |
-| `public/*.json` | (new: the board server) | read commands in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
+| `public/tasks.json`, `public/task-<id>.json` | store_public (step 4: called by the board server) | `task list`, `task show` in the box | after a change | - | rewritten | file: for who cannot reach the store (section 3) |
 | `orders/<id>.json` | - | - | - | - | - | dropped: never built, nobody sends orders to another's runner (3.2) |
 | `ab/<name>.json` | ab_experiment | ab_experiment | each draw, RMW | - | for ever | table `kv` (`ab.<name>`) |
 | `ab/<name>.lock` | ab_experiment | - | each RMW | - | for ever | dropped: transaction |
@@ -225,7 +225,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/ctx_marks.json` | termctxrestart | termctxrestart | per context restart | - | newest 20 | file |
 | `term/close-<digest>.lock` | termclose | - | per close | - | for ever | file |
 | `term/overrides/<repo>.md` | (Ve) | termlaunch | - | - | for ever | file: a person edits it |
-| `term/deleted/<stamp>/manifest.json`, `term/deleted/<stamp>/sessions.json`, `term/deleted/<stamp>/manifest.restored.json`, `term/deleted/<stamp>/sessions.restored.json` | termdelete, termforget | `repo restore` | per delete | - | for ever | file |
+| `term/deleted/<stamp>/manifest.json`, `term/deleted/<stamp>/sessions.json`, `term/deleted/<stamp>/manifest.restored.json`, `term/deleted/<stamp>/sessions.restored.json` | termdelete, termforget, termback | `repo restore` | per delete | - | for ever | file |
 | `term/<pane>/s` | ptyhost | board server | the pane's life | - | pane | file: a PTY socket |
 | `term/<pane>/replay.bin` | ptyhost | board server | every 1-2 s of output | - | pane | file: screen content |
 | `term/<pane>/state.json` | ptyhost, termsess | board, refuse_inside_worker | start, end | - | pane | file |
@@ -1138,7 +1138,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 2 | the box for workers, review tasks, REQ background runs, merge suites, verify commands and review demos; off until `store=on`, `box=on` tries it earlier; the lab side and its relay; the tree under review; in the Mast plugin's repo: `server_entry` names the relay, its list gets the box's paths | new `box.py`, `labside.py`; `orch_review.py`, `worker_sandbox.py`, `runner.py`, `reqbg_proc.py`, `mergeq_patch.py`, `ledgerio.py`, `tests/tools/store_bench.py` | - | B |
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
-| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`; `tasks.py`, `box.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
+| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`; `store_people.py`, `store_schema.py`, `jobs.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py` | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py`, `billing.py` | 1b, 5 | A |
 | 7b | messages, cursors, single documents (`kv`) | new `store_kv.py`; `orch_comm.py`, `orch_headsup.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py` | 1b | C |
@@ -1157,9 +1157,9 @@ Ve has a rootless Docker, the runner starts the containers of jobs in it (`ccbri
 
 **The last safe moment to go back** is before the second person's first task. Until step 9 it is `store=off`, until step 11 the old combined server, until that task `switch.sh --back` (5.1); after it two people's work is in the store and there is only forward.
 
-**Step 5 in two halves.** 5a (built): `tasks`, `texts`, `notes`, `decisions`, `findings`, the lines a task or plan waits with. 5b: names, `routes`, repositories,
-forget / restore / undone start (`store_plans.hide` / `show` wait for it), `public/*.json` in the box, and `box.py`: its `task`, `task_at` and `run_tree` open `task.json`
-and, with the store on, would give a reviewer's box no tree to read. What 5a found or does otherwise than written above:
+**Step 5 in two halves.** 5a (built): `tasks`, `texts`, `notes`, `decisions`, `findings`, the lines a task or plan waits with. 5b (built): names, `routes`, repositories,
+forget / restore / undone start, `public/*.json` in the box, and `box.py`: its `task`, `task_at` and `run_tree` find the tree under review through `tasks.Task`.
+What 5a found or does otherwise than written above:
 
 - **A new task is a draft** until all of it is known (worktree, checklist, plan): one `INSERT` at the end, so a server that goes down leaves no task. Its folder,
   made first, claims the id and goes again.
@@ -1170,8 +1170,32 @@ and, with the store on, would give a reviewer's box no tree to read. What 5a fou
 - **A `config.json` that cannot be loaded** (a key of a newer ccbridge, a typo) does not end a process that reads a task: it keeps the answer it has for `store`.
 - **After a restore** version numbers come again: what a process keeps goes with its connection, a plan's markers are told apart by a hash of their content.
 - `review_need`'s record is in `tasks.doc` under its own key and not in `Task.data`. A program that takes a path gets a copy made for it (`Task.as_file`).
-- Read directly, and in no step: the measuring tools `tests/tools/dispatch_test/*`, `trace_trial.py` and `model_bakeoff/decider.py` open `task.json`. The other direct
-  readers are in steps 4, 5b, 6 and 7a; the plugins' repositories go through `tasks.Task`.
+- The measuring tools (`tests/tools/dispatch_test/*`, `trace_trial.py`, `model_bakeoff/decider.py`) read a task through `tests/tools/dossier.py`. The other direct
+  readers are in steps 4, 6 and 7a; the plugins' repositories go through `tasks.Task`.
+
+What 5b does otherwise, or decided where nothing was written above:
+
+- **Numbers.** Whoever changes a name first locks the row `names` of `counters`, after the rows of tasks. A change that fails takes its number back with it: no gap.
+- **A row of `routes`** is written in the transaction that saves the task or changes its model, `used` once the runner is up, the rest when the task ends or the
+  next choice is made. `passed` stays NULL for a task that never started or was given up for another reason, so the rates leave it out. A plan has no row.
+- **`repo restore`** believes nothing in a manifest: names only right under today's folders, the repository's own place only as `delete.log` has it. A manifest made
+  with the other setting of `store` is refused. The rows are shown last: a run that died before is finished by the same command. It works with the store off too.
+  A repository of ccbridge's scratch folder goes back there: its `.git` is looked for where the folder lies now.
+- **`repo delete NAME`** means the registered repository of that name; when there is none, the left-over history of a run that died (several: refused, give the
+  path); only then a folder of that name in the current directory.
+- **A delete that failed while the store went away** keeps its record "deleting" without an owner: the next listing shows the rows again, a rename too before it
+  writes its own record. The delete counts its rows as hidden before it hides them: a connection that broke while saving does not say whether it did.
+  It shows again only what it, or a failed delete of the same folder before it, hid: the left-over history of an older repository of that path stays hidden.
+- **`repo add`** writes only the registry in `term/`, a file in both settings. It finishes a delete that died first, else the next listing would drop the new row.
+- **A rename of a repository that was killed right after the move**: `tick` and `watch` bring its row and its tasks along (`termalias.follow`).
+- **`ccbridge log --about ID`** names the plan or task a line is about. In the row of a `needs-ve` line `person` stays empty then: it belongs to whoever owns the task
+  when it is closed, also after `plan give`. A task on no list of the writer is refused. In the files the line has a field `about`; there no line is closed.
+- **A poll of the panes** asks the names' stamp and the plans' states once (`names.looking`), and the tasks of all plans of a pane in one question
+  (`store_names.works`): the count does not grow with the plans. The names index asks for no document; which plan a task belongs to is its row's `plan_id`.
+- **"No watch armed"** (`termwait.waiting_work`) goes over the open tasks' rows by the board's own rule, because the board's list reads files until step 4; step 4
+  makes it one way again. What a pane owns (`termrecord.open_work`) is one look at all documents.
+- **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
+  box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
 
 ### 5.1 The core gets its own account
 

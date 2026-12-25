@@ -51,7 +51,8 @@ def test_store_tasks_core_a_new_task_is_rows_and_no_file(on, tmp_path):
     d = t.data
     assert (d["id"], d["title"], d["status"], d["jobs"], d["owner"]) == (t.id, "Fix the parser", "new", [], "repo/p1")
     assert t.read("decisions.md") == f"# decisions — Fix the parser ({t.id})\n"
-    assert events(on) == [("created", "orchestrator", "task created: Fix the parser", "ve")]
+    assert events(on) == [("created", "orchestrator", "task created: Fix the parser", "ve"),
+                          ("handover", "orchestrator", "Fix the parser: default (nothing named one: Claude Code's own default)", "ve")]
     assert [x.id for x in tasks.all_tasks()] == [t.id] and tasks.resolve(t.id).id == t.id
     with pytest.raises(FileExistsError):
         tasks.new_task("again", task_id=t.id)
@@ -332,7 +333,7 @@ def test_store_tasks_core_an_undone_task_takes_back_what_a_failing_hook_left(on,
     assert git(r, "worktree", "list").count("\n") == 1 and not (tmp_path / "wt" / "t-new").exists()
 
 
-@pytest.mark.parametrize("there", ["worktree", "folder"])
+@pytest.mark.parametrize("there", ["worktree", "folder", "same name, ref gone"])
 def test_store_tasks_core_an_undone_task_leaves_an_older_worktree(on, tmp_path, monkeypatch, there):
     """The new worktree's path is taken: git makes the branch, then fails. Only that branch is taken back, and the store's error is
     the one that is told."""
@@ -342,6 +343,9 @@ def test_store_tasks_core_an_undone_task_leaves_an_older_worktree(on, tmp_path, 
     git(r, "commit", "-q", "--allow-empty", "-m", "one")
     if there == "worktree":
         git(r, "worktree", "add", "-q", "-b", "ves-own", str(older))
+    elif there != "folder":                                 # an older one on the task's own branch name; somebody deleted the ref
+        git(r, "worktree", "add", "-q", "-b", "ccbridge/t-old", str(older))
+        git(r, "update-ref", "-d", "refs/heads/ccbridge/t-old")
     else:
         older.mkdir(parents=True)
     (older / "unsaved.txt").write_text("Ve's work")

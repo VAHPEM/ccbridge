@@ -30,7 +30,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
 
 import run_parallel  # noqa: E402
-from ccbridge import config, jobs, mergeq, mergeq_guards, mergeq_patch, mergetry, siblings, worktree  # noqa: E402
+from ccbridge import config, mergeq, mergeq_guards, mergeq_patch, mergetry, siblings, tasks, worktree  # noqa: E402
 
 SUMMARY = re.compile(r"^(\d+) passed.* wall \(\d+ units\)$", re.M)
 FULL = ("No space left on device", "Disk quota exceeded")
@@ -70,11 +70,11 @@ def settings():
 
 
 def dossier(root):
-    """The task.json of the task whose worktree `root` is; {} when this is none or it cannot be read."""
+    """The document of the task whose worktree `root` is; {} when this is none or it cannot be read."""
     try:
-        d = jobs.read_json(config.tasks_dir() / os.path.basename(root) / "task.json", None)
+        d = tasks.Task(config.tasks_dir() / os.path.basename(root)).data
         return d if isinstance(d, dict) and os.path.realpath(d.get("workdir") or "") == root else {}
-    except (OSError, ValueError, TypeError):
+    except (Exception, SystemExit):  # noqa: BLE001 - no such task, no config, a store that is away or not for us
         return {}
 
 

@@ -140,6 +140,8 @@ def waiting_work(dirs):
             who[hit[0]] = d
     if not who:
         return {}
+    if tasks.on():
+        return _waiting_stored(who)
     facts, out = boardfacts.Facts(), {}
     runs = {n["run"] for n in facts.doc["needs"] if n["who"] == "orchestrator" and n["kind"] != "audit_followup"}
     for tid, run in facts.of_task.items():
@@ -148,6 +150,28 @@ def waiting_work(dirs):
         d = who.get(orch_aware.owner_of(tasks.Task(config.tasks_dir() / tid)))
         if d is not None:
             out.setdefault(d, []).append(tid)
+    return {d: sorted(ids) for d, ids in out.items()}
+
+
+def _waiting_stored(who):
+    """`waiting_work` with the store on, {identity: pane dir}: the same rule over the open tasks' rows. The board's own list
+    reads files until its step of the store (docs/design/STORE.md 5, step 4)."""
+    from . import boardfacts, mergeq, orch_aware, pause, store_names, termalias, webparts, webread, webruns
+    held, queued, renames, root, out = None, set(), termalias.renames(), boardfacts.board_root(), {}
+    for name in mergeq.names():
+        batch, queue = boardfacts.queues(mergeq.read(name))
+        queued |= {*batch, *queue}
+    for tid, d in store_names.open_docs().items():
+        dir_ = who.get(orch_aware.owner_of(webruns._T(tid, d))) if tid not in queued else None
+        rec = webparts._record(d, tid, root, renames) if dir_ is not None else None
+        if rec is None or rec["run"] is None:
+            continue
+        meta, jst = webruns.job_state(rec["jid"]) if rec["jid"] else (None, None)
+        run = dict(rec["run"], status=webparts.task_status(rec["d"], jst))
+        held = held or pause.board_view()
+        needs = webruns.needs_of(run, webread.read_graph(f"{root}/{run['id']}/graph.json"), dict(rec, meta=meta, jst=jst), held)
+        if any(n["who"] == "orchestrator" and n["kind"] != "audit_followup" for n in needs):
+            out.setdefault(dir_, []).append(tid)
     return {d: sorted(ids) for d, ids in out.items()}
 
 

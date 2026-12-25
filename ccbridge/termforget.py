@@ -14,7 +14,12 @@ an item that cannot be renamed is reported, never copied and removed) into ONE n
 `~/.Trash/ccbridge history <name> <yyyy-mm-dd HH.MM.SS>[-N]` with a `manifest.json` (original -> moved path, so a
 restore is a move back); the repo's registry rows are dropped; every move goes to `~/.ccbridge/term/delete.log`.
 -> {"name", "path", "trashed_to", "moved": N}. `preview(path)` writes nothing.
-`delete` (termdelete) uses `find` before the folder moves and `move_history` after it."""
+`delete` (termdelete) uses `find` before the folder moves and `move_history` after it.
+
+Config `store` on (docs/design/STORE.md 2): the rows of the dossiers are hidden in one transaction BEFORE the first folder moves
+(`hide`); a server that is down refuses before that. A run that died in between is finished by the same command: `find` also gives a
+hidden dossier that still has a folder in place. The manifest names every move before the first is made, so `repo restore`
+(`termback`) can take back a run that died, too."""
 import errno
 import json
 import os
@@ -22,7 +27,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from . import config, jobs, proctree, resources, tasks, termguard as guard, termrecord, termrepos as tr
+from . import config, jobs, proctree, resources, store, store_people, tasks, termguard as guard, termrecord, termrepos as tr
+from .orch_base import OrchestratorError
 
 
 def _norm(p):
@@ -39,8 +45,61 @@ def same_repo(a, b):
 
 
 def find(path):
-    """The dossiers (tasks.Task) whose repo is `path`, oldest first."""
-    return [t for t in tasks.all_tasks() if same_repo(t.data.get("repo"), path)]
+    """The dossiers (tasks.Task) whose repo is `path`, oldest first; with those a run that died left hidden (`left`)."""
+    return [t for t in tasks.all_tasks() if same_repo(t.data.get("repo"), path)] + left(path)
+
+
+def left(path):
+    """Store on: the forgotten dossiers of `path` that still have a folder in place: the run that hid them died, or could not move it."""
+    if not tasks.on():
+        return []
+    mine = [tid for tid, repo in tasks.store_plans().forgotten().items() if same_repo(repo, path)]
+    return [t for t in (tasks.Task(config.tasks_dir() / tid) for tid in mine) if _parts(t)]
+
+
+def left_repo(ref):
+    """Store on: the repo path of `left` dossiers that `ref` (a path, or a folder's name) means, or None. ValueError: the name means several."""
+    if not tasks.on() or not isinstance(ref, str) or not ref.strip():
+        return None
+    named = os.sep not in ref and not ref.startswith(("~", "."))
+    hits = {_norm(r) for r in tasks.store_plans().forgotten().values() if r and (os.path.basename(_norm(r)) == ref if named else same_repo(r, _norm(ref)))}
+    hits = [r for r in sorted(hits) if not os.path.lexists(r) and left(r)]
+    if named and len(hits) > 1:                            # never on to a folder of that name in the current directory
+        raise ValueError(f"delete refused: the history of {len(hits)} repositories named {ref!r} is left to move: give the path ({', '.join(hits)})")
+    return hits[0] if len(hits) == 1 else None
+
+
+def hide(items, what="forget"):
+    """Store on: the rows of `items` off every list, in one transaction. -> the ids hidden by this call; ValueError: refused, nothing moved."""
+    if not tasks.on() or not items:
+        return []
+    try:
+        return tasks.store_plans().forget(items)
+    except store.StoreError as e:
+        raise ValueError(f"{what} refused: {e}") from e
+
+
+def own(items, before=()):
+    """The ids a delete of `items` that fails must show again: not the history an earlier, finished delete of this path left hidden
+    (`left`); `before`: what a failed one of the same folder hid. ValueError: the store is away."""
+    try:
+        old = tasks.store_plans().forgotten()
+    except store.StoreError as e:
+        raise ValueError(f"delete refused: {e}") from e
+    return [*before, *(t.id for t in items if t.id not in old and t.id not in before)]
+
+
+def unhide(ids, quiet=False):
+    """Take a `hide` back: what it was made for did not happen. -> whether they are on the lists again; never raises."""
+    if not ids:
+        return True
+    try:
+        tasks.store_plans().unforget([tasks.Task(config.tasks_dir() / i) for i in ids])
+        return True
+    except OrchestratorError as e:
+        if not quiet:
+            tr._log_to("delete.log", f"history: {', '.join(ids)} stay hidden ({e}): run the same command again")
+        return False
 
 
 def counts(items):
@@ -80,7 +139,7 @@ def _job_dir(jid, task_id):
 def _parts(t, skipped=None):
     """[(kind, source path)] of the existing things of dossier `t` that move with it (`skipped`: reasons appended)."""
     cfg = config.load()
-    out = [("tasks", str(t.dir))]
+    out = [("tasks", str(t.dir))] if not tasks.on() or os.path.lexists(t.dir) else []       # gone already: a run that died
     if not _plain(t.id):
         return out
     run = t.data.get("beacon_run")
@@ -106,6 +165,9 @@ def refusal(path, items, *, standalone):
         return "the repo path must be an absolute path as runs.json gives it"
     if standalone and guard.listable(path):
         return "the folder still exists: delete the repo instead"
+    why = store_people.rename_refusal(path, path)            # the store is on and is away, or the repo is private to somebody else
+    if why:
+        return why
     if not items:
         return "nothing to remove: no task history for this path"
     ids = {t.id for t in items}
@@ -119,10 +181,18 @@ def refusal(path, items, *, standalone):
     return None
 
 
+def known_items(path):
+    """`find` for what only shows or is refused next: [] for no path, and for a store that is away (`refusal` says so)."""
+    try:
+        return find(path) if isinstance(path, str) and path and "\0" not in path else []
+    except store.StoreError:
+        return []
+
+
 def preview(path):
     """{"name", "path", "unlisted", "history": {"tasks", "open"}, "refusal"} (a preview never writes)."""
     path = path if isinstance(path, str) else ""
-    items = find(path) if path and "\0" not in path else []
+    items = known_items(path)
     ok = guard.listable(path)
     return {"name": os.path.basename(os.path.normpath(path)) or path, "path": path,
             "unlisted": guard.unlisted_why(path, ok), "history": counts(items),
@@ -209,22 +279,29 @@ def _drop_rows(path):
             tr._log_to("delete.log", f"history: dropped {len(rows) - len(keep)} registry row(s) of {path}")
 
 
-def move_history(path, items, *, standalone):
+def move_history(path, items, *, standalone, more=None):
     """Refusals first (ValueError, nothing moved), then every part into one Trash folder, under the start lock.
+    `more`: what `termdelete.delete` did before, for `repo restore`.
     -> {"trashed_to", "moved", "failed": [{"from", "error"}]}."""
     from .termdelete import _rename_excl
     name = os.path.basename(os.path.normpath(path)) or "repo"
     with resources.lock():
-        items = [t for t in items if t.dir.is_dir()]
+        items = [t for t in items if (_parts(t) if tasks.on() else t.dir.is_dir())]
         why = refusal(path, items, standalone=standalone)
         if why:
             raise ValueError(f"forget refused: {why}")
         skipped = []
         plan = [(k, s) for t in items for k, s in _parts(t, skipped)]
-        dest = _folder(name)
-        doc = {"repo": path, "created": time.strftime("%Y-%m-%d %H:%M:%S"), "moved": [], "failed": [],
-               "skipped": skipped}
-        _write_manifest(dest, doc)
+        hidden = hide(items)
+        try:
+            dest = _folder(name)
+            doc = {"repo": path, "created": time.strftime("%Y-%m-%d %H:%M:%S"), "store": tasks.on(), "tasks": [t.id for t in items], **(more or {}),
+                   "moves": [{"from": s, "to": str(dest / k / os.path.basename(s))} for k, s in plan], "moved": [], "failed": [],
+                   "skipped": skipped}
+            _write_manifest(dest, doc)
+        except BaseException:                             # no folder moved yet
+            unhide(hidden)
+            raise
         for kind, src in plan:
             (dest / kind).mkdir(exist_ok=True)
             to = str(dest / kind / os.path.basename(src))
@@ -244,7 +321,7 @@ def forget(path, *, confirm_name):
     """Move the history of a repo whose folder is gone (module doc). -> {"name", "path", "trashed_to", "moved"}."""
     if not isinstance(path, str):
         raise ValueError("forget refused: path (string) required")
-    items = find(path) if path and "\0" not in path else []
+    items = known_items(path)
     name = os.path.basename(os.path.normpath(path)) or path
     why = refusal(path, items, standalone=True)
     if why:
@@ -259,18 +336,27 @@ def forget(path, *, confirm_name):
     return {"name": name, "path": path, "trashed_to": r["trashed_to"], "moved": r["moved"]}
 
 
-def history_after_delete(path, items):
+def history_after_delete(path, items, more=None):
     """After `repo delete` moved the folder: -> {"history_trashed_to", "history_error"} (never raises)."""
     if not items:
         return {"history_trashed_to": None, "history_error": None}
     try:
-        r = move_history(path, items, standalone=False)
+        r = move_history(path, items, standalone=False, more=more)
     except Exception as e:  # noqa: BLE001 - the folder move is not undone
         tr._log_to("delete.log", f"history after delete FAILED {path}: {type(e).__name__}: {e}")
         return {"history_trashed_to": None, "history_error": f"{type(e).__name__}: {e}"[:400]}
     err = (f"could not move {', '.join(f['from'] for f in r['failed'][:3])}: {r['failed'][0]['error']}"
            if r["failed"] else None)
     return {"history_trashed_to": r["trashed_to"], "history_error": err}
+
+
+def finish_delete(real, confirm_name):
+    """`repo delete` once more after a run that died when the folder was gone: only the history is left to move (store on)."""
+    name = os.path.basename(real)
+    if confirm_name != name:
+        raise ValueError(f"delete refused: type the folder's name {name!r} to confirm (got {confirm_name!r})")
+    tr._log_to("delete.log", f"finishing the history of {real}: an earlier delete died")
+    return {"name": name, "path": real, "trashed_to": None, **history_after_delete(real, find(real))}
 
 
 def web_forget(h, doc):

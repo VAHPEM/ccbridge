@@ -252,6 +252,11 @@ def _do_rename(real, new_name, asked=None):
         why = tr._refusal(real, new_name) or (busy and f"another {st['state'][:-3]}e (pid {st.get('pid')}) is running")
         if why:
             raise ValueError(f"rename refused: {why}")
+        if store_people.asks():                             # the store is on: an earlier rename that died goes first
+            try:
+                termalias.follow(asked, locked=True)
+            except store_people.store.StoreError as e:
+                raise ValueError(f"rename refused: {e}") from e
         known = termalias.settle()                          # the status overwritten next may be a rename's only record
         tr.put_status(real, state="renaming", **termguard.owner_fields(), **rec)
     state, reason = "failed", ""
@@ -314,6 +319,7 @@ def rename(path, new_name, *, detach=None):
     True when a helper does the work after this command has returned; its outcome goes to rename.log and to the
     repo's status, `termrepos.rename_status`)."""
     tr.check_name(new_name)
+    tr._finish_stale()                                      # its record would be overwritten: the hidden tasks of a failed delete
     real = tr.resolve(path)
     with tr._locked():
         why = tr._refusal(real, new_name)

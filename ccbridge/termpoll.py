@@ -15,6 +15,7 @@ While no repo is open the page asks `GET /api/term/panes?markers=1` instead (sam
 atomically) and `term/rename_status.json` (renaming / failed / renamed / deleting records): two `stat` calls, no
 directory walk, no git, no JSON parse. It also rides on the 404 of a repo that is gone (the open repo was renamed or
 deleted): the page re-reads the list and follows a rename (`renamed_from`). Standard library only."""
+import contextlib
 import functools
 import hashlib
 import os
@@ -42,6 +43,20 @@ def repos_version():
     return hashlib.sha1("|".join(parts).encode()).hexdigest()[:16]
 
 
+def _one_look(answer):
+    """The whole poll at one look at the names (`names.looking`); a config that cannot be read: without."""
+    @functools.wraps(answer)
+    def run(*args, **kw):
+        try:
+            look = names.looking()
+        except (Exception, SystemExit):  # noqa: BLE001 - as `pane_name`: the poll goes on
+            look = contextlib.nullcontext()
+        with look:
+            return answer(*args, **kw)
+    return run
+
+
+@_one_look
 def markers_answer(listing):
     """(status, doc) of `GET /api/term/panes?markers=1`; `listing`: the repo list ([{"key", "path"}])."""
     return 200, {"repos_version": repos_version(), "waiting": eureka_waiting(termwait.all_waiting(), listing),
@@ -49,6 +64,7 @@ def markers_answer(listing):
                  "running": termidle.running(listing), **slots_and_names(listing)}
 
 
+@_one_look
 def panes_answer(key, repo_path, listing=()):
     """(status, doc) of `GET /api/term/panes?repo=key`; `repo_path(key)` -> the repo's path or None; `listing`: the
     repo list, for `running`."""
@@ -212,7 +228,7 @@ def _fit(head, tail):
 def _works_on(ident, plans):
     """The plan of `plans` (ids by number) worked on now: the latest start among the jobs that run, else the latest
     change (`_rank`), else the first. The last answer stays until another plan is strictly ahead."""
-    ranks = {p: _rank(p) for p in plans}
+    ranks = {p: _rank(work) for p, work in names.works_of(plans).items()}
     best, was = max(plans, key=ranks.get), _shown.get(ident)        # max: of equals the lowest number
     if was in ranks and not ranks[best] > ranks[was]:
         best = was
@@ -220,11 +236,11 @@ def _works_on(ident, plans):
     return best
 
 
-def _rank(plan):
-    """(start of the latest job of the plan's tasks and reviews that runs, 0) or, none running, (0, when one of them
+def _rank(work):
+    """`work`: a plan's (`names.works_of`). (start of the latest job of its tasks and reviews that runs, 0) or, none running, (0, when one of them
     last changed or had its job end); (0, 0): nothing known."""
     start = changed = 0
-    for _tid, d in names.work_of(plan):
+    for _tid, d in work:
         at = d.get("updated") or d.get("created")
         changed = max(changed, (isinstance(at, str) and _when(at)) or 0)
         jl = d.get("jobs")

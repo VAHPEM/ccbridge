@@ -177,14 +177,17 @@ def report(out):
 def tick_lines():
     """`take` for `tick` and `watch`: its lines; an error is a line too, never the end of the round."""
     try:
+        from . import termalias
+        termalias.follow()                      # the row of a repository whose rename was killed halfway
         return report(take())
     except Exception as e:  # noqa: BLE001 - a round starts queued work, whatever the store says
         return [f"  the store: {e}"]
 
 
 # --- `ccbridge log` ----------------------------------------------------------------------------------------------------
-def line(text, kind, level, repo, by, own=None, wait=store.WAIT):
-    """A line of the trusted side is an event; -> its id. `own`: the part of ccbridge that speaks (then `kind` may be None: `system`)."""
+def line(text, kind, level, repo, by, own=None, wait=store.WAIT, about=None):
+    """A line of the trusted side is an event; -> its id. `own`: the part of ccbridge that speaks (then `kind` may be None: `system`).
+    `about`: the id of the plan or task it names. A needs-ve line about one belongs to whoever owns that (`store_plans.check_done`)."""
     w = store.writer(by)
     ref, key = "log:" + secrets.token_hex(16), logs.repo_key(repo)
     role = ("merge_queue" if own == "mergeq" else "ccbridge") if own else "eureka" if by == "pane 7" else "orchestrator"
@@ -197,9 +200,11 @@ def line(text, kind, level, repo, by, own=None, wait=store.WAIT):
                     return row["id"]
                 tx.run("INSERT INTO repos (key, path, name) VALUES (%(key)s, %(path)s, %(name)s) ON CONFLICT DO NOTHING",
                        {"key": key, "path": repo, "name": os.path.basename(repo) or repo})
+                person = store_people.me(tx)
+                names = _about(tx, about, person) if about else {}
                 tx.event(kind or "system", role, text, to_role="ve" if kind == "needs-ve" else None,
                          trust="ccbridge" if own else "orchestrator", level=level, repo=key, ref=ref,
-                         person=store_people.me(tx))
+                         person=None if names and kind == "needs-ve" else person, **names)
                 row = tx.one(look, {"ref": ref})
             return row["id"]
         except store.Duplicate:                 # the first try was still being saved when this one looked
@@ -208,6 +213,15 @@ def line(text, kind, level, repo, by, own=None, wait=store.WAIT):
         except store.Down as e:
             if not (tries and e.begun):
                 raise
+
+
+def _about(tx, tid, person):
+    """The columns that name a plan or task, as an event of its own names it. LogError when it is on no list of `person`."""
+    t = tx.one(f"SELECT id, kind, plan_id FROM tasks WHERE id = %(id)s AND hidden_at IS NULL AND {store_people.sees_sql('tasks.repo')}",
+               {"id": tid, "person": person})
+    if t is None:
+        raise logs.LogError(f"no plan or task {tid} on your lists")
+    return {"task_id": t["id"], "plan_id": t["id"] if t["kind"] == "plan" else t["plan_id"]}
 
 
 def done(ident, by):

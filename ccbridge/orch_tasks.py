@@ -15,7 +15,7 @@ from .orch_base import (
 )
 from .orch_finish import backups_in, is_wired
 from .untrusted import auto_log, kept_on_failure
-from . import eureka_pane, labcheck, localmodel, names_store, orch_problems, orch_reqtasks, orch_trigger, watch_round, worktree
+from . import eureka_pane, labcheck, localmodel, names_store, orch_problems, orch_reqtasks, orch_trigger, store_routes, watch_round, worktree
 
 
 # --- Mast: only through the plugin (`ext`, `untrusted`), FAIL CLOSED -------------------------------------------
@@ -53,7 +53,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
     if start:
         stopall.refuse()         # Stop all: no task starts (nothing is created) until Restart all
     in_ab = ab_experiment.eligible(cfg, model, sets, req, after, extra, no_ab)      # before defaults fill them
-    allow_mac, model = refuse_mac_access(allow_mac), _worker_model(cfg, model)
+    allow_mac, asked, model = refuse_mac_access(allow_mac), model, _worker_model(cfg, model)
     why_mast = "; ".join((mast_auto or {}).get("reasons") or []) or "--mast"
     try:
         mast_info = untrusted.check_mast(cfg, mast_policy, allow_labhand, why_mast)
@@ -97,7 +97,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         if use_wt or t.draft is None:       # else (store on) held until a pane can see the task
             guard.close()
         wt, branch, made = os.path.join(config.expand(cfg["worktrees_dir"]), t.id), f"ccbridge/{t.id}", []
-        guard.enter_context(t.drafting(lambda: worktree.drop(top, wt, branch) if made else None))
+        guard.enter_context(t.drafting(lambda: worktree.drop(top, wt, branch, made)))
         auto_log(t, mast_auto)
         t.write("spec.md", spec_text)
         t.write("checklist.md", checklist_text)
@@ -111,7 +111,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
                 base_branch, base_commit, linked = worktree.create(top, wt, branch, all_links, base=base_at, made=made)
             except worktree.GitError as e:
                 t.update(status="failed_to_start", error=str(e))
-                t.save()
+                t.save(asked)
                 raise OperationFailed(f"could not create the worktree: {e}")
             fields.update(workdir=wt, branch=branch, base_branch=base_branch, base_commit=base_commit, linked=linked)
             lines.append(f"worktree {wt} on branch {branch} (from {base_branch or 'detached'} {base_commit[:10]}; {why})" + (f"; linked {', '.join(linked)}" if linked else ""))
@@ -128,7 +128,7 @@ def create_task(cfg, repo, title, spec_text, checklist_text, worktree_mode="auto
         d = t.data       # one key=value line; free text JSON-quoted (`; ` never splits it)
         t.log_decision("task new", t.id, f"title={json.dumps(title)}; repo={os.path.basename(os.path.normpath(d['repo']))}"
                        f"; worktree={'yes' if d.get('worktree') else 'no'}; mode={d.get('mode') or '-'}", "")
-        t.save()
+        t.save(asked)
     names_store.allocate(t)     # T<n> of its plan / REQ / repo, a review's R<n> (display only)
     if after:        # req.lock after the task.lock writes, never under them; a `--req` task's link: after its start
         orch_reqtasks.link_task(rq["req_id"], t.id, waits=True)
@@ -268,7 +268,7 @@ def start_task(t, cfg, window=True):
         job.update(command=display_command(beacon_command(job.meta, append), append_prompt=append))
         pid = jobs.spawn_runner(job)
         # error: a refused start's reason (`failed_to_start`), stale once a job runs
-        t.update(_delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
+        store_routes.started(t, job, _delivered(note), status="active", queued_reason=None, waiting_for=None, error=None)
     except BaseException as e:
         # a job that never got its runner must not stay "starting": it would hold its resources for as long
         # as this process lives (a `tick --wait` can live for minutes)

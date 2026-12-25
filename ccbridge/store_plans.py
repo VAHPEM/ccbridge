@@ -3,8 +3,8 @@
 decision markers, review_need's record, a review's findings, what waits for a person, hidden tasks.
 
 A `needs-ve` row names its task and plan and no person: it belongs to whoever owns the plan when it is read, so it goes along with
-`plan give`, and only that person closes it (`check_done`). For step 5b: `hide` / `show`; not called yet, also not for a first start that
-was refused (`orch_reqtasks.first_start`)."""
+`plan give`, and only that person closes it (`check_done`). Hidden: the tasks of a forgotten repository (`termforget`, `termdelete`, back with
+`termback`) and one whose first start was undone (`orch_reqtasks.first_start`); names and numbers are never given again."""
 import copy
 import secrets
 
@@ -120,19 +120,49 @@ def logged_at(t):
     return got[0]["at"] or 0.0
 
 
-# --- for step 5b -------------------------------------------------------------------------------------------------------
+# --- hidden tasks -----------------------------------------------------------------------------------------------------
 def hide(t, why):
-    """Off every list; the rows stay. `why`: 'forgotten' or 'start undone'."""
+    """Off every list; the rows stay. `why`: 'forgotten' or 'start undone'. -> whether it was on them."""
     with store_tasks.transaction() as tx:
         row = store_tasks.locked_row(t)
-        tx.run("UPDATE tasks SET hidden_at = now(), hidden_why = %(why)s, version = version + 1, updated = now() WHERE id = %(id)s "
-               "AND hidden_at IS NULL", {"id": t.id, "why": why})
+        if row["hidden_at"] is not None:
+            return False
+        tx.run("UPDATE tasks SET hidden_at = now(), hidden_why = %(why)s, version = version + 1, updated = now() WHERE id = %(id)s",
+               {"id": t.id, "why": why})
         store_tasks.event(tx, row, "system", f"{row['title']}: hidden ({why})")
+        return True
 
 
 def show(t):
-    """Back on the lists."""
+    """Back on the lists. -> whether it was hidden."""
     with store_tasks.transaction() as tx:
         row = store_tasks.locked_row(t)
+        if row["hidden_at"] is None:
+            return False
         tx.run("UPDATE tasks SET hidden_at = NULL, hidden_why = NULL, version = version + 1, updated = now() WHERE id = %(id)s", {"id": t.id})
         store_tasks.event(tx, row, "system", f"{row['title']}: shown again")
+        return True
+
+
+def forget(ts):
+    """`repo forget` / `repo delete`, before a folder moves: all of `ts` hidden in one transaction; refused when one of them was opened
+    meanwhile. -> the ids hidden now (not those a run that died had hidden)."""
+    with store_tasks.transaction(ts):
+        for row in store_tasks.lock(ts).values():
+            if row["ended"] is None:
+                raise store.StoreError(f"{row['id']} is open again: nothing was changed")
+        return [t.id for t in ts if hide(t, "forgotten")]
+
+
+def unforget(ts):
+    """The way back (`repo restore`, a delete that did not happen), in one transaction. -> the ids shown now."""
+    with store_tasks.transaction(ts):
+        return [t.id for t in ts if show(t)]
+
+
+def forgotten(ids=None):
+    """{id: the path of its repository} of the forgotten ones; of `ids`: {id: (path, hidden_why or None)}, one without a row is left out."""
+    if ids is None:
+        return {r["id"]: r["repo"] for r in store_tasks.rows("SELECT id, doc ->> 'repo' AS repo FROM tasks WHERE hidden_why = 'forgotten' ORDER BY id")}
+    return {r["id"]: (r["repo"], r["why"]) for r in store_tasks.rows(
+        "SELECT id, doc ->> 'repo' AS repo, hidden_why AS why FROM tasks WHERE id = ANY(%(ids)s)", {"ids": list(ids)})}

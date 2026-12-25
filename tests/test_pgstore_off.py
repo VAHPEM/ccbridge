@@ -62,7 +62,7 @@ def test_pgstore_off_no_other_module_uses_the_store():
     the parser and config's check; the log, and tasks and plans with what lies beside them (only with store=on)."""
     d = os.path.join(store_cluster.ROOT, "ccbridge")
     ours, found = {"store", "store_migrate", "store_schema", "store_people", "cli_store", "store_spool", "store_intake",
-                   "store_tasks", "store_plans"}, set()
+                   "store_tasks", "store_plans", "store_names", "store_routes"}, set()
     for f in os.listdir(d):
         if f.endswith(".py"):
             with open(os.path.join(d, f), encoding="utf-8") as fh:
@@ -72,4 +72,5 @@ def test_pgstore_off_no_other_module_uses_the_store():
                     found.add(f)
     assert found == {"store.py", "store_migrate.py", "store_people.py", "cli_store.py", "cli_repo.py", "cli.py", "cli_parser.py", "cli_admin.py", "config.py",
                      "termrepos.py", "termrename.py", "store_spool.py", "store_intake.py", "logs.py", "cli_log.py", "store_tasks.py", "store_plans.py",
-                     "tasks.py", "orch_decisions.py"}
+                     "tasks.py", "orch_decisions.py", "store_names.py", "names.py", "names_store.py", "logwho.py", "termalias.py", "termforget.py",
+                     "termdelete.py", "termback.py", "store_routes.py", "orch_tasks.py", "localmodel.py", "box.py", "termwait.py"}

@@ -293,7 +293,8 @@ def test_no_watch_armed_while_the_boot_restore_is_held(waits, env, monkeypatch, 
 
 
 def test_no_watch_armed_is_one_line_of_the_board_and_of_the_panes_entry(waits, monkeypatch, capsys):
-    waits.sample(NOW - 400)
+    now = time.time()                                   # the board's own clock: a long session is far past `NOW`
+    waits.sample(now - 400)
     monkeypatch.setattr(orchestrator, "board", lambda cfg, include_done: ("BOARD", False))
     assert cli_board.cmd_board(SimpleNamespace(all=False, done=3)) == 0
     out = capsys.readouterr().out
@@ -302,7 +303,7 @@ def test_no_watch_armed_is_one_line_of_the_board_and_of_the_panes_entry(waits, m
     monkeypatch.setattr(termsess, "listed", lambda key: [1, 2])
     monkeypatch.setattr(termctx, "pane_entry", lambda key, rp, p: {"pane": p, "state": "running"})
     code, doc = termpoll.panes_answer(waits.key, {waits.key: waits.rp}.get)
-    assert code == 200 and [e.get("no_watch") for e in doc["panes"]] == [None, {"since": NOW - 400, "tasks": [TASK]}]
+    assert code == 200 and [e.get("no_watch") for e in doc["panes"]] == [None, {"since": now - 400, "tasks": [TASK]}]
 
 
 def test_no_watch_armed_a_failure_is_no_line(waits, monkeypatch):

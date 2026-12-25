@@ -229,11 +229,11 @@ def open_work(d):
     """-> [open task or plan] of the orchestrator identity of pane dir `d` (`<repo>/p<N>`, `orch_ident.pane_of_dir`),
     by the owner `ccbridge orch list` lists it under (`orch_aware.owner_of`); [] when it cannot tell."""
     try:
-        from . import jobs, orch_aware, orch_ident, tasks
+        from . import orch_aware, orch_ident, tasks, watch_round
         hit = orch_ident.pane_of_dir(d)
         if not hit or hit[0] == orch_ident.UNKNOWN:
             return []
-        with jobs.ps_snapshot():
+        with watch_round.one():         # one `ps`; store on: all documents in one answer
             return [t for t in tasks.all_tasks() if orch_aware.owner_of(t) == hit[0] and t.status() not in tasks.FINAL]
     except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the start goes on
         _warn("owners", e)

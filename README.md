@@ -536,7 +536,8 @@ and **Remove from list…**: the dialog previews `/api/term/repos/forget` ("N ru
 click, and the row leaves the list.
 From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
 (dossiers, run dirs, job dirs, leftover worktrees) into one Trash folder `~/.Trash/ccbridge history <name>
-<date time>` with a `manifest.json` (a restore is a move back); a failed history move never undoes the folder's
+<date time>` with a `manifest.json`; `ccbridge repo restore <that manifest.json>` moves everything back
+(refused when a target exists or the manifest names a place the delete did not take it from); a failed history move never undoes the folder's
 (`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
 <path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
 the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
@@ -805,16 +806,17 @@ One line about something notable, from an orchestrator pane or a worker. The boa
 (old links open Home); the lines stay in their files, and `ccbridge overview` reads the ones for Ve.
 
 ```
-ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
+ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] [--about TASK] MESSAGE
 ccbridge log --kind needs-ve "Plug in the backup disk: tonight's backup has no other place"
 ccbridge log --done ID
 ```
 
 Only what somebody reads is kept: `needs-ve` and `milestone`. Any other kind, or none, prints "not written" and exits 0. `--done`
 closes a `needs-ve` line and needs the store (`store=on`; there every kind but `progress` is an event, and a worker's line is
-what its job does now).
+what its job does now). `--about` names the plan or task the line is about (an id or a short name such as `P3.T2`; the message itself
+names no id): with the store on, only the person it belongs to can close that line; a line that names neither, anybody can.
 
-One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` goes to
+One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` (and `"about"` when given) goes to
 `~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
 never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
 `by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
@@ -1072,7 +1074,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `app` / `app install \| uninstall \| status` | Linux: the run board in its own full-screen window, logged in, without a browser (F11: a normal window) / its launcher in the app menu and icon on the desktop; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
-| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
+| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
 | `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
 | `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |

@@ -1959,3 +1959,14 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Now:** `holdBack` in `term_keys.js` is only a guard against a stalled pane: with no output at all, at most 16 repeats in
   2 s. A program that draws each key slower than the repeat still keeps its backlog.
 - **Rule:** a stand-in shows what could happen, not what did: measure the program of the report before you name the cause.
+
+## A real finding recorded as not reproduced (25 Dec 2026)
+- **Trap:** `review apply` ran a reviewer's demo with ccbridge's own checkout on `PYTHONPATH`
+  (`bin/ccbridge` puts it there), while the demo sets `PYTHONPATH` only when none is set: it found
+  no pytest and printed no `DEFECT`; it could also have imported main's code instead of the tree
+  under review.
+- **Showed up:** two real findings of medium severity were recorded as `not reproduced`; run by
+  hand on the same tree both printed `DEFECT`.
+- **Now:** `orch_review.run_demo` runs a demo in `runner.child_env()`; test
+  `test_review_demo_env_without_ccbridges_checkout`.
+- **Rule:** a finding that was not reproduced is run once by hand before it is dropped.

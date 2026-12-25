@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Terminal-tab panes named after their plan (P49 · T5): `GET /api/term/panes?repo=K` (termpoll.panes_answer) gives
-each orchestrator pane `name` = names.owner_label of its identity and `plans` (the full labels behind "P3 + P4");
+each orchestrator pane `name` = names.owner_label of its identity; with two or more open plans the one it works on now
+("P3: <title> +1") and `plans` (the full labels of all of them);
 the shell keeps its own; the name follows plan new / rename / finish / abandon on the next poll; a poll with nothing
 changed reads no dossier; the markers poll is untouched. Temporary CCBRIDGE_HOME only: no pane is started."""
 import builtins
@@ -8,7 +9,10 @@ import contextlib
 import io
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +37,7 @@ class Base(unittest.TestCase):
         names._cache.update(key=None, ix=None)
         names._dossiers.clear()
         names_store._roots.clear()
+        termpoll._shown.clear()
         self.repo = self.tmp / "ccbridge"
         (self.repo / ".git").mkdir(parents=True)
         self.n = 0
@@ -84,7 +89,7 @@ class TestApi(Base):
         self.plan("someone else's", "ccbridge/p1")
         self.plan("third thing", "ccbridge/p2")
         got = self.poll()[2]
-        self.assertEqual(got["name"], "P1 + P3")
+        self.assertEqual(got["name"], "P1: first thing +1")        # no task yet: the first plan
         self.assertEqual(got["plans"], ["P1: first thing", "P3: third thing"])
         self.assertEqual(self.poll()[1]["plans"], [])            # one plan: its name is the full label already
 
@@ -97,13 +102,13 @@ class TestApi(Base):
         self.plan("ccbridge plan of pane one", "ccbridge/p1")
         self.plan("beacon plan of pane one", "ccbridge/p1", other)
         got = self.poll()[1]
-        self.assertEqual(got["name"], "P1 + P2")
+        self.assertEqual(got["name"], "beacon P1: beacon plan of pane one +1")
         self.assertEqual(sorted(got["plans"]), ["beacon P1: beacon plan of pane one",
                                                 "ccbridge P2: ccbridge plan of pane one"])
         self.plan("beacon second", "ccbridge/p2", other)
         self.plan("beacon third", "ccbridge/p1", other)
         got = self.poll()[1]
-        self.assertEqual(got["name"], "P1 + P2 + P3")
+        self.assertEqual(got["name"], "beacon P1: beacon plan of pane one +2")
         self.assertEqual(sorted(got["plans"]), ["beacon P1: beacon plan of pane one",
                                                 "beacon P3: beacon third", "ccbridge P2: ccbridge plan of pane one"])
 
@@ -125,7 +130,7 @@ class TestApi(Base):
         self.assertEqual(self.name(1), "P1: settled title")
         b = self.plan("second", "ccbridge/p1")
         got = self.poll()[1]
-        self.assertEqual((got["name"], got["plans"]), ("P1 + P2", ["P1: settled title", "P2: second"]))
+        self.assertEqual((got["name"], got["plans"]), ("P1: settled title +1", ["P1: settled title", "P2: second"]))
         b.update(status="abandoned", finished="2026-12-11T10:00:00+0700")  # abandon
         self.assertEqual(self.name(1), "P1: settled title")
         a.update(status="done", finished="2026-12-11T11:00:00+0700")       # finish
@@ -155,6 +160,148 @@ class TestApi(Base):
                                               {"id": ps[3].id, "label": "P4: plan 4"},
                                               {"id": ps[1].id, "label": "P2: plan 2"}])
         self.assertEqual([x["id"] for x in doc["plan_labels"]], names.plans_order("ccbridge"))
+
+
+def at(n):
+    return f"2026-12-12T10:00:{n:02d}+0700"
+
+
+class TestWorksOn(Base):
+    """A pane with two or more open plans is named after the one it works on now."""
+
+    def work(self, plan, updated, started=None, pid=None, ended=None, status="active", review_of=None, req=None):
+        """A task (or a review) of `plan`, last changed at `updated`; `started`: with a job of that start that runs
+        (its runner: this process, or `pid`); `ended`: with a job that ended then."""
+        self.n += 1
+        more = {"review_of": review_of.id} if review_of else {}
+        if req:
+            more["req"] = req
+        t = tasks.new_task(f"work {self.n}", task_id=f"t1212-{200000 + self.n}-work", repo=str(self.repo),
+                           plan=plan.id, owner="ccbridge/p1", **more)
+        names_store.allocate(t)
+        d = dict(t.data, status=status, updated=updated, created=updated)
+        if started or ended:
+            job = jobs.new_job("work", "beacon", task=t.id)
+            job.update(status="done" if ended else "running", runner_pid=pid or os.getpid(), started_ts=started or 1,
+                       **({"ended_ts": ended} if ended else {}))
+            d["jobs"] = [job.id]
+        jobs.write_json(t.p("task.json"), d)
+        return t
+
+    def change(self, task, updated):
+        jobs.write_json(task.p("task.json"), dict(task.data, updated=updated))
+
+    def three(self):
+        return [self.plan(title, "ccbridge/p1") for title in ("first", "second", "third")]
+
+    def test_pane_name_works_on_latest_started_running_job(self):
+        a, b, c = self.three()
+        self.work(a, at(50))                                                # changed last, but nothing runs there
+        self.work(b, at(1), started=2000.0)
+        t = self.work(c, at(2), started=1000.0)
+        got = self.poll()[1]
+        self.assertEqual(got["name"], "P2: second +2")
+        self.assertEqual(got["plans"], ["P1: first", "P2: second", "P3: third"])
+        self.work(c, at(3), started=3000.0, review_of=t)                    # a review's job counts
+        self.assertEqual(self.name(1), "P3: third +2")
+
+    def test_pane_name_works_on_req_task_of_the_plan(self):
+        a, b, _c = self.three()
+        self.work(a, at(1), started=1000.0)
+        t = self.work(b, at(2), started=2000.0, req="REQ-7")              # numbered under its REQ, not the plan
+        self.assertEqual(self.name(1), "P2: second +2")
+        jobs.write_json(t.p("task.json"), dict(t.data, status="done"))
+        self.work(b, at(3), started=3000.0, review_of=t)                   # its review's job counts too
+        self.assertEqual(self.name(1), "P2: second +2")
+
+    def test_pane_name_works_on_released_task_does_not_count(self):
+        a, b, _c = self.three()
+        self.work(a, at(1), started=1000.0)
+        t = self.work(b, at(2), started=2000.0)
+        self.work(b, at(3), started=3000.0, review_of=t)
+        self.assertEqual(self.name(1), "P2: second +2")
+        jobs.write_json(t.p("task.json"), {k: v for k, v in t.data.items() if k != "plan"})   # `plan link --clear`
+        self.assertEqual(self.name(1), "P1: first +2")
+
+    def test_pane_name_works_on_long_title_keeps_the_count(self):
+        for title in ("word " * 45, "\U0001F600" * 150):                    # an emoji is two units to the page
+            pane = 1 if title[0] == "w" else 2
+            self.plan(title, f"ccbridge/p{pane}")
+            self.plan("other", f"ccbridge/p{pane}")
+            name = self.name(pane)
+            self.assertTrue(name.endswith("… +1"), name)
+            self.assertLessEqual(len(name.encode("utf-16-le")) // 2, 200)
+
+    def test_pane_name_works_on_dead_runner_does_not_run(self):
+        a, b, _c = self.three()
+        dead = subprocess.Popen([sys.executable, "-c", ""])
+        dead.wait()
+        self.work(a, at(9))
+        self.work(b, at(1), started=2000.0, pid=dead.pid)
+        self.assertEqual(self.name(1), "P1: first +2")
+
+    def test_pane_name_works_on_last_change_when_none_runs(self):
+        a, b, c = self.three()
+        self.work(a, at(1))
+        self.work(b, at(5), status="done")
+        t = self.work(c, at(3))
+        self.assertEqual(self.name(1), "P2: second +2")
+        self.work(c, at(7), review_of=t)                                    # a review counts for its task's plan
+        self.assertEqual(self.name(1), "P3: third +2")
+        self.work(a, at(2), ended=time.time() + 10 ** 6)                    # a job's end is a change of its task
+        self.assertEqual(self.name(1), "P1: first +2")
+
+    def test_pane_name_works_on_nothing_known_is_the_first_plan(self):
+        self.three()
+        self.assertEqual(self.name(1), "P1: first +2")
+
+    def test_pane_name_works_on_stays_until_another_is_ahead(self):
+        a, b, _c = self.three()
+        one = self.work(a, at(1))
+        two = self.work(b, at(5))
+        self.assertEqual(self.name(1), "P2: second +2")
+        self.change(one, at(5))                                             # level with it: not ahead
+        self.assertEqual(self.name(1), "P2: second +2")
+        self.change(one, at(6))
+        self.assertEqual(self.name(1), "P1: first +2")
+        self.change(two, at(6))
+        self.assertEqual(self.name(1), "P1: first +2")
+
+    def test_pane_name_works_on_other_repo_and_whole_title(self):
+        other = self.tmp / "beacon"
+        (other / ".git").mkdir(parents=True)
+        long = "one database, a quieter harness and the new board, step by step, with a way back"
+        self.plan("home", "ccbridge/p1")
+        far = self.plan(long, "ccbridge/p1", other)
+        self.assertEqual(self.name(1), "P1: home +1")                       # equal numbers, nothing known
+        self.work(far, at(1))
+        got = self.poll()[1]
+        self.assertEqual(got["name"], f"beacon P1: {long} +1")
+        self.assertEqual(got["plans"], ["ccbridge P1: home", "beacon P1: " + names.cut(long)])
+
+    def test_pane_name_works_on_done_plan_leaves_the_count(self):
+        a, b, c = self.three()
+        self.work(c, at(5))
+        self.assertEqual(self.name(1), "P3: third +2")
+        c.update(status="done", finished="2026-12-12T11:00:00+0700")
+        self.assertEqual(self.name(1), "P1: first +1")
+        b.update(status="done", finished="2026-12-12T11:00:00+0700")
+        self.assertEqual(self.poll()[1]["name"], "P1: first")
+
+    def test_pane_name_works_on_reads_nothing_unchanged_and_starts_no_process(self):
+        a, b, _c = self.three()
+        self.work(a, at(1), started=1000.0)
+        self.work(b, at(2))
+        rows, slots = [{"key": "k1", "path": str(self.repo)}], {"k1": {"1": "idle"}}
+        first = termpoll.names_of(rows, slots)
+        self.assertEqual(first["k1"]["1"]["name"], "P1: first +2")
+        reads = []
+        with mock.patch.object(jobs, "read_json", side_effect=lambda p, *a_, **k: reads.append(p)), \
+                mock.patch.object(subprocess, "Popen", side_effect=AssertionError("a process")), \
+                mock.patch.object(builtins, "open", side_effect=AssertionError("a file opened")), \
+                mock.patch.object(io, "open", side_effect=AssertionError("a file opened")):
+            self.assertEqual(termpoll.names_of(rows, slots), first)
+        self.assertEqual(reads, [])
 
 
 class TestSpeed(Base):

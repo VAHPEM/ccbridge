@@ -15,11 +15,14 @@ While no repo is open the page asks `GET /api/term/panes?markers=1` instead (sam
 atomically) and `term/rename_status.json` (renaming / failed / renamed / deleting records): two `stat` calls, no
 directory walk, no git, no JSON parse. It also rides on the 404 of a repo that is gone (the open repo was renamed or
 deleted): the page re-reads the list and follows a rename (`renamed_from`). Standard library only."""
+import functools
 import hashlib
 import os
 import re
+import time
 
-from . import eureka_ids, eureka_names, names, termclose, termctx, termidle, termrestart, termscan, termsess, termwait, webread
+from . import config, eureka_ids, eureka_names, jobs, names, names_store, proctree, termclose, termctx, termidle, \
+    termrestart, termscan, termsess, termwait, webparts, webread
 
 
 def repos_version():
@@ -144,10 +147,10 @@ def _repo_name(rp):
 
 def pane_name(rp, pane):
     """{"name", "plans"} of an orchestrator pane (1-6: `<repo>/p<N>`, 7: `<repo>/eureka`, the identity `orch_ident`
-    gives it), all from `names` (index + the plans' task.json, each cached by its stat): `name` = `owner_label`
-    with its plan's whole title (`_uncut`: the page cuts what has no room),
-    `plans` = the full labels of its open plans when the name joins two or more ("P3 + P4"), else []. The shell (0)
-    and anything unknown: {} (the page keeps its own title). An Eureka pane (7, `e:<owner>`): `eureka_names.pane_name`,
+    gives it), from `names` (index + task.json files, each cached by its stat): `name` = `owner_label` with its plan's
+    whole title (`_uncut`: the page cuts what has no room), plans []. Two or more open plans: the one it works on now
+    (`_works_on`) and how many more ("P2: <title> +2"), `plans` = the full labels of all of them. The shell (0) and
+    anything unknown: {} (the page keeps its own title). An Eureka pane (7, `e:<owner>`): `eureka_names.pane_name`,
     plans []. Never raises (a names failure: no name)."""
     if pane == 7 or eureka_ids.is_owned(pane):
         try:
@@ -159,14 +162,102 @@ def pane_name(rp, pane):
     repo = _repo_name(rp)
     ident = f"{repo}/" + ("eureka" if pane == 7 else f"p{pane}")
     try:
-        name = _uncut(names.owner_label(ident), ident)
+        name = names.owner_label(ident)
+        if _JOINED.match(name):
+            return _several(ident, repo)
+        return {"name": _uncut(name, ident), "plans": []}
     except Exception:  # noqa: BLE001 - a broken store / dossier must not break the poll: the page keeps its title
         return {}
+
+
+_shown = {}     # pane identity -> the plan its name carried at the last look
+
+
+def _several(ident, home):
+    """`pane_name` of a pane with two or more open plans. A plan of another repository than the pane's (`home`) has its
+    repository's name before it; in `plans`, where repositories mix, every label names its own."""
+    owned = names.owned_live(ident)
+    rows = dict(owned)
+    mixed = any(i["repo"] != home for i in rows.values())
+    plans = [names.label(t, repo=mixed) for t, _i in owned]
     try:
-        plans = _joined_labels(names.owner_label(ident, repo=True), repo) if _JOINED.match(name) else []
-    except Exception:  # noqa: BLE001 - e.g. two repos of one name (RefError): the name alone, no hover list
-        plans = []
-    return {"name": name, "plans": plans}
+        i = rows[_works_on(ident, list(rows))]
+    except Exception:  # noqa: BLE001 - a garbled dossier or job: the first plan, the list stays
+        i = owned[0][1]
+    title = " ".join(str(i["title"]).split())
+    head = (f"{i['repo']} " if i["repo"] != home else "") + i["plan"] + (f": {title}" if title else "")
+    more = len(owned) - 1                                   # 0: the others ended since the name was looked up
+    if not more:
+        return {"name": head, "plans": []}
+    return {"name": _fit(head, f" +{more}"), "plans": plans}
+
+
+NAME_MAX = 200          # the page keeps this much of a name (`term_base.str200`: UTF-16 units)
+
+
+def _fit(head, tail):
+    """head + tail, `head` cut with "…" so that the page's cut leaves `tail` whole."""
+    units = lambda s: len(s.encode("utf-16-le", "surrogatepass")) // 2  # noqa: E731
+    if units(head + tail) <= NAME_MAX:
+        return head + tail
+    head = head[:NAME_MAX]
+    while units(head + "…" + tail) > NAME_MAX:
+        head = head[:-1]
+    return head.rstrip() + "…" + tail
+
+
+def _works_on(ident, plans):
+    """The plan of `plans` (ids by number) worked on now: the latest start among the jobs that run, else the latest
+    change (`_rank`), else the first. The last answer stays until another plan is strictly ahead."""
+    ranks = {p: _rank(p) for p in plans}
+    best, was = max(plans, key=ranks.get), _shown.get(ident)        # max: of equals the lowest number
+    if was in ranks and not ranks[best] > ranks[was]:
+        best = was
+    _shown[ident] = best
+    return best
+
+
+def _rank(plan):
+    """(start of the latest job of the plan's tasks and reviews that runs, 0) or, none running, (0, when one of them
+    last changed or had its job end); (0, 0): nothing known."""
+    start = changed = 0
+    for _tid, d in names.work_of(plan):
+        at = d.get("updated") or d.get("created")
+        changed = max(changed, (isinstance(at, str) and _when(at)) or 0)
+        jl = d.get("jobs")
+        if d.get("status") in names_store.FINAL or not isinstance(jl, list) or not jl or not isinstance(jl[-1], str):
+            continue                                            # one job at a time: the last one
+        folder = f"{config.jobs_dir()}/{jl[-1]}"
+        m = webread.read_json(f"{folder}/meta.json")
+        if not m:
+            continue
+        if m.get("status") in jobs.ACTIVE and _runs(folder, m):
+            start = max(start, webparts.ts_of(m.get("started_ts")) or webparts.ts_of(m.get("created_ts")) or 0)
+        else:
+            changed = max(changed, webparts.ts_of(m.get("ended_ts")) or 0)
+    return (start, 0) if start else (0, changed)
+
+
+_when = functools.lru_cache(maxsize=16384)(webparts.parse_ts)
+
+
+def _runs(folder, m):
+    """A job recorded as active still runs: its runner lives (before it has one: its starter does, or it is seconds
+    old). Asks the kernel about the pid only, never `ps`."""
+    pid = webread.read_pid(f"{folder}/runner.pid") or m.get("runner_pid")
+    if not pid:
+        if m.get("status") != "starting":
+            return False
+        if time.time() - (webparts.ts_of(m.get("created_ts")) or 0) < 20:
+            return True
+        pid = m.get("starter_pid")
+    if type(pid) is not int or pid <= 1:
+        return False
+    try:
+        proctree.probe(pid)
+    except (OSError, OverflowError):
+        return False
+    return True
 
 
 _ONE = re.compile(r"^(?P<done>✓ )?(?:(?P<repo>.+?) )?(?P<p>P[0-9]+): ")
@@ -182,25 +273,6 @@ def _uncut(name, ident):
     except Exception:  # noqa: BLE001 - two repos of one name: the short name is still right
         title = ""
     return f"{m.group('done') or ''}{m.group('p')}: {' '.join(title.split())}" if title else name
-
-
-_PART = re.compile(r"^(?:(?P<repo>.+) )?(?P<p>P[0-9]+)$")
-
-
-def _joined_labels(full, home):
-    """Full labels of a joined name given with its repos ("beacon P1 + ccbridge P2 + P3", `owner_label(repo=True)`):
-    each P<n> is resolved in its own repo (the last one named before it), since a pane may own plans of other repos.
-    When any plan is outside the pane's repo `home`, every label names its repo ("beacon P1: ...", the spec's rule
-    where repos mix); else the plain "P<n>: <title>"."""
-    parts, where = [], None
-    for part in full.split(" + "):
-        m = _PART.match(part)
-        if not m or not (m.group("repo") or where):
-            raise ValueError(f"unexpected joined name {full!r}")
-        where = m.group("repo") or where
-        parts.append((where, m.group("p")))
-    mixed = any(r != home for r, _ in parts)
-    return [names.label(names.resolve(p, repo=r), repo=mixed) for r, p in parts]
 
 
 def plan_labels(rp):

@@ -11,6 +11,7 @@ import os
 import re
 import threading
 import time
+from pathlib import Path
 
 from . import config, names_store, termalias
 
@@ -36,6 +37,7 @@ def _stat(p):
 def _build(doc):
     items, repos = doc["items"], names_store.Repos()
     info, keys, rnames = {}, {}, {}
+    kids, plans_of = {}, {}         # plan id -> the tasks and reviews that may be its own (`work_of` decides)
 
     def repo_of(e):
         """(display name, identity: the root path now); refs are keyed by the identity, never the name alone."""
@@ -71,12 +73,22 @@ def _build(doc):
             add((f"{row['rk']}:" if not row["req"] else "") + f"{row['head']}.{t}", tid)
             if i == len(e["nums"]) - 1:
                 info[tid] = dict(row, kind="task", task=t, review=None, title=e.get("title") or "")
+        ps = {num["plan"] for num in e["nums"] if "plan" in num}      # every plan it was ever numbered in
+        if any("req" in num for num in e["nums"]):                    # numbered under its REQ: ask the dossier
+            p = _dossier(tid).get("plan")
+            if isinstance(p, str):
+                ps.add(p)
+        plans_of[tid] = ps
+        for p in ps:
+            kids.setdefault(p, []).append(tid)
     for tid, e in items.items():
         im = info.get(e.get("of")) if e.get("kind") == "review" else None
         if im and im["kind"] == "task" and isinstance(e.get("r"), int):
             info[tid] = dict(im, kind="review", review=e["r"], title="")
             add((f"{im['rk']}:" if not im["req"] else "") + f"{im['head']}.{im['task']}.R{e['r']}", tid)
-    return {"info": info, "keys": keys, "names": rnames}
+            for p in plans_of.get(e["of"], ()):
+                kids[p].append(tid)
+    return {"info": info, "keys": keys, "names": rnames, "kids": kids}
 
 
 def index():
@@ -298,15 +310,15 @@ def resolve(text, *, repo=None):
 
 
 # --- plans: order and owners ---------------------------------------------------------------------------------------
-def _dossier(tid):
+def _dossier(tid, root=None):
     """task.json of `tid`, re-read only when its (mtime, size) changed."""
-    p = config.tasks_dir() / tid / "task.json"
+    p = f"{root or config.tasks_dir()}/{tid}/task.json"       # a string: a Path per file costs the poll
     st = _stat(p)
     hit = _dossiers.get(tid)
     if hit and hit[0] == st:
         return hit[1]
     from . import jobs
-    d = jobs.read_json(p, {}) if st else {}
+    d = jobs.read_json(Path(p), {}) if st else {}
     d = d if isinstance(d, dict) else {}
     _dossiers[tid] = (st, d)
     return d
@@ -359,10 +371,27 @@ def owner_label(identity, *, repo=False):
 
 def open_plans(identity):
     """Short names ("P3") of the open plans `identity` owns, by number, as `owner_label` joins them (Eureka names)."""
+    return [i["plan"] for _tid, i in owned_live(identity)]
+
+
+def owned_live(identity):
+    """[(plan id, index row)] of the open plans `identity` owns, by number."""
     ident = str(identity or "")
-    live = [i for tid, i in _plans() for d in [_dossier(tid)]
+    live = [(tid, i) for tid, i in _plans() for d in [_dossier(tid)]
             if d.get("owner") == ident and d.get("status") not in names_store.FINAL]
-    return [i["plan"] for i in sorted(live, key=_pn)]
+    return sorted(live, key=lambda x: _pn(x[1]))
+
+
+def work_of(plan_id):
+    """[(id, task.json)] of a plan's tasks and their reviews, each dossier re-read only when it changed. The plan is
+    the dossier's `plan` (a release takes it away, no number changes); a review has its task's (`orch_owner`)."""
+    root, out = str(config.tasks_dir()), []
+    for tid in index()["kids"].get(plan_id, ()):
+        d = _dossier(tid, root)
+        of = d.get("review_of")
+        if ((isinstance(of, str) and _dossier(of, root)) or d).get("plan") == plan_id:
+            out.append((tid, d))
+    return out
 
 
 def _joined(live, repo):

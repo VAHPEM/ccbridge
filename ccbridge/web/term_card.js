@@ -354,7 +354,9 @@
         p.def = Object.assign({}, p.def, { title: s.name });
       }
       if (p.tt) {
-        p.tt.textContent = s.name;
+        const more = / \+\d+$/.exec(s.name);             // "+2" stays in sight when the header cuts the title
+        if (more) p.tt.replaceChildren(el("span", "tpre", s.name.slice(0, more.index)), el("span", "tmore", more[0]));
+        else p.tt.textContent = s.name;
         p.tt.setAttribute("title", nameTip(p.named));
       }
     }

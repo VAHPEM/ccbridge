@@ -278,6 +278,11 @@
   }
   const count = (x) => (Number.isInteger(x) && x >= 0 ? x : null);
   const str200 = (x) => (typeof x === "string" ? x.slice(0, 200) : null);
+  /** `no_watch` of a pane's entry (termwait.no_watch): {since, tasks}, or null. */
+  function noWatchOf(x) {
+    return x && typeof x === "object" && Number.isFinite(x.since) && x.since > 0
+      ? { since: x.since, tasks: (Array.isArray(x.tasks) ? x.tasks : []).filter(isStr).slice(0, 20).map(str200) } : null;
+  }
   /** The server's `rules` entry (termrestart.marker): {stale, auto, waiting, busy, last: {at, mode, reason}|null}, or null. */
   function rulesOf(x) {
     if (!x || typeof x !== "object") return null;
@@ -312,6 +317,7 @@
         context_tokens: count(x.context_tokens), tokens_today: count(x.tokens_today) || 0 };
       if (x.started !== undefined) e.started = startedWith(x.started);
       e.rules = rulesOf(x.rules);
+      e.noWatch = x.pane > 0 ? noWatchOf(x.no_watch) : null;
       if (x.pane > 0) Object.assign(e, nameOf(x));           // names.owner_label; the shell keeps "Terminal"
       by.set(x.pane, e);
     }

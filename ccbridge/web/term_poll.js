@@ -109,17 +109,22 @@
       if (S.shown) renderList();
       if (asks) for (const p of S.panes) paintWait(p);
     }
-    /** The rules marker: a stale pane (with its "Restart" button), else its last restart for 10 minutes. */
+    /** The rules marker: a stale pane (with its "Restart" button), else its last restart for 10 minutes; then "no watch
+     *  armed" (its own task has ended or waits, and nothing wakes the pane). */
     function paintRules(p) {
       if (!p.rulesEl) return;
       const r = p.state === "running" ? p.rules : null;
       const recent = r && r.last && Date.now() / 1000 - r.last.at < 600 ? r.last : null;
-      const text = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle"
+      const nw = p.state === "running" && p.noWatch ? p.noWatch : null;
+      const own = !r ? "" : r.stale ? (r.auto ? "rules updated: restarts when idle"
         : p.bRules ? "rules updated: Restart to apply (keeps the conversation)" : "rules updated: restart to apply")
         : !recent ? "" : /^rules updated/.test(recent.reason) ? "restarted: rules updated" : "restarted";
-      const tip = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
+      const text = own + (nw ? (own ? " · " : "") + "no watch armed" : "");
+      const why = !r ? "" : r.stale ? (r.auto ? "Its rules changed since it started; ccbridge restarts it once its turn has ended and nobody typed for a while" + (r.waiting ? " (now: " + r.waiting + ")" : "")
         : "Started before ccbridge recorded rule fingerprints: it never restarts by itself") + (p.bRules ? ". " + NOT_SLASH : "")
         : recent ? recent.reason + " (" + (recent.mode === "summary" ? "new conversation with a handoff summary" : "same conversation") + ")" : "";
+      const tip = why + (nw ? (why ? "\n" : "") + "No watch armed since " + new Date(nw.since * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        + ": nothing wakes this pane for its ended or waiting tasks (" + nw.tasks.join(", ") + "). Type to it to go on." : "");
       if (p.rulesEl.textContent !== text) p.rulesEl.textContent = text;
       p.rulesEl.className = "tctx amber" + (text ? "" : " hidden");
       p.rulesEl.setAttribute("title", tip);

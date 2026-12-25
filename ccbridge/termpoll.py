@@ -57,10 +57,13 @@ def panes_answer(key, repo_path, listing=()):
     try:
         with termscan.one_table():                        # one `ps` however many stale panes
             panes = [termctx.pane_entry(key, rp, p) for p in termsess.listed(key)]
+            idle = {w["pane"]: w for w in termwait.no_watch(key)}
     except (termsess.TermError, OSError) as e:
         return 500, {"error": f"{type(e).__name__}: {e}"[:300]}
     for e in panes:
         e.update(pane_name(rp, e.get("pane")))
+        if e.get("pane") in idle:                         # its own ended or waiting task, and nothing wakes it
+            e["no_watch"] = {k: idle[e["pane"]][k] for k in ("since", "tasks")}
     return 200, {"repo": key, "panes": panes, "plan_labels": plan_labels(rp), "repos_version": repos_version(),
                  "waiting": eureka_waiting(termwait.all_waiting(), listing, {key: rp}),
                  "quiet": dict({key: None}, **termidle.states()),

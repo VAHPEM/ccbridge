@@ -209,6 +209,15 @@ def conversation():
     return me, (f"s:{sid}" if sid else f"h:{tag}:{start}")
 
 
+def printed_at(ident):
+    """When a watch of the pane `ident` last printed something new (its cursor file was written), 0: never."""
+    name = hashlib.sha256(ident.encode("utf-8", "surrogateescape")).hexdigest()[:24]
+    try:
+        return (config.home() / "watch" / f"{name}.json").stat().st_mtime
+    except OSError:
+        return 0
+
+
 def for_caller():
     """The cursor of this caller: `File` for a pane, else `Memory` (app chats, unknown: today's behaviour)."""
     try:

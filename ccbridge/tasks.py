@@ -262,10 +262,10 @@ class Task:
     def log_decision(self, op, target, text, why, attr=True):
         """One entry; its first body line the caller's pane (`orch_trigger.attribution`: `pane=<repo>:<n>; pane_id=..`
         or `pane=-`) unless `attr` is false (the text carries it: a continue's line)."""
-        from .orch_trigger import attribution
+        from .orch_trigger import attribution, body
         head = ((on() and _store().head()) or attribution()) + "\n" if attr else ""
-        self.append("decisions.md", f"\n## {jobs.now_iso()} · {op} {target}\n{head}"
-                                    f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else ""))
+        self.append("decisions.md", f"\n## {jobs.now_iso()} · {body(f'{op} {target}', True)}\n{head}"
+                                    + body(f"{text.strip()}\n" + (f"Why: {why.strip()}\n" if why else "")))
 
     def finding(self, rev, f, res):
         """Store on: finding `f` of review `rev` and what became of it, for lists. Files: only `reviews/<rev>/findings.json`."""

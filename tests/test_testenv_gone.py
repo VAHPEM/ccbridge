@@ -6,6 +6,7 @@ import os
 import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -180,3 +181,33 @@ def test_env_gone_a_process_that_cannot_be_told_is_not_gone(monkeypatch):
     zombie.wait()
     monkeypatch.setattr(testenv, "started", lambda pid: None)       # /proc hides it, and it may not be signalled
     assert not testenv.gone("5:5")
+
+
+def test_testenv_gone_a_second_signal_before_the_removal_does_not_skip_it(monkeypatch):
+    """A job's unit is killed: the run gets a SIGTERM because its client is gone and one because the job is, at the same moment."""
+    removed, sent, ignore = [], [], testenv._ignore
+
+    class Client:
+        stdin = open(os.devnull, "wb")
+
+        def __init__(self, *_a, **_k):
+            pass
+
+        def wait(self, timeout=None):
+            os.kill(os.getpid(), signal.SIGTERM)
+            time.sleep(5)
+
+    def at_the_worst_moment():
+        if not sent:
+            sent.append(1)
+            os.kill(os.getpid(), signal.SIGTERM)
+        ignore()
+    monkeypatch.setattr(testenv.subprocess, "Popen", Client)
+    monkeypatch.setattr(testenv, "_ignore", at_the_worst_moment)
+    monkeypatch.setattr(testenv, "_remove", lambda name, client: removed.append(name) or True)
+    old = signal.signal(signal.SIGTERM, signal.SIG_DFL)
+    try:
+        assert testenv.stoppable(testenv._container, [], "box", 9) == 128 + signal.SIGTERM
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert removed == ["box"] and sent

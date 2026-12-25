@@ -10,19 +10,25 @@ pausing / stopping (a pause / stop in flight), paused, stopped, ended (exit N, w
 (ps failed). Who: `start` only the REQ's own Eureka (by process ancestry: `eureka_role.caller_role_owner`) while the
 REQ is `working`; pause / resume / stop its owner orchestrator (`orch_ident`; any Factory caller for a REQ without
 owner) or that owner's Eureka; `list` anyone. Every write passes `refuse_inside_worker`. Each change: one REQ history
-entry, one `ccbridge log` line, one `req_bg` watch / tick line to the REQ's Eureka and the Factory (`lines`)."""
+entry, one `ccbridge log` line, one `req_bg` watch / tick line to the REQ's Eureka and the Factory (`lines`).
+
+Config `store` on: the records are rows of `bg_runs`, and no transaction is held while a process starts (`_begin`): the record says
+`running` with its token first, the process starts, its pid follows (the wrapper writes it too, `reqbg_proc._own_start`). All of it is
+under the start lock, so a pause / stop that finds a record without a pid waits for that lock (`_settled`) and looks again."""
+import contextlib
 import os
 import re
 import secrets
 import time
 
-from . import config, eureka_store as store, jobs, orch_base, repoid
+from . import config, eureka_store as store, jobs, orch_base, repoid_now, watch_round
 from .orch_base import OrchestratorError
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$")
 LIVE = ("running", "pausing", "stopping")
 EVENT_FRESH = 3600                   # s: a change older than this gives no watch line (a new watch never replays it)
 EVENTS_KEPT = 20
+STARTING_S = 30                      # s: store on, a record without a pid younger than this is a start on its way, not a dead one
 LINE_MAX = 240
 STOPALL, RESTARTALL = "Stop all", "Restart all"     # `reqbg_stopall`: ccbridge's own calls
 now_iso = jobs.now_iso
@@ -48,6 +54,17 @@ def event(rec, what, by, why="", ve_words="", **more):
     return ev
 
 
+def pid_seen(rec, pid, start):
+    """The process of the start `rec` records, into it and into that start's event. A start time nobody could see (None) never replaces one
+    that is there: the starter and the wrapper both write, in either order."""
+    rec["pid"] = pid
+    if start:
+        rec["start"] = start
+    ev = next((e for e in reversed(rec.get("events") or []) if e.get("what") in ("start", "resume", "restart")), {})
+    if "pid" in ev:
+        ev["pid"] = pid
+
+
 def after(rid, name, what, by, why="", ve_words="", actor="factory"):
     """A change's REQ history entry and its `ccbridge log` line; neither failing undoes the change."""
     entry = {"at": now_iso(), "bg": what, "run": name, "actor": actor, "by": by, "why": why, "ve_words": ve_words}
@@ -57,7 +74,7 @@ def after(rid, name, what, by, why="", ve_words="", actor="factory"):
         pass
     try:
         from . import logs
-        repo = store.read_req(rid).get("repo")
+        repo = repoid_now.of(store.read_req(rid)) or None
         verb = {"ended": "ended", "start": "was started", "pause": "was paused", "resume": "was resumed",
                 "stop": "was stopped"}.get(what, what)
         msg = f"{rid}'s background run {name} {verb}" + (f" by {by}" if what != "ended" else "") + (
@@ -81,7 +98,7 @@ def _owner(r):
 
 
 def _is_its_eureka(r, c):
-    return c[0] == "eureka" and c[1] == repoid.main(r.get("repo") or "") and c[2] == _owner(r)
+    return c[0] == "eureka" and c[1] == repoid_now.of(r) and c[2] == _owner(r)
 
 
 def _eureka_name(r):
@@ -129,17 +146,72 @@ def _refuse_stopped():
     stopall.refuse(bare=True)
 
 
-def _spawn(rid, name, rec):
+def _preflight():
     from . import reqbg_proc
     try:
         reqbg_proc.preflight()           # P6: fail closed: no sandbox, no run
     except RuntimeError as e:
         raise OrchestratorError(f"refused: {e}") from None
-    token = secrets.token_hex(8)
+
+
+def _process(rid, name, rec, token):
+    from . import reqbg_proc
     pid, start = reqbg_proc.spawn(rid, name, token, rec["argv"], rec["cwd"], rec.get("env") or {}, rec["out"],
                                   rec["err"])
-    rec.update(state="running", pid=pid, start=start, token=token, started_at=now_iso(), started_ts=time.time(),
+    return {"pid": pid, "start": start}
+
+
+def _spawn(rid, name, rec):
+    """Start the run `rec`. Store on: only its record, `_begin` starts it once that is saved."""
+    token = secrets.token_hex(8)
+    if store.on():
+        got = {"pid": None, "start": None}
+    else:
+        _preflight()
+        got = _process(rid, name, rec, token)
+    rec.update(got, state="running", token=token, started_at=now_iso(), started_ts=time.time(),
                exit=None, ended_at=None, runs=int(rec.get("runs") or 0) + 1)
+
+
+def _begin(rid, name, change):
+    """`change(runs, seen)` makes the record of a start with `_spawn` (or None: nothing to start). -> the record, or None. The caller holds
+    the start lock. `seen(rec)`: `reqbg_proc.look`; store on, from a look at the processes before the transaction."""
+    from . import reqbg_proc
+    if not store.on():
+        return store.update_bg(rid, lambda runs: change(runs, reqbg_proc.look))
+    _preflight()
+    t, was = reqbg_proc.table(), {}
+
+    def claim(runs):
+        was.update(rec=dict(runs[name]) if isinstance(runs.get(name), dict) else None)
+        return change(runs, lambda rec: None if t is None else reqbg_proc.look(rec, t))
+    rec = store.update_bg(rid, claim)
+    if rec is None:
+        return None
+
+    def put(write):
+        def own(runs):
+            if runs[name].get("token") == rec["token"]:          # else a stop and a new start came in between
+                write(runs)
+        store.update_bg(rid, own)
+    try:
+        got = _process(rid, name, rec, rec["token"])
+    except BaseException as e:           # nothing runs: the record as it was; a new one is a run that ended at once
+        end = {"state": "ended", "exit": 127, "ended_at": now_iso(), "why": f"it could not be started: {type(e).__name__}"}
+        put(lambda runs: runs.update({name: was["rec"] or dict(runs[name], **end)}))
+        raise
+    put(lambda runs: pid_seen(runs[name], **got))
+    pid_seen(rec, **got)
+    return rec
+
+
+def _settled(rid, name):
+    """The record of a run that is being started has no pid yet: wait until its start is over."""
+    rec = store.read_bg(rid).get(name) or {}
+    if store.on() and rec.get("state") in LIVE and rec.get("pid") is None:
+        from . import resources
+        with resources.lock():
+            pass
 
 
 def start(ref, name, argv, cwd=None):
@@ -161,9 +233,9 @@ def start(ref, name, argv, cwd=None):
     d.mkdir(mode=0o700, parents=True, exist_ok=True)
     env = reqbg_proc.run_env(dict(os.environ))
 
-    def change(runs):
+    def change(runs, look):
         old = runs.get(name)
-        if isinstance(old, dict) and old.get("state") in LIVE and reqbg_proc.look(old) != "gone":
+        if isinstance(old, dict) and old.get("state") in LIVE and look(old) != "gone":
             raise OrchestratorError(f"refused: run {name} of {rid} is {old.get('state')} (pid {old.get('pid')}); "
                                     f"stop it first: `ccbridge req bg stop {rid} --name {name} --why ...`")
         rec = dict(old) if isinstance(old, dict) else {}
@@ -175,7 +247,7 @@ def start(ref, name, argv, cwd=None):
         return dict(rec)
     with resources.lock():               # as `_resume`
         _refuse_stopped()
-        rec = store.update_bg(rid, change)
+        rec = _begin(rid, name, change)
     after(rid, name, "start", who, " ".join(argv)[:120], actor="eureka")
     return rec
 
@@ -216,6 +288,7 @@ def control(ref, what, name=None, why="", ve_words="", by=None, actor=None, show
                 out.append((name, f"not resumed: {e}"))     # every run: a stopped / ended one stays as it is
             continue
         final = "paused" if what == "pause" else "stopped"
+        _settled(rid, name)
 
         def mark(runs, name=name):
             rec = runs.get(name) or {}
@@ -263,15 +336,15 @@ def control(ref, what, name=None, why="", ve_words="", by=None, actor=None, show
 
 
 def _resume(rid, name, by, why, ve_words, shown=None):
-    from . import reqbg_proc, resources
+    from . import resources
 
-    def change(runs):
+    def change(runs, look):
         rec = runs[name]
         st = rec.get("state")
         if st == "stopped" and rec.get("stopped_by") != STOPALL:
             raise OrchestratorError(f"refused: run {name} of {rid} was stopped for good ({rec.get('why')}); "
                                     "a stopped run is never resumed: Eureka starts a new one")
-        if st in LIVE and reqbg_proc.look(rec) != "gone":
+        if st in LIVE and look(rec) != "gone":
             return None
         if st == "ended":
             raise OrchestratorError(f"refused: run {name} of {rid} ended (exit {rec.get('exit')}); Eureka starts it "
@@ -281,22 +354,24 @@ def _resume(rid, name, by, why, ve_words, shown=None):
         _spawn(rid, name, rec)
         rec.update(why=why, stopped_by=None)
         event(rec, "restart" if by == RESTARTALL else "resume", shown or by, why, ve_words, pid=rec["pid"])
-        return rec["pid"]
+        return dict(rec)
     with resources.lock():               # the start lock: `pause on` finds the record, or this finds the pause
         _refuse_stopped()
-        pid = store.update_bg(rid, change)
-    if pid is None:
+        rec = _begin(rid, name, change)
+    if rec is None:
         return "already running"
     after(rid, name, "resume", shown or by, why, ve_words)
-    return f"running (pid {pid})"
+    return f"running (pid {rec['pid']})"
 
 
 def state_of(rec, t):
     """The state `list` shows: the record's, "gone" when recorded live but its pid + start time are not there,
-    "could not look" when ps failed."""
+    "could not look" when ps failed, or (store on) while its start is on its way: no pid yet, for `STARTING_S` at most."""
     from . import reqbg_proc
     st = rec.get("state")
     if st in LIVE:
+        if store.on() and rec.get("pid") is None and 0 <= time.time() - float(rec.get("started_ts") or 0) < STARTING_S:
+            return "could not look"
         seen = reqbg_proc.look(rec, t)
         return "could not look" if seen is None else st if seen == "running" else "gone"
     return f"ended exit {rec.get('exit')}" if st == "ended" else str(st)
@@ -305,10 +380,12 @@ def state_of(rec, t):
 def listing(ref=None):
     """[{req, name, state, pid, since, out, err, argv}] of one REQ's runs, or every REQ's."""
     from . import reqbg_proc
-    rids = [store.resolve_req(ref)] if ref else [r["id"] for r in store.all_reqs(dirs_only=True)]
     t, out = reqbg_proc.table(), []
-    for rid in rids:
-        for name, rec in sorted(store.read_bg(rid).items()):
+    with watch_round.one() if store.on() else contextlib.nullcontext():         # one question for all REQs
+        rids = [store.resolve_req(ref)] if ref else [r["id"] for r in store.all_reqs(dirs_only=True)]
+        found = [(rid, sorted(store.read_bg(rid).items())) for rid in rids]
+    for rid, runs in found:
+        for name, rec in runs:
             if not isinstance(rec, dict):
                 continue
             since = rec.get("ended_at") or rec.get("stopped_at") if rec.get("state") not in LIVE else None

@@ -24,8 +24,8 @@ import time
 from pathlib import Path
 
 from . import config, proctree, repoid, testenv_files as files
-from .testenv_setup import (DOCKERFILE, ENV_JSON, ENV_MAX, FOLDER, REFUSED, TIMEOUT, USAGE, Setup, SetupError, differs, locate,
-                            main_commit, parse, run_git, say, tell)
+from .testenv_setup import (DOCKERFILE, ENV_JSON, ENV_MAX, FOLDER, REFUSED, TIMEOUT, USAGE, Setup, SetupError, differs, doctor_rows,
+                            locate, main_commit, parse, run_git, say, tell)  # noqa: F401 - doctor_rows: called here
 
 LABEL, REPO_LABEL, OWNER_LABEL = "ccbridge.test", "ccbridge.test.repo", "ccbridge.test.owner"
 IMAGE_LABEL = "ccbridge.test.image"         # the image's own: a container started from it by hand carries it too
@@ -116,11 +116,13 @@ def sweep(dry_run=False):
         ident, owner, repo = (line.split("\t") + ["", ""])[:3]
         if ident and gone(owner) and (dry_run or _docker(*REMOVE, ident).returncode == 0):
             out.append(f"{'would remove' if dry_run else 'removed'} the test container {ident[:12]} of {repo}: its run is gone")
-    for d in sorted((config.home() / "testenv").glob("run-*")):
-        if gone(d.name[len("run-"):].rpartition("-")[0].replace("-", ":")):
+    for d in sorted((config.home() / "testenv").glob("run-*-*-*")) + sorted(config.home().glob("testsock-*-*-*")):
+        kind, owner = d.name.split("-", 1)              # <kind>-<owner's pid>-<its start>-x
+        if gone(owner.rpartition("-")[0].replace("-", ":")):
             if not dry_run:
                 shutil.rmtree(str(d), ignore_errors=True)
-            out.append(f"{'would remove' if dry_run else 'removed'} the test snapshot {d.name}: its run is gone")
+            what = "snapshot" if kind == "run" else "socket"
+            out.append(f"{'would remove' if dry_run else 'removed'} the test {what} {d.name}: its run is gone")
     return out
 
 
@@ -183,9 +185,13 @@ def slug(name):
     return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "repo"
 
 
+def image_tag(name, setup):
+    return f"ccb-test-{slug(name)}:{setup.hash}"
+
+
 def image(name, setup):
     """The setup's image, built when it is not there -> its tag."""
-    tag = f"ccb-test-{slug(name)}:{setup.hash}"
+    tag = image_tag(name, setup)
     _used(tag).touch()                          # before the look: nobody's clean-up takes it now
     if _docker("image", "inspect", tag).returncode == 0:
         return tag
@@ -349,6 +355,7 @@ def _ignore():
 def _signals():
     """A signal ends the run by Stopped, so every `finally` runs; one the caller ignores (nohup) stays ignored."""
     def stop(signum, _frame):
+        _ignore()                                   # a second one now would skip the `finally` that the first has begun
         raise Stopped(signum)
     old = {s: signal.getsignal(s) for s in SIGNALS}
     try:
@@ -365,9 +372,14 @@ def run(path=None, argv=(), env_from_tree=False):
     """The whole command for a caller that may use Docker -> the exit code: the test command's own, else SetupError."""
     if not sys.platform.startswith("linux"):
         raise SetupError("refused: only on Linux")
+    return stoppable(_run, path, list(argv), env_from_tree)
+
+
+def stoppable(fn, *args):
+    """`fn(*args)`; a signal ends it with every `finally` run -> its result, or 128 + the signal."""
     with _signals():
         try:
-            return _run(path, list(argv), env_from_tree)
+            return fn(*args)
         except Stopped as e:
             say(f"stopped by signal {e.signum}")
             return 128 + e.signum
@@ -389,8 +401,19 @@ def _run(path, argv, env_from_tree):
     if why:
         raise SetupError(why)
     sweep()
-    owner, notes = f"{os.getpid()}:{started(os.getpid())}", []
-    work = tempfile.mkdtemp(prefix=f"run-{owner.replace(':', '-')}-", dir=str(state_dir()))
+    return run_tree(tree, name, main, argv, env_from_tree)
+
+
+def own_folder(kind, where=None):
+    """-> (this process as an owner, a new folder of it, in the state folder or `where`; `sweep` removes it once we are gone)."""
+    owner = f"{os.getpid()}:{started(os.getpid())}"
+    return owner, tempfile.mkdtemp(prefix=f"{kind}-{owner.replace(':', '-')}-", dir=str(where or state_dir()))
+
+
+def run_tree(tree, name, main, argv, env_from_tree=False, tag=None):
+    """One run for the `tree` of repository `name` with main's setup. `tag`: its image is there already (a broker's)."""
+    owner, work = own_folder("run")
+    notes = []
     try:
         stage = os.path.join(work, "src")
         env = main.env if not env_from_tree else parse(files.read(tree, ENV_JSON, ENV_MAX), "in the tree")
@@ -405,7 +428,7 @@ def _run(path, argv, env_from_tree):
                 f"\n  {files.shown(p)} ({reason})" for p, reason in left[:LEFT_SHOWN])
                 + (f"\n  and {len(left) - LEFT_SHOWN} more" if len(left) > LEFT_SHOWN else ""))
         setup = Setup(stage, tip, "in the tree", main) if env_from_tree else main
-        tag = image(name, setup)
+        tag = tag or image(name, setup)
         box = f"ccb-test-{slug(name)}-{os.getpid()}-{secrets.token_hex(4)}"
         args = run_args(box, name, owner, stage, tag, setup.env, setup.env["command"] + (argv or setup.env["default"]),
                         volumes(tag))
@@ -421,28 +444,3 @@ def _run(path, argv, env_from_tree):
         shutil.rmtree(work, ignore_errors=True)
         for n in notes:
             say(n)
-
-
-# --- doctor --------------------------------------------------------------------------------------------------------------------
-def doctor_rows(cfg, row):
-    names = cfg["test_env"]
-    if not names:
-        return row("INFO", "test containers", "off (config test_env names no repository)")
-    if not sys.platform.startswith("linux"):
-        return row("INFO", "test containers", "only on Linux")
-    why = docker_problem()
-    row("WARN" if why else "OK", "test containers", why or "docker answers")
-    from . import termrepos
-    known = termrepos.known_paths()
-    for name in names:
-        repos = [p for p in sorted(known) if name in (repoid.name(p), repoid.key(p)) and os.path.isdir(p) and not repoid.further(p)]
-        if not repos:
-            row("WARN", f"test containers, {name}", "no known repository of that name")
-        for repo in repos:
-            try:
-                Setup(repo, main_commit(repo), "on main")
-                row("OK", f"test containers, {name}", "its setup is on main")
-            except (SetupError, OSError, subprocess.SubprocessError) as e:
-                row("WARN", f"test containers, {name}", str(e))
-    if cfg.get("box") != "on":
-        row("INFO", "test containers", "a worker can still call Docker itself while config `box` is off")

@@ -57,7 +57,7 @@ def _read():
                for r in rows.values()):
             here = machine()
             for r in rows.values():
-                for c in [*(r.get("clones") or ()), *(r.get("left") or ())]:
+                for c in [*(r.get("clones") or ()), *(r.get("left") or ()), *(r.get("handed") or ())]:
                     c["machine"] = here
                 if r.get("names"):
                     r["names"] = {here: list(r["names"].values())[-1]}
@@ -182,7 +182,8 @@ def main(path):
     t, real = table(), os.path.realpath(path)
     if not t.rows or (t.paths.get(real) and t.clones(t.rows[t.paths[real]])[0] == real):
         return real
-    return clones(real)[0]
+    rid = None if os.path.isdir(real) else t.left.get(real)  # a clone that was deleted: what was recorded there is the repository's
+    return clones(t.clones(t.rows[rid])[0] if rid else real)[0]
 
 
 def pane_id(path):
@@ -197,7 +198,7 @@ def pane_id(path):
 
 def same(a, b):
     """Two folders of one repository."""
-    return bool(a) and bool(b) and (os.path.realpath(a) == os.path.realpath(b) or key(a) == key(b))
+    return bool(a) and bool(b) and (os.path.realpath(a) == os.path.realpath(b) or key(a) == key(b) or main(a) == main(b))
 
 
 def name(path):
@@ -211,7 +212,7 @@ def name(path):
     if rid and t.kept(t.rows[rid]):
         return t.kept(t.rows[rid])
     mine = t.clones(t.rows[rid]) if rid else []
-    first = mine[0] if real in mine or len(mine) > 1 else main(path)
+    first = mine[0] if real in mine or len(mine) > 1 else main(path) if rid else real
     return os.path.basename(path if first == real else first) or "root"
 
 
@@ -261,8 +262,10 @@ def log_folder(path):
 
 
 def handed():
-    """As `termalias.renames`: when the first clone of a repository left the list, its log went on under the next one's path."""
-    return [((h["old"],), h["new"], h["at"], 0.0) for r in table().rows.values() for h in r.get("handed") or ()]
+    """As `termalias.renames`: when the first clone of a repository left the list, its log went on under the next one's path. On this machine:
+    the same path is another folder elsewhere."""
+    t = table()
+    return [((h["old"],), h["new"], h["at"], 0.0) for r in t.rows.values() for h in r.get("handed") or () if h.get("machine") in (None, t.here)]
 
 
 def log_ids():

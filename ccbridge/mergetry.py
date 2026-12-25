@@ -10,7 +10,7 @@ import shutil
 import subprocess
 import tempfile
 
-from . import harness, orch_finish, review_need, tasks, worktree
+from . import harness, mergeq_clones, orch_finish, review_need, tasks
 from .review_need import _git
 
 OURS = tuple(f for f in harness.WIRED_FILES if f != harness.RULES_FILE) + (harness.SETUP_RECORD,)
@@ -162,9 +162,11 @@ def _unsure(wd, path, d):
         return False
 
 
-def _touched(tid, repo, base, cfg):
+def _touched(tid, cfg):
     """The files the queued task `tid` changes: its own merge may settle a conflict in them."""
     o = tasks.resolve(tid)
+    repo = o.data["repo"]                                   # maybe another clone
+    base = mergeq_clones.main_of(repo, o.data["base_branch"])
     commit = commit_of(o.data["workdir"], o.data, cfg)
     since = _git(["merge-base", base, commit], repo).decode().strip()
     return {os.fsdecode(x) for x in _git(["diff", "--name-only", "--no-renames", "-z", since, commit], repo).split(b"\0") if x}
@@ -172,13 +174,14 @@ def _touched(tid, repo, base, cfg):
 
 def conflict(t, cfg, ahead=()):
     """(base commit, the files in conflict) when what finish would commit of task `t` surely does not merge into its
-    base branch; None = it merges, or that is not sure. `ahead`: the tasks queued before it. Changes nothing."""
+    base branch, the first clone's; None = it merges, or that is not sure. `ahead`: the tasks queued before it. Changes nothing, but fetches
+    the first clone's main into another clone of it."""
     d = t.data
     if orch_finish.has_mast(d):
         return None
     try:
         wd, repo = d["workdir"], d["repo"]
-        base = worktree.git(["rev-parse", "--verify", "-q", f"refs/heads/{d['base_branch']}^{{commit}}"], repo).stdout.strip()
+        base = mergeq_clones.main_of(repo, d["base_branch"])                 # what the queue tests it against
         files = None
         for commit in commits_of(wd, d, cfg):
             now = [f for f in attempt(repo, commit, base)[1] if not _unsure(wd, f, d)]
@@ -186,7 +189,7 @@ def conflict(t, cfg, ahead=()):
             if not files:
                 return None
         for tid in ahead:
-            changed = _touched(tid, repo, base, cfg)
+            changed = _touched(tid, cfg)
             files = [f for f in files if f not in changed]
         return (base, files) if files else None
     except Exception:  # noqa: BLE001 - no verdict: the queue decides, as it did before this try

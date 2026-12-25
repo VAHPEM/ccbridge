@@ -211,6 +211,9 @@ def requeue_front(name, entries):
 
     def fn(st):
         ids = {e["task"] for e in keep}
+        hand = {e["task"] for e in in_batch(st) + st["queue"] if not e.get("rule")}
+        for e in keep:                  # a rule's entry taken over by hand while its batch ran stays one by hand
+            e["task"] in hand and e.pop("rule", None)
         st["queue"] = keep + [e for e in st["queue"] if e["task"] not in ids]
     update(name, fn)
 

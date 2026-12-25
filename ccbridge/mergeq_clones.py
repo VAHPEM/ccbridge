@@ -17,6 +17,15 @@ def _fetch(into, source, ref):
     worktree.git(["fetch", "-q", "--no-tags", "--no-recurse-submodules", os.path.realpath(source), ref], into)
 
 
+def main_of(repo, branch):
+    """The commit of `branch` every task of the repository is tested against, the first clone's, there in the clone `repo` too."""
+    from . import mergeq_patch
+    home = first(repo)
+    if home != repo:
+        _fetch(repo, home, f"refs/heads/{branch}")
+    return mergeq_patch.rev(home, f"refs/heads/{branch}")
+
+
 def head(repo, d):
     """The commit of the branch of the task `d` (task.json), there in the clone `repo` too."""
     from . import mergeq_patch

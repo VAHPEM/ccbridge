@@ -10,7 +10,7 @@ import math
 import os
 import time
 
-from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, req_plan, req_titles, tasks, worktree
+from . import eureka_owner, eureka_role, eureka_sleep, eureka_store as store, jobs, orch_reqchain, repoid, repoid_now, req_plan, req_titles, tasks, worktree
 from .orch_base import OperationFailed, OrchestratorError
 from .eureka_store import RULE_KEYS, check_rule  # noqa: F401 - the pure rule schema lives in the store
 from .orch_problems import MIN_REASON
@@ -69,7 +69,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     gid = store.resolve_goal(goal) if goal else None
     if gid:
         g = store.read_goal(gid)
-        if g.get("repo") != real:
+        if repoid_now.of(g) != real:
             raise OrchestratorError(f"refused: {gid} is a goal of {g.get('repo')}, not of {real}")
         if g.get("state") == "superseded":
             raise OrchestratorError(f"refused: {gid} is superseded by {g.get('superseded_by')}")
@@ -89,9 +89,11 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
     title, plan, asked = req_titles.new_title(title, prev), req_plan.for_new(plan, real, prev), plan
     blocked = [tasks.resolve(b).id for b in (blocks or ())]
     sha = _commit(real, base)
-    key = req_key(kind, real, (tid or gid or "") + (f"+follow-up:{prev}" if prev else ""), question, sha)
+    pane = _label()                         # asks `ps`: before the lock
+    anchor = (tid or gid or "") + (f"+follow-up:{prev}" if prev else "")
+    key = req_key(kind, real, anchor, question, sha)
     with store.reqs_lock():
-        found = store.find_by_key(key)
+        found = orch_reqchain.known(real, [key, *(req_key(kind, p, anchor, question, sha) for p in repoid_now.had(real))])
         if found is None:
             approval = orch_reqchain.approve(cfg, prev, need, words)
             now = jobs.now_iso()
@@ -100,7 +102,7 @@ def req_new(cfg, repo, kind, question, decision, goal=None, from_task=None, base
                    "budget": {"sessions": sessions, "usd": usd}, "default": default or None, "blocks": blocked,
                    "state": "submitted", "created": now, "created_ts": time.time(), "updated": now,
                    "history": [{"at": now, "from": None, "to": "submitted", "actor": "factory", "why": "req new",
-                                "pane": _label()}],
+                                "pane": pane}],
                    "verdict": None, "override": None, "ack": None, "tasks": [], "rule_sha256": None,
                    "analysis_sha256": None, "input": [], "follow_up_of": prev, "approval": approval, "owner": owner, "plan": plan}
             store.create_req(doc)
@@ -184,14 +186,13 @@ def req_rule(req_id, rule_text) -> str:
     if probs:
         raise OrchestratorError("refused: invalid rule: " + "; ".join(probs))
     sha = store.sha256_text(rule_text)
-    path = store.req_dir(rid) / "rule.json"
 
     def change(d):
         if d.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {d.get('state')}")
         if d.get("rule_sha256"):
             raise OrchestratorError(f"refused: the rule of {rid} is already locked (sha256 {d['rule_sha256']})")
-        store.write_file(path, rule_text, mode=0o444)
+        store.put_text(rid, "rule.json", rule_text, locked=True)
         d["rule_sha256"] = sha
         if d["state"] == "submitted":
             d["state"] = "working"
@@ -202,12 +203,12 @@ def req_rule(req_id, rule_text) -> str:
 
 
 def _locked_rule(rid, d):
-    path = store.req_dir(rid) / "rule.json"
-    if not d.get("rule_sha256") or not path.is_file():
+    data = store.text(rid, "rule.json")
+    if not d.get("rule_sha256") or data is None:
         raise OrchestratorError(f"refused: {rid} has no locked rule (`ccbridge req rule {rid} --file rule.json`)")
-    if store.sha256_file(path) != d["rule_sha256"]:
+    if hashlib.sha256(data).hexdigest() != d["rule_sha256"]:
         raise OrchestratorError(f"refused: rule.json of {rid} does not match its locked sha256")
-    return json.loads(path.read_text(encoding="utf-8"))
+    return json.loads(data.decode("utf-8"))
 
 
 def _analyze(rule, runs_text) -> dict:
@@ -233,7 +234,7 @@ def req_analyze(req_id, runs_text) -> dict:
     def change(cur):
         if cur.get("state") not in store.OPEN or cur.get("rule_sha256") != analysis["rule_sha256"]:
             raise OrchestratorError(f"refused: {rid} changed while analysing ({cur.get('state')})")
-        store.write_file(store.req_dir(rid) / "analysis.json", text)
+        store.put_text(rid, "analysis.json", text)
         cur["analysis_sha256"] = store.sha256_text(text)
     store.update_req(rid, change)
     return analysis
@@ -267,7 +268,6 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
         raise OrchestratorError(f"refused: --why must say why in at least {MIN_REASON} characters")
     if evidence is not None:
         _text(evidence, "the judgment evidence")
-    rd = store.req_dir(rid)
 
     def check(d):
         ruled = d.get("kind") == "experiment" or d.get("rule_sha256")
@@ -279,15 +279,15 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
             if evidence is None:
                 raise OrchestratorError(f"refused: {rid} is judged (rule method judgment): give --evidence FILE "
                                         "(what was shown, who judged, the choice)")
-            store.write_file(rd / "evidence" / "judgment.md", evidence)
+            store.write_file(store.req_dir(rid) / "evidence" / "judgment.md", evidence)
             extra["judgment_sha256"] = store.sha256_text(evidence)
         elif method == "stats":
-            path = rd / "analysis.json"
-            if not path.is_file() or not d.get("analysis_sha256"):
+            data = store.text(rid, "analysis.json")
+            if data is None or not d.get("analysis_sha256"):
                 raise OrchestratorError(f"refused: {rid} has no analysis (`ccbridge eureka analyze {rid} --runs F`)")
-            if store.sha256_file(path) != d["analysis_sha256"]:
+            if hashlib.sha256(data).hexdigest() != d["analysis_sha256"]:
                 raise OrchestratorError(f"refused: analysis.json of {rid} does not match its recorded sha256")
-            a = jobs.read_json(path, {}) or {}
+            a = json.loads(data) or {}
             if a.get("rule_sha256") != d["rule_sha256"]:
                 raise OrchestratorError(f"refused: the analysis of {rid} was made against another rule")
             suggested = a.get("suggested_verdict")
@@ -301,9 +301,9 @@ def req_result(req_id, verdict, result_md, result_json=None, override_why=None, 
                     raise OrchestratorError(f"refused: the analysis suggests {suggested}, not {verdict}: give "
                                             f"--override --why (at least {MIN_REASON} characters)")
                 extra["override"] = {"why": why, "suggested": suggested}
-        store.write_file(rd / "result.md", result_md)
+        store.put_text(rid, "result.md", result_md)
         if rj is not None:
-            store.write_file(rd / "result.json", json.dumps(rj, indent=2, ensure_ascii=False) + "\n")
+            store.put_text(rid, "result.json", json.dumps(rj, indent=2, ensure_ascii=False) + "\n")
         d.update(extra)
     return store.transition(rid, "completed", "eureka", why or "req result", _check=check, verdict=verdict)
 
@@ -367,14 +367,14 @@ def req_observe(req_id, metric, value, task_id=None) -> dict:
     def change(d):
         if d.get("state") != "completed":
             raise OrchestratorError(f"refused: {rid} is {d.get('state')}; observations follow a completed REQ")
-        store._append(store.req_dir(rid) / "observations.jsonl", json.dumps(line, ensure_ascii=False) + "\n")
+        store.observe(rid, json.dumps(line, ensure_ascii=False) + "\n")
     store.update_req(rid, change)
     return line
 
 
 def req_list(repo=None, open_only=False, mine=False) -> list:
-    want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    rs = [r for r in store.all_reqs() if (want is None or r.get("repo") == want)
+    want = repoid.main(os.path.expanduser(repo)) if repo else None
+    rs = [r for r in store.all_reqs() if (want is None or repoid_now.of(r) == want)
           and (not open_only or r.get("state") in store.OPEN)]
     return eureka_owner.mine(rs) if mine else rs
 
@@ -382,9 +382,7 @@ def req_list(repo=None, open_only=False, mine=False) -> list:
 def req_show(req_id) -> dict:
     rid = store.resolve_req(req_id)
     d = dict(store.read_req(rid))
-    rd = store.req_dir(rid)
-    d["dir"] = str(rd)
-    d["files"] = sorted(p.name for p in rd.iterdir() if not p.name.endswith(".lock") and ".tmp" not in p.name)
+    d["dir"], d["files"] = str(store.req_dir(rid)), store.files(rid)
     return d
 
 

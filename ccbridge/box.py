@@ -222,7 +222,22 @@ def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
         raise BoxError("the box needs Linux (bubblewrap): it is off with store=off and box=off")
     if not os.access(BWRAP, os.X_OK):
         raise BoxError(f"no {BWRAP}, and nothing starts without its box: sudo apt install bubblewrap")
-    fds, cwd = [], cwd or os.getcwd()
+    from .reqbg_bwrap import STARTS, say_again
+    for left in reversed(range(STARTS)):
+        p, said = _start(box, cmd, cwd or os.getcwd(), leader, keep, kw)
+        if said.startswith("ok "):
+            p.box_pid = int(said[3:])
+            return p
+        _end(p)
+        if said or not left or p.returncode != 1:            # bwrap's own failure, before the program: a mount that went (`STARTS`)
+            raise BoxError("the box did not start: " + (said[3:] if said.startswith("no ") else said or f"bwrap ended (exit {p.returncode}); "
+                           "its own words are in the error output"))
+        say_again(kw)
+
+
+def _start(box, cmd, cwd, leader, keep, kw):
+    """One start. -> (the process, the seal's line)"""
+    fds = []
 
     def data(text):
         fd = os.memfd_create("ccbridge-box")
@@ -249,17 +264,12 @@ def popen(box, cmd, cwd=None, leader=False, keep=(), **kw):
         raise
     finally:
         os.close(r)
-    if not said.startswith("ok "):
-        _end(p)
-        raise BoxError("the box did not start: " + (said[3:] if said.startswith("no ") else said or f"bwrap ended (exit {p.returncode}); "
-                       "its own words are in the error output"))
-    p.box_pid = int(said[3:])
-    return p
+    return p, said
 
 
 def _said(p, r):
     """The seal's one line; "" when bwrap ended without one."""
-    got, end = b"", time.monotonic() + START_S
+    got, end, ended = b"", time.monotonic() + START_S, False
     while b"\n" not in got:
         if time.monotonic() > end:
             return f"no no word from it in {START_S:g} s"
@@ -268,8 +278,10 @@ def _said(p, r):
             if not part:
                 break
             got += part
-        elif p.poll() is not None:
+        elif ended:
             break
+        else:                                   # ended: one more look, it may have said its line after the first
+            ended = p.poll() is not None
     return got.decode("utf-8", "replace").strip()
 
 

@@ -24,7 +24,7 @@ import json
 import os
 import threading
 
-from . import config, eureka_sleep, names, repoid, req_live, req_plan
+from . import config, eureka_sleep, names, repoid, repoid_now, req_live, req_plan, tasks
 from .req_titles import req_label  # noqa: F401  (contract: "REQ-<n>: <short title>"; callers use eureka_names.req_label)
 
 WORKING = ("working", "input_required")
@@ -52,7 +52,10 @@ def _read(p):
 
 
 def all_reqs():
-    """Every readable REQ doc; a file is opened only when new or changed since the last call."""
+    """Every readable REQ doc; a file is opened (store on: a document is sent) only when new or changed since the last call."""
+    if tasks.on():
+        from . import eureka_store
+        return eureka_store.all_reqs()
     base = config.home() / "eureka" / "reqs"
     try:
         entries = os.listdir(base)
@@ -86,11 +89,15 @@ def _num(r):
 
 
 def _repo_match(repo):
-    """A predicate on a REQ's `repo` path: same real path when `repo` is a path, else the same folder name."""
+    """A predicate on a REQ: of the same repository when `repo` is a path, else of one with that name."""
     if os.sep in str(repo):
         real = repoid.main(repo)
-        return lambda p: isinstance(p, str) and bool(p) and repoid.main(p) == real
-    return lambda p: isinstance(p, str) and bool(p) and repo in (repoid.name(os.path.realpath(p)), os.path.basename(os.path.realpath(p)))
+        return lambda r: repoid_now.of(r) == real
+
+    def match(r):
+        now = repoid_now.of(r)
+        return bool(now) and repo in (repoid.name(now), os.path.basename(now), os.path.basename(os.path.realpath(r["repo"])))
+    return match
 
 
 def _taken(r):
@@ -116,7 +123,7 @@ def reqs_state(repo, owner, reqs=None):
     woken: the oldest that woke (by time or event) and still waits for its pane."""
     same = _repo_match(repo)
     mine = [r for r in (all_reqs() if reqs is None else reqs)
-            if (r.get("owner") or None) == owner and same(r.get("repo"))]
+            if (r.get("owner") or None) == owner and same(r)]
     order = lambda r: (r.get("created_ts") if isinstance(r.get("created_ts"), (int, float)) else 0, _num(r))  # noqa: E731
     work = sorted((r for r in mine if r.get("state") in WORKING and not eureka_sleep.waits(r)), key=order)
     sleeping = sorted((r for r in mine if r.get("state") in WORKING and eureka_sleep.asleep(r)), key=order)

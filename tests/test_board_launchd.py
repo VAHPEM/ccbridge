@@ -242,11 +242,17 @@ class TestBoardViaLaunchdRound2(LaunchdBase):
     def test_board_via_launchd_kick_in_flight_waits_not_kicks(self):
         self.install()
         self.home.mkdir(parents=True, exist_ok=True)
-        (self.home / "graph-server.kick.json").write_text(json.dumps({"ts": time.time()}))
-        p = self.serve(CCBRIDGE_LAUNCHD_WAIT="1")
+        now = time.time()
+        (self.home / "graph-server.kick.json").write_text(json.dumps({"ts": now}))
+        cfg = config.load()
+        cfg.update(graph_port=int(self.env["CCBRIDGE_GRAPH_PORT"]), beacon_runs=str(self.tmp / "runs"))
+        # the kick counts for 1 s, and a new `ccbridge serve` may need longer than that to look: here the clock stands still
+        clock = mock.Mock(wraps=time, time=lambda: now)
+        with mock.patch.dict(os.environ, dict(self.aenv, CCBRIDGE_HOME=str(self.home), CCBRIDGE_LAUNCHD_WAIT="1")), \
+                mock.patch.object(boardserver, "time", clock):
+            _, what = boardserver.ensure_server(cfg)
         self.assertEqual(self.kicks(), [])
-        self.assertIn("waited for the launchd start in flight; started (directly: launchd's run did not answer",
-                      p.stdout)
+        self.assertIn("waited for the launchd start in flight; started (directly: launchd's run did not answer", what)
 
     def test_board_via_launchd_spawn_names_only_answering_child(self):
         self.serve()                                   # a live board on the port (direct)

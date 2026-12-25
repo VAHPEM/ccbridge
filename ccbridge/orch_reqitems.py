@@ -7,7 +7,7 @@ import datetime
 import os
 import time
 
-from . import config, eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, tasks
+from . import eureka_guard, eureka_ids, eureka_pane, eureka_release, eureka_sleep, eureka_store as store, repoid, repoid_now, tasks
 from . import orch_reqchain as chain
 
 LINE_MAX = 240                       # = cli_watch.LINE_MAX: one watch line
@@ -58,7 +58,7 @@ def pane_alive(repo, owner=None, ran=False) -> bool:
 def _key(r):
     """(real repo, owner whose Eureka works `r`: `eureka_sched.owner_of`, None = shared)."""
     from . import eureka_sched
-    return os.path.realpath(r.get("repo") or ""), eureka_sched.owner_of(r)
+    return repoid_now.of(r), eureka_sched.owner_of(r)
 
 
 def nopane_reqs() -> set:
@@ -66,7 +66,7 @@ def nopane_reqs() -> set:
     (since the REQ's last change or wake, and since the round closed the owner's released one).
     Whether the scheduler knows why: `eureka_items` (req:eureka_wait instead of req:nopane)."""
     alive, out = {}, set()
-    for r in (store.all_reqs() if (config.home() / "eureka").is_dir() else []):
+    for r in (store.all_reqs() if store.here() else []):
         if not eureka_sleep.wants(r) or _age(r.get("updated") or r.get("created")) < NOPANE_AFTER:
             continue
         if time.time() - (eureka_sleep.woke(r) or (0,))[0] < NOPANE_AFTER:      # woken by its time, no round wrote it yet
@@ -137,7 +137,7 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     "signals", "waits_for_finish": False, "lines": {signal: watch line}}. Factory: req:input:<k>, req:done:<state>:
     <verdict> (until acked), req:budget, req:nopane, req:eureka_wait, req:untaken, goal:locked, req:wiring,
     req:follow_up. Eureka (its repo only): req:new, req:reply:<k>, req:budget. Both: req:bg:<run>:<seq>."""
-    if not (config.home() / "eureka").is_dir():      # no goal / REQ ever: a watch round creates nothing
+    if not store.here():      # no goal / REQ ever: a watch round creates nothing
         return []
     items, all_t = [], None
     real = repoid.main(repo) if repo else None
@@ -148,9 +148,9 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
     marked = {os.path.realpath(x[0]) for x in eureka_guard.waiting_pids()} if waits else set()
     for r in reqs:
         rid, st = r["id"], r.get("state")
-        if role == "eureka" and repoid.main(r.get("repo") or "") != real:
+        if role == "eureka" and repoid_now.of(r) != real:
             continue
-        name, lines = os.path.basename(r.get("repo") or ""), chain.lines(r, reqs, cfg) if role == "factory" else {}
+        name, lines = os.path.basename(repoid_now.of(r)), chain.lines(r, reqs, cfg) if role == "factory" else {}
         inputs = r.get("input") or []
         lines.update(_bg_lines(rid))                    # req:bg:<run>:<seq>: a background run's change, both sides
         if st in store.OPEN and r.get("tasks") and _rt().exhausted(r):      # no task yet: nothing used
@@ -189,10 +189,10 @@ def eureka_items(cfg, role="factory", repo=None) -> list:
             if rid in nopane and why is None:
                 more = f" --owner {k[1]}" if k[1] else ""
                 lines["req:nopane"] = (f"{rid}: req_nopane: no Eureka pane for {name} for 5 min: "
-                                       f"`ccbridge eureka open --repo {r.get('repo')}{more}`")
+                                       f"`ccbridge eureka open --repo {k[0]}{more}`")
         if lines:
             items.append({"id": rid, "status": st, "attention": "; ".join(lines.values()), "signals": sorted(lines),
-                          "waits_for_finish": False, "lines": lines, "kind": "req", "repo": r.get("repo"),
+                          "waits_for_finish": False, "lines": lines, "kind": "req", "repo": repoid_now.of(r) or None,
                           "from_task": r.get("from_task"), "blocks": list(r.get("blocks") or [])})
     return items + (_goal_items() + eureka_pane.wiring_items() if role == "factory" else [])
 
@@ -219,7 +219,7 @@ def _goal_items():
             if any(r.get("goal") == gid for r in reqs):
                 continue
             what = "discovery REQs may be created"
-        line = f"{gid}: goal_locked: \"{_q(g.get('title'), 50)}\" ({os.path.basename(g.get('repo') or '')}): {what}"
+        line = f"{gid}: goal_locked: \"{_q(g.get('title'), 50)}\" ({os.path.basename(repoid_now.of(g))}): {what}"
         out.append({"id": gid, "status": "locked", "attention": line, "signals": ["goal:locked"],
-                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": g.get("repo")})
+                    "waits_for_finish": False, "lines": {"goal:locked": line}, "kind": "goal", "repo": repoid_now.of(g) or None})
     return out

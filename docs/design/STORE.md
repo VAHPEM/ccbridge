@@ -31,6 +31,7 @@ ever held across a subprocess, a network call or a sleep.**
 | `tasks/<id>/local-attempt.patch` | small_path | the orchestrator, by hand | at most once per `task new --small`: the failed local attempt's edits | - | for ever | file: a git patch, binary parts in it |
 | `tasks/<id>/reviews/<rev>/*` | orch_review | verifies, the implementer | once per review | 1.8k / 92k | for ever | file: written by a reviewer worker, holds demos that run |
 | `tasks/<id>/reviews/<rev>/findings.json` | orch_review | orch_auto, review_check, orch_review | once per review | 1.8k | for ever | file: verifies read this copy by path; its rows copied to table `findings` |
+| `tasks/<id>/reviews/<rev>/steps.json` | orch_review (a copy; the reviewer worker writes it in its own folder) | people; review_steps reads the reviewer's own one | once per review of a task with steps without a check command | - | for ever | file, with its review folder; the verdicts are in task.json `step_verdicts` |
 | `tasks/<id>/handoff-verify.sh` | handoff_wrap | beacon verify, by path and digest | once per script text | - | for ever | file: executed; pinned by digest |
 | `tasks/<id>/handoff-<hex>.sh` | handoff_wrap | as above | as above | - | for ever | file: as above |
 | `tasks/<id>/join/*` | (an orchestrator) | an orchestrator | when tasks are joined by hand | 150k | for ever | file: patches of the joined tasks |
@@ -194,11 +195,13 @@ None here yet; layout from `eureka_store.py`.
 | `ccbridge-window.sh`, `ccbridge.terminal`, `window-requests/*` | winstart | Terminal | macOS only, per window | - | minutes | file: executed / its request |
 | `review_check/review_check-<sha>.py` | orch_review | verifies, by path | per version | 4.0k | for ever | file: executed, name is its digest |
 | `vlint/<run>/*` | orch_vlint | the linted verify | per lint | 0 | minutes | file: scratch |
+| `vlint/red-<task>-<pid>/*`, `run-<n>-culprit.out` | merge_checks | the suite | per question whose red it is | 0 | minutes | file: scratch |
 | `scratch/orchestrator/<name>-pane<n>.md` | (a pane) | a pane | - | - | for ever | file: a pane's own notes |
 | `scratch/*` (any other name) | (a pane, a plugin's suite) | the same | - | 30,000 files | for ever | file: trial checkouts and drafts |
 | `reports/<repo>/*` | (a pane) | Ve | - | 0 | for ever | file: documents for Ve |
 | `briefs/*` | (an orchestrator) | tasks at creation | - | 1.2k / 5.0k | for ever | file: a person's or orchestrator's drafts |
 | `testenv/run-<pid>-<start>-<random>/src/*` | testenv, testenv_files | the test container (read-only) | per `ccbridge test` | at most 512M | the run; a killed run's: until the next one or `ccbridge cleanup` | file: the snapshot that Docker mounts |
+| `testsock-<pid>-<start>-<random>/s` | testenv_broker | `ccbridge test` in a job or a verify | per job, per check | 0 | the job or check; a leftover: until the next run or `ccbridge cleanup` | file: a socket |
 | `testenv/build-<repo>.lock` | testenv | - | held over an image build | 0 | for ever | file: held across subprocesses |
 | `testenv/build-<repo>.log` | testenv | testenv (a failed build's end), a person | per image build | - | rewritten | file: raw output of a child |
 | `testenv/used/<image>@<hash>` | testenv | testenv (its time is the image's last use) | per `ccbridge test` | 0 | until its image goes, 14 days unused | file: only its time counts, and Docker owns the image |
@@ -222,6 +225,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `term/sessions.json`, `term/sessions.lock` | termlaunch, termrename, termdelete | panes, termctx | per pane start | - | for ever | file |
 | `term/sessions.owner.json` | termlaunch | the test suite's guard | when either file above is made | - | rewritten | file |
 | `term/intended.json`, `term/intended.lock` | termrecord | termrestore | per pane change | - | rewritten | file |
+| `term/open_work.json` | termasleep | termhook (`termasleep`) | each restart round (15 s) | - | rewritten | file |
 | `term/renames.json`, `term/rename_status.json` | termalias, termrepos, termdelete | board, names | per rename | - | for ever | file |
 | `term/rename.log`, `term/delete.log` | termrepos, termrename, termdelete, termforget | termalias, logs | per rename / delete | - | for ever | file |
 | `term/restarts.jsonl` | termrestart | termrestart | per restart | - | for ever | file |
@@ -269,7 +273,7 @@ wait for one another; a run folder can be moved or deleted whole. The store hold
 ### 1.8 For the scanner
 
 Modules that call a write function but own no row above (helpers used by the owners, or writers outside `H`):
-`proctree`, `cli_repo`, `untrusted`, `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
+`proctree`, `cli_repo`, `untrusted`, `merge_own` (three files in a nameless temporary folder, for `git merge-file`), `testenv_setup` (an image build's input, a tar in testenv's nameless temporary file).
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
 `map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
@@ -280,7 +284,8 @@ Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp
 out: `*.key`, `*secret*.json`, `credentials*.json`; for the new files that go in: `*.css`, `*.js`, `*.sh`.
 Paths of other repos in `config.py`'s review rules: `mast*.py`, `orch_mast.py`, `policy.py`, `envelope.py`, `remote.py`, `jobs.py`,
 `safety.py`, `output.py`, `gate*.py`, `hooks.py`. URL paths and hosts: `runs.json`, `runs-delta.json`, `eureka.json`, `overview.json`,
-`home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line.
+`home.json`, `plans.json`, `machine.json`, `machine-live.json`, `pair.js`, `ntfy.sh`. `Node.js` is a label on the Machine page. `run_parallel.py` is matched in a command line. `merge_rule.py`'s
+risk paths: `next_*.py`, `cli_next.py`, `review_*.py`, `orch_auto.py`, `orch_review.py`, `merge*.py`, `repoid*.py`, `repoaddr.py`, `conftest.py`, `premerge.py`.
 `test_*.py` and `run_suite.sh` in `mergeq_guards.py` are the merge queue's short list (config `merge_shortlist`) and the suite that takes it. A checkout's wiring folder is part of the row `<repo>/*`. A name
 that is all variable but its suffix (`*.py`, `*.log`, `*.pid`: `pause_step`'s two stems) is listed here because the scan cannot
 see more. A `.tmp` beside a file is that file's atomic write.
@@ -1142,7 +1147,7 @@ today's file code beside its own. A step's number is its name; the order is the 
 | 2 | the box for workers, review tasks, REQ background runs, merge suites, verify commands and review demos; off until `store=on`, `box=on` tries it earlier; the lab side and its relay; the tree under review; in the Mast plugin's repo: `server_entry` names the relay, its list gets the box's paths | new `box.py`, `labside.py`; `orch_review.py`, `worker_sandbox.py`, `runner.py`, `reqbg_proc.py`, `mergeq_patch.py`, `ledgerio.py`, `tests/tools/store_bench.py` | - | B |
 | 3 | spool, inbox, intake of `now`; `ccbridge log` without progress lines, `--done` | new `store_spool.py`, `store_intake.py`; `logs.py`, `cli_log.py` | 1 | C |
 | 4 | the views, last: `boardfacts.py` (`plans()`, `needs_you()`, `just_finished()`, `map_counts(since, until)`) from the tables when `store=on`, from the files when off, same shapes; the board server's intake each second, `LISTEN`, red bar and `public/*.json`; "done"; what is left of the Log tab goes (`logread.py`, once the Mast plugin's repo reads nothing through it) | `boardfacts.py`, `mapfacts.py`, `webplans.py`, `graphserver.py`, `webapi.py`, `webparts.py`, `webruns.py`, `webeureka.py`, `webterm.py`, `logread.py`, `overview_logs.py`, `overview_feed.py` | 3, 5, 6, 7a, 7b | C |
-| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
+| 5 | (from here on each step fills `person`) tasks, texts, notes, decisions, findings, names, repos behind the functions that exist (`Task.data`, `update`, `read`, `append`), with their events; `routes`; forget, restore, undone start; in the box `task list` / `show` print `public/*.json` | new `store_tasks.py`, `store_plans.py`, `store_names.py`, `store_routes.py`, `store_public.py`, `termback.py`, `repoid.py`, `repoid_rows.py`, `store_repos.py`; `tasks.py`, `box.py`, `localmodel.py`, `cli_parser.py`, `cli_tasks.py`, `cli_ledger.py`, `cli_plans.py`, `cli_repo.py`, `orch_tasks.py`, `orch_plans.py`, `orch_decisions.py`, `orch_adopt.py`, `orch_give.py`, `orch_owner.py`, `orch_review.py`, `orch_trigger.py`, `merge_rule.py`, `next_step.py`, `orch_reqtasks.py`, `review_need.py`, `review_snap.py`, `req_plan.py`, `names.py`, `names_store.py`, `logwho.py`, `termalias.py`, `termforget.py`, `termdelete.py` | 1b, 2 | A |
 | 6 | jobs (`Job.meta`, `update`, `result`), holds with amount and capacity and their claim (`sql step 6`, schema version 4), merge queue, with their events and usage; no new recovery (2.2): today's `recover` takes the spool in first; in the box `merge status` and `resources` print `public/*.json` | new `store_jobs.py`; `store_people.py`, `store_schema.py`, `jobs.py`, `jobunit.py`, `jobtokens.py`, `runner.py`, `resources.py`, `recover.py`, `recover_jobs.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `mergeq.py`, `mergeq_patch.py`, `cli_merge.py`, `cli_board.py`, `termidle.py`, `termpoll.py`, `windows.py`, `winstart.py`, `jobversion.py`, `otlp_metrics.py`, `otlp_usage.py`, `tracetree.py`, `helper_quiet.py` (reads a running job's kind, start and folder from its meta) | 2, 3, 5 | B |
 | 7a | goals, REQs, ideas, background runs, with their events | new `store_eureka.py`; `eureka_store.py`, `eureka_sched.py`, `eureka_release.py`, `eureka_guard.py`, `eureka_names.py`, `eureka_pane.py`, `orch_goals.py`, `orch_reqs.py`, `req_live.py`, `webterm_eurekas.py`, `billing.py` | 1b, 5 | A |
 | 7b | messages, cursors, single documents (`kv`) | new `store_kv.py`; `orch_comm.py`, `orch_headsup.py`, `plan_notice.py`, `overview_watch.py`, `overview_relay.py`, `watch_cursor.py`, `cli_rules.py`, `pause*.py`, `stopall.py`, `launchlog.py`, `jobstray.py`, `ab_experiment.py` | 1b | C |
@@ -1210,6 +1215,23 @@ What 5b does otherwise, or decided where nothing was written above:
   makes it one way again. What a pane owns (`termrecord.open_work`) is one look at all documents.
 - **`public/`**: the parts `task show` prints, each text at most 400 lines and 100,000 characters. Nothing calls `store_public.write` before step 4; until then the
   box says that no file is there. With the store off the box shows no `public/`: files from before would be old.
+
+**Step 7a** (built): `goals`, `reqs`, `ideas`, `bg_runs`, their `texts` and `notes`. What it does otherwise, or decided where nothing was written above:
+
+- **Order of locks**: tasks, `counters`, goals, REQs, ideas. The row `req` of `counters` is held over the look for a REQ's key and its creation; `reqs.key` is
+  unique among those not canceled, so the table says no too. A number is never below a row or a folder of evidence there is.
+- **An event names its goal or idea in its text** ("G-3 ..."): `events` has a column for a REQ only. The open question of a REQ is closed by the answer, or by its end.
+- **The repository of a goal or idea** is the key `repo_key` in its `doc`, never given out; `reqs` has the column. A rename changes neither, for a repository keeps its key; a clone that joins or leaves one takes along what was recorded for its folder (`store_eureka.moved`).
+- **Locked texts**: a lock is a last revision; ccbridge refuses another one under the row's lock, the database's trigger refuses it by itself. The REQ keeps the
+  hash of its rule too, so a rule changed in the table by an administrator is noticed. A handoff is locked at once.
+- **A pane reads a text with `goal show` / `req show --file NAME`** (both settings); with the store on a message gives that command where it gave a path.
+- **A background run**: its record says `running` with a token first, then the process starts, then its pid follows; the start lock is around all three. The wrapper,
+  outside the run's sandbox, writes its pid (either may come first; no start time replaces none, a start's event gets the pid too) and how the run ended; it starts nothing when its record is final or another start's. A server that is away at the end leaves
+  `running` without a process, which `list` shows as `gone`, as after a crash today. A record without a pid is `could not look` for its first 30 s: its start is on its way. What the run prints is a file; its exit code is in the record.
+- **A task's start** reads its REQ, and what that REQ's other tasks have used and hold, anew under the start lock (one look for all), as it reads its task;
+  the look of the round around it never decides.
+- **Readers left**: the board's pages (`webeureka.py`, `mapfacts.py`, `webapi.py`) read files until step 4. `eureka_release.py`, `eureka_guard.py` and `billing.py` needed no
+  change: they get their REQs through `eureka_pane` and `eureka_sched`, and what they write themselves is `kv` (7b).
 
 ### 5.1 The core gets its own account
 

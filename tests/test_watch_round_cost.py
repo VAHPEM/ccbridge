@@ -461,11 +461,17 @@ def until(what, seconds=60):
 
 def starter(home, script):
     """`sh -c script` as launchd's child in a session of its own (this suite may run under a job, whose children the
-    worker guard refuses). -> its pid."""
+    worker guard refuses). -> its pid. The script begins once the process that started it is gone: until then that one is
+    its parent, and a watch in it would rightly end with it."""
+    go = home.tmp / f"go-{time.monotonic_ns()}"
+    script = f'until [ -e "{go}" ]; do sleep 0.02; done\n{script}'
     code = ("import subprocess, sys; p = subprocess.Popen(['/bin/sh', '-c', sys.argv[1]], start_new_session=True, "
             "stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); print(p.pid); p.returncode = 0")
     env = dict(os.environ, PYTHONPATH=ROOT, PY=sys.executable, RUN=RUN, OUT=str(home.tmp))
-    return int(subprocess.run([sys.executable, "-c", code, script], env=env, capture_output=True, text=True, check=True).stdout)
+    try:
+        return int(subprocess.run([sys.executable, "-c", code, script], env=env, capture_output=True, text=True, check=True).stdout)
+    finally:
+        go.touch()
 
 
 def test_orphaned_watches_end_by_themselves(home):

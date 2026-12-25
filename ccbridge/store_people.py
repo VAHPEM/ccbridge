@@ -247,7 +247,7 @@ def private_repo(tx, path, by):
 
 
 def move_repo(tx, old, new, by):
-    """The repository of the folder `old` lies in `new` now (`repo rename`): its row keeps its key, so whose it is and its tasks stay; the
+    """The repository of the folder `old` lies in `new` now (`repo rename`): its row keeps its key, so whose it is and its tasks, goals and requests stay; the
     path in its list of clones changes. What lay in `new` before is gone: that repository's row loses the path. -> what `put_back` needs."""
     row, there = _repo(tx, old), _repo(tx, new)
     there = None if row and there and there["key"] == row["key"] else there

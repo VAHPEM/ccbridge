@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from . import eureka_store as store, jobs, repoid
+from . import eureka_store as store, jobs, repoid, repoid_now
 from .orch_base import OrchestratorError
 
 BRIEF_SECTIONS = ("Problem", "Users", "Success criteria", "Scope", "Constraints", "Budget",
@@ -130,7 +130,7 @@ def _drafting(gid, d, what):
 
 def _supersedable(gid, d, real):
     """`goal new --supersedes G`: G is a goal of the same repo (F05) not yet superseded."""
-    if d.get("repo") != real:
+    if repoid_now.of(d) != real:
         raise OrchestratorError(f"refused: {gid} is a goal of {d.get('repo')}, not of {real}: a goal supersedes only "
                                 "a goal of its own repo")
     if d.get("state") == "superseded":
@@ -146,18 +146,19 @@ def goal_new(cfg, repo, title, supersedes=None):
     old = store.resolve_goal(supersedes) if supersedes else None
     if old:
         _supersedable(old, store.read_goal(old), real)
-    gid = store.next_id("goal")
     lines = []
-    if old:
-        def mark(d):
-            _supersedable(old, d, real)
-            d.update(state="superseded", superseded_by=gid)
-        store.update_goal(old, mark)
-        lines.append(f"{old} superseded by {gid}")
-    doc = {"id": gid, "repo": real, "title": title, "state": "drafting", "created": jobs.now_iso(),
-           "created_ts": time.time(), "locked_at": None, "approved_by": None, "approval_words": None, "brief_sha256": None,
-           "supersedes": old, "superseded_by": None, "notes": 0, "exit": None}
-    store.create_goal(doc)
+    with store.together():
+        gid = store.next_id("goal")
+        if old:
+            def mark(d):
+                _supersedable(old, d, real)
+                d.update(state="superseded", superseded_by=gid)
+            store.update_goal(old, mark)
+            lines.append(f"{old} superseded by {gid}")
+        doc = {"id": gid, "repo": real, "title": title, "state": "drafting", "created": jobs.now_iso(),
+               "created_ts": time.time(), "locked_at": None, "approved_by": None, "approval_words": None, "brief_sha256": None,
+               "supersedes": old, "superseded_by": None, "notes": 0, "exit": None}
+        store.create_goal(doc)
     return doc, [f"goal {gid} created (drafting) · dir {store.goal_dir(gid)}"] + lines
 
 
@@ -169,8 +170,7 @@ def goal_note(goal_id, question, answer) -> int:
 
     def change(d):
         _drafting(gid, d, "notes")
-        store._append(store.goal_dir(gid) / "clarifications.md",
-                      f"## {jobs.now_iso()}\n**Q:** {question}\n**A (Ve, verbatim):** {answer}\n")
+        store.add_text(gid, "clarifications.md", f"## {jobs.now_iso()}\n**Q:** {question}\n**A (Ve, verbatim):** {answer}\n")
         d["notes"] = int(d.get("notes") or 0) + 1
     return store.update_goal(gid, change)["notes"]
 
@@ -183,7 +183,7 @@ def goal_brief(goal_id, text) -> str:
 
     def change(d):
         _drafting(gid, d, "the brief changes")
-        store.write_file(store.goal_dir(gid) / "brief.md", text)
+        store.put_text(gid, "brief.md", text)
     store.update_goal(gid, change)
     return store.sha256_text(text)
 
@@ -199,24 +199,29 @@ def goal_lock(goal_id, approved_by, words, exit=None) -> dict:
     words = (words or "").strip()
     if not words:
         raise OrchestratorError("--words: Ve's approval, in his words")
-    gd = store.goal_dir(gid)
+
+    def lock():
+        store.lock_text(gid, "brief.md")
+        store.lock_text(gid, "clarifications.md")
 
     def change(d):
         if d.get("state") == "locked":
             raise OrchestratorError(f"refused: {gid} is already locked (brief sha256 {d.get('brief_sha256')})")
         _drafting(gid, d, "locking")
-        try:
-            text = (gd / "brief.md").read_text(encoding="utf-8")
-        except FileNotFoundError:
+        data = store.text(gid, "brief.md")
+        if data is None:
             raise OrchestratorError(f"refused: {gid} has no brief yet (`ccbridge goal brief {gid} --file F`)")
+        text = store.plain(data)
         probs = brief_problems(text, exit)
         if probs:
             raise OrchestratorError(f"refused: the brief of {gid} cannot be locked: " + "; ".join(probs))
         d.update(state="locked", locked_at=jobs.now_iso(), approved_by="ve", approval_words=words,
                  brief_sha256=store.sha256_text(text), exit=exit)
+        if store.on():          # state and locks are one transaction
+            lock()
     d = store.update_goal(gid, change)
-    store.read_only(gd / "brief.md")          # after the state is written: no write passes `_drafting` now
-    store.read_only(gd / "clarifications.md")
+    if not store.on():
+        lock()                  # after the state is written: no write passes `_drafting` now
     return d
 
 
@@ -225,12 +230,12 @@ def goal_show(goal_id) -> dict:
     d = dict(store.read_goal(gid))
     gd = store.goal_dir(gid)
     d["dir"] = str(gd)
-    d["brief_path"] = str(gd / "brief.md") if (gd / "brief.md").exists() else None
+    d["brief_path"] = None if store.text(gid, "brief.md") is None else store.where(gid, "brief.md")
     d["clarifications"] = int(d.get("notes") or 0)
     d["reqs"] = [r["id"] for r in store.all_reqs() if r.get("goal") == gid]
     return d
 
 
 def goal_list(repo=None) -> list:
-    want = os.path.realpath(os.path.expanduser(repo)) if repo else None
-    return [g for g in store.all_goals() if want is None or g.get("repo") == want]
+    want = repoid.main(os.path.expanduser(repo)) if repo else None
+    return [g for g in store.all_goals() if want is None or repoid_now.of(g) == want]

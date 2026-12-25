@@ -13,7 +13,7 @@ import sys
 import time
 
 from . import (billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree, stream,
-               traceon, worker_sandbox)
+               testenv_broker, traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -274,6 +274,7 @@ def spawn_child(job, cmd, cwd, err, state, extra_env=None):
         env, cmd = localmodel.child_env(state["cfg"], env), localmodel.with_settings(state["cfg"], cmd)
     # a local job sends no metrics: its tokens are not the plan's, its price is made up; Langfuse gets no price from a span
     env, state["relay"] = traceon.start(env, job, metered=not local)
+    state["broker"] = testenv_broker.for_job(job, state, env)       # `ccbridge test`: also takes a stale address out of `env`
     kw = {"cwd": cwd, "env": env, "stdin": subprocess.DEVNULL, "stdout": subprocess.PIPE, "stderr": err, "text": True,
           "encoding": "utf-8", "errors": "replace", "start_new_session": True}
     if box.on(state.get("cfg")):
@@ -381,10 +382,9 @@ def run_beacon(job, meta, cfg, state):
 
 def _end_sweep(job, state, status):
     """G1: no process of the job outlives it (`jobkill`); a bare --mast job's wiring stripped (pol-rev3 F9)."""
-    watch = state.get("watch")
-    seen = watch.stop() if watch else {}
-    if state.get("beside"):
-        state["beside"].stop()      # the lab side, the login's copy
+    seen = state["watch"].stop() if state.get("watch") else {}
+    for part in filter(None, (state.get("broker"), state.get("beside"))):       # tests in a container; the lab side, the login
+        part.stop()
     jobkill.sweep(job, seen, why=f"job {status}")
     if job.meta.get("mast_wiring") and not job.meta.get("task"):
         from . import untrusted

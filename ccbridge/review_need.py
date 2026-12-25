@@ -132,7 +132,7 @@ def tree_of(wd, exclude=(), wiring=WIRING):
     try:
         idx = os.path.join(tmp, "index")
         if os.path.isfile(index_path(wd)):
-            shutil.copyfile(index_path(wd), idx)
+            shutil.copy2(index_path(wd), idx)       # with its time: git looks again into a file as new as the index
         if _git(["ls-files", "-z"], wd, idx):               # what git knows: changed, deleted
             _git(["add", "-u", "--", ".", *_skip(exclude, wiring)], wd, idx)
         new = _git(["ls-files", "-o", "--exclude-standard", "-z", "--", ".", *_skip(exclude, wiring)], wd, idx)

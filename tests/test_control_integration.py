@@ -108,7 +108,9 @@ class ControlIntegration(ServerBase):
 
     # --- tests ------------------------------------------------------------------------------------------------------
     def test_control_integration_get_is_real_status_plus_orphans(self):
+        import datetime
         p = self.orphan()
+        before = time.time()
         st, doc = self.get()
         self.assertEqual(st, 200)
         real = stopall.status()
@@ -116,7 +118,27 @@ class ControlIntegration(ServerBase):
             self.assertEqual(doc[k], real[k], k)
         self.assertEqual(doc["state"], "running")
         self.assertEqual([o["plan"] for o in doc["orphans"]], [p.id])
-        self.assertEqual(doc["orphans"], orch_handoff.orphans())
+        expected = orch_handoff.orphans()
+        after = time.time()
+        # The two looks take different moments: `last_seen` (and the age in `why`) of an owner whose
+        # `last_seen` is stamped at the look moves with the clock. Compare everything else exactly,
+        # and the clock-only parts only to within the time between the two looks.
+        def clockless(entries):
+            out = []
+            for o in entries:
+                o = dict(o)
+                o.pop("last_seen")
+                o["why"] = o.pop("why").rsplit(" ", 1)[0]  # drop the age, keep the rest of `why`
+                out.append(o)
+            return out
+        self.assertEqual(clockless(doc["orphans"]), clockless(expected))
+        for got, want in zip(doc["orphans"], expected):
+            if got["last_seen"] is None or want["last_seen"] is None:
+                self.assertEqual(got["last_seen"], want["last_seen"])
+            else:
+                gap = abs(datetime.datetime.fromisoformat(got["last_seen"]).timestamp()
+                          - datetime.datetime.fromisoformat(want["last_seen"]).timestamp())
+                self.assertLessEqual(gap, (after - before) + 1, (got, want))  # +1: iso seconds
 
     def test_control_integration_needs_login_token_origin(self):
         for headers in ({"X-CCB-Token": self.token, "Origin": self.origin},                 # no cookie

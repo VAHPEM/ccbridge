@@ -230,6 +230,16 @@ def test_other_person_functions_refuse_without_the_command(w):
     assert "is ve's" in orch_handoff.handoff(p.id, "cli", dry_run=True)["why"]
 
 
+def test_orch_person_slots_of_a_handoff_carry_the_person(w):
+    """`plan handoff --mine` by ana: the pane it starts is `ana:repoA/p<N>`, and what those names own counts, not ve's."""
+    w.plan("repoA/p1"), w.plan("ana:repoA/p2")
+    w.act("ana:app:x")
+    rows = orch_handoff.slots("k", w.repo, "repoA")
+    assert [r["who"] for r in rows[:2]] == ["ana:repoA/p1", "ana:repoA/p2"]
+    assert [(len(r["plans"]), len(r["tasks"])) for r in rows[:2]] == [(0, 0), (1, 2)]
+    assert orch_handoff.new_pane(rows, {"ana:repoA/p1"})["pane"] == 3               # p1 gives, p2 owns something
+
+
 def test_other_person_is_never_an_orphan(w):
     p, _t, _r = w.plan("repoA/p1")
     orch_comm._update_status("repoA/p1", last_seen=time.time() - 9 * H)

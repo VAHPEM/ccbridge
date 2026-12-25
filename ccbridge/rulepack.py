@@ -19,7 +19,8 @@ import re
 NODES = ("orchestrator", "app", "builder", "small", "reviewer", "eureka", "reader")
 ALWAYS = "always"
 STEPS = ("plan", "spec", "supervise", "questions", "verify", "review", "merge", "merge-trouble", "push", "report", "lab",
-         "req", "req-done", "brainstorm", "messages", "recover", "browser", "rename", "pause", "bugfix")
+         "req", "req-done", "brainstorm", "messages", "recover", "browser", "rename", "pause", "bugfix",
+         "hand-over")
 PACK_MAX = {"orchestrator": 6000, "app": 7000, "builder": 2200, "small": 1500, "reviewer": 4000, "eureka": 5000,
             "reader": 2500}
 CARD_MAX = 2500
@@ -37,6 +38,7 @@ BLOCKS = (
     ("orchestrator", "always", "pane-habits browser-guard"),
     ("orchestrator", "supervise", "pane-wake"),
     ("app", "always", "app-shell app-memory"),
+    ("app", "hand-over", "app-hand-over"),
     ("app", "supervise", "app-wake"),
     ("orchestrator app", "plan", "make-plan mark-decisions"),
     ("orchestrator app", "brainstorm", "brainstorm-goal"),

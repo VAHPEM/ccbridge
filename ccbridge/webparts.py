@@ -10,7 +10,7 @@ import re
 import threading
 import time
 
-from . import config, names, repoid, small_path, termalias, webcache, webread
+from . import config, names, repoid, repoid_now, small_path, termalias, webcache, webread
 from .webread import _list, _str, read_json
 
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
@@ -114,7 +114,7 @@ def _created(d):
 def repo_now(d, renames=None):
     """`d` (a task.json, goal, REQ or idea) with `repo` where that repo is after `ccbridge repo rename` (`termalias`)."""
     repo = d.get("repo")
-    now = termalias.current(repo, _created(d), renames)
+    now = termalias.current(repo, _created(d), repoid_now.rows() if renames is None else renames)
     now = repoid.main(now) if isinstance(now, str) and now and repoid.further(now) else now        # a further clone: the same row
     return d if now == repo else dict(d, repo=now)
 
@@ -197,7 +197,7 @@ def records(root, reals):
     except OSError:
         names = []
     board, out = board_of(root), []
-    renames, zone = termalias.renames(), time.localtime()
+    renames, zone = repoid_now.merged(termalias.renames()), time.localtime()
     zone = f"{zone.tm_zone} {zone.tm_gmtoff}"       # the dates in a part are local time
     with board.lock:
         renames = webcache.same(board.same, "renames", renames)

@@ -6,6 +6,7 @@ step: always
 Steps (`ccbridge rules step <step>`); load `plan` before you plan, `supervise` before `task new`, `merge` before you merge:
 - brainstorm: from idea to locked goal
 - plan: waves, decisions
+- hand-over: app chat to pane
 - spec: spec, checklist, short path
 - supervise: start, wake, steer
 - questions: answers, proposals

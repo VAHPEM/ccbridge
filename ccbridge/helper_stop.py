@@ -163,16 +163,30 @@ class Stop:
             self.last[s] = now
             if self.until is None:                          # another signal is passed on, but wins no more time
                 self.until = now + GRACE_S
-            table = self.snapshot()
-            found = self._find(table) if table else {p.pid} if p.poll() is None else set()
+            found, broke = {p.pid} if p.poll() is None else set(), None
+            try:
+                table = self.snapshot()
+                found = self._find(table) if table else found
+            except Exception as e:  # noqa: BLE001 - nobody can look: CMD itself still gets the signal, and only then it is told
+                broke = e
             if s != signal.SIGINT or not _terminal_sent_it():
                 for pid in found:
                     proctree.signal_pid(pid, s)
+            if broke:
+                raise broke
         if self.until is not None and time.monotonic() >= self.until:
             self.kill(p)
             self.until = time.monotonic() + GRACE_S
 
     def kill(self, p):
+        try:
+            self._kill(p)
+        except Exception:                                   # nobody can look: CMD itself
+            if p.poll() is None:
+                p.kill()
+            raise
+
+    def _kill(self, p):
         for _ in range(5):
             table = self.snapshot()
             if table is None:

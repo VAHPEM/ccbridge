@@ -16,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from eureka_put import drop_req, put_req  # noqa: E402
 from test_tasks import TaskBase, git  # noqa: E402
 
 from ccbridge import (  # noqa: E402
@@ -216,8 +217,7 @@ class AfterTests(EurekaBase):
 
     def test_release_on_ack_by_task_naming_the_waiting_task(self):
         rid, t = self.finished_waiting()
-        with (Path(t.dir) / "spec.md").open("a") as f:      # the Factory writes the decision into the spec first
-            f.write("\n## Round 2\nThe REQ was canceled: keep the current build.\n")
+        t.append("spec.md", "\n## Round 2\nThe REQ was canceled: keep the current build.\n")     # the Factory writes the decision into the spec first
         out = self.ok("req", "ack", rid, "--task", t.id, "--why", "the waiting task acts on the decision")
         self.assertIn(f"task {t.id}", out)
         self.assertEqual(t.status(), "queued")
@@ -251,8 +251,7 @@ class AfterTests(EurekaBase):
 
     def test_unknown_req_waiting_task_never_released_board_says_abandon(self):
         rid, t = self.finished_waiting()
-        import shutil
-        shutil.rmtree(store.req_dir(rid))                   # the REQ is deleted while the task waits for it
+        drop_req(rid, getattr(self, "db", None))                   # the REQ is deleted while the task waits for it
         for _ in range(2):
             out = self.tick_out()
             self.assertNotIn(f"released task {t.id}", out)
@@ -332,12 +331,12 @@ class ReqTaskTests(EurekaBase):
         self.new("--req", rid)
         t = self.newest()
         self.wait_ended(t)
-        before = (t.p("task.json").read_text(), sorted(os.listdir(t.data["workdir"])),
+        before = (json.dumps(t.data), sorted(os.listdir(t.data["workdir"])),
                   git("status", "--porcelain", cwd=t.data["workdir"]), git("log", "--oneline", cwd=self.repo))
         code, _o, err = self.run_cli("task", "finish", t.id)
         self.assertEqual(code, 2)
         self.assertIn("--no-commit", err)
-        after = (t.p("task.json").read_text(), sorted(os.listdir(t.data["workdir"])),
+        after = (json.dumps(t.data), sorted(os.listdir(t.data["workdir"])),
                  git("status", "--porcelain", cwd=t.data["workdir"]), git("log", "--oneline", cwd=self.repo))
         self.assertEqual(before, after)
         self.ok("task", "finish", t.id, "--no-commit")
@@ -580,7 +579,7 @@ class Untaken(EurekaBase):
         rid = self.experiment(rule=False)
         doc = store.read_req(rid)
         doc["created"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(time.time() - 3600))   # now_iso format
-        jobs.write_json(store.req_dir(rid) / "req.json", doc)
+        put_req(doc)
         with mock.patch.object(orch_reqtasks, "pane_alive", return_value=True):
             items = [i for i in orch_reqtasks.eureka_items(config.load()) if i["id"] == rid]
             self.assertEqual(len(items), 1)

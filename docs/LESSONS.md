@@ -36,9 +36,36 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap: a "load flake" that was a real fault (25 Dec).** A listener closed while its own thread waits in `accept()`: the
   thread goes by the descriptor's number, so it takes the connections of the next socket that gets it. **Rule:** `shutdown`,
   join the thread, then `close` (`tests/tools/model_bakeoff/relay.py`; the moment forced: `tests/test_load_robust_relay.py`).
+- **Trap: another program's mount goes while bwrap starts (25 Dec).** bwrap takes over every mount under `/` one by one; Docker
+  makes and drops a `/tmp/containerd-mount<n>` per container, and bwrap ends: `Unable to apply mount flags ... Invalid
+  argument`. Not only a test: `req bg start` was refused and a box did not stand (10 of 1,257 starts beside 355 containers).
+  **Now:** both sandboxes say when they stand; a start that ended before that is made again (`reqbg_bwrap.STARTS`), one that
+  has begun never (`tests/test_load_robust_mount.py`). The log keeps the failed start's words, then a line that it was made again.
+- **Trap: a last step of one's own in front of the program (its review).** Python in place of bwrap's exec: SIGPIPE at a sign nobody
+  read any more, no `/bin/sh` for a script without `#!`, `LC_CTYPE` rewritten; and a program that ended between the look at
+  the pipe and the look at the process counted as "never began". **Rule:** compare with what C's `execvp` did; once a
+  process has ended, read its pipe once more.
+- **Trap: a stop by the clock (`signal.alarm(4)`), a mark that counts for 1 s, a 10 s socket limit in a stand-in.** All are guesses
+  at how fast the machine is (batch b202). **Rule:** stop at the moment meant (`stop_when` in
+  `tests/test_model_bakeoff_runner.py`), hold the clock still when age is what is tested, and show the child's error output.
+- **Trap: a sign that is given before what the test then uses.** The worker's file is there, the runner's `child.pid` not yet; a
+  state file rewritten by `write_text` is empty for a moment; a detached child still has its starter as parent. **Rule:** wait
+  for the very thing you use, rewrite with `write_json`, let a detached script begin once its starter is gone.
+- **Trap: a test kills two processes of which one ends with the other** (a pane's host and its child, a runner and its child):
+  under load the second is gone before its kill, `ProcessLookupError` (batch b206). **Rule:** first kill the one that must die
+  uncleanly, and let only the other be gone already.
+- **Trap: a bound for a hang that the work itself reaches.** 57 to 80 cases one after the other, each with several `ps`, took 11 to
+  40 s per pane at a load of 60, a whole test 115 s and more at 100; the bound is 120 s. **Rule:** cases that do not depend on
+  each other run side by side (`cases` in `tests/test_load_robust_gate.py`), the bound stays.
 - **Trap: a gate that read a failed `ps` as "no pane above".** Under load `ps` may fail or be late. **Rule:** in a gate unknown
   is not "none": refuse and say so (`orch_base.perhaps_above`, `tests/test_load_robust_gate.py`). A long-lived process
   never keeps the unsure answer: `watch` asks again each round.
+- **Trap: "no deadline yet" read as "deadline over" (25 Dec).** A TERM that came while `ccbridge read` looked at the process
+  table, and that look failed, met `until or 0`: KILL at once. **Rule:** whoever knows how far a signal got passes it on when
+  the look fails (`helper_stop.Stop.step`); a test sends the signal inside the look, not after a time.
+- **Trap: a recorded end that waits for the process to go (25 Dec).** A pane host writes its end, closes its socket, then goes;
+  a viewer reset in between asked `termsess.status`, heard "running" and got no exit frame. **Rule:** who only tells the end
+  reads the record (`termsess.status(recorded=True)`); who starts or deletes something waits until the process is gone (`status`).
 
 ## A faked environment can hide that the real path never works
 - **Trap:** testing an identity or permission rule with a hand-made environment.
@@ -179,6 +206,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the suite. So a command typed in a terminal window opened during the run still fails a test. What
   the user made is one line at the end; what the suite made, or nobody can tell, fails one test, once
   (`term_guard.Watch`, `tests/test_suite_guard_owner.py`).
+- **Showed up:** 25 Dec: a chat of the desktop app opened a pane during two runs, both red. Its maker is a child of Desktop
+  Commander, a node server older than the suite, which the guard did not know: it runs what others ask.
+- **Rule:** ask the kernel who can ask it. It counts only while the other end of its stdin is held by the Claude app above it
+  and by no other process, and it listens nowhere (`term_guard.asked_by_claude_only`, `tests/test_term_guard_app.py`). Still
+  blamed: an app or server started during the run, a suite run below that server, macOS (no `/proc`).
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 
@@ -338,6 +370,13 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** `plan` ids. **Showed up:** `ccbridge plan evidence` prints `evidence #N`; `plan propose --evidence` takes
   that N, not an E-id; beacon refused `plan start` on a problem node (start its solution node). `plan --help`
   lists the arguments only.
+
+## A pane whose watch ends in the middle of a turn falls asleep
+- **Trap:** a rule text alone keeps the watch armed. The notice of its end comes once; in the middle of a turn that Ve
+  began it is easily answered over.
+- **Showed up:** 25 Dec 2026: a pane answered Ve and ended its turn with no watch; seven tasks waited up to 78 minutes.
+- **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
+  (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
 
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
@@ -1986,9 +2025,28 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
 
+## A broker's socket in the box, and its server's data (2026-12-25)
+- **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed
+  the folder and could have put its own socket at the old path. **Now:** the folder is the mount, read-only, and its parent is one, too.
+  **Rule:** for "cannot be replaced" try to rename every folder of the path, not only the file.
+- **Trap:** `os.memfd_create` is missing in a Python built against an old glibc (uv's 3.9), also on a new Linux. A child's stdin carries data as well.
+- **Trap:** a name used only in a `finally` (`_unlink`, defined in another module) failed there without a word, as the server's stderr is
+  /dev/null; only the tests that count what is left saw it.
+- **What happened:** the broker's server ignored SIGTERM while it cleaned up; a run it was just starting inherited that through exec, could not
+  be ended, and its container outlived the job. **Now:** a handler that does nothing, which exec resets to the default.
+  **Rule:** `SIG_IGN` is inherited by every program started after it, by any thread: use an empty handler where a child may still start.
+
 ## A lock file that is unlinked guards nothing for who opened it before (25 Dec 2026)
 - **Trap:** a runner opened `<job>.lock`, then locked it. In between another runner's sweep found the lock free, removed
   the folder and unlinked the file: the first one held a lock on a file without a name, and later sweeps could not see it.
 - **Showed up:** `bwrap: Can't find source path .../ccbridge-box/<job>`, now and then, when test files ran side by side.
 - **Rule:** after the lock compare the open file with the one at the path (`box_login._locked`), in the starter and in the
   sweeper; touch what the lock guards only after that. Simplest: never unlink a lock file.
+
+## A stand-in package without `__init__.py` loses to PYTHONPATH (26 Dec 2026)
+- **Trap:** a test ran `python -m ccbridge` in a folder with a fake `ccbridge/__main__.py` only. That is a namespace
+  package: a real `ccbridge` anywhere later on the path wins over it, though the folder comes first.
+- **Showed up:** green by hand; in the merge queue, which sets PYTHONPATH, the real `watch --once` started, never printed
+  the awaited line, and the read without a limit held the queue for 900 s.
+- **Rule:** a stand-in package has an `__init__.py` and an environment without `PYTHON*`; a wait for a child's output has a
+  bound that ends the child. Run such a test once with PYTHONPATH naming a checkout.

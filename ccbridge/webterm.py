@@ -371,7 +371,7 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
                 ws.send_text(part) if isinstance(part, str) else ws.send_binary(part)
         except termws.Closed:
             pass
-        _exit_frame(ws, termsess.status(key, pane))
+        _exit_frame(ws, termsess.status(key, pane, recorded=True))
         ws.close(1000)
         return
     done = threading.Event()
@@ -392,7 +392,7 @@ def bridge(h, ws, key, pane, logged_in=lambda: True):
                             code = None
                         ws.send_text(json.dumps({"type": "exit", "code": code}))
                         ended = True
-            st = {} if ended else termsess.status(key, pane)
+            st = {} if ended else termsess.status(key, pane, recorded=True)
             if st and st["state"] != "running":   # the host ended before its exit message reached us
                 _exit_frame(ws, st)               # (still running: this client was dropped, no exit)
         except (OSError, ValueError, termws.Closed):

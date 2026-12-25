@@ -193,15 +193,14 @@ def run(p, sink, stop):
 
 
 def _pass_on(p, sink, stop):
-    """The reading broke while CMD runs: what is kept, then the rest as it comes -> `_leave`'s note. Signals go on, by the plain
-    way if need be."""
+    """The reading broke while CMD runs: what is kept, then the rest as it comes -> `_leave`'s note. Signals go on: `Stop` gives
+    them to CMD itself before it raises."""
     def anyway(act):
         def step(p):
             try:
                 act(p)
             except Exception:  # noqa: BLE001 - perhaps the very thing that broke the reading
-                if stop.got and p.poll() is None:
-                    p.send_signal(signal.SIGKILL if time.monotonic() >= (stop.until or 0) else stop.got[-1])
+                pass
         return step
     if sink.why is None:                                    # else the sink has shown it
         _out(sink.keep.data())

@@ -19,7 +19,7 @@ import os
 import re
 import time
 
-from . import config, jobs, repoid, termalias, watch_round
+from . import config, jobs, repoid, repoid_now, termalias, watch_round
 
 ID_TS = re.compile(r"^t(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)")
 FINAL = ("done", "abandoned")
@@ -101,7 +101,7 @@ class Repos:
 
     def __init__(self):
         try:
-            self.rows = termalias.renames()
+            self.rows = repoid_now.merged(termalias.renames())
         except Exception:  # noqa: BLE001 - a broken rename record: names as recorded
             self.rows = []
         self.memo, self.real = {}, {}

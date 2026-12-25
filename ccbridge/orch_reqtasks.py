@@ -11,7 +11,8 @@ import os
 import shutil
 import time
 
-from . import bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, repoid, tasks, worktree
+from . import (bootinfo, config, eureka_pane, eureka_store as store, jobs, jobtokens, recover_jobs, repoid, repoid_now, tasks, watch_round,
+               worktree)
 from .orch_base import OrchestratorError
 from .orch_reqs import link_task  # noqa: F401 - a REQ's record; re-exported for orchestrator.py
 
@@ -113,6 +114,7 @@ def _caps(given, sessions, usd, cut=(0, 0.0)) -> tuple:
     return int(num("budget_sessions", int, sessions)) + cut[0], f"{usd:.2f}".rstrip("0").rstrip(".")
 
 
+@watch_round.anew()         # it decides under the start lock: REQ, tasks and jobs as they are now, never from the round around it
 def start_caps(t, d) -> tuple:
     """Beacon's caps for a `--req` task's run at a job start (under the start lock): the run's own use plus what the
     REQ has left, less what its other running `--req` tasks may still spend (the caps they were handed), at most the
@@ -170,7 +172,7 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
         rid, r = _req(req)
         if r.get("state") not in store.OPEN:
             raise OrchestratorError(f"refused: {rid} is {r.get('state')}: `task new --req` needs an open REQ")
-        if real and repoid.main(r.get("repo") or "") != real:
+        if real and repoid_now.of(r) != real:
             raise OrchestratorError(f"refused: {rid} is a REQ of {r.get('repo')}, not of {repo}")
         if _rule_missing(r):
             raise OrchestratorError(f"refused: {rid} is an experiment without a locked rule: `ccbridge req rule "
@@ -228,6 +230,7 @@ def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
             link_task(rid, t.id)
 
 
+@watch_round.anew()         # as `start_caps`
 def start_refusal(d: dict):
     """Why this task may not start now, or None (called under the start lock: no Eureka lock; writes only
     `mark_lost`'s notes)."""
@@ -339,7 +342,7 @@ def req_task_filter(repo, owner=None):
         if rid not in cache:
             try:
                 r = store.read_req(rid)
-                cache[rid] = repoid.main(r.get("repo") or "") == real and owner_of(r) == owner
+                cache[rid] = repoid_now.of(r) == real and owner_of(r) == owner
             except LookupError:
                 cache[rid] = False
         return cache[rid]

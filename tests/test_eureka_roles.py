@@ -11,6 +11,7 @@ import pytest
 from ccbridge import cli, eureka_role, eureka_store as store, jobs, orch_base, orch_reqs, proctree, tasks, termsess
 from ccbridge import webterm
 from ccbridge.orch_base import OrchestratorError
+from eureka_put import put_req
 from test_eureka_cli import _experiment, _git, env, run  # noqa: F401 - env is a fixture
 
 assert env
@@ -196,11 +197,11 @@ def test_gate_through_cli_main_changes_nothing(world, monkeypatch, capsys):
     assert code == 2 and "Eureka's own REQ step" in err
     assert store.read_req(world.own_req) == before
     _as(monkeypatch, "eureka", world.real)
-    n = len(list((store.root() / "reqs").glob("REQ-*")))
+    n = len(store.all_reqs())
     code, _, err = run(capsys, "req", "new", "--repo", world.repo, "--title", "t", "--kind", "experiment", "--question", "New?",
                        "--decision", "d", "--from-task", world.plain, "--default", "keep")
     assert code == 2 and "not for the Eureka pane" in err
-    assert len(list((store.root() / "reqs").glob("REQ-*"))) == n
+    assert len(store.all_reqs()) == n
 
 
 def test_require_inside_handlers(world, monkeypatch):
@@ -379,7 +380,7 @@ def _owned(env, capsys, question, owner):
     rid = out.split()[0] if out.startswith("REQ-") else out.split()[1]
     d = store.read_req(rid)
     d["owner"] = owner
-    jobs.write_json(store.req_dir(rid) / "req.json", d)
+    put_req(d)
     return rid
 
 

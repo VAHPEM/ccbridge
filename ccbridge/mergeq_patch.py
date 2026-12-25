@@ -12,7 +12,7 @@ import signal
 import subprocess
 from pathlib import Path
 
-from . import box, config, mergeq_guards, worktree
+from . import box, config, mergeq_guards, testenv_broker, worktree
 
 SUITE_REC = "suite.json"
 FAIL_RE = re.compile(r"^(?:FAILED|ERROR) (\S+)", re.M)
@@ -129,15 +129,36 @@ def run_suite(cmd, wt, out_path, timeout, ids=None):
     """One serial suite run in `wt` (its own process group, killed whole at `timeout`), output to `out_path`; while it
     runs, `suite_record(wt)` names it. -> (passed, failing test ids)."""
     from . import jobs
+    cfg, rec = config.load(), suite_record(wt)
+
+    def building(pid):                              # Stop all ends the build of the tests' image, as it ends a suite
+        jobs.write_json(rec, {"pid": pid, "start": jobs.proc_start(pid)})
+    try:
+        with testenv_broker.beside(cfg, str(wt), during=building) as broker:       # for a suite with `ccbridge test`
+            return _suite(cmd, wt, out_path, timeout, ids, cfg, broker)
+    finally:
+        try:
+            rec.unlink()
+        except OSError:
+            pass
+
+
+def _suite(cmd, wt, out_path, timeout, ids, cfg, broker):
+    from . import jobs
     argv = shlex.split(cmd)
     if ids:
         argv = rerun_argv(argv, wt, ids)
     rec = suite_record(wt)
     with open(out_path, "wb") as fh:
+        if broker and broker.p.poll() is not None:
+            fh.write(b"suite did not start: stopped while the image for its tests was built\n")
+            return False, []
         try:
             how = {"cwd": str(wt), "stdin": subprocess.DEVNULL, "stdout": fh, "stderr": subprocess.STDOUT, "start_new_session": True}
-            cfg = config.load()
-            p = box.popen(box.suite(cfg, str(wt)), argv, **how) if box.on(cfg) else subprocess.Popen(argv, **how)
+            inside = box.suite(cfg, str(wt)) if box.on(cfg) else None
+            if broker:
+                how["env"] = testenv_broker.give(broker, dict(os.environ), inside)
+            p = box.popen(inside, argv, **how) if inside else subprocess.Popen(argv, **how)
         except (OSError, box.BoxError) as e:
             fh.write(f"suite did not start: {e}\n".encode())
             return False, []
@@ -234,9 +255,10 @@ def _failing_on(run, base, entries, ids):
     run.n += 1
     run.show(base, merged, "-culprit")
     cmd, limit = mergeq.suite_to_run(run.cfg, run.repo), float(run.cfg.get("merge_timeout") or 3600)
+    left = getattr(run, "left", lambda: limit)          # `merge_checks`: one limit for all its runs
     ids = [i for i in ids if os.path.exists(os.path.join(str(run.wt), i.split("::")[0]))]
     while ids:
-        ok, bad = stopall.halting(run_suite, cmd, run.wt, run.out, limit, ids)
+        ok, bad = stopall.halting(run_suite, cmd, run.wt, run.out, min(limit, left()), ids)
         if ok:
             break
         gone = _missing(run.out, ids)

@@ -11,14 +11,17 @@ import socket
 import subprocess
 import sys
 import time
+import types
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
 import store_cluster
 import test_merge_queue as mq
-from ccbridge import (box, cli, config, logread, logs, mergeq, mergeq_run, names, names_store, orch_base, orch_ident, repoaddr, repoid,
-                      overview_feed, repoid_rows, store, store_people, store_repos, store_tasks, tasks, termalias, termback, termdelete, termforget, termlaunch, termpoll, termrepos, webparts)
+from ccbridge import (box, cli, cli_watch, config, eureka_pane, eureka_sched, eureka_store, logread, logs, merge_checks, mergeq, mergeq_run, mergetry, names, names_store, orch_base, orch_goals, orch_ideas, orch_ident, orch_merge, orch_reqs, repoaddr, repoid,
+                      overview_feed, repoid_now, repoid_rows, req_plan, req_titles, store, store_eureka, store_people, store_repos, store_tasks, tasks, termalias, termback, termdelete, termforget, termguard, termlaunch, termpoll, termrepos, testenv_broker,
+                      testenv_setup, webparts)
 from ccbridge.orch_base import OrchestratorError
 
 ROOT = str(Path(__file__).resolve().parent.parent)
@@ -691,6 +694,213 @@ def test_repo_id_test_containers_find_the_setting_through_the_id(home, tmp_path)
     assert repoid.listed(["proj"], b) and not repoid.listed(["mine"], b)
 
 
+def test_repo_id_the_broker_and_doctor_find_the_containers_of_a_clone(home, tmp_path, monkeypatch):
+    a, b = two_clones(tmp_path)
+    monkeypatch.setattr(testenv_broker, "Setup", lambda *_a: "setup")
+    monkeypatch.setattr(testenv_broker, "new_sock", lambda: "sock")
+    got = []
+    monkeypatch.setattr(testenv_broker.Broker, "start", lambda self, tree, repo, *_a: got.append((tree, repo)) or self)
+    assert testenv_broker._open({"test_env": ["proj"]}, b, "", 1) and got == [(b, b)]
+    assert testenv_broker._open({"test_env": ["mine"]}, b, "", 1) is None
+    monkeypatch.setattr(testenv_setup, "Setup", lambda repo, *_a: got.append(repo))
+    monkeypatch.setattr("ccbridge.testenv.docker_problem", lambda: None)
+    monkeypatch.setattr(testenv_setup.sys, "platform", "linux")
+    said = []
+    testenv_setup.doctor_rows({"test_env": ["proj", "mine"], "box": "on"}, lambda *r: said.append(r))
+    assert got[1:] == [a] and [r[0] for r in said] == ["OK", "OK", "WARN"]          # once, for its first clone
+
+
+def test_repo_id_goals_and_requests_are_listed_for_every_clone(home, tmp_path):
+    a, b = two_clones(tmp_path)
+    gid = orch_goals.goal_new({}, b, "T")[0]["id"]
+    eureka_store.create_req({"id": "REQ-1", "repo": a, "key": "k", "state": "submitted"})
+    assert [g["id"] for g in orch_goals.goal_list(b)] == [gid] == [g["id"] for g in orch_goals.goal_list(a)]
+    assert [[r["id"] for r in orch_reqs.req_list(p)] for p in (a, b)] == [["REQ-1"]] * 2
+    c = git_repo(tmp_path / "z" / "proj")
+    assert orch_goals.goal_list(c) == [] == orch_reqs.req_list(c)
+
+
+def made_in(p):
+    """An idea, a goal and an open request made in the clone `p`. -> their ids"""
+    iid, gid = orch_ideas.idea_park(p, "try it")["id"], orch_goals.goal_new({}, p, "a goal")[0]["id"]
+    r = orch_reqs.req_new(config.load(), p, "experiment", "faster?", "use it", goal=gid, default="no", title="Is it faster")[0]
+    return [[iid], [gid], [r["id"]]]
+
+
+def listed(p):
+    return [[x["id"] for x in f(p)] for f in (orch_ideas.idea_list, orch_goals.goal_list, orch_reqs.req_list)]
+
+
+def close_reqs():
+    for r in eureka_store.all_reqs():
+        eureka_store.update_req(r["id"], lambda d: d.update(state="canceled"))
+
+
+def forget(p, name):
+    tasks.new_task("old", repo=p, mode="plan").update(status="done")
+    shutil.rmtree(p)
+    termforget.forget(p, confirm_name=name)
+
+
+def test_repo_id_ideas_go_along_with_a_joined_clone(home, tmp_path):
+    a, b, c = git_repo(tmp_path / "x" / "proj"), git_repo(tmp_path / "y" / "mine"), git_repo(tmp_path / "z" / "proj")
+    want, theirs = made_in(b), orch_ideas.idea_park(c, "another")["id"]
+    repoid.join(b, a)
+    assert listed(a) == listed(b) == want
+    with pytest.raises(OrchestratorError, match="is a REQ of"):
+        orch_ideas.idea_promote(theirs, want[2][0])
+    assert orch_ideas.idea_promote(want[0][0], want[2][0])["state"] == "promoted"
+    assert listed(c) == [[theirs], [], []]
+    forget(b, "mine")                                                               # it was never the first one
+    assert listed(a) == want
+
+
+def test_repo_id_goals_and_requests_stay_when_the_first_clone_is_gone(home, tmp_path):
+    a, b = two_clones(tmp_path)
+    c = git_repo(tmp_path / "z" / "third", URL)
+    termrepos.register(c)
+    old, want = plan(b, "one"), made_in(b)
+    a_too = str(tmp_path / "copy.git")                                               # the request's base is a commit of the first clone
+    mq.git("clone", "-q", "--bare", a, a_too, cwd=tmp_path)
+    assert names.resolve("P1", repo=b) == old.id
+    forget(a, "proj")
+    assert listed(b) == listed(c) == want and names.resolve("P1", repo=c) == old.id
+    r = eureka_store.read_req(want[2][0])
+    assert r["repo"] == a                                                           # as it was written; its pane opens in a folder that is there
+    assert list(eureka_sched._want([r])) == [b] and eureka_pane.of_repo(r, b) and [x["id"] for x in eureka_pane.open_reqs(b)] == want[2]
+    again = lambda p: orch_reqs.req_new(config.load(), p, "experiment", "faster?", "use it", goal=want[1][0], default="no", title="Is it faster",
+                                        base=r["base"])[:2]
+    mq.git("fetch", "-q", a_too, "main", cwd=b)
+    assert again(b) == (r, False)                                                   # the same request is not made twice
+    d = cli_watch._eureka_filter({t.id: t for t in tasks.all_tasks()}, {old.id}, set(), lambda _t: None)
+    assert d({"id": "x", "repo": repoid_now.of(r)}) and not d({"id": "x", "repo": str(tmp_path)})
+    out = ccb("goal", "list", "--repo", b)[1], ccb("req", "list", "--repo", b)[1], ccb("goal", "show", want[1][0])[1]
+    assert " proj " in out[0] and " proj " in out[1] and f"repo: {b}\n" in out[2]
+    ideas = ccb("idea", "list", "--repo", b)[1], ccb("idea", "show", want[0][0])[1]
+    assert " proj " in ideas[0] and f"repo: {b}\n" in ideas[1]
+    assert req_titles.find_req(f"proj:{r['id']}") == r["id"]
+    better = orch_goals.goal_new({}, b, "a better goal", supersedes=want[1][0])[0]["id"]
+    want[1].append(better)
+    time.sleep(0.01)
+    other = git_repo(a)                                                             # another repository where the first clone lay
+    repoid.meet(other)
+    theirs = made_in(other)
+    assert (listed(other), listed(b)) == (theirs, want)
+    old.update(status="done"), close_reqs()
+    forget(b, "mine")
+    assert (listed(other), listed(c)) == (theirs, want)
+
+
+def test_repo_id_goals_and_requests_go_along_with_a_rename_and_a_move(home, tmp_path):
+    a, b = git_repo(tmp_path / "x" / "proj"), str(tmp_path / "x" / "later")
+    termrepos.register(a)
+    old, want = plan(a, "one"), made_in(a)
+    old.update(status="done"), close_reqs()
+    termrepos.rename(a, "later", detach=False)
+    assert listed(b) == want and " later " in ccb("idea", "list")[1]
+    of_old = cli_watch._eureka_filter({t.id: t for t in tasks.all_tasks()}, {old.id}, set(), lambda _t: None)
+    assert of_old({"id": "x", "repo": repoid_now.of(eureka_store.read_goal(want[1][0]))})      # both were recorded under the old name
+    p = req_plan.Plans()
+    p._repos = types.SimpleNamespace(key=lambda *_a: 1 / 0)                                    # no identity: by the name of now
+    r = eureka_store.read_req(want[2][0])
+    assert p._same_repo(r, {"rk": "k", "repo": "later"}) and not p._same_repo(r, {"rk": "k", "repo": "proj"})
+    c = git_repo(tmp_path / "p" / "hand", URL)
+    repoid.meet(c)
+    want, d = made_in(c), str(tmp_path / "q")
+    os.rename(c, d)
+    repoid.meet(d)
+    assert listed(d) == want
+
+
+def of_doc(p, at):
+    return repoid_now.of({"repo": p, "created_ts": at})
+
+
+def test_repo_id_a_restored_clone_that_leaves_takes_its_tasks_along(home, tmp_path, bin_):
+    a, b = two_clones(tmp_path)
+    old, theirs, want = plan(a, "one"), plan(b, "two"), made_in(a)
+    old.update(status="done"), theirs.update(status="done"), close_reqs()
+    termback.restore(delete(a, tmp_path))
+    assert listed(a) == listed(b) == want and names_store.Repos().key(a, old.data.get("created_ts")) == b
+    termrepos.rename(a, "later", detach=False)                                      # its notes are found after a rename too
+    a = str(tmp_path / "x" / "later")
+    assert ccb("repo", "leave", a)[0] == 0
+    assert listed(a) == want and listed(b) == [[], [], []] and names.resolve("P1", repo=a) == old.id
+    assert names.resolve("P2", repo=b) == theirs.id and repoid.handed() == []
+
+
+def test_repo_id_a_leave_changes_only_its_own_notes(tmp_path):
+    a, b, c = (checkout(tmp_path / n) for n in "abc")
+    clone = lambda m, p: {"machine": m, "path": p}
+    rows = {"r": {"clones": [clone("m1", p) for p in (a, b, c)] + [clone("m2", b), clone("m2", c)]}}
+    repoid_rows.drop_in(rows, b, "m2")
+    repoid_rows.drop_in(rows, a, "m1"), repoid_rows.drop_in(rows, b, "m1")
+    repoid_rows.meet_in(rows, b, "m1", back=True)
+    notes = lambda: [(h["machine"], h["old"], h["new"]) for h in rows["r"].get("handed", ())]
+    assert notes() == [("m2", b, c), ("m1", a, b), ("m1", b, c)]
+    repoid_rows.leave_in(rows, b, "m1")
+    assert notes() == [("m2", b, c), ("m1", a, c)]                                  # what was in the first one stays with the repository
+    repoid_rows.meet_in(rows, a, "m1", back=True)
+    repoid_rows.leave_in(rows, a, "m1")
+    assert notes() == [("m2", b, c)]
+
+
+def test_repo_id_a_note_is_not_of_another_clone_that_has_the_path_now(tmp_path):
+    a, b, c = (checkout(tmp_path / n) for n in "abc")
+    rows = {"r": {"clones": [{"machine": "m1", "path": p} for p in (a, b, c)]}}
+    repoid_rows.drop_in(rows, a, "m1")
+    repoid_rows.move_in(rows, c, a, "m1")
+    repoid_rows.leave_in(rows, a, "m1")
+    assert [(h["old"], h["new"]) for h in rows["r"]["handed"]] == [(a, b)]
+
+
+def test_repo_id_the_notes_of_a_deleted_clone_go_along_with_a_join(home, tmp_path, bin_):
+    b, a = joined(tmp_path)
+    c = git_repo(tmp_path / "z" / "third")
+    termrepos.register(c)
+    termback.restore(delete(b, tmp_path))                                           # `a` is the first one now, the id is of the other's path
+    want = made_in(a)
+    close_reqs()
+    m = delete(a, tmp_path)
+    assert ccb("repo", "join", b, c)[0] == 0
+    termback.restore(m)
+    assert repoid.key(a) == repoid.key(c) and listed(c) == want
+    assert ccb("repo", "leave", a)[0] == 0 and listed(a) == want and listed(c) == [[], [], []]
+
+
+def test_repo_id_a_killed_rename_is_seen_by_a_process_that_read_before(home, tmp_path):
+    a, b = git_repo(tmp_path / "x" / "proj"), str(tmp_path / "x" / "later")
+    termrepos.register(a)
+    at = time.time()
+    time.sleep(0.05)
+    child = subprocess.Popen(["sleep", "600"])                                      # stands for the renaming process
+    try:
+        termrepos.put_status(a, state="renaming", inode=os.stat(a).st_ino, pid=child.pid, pstart=termguard.pstart(child.pid), token="t",
+                             old_path=a, path=b, name="later", at=time.time())
+        os.rename(a, b)
+        assert of_doc(a, at) == a and repoid_now.rows() is repoid_now.rows()        # kept while it runs
+    finally:
+        child.kill(), child.wait()
+    assert of_doc(a, at) == b and repoid_now.rows() is repoid_now.rows()
+
+
+def test_repo_id_a_clone_deleted_on_another_machine_moves_nothing_here(home, tmp_path, monkeypatch):
+    a, mine = git_repo(tmp_path / "x" / "proj", URL), str(tmp_path / "only-on-m1")
+    clone = lambda m, p: {"machine": m, "path": p}
+    rows = {"r": {"origin": repoaddr.address(URL), "clones": [clone("m1", a), clone("m1", mine), clone("m2", a)]}}
+    now = {}
+    monkeypatch.setattr(repoid, "table", lambda: now["t"])
+    now["t"] = repoid_rows.Table(rows, "m2")
+    want, t = made_in(a), plan(a, "one")
+    time.sleep(0.01)
+    at = time.time()
+    repoid_rows.drop_in(rows, a, "m1")
+    now["t"] = repoid_rows.Table(rows, "m2")
+    assert listed(a) == want and of_doc(a, at) == a and names.resolve("P1", repo=a) == t.id and repoid.handed() == []
+    now["t"] = repoid_rows.Table(rows, "m1")
+    assert [(olds, new) for olds, new, *_ in repoid.handed()] == [((a,), mine)]
+
+
 # --- by hand ------------------------------------------------------------------------------------------------------------
 def test_repo_id_join_show_and_leave(home, tmp_path):
     a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
@@ -758,6 +968,52 @@ class TestRepoIdQueue(mq.MQBase):
         self.enqueue(c)
         self.run_queue()
         self.assertEqual((self.results()[c.id]["state"], "c.txt" in self.main_files()), ("done", True))
+
+    def test_repo_id_whose_red_is_told_against_the_first_clones_main(self):
+        """The other clone's own main is behind: a main that is red by itself is not the task's fault."""
+        repoid.meet(str(self.repo))                                                 # the first clone
+        t = self.task("a", {"a.txt": "a\n"}, repo=self.other)
+        for rel in ("tests/test_x.py", "fail_a.txt"):
+            (self.repo / rel).parent.mkdir(exist_ok=True)
+            (self.repo / rel).write_text("x\n")
+        mq.git("add", "-A", cwd=self.repo)
+        mq.git("commit", "-q", "-m", "red", cwd=self.repo)
+        was = self.main_of(self.other)
+        got = merge_checks.whose_red(self.cfg, tasks.resolve(t.id), ["tests/test_x.py::test_a"])
+        self.assertEqual(got, ("no", "main is red by itself: tests/test_x.py::test_a"))
+        self.assertEqual(self.main_of(self.other), was)
+
+    def test_repo_id_the_conflict_check_asks_the_first_clones_main(self):
+        repoid.meet(str(self.repo))
+        t = self.task("a", {"README.md": "task\n"}, repo=self.other)
+        self.assertIsNone(mergetry.conflict(tasks.resolve(t.id), self.cfg))
+        (self.other / "README.md").write_text("own\n")
+        mq.git("commit", "-q", "-am", "a commit of the clone", cwd=self.other)
+        self.assertIsNone(mergetry.conflict(tasks.resolve(t.id), self.cfg))            # the queue never sees that commit
+        (self.repo / "README.md").write_text("first\n")
+        mq.git("commit", "-q", "-am", "the queue's main goes on", cwd=self.repo)
+        main, was = self.main_of(self.repo), self.main_of(self.other)
+        self.assertEqual(mergetry.conflict(tasks.resolve(t.id), self.cfg), (main, ["README.md"]))
+        with self.assertRaises(OrchestratorError) as e:
+            orch_merge.refuse_conflict(tasks.resolve(t.id), self.cfg, "proj")
+        self.assertIn(f"on main of {self.repo} {main[:10]}", str(e.exception))
+        self.assertIn(f"--no-ff {main[:12]}`", str(e.exception))
+        mq.git("cat-file", "-e", f"{main[:12]}^{{commit}}", cwd=t.data["workdir"])      # what it says to merge is there
+        self.assertEqual(self.main_of(self.other), was)
+        ahead = self.task("b", {"README.md": "b\n"})                                  # a task of the first clone may settle it
+        self.assertIsNone(mergetry.conflict(tasks.resolve(t.id), self.cfg, [ahead.id]))
+
+    def test_repo_id_a_rules_entry_is_taken_over_after_a_rename(self):
+        """By the queue's folder, which is not the repository's name any more."""
+        repoid.meet(str(self.repo))
+        t = self.task("a", {"a.txt": "a\n"}, repo=self.other)
+        self.enqueue(t)
+        mergeq.update("proj", lambda st: st["queue"][0].update(rule={"tree": "x"}))
+        with mock.patch.object(repoid, "name", lambda _p: "renamed"):
+            said = orch_merge.enqueue(tasks.resolve(t.id), dict(self.cfg, merge_queue={sha(self.repo): True},
+                                                                merge_suite={sha(self.repo): "true"}))
+        self.assertIn("one by hand now", said[0])
+        self.assertNotIn("rule", mergeq.read("proj")["queue"][0])
 
     def test_repo_id_a_clone_with_changed_files_stays_and_the_log_says_so(self):
         a = self.task("a", {"a.txt": "a\n"})
@@ -941,6 +1197,42 @@ def test_store_repo_id_join_and_leave_take_the_tasks_along(on, tmp_path):
     assert ccb("repo", "join", b, a)[0] == 0 and whose() == {pa.id: sha(a), pb.id: sha(a)}
     assert ccb("repo", "leave", b)[0] == 0 and whose()[pa.id] == sha(a)
     assert whose()[pb.id] == repoid.key(b) != sha(a)
+
+
+def test_store_repo_id_join_and_leave_take_goals_and_requests_along(on, tmp_path):
+    a, b = checkout(tmp_path / "a"), checkout(tmp_path / "b")
+    for n, r in ((1, a), (2, b)):
+        eureka_store.create_req({"id": f"REQ-{n}", "repo": r, "key": f"k{n}", "state": "submitted"})
+        store_eureka.create("goal", {"id": f"G-{n}", "repo": r, "title": "t"})
+        store_eureka.create("idea", {"id": f"I-{n}", "repo": r, "text": "t"})
+    whose = lambda: [{r for t, k in (("reqs", "repo"), ("goals", "doc ->> 'repo_key'"), ("ideas", "doc ->> 'repo_key'"))
+                      for r, in on.admin(f"SELECT {k} FROM {t} WHERE id LIKE '%-{n}'")} for n in (1, 2)]
+    assert whose() == [{sha(a)}, {sha(b)}]
+    assert ccb("repo", "join", b, a)[0] == 0 and whose() == [{sha(a)}, {sha(a)}]
+    assert ccb("repo", "leave", b)[0] == 0 and whose() == [{sha(a)}, {repoid.key(b)}] and repoid.key(b) != sha(a)
+
+
+def test_store_repo_id_goals_and_requests_stay_when_the_first_clone_is_gone(on, tmp_path):
+    a, b = git_repo(tmp_path / "x" / "proj", URL), git_repo(tmp_path / "y" / "mine", URL)
+    termrepos.register(a), termrepos.register(b)
+    want = made_in(b)
+    assert listed(a) == listed(b) == want
+    forget(a, "proj")
+    assert repoid.key(b) == sha(a) and listed(b) == want
+    r = eureka_store.read_req(want[2][0])
+    assert r["repo"] == a and list(eureka_sched._want([r])) == [b]
+    assert orch_goals.goal_new({}, b, "better", supersedes=want[1][0])[0]["id"] in listed(b)[1]
+
+
+def test_store_repo_id_a_restored_clone_that_leaves_takes_its_tasks_along(on, tmp_path, bin_):
+    a, b = two_clones(tmp_path)
+    t, want = plan(a, "one"), made_in(a)
+    t.update(status="done"), close_reqs()
+    termback.restore(delete(a, tmp_path))
+    assert [h["machine"] for h in rows(on)[sha(a)][2]["handed"]] == [repoid_rows.machine()] and listed(b) == want
+    assert ccb("repo", "leave", a)[0] == 0
+    assert on.admin(f"SELECT repo FROM tasks WHERE id = '{t.id}'") == [(repoid.key(a),)] and repoid.key(a) != repoid.key(b)
+    assert names_store.Repos().key(a, t.data.get("created_ts")) == a and listed(a) == want and listed(b) == [[], [], []]
 
 
 def test_store_repo_id_private_goes_for_every_clone(on, tmp_path):

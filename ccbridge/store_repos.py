@@ -70,7 +70,7 @@ def meet_in(tx, path):
 
 
 def change(fn, tasks_of=None):
-    """`change_in` in a transaction of its own. `tasks_of`: a folder that changes its repository: its tasks go along."""
+    """`change_in` in a transaction of its own. `tasks_of`: a folder that changes its repository: its tasks, goals and REQs go along."""
     from . import store_people
     w, _me = store_people.writer("repositories")
     with w.transaction() as tx:
@@ -84,12 +84,14 @@ def change(fn, tasks_of=None):
 
 
 def _tasks(tx, path, was, now):
-    """The tasks of the folder `path` belong to the repository `now`: all of `was` when it has no clone left, else those whose folder it is."""
+    """The tasks, goals, REQs and ideas of the folder `path` belong to the repository `now`: all of `was` when it has no clone left, else those whose folder it is."""
     left = _read(tx)[was].get("clones")
     ids = [t["id"] for t in tx.all("SELECT id, doc ->> 'repo' AS repo FROM tasks WHERE repo = %(was)s ORDER BY id FOR UPDATE", {"was": was})
            if not left or (t["repo"] and repoaddr.top(t["repo"]) == path)]
     if ids:
         tx.run("UPDATE tasks SET repo = %(now)s, version = version + 1, updated = now() WHERE id = ANY(%(ids)s)", {"now": now, "ids": ids})
+    from . import store_eureka
+    store_eureka.moved(tx, path, was, now, not left)
 
 
 def meet(path):

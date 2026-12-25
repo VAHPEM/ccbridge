@@ -10,7 +10,7 @@ Eureka the gate is fail-closed: a command not in its allow list is refused. Work
 `refuse_inside_worker` as before."""
 import os
 
-from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree, repoid, watch_round
+from . import eureka_release, eureka_sleep, eureka_store, jobs, orch_base, proctree, repoid, repoid_now, watch_round
 from .orch_base import OrchestratorError
 
 # Factory: everything but Eureka's own REQ transitions
@@ -169,7 +169,7 @@ def _own_req(ref, repo, what, owner=None):
     """The REQ `ref` of the caller Eureka's repo AND owner (the shared Eureka: owner None), else refused."""
     from .eureka_owner import owner_of
     rid, r = _req_repo(ref)
-    if repoid.main(r.get("repo") or "") != repoid.main(repo):
+    if repoid_now.of(r) != repoid.main(repo):
         raise OrchestratorError(f"refused: {rid} belongs to another repo ({r.get('repo')}); Eureka of {repo} may "
                                 f"not run `{what}` on it")
     if owner_of(r) != owner:
@@ -187,12 +187,12 @@ def turn(rid, r, owner):
     from .eureka_owner import owner_of
     if r.get("state") != "submitted":
         return
-    real = repoid.main(r.get("repo") or "")
+    real = repoid_now.of(r)
 
     def age(x):
         return (x.get("created_ts") or 0, eureka_store._num(x["id"], "REQ"))
     for x in eureka_store.all_reqs(dirs_only=True):
-        if x["id"] == rid or owner_of(x) != owner or repoid.main(x.get("repo") or "") != real:
+        if x["id"] == rid or owner_of(x) != owner or repoid_now.of(x) != real:
             continue
         if eureka_sleep.waits(x):                 # it sleeps, or waits for its own pane
             continue

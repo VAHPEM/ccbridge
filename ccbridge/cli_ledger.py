@@ -3,7 +3,16 @@
 `reject`, `problem add|set-verify`, `pick`, `reopen`, `lead`)."""
 from . import config, orch_problems, orchestrator, tasks, untrusted   # orch_problems: reject_note (not re-exported)
 from .cli_base import UsageError
-from .orch_base import OrchestratorError
+from .orch_base import OperationFailed, OrchestratorError
+
+
+def _unsure(t, op, pid, e, why):
+    """The ledger call `op` broke off with `e`: unless beacon refused it, it may have been made, so decisions.md says it."""
+    if isinstance(e, OrchestratorError) and not isinstance(e, OperationFailed):
+        return
+    from .orch_trigger import UNSURE
+    t.log_decision(f"{op} {UNSURE}", pid, f"the ledger call broke off, it may or may not have been made: "
+                   f"{' '.join(str(e).split())[:300] or type(e).__name__}", why)
 
 
 # --- the orchestrator's answers -------------------------------------------------------------------
@@ -71,8 +80,10 @@ def cmd_verify(args):
             print(ln)
     try:
         orchestrator.ledger_op(cfg, t, "verify", problem=args.problem, accept=accept, note=note)
-    except BaseException:
-        if not accept:
+    except BaseException as e:
+        if accept:
+            _unsure(t, "verify", args.problem, e, args.why)
+        else:
             _drop_record(cfg, t, note)
         raise
     t.log_decision("verify" if accept else "reject", args.problem, note, args.why)
@@ -154,7 +165,11 @@ def cmd_pick(args):
 def cmd_reopen(args):
     cfg = config.load()
     t = tasks.resolve(args.task)
-    orchestrator.ledger_op(cfg, t, "reopen", node=args.node, note=args.note or "")
+    try:
+        orchestrator.ledger_op(cfg, t, "reopen", node=args.node, note=args.note or "")
+    except BaseException as e:
+        _unsure(t, "reopen", args.node, e, args.why)
+        raise
     t.log_decision("reopen", args.node, args.note or "", args.why)
     print(f"{args.node} reopened in {t.id}")
     return 0

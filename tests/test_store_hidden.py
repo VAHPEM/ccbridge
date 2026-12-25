@@ -460,7 +460,7 @@ def test_store_forget_no_transaction_is_open_while_a_folder_moves(on):
 
     def move(a, b):
         seen.append((store_tasks._now.tx, on.db.admin("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND xact_start "
-                                                      "IS NOT NULL AND pid <> pg_backend_pid()")))
+                                                      "IS NOT NULL AND pid <> pg_backend_pid() AND backend_type = 'client backend'")))
         real(a, b)
     with mock.patch.object(termdelete, "_rename_excl", move):
         termback.restore(manifest(forget(on)))

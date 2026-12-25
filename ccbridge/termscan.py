@@ -51,9 +51,11 @@ _shared = threading.local()                  # .depth, .table (None: not read ye
 
 
 @contextlib.contextmanager
-def one_table():
-    """Within it this thread's scans share one process list, read at the first need; nested: the outer one."""
+def one_table(table=None):
+    """Within it this thread's scans share one process list, read at the first need (`table`: read already, in the form
+    of `_processes`); nested: the outer one."""
     _shared.depth = getattr(_shared, "depth", 0) + 1
+    _shared.table = table or getattr(_shared, "table", None)
     try:
         yield
     finally:

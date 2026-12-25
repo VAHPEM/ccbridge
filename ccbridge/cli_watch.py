@@ -34,12 +34,11 @@ only while a REQ of that repo is `working` / `input_required` and the pane has r
 `--req` tasks while Eureka handles them: the REQ is open and not `req:nopane` (`tick` does the same:
 `board_items(factory=True)`). The Eureka pane gets `req_new`,
 `req_reply`, `req_budget_exhausted` and only its repo's `--req` task items; its rounds start only those tasks."""
-import os
 import sys
 import time
 
 from . import cli_rules, config, eureka_role, eureka_sleep, eureka_store as store, jobtokens, orchestrator, pause, \
-    repoid, stopall, tasks, termsess, watch_cursor as wc, watch_round
+    repoid, repoid_now, stopall, tasks, termsess, watch_cursor as wc, watch_round
 
 LINE_MAX = 240
 ERROR_MAX = 10                           # failing rounds in a row before watch gives up (exit 1)
@@ -118,7 +117,7 @@ def _eureka_filter(all_t, task_ids, plan_ids, plan_of):
         d = all_t[tid].data
         for key in ("repo", "workdir"):
             if d.get(key):
-                repos.add(os.path.realpath(d[key]))
+                repos.add(repoid_now.of(dict(d, repo=d[key])))
         reqs.update(r for r in (d.get("after_req"), d.get("req")) if r)
 
     def concerns(item):
@@ -131,7 +130,7 @@ def _watched_reqs(req_ids):
     """The `--req` REQs now -> (every one is acked or canceled, the real paths of the open ones' repos)."""
     reqs = [store.read_req(rid) for rid in sorted(req_ids)]
     return (all(r.get("ack") or r.get("state") == "canceled" for r in reqs),
-            {repoid.main(r.get("repo") or "") for r in reqs if r.get("state") in store.OPEN})
+            {repoid_now.of(r) for r in reqs if r.get("state") in store.OPEN})
 
 
 def _eureka_pane_in(item, repos):

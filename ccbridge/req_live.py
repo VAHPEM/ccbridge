@@ -33,10 +33,12 @@ def _tasks(rid, doc, f):
             f["unsure"] = True
             continue
         d = config.tasks_dir() / tid
-        if not (d / "task.json").exists():
+        if not tasks.on() and not (d / "task.json").exists():
             continue                                    # gone
         try:
             t = tasks.Task(d)
+            if tasks.on() and not t.data:
+                continue                                # gone
             if not t.data:
                 raise ValueError("unreadable task.json")
             st = t.status()
@@ -52,13 +54,16 @@ def _tasks(rid, doc, f):
 def _bg(rid, f, table):
     """Live `req bg` runs of `rid` into `f`; `table` = the one `ps` of the answer (a list, filled on first use)."""
     from . import eureka_store, jobs, orch_reqbg
-    p = eureka_store.req_dir(rid) / "bg.json"
-    if not p.exists():
-        return
-    runs = jobs.read_json(p, None)
-    if not isinstance(runs, dict) or (not runs and p.read_text().strip() != "{}"):
-        f["unsure"] = True                              # exists but does not parse
-        return
+    if eureka_store.on():
+        runs = eureka_store.read_bg(rid)
+    else:
+        p = eureka_store.req_dir(rid) / "bg.json"
+        if not p.exists():
+            return
+        runs = jobs.read_json(p, None)
+        if not isinstance(runs, dict) or (not runs and p.read_text().strip() != "{}"):
+            f["unsure"] = True                          # exists but does not parse
+            return
     for name, rec in sorted(runs.items()):
         if not isinstance(rec, dict) or rec.get("state") not in orch_reqbg.LIVE:
             continue
@@ -73,7 +78,16 @@ def _bg(rid, f, table):
 
 
 def scan(reqs):
-    """The live work of the sleeping REQs among `reqs` (docs), see the module doc."""
+    """The live work of the sleeping REQs among `reqs` (docs), see the module doc. Store on: one round, so the server is asked the same
+    number of questions however many sleep."""
+    from . import names, tasks, watch_round
+    if tasks.on() and any(eureka_sleep.asleep(r) for r in reqs):
+        with watch_round.one(), names.looking():
+            return _scan(reqs)
+    return _scan(reqs)
+
+
+def _scan(reqs):
     sleepers = {r["id"]: ({"running": [], "queued": [], "unsure": False}, r) for r in reqs if eureka_sleep.asleep(r)}
     table = []
     for rid, (f, doc) in sleepers.items():

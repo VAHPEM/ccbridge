@@ -3,7 +3,7 @@
 
 Run by every Factory `tick` (so by every pane's `watch` round), the place that already notices a job's end; no daemon, no
 model. For a task whose last job ended by itself with every problem settled and no question, candidate or proposed
-problem open (`_calm`):
+problem open (`_calm`; a step without a check command waits for its review, not the other way round: `review_steps`):
   1. it needs a review (`review_need.check`): `review_new` with the focus given at creation (`task new --review-focus`);
      a fix round gets `--since-review`. Never for a task of the short path (`small_path`): it has no separate review.
   2. its review ended with nothing that counts: closed. No finding: `review_apply` (it only finishes the review). From
@@ -12,7 +12,8 @@ problem open (`_calm`):
 Then the task waits for its orchestrator: no rule merges (docs/ARCHITECTURE.md "The next step by rule": what one would have
 to solve).
 
-Never: accept or reject a candidate, problem or finding, answer, queue a merge, push, change a spec or a check. Pause, Stop all,
+Never: accept or reject a candidate (one exception, only with `next_step=all`: a step without a check command that the review
+of exactly this tree says holds, `review_steps.settle`), problem or finding, answer, queue a merge, push, change a spec or a check. Pause, Stop all,
 the usage limit, `orch_auto.held_back` (held, needs_ve, error, stall) win; a start goes through `create_task` / `continue_task`, so
 the start lock and `max_parallel` hold. A person wins: `by_hand` (every writing CLI command on the task) holds two
 flocks, `step.want` (taken first) and `step.lock`, both shared: commands never hold up each other; a rule needs `step.lock`
@@ -26,7 +27,8 @@ import fcntl
 import os
 import time
 
-from . import billing, digest, orch_auto, orch_trigger, pause, review_check, review_need, small_path, stopall, tasks, watch_round
+from . import billing, digest, orch_auto, orch_trigger, pause, review_check, review_need, review_steps, small_path, \
+    stopall, tasks, watch_round
 from .orch_base import OrchestratorError, ledger_state
 
 MODES = ("off", "review")
@@ -169,7 +171,7 @@ def next_of(cfg, t, ts, s=None):
         reviews = review_need.reviews_of(t.id, ts)
         from .orch_merge import merge_pending
         if any(r.status() not in tasks.FINAL for r in reviews) or t.id in merge_pending() \
-                or not _calm(cfg, t, s):
+                or not _calm(cfg, t, review_steps.without(ledger_state(cfg, t) if s is None else s)):
             return None
         need = review_need.check(cfg, t, reviews)       # raises: no step (never "no review needed")
         step = _review(cfg, t, need) if need and need["kind"] != "none" else None
@@ -187,7 +189,7 @@ def _review(cfg, t, need):
         d = t.data
         rec = record(d, f"review:{need['tree']}") or {}
         if again:           # the process died in this step: its review may exist
-            made = [r for r in review_need.reviews_of(t.id) if _taken_at(t, r) >= float(rec.get("ts") or 0)]
+            made = [r for r in review_need.reviews_of(t.id) if review_steps.taken_at(t, r.id) >= float(rec.get("ts") or 0)]
             if made:
                 return f"review {made[-1].id} started"
         rev, lines = orchestrator.review_new(
@@ -197,13 +199,6 @@ def _review(cfg, t, need):
             + (f" of the fix round since {since}" if since else "")
     return Step(f"review:{need['tree']}", "an independent review starts" + (f" (fix round since {since})" if since else ""),
                 f"`{cmd}`", go)
-
-
-def _taken_at(t, r):
-    try:
-        return (t.p("reviews") / r.id / "pre" / "TAKEN").stat().st_mtime
-    except OSError:
-        return 0.0
 
 
 def reviewed_trees(t, reviews):
@@ -246,14 +241,17 @@ def _close(cfg, rev, ts, s):
         else:
             with jobs.locked(impl.p("review.lock")):
                 orch_review._copy(src, dest)
+            review_steps.read(impl, rev, found)
             with tasks.together([impl]):
                 impl.update(lambda d: d.setdefault(LOW, {}).update({rev.id: len(found)}))
                 for f in found:
                     impl.finding(rev, f, "left")
+            review_steps.settle(cfg, impl, rev)
             orchestrator.finish_task(rev, cfg, commit=False)
             text = (f"review {rev.id} closed: only low findings in a late round, no problem made of them: "
                     + "; ".join(f"{f['id']} {' '.join(f['title'].split())[:100]}" for f in found[:8])
                     + (f"; {len(found) - 8} more" if len(found) > 8 else "") + f" (in {dest})")
+        text += review_steps.told(impl, rev.id)
         orch_auto._result(rev, orch_auto.REVIEW_CLAIM, text)
         return text
     return Step(f"close:{rev.id}", f"the review {rev.id} is closed (nothing that counts)",
@@ -362,11 +360,12 @@ def items(ts, now=None):
 
 
 def say(cfg, t, v, ts):
-    """`; N low findings left`, `; by rule ...`: what the rules do next with a settled task (board view `v`) and when, or ""."""
+    """`; N low findings left`, the reviewer's verdicts on open steps, `; by rule ...`: what the rules do next with a settled task (board view `v`) and when, or ""."""
     low = ""
     try:
         low = f"; {low}" if (low := low_left(t.data)) else ""
-        if not review_need.settled(v) or not (step := next_of(cfg, t, ts, v)):
+        low += review_steps.say(cfg, t, v)
+        if not review_need.settled(review_steps.without(v)) or not (step := next_of(cfg, t, ts, v)):
             return low
         left = step.when - time.time()
         when = f"once this ends: {why}" if (why := blocked(cfg)) else "at the next tick / watch round" if left <= 0 \

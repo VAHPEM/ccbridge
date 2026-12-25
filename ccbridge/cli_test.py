@@ -2,15 +2,20 @@
 """CLI: `ccbridge test` (testenv.py): a repository's tests in a container. Every line of ours starts with `ccbridge test:`;
 the exit code is the test command's own, else 2 (usage, no setup), 124 (timeout), 125 (Docker, refused, no broker), or
 128 + the signal that stopped it."""
+import os
 import subprocess
 
-from . import logs, orchestrator, testenv
+from . import config, jobs, logs, orchestrator, testenv, testenv_broker, testenv_wire
 
 
 def cmd_test(args):
     try:
-        if logs.identity()[1] is not None:          # a job: only through its broker, never Docker from here
-            raise testenv.SetupError("no broker yet: a job cannot run its repository's tests in a container")
+        sock = os.environ.get(testenv_wire.VAR)     # a job's process or a verify: only through its broker, never Docker
+        if sock:
+            return testenv_wire.ask(sock, args.args, args.repo, args.env_from_tree)
+        job = logs.identity()[1]
+        if job is not None:
+            raise testenv.SetupError(testenv_broker.why_none(jobs.Job(config.jobs_dir() / job).meta))
         orchestrator.refuse_inside_worker()
         return testenv.run(args.repo, args.args, args.env_from_tree)
     except testenv.SetupError as e:

@@ -78,6 +78,13 @@ def _died_moved(r):
     return there is not None and there[1] == r["inode"] and not termguard.owner_alive(r)
 
 
+def under_way():
+    """The "renaming" entries whose process lives. When it dies `renames` may have one more, and no file has changed."""
+    from . import termguard
+    doc = read_json(str(config.home() / "term" / "rename_status.json"))
+    return [r for r in doc.values() if isinstance(r, dict) and r.get("state") == "renaming" and termguard.owner_alive(r)] if isinstance(doc, dict) else []
+
+
 def _status_rows(doc):
     """The same rows from rename_status.json: the last successful rename of each repo."""
     out = []
@@ -334,7 +341,7 @@ def spellings(real, known):
     paths, want = set(), termguard.ident(real)
     eureka = (eureka_store.all_goals, eureka_store.all_reqs, eureka_store.all_ideas)        # they create the folder
     for read in (lambda: [t.data for t in tasks.all_tasks()], lambda: ext.call("tokaudit", "all_states", default=[]),
-                 *(eureka if (config.home() / "eureka").is_dir() else ()),
+                 *(eureka if eureka_store.here() else ()),
                  lambda: _met(), lambda: [read_json(str(p)) for p in logs.root().glob("*/repo.json")],
                  lambda: [{"repo": r[1]} for r in renames()]):
         try:

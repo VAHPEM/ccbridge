@@ -4,7 +4,7 @@
 folders and write nothing: `repoid` keeps the rows in a file, `store_repos` in the table `repos`; each calls these under its own lock.
 `names`: {machine: what it is called there after its first clone there left}. `second`: the machines where another repository had its name
 first. `left`: [{"machine", "path"}] of the clones that were deleted, for `repo restore`; `was` is where the repository lay before.
-Settings, notes and pages lie in one home, so one machine never changes what another one calls it. `handed`: when the log went on under another clone's path (`_hand`)."""
+Settings, notes and pages lie in one home, so one machine never changes what another one calls it. `handed`: when the log went on under another clone's path (`_hand`), by machine too."""
 import hashlib
 import os
 import re
@@ -70,6 +70,8 @@ class Table:
                 if bool(r.get("gone")) == gone:
                     for p in self.clones(r):
                         self.paths.setdefault(p, rid)
+        self.left = {c["path"]: rid for rid, r in rows.items() if not r.get("gone") and self.clones(r)
+                     for c in r.get("left") or () if c.get("machine") in (None, self.here)}
         self.old = {p: rid for rid, r in rows.items() for p in r.get("was") or ()}
 
     def clones(self, r):
@@ -193,9 +195,37 @@ def _hand(r, was, now, here, name=None):
     """The first clone here was `was` and is `now`: from this moment the log is written there (`repoid.handed`). `name`: what the
     repository was called and still is."""
     if was and now and was != now:
-        r["handed"] = (list(r.get("handed") or ()) + [{"old": was, "new": now, "at": time.time()}])[-WAS_MAX:]
+        r["handed"] = (list(r.get("handed") or ()) + [{"machine": here, "old": was, "new": now, "at": time.time()}])[-WAS_MAX:]
         if name and name != os.path.basename(now):
             _call(r, here, name)
+
+
+def _moved(r, old, new, here):
+    """The clone `old` lies in `new` now: `is` in its notes of `handed` says so, for `_take_back`. The times are read with the path they have."""
+    for h in r.get("handed") or ():
+        if h.get("machine") in (None, here):
+            lies = h.get("is", h["old"])
+            if lies == old:
+                h["is"] = new
+            elif lies == new:
+                h["is"] = None                              # it was deleted; another one has its path
+
+
+def _take_back(r, clone, here):
+    """`clone` leaves the repository, with what was made in it: what `handed` gave from it to the next first clone is its own again, and what
+    an earlier one had given to it goes to that next one."""
+    out, after = [], None
+    for h in reversed(r.pop("handed", None) or ()):
+        if h.get("machine") in (None, here):
+            if h.get("is", h["old"]) == clone:
+                after = h["new"]
+                continue
+            if after:                                       # each one's `new` is the `old` of the next
+                h, after = dict(h, new=after), None
+        if h["old"] != h["new"]:
+            out.insert(0, h)
+    if out:
+        r["handed"] = out
 
 
 def meet_in(rows, real, here=None, back=False):
@@ -258,6 +288,9 @@ def join_in(rows, clone, rid, here=None):
             if had and not other["clones"]:                   # all of it is `rid` now, as its tasks are: also what a restore brings back
                 for c in other.pop("left", None) or ():
                     _left(r, c["path"], c.get("machine") or t.here, add=True)
+                more = [*(r.get("handed") or ()), *(other.pop("handed", None) or ())]
+                if more:
+                    r["handed"] = sorted(more, key=lambda h: h["at"])[-WAS_MAX:]
     r["clones"] = list(r.get("clones") or ()) + [{"machine": t.here, "path": clone}]
     r.pop("gone", None)
     return True
@@ -270,6 +303,7 @@ def leave_in(rows, clone, here=None):
     if rid is None or len(rows[rid].get("clones") or ()) < 2:
         raise ValueError(f"{clone} is not one of several clones of a repository: nothing was changed")
     _without(rows[rid], clone, t.here)
+    _take_back(rows[rid], clone, t.here)
     new, n = path_hash(clone), 2
     while new in rows and not (rows[new].get("gone") and not rows[new].get("clones") and not rows[new].get("left")):
         new, n = hashlib.sha256(f"{clone}\0{n}".encode("utf-8", "surrogateescape")).hexdigest()[:12], n + 1
@@ -313,6 +347,7 @@ def move_in(rows, old, new, here=None):
                       ([] if known else [{"machine": t.here, "path": new}])
         r["was"] = ([p for p in r.get("was") or () if p not in (old, new)] + [old])[-WAS_MAX:]
         r.pop("gone", None)
+        _moved(r, old, new, t.here)
         name_in(rows, rid, here)
     return rid
 

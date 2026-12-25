@@ -8,19 +8,22 @@ all stops it like `req bg stop` (the tree, pid + start time checked) but records
 pause); Restart all resumes it from its record (same argv / cwd /
 env, a new pid): exactly one process. `stopall_bg`'s anonymous "proc" items are dropped when their tree holds a run's
 recorded pid (start time equal), so no run is ever also restarted as a "proc"."""
-from . import stopall_bg
+import contextlib
+
+from . import stopall_bg, watch_round
 
 
 def runs():
     """[(rid, name, record)] of every run recorded live (running / pausing / stopping)."""
     from . import eureka_store as store, orch_reqbg, config
-    if not (config.home() / "eureka" / "reqs").is_dir():
+    if not store.on() and not (config.home() / "eureka" / "reqs").is_dir():
         return []
     out = []
-    for r in store.all_reqs(dirs_only=True):
-        for name, rec in sorted(store.read_bg(r["id"]).items()):
-            if isinstance(rec, dict) and rec.get("state") in orch_reqbg.LIVE:
-                out.append((r["id"], name, rec))
+    with watch_round.one() if store.on() else contextlib.nullcontext():         # one question for all REQs
+        for r in store.all_reqs(dirs_only=True):
+            for name, rec in sorted(store.read_bg(r["id"]).items()):
+                if isinstance(rec, dict) and rec.get("state") in orch_reqbg.LIVE:
+                    out.append((r["id"], name, rec))
     return out
 
 

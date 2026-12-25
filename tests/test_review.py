@@ -423,7 +423,7 @@ class TestTickNotBlocked(TaskBase):
 
         args = types.SimpleNamespace(wait=1.5, interval=0.3, no_window=True)
         with mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
-                mock.patch.object(cli.config, "load", lambda: {"max_parallel": 2}), \
+                mock.patch.object(cli.config, "load", lambda: dict(cli.config.DEFAULTS, max_parallel=2)), \
                 mock.patch.object(jobs, "active_jobs", active), \
                 mock.patch.object(orchestrator, "board_items", board), \
                 mock.patch.object(orchestrator, "tick_items", items), \
@@ -451,7 +451,7 @@ class TestTickNotBlocked(TaskBase):
 
         args = types.SimpleNamespace(wait=10, interval=0.2, no_window=True)
         with mock.patch.object(orchestrator, "refuse_inside_worker", lambda: None), \
-                mock.patch.object(cli.config, "load", lambda: {"max_parallel": 2}), \
+                mock.patch.object(cli.config, "load", lambda: dict(cli.config.DEFAULTS, max_parallel=2)), \
                 mock.patch.object(jobs, "active_jobs", lambda: [types.SimpleNamespace(meta={"task": "B"})]), \
                 mock.patch.object(orchestrator, "board_items", lambda cfg, include_done=3: ("board", old)), \
                 mock.patch.object(orchestrator, "tick_items", items), \

@@ -8,7 +8,7 @@ wherever its REQs branch; the idempotency key already folds a repeated question 
 Also: a result's `next_arms` (validated here, stored on req.json) and the follow-up warning of an inconclusive REQ
 (`followup_line`: tick / watch / board, never blocking), cleared by a follow-up REQ or `req ack --no-follow-up`."""
 
-from . import eureka_store as store, jobs, repoid
+from . import eureka_store as store, jobs, repoid_now
 from .orch_base import OrchestratorError
 from .orch_problems import MIN_REASON
 
@@ -60,6 +60,11 @@ def chain_text(root, ids, limit) -> str:
         f", limit {limit} (eureka_followups_max)"
 
 
+def known(real, keys):
+    """The REQ (not canceled) of the repository at `real` with one of `keys`: a key has the path in it that the repository had then."""
+    return next((r for r in map(store.find_by_key, dict.fromkeys(keys)) if r and repoid_now.of(r) == real), None)
+
+
 def follow_up(prev_ref, real, sessions, usd, cfg, approved_by, words, number):
     """`req new --follow-up`: a terminal REQ whose verdict is inconclusive, same repo. -> (REQ id, reasons Ve's
     approval is needed so far, his words). `approve` adds the chain limit under `reqs.lock`."""
@@ -72,7 +77,7 @@ def follow_up(prev_ref, real, sessions, usd, cfg, approved_by, words, number):
     if p.get("state") not in store.TERMINAL or p.get("verdict") != "inconclusive":
         raise OrchestratorError(f"refused: {prev} is {p.get('state')} with verdict {p.get('verdict')}: a follow-up "
                                 "needs a finished REQ whose verdict is inconclusive")
-    if repoid.main(p.get("repo") or "") != real:
+    if repoid_now.of(p) != real:
         raise OrchestratorError(f"refused: {prev} is a REQ of {p.get('repo')}, not of {real}")
     followups_max(cfg)              # a broken config value refuses before anything is written
     need = []

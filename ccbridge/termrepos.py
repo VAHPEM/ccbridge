@@ -22,7 +22,7 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
-from . import config, proctree, repoid
+from . import config, proctree, repoid, repoid_now
 
 BASE = "new-repository"
 NAME_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
@@ -311,7 +311,7 @@ def in_use(real):
     if live:
         return f"live job(s) use it: {', '.join(j.id for j in live)}"
     from . import eureka_pane
-    reqs = [r["id"] for r in eureka_pane.open_reqs() if near(r.get("repo"))]
+    reqs = [r["id"] for r in eureka_pane.open_reqs() if near(repoid_now.of(r))]
     if reqs:
         return f"open Eureka REQ(s) use it: {', '.join(reqs)} (wait for them to end or cancel them first)"
     return None

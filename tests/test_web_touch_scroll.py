@@ -223,7 +223,7 @@ class Static(unittest.TestCase):
         src = {n: code_only(read(n)) for n in os.listdir(WEB) if n.endswith(".js")}
         self.assertEqual([n for n in src if re.search(r"\.create\(p\.body", src[n])], ["term_card.js"])   # the one mount
         self.assertIn("p.offTouch = A.touchScroll(p);", src["term_card.js"])
-        for n in ("term.js", "eureka_tab.js"):
+        for n in ("term.js", "eureka.js"):
             self.assertRegex(src[n], r"\bmount\(p, ad\)", n)
 
     def test_css_leaves_vertical_swipes_to_the_script(self):

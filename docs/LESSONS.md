@@ -640,9 +640,9 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap:** `tests/conftest.py` turns `ccbridge/webwriter.py` (the background runs writer) OFF so a change shows at once; only `tests/test_runs_writer.py` turns it on. A harness copied from the suite times request builds, not what Ve's board does.
 - **Rule:** a harness measuring the board runs the server with the runs writer ON (the default).
 
-## A new module: CLAUDE.md map and byte limit
+## A new module: the file map and the size caps
 - **Trap:** a new `ccbridge/*.py` missing from CLAUDE.md's map, or CLAUDE.md over its byte limit (`tests/test_claude_md.py`). The whole suite caught both, twice, because main's CLAUDE.md grew between the task's base and the merge.
-- **Rule:** add the module to the map in the same change, tighten other lines to stay under the limit, and re-check after merging main.
+- **Rule (since 2026-12-25):** the map is `docs/MAP.md`, without a cap: add the module's row there and in `docs/ARCHITECTURE.md` in the same change. CLAUDE.md holds at most 3,800 characters, only what every session needs; a rule for one area goes to `.claude/rules/<area>.md` (`paths:`, at most 2,500 characters). Older entries here that speak of the CLAUDE.md map or its 12288 bytes describe the time before that.
 
 ## Parallel-runner load flakes
 - **Trap:** under `tests/run_parallel.py` (10 workers, load ~20-27) three tests fail intermittently and pass alone: `test_term_ptyhost.py::TestPtyHost`, `test_term_api.py::TestLauncher`, `test_eureka_pane.py::Endpoint::test_eureka_restart_new_host_alone_has_the_role`.
@@ -1895,3 +1895,56 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
 - **Trap: a check that says no without saying why.** A `verify:` made of `grep -q` ended a candidate with exit 1 and no
   output; the worker could only ask. **Rule:** every part of a verify prints what it misses. The skill
   `ccbridge-orchestrate` says it where it shows the form: "print why it fails".
+
+## "Each role loads only its own rules" (plan P6, 25 Dec 2026)
+- **Trap:** a finding about `.claude/rules/*` under `review apply`: its demo gets a copy of the tree without `.claude`
+  (`orch_review.RSYNC`), so it cannot be reproduced there. **Rule:** check such a finding by hand.
+- **Trap:** a new state file: three merges were stopped by it. **Rule:** a new state file needs a row in the store inventory
+  (`docs/design/STORE.md` section 1) and, with fate `table`, its module in a step of the migration (section 5):
+  `tests/test_store_inventory.py`, `tests/test_store_schema.py`.
+- **Trap:** a changed rule or worker text, or a deleted name, with only the touched test files run.
+- **Showed up:** the queue's whole suite caught seven such tests.
+- **Rule:** run every test that names the sentence, file or function (`rg -l` in `tests/`).
+- **Trap:** a verify by the orchestrator that guesses: `ccbridge rules step X` without `--node` asks for the caller's own
+  role (`cli_rules._own_node`), so a correct tree failed it.
+- **Rule:** use only words, files and options that the spec names, and run it once in thought on the author's tree.
+- **Trap:** `task new --small` for a change to a file at its line cap (`config.py`: 449 of 450 lines).
+- **Rule:** say so in `--do`.
+- **Measured:** with lean starts (config `lean_starts`) a worker's first request fell from 43,756 to about 30,000 tokens.
+  Our rule texts run at about 2.7 characters per token, not 4 (`docs/token-costs.md`): do not size them by 4.
+- **Trap:** a shell command that greps without a file reads standard input and can hang. **Rule:** add `< /dev/null`.
+- **Trap:** a script a non-interactive shell starts with `&` (also under `nohup`) ignores SIGINT, so a test of that signal
+  fails in it. **Rule:** start it with `setsid -f`.
+- **Trap:** this repository is public, and the machine's name got into `CLAUDE.md` through a task's own spec.
+- **Showed up:** only the scan before the push caught it.
+- **Now:** `test_public_text_names_no_machine` fails on this machine's name or home path in a tracked text file; the scan
+  of outgoing commits stays the orchestrator's. **Rule:** a spec names no machine.
+
+## Typing through an input method, and a held Backspace (25 Dec 2026)
+
+- **Trap:** xterm.js (6.0.0 and 6.1.0-beta.340) reads input-method text back from its hidden textarea in a timer, as
+  `newValue.replace(oldValue, "")`. A rewritten word ("tiêng" -> "tiếng,") sends the whole textarea.
+- **Showed up:** a long line pasted at a comma. Also, on Linux xterm puts a mouse selection into that textarea: the next
+  composed word was lost; and on a busy page a space overtook its word.
+- **Now:** `imeInput` in `term_base.js` keeps what the program has and sends the difference at once.
+- **Trap:** synthetic events were not what the browser does. ibus-unikey sends no keydown 229 on Wayland, only compositions;
+  a selection put into the textarea ends a composition with no `compositionend`. The first fix passed the synthetic cases
+  and sent a flood of DELs with the real input method.
+- **Trap:** xterm sends the clipboard at `paste` but does not cancel the event, so Chrome then puts the text into the
+  textarea too (`input`, `insertFromPaste`). `imeInput` sent that as typed: every paste went out twice, the second time
+  outside the paste brackets, where a shell runs the lines. The test's synthetic `ClipboardEvent` has no default action.
+- **Now:** such an `input` counts as sent; `test_term_ime_real_paste_arrives_once` pastes with a real key
+  (`chrome_page.live`). **Rule:** a listener on browser events is tested with real input, not only with synthetic events.
+- **Trap:** the fix took `insertFromDrop` for the same case, but xterm has no drop handling: the text was lost, and the next
+  composed word sent a DEL for each dropped character. **Now:** `imeInput` takes the drop itself and sends it as a paste.
+  **Rule:** measure each event kind on its own before it joins a rule ("xterm sends this itself").
+- **Rule:** record the real events first: `gnome-shell --headless` with its own HOME, XDG_RUNTIME_DIR and session bus (also
+  as the system bus, or it follows the desktop's login session), keys through mutter's RemoteDesktop D-Bus interface.
+- **Not reproduced:** deleting that goes on after Backspace is released. Chrome, the WebSocket and the PTY host keep no
+  backlog, and an idle Claude Code (one DEL per 30 ms for 2 s, up to 3000 characters, long history) did 68 of 68 and was
+  quiet 3 to 14 ms after the release. Not measured: Claude Code while it answers, or with its event loop blocked.
+- **Trap:** a made-up program that needs 50 ms per key did go on for 1.0 s, and was taken for the cause. The fix counted one
+  output as the answer to one key; Claude Code draws once for several, so it lost up to two thirds of the repeats.
+- **Now:** `holdBack` in `term_keys.js` is only a guard against a stalled pane: with no output at all, at most 16 repeats in
+  2 s. A program that draws each key slower than the repeat still keeps its backlog.
+- **Rule:** a stand-in shows what could happen, not what did: measure the program of the report before you name the cause.

@@ -1,5 +1,5 @@
 /* ccbridge: the repo delete / "Remove from list" dialog, shared by the Terminal tab (term_repos.js) and the
-   Repositories tab (board_repo.js). A classic script, window.ccbRepoDialog; nothing here starts a pane or opens the
+   Plans page's repo rows (plans.js). A classic script, window.ccbRepoDialog; nothing here starts a pane or opens the
    Terminal tab. `open` previews first (POST /api/term/repos/delete {repo} or /api/term/repos/forget {path}: nothing
    changes), then shows an in-page dialog (never window.confirm): the focus starts on Cancel, one click on the red
    button sends the confirm (the repo's name; the server checks it). `makeApi` is the board page's own way to the same

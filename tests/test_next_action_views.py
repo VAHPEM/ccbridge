@@ -177,64 +177,56 @@ def test_next_action_view_runs_read_only_no_new_post(home):
 
 # --------------------------------------------------------------------------------------------- the board
 try:
-    from test_web_board import NODE, PLAN, PLAN_URL, app       # noqa: E402
+    from test_web_board import NODE, PLAN, PLAN_URL            # noqa: E402
+    from test_web_finder import plans_page                     # noqa: E402
 except ImportError:                                            # pragma: no cover
     NODE = None
 
 BOARD_JS = """
-  const runs = H.fixture("runs.json");
   const plan = runs.runs.find((x) => x.id === %(plan)s);
   Object.assign(plan, {owner: "shop/p3", next: %(bad)s, orphan: true});
-  const routes = {"/api/runs.json": {status: 200, body: runs},
-    ["/api/run/" + %(plan)s + ".json"]: {status: 200, body: H.fixture("plan_graph.json")}};
 """
 
 
 def board(body, hash_):
-    return app(BOARD_JS % {"plan": json.dumps(PLAN), "bad": json.dumps(BAD + " " + "x" * 200)}
-               + "const t = await H.boot({routes, hash: %s});\n" % json.dumps(hash_) + body)
+    """The Plans page on the fixture board whose plan has an owner, a long next action and no live owner."""
+    return plans_page(body, hash_, BOARD_JS % {"plan": json.dumps(PLAN), "bad": json.dumps(BAD + " " + "x" * 200)})
 
 
 @unittest.skipIf(NODE is None, "node not installed")
 def test_next_action_view_board_plan_page_shows_owner_next_orphan():
     out = board("""
-      const page = t.$("page");
-      const ob = page.findAll((e) => e.getAttribute && e.getAttribute("data-k") === "owner")[0];
-      const scripts = page.findAll((e) => e.tagName === "SCRIPT").length;
-      return {box: txt(ob), chip: txt(cls(ob, "orphan")[0]), next: txt(cls(ob, "next")[0]), scripts,
-              adopt: txt(cls(ob, "adopt")[0])};
+      const head = w.all((e) => e.hasClass("pl-next") || e.hasClass("pl-chip"));
+      const chip = head.find((e) => e.textContent === "no owner"), next = head.find((e) => e.hasClass("pl-next"));
+      return {all: txt(w.doc.body), adopt: chip.getAttribute("title"), next: txt(next), scripts: w.all((e) => e.tagName === "SCRIPT").length};
     """, PLAN_URL)
-    assert "shop/p3" in out["box"] and out["chip"] == "orphan" and out["scripts"] == 0
-    assert out["next"].startswith(BAD)                              # as text: the markup is shown, never parsed
+    assert "run by shop/p3" in out["all"] and out["scripts"] == 0
+    assert out["next"].startswith("Next: " + BAD)                  # as text: the markup is shown, never parsed
     assert out["adopt"].endswith(f'ccbridge plan adopt {PLAN} --why "..."')
 
 
 @unittest.skipIf(NODE is None, "node not installed")
 def test_next_action_view_board_repo_row_clipped_escaped():
     out = board("""
-      const row = cls(t.$("page"), "row").find((a) => a.getAttribute("href") === %s);
-      const n = cls(row, "next")[0];
-      return {sub: txt(cls(row, "sub")[0]), next: txt(n), title: n.getAttribute("title"), chip: txt(cls(row, "orphan")[0]),
-              chipTitle: cls(row, "orphan")[0].getAttribute("title"), buttons: row.findAll((e) => e.tagName === "BUTTON").map((b) => b.textContent)};
+      const row = w.all((e) => e.hasClass("pl-prow") && e.getAttribute("href") === %s)[0];
+      const chip = row.byClass("pl-chip").find((e) => e.textContent === "no owner");
+      return {sub: txt(row.findAll((e) => e.tagName === "SMALL")[0]), title: chip.getAttribute("title"),
+              buttons: row.findAll((e) => e.tagName === "BUTTON").length, imgs: row.findAll((e) => e.tagName === "SCRIPT").length};
     """ % json.dumps(PLAN_URL), "#/r/ccbridge")
-    assert "owner shop/p3" in out["sub"] and out["chip"] == "orphan" and not [b for b in out["buttons"] if "adopt" in b.lower()]
-    assert out["next"].startswith(" · next: " + BAD) and out["next"].endswith("…") and len(out["next"]) == 9 + 120
-    assert out["title"].startswith(BAD) and out["chipTitle"] == f'ccbridge plan adopt {PLAN} --why "..."'
+    assert "run by shop/p3" in out["sub"] and "next: " + BAD in out["sub"]          # as text (CSS cuts the line)
+    assert out["title"].endswith(f'ccbridge plan adopt {PLAN} --why "..."') and (out["buttons"], out["imgs"]) == (0, 0)
 
 
 @unittest.skipIf(NODE is None, "node not installed")
-def test_next_action_view_board_delta_not_stale_and_in_shownNow():
+def test_next_action_view_board_delta_not_stale():
     out = board("""
-      const before = txt(cls(t.$("page"), "next")[0]);
+      const next = () => txt(w.all((e) => e.hasClass("pl-next"))[0]);
+      const chips = () => w.all((e) => e.hasClass("pl-chip") && e.textContent === "no owner").length;
+      const before = [next(), chips()];
       Object.assign(plan, {next: "adopted, now W4", orphan: false, owner: "shop/p2"});
-      await t.timers.fire(); await t.settle();
-      const page = t.$("page");
-      return {before, after: txt(cls(page, "next")[0]), chips: cls(page, "orphan").length, box: txt(cls(page, "owner")[0]),
-              paths: t.srv.log.slice(-3)};
+      for (let i = 0; i < 3; i++) await w.timers.fire();
+      await w.settle();
+      return {before, after: [next(), chips()], all: txt(w.doc.body)};
     """, PLAN_URL)
-    assert out["before"].startswith(BAD) and out["after"] == "adopted, now W4"
-    assert out["chips"] == 0 and "shop/p2" in out["box"]
-    import test_web_board
-    src = test_web_board.read("board_parts.js")
-    body = src[src.index("function shownNow"):src.index("Object.assign(A, { shownNow")]
-    assert "x.owner, x.next, x.orphan" in body
+    assert out["before"][0].startswith("Next: " + BAD) and out["before"][1] == 1
+    assert out["after"] == ["Next: adopted, now W4", 0] and "run by shop/p2" in out["all"]

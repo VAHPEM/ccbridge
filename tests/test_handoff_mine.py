@@ -306,6 +306,121 @@ def test_handoff_mine_killed_give_back_run_again_goes_back_only(w, monkeypatch):
     assert owners(a + b) == {OLD} and len(out) == 2 and f"about {a[1].id}" in texts(OLD)
 
 
+@pytest.mark.parametrize("then", ["adopt", "handoff", "give-back"])
+@pytest.mark.parametrize("nth", range(1, 4))
+def test_handoff_mine_first_plan_cut_is_ended_by_the_next_move(w, nth, then):
+    """Killed after `nth` tasks of the first plan, before that plan. Store on: nothing is written, the offer stands."""
+    a, b, c = w.plan("alpha"), w.plan("beta"), w.plan("gamma")
+    orch_comm.append("app:other", OLD, f"about {a[1].id}")
+    hand(w, a[0], b[0])
+    killed_after(monkeypatch=w.mp, nth=nth, fn=lambda: adopt(a[0]))
+    on = tasks.on()
+    if then == "adopt":
+        w.host = w.host if on else [77, "later"]        # written tasks: ended even when the offer is void by now
+        adopt(a[0])
+        assert owners(a + b) == {PANE}
+    elif then == "handoff":
+        w.be(OLD)
+        orch_give.mine([c[0].id])
+        assert owners(a + b) == {OLD if on else PANE} and owners(c) == {OLD}
+    else:
+        w.be(orch_ident.UNKNOWN)
+        if on:
+            with pytest.raises(orch_base.OrchestratorError, match="no owner before"):
+                orch_give.back([a[0].id])
+            assert owners(a + b) == {OLD}
+        else:
+            orch_give.back([a[0].id])
+            assert owners(a) == {OLD} and owners(b) == {PANE}
+    assert orch_adopt.moving() is None
+    moved_on = then == "adopt" or (then == "handoff" and not on)       # given back: the message went back with alpha
+    holder, other = (PANE, OLD) if moved_on else (OLD, PANE)
+    assert texts(holder).count(f"about {a[1].id}") == 1 and f"about {a[1].id}" not in texts(other)
+    if not on or then == "adopt":
+        assert len(b[0].data["handed"]) == 1
+        assert a[0].read("decisions.md").count(f"owner {OLD} -> {PANE}") == 1
+
+
+def test_handoff_mine_first_plan_cut_a_task_closed_meanwhile_still_counts(w):
+    a, b = w.plan("alpha"), w.plan("beta")
+    hand(w, a[0], b[0])
+    killed_after(w.mp, 1, lambda: adopt(a[0]))
+    done = next((t for t in a[1:] if t.data["owner"] == PANE), a[1])
+    done.update(status="done")
+    w.host = w.host if tasks.on() else [77, "later"]
+    adopt(a[0])
+    assert owners(a + b) == ({PANE, OLD} if tasks.on() else {PANE}) and owners(b) == {PANE}     # on: it was never written
+
+
+@pytest.mark.parametrize("replaced", [(0,), (0, 1)])
+def test_handoff_mine_first_plan_cut_offer_replaced_written_tasks_go_back(w, replaced):
+    a, b = w.plan("alpha"), w.plan("beta")
+    plans = [a, b]
+    hand(w, a[0], b[0])
+    killed_after(w.mp, 2, lambda: adopt(a[0]))
+    for i in replaced:
+        p = plans[i][0]
+        p.update(handoff=dict(p.data["handoff"], ts="2026-12-25T11:00:00+0000"))
+    orch_give.finish()
+    assert owners(a) == {OLD} and orch_adopt.moving() is None
+    assert owners(b) == {OLD if tasks.on() or 1 in replaced else PANE}
+
+
+def test_handoff_mine_first_plan_cut_killed_while_tasks_go_back(w):
+    """The other plan is moved first, the written tasks go back last: a kill there leaves the move to be ended."""
+    a, b = w.plan("alpha"), w.plan("beta")
+    hand(w, a[0], b[0])
+    killed_after(w.mp, 2, lambda: adopt(a[0]))
+    a[0].update(handoff=dict(a[0].data["handoff"], ts="2026-12-25T11:00:00+0000"))
+    if tasks.on():
+        orch_give.finish()
+    else:
+        killed_after(w.mp, 5, orch_give.finish)             # beta's 4 writes, then 1 of alpha's 2 tasks
+        assert orch_adopt.moving() and owners(a) == {OLD, PANE}
+        orch_give.finish()
+    assert owners(a) == {OLD} and owners(b) == {OLD if tasks.on() else PANE} and orch_adopt.moving() is None
+
+
+@pytest.mark.parametrize("failing", ["give-back", "messages"])
+def test_handoff_mine_first_plan_cut_give_back_fails_messages_stay(w, failing):
+    """A resumed move that fails on a task going back, or on the messages after it: beta and its message stay with one
+    owner, and the next `finish` still ends the move."""
+    a, b = w.plan("alpha"), w.plan("beta")
+    orch_comm.append("app:other", OLD, f"about {b[1].id}")
+    hand(w, a[0], b[0])
+    killed_after(w.mp, 1, lambda: adopt(a[0]))
+    a[0].update(handoff=dict(a[0].data["handoff"], ts="2026-12-25T11:00:00+0000"))
+    wrote = [t.id for t in a[1:] if t.data["owner"] == PANE]
+    real = tasks.Task.update
+
+    def update(t, _change=None, **f):
+        if t.id in wrote:
+            raise OSError("no space")
+        return real(t, _change, **f)
+
+    def store(msgs):
+        raise OSError("no space")
+    if not tasks.on():                                              # on: nothing was written, nothing to end
+        with w.mp.context() as m:
+            m.setattr(*((tasks.Task, "update", update) if failing == "give-back" else (orch_comm, "store", store)))
+            with pytest.raises((OSError, orch_base.OperationFailed)):
+                orch_give.finish()
+    assert owners(b) == {OLD} and f"about {b[1].id}" in texts(OLD) and f"about {b[1].id}" not in texts(PANE)
+    orch_give.finish()
+    assert orch_adopt.moving() is None and owners(a) == {OLD} and owners(b) == {OLD if tasks.on() else PANE}
+    assert texts(OLD if tasks.on() else PANE).count(f"about {b[1].id}") == 1
+
+
+def test_handoff_mine_killed_before_any_write_the_offer_stands(w):
+    a = w.plan()
+    hand(w, a[0])
+    before = snap(*a)
+    killed_after(w.mp, 0, lambda: adopt(a[0]))
+    assert orch_give.finish() == ([], "") and orch_adopt.moving() is None and snap(*a) == before
+    adopt(a[0])
+    assert owners(a) == {PANE}
+
+
 def test_handoff_mine_two_adopts_at_once_one_move(w):
     a, b = w.plan("alpha"), w.plan("beta")
     hand(w, a[0], b[0])

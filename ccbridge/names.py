@@ -4,7 +4,7 @@
 `P0.T12`); plan steps `S4`, a task's checklist problems `C2` (beacon's ledger keeps `P<n>`).
 
 Pure reads of the store `names_store` writes (`~/.ccbridge/names.json`): the index is built once and reused while
-the store's and the rename record's (mtime, size) stay the same, so a board poll opens no file. Plan states and owners
+the store's stamp and the rename record's (mtime, size) stay the same, so a board poll opens no file. Plan states and owners
 (`plans_order`, `owner_label`) come from the plans' task.json, each re-read only when its (mtime, size) changed.
 Something not numbered yet shows its full id. Standard library only."""
 import os
@@ -82,7 +82,7 @@ def _build(doc):
 def index():
     """The index, rebuilt only when the store or the rename files changed (four stats per call, no open)."""
     term = config.home() / "term"       # what `termalias.renames()` reads: the record, the status, the log
-    key = (_stat(names_store.path()), _stat(termalias.record_path()), _stat(term / "rename_status.json"),
+    key = (names_store.stamp(), _stat(termalias.record_path()), _stat(term / "rename_status.json"),
            _stat(term / "rename.log"))
     with _lock:
         if _cache["key"] != key or _cache["ix"] is None:
@@ -256,12 +256,20 @@ def _cands(keys, key, rks=None):
     return out
 
 
+def _known(tid):
+    from . import tasks
+    if tasks.on():
+        from . import store_tasks
+        return store_tasks.exists(tid)
+    return (config.tasks_dir() / tid).is_dir()
+
+
 def resolve(text, *, repo=None):
     """A task / plan id from a full id or a short ref (see the module doc); RefError lists candidates."""
     text = (text or "").strip()
     if not text:
         raise RefError("no task or plan given")
-    if "/" not in text and not text.startswith(".") and (config.tasks_dir() / text).is_dir():
+    if "/" not in text and not text.startswith(".") and _known(text):
         return text
     p = parse(text)
     if p is None:
@@ -300,6 +308,9 @@ def resolve(text, *, repo=None):
 # --- plans: order and owners ---------------------------------------------------------------------------------------
 def _dossier(tid):
     """task.json of `tid`, re-read only when its (mtime, size) changed."""
+    from . import tasks
+    if tasks.on():
+        return tasks.Task(tid).data
     p = config.tasks_dir() / tid / "task.json"
     st = _stat(p)
     hit = _dossiers.get(tid)
@@ -318,6 +329,16 @@ def _plans(repo=None, rk=None):
             and (rk is None or i["rk"] == rk)]
 
 
+def _with_dossier(plans):
+    """[(id, info, task.json)] of `plans`; store on: only of those on this person's lists, asked for together."""
+    from . import tasks
+    if not tasks.on():
+        return [(tid, i, _dossier(tid)) for tid, i in plans]
+    from . import store_names
+    have = store_names.states([tid for tid, _i in plans])
+    return [(tid, i, have[tid]) for tid, i in plans if tid in have]
+
+
 def _pn(i):
     return int(i["plan"][1:])
 
@@ -328,8 +349,7 @@ def plans_order(repo):
         ps = _plans(rk=_rks(repo)[0])
     else:
         ps = _plans(repo)
-    done = lambda tid: (_dossier(tid).get("status") in names_store.FINAL)  # noqa: E731
-    return [tid for tid, _i in sorted(ps, key=lambda x: (done(x[0]), -_pn(x[1])))]
+    return [tid for tid, _i, _d in sorted(_with_dossier(ps), key=lambda x: (x[2].get("status") in names_store.FINAL, -_pn(x[1])))]
 
 
 PANE = re.compile(r"^(?P<repo>.+)/p(?P<n>[1-6])$")
@@ -343,8 +363,7 @@ def owner_label(identity, *, repo=False):
         return f"{ident[:-7]} · Eureka"
     if not pane and not app:
         return ident
-    owned = [(tid, i, _dossier(tid)) for tid, i in _plans()]
-    owned = [x for x in owned if x[2].get("owner") == ident]
+    owned = [x for x in _with_dossier(_plans()) if x[2].get("owner") == ident]
     live = sorted((x for x in owned if x[2].get("status") not in names_store.FINAL), key=lambda x: _pn(x[1]))
     pre = lambda i: f"{i['repo']} " if repo and i["repo"] else ""   # noqa: E731
     if len(live) == 1:
@@ -360,7 +379,7 @@ def owner_label(identity, *, repo=False):
 def open_plans(identity):
     """Short names ("P3") of the open plans `identity` owns, by number, as `owner_label` joins them (Eureka names)."""
     ident = str(identity or "")
-    live = [i for tid, i in _plans() for d in [_dossier(tid)]
+    live = [i for _tid, i, d in _with_dossier(_plans())
             if d.get("owner") == ident and d.get("status") not in names_store.FINAL]
     return [i["plan"] for i in sorted(live, key=_pn)]
 

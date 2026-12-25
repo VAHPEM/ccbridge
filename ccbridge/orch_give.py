@@ -10,7 +10,8 @@ Built on the orphan handoff (`orch_handoff`: slot, start, first message by argv,
    the collision threads that wait for an answer, and the old owner's unread messages about them (`move_mail`). Events
    (questions, candidates, merge results) are read from the board by every watch: only what an earlier watch in that slot
    had printed about them is forgotten, so that the new one says it again. Jobs and the merge queue know no owner.
-   A move that is killed halfway is ended by the next adopt, handoff or give-back (`orch_adopt.finish`).
+   A move that is killed halfway, one task written is enough, is ended by the next adopt, handoff or give-back
+   (`orch_adopt.finish`).
 3. `back` (`--back`, Ve's plain shell): the plans go to the owner before, at once, by the same move.
 `adopt.lock` is held from the checks to the offer, so a pane that is quick to adopt waits for it.
 

@@ -478,6 +478,7 @@ The run board (`http://127.0.0.1:8765/`, port `graph_port`) has a **Terminal tab
 Mac, plus the repos made with **+ New**); click one and the right side shows its Claude Code
 panes, full height. Opening a repo starts only **Claude Code 1** (if it does not run yet); a plain shell opens only
 when you ask for it (**+** → **Terminal**).
+To put repositories you already have on the list, run `ccbridge repo add PATH [PATH ...]` with their top folders.
 
 **Claude in Chrome.** Every Claude Code pane starts with `--chrome`, so its orchestrator can drive your real Chrome
 (your sign-ins; each session works in its own tab group) for live checks of the UI; the Terminal pane never gets it.
@@ -535,7 +536,8 @@ and **Remove from list…**: the dialog previews `/api/term/repos/forget` ("N ru
 click, and the row leaves the list.
 From a terminal: `ccbridge repo delete <path-or-name> --confirm <name>`; it also moves the repo's task history
 (dossiers, run dirs, job dirs, leftover worktrees) into one Trash folder `~/.Trash/ccbridge history <name>
-<date time>` with a `manifest.json` (a restore is a move back); a failed history move never undoes the folder's
+<date time>` with a `manifest.json`; `ccbridge repo restore <that manifest.json>` moves everything back
+(refused when a target exists or the manifest names a place the delete did not take it from); a failed history move never undoes the folder's
 (`history_error`). A repo whose folder is gone (or the home folder's old tasks) is removed with `ccbridge repo forget
 <path> [--confirm <name>]` (no `--confirm`: shows what would move), refused while a task is open or a job live or when
 the folder still exists; nothing is ever removed for good. Refused (with the reason): `/`, your home
@@ -801,16 +803,17 @@ One line about something notable, from an orchestrator pane or a worker. The boa
 (old links open Home); the lines stay in their files, and `ccbridge overview` reads the ones for Ve.
 
 ```
-ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] MESSAGE
+ccbridge log --kind needs-ve|milestone [--repo PATH] [--level info|warn|error] [--source NAME] [--about TASK] MESSAGE
 ccbridge log --kind needs-ve "Plug in the backup disk: tonight's backup has no other place"
 ccbridge log --done ID
 ```
 
 Only what somebody reads is kept: `needs-ve` and `milestone`. Any other kind, or none, prints "not written" and exits 0. `--done`
 closes a `needs-ve` line and needs the store (`store=on`; there every kind but `progress` is an event, and a worker's line is
-what its job does now).
+what its job does now). `--about` names the plan or task the line is about (an id or a short name such as `P3.T2`; the message itself
+names no id): with the store on, only the person it belongs to can close that line; a line that names neither, anybody can.
 
-One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` goes to
+One JSON line `{"at", "repo", "level", "source", "msg", "by", "kind"}` (and `"about"` when given) goes to
 `~/.ccbridge/logs/<repo key>/<YYYY-MM-DD>.jsonl` (files 0600, folders 0700, appended under a lock, so two writers
 never mix). `--repo` defaults to the git top level of the current folder (a worktree counts as its main repo).
 `by` is set by ccbridge from the process tree, never by the caller: `<task id>/<job id>` for a worker, `pane <n>`
@@ -1068,15 +1071,55 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `app` / `app install \| uninstall \| status` | Linux: the run board in its own full-screen window, logged in, without a browser (F11: a normal window) / its launcher in the app menu and icon on the desktop; refused inside a worker, `status` excepted (see "The run board as a desktop app") |
 | `serve` | start the run board on `graph_port` if it is not up (a board running other code is replaced from the main checkout) and exit; exit 1 when it could not start (port taken by another program); refused inside a worker |
 | `autostart install \| uninstall \| status` | the login LaunchAgent `com.vahpem.ccbridge.board` that runs `ccbridge serve` at every login (`launchctl bootstrap` / `bootout gui/<uid>`; log `~/.ccbridge/autostart.log`) / whether its plist exists, it is loaded and the board answers; install / uninstall refused inside a worker. On Linux: the systemd user service `ccbridge-board.service` (see Install on Linux); `status` also says whether it starts without a login |
-| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
+| `log [--repo PATH] --kind needs-ve\|milestone [--level info\|warn\|error] [--source NAME] [--about TASK] [-v] MESSAGE`, `log --done ID` | one line for Ve; other kinds are not kept; the one command a worker may run (see "`ccbridge log`") |
 | `rules show ROLE` / `rules step STEP [--node ROLE]` / `rules list` / `rules check` | the rules one role gets at the start of a session (`orchestrator`, `app`, `builder`, `small`, `reviewer`, `eureka`, `reader`) / those of one step (the step's own command prints them once per conversation, later only a pointer to this command) / every rule block: id, roles, step, characters / exit 1 with every fault of the source, a lost file or block too. Without `ccbridge/orchestrator_rules/src/` a session starts on a short built-in text: `show` and `step` say so and exit 1 |
-| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too) and remove `ccbridge log` day files older than `log_keep_days`; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
+| `cleanup [--dry-run]` | close the Terminal windows of jobs that no longer run (older ccbridge's too), remove `ccbridge log` day files older than `log_keep_days` and what a killed `ccbridge test` left; exit 0 also when there is nothing to close, 1 when a window could not be closed or the check could not run (see Notes), 2 inside a worker |
+| `test [--repo DIR] [--env-from-tree] [-- ARGS...]` | a repository's tests in a container without a network (see "Tests in a container"); the exit code is the tests' own |
 | `config [--init] [KEY=VALUE ...]` / `config TASK [KEY=VALUE ...] [--why W]` / `doctor` | ccbridge's settings / a task's or plan's beacon run config (e.g. `verify_timeout`) / checks |
 
 Exit codes: 0 ok, 1 operation failed (a beacon step, teardown, a finish commit, a merge, a ledger helper, also
 when `problem add` / `problem set-verify` / `plan new` report it, a copy, a git / file error: inspect the state
 before retrying), 2 usage or refused (also an unknown or ambiguous job / task id; nothing was changed: fix
 the call or the state), 3 still running.
+
+## Tests in a container
+
+`ccbridge test [--repo DIR] [--env-from-tree] [-- ARGS...]` (Linux, Docker) runs the tests of a repository, as its files
+are now, in a container that ccbridge starts. `DIR`: any folder of a git tree, default the current one. Only repositories
+named in config `test_env`. The setup is two files of the repository, always taken from its **main branch**:
+`tests/container/Dockerfile`, and `tests/container/env.json`:
+
+```json
+{"command": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], "default": ["tests"],
+ "inputs": ["pyproject.toml", "third_party"], "new": [".json"], "memory": "4g", "cpus": 4, "timeout": 1800}
+```
+
+| key | meaning |
+|---|---|
+| `command` | the test command; the only key that must be there |
+| `default` | its arguments when none follow `--` |
+| `inputs` | files and folders the image's build sees besides the Dockerfile; relative, without `..` |
+| `new` | more endings of files not yet in git that go in (source files always do); never a secret's |
+| `memory` / `cpus` / `timeout` | limits; the defaults are `4g`, `4`, `1800` seconds |
+
+Any other key is refused: network, mounts, devices, user and privileges cannot be set. The image needs `sh`, `cp` and
+`timeout` (and `git`, if the tests use it); its own `USER` and `ENTRYPOINT` do not count.
+
+- **The image** is built once for each content of these files, with a network but without the proxies of the docker client's
+  `config.json` (they may hold a password): where only a proxy leads out, a build step that downloads fails. When no run used it for 14 days, it goes at
+  the repository's next build.
+- **The container** has no network (127.0.0.1 inside works), is not root, cannot write its root file system, and works on
+  a copy of the tree with one commit in it: tracked files and new source files, never ignored files or names that look
+  like a secret (a tracked `*.example` goes in). New files that were left out are named at the end of the output. Each `VOLUME` of the
+  image is an empty folder in memory of at most 2 GB, never a Docker volume.
+- **It never outlives the run**: not after the timeout, Ctrl-C or a kill of ccbridge. `ccbridge cleanup` removes a leftover.
+- **The tree has another setup** than main: the first and the last line say so, and main's is used. `--env-from-tree`
+  uses the tree's: only after you read that change.
+
+Exit codes: the test command's own; 2 bad usage or no setup; 124 timeout; 125 Docker missing or down, build failed, busy or
+refused; 128 + the signal that stopped it. Each of ccbridge's own comes with a line that starts with `ccbridge test:`.
+Inside a job the command answers 125 for now ("no broker yet"). `ccbridge doctor` shows whether Docker answers and which
+repositories have their setup on main.
 
 ## Token use
 
@@ -1225,6 +1268,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `graph_port` | `8765` | the local server of the run board |
 | `prometheus_url` | `http://127.0.0.1:9090` | where the board's Machine page reads its charts (node, dcgm and smartctl exporters); only `http(s)://host[:port]`; `""`: no charts, the page shows what the machine itself says |
 | `support_model_url` | `""` | a vLLM server the Machine page shows under Services; "Put to sleep" / "Wake up" appear only when it was started with `--enable-sleep-mode` and `VLLM_SERVER_DEV_MODE=1` (keep such a server on loopback: its development endpoints have no login) |
+| `test_env` | `[]` | names of the repositories whose tests `ccbridge test` may run in a container, e.g. `test_env='["product"]'` (see "Tests in a container") |
 | `log_max_per_min` / `log_max_day_bytes` / `log_keep_days` | `60` / `5000000` / `14` | `ccbridge log` (see "`ccbridge log`"): lines per writer per minute / bytes per day file, and per writer and day over all repos / days kept by `cleanup` |
 | `eureka_budget_sessions` / `eureka_budget_usd` | `6` / `20.0` | default budget of a REQ (see "Eureka") |
 | `term_notify` / `term_notify_idle` | `true` / `true` | macOS (Linux: `notify-send`) notifications when a Claude pane waits for you / when a repo has gone quiet; `term_notify` `false` turns both off |

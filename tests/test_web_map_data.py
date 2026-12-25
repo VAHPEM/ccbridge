@@ -5,7 +5,9 @@ import copy
 import json
 import os
 import re
+import tempfile
 import unittest
+from unittest import mock
 
 from test_web_board import NODE, ROOT, WEB, read, run_node
 
@@ -115,6 +117,21 @@ def geometry(m):
     return run_node(GEOMETRY % (json.dumps(MAP_JS), json.dumps(m)))
 
 
+ADDRESS = "http://127.0.0.1:47318"                   # no default port: found in the page's document only if it leaked
+SETTINGS = (({}, False, False), ({"store": "on"}, True, False), ({"traces_otlp_url": ADDRESS}, False, True),
+            ({"store": "off", "traces_otlp_url": ""}, False, False), ({"store": "on", "traces_otlp_url": ADDRESS}, True, True))
+
+
+def served(cfg):
+    """-> (the bytes of GET /api/map.json in a home whose config.json is `cfg`)."""
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"CCBRIDGE_HOME": d}):
+        with open(os.path.join(d, "config.json"), "w", encoding="utf-8") as fh:
+            json.dump(cfg, fh)
+        status, out = mapfacts.body("range=today", root=d)
+    assert status == 200, out
+    return out
+
+
 class MapData(unittest.TestCase):
     def test_web_map_data_names_only_what_exists(self):
         self.assertEqual(problems(load()), [])
@@ -131,6 +148,23 @@ class MapData(unittest.TestCase):
         for c in counted:                             # the line drawn is the hand-over counted
             link = next(x for x in mapfacts.LINKS if f"link.{x[0]}" == c["counts"])
             self.assertEqual((c["from"], c["to"]), link[1:3])
+
+    def test_web_map_data_map_built_nodes_are_used_as_the_settings_say(self):
+        for cfg, store, traces in SETTINGS:
+            doc = json.loads(served(cfg))
+            nodes = {n["id"]: n for n in doc["map"]["nodes"]}
+            for nid, on in (("postgresql", store), ("langfuse", traces)):
+                self.assertEqual((nodes[nid]["state"], nodes[nid].get("counts")), ("idle", f"role.{nid}"), nid)
+                row = doc["counts"]["roles"][nid]
+                self.assertIs(row["used"], on, (nid, cfg))
+                self.assertIsNone(row["count"], nid)          # nothing is counted there: only used or not
+
+    def test_web_map_data_map_built_no_address_reaches_the_page(self):
+        out = served({"store": "on", "traces_otlp_url": ADDRESS, "traces_page_url": "http://127.0.0.1:47319/project/p1"})
+        roles = json.loads(out)["counts"]["roles"]    # the settings were read, so there was something to leak
+        self.assertEqual([roles[i]["used"] for i in ("postgresql", "langfuse")], [True, True])
+        for bad in (b"47318", b"47319", b"127.0.0.1"):
+            self.assertNotIn(bad, out)
 
     def test_web_map_data_wrong_names_are_found(self):
         def broken(change):

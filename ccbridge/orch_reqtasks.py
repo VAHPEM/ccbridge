@@ -205,11 +205,18 @@ def on_create(cfg, req=None, after=None, base=None, sets=(), worktree_mode="auto
 def first_start(start, t, cfg, window, rid, queued=False) -> tuple:
     """A new task's first start (`start(t, cfg, window=)`, skipped when `queued`), then a `--req` task's REQ link.
     Refused before any job was registered (`apply_caps` under the start lock: another task of the REQ started
-    since `on_create`'s check) -> the task, its worktree and branch removed, the REQ never linked."""
+    since `on_create`'s check) -> the task, its worktree and branch removed, the REQ never linked. Store on: its row stays, hidden."""
     try:
         return (None, []) if queued else start(t, cfg, window=window)
-    except OrchestratorError:
-        if rid and not t.data.get("jobs"):
+    except OrchestratorError as e:
+        try:
+            undo = rid and not t.data.get("jobs")
+            if undo and tasks.on():                 # first: with the store away all of the task stays, to be abandoned
+                tasks.store_plans().hide(t, "start undone")
+        except OrchestratorError as down:
+            rid = None
+            raise OrchestratorError(f"{e}; {t.id} is still there: {down}") from e
+        if undo:
             rid, d = None, t.data
             if d.get("worktree") and d.get("branch"):
                 worktree.remove(d["repo"], d["workdir"], d["branch"])

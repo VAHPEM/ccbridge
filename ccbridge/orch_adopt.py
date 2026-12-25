@@ -125,34 +125,52 @@ def moving():
     return j if isinstance(j, dict) else None
 
 
+def _moved_by(d, new, ts):
+    """Does the dossier `d` carry the record of the move to `new` at `ts`?"""
+    return d.get("owner") == new and (d.get("adopted") or {}).get("ts") == ts
+
+
 def finish(last):
-    """Under adopt.lock, before anything else moves: end a handoff's move that a kill cut off. The first plan written
-    decides: from then on it goes forward, messages included; before it nothing had moved and the note is dropped.
-    -> (sets as `move`, its why)."""
+    """Under adopt.lock, before anything else moves: end a handoff's move that a kill cut off. Anything written, a plan
+    or one of its tasks (closed by now too), makes it begun: from then on it goes forward, messages included; with
+    nothing written the note is dropped. A plan that is not taken any more (offer replaced, another owner, closed) gets
+    its written tasks back after the other plans are written (until then they show that the move had begun) and before
+    the messages, which have no undo. -> (sets as `move`, its why)."""
     j = moving()
     if j is None:
         return [], ""
-    rows, begun = [], False
+    rows, back, begun, every = [], [], False, tasks.all_tasks()
     for pid, old, new, offer in j["rows"]:
         p = tasks.Task(config.tasks_dir() / pid)
         d = p.data
         if not d:
             continue
-        is_new = d.get("owner") == new and (d.get("adopted") or {}).get("ts") == j["ts"]
-        begun = begun or is_new
+        is_new = _moved_by(d, new, j["ts"])
+        wrote = [t for t in every if _own().plan_id_of(t.data) == pid and _moved_by(t.data, new, j["ts"])]
+        begun = begun or is_new or bool(wrote)
         if p.status() not in tasks.FINAL and (is_new or (_own().derived_owner(p)[0] == old
                                                          and (d.get("handoff") or {}).get("ts") == offer)):
             rows.append((p, old, new))
+        elif not is_new:
+            back += [(t, p) for t in wrote]
+
+    def give_back(undo):
+        for t, p in back:
+            was = {k: t.data.get(k) for k in ("owner", "adopted")}
+            undo.append(lambda t=t, was=was: t.update(**was))       # a later failure: they show the move again
+            t.update(owner=_own().derived_owner(p)[0], adopted=p.data.get("adopted"))
     if not (begun and rows):
+        give_back([])
         _unlink(orch_comm.root() / MOVING)
         return [], ""
-    return move(rows, j["why"], j["boot"], last, resume=j["ts"])[1], j["why"]
+    sets = move(rows, j["why"], j["boot"], lambda s, undo: (give_back(undo), last(s, undo)), resume=j["ts"])[1]
+    return sets, j["why"]
 
 
 def move(rows, why, boot=None, last=None, resume=None):
     """The one ownership move, under adopt.lock: `rows` [(plan, old owner, new owner)], each plan with its open tasks /
     reviews, whole or not at all: any error puts every dossier back, then is raised. A plan's tasks are written before
-    the plan: after a kill in between it is still its old owner's, and the same adopt moves the rest. `last(sets, undo)`:
+    the plan: after a kill in between it is still its old owner's, and `finish` moves the rest. `last(sets, undo)`:
     a handoff's messages, the final step; such a move is noted in `MOVING` until it is whole, and `finish` (`resume`: its
     ts) ends one that was killed. -> (ts, sets [(plan, old, new, its members)])."""
     ts, undo, note = resume or jobs.now_iso(), [], orch_comm._dir() / MOVING

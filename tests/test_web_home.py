@@ -197,7 +197,7 @@ class WebHome(unittest.TestCase):
           return {first, range, polled: on > first.length + range.length, off: t0.asked.length - left, tools: t.$("tools").childNodes.length, map: t.$("page").textContent};""")
         self.assertEqual(sorted(out["first"]), ["/api/home.json", "/api/machine.json?range=2h"])
         self.assertEqual(out["range"], ["/api/machine.json?range=7d"])
-        self.assertEqual((out["polled"], out["off"], out["tools"], out["map"]), (True, 0, 0, "Comes next."))
+        self.assertEqual((out["polled"], out["off"], out["tools"], out["map"]), (True, 0, 0, "The Map page could not be opened: no script for this pageTry again"))
 
     def test_web_home_asks_nothing_in_a_hidden_tab(self):
         out = self.js("""const vis = (t, h) => { t.doc.hidden = h; t.doc.dispatch("visibilitychange"); };
@@ -239,7 +239,7 @@ class WebHome(unittest.TestCase):
           await u.go("#/machine"); await u.settle();
           return {log, shown, absent: u.$("page").textContent};""")
         self.assertEqual(out["log"], ["mount true", "unmount"] * 2)
-        self.assertEqual((out["shown"], out["absent"]), ("numbers", "The machine page is not here yet."))
+        self.assertEqual((out["shown"], out["absent"]), ("numbers", "The Machine page could not be opened: 404Try again"))
 
 
 class WebHomeCss(unittest.TestCase):

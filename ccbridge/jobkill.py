@@ -17,6 +17,24 @@ session ends, that shell and its children are re-parented to pid 1 and keep runn
            `jobstray`; Linux: only when its environment is empty). One that also left the job's dir is not killed, only
            listed (meta `stray`, runner.log, `doctor`, `board`): closing that gap needs root.
 
+Linux, when the adopter dies. The kernel gives the orphans of a dead subreaper to its nearest living ancestor
+that is a subreaper, else to pid 1. Ancestors are only ever lost, never gained, so the new parent is pid 1 or one of the
+ancestors the adopter had when the runner looked (meta `adopter_above`). /proc does not say which of those is a subreaper, nor
+whether a child was born to its parent or adopted: a terminal in that chain has children of its own that look like strays. So
+the runner takes notes (`Watch`, every WATCH_EVERY seconds), by pid + start:
+- while the adopter lives the kernel passes nobody on: its children that the directory rule would kill are the job's (meta
+  `adopter_held`), those of its ancestors are not (meta `adopter_others`);
+- when the runner itself was passed on, whoever took it takes the job's later orphans too: that one is the adopter from now on.
+Both sweeps, the runner's own and that of `jobs.stop` after the runner died, then go by the same rule:
+- killed   by the directory rule: a child of the adopter while it lives, as ever; once it is gone only one in `adopter_held`,
+           whoever is its parent now;
+- listed   (meta `stray`, runner.log) and left alive: one in `adopter_others` that the adopter has now; and, once the adopter is gone, any other child of a
+           living one of its ancestors in the job's dir: the job's, shed after the last look, or a stranger's; nothing tells
+           them apart. (Under a system path and with an environment of its own: runner.log only, `jobstray`.)
+What remains, as with any living adopter: a child that a new adopter itself started, in the job's dir and with an empty
+environment, after the runner's last look at the old one, looks like the job's in every way and is killed.
+Orphans that pid 1 or the user's `systemd --user` took are judged as ever: `procenv.adopters` knows those two.
+
 Killing is `proctree.kill_found`: frozen by SIGSTOP, then identity-checked (pid + start time) before SIGKILL, so a
 reused pid is never killed. Never killed: this process, its group, the runner, pid 0 / 1. Each kill is logged in the
 job's runner.log."""
@@ -55,17 +73,22 @@ def find(table, tag, seen, roots=(), spare_pids=()):
     return out - spare
 
 
-def adopter():
-    """The runner's meta field {"adopter": [pid, start]}: its parent. `jobs.spawn_runner` leaves it an orphan, so on Linux
+def adopter(before=None):
+    """The runner's meta fields {"adopter": [pid, start], "adopter_above": [[pid, start], ...]}: its parent, and that one's
+    ancestors below pid 1, nearest first (None when `ps` cannot say). `jobs.spawn_runner` leaves it an orphan, so on Linux
     whoever took it (the nearest child subreaper: `systemd --user`, a container's or a supervisor's own) takes the
     job's orphans too. {} when that is pid 1 (always on macOS) or `ps` cannot say. When it ends, the kernel gives runner
-    and orphans to the next one up: `sweep` asks again."""
+    and orphans to the next one up: `Watch` and `sweep` ask again, with the fields of `before` (the meta): as ancestors are only
+    ever lost, the new one's are those that followed it there. `adopter_above` None: not known, never an older adopter's list."""
     from . import jobs
     for _ in range(3):
         pid = os.getppid()
         start = jobs.proc_start(pid) if pid > 1 else None
+        above = proctree.ancestry(pid) if start and proctree._linux() else None
         if os.getppid() == pid:         # else it ended meanwhile: the start time may be missing or another's
-            return {"adopter": [pid, start]} if start else {}
+            old, me = (before or {}).get("adopter_above") or [], [pid, start]
+            above = [x for x in above[1:] if x[0] > 1] if above else old[old.index(me) + 1:] if me in old else None
+            return {"adopter": me, "adopter_above": above} if start else {}
     return {}
 
 
@@ -78,9 +101,9 @@ def began():
     return {"runner_start": jobs.proc_start(os.getpid())} if proctree._linux() else {}
 
 
-def snapshot_tree(root, tag):
-    """-> {pid: start} of root's descendants and the tagged processes now (root itself included)."""
-    table = proctree.ps_table() or {}
+def snapshot_tree(root, tag, table=None):
+    """-> {pid: start} of root's descendants and the tagged processes now (root itself included). `table`: a `ps_table`."""
+    table = (proctree.ps_table() or {}) if table is None else table
     pids = proctree.members(table, root, tag) | ({root} if root in table else set())
     return {p: proctree._start(table[p]) for p in pids if p in table}
 
@@ -92,10 +115,12 @@ class Seen(dict):
 
 class Watch:
     """While the child runs: its descendants recorded every WATCH_EVERY seconds (`seen`); at the start, the child's
-    cwd and start time (a daemon that shed the job is found by those, `jobstray`)."""
+    cwd and start time (a daemon that shed the job is found by those, `jobstray`). Linux: who is the job's and who is not
+    around its adopter goes to the job's meta (`_note`), for a sweep after the adopter died."""
 
     def __init__(self, root, tag):
         self.root, self.tag, self.seen, self._stop = root, tag, Seen(), threading.Event()
+        self._job = None                                # this runner's, looked up at the first `_note`
         self._thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
@@ -111,9 +136,49 @@ class Watch:
     def _run(self):
         while not self._stop.wait(WATCH_EVERY):
             try:
-                self.seen.update(snapshot_tree(self.root, self.tag))
-            except Exception:     # a failed ps: the next round tries again
+                table = proctree.ps_table() or {}
+                self.seen.update(snapshot_tree(self.root, self.tag, table))
+                self._note(table)
+            except Exception:     # a failed ps, a full disk: the next round tries again
                 pass
+
+    def _note(self, table):
+        """Meta `adopter_held` and `adopter_others` (module docstring): [[pid, start], ...] of the noted ones still alive; or,
+        when the runner has another parent now, that one as the `adopter`. `table` was read before this call."""
+        if not self.tag or not table or not proctree._linux():
+            return
+        if self._job is None:
+            from . import jobs
+            mine = (j for j in reversed(jobs.all_jobs()) if j.meta.get("kill_tag") == self.tag)
+            self._job = next((j for j in mine if j.meta.get("runner_pid") == os.getpid()), False)
+        meta = self._job.meta if self._job else {}
+        if not meta.get("adopter"):
+            return
+        if os.getppid() != meta["adopter"][0]:      # it died, maybe while `table` was read: that one proves nothing
+            now = adopter(meta)
+            if now:
+                self._job.update(**now)
+            return
+        if meta.get("adopter_above") is None:       # `ps` could not say then
+            now = adopter()
+            if now.get("adopter") != meta["adopter"]:
+                return
+            if now["adopter_above"] is not None:
+                self._job.update(**now)
+                meta = self._job.meta
+        since, dirs = jobstray.epoch(meta.get("runner_start")), [d for d in (*self.seen.dirs, meta.get("cwd")) if d]
+        held = self._kept(meta, "adopter_held", table)
+        held.update(jobstray.held(table, meta["adopter"], since, dirs, self.tag))
+        others = {**self._kept(meta, "adopter_others", table),
+                  **jobstray.others(table, meta.get("adopter_above") or [], since, self.tag)}
+        found = {"adopter_held": sorted([p, st] for p, st in held.items() if others.get(p) != st),
+                 "adopter_others": sorted([p, st] for p, st in others.items())}
+        if any(v != (meta.get(k) or []) for k, v in found.items()):
+            self._job.update(**found)
+
+    @staticmethod
+    def _kept(meta, field, table):
+        return {p: st for p, st in meta.get(field) or [] if proctree._start(table.get(p) or ()) == st}
 
     def stop(self):
         self._stop.set()
@@ -165,7 +230,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
     try:
         takes = job.meta.get("adopter")
         if job.meta.get("runner_pid") == os.getpid():       # the runner itself: who takes its orphans now
-            now = adopter()
+            now = adopter(job.meta)
             if now and now["adopter"] != takes:
                 takes = now["adopter"]
                 try:
@@ -188,7 +253,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
             killed += got
             dead |= {k[:2] for k in got}
             spared = []
-            stray, listed = jobstray.strays(dirs, since, spare, tag, spared, takes)
+            stray, listed = jobstray.strays(dirs, since, spare, tag, spared, takes, job.meta)
             stray = {p: st for p, st in stray.items() if (p, st) not in dead}
             missed = {**{p: st for p, st in named.items() if (p, st) not in dead}, **stray}
             owed = {**{p: st for p, st in owed.items() if not shown and (p, st) not in dead}, **missed}

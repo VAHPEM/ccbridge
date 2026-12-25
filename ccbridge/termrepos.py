@@ -271,7 +271,10 @@ def _refusal(real, new_name):
         return f"the repo is already named {new_name!r}"
     if os.path.lexists(dest):
         return f"destination exists: {dest}"
-    from . import store_people
+    from . import store_people, termguard
+    st = _read_status().get(real) or {}
+    if st.get("state") == "deleting" and st.get("hides") and not termguard.owner_alive(st):   # the only place that knows them
+        return "a delete of it failed and its tasks are still hidden: try again when the store answers"
     return in_use(real) or worktree_refusal(real, "a move") or store_people.rename_refusal(real, dest)
 
 

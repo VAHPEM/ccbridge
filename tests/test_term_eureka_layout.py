@@ -2,7 +2,7 @@
 """The Terminal tab without Eureka (G-13 design "Eureka tab", "Removal from the Terminal tab"; SC3): the pure `cards()`
 layout never has an Eureka card (pane 7 listed or not), `normalizePanes` drops pane 7, and the page renders 0 Eureka
 cards and opens no socket to pane 7 even while it runs (at load, after a poll, with 3 Claude panes: the shell keeps its
-card); `hiddenPanes` never stops 0 or 7. The Eureka tab shows them (tests/test_web_eureka_tab.py). Node harness of
+card); `hiddenPanes` never stops 0 or 7. The Eureka tab shows them (tests/test_web_eureka_panes.py). Node harness of
 tests/test_web_terminal.py."""
 import unittest
 

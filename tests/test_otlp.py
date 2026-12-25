@@ -612,31 +612,6 @@ class Usage(Case):
                                                 "live 1.2M · $3.40 · active 12 min · 1 edit refused · opus 1.2M", None, None], r.stderr)
 
     @unittest.skipUnless(NODE, "needs node")
-    def test_otlp_usage_board_page_shows_and_updates_it(self):
-        sys.path.insert(0, str(ROOT / "tests"))
-        from test_web_board import app
-        out = app("""
-          const body = JSON.parse(JSON.stringify(H.fixture("runs.json")));
-          const run = body.runs.find((r) => r.project === "ccbridge" && r.kind !== "plan" && r.open);
-          run.live = {total: 1200000, usd: 3.4, active_s: 30, refused: 2, models: {opus: 1200000}};
-          const t = await H.boot({routes: {"/api/runs.json": {status: 200, body}}});
-          await t.go("#/r/ccbridge");
-          const btn = () => cls(t.$("page"), "tokb").find((b) => b.getAttribute("data-k") === "tk:live:" + run.id);
-          const res = {tag: btn().tagName, before: txt(btn())};
-          run.live = Object.assign({}, run.live, {total: 2500000});
-          await t.timers.fire(); await t.timers.fire();
-          res.after = txt(btn());
-          btn().click(); await t.settle();
-          res.dialog = t.doc.body.byClass("dsec").map(txt);
-          delete run.live;
-          await t.timers.fire(); await t.timers.fire();
-          res.gone = btn() === undefined;
-          return res;
-        """)
-        self.assertEqual((out["tag"], out["before"], out["after"]), ("BUTTON", "live 1.2M · $3.40", "live 2.5M · $3.40"))
-        self.assertIn("live 2.5M · $3.40 · active 30 s · 2 edits refused · opus 1.2M", out["dialog"])
-        self.assertTrue(out["gone"])
-
     def test_otlp_usage_an_earlier_job_counts_its_own_cost(self):
         u = self.usage(10, 20, 1.0)
         u["usd"] = u["usage"]["usd"] = 7.0                      # the resumed session's running total

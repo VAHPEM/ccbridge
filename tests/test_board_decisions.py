@@ -15,7 +15,8 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from term_helpers import rewrite  # noqa: E402
-from test_web_board import NODE, PLAN, run_node  # noqa: E402
+from test_web_board import NODE, PLAN  # noqa: E402
+from test_web_terminal import run_node  # noqa: E402
 
 from ccbridge import eureka_store as store, graphserver, orch_decisions, tasks, webapi  # noqa: E402
 
@@ -261,24 +262,28 @@ class TestMissing(Base):
         self.assertIsNone(webapi.plan_graph(RID, str(self.root), str(self.gpath)))
 
 
-# ---- the page (node + fake DOM) ---------------------------------------------------------------------------------
+# ---- the plans dialog's board (node + fake DOM) ---------------------------------------------------------------------------------
 PAGE_JS = """
 const txt = (e) => (e ? e.textContent : null);
 const cls = (root, c) => root.byClass(c);
-const runs = H.fixture("runs.json");
-const g = H.fixture("plan_graph.json");
+const runs = require(%s);
+const g = require(%s);
 if (DEC) g.ccbridge_decisions = DEC;
-const t = await H.boot({hash: "#/r/ccbridge/plan/%s", routes: {
-  "/api/runs.json": {status: 200, body: runs}, "/api/run/%s.json": {status: 200, body: g}}});
+const t = await H.boot({hash: "#/terminal"});
 await t.timers.fire();
-const page = t.$("page");
+t.srv.routes["/api/runs.json"] = {status: 200, body: runs};
+t.srv.routes["/api/run/%s.json"] = {status: 200, body: g};
+t.plansBtn("ccbridge").click(); await t.settle();
+t.dlg().byClass("dplan")[0].click(); await t.settle(); await t.timers.fire();
+const page = t.dlg().byClass("dboard")[0];          // the wave board: the plans dialog's
 const jobs = cls(cls(page, "graph")[0], "job");
 const box = (pid) => jobs.find((j) => (j.getAttribute("title") || "").startsWith(pid + " "));
 const line = (pid) => { const b = box(pid); const m = b && cls(b, "jm")[0];
   return m ? m.childNodes.map((c) => [c.className, txt(c), c.getAttribute("title")]) : null; };
 return {lines: ["P1", "P2", "P3", "P4", "P5", "P6", "P7"].map(line), sum: txt(cls(page, "sum")[0]),
         imgs: page.findAll((e) => e.tagName === "IMG").length, dsum: cls(page, "dsum").map((e) => e.getAttribute("title"))};
-""" % (PLAN, PLAN)
+""" % (*(json.dumps(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "webboard", n))
+           for n in ("runs.json", "plan_graph.json")), PLAN)
 
 DEC = {"steps": {"P1": {"kind": "req", "req": "REQ-12", "state": "done", "verdict": "adopt", "reason": ""},
                  "P2": {"kind": "no_req", "req": None, "state": "", "verdict": "", "reason": XSS},

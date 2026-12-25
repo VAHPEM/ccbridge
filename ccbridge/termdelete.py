@@ -2,28 +2,26 @@
 """`repo delete` / the Terminal tab's delete control: move a repo's folder to the macOS Trash (never `rm`).
 
 `delete(path, confirm_name=)`: `confirm_name` must equal the folder's name. Refused (ValueError) when the path is not
-an existing directory or not a known repo; by `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots,
-the macOS folders, ccbridge's own checkout / state / frozen source, beacon_home, `~/.claude`; by identity, so another
-letter case is caught: review R3 F2, F6; a git repo strictly inside `~/.ccbridge/scratch/` with its own `.git` passes
-it, not `scratch` itself, `scratch/orchestrator`, `scratch/eureka` or the rest of ccbridge's home:
-`termguard.scratch_repo`); while a live rename / delete owns it (per-call token: F9); from the CLI inside one of
-the repo's own panes; when an open
-task or a live job is in or around it (`termrepos.in_use`: F3); when it contains another known repo (F3) or has
-other git worktrees (F4).
+an existing directory or not a known repo; by `termguard.path_refusal` (`/`, `$HOME` and its ancestors, volume roots, the macOS
+folders, ccbridge's own checkout / state / frozen source, beacon_home, `~/.claude`; by identity, so another letter case is
+caught: review R3 F2, F6; a git repo strictly inside `~/.ccbridge/scratch/` with its own `.git` passes it, not `scratch` itself,
+`scratch/orchestrator`, `scratch/eureka` or the rest of ccbridge's home: `termguard.scratch_repo`); while a live rename / delete
+owns it (per-call token: F9); from the CLI inside one of the repo's own panes; when an open task or a live job is in or around
+it (`termrepos.in_use`: F3); when it contains another known repo (F3) or has other git worktrees (F4).
 
 Order (like `termrename`): under the start lock `resources.lock()` then the registry flock check and mark the repo
 "deleting" (pid, start time, token, the folder's dev/ino; `termsess.start` refuses its panes); stop every pane 0..6
 outside the locks; under both locks re-check, stop the panes again, check the folder is still the one checked (F1),
 set the pane state aside (pane dirs and `sessions.json` entries under every spelling of the folder, by identity:
 `termrename.spellings_of`, rename's rule, kept in the record for `finish_stale`; per-name override / notes (Eureka's
-too) / reports unless another known repo shares the file, `termrename.namesake_of`; to
-`~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/` with a manifest: F5), move the
-folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
-`~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and
-the record. A failed move puts the pane state back; a delete whose process died is finished or undone by
-`finish_stale` on the next listing / create / delete. Every outcome goes to `~/.ccbridge/term/delete.log`.
--> {"name", "path", "trashed_to", "history_trashed_to", "history_error"}: after the folder, the repo's task
-history moves too (`termforget`; its failure never undoes the folder move)."""
+too) / reports unless another known repo shares the file, `termrename.namesake_of`; to `~/.ccbridge/term/deleted/<stamp>-<name>-XXXX/`
+with a manifest: F5), move the folder to the Trash (Finder via `osascript`, so "Put Back" works; only when Finder automation is refused,
+`~/.Trash/<name>[ <time>[-N]]`, never overwriting; a Finder timeout moves nothing: F10), drop the registry rows and the record. A failed
+move puts the pane state back; a delete whose process died is finished or undone by `finish_stale` on the next listing / create / delete.
+Every outcome goes to `~/.ccbridge/term/delete.log`. -> {"name", "path", "trashed_to", "history_trashed_to", "history_error"}: after the
+folder, the repo's task history moves too (`termforget`; its failure never undoes the folder move). Store on: their rows are hidden first
+(`termforget.hide`) and shown again when the folder did not move (by the next listing, when the store went away meanwhile); a delete that
+died is finished by the same command."""
 import json
 import os
 import subprocess
@@ -32,7 +30,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import resources, termguard as guard, termrecord, termrepos as tr
+from . import resources, store_people, tasks, termguard as guard, termrecord, termrepos as tr
 
 FINDER_TIMEOUT = 60
 DIRTY_TIMEOUT = 5
@@ -88,7 +86,7 @@ def refusal(real, *, from_cli=False, token=None):
     """The reason `delete` refuses the repo at real path `real`, or None (no confirm check here)."""
     if not os.path.isdir(real):
         return f"not an existing directory: {real}"
-    why = guard.path_refusal(real) or busy(real, token)
+    why = guard.path_refusal(real) or busy(real, token) or store_people.rename_refusal(real, real)
     if why:
         return why
     if from_cli and own_pane(real):
@@ -292,20 +290,20 @@ def _own(real, token, **changes):
     return True
 
 
-def _do_delete(real, name, ident, mover):
+def _do_delete(real, name, ident, mover, items):
+    from . import termforget
     owner = guard.owner_fields()
     token = owner["token"]
     with resources.lock(), tr._locked():
         why = refusal(real, token=token) or guard.same_folder(real, ident)
         if why:
             raise ValueError(f"delete refused: {why}")
-        prev = tr._read_status().get(real)
+        prev, hidden = tr._read_status().get(real), []     # hidden: what only a failed delete of this path hid
         if prev and prev.get("state") in ("renaming", "deleting"):
-            prev = None                                    # never restored (review R3 F9)
+            prev, hidden = None, prev.get("hides") or []   # the record itself is never restored (review R3 F9)
         aliases = _spellings(real)
-        tr.put_status(real, state="deleting", path=real, name=name, ident=list(ident), **owner)
-    moved = ok = False
-    trashed_to = kept = None
+        tr.put_status(real, state="deleting", path=real, name=name, ident=list(ident), hides=hidden, **owner)
+    moved, ok, trashed_to, kept = False, False, None, None
     try:
         _stop_panes(*aliases)
         with resources.lock(), tr._locked():
@@ -318,6 +316,10 @@ def _do_delete(real, name, ident, mover):
             if why:
                 raise ValueError(f"delete refused: {why}")
             _own(real, token, aliases=aliases)             # for finish_stale: no identity once the folder is gone
+            if tasks.on():                                 # the rows first, in one transaction (docs/design/STORE.md 2)
+                hidden = termforget.own(items, hidden)     # before `hide`: it can fail with the rows hidden (the answer was lost)
+                _own(real, token, hides=hidden)            # for finish_stale: shown again if the folder stays
+                termforget.hide(items, "delete")
             kept = _set_aside(real, name, others, aliases)
             _own(real, token, kept=str(kept))
             try:
@@ -335,9 +337,12 @@ def _do_delete(real, name, ident, mover):
             _own(real, token)
             ok = True
     finally:
+        shown = ok or moved or termforget.unhide(hidden)
         if not ok:                                         # never leave this call's "deleting" mark behind
             with tr._locked():
-                if _own(real, token) and prev and not moved:
+                if not shown:                              # the store went away: nobody's mark, so the next listing shows them
+                    _own(real, token, pid=None, prev=prev)
+                elif _own(real, token) and prev and not moved:
                     doc = tr._read_status()
                     doc.setdefault(real, prev)
                     _write_status(doc)
@@ -347,11 +352,12 @@ def _do_delete(real, name, ident, mover):
 def finish_stale():
     """A "deleting" record whose process died (pid + start time): its folder gone or replaced -> finish the cleanup
     (registry rows, sessions.json entries, pane dirs, idempotent); the same folder still there -> undo the set-aside.
-    The record is dropped either way. -> the paths handled. The caller holds no lock (review R3 F5)."""
+    The record is dropped either way (kept while the store is away). -> the paths handled. The caller holds no lock (review R3 F5)."""
     def stale(doc):
         return [p for p, r in doc.items() if r.get("state") == "deleting" and not guard.owner_alive(r)]
     if not stale(tr._read_status()):
         return []
+    from . import termforget
     done = []
     with tr._locked():
         doc = tr._read_status()
@@ -366,6 +372,11 @@ def finish_stale():
             else:
                 if rec.get("kept"):
                     _restore(rec["kept"])
+                if rec.get("hides") and not termforget.unhide(rec["hides"], quiet=True):
+                    doc[p] = rec                           # the store is away: the next listing tries again
+                    continue
+                if rec.get("prev"):
+                    doc[p] = rec["prev"]
                 tr._log_to("delete.log", f"rolled back a dead delete (pid {rec.get('pid')}) of {p}: still there")
             done.append(p)
         _write_status(doc)
@@ -382,12 +393,15 @@ def _write_status(doc):
 
 def delete(path, *, confirm_name, mover=None, from_cli=False):
     """Move a known repo to the Trash (see the module doc). -> {"name", "path", "trashed_to"}; ValueError."""
-    tr._finish_stale()
-    real, name, ident = check(path, confirm_name, from_cli=from_cli)
     from . import termforget
+    gone = None if any(r["name"] == path for r in tr.extra_repos()) else termforget.left_repo(path)   # the listing finishes stale deletes
+    if gone:                                               # one that died after the folder went (store on): before ./NAME
+        return termforget.finish_delete(gone, confirm_name)
+    real, name, ident = check(path, confirm_name, from_cli=from_cli)
     items = termforget.find(real)                          # identity, while the folder exists; moved after it
+    was = any(_real(r["path"]) == real for r in tr._read_registry())
     try:
-        trashed_to, kept = _do_delete(real, name, ident, mover or trash)
+        trashed_to, kept = _do_delete(real, name, ident, mover or trash, items)
     except ValueError as e:
         tr._log_to("delete.log", f"REFUSED {real}: {e}")
         raise
@@ -401,7 +415,8 @@ def delete(path, *, confirm_name, mover=None, from_cli=False):
             raise ValueError(f"delete failed, the folder is still at {real}: {type(e).__name__}: {e}") from e
         raise ValueError(f"delete failed after the move ({type(e).__name__}: {e}): check the Trash") from e
     tr._log_to("delete.log", f"ok {real} -> {trashed_to} (pane state: {kept})")
-    return {"name": name, "path": real, "trashed_to": trashed_to, **termforget.history_after_delete(real, items)}
+    return {"name": name, "path": real, "trashed_to": trashed_to, **termforget.history_after_delete(
+        real, items, {"folder": {"from": real, "to": trashed_to, "ident": list(ident)}, "registered": was, "panes": str(kept)})}
 
 
 def preview(path):
@@ -411,7 +426,7 @@ def preview(path):
         why = refusal(real)
     from . import termforget
     return {"name": os.path.basename(real), "path": real, "dirty": dirty(real) if not why else None, "refusal": why,
-            "history": termforget.counts(termforget.find(real))}
+            "history": termforget.counts(termforget.known_items(real))}
 
 
 def web_delete(h, doc, rp):

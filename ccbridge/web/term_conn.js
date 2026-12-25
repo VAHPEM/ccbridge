@@ -232,6 +232,7 @@
             return;
           }
           const b = bytes(d);
+          if (b && p.held) p.held.answered(Date.now());
           if (b) out.write(b);
         });
         ws.addEventListener("close", () => {
@@ -327,7 +328,7 @@
      *  server after an exit, would block attach). */
     function reattach(p) { closeWs(p); attach(p); }
 
-    // the Eureka tab (eureka_tab.js) replaces this with its own row read
+    // the Eureka page (eureka.js) replaces this with its own row read
     const eurekaState = async () => ({ state: "stopped", exit_code: null });
     const takeSize = (p) => sendSize(p, true);      // "Fit here", focus in a following card (term_card.js)
     Object.assign(A, { eurekaState, scheduleFit, takeSize, doStart, restartEureka, reattach, doStop, setMsg, attach, view, closeWs, send, clearTimers });

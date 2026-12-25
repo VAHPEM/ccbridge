@@ -1,17 +1,17 @@
-/* ccbridge run board, the one dialog: token details of a repo / run, and the Terminal tab's plans list.
+/* ccbridge run board, the one dialog: token details of a run, and the Terminal tab's plans list.
    A part of the app: `B.parts` in order, each called once with the app's object `A` (env + what the parts before it
    added). What a later part adds is called as `A.name()`. */
 (function () {
   "use strict";
   const B = typeof module !== "undefined" && module.exports ? require("./board_base.js") : window.ccbBoard;
   const { isStr, isObj, str, runIcon, words, runName, isRunning, liveDur, fmtWhen, fmtTokens, fmtInt, fmtPct,
-    cacheHit, tokenParts, liveText, ALERT_CHIP, ALERT_ADVICE, auditLines, termProject, repoPlans, routeHash } = B;
+    cacheHit, tokenParts, liveText, termProject, repoPlans, routeHash } = B;
 
   B.parts.push(function (A) {
-    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, usageRepo, planBoard } = A;
+    const { doc, now, S, $, el, add, anchor, icon, keyed, onClick, morphKids, pollSoon, planBoard } = A;
 
     // ---- the token details dialog: one, over a dimmed backdrop, outside #page (the page's patcher never touches it);
-    // S.dlg = {src: {kind, key}, btn: the opener's data-k, from: the page it opened on}. Every render patches its
+    // S.dlg = {src: {kind: "run"|"plans", key}, btn: the opener's data-k, from: the page it opened on}. Every render patches its
     // content in place (numbers update, focus stays); navigation to another page closes it.
     let D = null;                                   // {bk, panel} while open
     function pageOfRoute(r) { return [r.view, r.project || "", r.id || ""].join("|"); }
@@ -77,31 +77,14 @@
         el("span", null, t.sessions + (t.sessions === 1 ? " session" : " sessions")),
         el("span", null, "≈ $" + t.usd.toFixed(2) + " at API prices (subscription: not billed)"));
     }
-    function dlgWindow(label, t, k) {
-      const r = keyed(el("div", "dwin"), k);
-      add(r, el("span", "dl", label), el("span", "dn", t ? fmtTokens(t.total) : "0"),
-        el("span", "dmu", t ? "cache hit " + (cacheHit(t) === null ? "—" : fmtPct(cacheHit(t))) + " · " + t.sessions +
-          (t.sessions === 1 ? " session" : " sessions") + " · ≈ $" + t.usd.toFixed(2) : "no sessions"));
-      return r;
-    }
     function dlgContent() {
       const src = S.dlg.src;
       if (src.kind === "plans") return focusables(plansContent());
       const out = el("div");
-      let title = src.key;
-      let sub = "Repository";
-      let t = null;
-      let x = null;
-      let r = null;
-      if (src.kind === "run") {
-        r = S.byId.get(src.key) || null;
-        title = r ? runName(r) : src.key;
-        sub = r ? "Run in " + r.project : "Run";
-        t = r ? r.tokens : null;
-      } else {
-        x = usageRepo(src.key);
-        t = x ? x.tokens : null;
-      }
+      const r = S.byId.get(src.key) || null;
+      const title = r ? runName(r) : src.key;
+      const sub = r ? "Run in " + r.project : "Run";
+      const t = r ? r.tokens : null;
       const close = el("button", "dclose dfoc", "×");
       close.setAttribute("type", "button");
       close.setAttribute("aria-label", "Close");
@@ -114,26 +97,6 @@
       if (!t) { out.append(el("div", "dsec dmu", "No token usage recorded.")); return out; }
       add(out, add(el("div", "dtot"), el("span", "dbig", fmtTokens(t.total) + " tokens"),
         el("span", "dmu", fmtInt(t.total) + " in total")), dlgCounters(t), dlgFacts(t));
-      if (x) {
-        add(out, el("div", "dsh", "Recent"), dlgWindow("Last 7 days", x.tokens_7d, "dw:7d"), dlgWindow("Last 24 hours", x.tokens_24h, "dw:24h"));
-        if (x.tokens_1h) out.append(dlgWindow("Last hour", x.tokens_1h, "dw:1h"));      // absent from an older server
-        if (x.panes && x.panes.total > 0) {             // interactive sessions, already in the figures above
-          out.append(keyed(el("div", "dpanes", "Interactive (Terminal panes and other Claude Code sessions in this repo): "
-            + fmtTokens(x.panes.total) + " · "
-            + fmtTokens(x.panes_7d ? x.panes_7d.total : 0) + " in the last 7 days"), "dw:panes"));
-        }
-        if (x.alerts.length) {
-          out.append(el("div", "dsh", "Alerts"));
-          x.alerts.forEach((a, i) => {
-            out.append(add(keyed(el("div", "dalert"), "da:" + i), el("div", "dak", ALERT_CHIP[a.kind]), el("div", "dat", a.text),
-              el("div", "dmu", ALERT_ADVICE[a.kind])));
-          });
-        }
-        if (x.audit) {
-          out.append(el("div", "dsh", "Token audit"));
-          auditLines(x.audit).forEach((line, i) => out.append(keyed(el("div", "daudit", line), "dau:" + i)));
-        }
-      }
       return out;
     }
     // ---- the Terminal tab's plans dialog (S.dlg.src = {kind: "plans", key: project, name: the repo's name, plan: the
@@ -218,7 +181,7 @@
           out.append(keyed(el("div", "dsec dmu", gs.status === "missing" ? "No wave graph yet (beacon writes graph.json): its tasks in one column."
             : "The wave graph could not be shown (" + words(gs.status) + "): its tasks in one column."), "dnog"));
         }
-        out.append(add(keyed(el("div", "dboard"), "dboard:" + plan.id), ...planBoard(plan, g, null)));
+        out.append(add(keyed(el("div", "dboard"), "dboard:" + plan.id), ...planBoard(plan, g)));
         return out;
       }
       D.panel.setAttribute("aria-label", src.name + " · Plans");

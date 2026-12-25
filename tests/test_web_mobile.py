@@ -113,7 +113,7 @@ TOUCH = "(max-width: 600px), (pointer: coarse)"
 def small_font_selectors():
     """Every selector of the board's other sheets whose text is under 14 px (the status icons' glyphs aside)."""
     out = []
-    for f in ["board.css", "eureka_tab.css", "shell.css"]:
+    for f in ["board.css", "shell.css"]:
         for q, r in css_blocks(read(f)):
             sel, body = r.split("{", 1)
             if q is None and re.search(r"font(-size)?:\s*(?:bold |600 )?(1[0-3]|[0-9])(\.\d+)?px", body):
@@ -262,20 +262,19 @@ class KeyBar(unittest.TestCase):
         self.assertEqual(out["kinds"], [True, 0])                         # resize only: a scroll listener would fight Ve's
 
     def test_keybar_ios_keyboard_scrolls_eureka_bars(self):
-        """Review F1: the Eureka tab keeps its cards outside S.panes; its key bars must scroll too."""
-        from test_web_eureka_tab import EJS
+        """Review F1: the Eureka page keeps its cards outside S.panes; its key bars must scroll too."""
+        from eureka_page_js import PJS
         VV = """
           const ls = {resize: [], scroll: []};
           const vv = {height: 844, addEventListener: (k, fn) => ls[k].push(fn)};
           const kb = (t, bar) => { bar.byClass("tktext")[0].focus(); t.doc.scrolled.length = 0;
             vv.height = 420; for (const fn of ls.resize) fn({}); return t.doc.scrolled.slice(); };
         """
-        eu = run_node(EJS + VV + """
-          const t = await boot([ROWS.shared, ROWS.p2], {win: {visualViewport: vv}});
-          await t.go("#/eureka"); await t.openAll();
-          const bars = t.page().byClass("tkeys");
+        eu = run_node(PJS + VV + """
+          const t = await boot([ROWS.shared, ROWS.p2], null, {vv});
+          const bars = t.host.byClass("tkeys");
           const one = kb(t, bars[1]);
-          await t.go("#/terminal");                       // the tab left: its cards are gone, nothing scrolls
+          t.page.unmount(); await H.settle();             // the page left: its cards are gone, nothing scrolls
           return {bars: bars.length, one, after: kb(t, bars[1])};
         """)
         self.assertEqual(eu, {"bars": 2, "one": ["DIV"], "after": []})
@@ -328,14 +327,14 @@ class Layout(unittest.TestCase):
         self.assertEqual(top, ["body{padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}",
                                ".tkeys{display:none}"])
         self.assertEqual({q for q, _ in css_blocks(css)}, {None, NARROW, TOUCH})
-        for f in ["board.css", "eureka_tab.css", "shell.css"]:   # the phone rules only in mobile.css
+        for f in ["board.css", "shell.css"]:   # the phone rules only in mobile.css
             self.assertNotIn("600px", read(f), f)
         self.assertIsNone(re.search(r"@import|url\(|https?://|expression\(", css))
 
     def test_layout_fits_the_width(self):
         n = rules(read("mobile.css"), NARROW)
         self.assertIn("min-width:0", n["body"])                            # board.css: min-width 800px
-        for sel in [".page", ".dash"]:
+        for sel in [".page"]:
             self.assertIn("grid-template-columns:minmax(0,1fr)", n[sel], sel)
         self.assertIn("width:100%", n[".filter"])
         # every fixed width over 390 px in the narrow rules is a max (none here)
@@ -353,7 +352,7 @@ class Layout(unittest.TestCase):
 
     def test_layout_tap_targets_and_text_sizes(self):
         n = rules(read("mobile.css"), NARROW)
-        for sel in [".tb", ".tplus", ".tcopy", ".ctlb", ".pg", ".rl", ".trepo", ".side a", ".hbtn", ".hsel", ".filter", ".tx", ".tdel"]:
+        for sel in [".tb", ".tplus", ".tcopy", ".ctlb", ".rl", ".trepo", ".hbtn", ".hsel", ".filter", ".tx", ".tdel"]:
             self.assertRegex(n[sel], r"min-height:4\dpx", sel)
         for sel in small_font_selectors():                                 # every small text of the board: 14 px+
             sizes = [int(x) for x in re.findall(r"font(?:-size)?:(\d+)px", n.get(sel, ""))]

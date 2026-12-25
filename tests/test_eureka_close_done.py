@@ -489,6 +489,7 @@ class RealHosts(FakeMixin, ServerBase):
 
     def setUp(self):
         super().setUp()
+        (self.home / "graph-server.pid").write_text(f"{os.getpid()}\n")       # the board runs in this process
         self.fake_setup()
 
     def test_close_then_a_fresh_conversation(self):

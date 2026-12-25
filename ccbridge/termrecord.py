@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """The intended-running record of the Terminal panes (task t1210-165853; tmux-continuum's save): which panes should
 be running, read by `termrestore` after a Mac restart. `<home>/term/intended.json` {"<key>#<pane>": {"key", "repo",
-"pane", "at", "watch"}}, written under `intended.lock` (atomic `jobs.write_json`).
+"pane", "at", "watch", "unwatched"}}, written under `intended.lock` (atomic `jobs.write_json`).
 
 - Added by every `termsess.start` that leaves a host running (`note("add")`): the page's Start / Restart, the
   auto-start when a repo is opened, a rules / context restart, `repo rename`'s restart, a restore; never a Eureka
@@ -11,21 +11,28 @@ be running, read by `termrestore` after a Mac restart. `<home>/term/intended.jso
   (`drop_repo`, once the folder moved) and `repo forget`. `repo rename` moves its entries (`move`).
 - Left by a rules restart (stop + start) and by a host that dies (shutdown signal, crash, power loss).
 - `seed()` (board start) adds the panes running then; `save_watch()` keeps each Claude pane's "watch armed" flag
-  (no process is left to scan after a crash). Every writer here never raises.
+  (no process is left to scan after a crash) and `unwatched`: since when, as sampled, no watch of it runs while a task
+  of its own has ended or waits for it (`termwait.no_watch` shows it). Every writer here never raises.
+  `start_sampling()`: its own thread, so a held, waiting or switched off restore never stops the samples.
 - `catch_up()`: the first message of a pane the Mac's restart ended, for the restore (`termrestore._claude`) and the
   page's Start before it (`page_catch_up`); owed until a start succeeded (`start_owing`). Standard library only."""
 import json
 import os
+import re
 import stat
 import sys
+import threading
 import time
+from pathlib import Path
 
 from . import config
 
 NAME, LOCK = "intended.json", "intended.lock"
 LEFT_MAX = 4096                     # bytes of a `rearm.json` that are read: ccbridge writes about 100
+ID, IDS_MAX = re.compile(r"t\d{4}-\d{6}(?:-[a-z0-9-]{1,80})?"), 12      # the ids a first message may name
 OVERVIEW = "ov"                     # = eureka_ids.OVERVIEW: recorded and restored like a Claude pane
-_now = time.time
+SAVE_S = 120.0                      # seconds between two samples of `save_watch`
+_now, _sleep = time.time, time.sleep
 
 
 def _warn(what, e):
@@ -165,9 +172,10 @@ def seed():
 
 
 def save_watch():
-    """Record, for each running Claude pane, whether its `ccbridge watch` is armed (read after a crash)."""
-    from . import termscan, termsess
-    rec, flags = read_record(), {}
+    """Record, for each running Claude pane, whether its `ccbridge watch` is armed (read after a crash), and since when
+    its own ended or waiting task has nobody watching (`unwatched`; what cannot be read changes nothing)."""
+    from . import termscan, termsess, termwait
+    rec, flags, bare = read_record(), {}, {}
     with termscan.one_table():
         for k, e in rec.items():
             d = termsess.pane_path(e["key"], e["pane"])
@@ -177,23 +185,90 @@ def save_watch():
                 got = termscan.scan(d)
                 if got is not None:
                     flags[k] = bool(got["watch"])
-    if any(rec[k].get("watch") != f for k, f in flags.items()):
-        _edit(lambda r: [r[k].__setitem__("watch", f) for k, f in flags.items() if k in r])
+                    if termsess.kind(e["pane"]) == "claude":
+                        bare[k] = d if termscan.armed(d) is False else None
+    try:
+        waits = termwait.waiting_work([d for d in bare.values() if d])
+    except Exception as e:  # noqa: BLE001 - unknown: `unwatched` stays as it is
+        _warn("waiting work", e)
+        bare, waits = {}, {}
+
+    def edit(r):
+        for k, f in flags.items():
+            if k in r:
+                r[k]["watch"] = f
+        for k, d in bare.items():
+            if k in r and waits.get(d):
+                r[k].setdefault("unwatched", _now())
+            elif k in r:
+                r[k].pop("unwatched", None)
+    after = {k: dict(e) for k, e in rec.items()}
+    edit(after)
+    if after != rec:
+        _edit(edit)
+
+
+def _sample():
+    while True:
+        try:
+            save_watch()
+        except Exception as e:  # noqa: BLE001 - the next sample tries again
+            _warn("save", e)
+        _sleep(SAVE_S)
+
+
+def start_sampling():
+    """`save_watch` now and every `SAVE_S`, in a daemon thread of the board server. Before a boot's restore too: a pane
+    that does not run is left as recorded, and a running one is never restored, so the restore reads the same flags."""
+    th = threading.Thread(target=_sample, name="termrecord", daemon=True)
+    th.start()
+    return th
+
+
+def open_work(d):
+    """-> [open task or plan] of the orchestrator identity of pane dir `d` (`<repo>/p<N>`, `orch_ident.pane_of_dir`),
+    by the owner `ccbridge orch list` lists it under (`orch_aware.owner_of`); [] when it cannot tell."""
+    try:
+        from . import orch_aware, orch_ident, tasks, watch_round
+        hit = orch_ident.pane_of_dir(d)
+        if not hit or hit[0] == orch_ident.UNKNOWN:
+            return []
+        with watch_round.one():         # one `ps`; store on: all documents in one answer
+            return [t for t in tasks.all_tasks() if orch_aware.owner_of(t) == hit[0] and t.status() not in tasks.FINAL]
+    except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the start goes on
+        _warn("owners", e)
+        return []
 
 
 def owns_open(d):
-    """Does the orchestrator identity of pane dir `d` (`<repo>/p<N>`, `orch_ident.pane_of_dir`) own an open task or
-    plan, by the owner `ccbridge orch list` lists it under (`orch_aware.owner_of`)? False when it cannot tell."""
+    """Does the pane in dir `d` own an open task or plan? False when it cannot tell."""
+    return bool(open_work(d))
+
+
+def watch_args(d):
+    """The arguments " --plan ID --task ID ..." for what the pane in dir `d` owns open (a task of an own plan comes with the plan),
+    "" when nothing, more than `IDS_MAX`, or an id not of ccbridge's own form (`ID`): the watch then covers all."""
+    work = open_work(d) if d else []
+    plans = sorted(t.id for t in work if t.data.get("mode") == "plan")
+    alone = sorted(t.id for t in work if t.data.get("mode") != "plan" and t.data.get("plan") not in plans)
+    ids = [("--plan", i) for i in plans] + [("--task", i) for i in alone]
+    return "".join(f" {f} {i}" for f, i in ids) if len(ids) <= IDS_MAX and all(ID.fullmatch(i) for _f, i in ids) else ""
+
+
+def go_on(d=None, brief=False):
+    """What a pane ccbridge started again does next, in its first message: catch up, arm one watch over what it owns
+    (`watch_args`), continue; in a pause only look. `brief`: continue / only look, no catch up."""
+    from . import pause
     try:
-        from . import jobs, orch_aware, orch_ident, tasks
-        hit = orch_ident.pane_of_dir(d)
-        if not hit or hit[0] == orch_ident.UNKNOWN:
-            return False
-        with jobs.ps_snapshot():
-            return any(t.status() not in tasks.FINAL and orch_aware.owner_of(t) == hit[0] for t in tasks.all_tasks())
-    except Exception as e:  # noqa: BLE001 - owners unreadable: no wake-up message, the restore goes on
-        _warn("owners", e)
-        return False
+        halt = pause.peek(config.load())
+    except Exception as e:  # noqa: BLE001 - unknown: `tick` and every start ask the pause themselves
+        halt = _warn("pause", e)
+    look = "ccbridge is paused: only look, start and continue no work until the pause ends."
+    if brief:
+        return look if halt else "Continue where you were."
+    return (f"Run `ccbridge tick --wait 0` once to catch up, start one `ccbridge watch --once{watch_args(d and Path(d))}` "
+            f"in the background again (Bash run_in_background) as your rules say"
+            + (f". {look}" if halt else ", then continue where you were."))
 
 
 def _num(x):
@@ -255,8 +330,8 @@ def catch_up(d, pane, bt, watch):
         act, asked = termrestart._json(d / "activity.json"), termrestart._asked(d)
         armed = bool(watch) or watch_left(d)[0]
         mid = bool(act) and bool(termrestart._turn(act))
-        o = {"boot": bt, "armed": armed, "mid": mid, "asked": asked, "owns": not (armed or mid) and owns_open(d)}
-    return termrestore.first_message(pane, o["boot"], o["armed"], o["mid"], o["asked"], o["owns"]), o
+        o = {"boot": bt, "armed": armed, "mid": mid, "asked": asked, "owns": not armed and owns_open(d)}
+    return termrestore.first_message(pane, o["boot"], o["armed"], o["mid"], o["asked"], o["owns"], d), o
 
 
 def page_catch_up(key, pane):
@@ -278,7 +353,7 @@ def page_catch_up(key, pane):
         return None, {}
     asked = termrestart._asked(d) or _num(doc.get("asked"))
     armed = doc.get("armed") is not False           # False: a failed start left only the open question
-    return termrestart.rearm(pane, "by Ve, from the page", asked) if armed else None, {"armed": armed, "asked": asked}
+    return termrestart.rearm(pane, "by Ve, from the page", asked, d) if armed else None, {"armed": armed, "asked": asked}
 
 
 def start_owing(d, what, go):

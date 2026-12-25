@@ -15,8 +15,15 @@ paths:
   - "tests/test_watch_round_cost.py"
   - "tests/test_term_e2e.py"
   - "tests/test_plugin_checkouts.py"
+  - "docs/design/STORE.md"
+  - "tests/tools/store_bench.py"
+  - "tests/test_store_schema.py"
+  - "tests/test_next_step.py"
+  - "tests/test_model_bakeoff_runner.py"
+  - "ccbridge/web/plans.js"
 ---
 # Hot files (named or re-read many times per run)
 - `rg -n NAME FILE` first, then Read with offset/limit (<= 120 lines). Never re-Read a file you just Edited.
 - Keep the line numbers from the first `rg -n` and reuse them; do not re-Read to "check" an edit.
 - Run only `-k <keyword>` on these tests, with `| tail -n 20`. Send anything longer to a file and quote the path.
+- `docs/design/STORE.md`: `rg -n '^#' docs/design/STORE.md` once, then only the section you need.

@@ -7,7 +7,9 @@ fixture `store_db` gives a test a database of its own in it; a test that asks fo
 - Gone at the end: this file run as a script is the server's keeper: it starts the server and stops and removes it once the owner is
   gone, however that ended. If the keeper itself is killed the kernel ends the server, and the next run sweeps the folder.
 - Programs: PostgreSQL's own from the pinned image, copied once to ~/.cache/ccbridge/pg-<version>/ (`cli_store.install_programs`: Docker, once); the
-  client from requirements-store.txt beside it. No server possible: the tests that ask for one fail, they are not skipped."""
+  client from requirements-store.txt beside it. No server possible: the tests that ask for one fail, they are not skipped.
+- Containers (the copy above, store_bench.py's servers) carry our label and their owner's process. A new server or bench first removes
+  those whose owner is gone; a bench server also has a watcher (this file as a script) that removes it when the owner dies."""
 import contextlib
 import fcntl
 import glob
@@ -22,12 +24,15 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CACHE = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".cache", "ccbridge")       # not $HOME: the suite and its tests set another
 BASE = "/tmp"                           # not TMPDIR: every test process may have its own, and a socket's path is short
 RUNNERS = ("pytest", "py.test", "run_parallel.py", "run_suite.sh")
+OURS, OWNER = "ccbridge.test", "ccbridge.owner"        # the labels of a test's or a bench's container
+GRACE = 10.0                            # s a watcher goes on removing: a `docker run` under way when the owner died still ends
 
 
 @contextlib.contextmanager
@@ -47,7 +52,8 @@ def programs():
     if not os.path.isdir(d):
         os.makedirs(CACHE, exist_ok=True)
         with flock(d + ".lock"):
-            cli_store.install_programs(d)
+            with _labelled(cli_store):
+                cli_store.install_programs(d)
     return d
 
 
@@ -100,6 +106,110 @@ def alive(own):
     return st is not None and st[1] == own[1]
 
 
+# --- containers --------------------------------------------------------------------------------------------------------
+def _start_of(pid):
+    """When process `pid` started, as text; "" when it is gone, None when that cannot be told."""
+    if os.path.exists("/proc/self/stat"):
+        try:
+            with open(f"/proc/{pid}/stat", encoding="utf-8", errors="replace") as fh:
+                f = fh.read().rpartition(")")[2].split()
+            return "" if f[0] in "ZX" else f[19]
+        except (FileNotFoundError, ProcessLookupError):
+            return ""
+        except (OSError, IndexError):
+            return None
+    try:                                                # macOS
+        r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(pid)], env=dict(os.environ, LC_ALL="C", TZ="UTC0"),
+                           capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if r.returncode:
+        return "" if r.returncode == 1 and not (r.stdout.strip() or r.stderr.strip()) else None
+    state, _, start = r.stdout.strip().partition(" ")
+    return "" if state.startswith("Z") else start.strip() or None
+
+
+def _pids():
+    """The pid namespace: a pid of another one says nothing here."""
+    try:
+        return os.readlink("/proc/self/ns/pid")
+    except OSError:
+        return ""
+
+
+def owner_label():
+    """This process as `uid|pid namespace|pid|start`."""
+    return f"{os.getuid()}|{_pids()}|{os.getpid()}|{_start_of(os.getpid()) or ''}"
+
+
+def labels():
+    """The `docker run` arguments of a container of this process."""
+    return ["--label", OURS + "=1", "--label", f"{OWNER}={owner_label()}"]
+
+
+def owner_gone(label):
+    """True only when it is certain that the process of an `owner_label` is gone."""
+    f = label.split("|")
+    if len(f) != 4 or f[0] != str(os.getuid()) or f[1] != _pids() or not f[2].isdigit() or not int(f[2]) or not f[3]:
+        return False
+    now = _start_of(int(f[2]))
+    return now is not None and now != f[3]
+
+
+def _docker(*args):
+    try:
+        return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.TimeoutExpired):        # no Docker, or it does not answer
+        return None
+
+
+def sweep_containers():
+    """Remove the containers with our label whose owner is gone; no other one. -> the ids removed."""
+    r = _docker("ps", "-a", "--no-trunc", "--filter", f"label={OURS}=1", "--format",
+                '{{.ID}}\t{{.Label "%s"}}\t{{.Label "%s"}}' % (OURS, OWNER))
+    gone = []
+    for line in r.stdout.splitlines() if r and not r.returncode else []:
+        f = line.split("\t")
+        if len(f) == 3 and f[1] == "1" and owner_gone(f[2]):
+            rm = _docker("rm", "-f", "-v", f[0])
+            if rm and not rm.returncode:
+                gone.append(f[0])
+    return gone
+
+
+def watch_container(name):
+    """A detached process that removes container `name` once this process is gone. Kill it when the container is removed."""
+    keep_env = ("PATH", "HOME", "LANG", "XDG_RUNTIME_DIR", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_CERT_PATH",
+                "DOCKER_TLS_VERIFY")            # not the run's mark: what stops a job or a suite must not stop this one
+    return subprocess.Popen([sys.executable, os.path.abspath(__file__), "watch", name, owner_label(), str(GRACE)],
+                            env={k: os.environ[k] for k in keep_env if k in os.environ}, cwd="/", stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def _watch(name, own, grace):
+    if not own.rpartition("|")[2]:                      # no start time: it could never be told gone
+        return
+    while not owner_gone(own):
+        time.sleep(0.5)
+    end = time.monotonic() + grace
+    while True:
+        _docker("rm", "-f", "-v", name)
+        if time.monotonic() >= end:
+            return
+        time.sleep(1)
+
+
+@contextlib.contextmanager
+def _labelled(cli_store):
+    """`cli_store.install_programs`'s container gets our labels; its `--rm` ends it by itself."""
+    def run(argv, *a, **kw):
+        if argv[:2] == ["docker", "run"]:
+            argv = argv[:2] + labels() + argv[2:]
+        return subprocess.run(argv, *a, **kw)
+    with mock.patch.object(cli_store, "subprocess", types.SimpleNamespace(**dict(vars(subprocess), run=run))):
+        yield
+
+
 # --- the server --------------------------------------------------------------------------------------------------------
 def sweep():
     """Remove the folders whose run and keeper are both gone."""
@@ -124,6 +234,7 @@ def server(own=None, real_rules=False):
     d = f"{BASE}/ccb-pg-{os.getuid()}-{own[0]}-{own[1]}" if not real_rules else tempfile.mkdtemp(prefix="ccb-pgr-", dir=BASE)
     if not os.path.isdir(d):
         sweep()
+        sweep_containers()
     with contextlib.suppress(FileExistsError):
         os.mkdir(d, 0o700)
     st = os.lstat(d)
@@ -268,4 +379,7 @@ def keep(d, own, root, rules):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "watch":
+        _watch(sys.argv[2], sys.argv[3], float(sys.argv[4]))
+        sys.exit()
     keep(sys.argv[1], (int(sys.argv[2]), int(sys.argv[3])), sys.argv[4], sys.argv[5])

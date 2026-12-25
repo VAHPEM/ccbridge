@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from ccbridge import cli, cli_remote, cli_term, config, orchestrator, termauth, termdevice  # noqa: E402
+from ccbridge import boardproof, cli, cli_remote, cli_term, config, orchestrator, termauth, termdevice  # noqa: E402
 
 TS = "/opt/fake/tailscale"
 STATUS = json.dumps({"Self": {"DNSName": "mac.tail1234.ts.net.", "HostName": "mac"}})
@@ -27,6 +27,9 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         p = mock.patch.dict(os.environ, {"CCBRIDGE_HOME": str(self.tmp / "home")})
         p.start()
+        self.addCleanup(p.stop)
+        p = mock.patch.object(boardproof, "host", return_value="127.0.0.1")      # no board runs here
+        self.proof = p.start()
         self.addCleanup(p.stop)
         self.calls = []
         self.serve_status = '{"TCP": {"443": {"HTTPS": true}}, "Web": {"x:443": {"Handlers": {"/": ' \
@@ -172,6 +175,20 @@ class RemoteCli(Base):
         self.assertEqual(lines[run_line], f"running: {TS} serve --bg http://127.0.0.1:8765")
         self.assertIn(f"https://mac.tail1234.ts.net/#/terminal?k={termauth.read_secret()}", out)
 
+    def test_setup_gives_no_secret_when_another_account_holds_the_port(self):
+        """Also inside a session: a refusal publishes nothing and writes nothing."""
+        self.proof.side_effect = boardproof.NotOwn("Port 8765 is held by another account.")
+        for session in (False, True):
+            with self.subTest(session=session):
+                self.proof.reset_mock()
+                rc, out, err = self.cli("remote", "setup", "--port", "8765", session=session)
+                self.assertEqual((rc, out), (1, ""))
+                self.assertIn("held by another account", err)
+                self.assertIsNone(termauth.read_secret())
+                self.assertFalse(any("--bg" in c for c in self.calls))
+                self.assertFalse((self.tmp / "home" / "config.json").exists())
+                self.proof.assert_called_once_with(8765)
+
     def test_setup_enable_link_in_stdout(self):
         url = "https://login.tailscale.com/f/serve?node=n123"
         self.fake_serve = lambda argv, timeout=60, poll=0.2: (0, f"\nServe is not enabled.\n  {url}\n", "", url, False)
@@ -211,6 +228,7 @@ class RemoteCli(Base):
         self.assertFalse((self.tmp / "home" / "config.json").exists())
         self.assertFalse(any(c[1:3] == ["serve", "--bg"] for c in self.calls))
         self.assertIsNone(termauth.read_secret())
+        self.proof.assert_not_called()
 
     def test_setup_without_tailscale_prints_install_steps(self):
         rc, out, _ = self.cli("remote", "setup", tailscale=None)

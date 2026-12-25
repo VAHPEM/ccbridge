@@ -107,18 +107,22 @@ def has_branch(repo, branch):
 def create(repo, wt_path, branch, links, base=None, made=None):
     """`git worktree add -b branch wt_path <base or HEAD>`, then symlink the untracked `links` that exist in the
     main checkout (secrets, virtualenvs). -> (base_branch, base_commit, linked names); with `base` (a commit,
-    `task new --base`) base_commit is that commit. `made`: a list that gets the branch when this call made it, also
-    when git fails after that (a `post-checkout` hook), so an undo (`drop`) takes that and never an older branch."""
+    `task new --base`) base_commit is that commit. `made`: a list that gets the branch and the worktree's
+    path, each when this call made it, also when git fails after that (a `post-checkout` hook), so an undo (`drop`) takes back
+    those and never an older one: the path was free before (nothing there, no worktree registered) and has a worktree now."""
     base_branch, base_commit = current_branch(repo), head(repo)
     if base:
         base_commit = git(["rev-parse", "--verify", "-q", f"{base}^{{commit}}"], repo).stdout.strip()
     Path(wt_path).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     older = made is None or has_branch(repo, branch)
+    free = made is not None and not os.path.lexists(wt_path) and not _registered(repo, wt_path)
     try:
         git(["worktree", "add", "-b", branch, str(wt_path), base_commit if base else "HEAD"], repo)
     finally:
         if not older and has_branch(repo, branch):
             made.append(branch)
+        if free and _registered(repo, wt_path):
+            made.append(str(wt_path))
     return base_branch, base_commit, link(repo, wt_path, links)
 
 
@@ -216,24 +220,22 @@ def remove(repo, wt_path, branch):
     return out
 
 
-def drop(repo, wt_path, branch):
-    """Take back what a `create` that reported `branch` in `made` left: the branch, and the worktree at `wt_path` only when it is on
-    that branch. Anything else there (an older worktree, a folder: git made the branch, then found the path taken) stays.
+def drop(repo, wt_path, branch, made):
+    """Take back what a `create` reported in `made`: the worktree at `wt_path`, the branch. Anything else there (an older worktree, also one
+    on a branch of this name whose ref is gone; a folder: git made the branch, then found the path taken) stays.
     Never raises for git's refusal: it runs while the real error is on its way."""
-    if _worktree_branch(repo, wt_path) == f"refs/heads/{branch}":
+    if str(wt_path) in made:
         git(["worktree", "remove", "--force", str(wt_path)], repo, check=False)
-    git(["branch", "-D", branch], repo, check=False)     # -d refuses a base that is not merged
+    # -d refuses a base that is not merged; -D one an older worktree is on: its ref was gone before, so it goes again
+    if branch in made and git(["branch", "-D", branch], repo, check=False).returncode != 0:
+        git(["update-ref", "-d", f"refs/heads/{branch}"], repo, check=False)
 
 
-def _worktree_branch(repo, wt_path):
-    """The full ref the worktree of `repo` registered at `wt_path` is on; "" for none (detached, or no worktree there)."""
-    here = False
-    for line in git(["worktree", "list", "--porcelain"], repo, check=False).stdout.splitlines():
-        if line.startswith("worktree "):
-            here = os.path.realpath(line[9:]) == os.path.realpath(wt_path)
-        elif here and line.startswith("branch "):
-            return line[7:]
-    return ""
+def _registered(repo, wt_path):
+    """Whether `repo` has a worktree at `wt_path`, also one whose folder is gone."""
+    want = os.path.realpath(wt_path)
+    return any(line.startswith("worktree ") and os.path.realpath(line[9:]) == want
+               for line in git(["worktree", "list", "--porcelain"], repo, check=False).stdout.splitlines())
 
 
 def own_commits(repo, branch, base):

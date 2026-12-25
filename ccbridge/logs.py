@@ -262,10 +262,12 @@ def lint(message):
     return min(hits)[1] if hits else None
 
 
-def _line(at, repo, level, source, msg, by, kind=None):
+def _line(at, repo, level, source, msg, by, kind=None, about=None):
     doc = {"at": at, "repo": repo, "level": level, "source": source, "msg": msg, "by": by}
     if kind is not None:
         doc["kind"] = kind
+    if about is not None:
+        doc["about"] = about
     return (json.dumps(doc, ensure_ascii=False) + "\n").encode("utf-8", "replace")
 
 
@@ -304,8 +306,8 @@ def set_now(job, message):
         raise
 
 
-def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None, kind=None):
-    """One line of ccbridge's own (and, with store=off, of `ccbridge log`). LogError when refused.
+def write(message, repo=None, level="info", source="claude", cfg=None, by=None, now=None, kind=None, about=None):
+    """One line of ccbridge's own (and, with store=off, of `ccbridge log`; `about`: the id of the plan or task it names). LogError when refused.
     store=off: -> the day file's path, None for a line of a kind that nobody reads (nothing is written; `kind` None too).
     store=on: an event from ccbridge itself -> its id; `kind` None: `system`."""
     check(message, level, source, kind)
@@ -321,7 +323,7 @@ def write(message, repo=None, level="info", source="claude", cfg=None, by=None, 
     by = by if by is not None else writer()
     now = time.time() if now is None else now
     stamp = datetime.datetime.fromtimestamp(now).astimezone()
-    line = _line(stamp.isoformat(timespec="seconds"), repo, level, source, cut_message(message), by, kind)
+    line = _line(stamp.isoformat(timespec="seconds"), repo, level, source, cut_message(message), by, kind, about)
     base = _private_dir(root())
     with jobs.locked(base / ".lock"):
         if not _rate_ok(by, lim["log_max_per_min"], now):

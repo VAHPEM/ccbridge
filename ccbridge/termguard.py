@@ -126,10 +126,11 @@ def _linux_refusal(real):
     return None
 
 
-def path_refusal(real):
+def path_refusal(real, lies=None):
     """Why the folder at real path `real` may never be deleted, or None (no known-repo / task / job checks here).
     ccbridge's home is refused whole except a git repo strictly inside its own `scratch/`, not in `scratch/orchestrator`
-    or `scratch/eureka` (`scratch_repo`)."""
+    or `scratch/eureka` (`scratch_repo`). `lies`: where the folder is now, when `real` is the place it is to go back to
+    (`termback`): only its `.git` is looked for there."""
     home = _real("~")
     if same(real, os.sep) or inside(home, real):
         return f"{real} is / or the home folder or one of its parents"
@@ -142,18 +143,18 @@ def path_refusal(real):
     if why:
         return why
     for p, label in protected():  # a home entry lets go only of a repo inside ITS OWN scratch (review F1)
-        if related(real, p) and not (label == HOME_LABEL and not inside(p, real) and scratch_repo(real, p)):
+        if related(real, p) and not (label == HOME_LABEL and not inside(p, real) and scratch_repo(real, p, lies)):
             return f"{real} is, contains or lies inside {label} ({p})"
     return None
 
 
-def scratch_repo(real, home):
+def scratch_repo(real, home, lies=None):
     """`real` lies strictly inside `<home>/scratch` (`home`: one "ccbridge's home" entry of `protected()`), is not,
     holds and lies in none of `SCRATCH_OWN` (`scratch/orchestrator` pane notes, `scratch/eureka` Eureka notes), and
-    has its own `.git` (dir or file) at its top: then only that home entry lets it go; every other check applies."""
+    has its own `.git` (dir or file) at its top (looked for in `lies`, when that is given): then only that home entry lets it go; every other check applies."""
     real = _real(real)
     try:
-        st = os.lstat(os.path.join(real, ".git"))
+        st = os.lstat(os.path.join(lies or real, ".git"))
     except OSError:
         return False
     if not (stat.S_ISDIR(st.st_mode) or stat.S_ISREG(st.st_mode)):

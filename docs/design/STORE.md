@@ -250,6 +250,7 @@ A rename, delete, restart or handoff also writes an `events` row.
 | `/srv/stacks/postgres/dump/*.dump` | cli_store | a person | before each migration | - | newest 2 | file: the way back from a migration |
 | `~/.local/share/ccbridge/client-*/*`, `~/.cache/ccbridge/pg-*/*` | cli_store | store; the test suite | per version | 12M, 82M | for ever | file: programs (6.3, 6.4) |
 | `/run/user/<uid>/ccbridge-box/<job>/.credentials.json`, `<job>.lock`, `renew.lock` | box_login (the job's runner) | the worker in its box | a new login | 4k | the job; `renew.lock` till the next boot | file: in memory, the login's copy without what renews it (section 3) |
+| `/run/user/<uid>/ccbridge-jobs/<job>.<random>` | jobunit (the starter) | the job's unit, which removes it as it starts | per job with `job_units` on | 4k | a moment; after a killed starter until the next start 10 min later | file: a start's environment, 0600, in memory |
 | `H/lab/<job>/mcp.sock`, `jobs/<id>/lab.log`, `jobs/<id>/downloads/*` | labside (the job's runner), the lab side | the worker's relay; a person | per `--mast` / `--allow-labhand` job | - | the socket: the job; else as the job's folder | file: a socket, a log, files from a VM |
 | `<Trash>/*` | termdelete, termforget | the desktop | per delete | - | the user's | file: the user's Trash |
 | `<repo>/*` | worktree, harness, termproject | git, Claude Code | per task | - | the repo's | file: the user's checkout |
@@ -264,7 +265,7 @@ Modules that call a write function but own no row above (helpers used by the own
 `proctree`, `cli_repo`, `untrusted`.
 Names in the code that are no state of ccbridge: `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude.json`, `settings.json`,
 `settings.local.json`, `SUMMARY.md`, `_demo.sh`, `rules.md`, `tokens.md`, `eureka.md`, `overview.md`, `handoff.md`, `index.html`,
-`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`,
+`map.json` (`web/`, the Map's drawing), `requirements-store.txt`, `CLAUDE.local.md`, `addon-fit.js`, `xterm.js`, `xterm.css`, `__init__.py`, `__main__.py`, `termask.py`, `termhook.py`, `ext.py`, `jobkill.py`, `jobunit.py`,
 `ledgerio.py`, `mergeq*.py`, `orch_base.py`, `orch_finish.py`, `orch_merge.py`, `orch_trailers.py`, `proctree.py`, `pty*.py`,
 `resources.py`, `tasks.py`, `term*.py`, `termauth.py`, `untrusted.py`, `webterm*.py`, `worker_sandbox.py`, `worktree.py`,
 `launchlog.py`, `_test.py`, `box_seal.py`, `seal.py`, `lab_relay.py`, `keybindings.json` (Claude Code's), `direct_url.json` (pip's), `docker.sock`.
@@ -809,7 +810,7 @@ abstract socket outside (X11, multipathd), no signal to a process outside. A ker
 |---|---|
 | passwords `H/store/<role>.pass` (0600 in a 0700 folder; never in an environment variable, argument or `config.json`), the server's socket `/srv/stacks/postgres/run/` (no TCP port exists), `H/spool/`, other tasks | not there |
 | Docker (`docker` group) and libvirt (`libvirt` group: a VM may mount the host's disk): both as good as root | not there; a job with the hold `docker` or `libvirt` gets that one socket (see the holes) |
-| the user's bus (`systemd-run --user` starts a program outside), ssh and gpg agents, `~/.ssh`, tokens in `~/.config` | not there |
+| the user's bus (`systemd-run --user` starts a program outside; with the box off a worker reaches it, and so can start and stop units, other jobs' too: `job_units`), ssh and gpg agents, `~/.ssh`, tokens in `~/.config` | not there |
 | `{tools}`, read-only | the ccbridge checkout in use, the client's folder (6.3), beacon, `~/venvs`, `~/.local/bin`, `~/.local/lib` (packages of `pip install --user`: pytest here), `~/.local/share/claude`, `~/.local/share/uv`, `~/.cache/ccbridge`, `~/.gitconfig`, `H/review_check/`, the reviews of its task, `H/lab/<job>/`; a review: the tree under review (below); more by config `box_tools` |
 | the repository's `.git` and a worktree's `.git` file | read-only: `hooks/`, `config` and `commondir` run or steer code in the orchestrator's git later. `git status`, `diff`, `log` work; `add`, `commit`, `stash` do not: the orchestrator commits |
 | start files (`~/.bashrc`, `~/.profile`), caches (`uv`, `pip`) | the box has an empty home of its own: what is written there is gone at its end. The caches are read through a throw-away layer (`--tmp-overlay`, bwrap 0.11; an older one: read-only) |

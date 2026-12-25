@@ -12,8 +12,8 @@ import subprocess
 import sys
 import time
 
-from . import (billing, box, config, jobkill, jobs, jobtokens, jobversion, leanstart, localmodel, proctree, stream, traceon,
-               worker_sandbox)
+from . import (billing, box, config, jobkill, jobs, jobtokens, jobunit, jobversion, leanstart, localmodel, proctree, stream,
+               traceon, worker_sandbox)
 from .contract import CONTRACT, job_contract
 from .ledgerio import PANE_VARS
 from .termlaunch import API_KEYS, SESSION_MARKERS
@@ -411,7 +411,7 @@ def main(job_dir):
     signal.signal(signal.SIGTERM, forward)
     signal.signal(signal.SIGINT, forward)
     job.update(status="running", runner_pid=os.getpid(), started=jobs.now_iso(), started_ts=time.time(),
-               kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began())
+               kill_tag=state["tag"], **jobkill.adopter(), **jobkill.began(), **jobunit.fields(job.id))
     try:
         meta = localmodel.prepare(cfg, meta)    # `--model local`: refused here, before any child
         if stop_requested(job) or state.get("stop"):     # stopped before its child started: never start it

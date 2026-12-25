@@ -42,7 +42,7 @@ import os
 import threading
 import time
 
-from . import bootinfo, jobstray, proctree
+from . import bootinfo, jobstray, jobunit, proctree
 
 WATCH_EVERY = 3.0
 LOOKS = 20                       # a sweep's looks, at most
@@ -246,7 +246,7 @@ def sweep(job, seen=None, roots=(), why="job ended"):
 
             def look(t):
                 shown.append(True)                      # a `ps` that worked: it names every owed one still there
-                out = find(t, tag, {**seen, **owed}, roots, spare)
+                out = find(t, tag, {**seen, **owed}, roots, spare) | jobunit.left_behind(job.meta, t)
                 named.update({p: proctree._start(t[p]) for p in out if p in t})
                 return out
             got = [k for k in proctree.kill_found(look) if k[:2] not in dead]

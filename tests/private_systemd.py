@@ -1,11 +1,13 @@
 # -*- coding: utf-8 -*-
 """A `systemd --user` of the test's own, for tests that start units: no job's unit ever reaches the real one. It has a home, a runtime
 folder and a few empty targets instead of the machine's units. The one thing asked of the real user manager is a transient scope,
-`ccbtest-<pid>-<n>.scope`, with a delegated control group for the instance: systemd removes it with its last process."""
+`ccbtest-<pid>-<n>.scope`, with a delegated control group for the instance: systemd removes it with its last process. A start that ends before answering is retried for up to a minute, since the account's inotify instances may all be in use by other tests."""
 import contextlib
+import ctypes
 import itertools
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -18,6 +20,7 @@ TARGETS = ("basic", "shutdown", "sockets", "timers", "paths")
 
 
 COUNT = itertools.count(1)
+LIBC = ctypes.CDLL(None)
 
 
 def _real_env():
@@ -40,22 +43,43 @@ def why_not():
     return "" if p.returncode == 0 else "no user manager: " + (p.stdout + p.stderr).strip()
 
 
+def _die_with_starter():
+    """In the child, before the exec: SIGKILL once the starting thread ends, however it ends (1 is PR_SET_PDEATHSIG)."""
+    LIBC.prctl(1, signal.SIGKILL)
+
+
+def _inotify_limit():
+    try: return Path("/proc/sys/fs/inotify/max_user_instances").read_text().strip()
+    except OSError: return "?"
+
+
 class Manager:
     def __init__(self, tmp):
         self.tmp = tmp
         self.home, units = tmp / "sdhome", tmp / "units"
-        # not below `tmp`: a socket's path has room for 108 characters, and a suite run in parts has long folders
-        self.run = Path(tempfile.mkdtemp(prefix="ccbtest-", dir=f"/run/user/{os.getuid()}"))
         for d in (self.home, units, tmp / "gen"):
             d.mkdir(mode=0o700)
         for t in TARGETS:
             (units / f"{t}.target").write_text("[Unit]\nDescription=test\nDefaultDependencies=no\n")
         self.log = tmp / "systemd.log"
-        self.scope = f"ccbtest-{os.getpid()}-{next(COUNT)}.scope"
         self.group = ""
+        # not below `tmp`: a socket's path has room for 108 characters, and a suite run in parts has long folders
         # the same variables point ccbridge at this instance
-        self.env = {"XDG_RUNTIME_DIR": str(self.run), "CCBRIDGE_SYSTEMCTL": "/usr/bin/systemctl",
-                    "CCBRIDGE_SYSTEMD_RUN": "/usr/bin/systemd-run"}
+        deadline, ok = time.monotonic() + 60, False
+        while time.monotonic() < deadline:
+            self.run = Path(tempfile.mkdtemp(prefix="ccbtest-", dir=f"/run/user/{os.getuid()}"))
+            self.scope = f"ccbtest-{os.getpid()}-{next(COUNT)}.scope"
+            self.env = {"XDG_RUNTIME_DIR": str(self.run), "CCBRIDGE_SYSTEMCTL": "/usr/bin/systemctl", "CCBRIDGE_SYSTEMD_RUN": "/usr/bin/systemd-run"}
+            if self._start_once(units, tmp):
+                ok = True
+                break
+            self.close()
+            time.sleep(0.5)
+        if not ok: self._fail()
+        self.group = self._group()
+
+    def _start_once(self, units, tmp):
+        """One start: True when it answers, False when it ends first. A running but silent instance gets 20 s."""
         env = {"PATH": os.defpath, "HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.run), "SYSTEMD_UNIT_PATH": str(units),
                "SYSTEMD_ENVIRONMENT_GENERATOR_PATH": str(tmp / "gen"), "SYSTEMD_GENERATOR_PATH": str(tmp / "gen"),
                "SYSTEMD_LOG_TARGET": "console", "SYSTEMD_LOG_LEVEL": "debug"}
@@ -64,14 +88,18 @@ class Manager:
             self.p = subprocess.Popen(["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--collect", "--property=Delegate=yes",
                                        f"--unit={self.scope}", "--", "/usr/bin/env", "-i", *(f"{k}={v}" for k, v in env.items()),
                                        PROGRAM, "--user", "--unit=basic.target"], env=_real_env(), stdin=subprocess.DEVNULL,
-                                      stdout=log, stderr=log, start_new_session=True)
+                                      stdout=log, stderr=log, start_new_session=True, preexec_fn=_die_with_starter)
         end = time.monotonic() + 20
         while self.ctl("show", "-p", "Version").returncode:
-            if self.p.poll() is not None or time.monotonic() > end:
-                self.close()
-                raise RuntimeError("the private systemd did not start: " + self.log.read_text(errors="replace")[-1500:])
+            if self.p.poll() is not None:
+                return False
+            if time.monotonic() > end:
+                self.close(); self._fail()
             time.sleep(0.05)
-        self.group = self._group()
+        return True
+
+    def _fail(self):
+        raise RuntimeError(f"the private systemd did not start (exit code {self.p.returncode}, max_user_instances={_inotify_limit()}): " + self.log.read_text(errors="replace")[-1500:])
 
     def _group(self):
         """The scope's own folder, "" while the instance is not in it."""

@@ -2035,6 +2035,15 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
 
+## A clean-up that must outlive its job cannot run in the job's unit (26 Dec 2026)
+- **Trap:** a hard kill of a job's systemd unit takes every process in it along, also the one that was to remove the job's containers.
+- **Now:** the server of the broker of `ccbridge test` gets a scope of its own.
+- **Rule:** what cleans up after a job runs outside the job's unit; test it by killing the whole unit.
+
+## A test id with a space cannot be run again alone (26 Dec 2026)
+- **Trap:** a reader of pytest's `FAILED` lines that stops at the first space cuts an id like `x[unit stopped]`, and the re-run finds no test (the merge queue's did, 26 Dec 2026).
+- **Rule:** parameter values with spaces get `ids=` without any.
+
 ## A broker's socket in the box, and its server's data (2026-12-25)
 - **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed
   the folder and could have put its own socket at the old path. **Now:** the folder is the mount, read-only, and its parent is one, too.

@@ -1122,14 +1122,14 @@ named in config `test_env`. The setup is two files of the repository, always tak
 `tests/container/Dockerfile`, and `tests/container/env.json`:
 
 ```json
-{"command": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider"], "default": ["tests"],
+{"command": ["env"], "default": ["python", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
  "inputs": ["pyproject.toml", "third_party"], "new": [".json"], "memory": "4g", "cpus": 4, "timeout": 1800}
 ```
 
 | key | meaning |
 |---|---|
-| `command` | the test command; the only key that must be there |
-| `default` | its arguments when none follow `--` |
+| `command` | what the words after `--` are appended to; the only key that must be there. Keep `["env"]`: a worker and `review apply` give a whole command there |
+| `default` | what is appended when nothing follows `--` |
 | `inputs` | files and folders the image's build sees besides the Dockerfile; relative, without `..` |
 | `new` | more endings of files not yet in git that go in (source files always do); never a secret's |
 | `memory` / `cpus` / `timeout` | limits; the defaults are `4g`, `4`, `1800` seconds |
@@ -1160,8 +1160,9 @@ and the exit code back.
 - Of a long output come the first 1 MB and the last 4 MB, with a line between them that says how much was cut.
 - When the job ends or is stopped or paused, its container is gone. The same when the client is killed.
 - Not for jobs with `--mast`, `--allow-labhand` or `--untrusted`.
+- A task's worker and reviewer that may use it are told so, in one sentence; the text of every other session is as without it.
 
-**A verify command** may be `ccbridge test -- tests/test_x.py`: it works in the verify lint, `problem add --verify`, `propose`, a worker's own
+**A verify command** may be `ccbridge test -- python -m pytest -q tests/test_x.py`: it works in the verify lint, `problem add --verify`, `propose`, a worker's own
 `propose_done` and the merge suite. A missing image is built before a check that ccbridge starts, so the build does not count. Name a subset of tests that fits
 `verify_timeout` (100 s), or give the task a longer one. A task that changes `inputs` or `tests/container/` is checked with main's setup until
 it is merged: read the change, then run `ccbridge test --repo DIR --env-from-tree` yourself.

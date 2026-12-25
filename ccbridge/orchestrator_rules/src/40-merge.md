@@ -24,6 +24,7 @@ step: merge
 - Let the worker bring current main into its branch right before the merge, with a real `git merge`; copied files do not count.
 - With the merge queue on, run `ccbridge merge enqueue <task>`. It tests the whole suite on main plus the change and moves main only to a tested tree. Wait for `merge_done`; never search `git log` for the task.
 - With the queue off, run the whole suite once yourself on the merged result, in the background and serially, and note the commit before and after; if main moved, the run does not count. Then run `ccbridge task finish <task>`, one task at a time.
+- Queue off, repository in `test_env`: the whole suite is `ccbridge test --repo <worktree>`. For a task changing `tests/container/` or `inputs`, read the change, then add `--env-from-tree`.
 - Use `task finish --no-queue --why "..."` only when the queue itself is unusable, after the same suite run.
 - Finish a read-only task with `--no-commit`. If the output names a kept `.beacon-bak` file, compare it with the original before you delete it.
 

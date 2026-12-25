@@ -60,7 +60,9 @@ class TestJobSurvivesPane(RestartBase):
             return {"argv": ["/bin/sh", "-c", f"{start} & exec /bin/cat"], "cwd": repo,
                     "env": dict(os.environ, PYTHONPATH=str(ROOT), CLAUDECODE="1", TERM="xterm")}
         self.assertEqual(termsess.start(self.key, str(self.repo), 1, command=cmd), "running")
-        self.assertTrue(wait_until((self.tmp / "worker.json").exists, timeout=60), job.p("runner.log").read_text())
+        # the worker may be through before its runner has noted its pid
+        self.assertTrue(wait_until(lambda: (self.tmp / "worker.json").exists() and job.child_pid, timeout=60),
+                        job.p("runner.log").read_text())
         return termsess.pane_path(self.key, 1), job
 
     def finishes(self, job):

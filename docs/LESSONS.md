@@ -36,6 +36,27 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
 - **Trap: a "load flake" that was a real fault (25 Dec).** A listener closed while its own thread waits in `accept()`: the
   thread goes by the descriptor's number, so it takes the connections of the next socket that gets it. **Rule:** `shutdown`,
   join the thread, then `close` (`tests/tools/model_bakeoff/relay.py`; the moment forced: `tests/test_load_robust_relay.py`).
+- **Trap: another program's mount goes while bwrap starts (25 Dec).** bwrap takes over every mount under `/` one by one; Docker
+  makes and drops a `/tmp/containerd-mount<n>` per container, and bwrap ends: `Unable to apply mount flags ... Invalid
+  argument`. Not only a test: `req bg start` was refused and a box did not stand (10 of 1,257 starts beside 355 containers).
+  **Now:** both sandboxes say when they stand; a start that ended before that is made again (`reqbg_bwrap.STARTS`), one that
+  has begun never (`tests/test_load_robust_mount.py`). The log keeps the failed start's words, then a line that it was made again.
+- **Trap: a last step of one's own in front of the program (its review).** Python in place of bwrap's exec: SIGPIPE at a sign nobody
+  read any more, no `/bin/sh` for a script without `#!`, `LC_CTYPE` rewritten; and a program that ended between the look at
+  the pipe and the look at the process counted as "never began". **Rule:** compare with what C's `execvp` did; once a
+  process has ended, read its pipe once more.
+- **Trap: a stop by the clock (`signal.alarm(4)`), a mark that counts for 1 s, a 10 s socket limit in a stand-in.** All are guesses
+  at how fast the machine is (batch b202). **Rule:** stop at the moment meant (`stop_when` in
+  `tests/test_model_bakeoff_runner.py`), hold the clock still when age is what is tested, and show the child's error output.
+- **Trap: a sign that is given before what the test then uses.** The worker's file is there, the runner's `child.pid` not yet; a
+  state file rewritten by `write_text` is empty for a moment; a detached child still has its starter as parent. **Rule:** wait
+  for the very thing you use, rewrite with `write_json`, let a detached script begin once its starter is gone.
+- **Trap: a test kills two processes of which one ends with the other** (a pane's host and its child, a runner and its child):
+  under load the second is gone before its kill, `ProcessLookupError` (batch b206). **Rule:** first kill the one that must die
+  uncleanly, and let only the other be gone already.
+- **Trap: a bound for a hang that the work itself reaches.** 57 to 80 cases one after the other, each with several `ps`, took 11 to
+  40 s per pane at a load of 60, a whole test 115 s and more at 100; the bound is 120 s. **Rule:** cases that do not depend on
+  each other run side by side (`cases` in `tests/test_load_robust_gate.py`), the bound stays.
 - **Trap: a gate that read a failed `ps` as "no pane above".** Under load `ps` may fail or be late. **Rule:** in a gate unknown
   is not "none": refuse and say so (`orch_base.perhaps_above`, `tests/test_load_robust_gate.py`). A long-lived process
   never keeps the unsure answer: `watch` asks again each round.
@@ -185,6 +206,11 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   the suite. So a command typed in a terminal window opened during the run still fails a test. What
   the user made is one line at the end; what the suite made, or nobody can tell, fails one test, once
   (`term_guard.Watch`, `tests/test_suite_guard_owner.py`).
+- **Showed up:** 25 Dec: a chat of the desktop app opened a pane during two runs, both red. Its maker is a child of Desktop
+  Commander, a node server older than the suite, which the guard did not know: it runs what others ask.
+- **Rule:** ask the kernel who can ask it. It counts only while the other end of its stdin is held by the Claude app above it
+  and by no other process, and it listens nowhere (`term_guard.asked_by_claude_only`, `tests/test_term_guard_app.py`). Still
+  blamed: an app or server started during the run, a suite run below that server, macOS (no `/proc`).
 - **Showed up:** a real Eureka pane (pane 7) that another orchestrator's REQ started during a targeted verify tripped
   the L1 guard (19 teardown errors "new entries in the real ~/.ccbridge/term"). Re-run when it settles.
 

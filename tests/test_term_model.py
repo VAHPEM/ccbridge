@@ -2,6 +2,7 @@
 """A pane's model / effort: a change in a running pane offers a restart that continues the conversation
 (`model_apply_now`), and the pane shows what the running session was started with (`model_shown`). Page tests on the
 webterm harness; server tests on a temp home with fake panes."""
+import contextlib
 import json
 import os
 import signal
@@ -227,8 +228,9 @@ class ModelServer(V2Base):
         self.post("/api/term/start", start)
         d = termsess.pane_path(self.key, 2)
         st = json.loads((d / "state.json").read_text())
-        for pid in (st["host_pid"], st["child_pid"]):                              # the host dies uncleanly
-            os.kill(pid, signal.SIGKILL)
+        os.kill(st["host_pid"], signal.SIGKILL)                                    # the host dies uncleanly
+        with contextlib.suppress(ProcessLookupError):                              # its end may have ended the child already
+            os.kill(st["child_pid"], signal.SIGKILL)
         self.assertTrue(wait_until(lambda: not alive(st["host_pid"])))
         self.assertEqual(self.choice(2), ("fable", "max"))
         self.post("/api/term/start", start)

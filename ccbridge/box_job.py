@@ -37,6 +37,8 @@ def start(job, cmd, state, **kw):
             lab.start(kw["env"])
             cmd = labside.with_relay(cmd, meta, job.id)
         b = box.worker(job, meta, cfg, login, lab)
+        if state.get("broker"):
+            b.read.append(os.path.dirname(state["broker"].sock))        # `ccbridge test`: a mount of its own, so nobody replaces it
         if lab:
             b.symlinks[os.path.join(os.path.expanduser("~"), labside.DOWNLOADS)] = str(job.p("downloads"))
         return box.popen(b, cmd, leader=True, **kw)

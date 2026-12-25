@@ -1992,6 +1992,17 @@ Task t1210-101819-ccbridge-terminal-window; code `ccbridge/winstart.py` (opens),
   `test_review_demo_env_without_ccbridges_checkout`.
 - **Rule:** a finding that was not reproduced is run once by hand before it is dropped.
 
+## A broker's socket in the box, and its server's data (2026-12-25)
+- **What happened:** the socket was a mount of its own in the box, so nobody could remove it. The folder around it was no mount: a job renamed
+  the folder and could have put its own socket at the old path. **Now:** the folder is the mount, read-only, and its parent is one, too.
+  **Rule:** for "cannot be replaced" try to rename every folder of the path, not only the file.
+- **Trap:** `os.memfd_create` is missing in a Python built against an old glibc (uv's 3.9), also on a new Linux. A child's stdin carries data as well.
+- **Trap:** a name used only in a `finally` (`_unlink`, defined in another module) failed there without a word, as the server's stderr is
+  /dev/null; only the tests that count what is left saw it.
+- **What happened:** the broker's server ignored SIGTERM while it cleaned up; a run it was just starting inherited that through exec, could not
+  be ended, and its container outlived the job. **Now:** a handler that does nothing, which exec resets to the default.
+  **Rule:** `SIG_IGN` is inherited by every program started after it, by any thread: use an empty handler where a child may still start.
+
 ## A lock file that is unlinked guards nothing for who opened it before (25 Dec 2026)
 - **Trap:** a runner opened `<job>.lock`, then locked it. In between another runner's sweep found the lock free, removed
   the folder and unlinked the file: the first one held a lock on a file without a name, and later sweeps could not see it.

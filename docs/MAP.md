@@ -62,6 +62,7 @@ A new `ccbridge/*.py` gets a row here and there (`tests/test_claude_md.py`).
 | `ext.py` | plugin loader (`mast()` `tokaudit()`), config `plugins` |
 | `harness.py` | wired files, test snapshots |
 | `testenv.py` `testenv_setup.py` `testenv_files.py` `cli_test.py` | `ccbridge test`: image, run; env.json; snapshot filter |
+| `testenv_broker.py` `testenv_server.py` `testenv_wire.py` | `ccbridge test` in a job or a verify: start and stop; server; client |
 | `jobkill.py` `jobstray.py` | job kill at stop/end; strays |
 | `jobunit.py` | a job in its own systemd unit, config `job_units`; off |
 | `logs.py` `cli_log.py` `logread.py` `logfile.py` `logrow.py` `logwho.py` | `ccbridge log` |

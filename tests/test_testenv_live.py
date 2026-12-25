@@ -185,3 +185,52 @@ def test_env_live_the_containers_own_clock(w, monkeypatch):
         p.stdin.close()
         p.stdout.close()
         end(p)
+
+
+@pytest.fixture
+def job(w, monkeypatch):
+    """This process is the runner; what it starts is the job."""
+    from ccbridge import testenv_broker, testenv_setup
+    for k, v in w.env().items():
+        monkeypatch.setenv(k, v)
+    setup = testenv_setup.Setup(str(w.repo), testenv_setup.main_commit(str(w.repo)), "on main")
+    b = testenv_broker.Broker().start(str(w.repo), str(w.repo), setup, testenv_broker.new_sock(), os.getpid())
+    env = dict(os.environ, CCBRIDGE_TEST_SOCK=b.sock)
+
+    def ask(*args):
+        return subprocess.Popen([sys.executable, "-m", "ccbridge", "test", "--", *args], env=env, cwd=str(w.repo), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    ask.broker = b
+    yield ask
+    b.stop()
+
+
+def test_broker_live_output_and_exit_code(w, job):
+    p, sock = job("probe.py", "a b", "$HOME"), job.broker.sock
+    try:
+        out = p.communicate(timeout=100)[0]
+    finally:
+        end(p)
+    print(out)                                      # evidence: pytest -s
+    assert p.returncode == 7, out
+    got = json.loads([x for x in out.splitlines() if x.startswith("{")][0])
+    assert got["args"] == ["a b", "$HOME"] and got["net"] == ["lo"] and got["docker"] == [] and ".env" not in got["files"]
+    job.broker.stop()
+    assert running(w) == [] and w.snapshots() == [] and not os.path.exists(os.path.dirname(sock))
+
+
+@pytest.mark.parametrize("who", ["client", "job"])
+def test_broker_live_gone_with_the_client_or_the_job(w, job, who):
+    p = job("slow.py")
+    try:
+        wait_for(lambda: running(w), 60)
+        if who == "client":
+            p.kill()
+        else:
+            job.broker.stop()
+            assert p.wait(30) == 125
+        wait_for(lambda: not running(w), 20)
+        print(f"after the end of the {who}: containers of this run: {running(w)}")
+    finally:
+        end(p)
+        p.stdout.close()

@@ -139,7 +139,7 @@ def check_verify_fails(cfg, t, cmd, allow_passing=False):
         raise OrchestratorError("the verify command is empty")
     wd, vt = _check_where(cfg, t)
     try:
-        r = ledgerio.run_check(cmd, wd, vt, env=check_env(cfg, t))
+        r = ledgerio.run_check(cmd, wd, vt, env=check_env(cfg, t), run=t.data.get("beacon_run"))
     except OSError as e:
         raise OrchestratorError(f"could not run the verify command in {wd}: {e}; nothing was changed")
     tail = "".join(f"\n    | {ln}" for ln in r["tail"].splitlines())

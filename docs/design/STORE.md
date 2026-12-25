@@ -197,6 +197,7 @@ None here yet; layout from `eureka_store.py`.
 | `reports/<repo>/*` | (a pane) | Ve | - | 0 | for ever | file: documents for Ve |
 | `briefs/*` | (an orchestrator) | tasks at creation | - | 1.2k / 5.0k | for ever | file: a person's or orchestrator's drafts |
 | `testenv/run-<pid>-<start>-<random>/src/*` | testenv, testenv_files | the test container (read-only) | per `ccbridge test` | at most 512M | the run; a killed run's: until the next one or `ccbridge cleanup` | file: the snapshot that Docker mounts |
+| `testsock-<pid>-<start>-<random>/s` | testenv_broker | `ccbridge test` in a job or a verify | per job, per check | 0 | the job or check; a leftover: until the next run or `ccbridge cleanup` | file: a socket |
 | `testenv/build-<repo>.lock` | testenv | - | held over an image build | 0 | for ever | file: held across subprocesses |
 | `testenv/build-<repo>.log` | testenv | testenv (a failed build's end), a person | per image build | - | rewritten | file: raw output of a child |
 | `testenv/used/<image>@<hash>` | testenv | testenv (its time is the image's last use) | per `ccbridge test` | 0 | until its image goes, 14 days unused | file: only its time counts, and Docker owns the image |

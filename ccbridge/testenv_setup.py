@@ -27,18 +27,22 @@ class SetupError(Exception):
         self.code = code
 
 
+def hush(stream):
+    """A stream that cannot be written to becomes /dev/null, else Python's own flush at the end would make the exit code 120."""
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, stream.fileno())
+        os.close(null)
+    except (OSError, ValueError, AttributeError):           # no real file, or no stream at all
+        pass
+
+
 def tell(text):
-    """One text on stderr. It never fails: the exit code counts more than a line that nobody reads any more. A stderr that
-    cannot be written to becomes /dev/null, else Python's own flush at the end would make the exit code 120."""
+    """One text on stderr. It never fails: the exit code counts more than a line that nobody reads any more."""
     try:
         print(text, file=sys.stderr, flush=True)
     except (OSError, ValueError):
-        try:
-            null = os.open(os.devnull, os.O_WRONLY)
-            os.dup2(null, sys.stderr.fileno())
-            os.close(null)
-        except (OSError, ValueError, AttributeError):       # no real file, or no stderr at all
-            pass
+        hush(sys.stderr)
 
 
 def say(text):
@@ -237,3 +241,28 @@ def differs(main, stage, commit, tree, left):
         if files.secret(path, tracked=True):        # a checkout can make it longer: CRLF twice, `$Id$` twelve times
             mine[path] = _unconverted(stage, path, files.look(tree, path, 16 * len(entry[1]) + 1024), entry)
     return mine != main.all or any(p not in main.all and _within(p, i) for p, _ in left for i in main.env["inputs"])
+
+
+# --- doctor -------------------------------------------------------------------------------------------------------------
+def doctor_rows(cfg, row):
+    from . import termrepos, testenv
+    names = cfg["test_env"]
+    if not names:
+        return row("INFO", "test containers", "off (config test_env names no repository)")
+    if not sys.platform.startswith("linux"):
+        return row("INFO", "test containers", "only on Linux")
+    why = testenv.docker_problem()
+    row("WARN" if why else "OK", "test containers", why or "docker answers")
+    known = termrepos.known_paths()
+    for name in names:
+        repos = [p for p in sorted(known) if os.path.basename(p) == name and os.path.isdir(p)]
+        if not repos:
+            row("WARN", f"test containers, {name}", "no known repository of that name")
+        for repo in repos:
+            try:
+                Setup(repo, main_commit(repo), "on main")
+                row("OK", f"test containers, {name}", "its setup is on main")
+            except (SetupError, OSError, subprocess.SubprocessError) as e:
+                row("WARN", f"test containers, {name}", str(e))
+    if cfg.get("box") != "on":
+        row("INFO", "test containers", "a worker can still call Docker itself while config `box` is off")

@@ -1141,8 +1141,21 @@ Any other key is refused: network, mounts, devices, user and privileges cannot b
 
 Exit codes: the test command's own; 2 bad usage or no setup; 124 timeout; 125 Docker missing or down, build failed, busy or
 refused; 128 + the signal that stopped it. Each of ccbridge's own comes with a line that starts with `ccbridge test:`.
-Inside a job the command answers 125 for now ("no broker yet"). `ccbridge doctor` shows whether Docker answers and which
-repositories have their setup on main.
+`ccbridge doctor` shows whether Docker answers and which repositories have their setup on main.
+
+**Inside a job** a worker runs `ccbridge test [-- ARGS...]` too, without Docker: the job's runner starts the container and sends the output
+and the exit code back.
+- Tree, repository and main's setup are fixed when the job starts. `--env-from-tree` and another `--repo` are refused. A review's job tests
+  the tree under review and says so.
+- One run at a time for each job; a second waits up to 60 s, then gets 125. So does one that comes while the image is still being built.
+- Of a long output come the first 1 MB and the last 4 MB, with a line between them that says how much was cut.
+- When the job ends or is stopped or paused, its container is gone. The same when the client is killed.
+- Not for jobs with `--mast`, `--allow-labhand` or `--untrusted`.
+
+**A verify command** may be `ccbridge test -- tests/test_x.py`: it works in the verify lint, `problem add --verify`, `propose`, a worker's own
+`propose_done` and the merge suite. A missing image is built before a check that ccbridge starts, so the build does not count. Name a subset of tests that fits
+`verify_timeout` (100 s), or give the task a longer one. A task that changes `inputs` or `tests/container/` is checked with main's setup until
+it is merged: read the change, then run `ccbridge test --repo DIR --env-from-tree` yourself.
 
 ## Token use
 

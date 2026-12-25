@@ -41,6 +41,7 @@ invariant and of the test notes. CLAUDE.md is the map read on every turn; open t
 | `ccbridge/orch_quiet.py` | what `board` / `tick` print by default, only what the reader acts on (`--all` / `tick --rows`: the old full text). `view(quiet, rows)` (a stack; `cli_board` sets it, every other caller (watch, tests, library) gets the full text), `current`; `needs_you(pairs, cfg, me)`: drops `merge_done` items (`is_merge_done`; `merge status` and the watch event keep them), collapses items of a task whose `orch_owner.effective_owner` is ANOTHER valid, live orchestrator (pane host alive, or app seen within `orphan_app_silence_min`) into `OTHERS_LINE` (`N item(s) of other orchestrators: ccbridge board --all`); kept: own, no / unknown / `<repo>/eureka` owner (review F1), system items (kinds outside `TASK_KINDS`); caller unknown or any lookup failing: shown (fail open). `done_rows` / `recent_done`: finished rows only those finished in the last `DONE_RECENT_MIN` (30) min, newest by finish time, at most `DONE_MAX` (3); no rows when `rows` is off. Only text changes: items, watch events and tick's wake-up stay whole. Tests `tests/test_board_quiet.py`, `tests/test_tick_quiet.py` |
 | `ccbridge/orch_problems.py` | the ledger review: `questions_text`, `problems_text` / `review_problem` (`MIN_REASON`), `add_problem` / `set_verify` (`ccbridge problem add|set-verify`: `check_verify_fails` first, `_check_where` = the run's workdir + verify_timeout (`ledgerio.check_context`), `check_env` = the environment beacon's verify gets (task: worker + MCP env block; plan: helper), `_norm` = beacon's `_norm_title`, set-verify refuses done / abandoned first; partial failure -> what exists + `_finish_hint`) |
 | `ccbridge/orch_review.py` | the independent review loop (section "Review loop"): `review_new` (`review_spec` / `review_checklist`, `create_task(worktree_mode="yes", no_ab=True, plan=, extra={"review_of": ...})`), `review_apply` (`review_check.check`, the copy in the dossier's `reviews/<review id>/`, `run_demo` via `ledgerio.run_check`, `add_problem` with `verify_cmd`, `## Round N`, `continue_task`, `finish_task(commit=False)`); tests `tests/test_review_loop.py` (`test_rl_*`) |
+| `ccbridge/small_path.py` | `task new --small` (section "Short path"): `add_args` / `check_args`, `prepare` (dossier, model), `fallback` (the one second try), `over` / `own_rows` (its size limits, asked by `review_need`), `mark` / `show`; tests `tests/test_small_path.py` |
 | `ccbridge/review_need.py` | the review threshold (section "Review loop"): `measure` / `meets` (numstat lines, risk globs, docs-only), `exempt`, `tree_of` / `now_tree` (cached in `review_need.json`), `pre_tree`, `check` / `warning` (the attention line), `skip`; tests `tests/test_review_need.py`, `tests/test_review_need_late.py`, `tests/test_review_base.py` |
 | `ccbridge/review_delta.py` | the task's own change when main was merged in (section "Review loop"): `own_base`, `ref_base` (`pre/BASE`), `files` (`git diff -U0` by file), `interdiff` / `rows` / `patch`; tests `tests/test_review_delta_main.py` |
 | `ccbridge/cli_review.py` | `review new` / `review apply` (`cmd_review_new`, `cmd_review_apply`; `add_review_parsers`, called by `build_parser`) |
@@ -666,6 +667,33 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   `pre/since-REV.patch`, the spec reviews only it (REV's findings folder and the full diff as context), task.json
   `review_since`. Exclusive with `--base`. `review skip IMPL --why W` (>= 8 chars, `refuse_inside_worker`): task.json
   `review_skip` {tree, ts, why}, a decisions.md entry.
+
+## Short path (`task new --small`, `small_path`)
+A very small change goes to a worker with ONE check, this machine's own model first.
+- **Start.** `check_args` refuses wrong combinations (`REFUSED`) before anything is read or created; a lab hold too (it needs
+  Mast). `prepare` makes spec and checklist (one problem) from `--title`, `--do`, `--verify`; the verify lint runs as
+  always. task.json: `node` = `small` (`rulepack.pack("small")`), `small` = {`model_why`, `fallback`}; always a worktree,
+  never a browser; no A/B arm is assigned.
+- **Model** (`choose`): `--model`; else `local` when `localmodel.why_not` has nothing to say; else `sonnet`.
+  `localmodel`'s guards are unchanged: `--small` is the second way to choose that name for a task, never a default.
+- **Second try** (`fallback`, in `orch_auto.rounds`: every Factory tick, no config switch). When: `node` small, model
+  `local`, its last job a local one that ended `needs_human` / `ended` / `failed`, the problem still open or blocked, no
+  candidate pending, nothing accepted yet (no `done` problem, no earlier job that ended `done`: the reset would wipe that
+  work); not with `needs_ve` or a finish error, nor while Stop all, a pause or a usage wait holds starts. It is
+  claimed once per task (`small.fallback`) and per job end (`auto_continue`, shared with `task continue` and the automatic
+  round). Stop all, a pause and the task's state are looked at again before the claim and under the start lock; what comes
+  before the new job exists gives the claim back (`_give_back`). Under the start lock `keep_and_reset` takes the wiring out, writes `git diff --cached --binary <base>` to
+  `local-attempt.patch` in the dossier and puts the worktree back (`reset --hard`, the task's branch, `clean -x`: an ignored
+  file could make the check pass; `*.beacon-bak*` stays). A git repository the attempt made inside the worktree loses its `.git` first (`_open_nested`), so
+  the patch holds its files and `clean -ffdx` removes them; decisions.md names it (`printable`: a name may be no UTF-8).
+  `_stage_all` keeps the attempt's own index, so an ignored file it added with `add -f` is in the patch too. It refuses a task without a worktree of its own. Then the
+  attempt's open questions are answered "decide from the specification", a blocked problem is reopened, and the same
+  run goes on with `sonnet`. Every step is in `decisions.md`. A second try that cannot start is recorded, not
+  repeated. A stopped or lost job, a pending candidate and a second failure are the orchestrator's.
+- **Size** (`over`, from `review_need.check`): until the task's first review or skip, more than `small_max_lines` (40) lines,
+  more than `small_max_files` (3) files (`*.md` counted, beacon's block in CLAUDE.md not), a binary file (`binaries`: git counts no lines of it) or a `review_risk_paths` path gives
+  the attention part `review needed (small path: ...)`; `merge enqueue` / `task finish` print it. Below: none, whatever
+  `review_min_lines` says. After a review or a skip the normal threshold counts what came since.
 
 ## Automatic round, logged continue, verify lint (G-11 C, REQ-16)
 REQ-16 measured the flow (237 tasks) and cut only waiting, never a check step (C4). Four automations:

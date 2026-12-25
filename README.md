@@ -259,6 +259,30 @@ ccbridge board                    # every task and job, and what needs the orche
   the task then needs the orchestrator, and `board` says "ended at the usage limit (resets HH:MM):
   `ccbridge task continue TASK` after the reset resumes it" (the same beacon run goes on).
 
+### The short path (a typo, one line of configuration)
+
+```bash
+ccbridge task new --small --repo ~/myrepo --title "Fix the greeting" \
+    --do "README.md says 'hello' in its first line; it must say 'hallo'. Nothing else changes." \
+    --verify "head -n 1 README.md | grep -q hallo"      # [--plan PLAN] [--model NAME]
+```
+
+- **One check instead of a dossier.** ccbridge writes the short spec and a checklist with one problem itself and starts the
+  task in a worktree of its own, with the short path's own rules instead of the builder's. The verify is run first and must
+  fail on the code as it is. The normal path's options are refused with it (exit 2, nothing created): `--spec`,
+  `--checklist`, `--allow-labhand`, `--untrusted`, `--mast`, `--chrome`, `--req`, `--allow-mac`, `--allow-passing`,
+  `--worktree no`. No A/B arm applies.
+- **The local model first.** Without `--model`: `local` when it is set up and its server answers now, else `sonnet`. A local
+  run that ends without a candidate that passes the check (blocked, out of turns or minutes, server gone) goes on once, by
+  itself, with `sonnet` at the next `tick` / `watch` round, from the unchanged base; the failed attempt's edits are kept as
+  `local-attempt.patch` in the dossier and `decisions.md` says so. After that the orchestrator decides. Left to it from
+  the start: a run that was stopped or lost, a candidate that waits for a verdict, and a task with work that was accepted
+  already (a fix round that fails: nothing is reset). Stop all or a pause does not use the second try up.
+- **It must stay small.** At most `small_max_lines` (40) changed lines in at most `small_max_files` (3) files, `*.md`
+  counted, no binary file and no `review_risk_paths`. Below that no review is asked for; above it the board, `merge enqueue` and
+  `task finish` say `review needed (small path: ...)`: a warning, like the normal path's.
+- The board line, `task show` and the run board mark the task `small` and name the model that made the change.
+
 ## Plans and graphs (every run starts here)
 
 The orchestrator tracks its *own* work the same way beacon tracks a worker's: before it starts
@@ -989,6 +1013,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | command | does |
 |---|---|
 | `task new --repo DIR --spec F --checklist F [--worktree auto\|yes\|no] [--hold R[,R...]] [--link P] [--set K=V] [--allow-labhand] [--allow-mac] [--wait S]` | create + start (or queue) a task; `--allow-mac`: the labhand-mac server (this Mac's mouse, keyboard, screen) + the hold `mac-desktop` |
+| `task new --small --repo DIR --title T --do TEXT --verify CMD [--plan P] [--model M]` | a very small change: the dossier is made for you, the local model first, then `sonnet` once (section "The short path") |
 | `task new ... --allow-passing P<n>[,P<n>]` | the verify lint: every checklist `verify:` runs once on the base before anything is created; one that already passes refuses the task (exit 2, nothing created) unless named here. Every `task continue` is logged in decisions.md as `continue` with its trigger (`trigger=answer #1; mode=manual; job_end_s=..; trigger_s=..; pane=..`) |
 | `task hold TASK R [R ...]` / `task hold TASK --clear` / `ccbridge resources` | change the exclusive resources a task holds (next job on) / who holds and who waits for each |
 | `task ask-ve TASK "QUESTION"` / `task ask-ve TASK --clear` | flag a decision only Ve can make (the run board's "Needs you", `task show`'s `NEEDS VE:`) / remove it once Ve decided |
@@ -1182,6 +1207,7 @@ run|status|reset|ack`, config `token_audit*`. Without the plugin core keeps work
 | `term_chrome` | `true` | the Terminal tab's Claude Code panes start with `--chrome` (Claude in Chrome); `true` or `false` only |
 | `worker_chrome` | `false` | `true`: every worker job starts with `--chrome` (never lab / `--mast` work, nor a `task new --no-chrome` task); off: opt in with `task new --chrome` |
 | `auto_round` / `auto_round_grace` | `{}` / `120` | REQ-16's automatic round per repo name (`{"ccbridge": true}`; off by default): every `tick` / `watch` round applies a settled review (`review apply`) and continues a task whose only next step is `continue` once its last decision is `auto_round_grace` s old; never verifies, accepts or rejects. One `auto: ...` watch line per action (docs/ARCHITECTURE.md "Automatic round") |
+| `small_max_lines` / `small_max_files` | `40` / `3` | `task new --small`: above either (`*.md` counted) the change needs the normal path's review |
 | `review_min_lines` / `review_risk_paths` / `review_late_rounds` | `100` / ccbridge, mast, labhand globs / `true` | a task needs an independent review at >= this many changed lines (added + deleted, `*.md` not counted, untracked files in) or when it touches a glob of its repo (repo name -> globs, `**/` any folders; a repo set here replaces only its own defaults; others: lines only). `review_late_rounds` (`true`; `false`: every round alike): from the third round on, the line count asks for a review only when the last one left a high or medium finding (unknown counts as medium), a risk path always does. Never blocking: one `review needed` line in `tick` / `watch` / `board`, a warning at `task finish` / `merge enqueue` (docs/ARCHITECTURE.md "Review loop") |
 | `pane_ctx_restart` | `{}` | REQ-22: repo name or `<repo>:<pane>` -> context tokens (>= 50000, or false, or a schedule `{"YYYY-MM-DD": tokens \| false}` by pane-day: 06:00-to-06:00 local, a date not listed = off): an idle Claude pane (1-6) at or above it restarts with a handoff summary; off by default; a handoff that fails never repeats in that conversation ("Restart at a context size" above) |
 

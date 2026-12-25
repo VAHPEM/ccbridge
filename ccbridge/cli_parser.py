@@ -2,7 +2,7 @@
 """The argparse parser of every command; each command's handler lives in its group module."""
 import argparse
 
-from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, cli_rules, cli_store, ext, orch_vlint, orchestrator, untrusted
+from . import __version__, billing, cli_ab, cli_log, cli_merge, cli_names, cli_orch, cli_parser_overview, cli_remote, cli_rules, cli_store, ext, orch_vlint, orchestrator, small_path, untrusted
 from .cli_admin import cmd_cleanup, cmd_config, cmd_doctor, cmd_window_internal
 from .cli_parser_eureka import add_eureka_parsers, add_task_req_args
 from .cli_app import app_parser
@@ -84,8 +84,7 @@ def build_parser():
     tsub = tp.add_subparsers(dest="task_cmd", required=True)
     p = tsub.add_parser("new", help="create a task and start it under beacon (or queue it)")
     p.add_argument("--repo", required=True)
-    p.add_argument("--spec", required=True, help="spec.md: request, Ve's answers, scope, done criteria (- = stdin)")
-    p.add_argument("--checklist", required=True, help="beacon checklist")
+    small_path.add_args(p)          # --spec, --checklist; or --small, --do, --verify
     p.add_argument("--title")
     p.add_argument("--worktree", choices=("auto", "yes", "no"), default="auto",
                    help="auto: a worktree when another task is open on the repo or the checkout is not clean")

@@ -339,6 +339,13 @@ or splitting a run into parallel tasks. One section per trap. Add one only when 
   that N, not an E-id; beacon refused `plan start` on a problem node (start its solution node). `plan --help`
   lists the arguments only.
 
+## A pane whose watch ends in the middle of a turn falls asleep
+- **Trap:** a rule text alone keeps the watch armed. The notice of its end comes once; in the middle of a turn that Ve
+  began it is easily answered over.
+- **Showed up:** 25 Dec 2026: a pane answered Ve and ended its turn with no watch; seven tasks waited up to 78 minutes.
+- **Rule:** the Stop hook refuses such an end once, and a pane that slept in spite of it is restarted once per episode
+  (`termasleep`; tests `turn_end_unwatched`, `asleep_restart`).
+
 ## A re-armed `ccbridge watch` repeats what was already handled
 - **Trap:** treating each line of a new watch as news.
 - **Showed up:** re-arming it printed task done / job ended events that had already been handled.

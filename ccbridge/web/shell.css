@@ -32,6 +32,8 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .top{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem .93rem;min-height:4.27rem;padding:.4rem 1.33rem;background:none;border:0;font-family:var(--p-sans)}
 .crumb{flex:1 1 12rem;height:auto;font-size:1rem;color:var(--p-fg)}
 .crumb .o.b{font-size:1.4rem;color:var(--p-hi)}.csum{color:var(--p-mu)}
+/* a page's own path and title (plans.js) stand in the header in place of the shell's breadcrumb: one row */
+.phead{flex:1 1 30rem;min-width:0}.phead:empty{display:none}.top:has(>.phead:not(:empty))>.crumb{display:none}.phead .pl-head{min-height:0}
 .fbox{position:relative}
 .filter{width:22rem;max-width:100%;padding:.5rem .93rem;border:1px solid var(--p-edge);border-radius:7px;background:var(--p-panel);color:var(--p-fg);font:.93rem var(--p-sans)}
 .filter{text-overflow:ellipsis}.filter::placeholder{color:var(--p-mu2);opacity:1}
@@ -53,6 +55,8 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 /* Plans scrolls with the window; Map's text line stands under the top bar */
 .ppage{flex:1;min-width:0;padding:0 1.33rem 1.33rem}
 /* the machine page brings its own side space, Machine and Map their own title: the top bar already has both */
+/* the machine page fills what the header leaves of the window, not a whole window under it */
+.mpage .mhost{display:flex;flex-direction:column}.mpage .mach{flex:1 0 auto;min-height:0}
 .mpage{display:flex;flex:1;min-width:0}.mhost{flex:1;min-width:0;min-height:0}.mhost .mach-head h1,.mhost .map-text h1{display:none}
 /* the same for the list of plans, not for a repository's or a plan's own name (a link stands before it) */
 .mhost .pl-head>h1:first-child{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
@@ -106,7 +110,8 @@ body{display:grid;grid-template-columns:var(--rail) minmax(0,1fr);min-width:0;ba
 .hplot path{vector-effect:non-scaling-stroke;fill:none}.hgrid{stroke:var(--p-track);stroke-width:1}.hline{stroke-width:2;stroke-linejoin:round}
 .hline.k-c1{stroke:var(--c-1)}.hline.k-c2{stroke:var(--c-2)}.hline.k-c3{stroke:var(--c-3)}.hline.k-c4{stroke:var(--c-4)}.hline.k-c5{stroke:var(--c-5)}.hline.k-c6{stroke:var(--c-6)}
 .hplot .harea{fill-opacity:.16}.hplot .harea.k-c1{fill:var(--c-1)}.hplot .harea.k-c2{fill:var(--c-2)}.hplot .harea.k-c4{fill:var(--c-4)}
-.hmax{position:absolute;left:4px;top:3px;font:.8rem var(--p-mono);color:var(--p-mu)}.hempty{position:absolute;inset:0;display:grid;place-items:center;color:var(--p-mu)}
+/* the scale's top value stands on the panel's colour, above its own chart's line, area and the time marker */
+.hmax{position:absolute;z-index:2;left:0;top:0;padding:1px .4rem 1px 4px;border-radius:0 0 4px 0;background:var(--p-panel);font:.8rem var(--p-mono);color:var(--p-mu)}.hempty{position:absolute;inset:0;display:grid;place-items:center;color:var(--p-mu)}
 .hcross{position:absolute;z-index:1;top:-.53rem;bottom:-.53rem;left:var(--x);width:1px;background:var(--p-fg);opacity:.55;pointer-events:none}
 .hvals{font:500 1.13rem var(--p-mono);color:var(--p-hi);text-align:right;white-space:nowrap}.hvals .v-c2+div{color:var(--c-3)}
 .haxis{flex:none;height:1.6rem;font:.87rem var(--p-mono);color:var(--p-mu)}.haxis .hplot{height:1.3rem}

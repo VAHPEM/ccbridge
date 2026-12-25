@@ -132,8 +132,8 @@ def build_parser():
     p.add_argument("--message-file")
     p.add_argument("--trailer", action="append", help="extra commit trailer line")
     p.add_argument("--no-commit", action="store_true", help="create no commit (no merge either): the changes stay uncommitted in the checkout, "
-                   "or in the worktree, which is kept with its branch (removed with it when nothing is uncommitted and "
-                   "the branch has no commits of its own)")
+                   "or in the worktree, which is kept with its branch (removed with it when nothing is uncommitted and the branch has no commits of its own)")
+    p.add_argument("--in", dest="into", metavar="COMMIT", help="with --no-commit: the commit on the base branch that already holds the content")
     p.add_argument("--force", action="store_true", help="finish although problems are not done")
     p.add_argument("--no-queue", action="store_true", help="merge directly on a repo whose merge queue is on (--why)")
     p.add_argument("--why", help="the reason for --no-queue (noted in the task)")

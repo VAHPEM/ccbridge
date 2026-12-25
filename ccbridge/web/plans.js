@@ -323,7 +323,8 @@
     }
     /** "/" (the shell's key): the cursor goes into the list's filter; false when this view has none. */
     function search() {
-      const f = S && !S.dlg && view().kind === "list" ? find(S.host, "filter") : null;
+      const head = S && S.panels.get("lhead");
+      const f = S && !S.dlg && view().kind === "list" && head ? find(head.node, "filter") : null;
       if (!f) return false;
       f.focus();
       if (f.select) f.select();
@@ -372,10 +373,19 @@
       S.panels.set(name, { node: e, deps: null });
       return e;
     }
+    /** The head row's place: the shell's header when it offers one (`feed.head`), else the page's own first row. */
+    const headSlot = () => (S.feed && S.feed.head ? S.feed.head() : null);
+    function headRow(page, name, inShell) {
+      const slot = inShell ? headSlot() : null;
+      if (!slot) { page.append(panel(name, "pl-head", null, "header")); return; }
+      slot.replaceChildren(el("div", "plans", panel(name, "pl-head", null, "div")));
+    }
     function frame(key, make) {
       if (S.frame === key) return;
       S.frame = key;
       S.panels = new Map();
+      const slot = headSlot();
+      if (slot) slot.replaceChildren();
       S.host.replaceChildren(make());
     }
     function render() {
@@ -395,6 +405,10 @@
         if (e) { S.scroll = null; if (e.scrollIntoView) e.scrollIntoView({ block: "center" }); }
       }
     }
+    const folder = (project) => {
+      const n = S.n, x = n ? n.repos.concat((n.usage && n.usage.others) || []).find((y) => y.project === project) : null;
+      return x && x.repo ? shortHome(x.repo) : "";
+    };
     const trouble = () => (S.errors ? el("p", "pl-warn", "The board's server does not answer. What you see may be old; the next try comes by itself.") : null);
 
     // ---- one plan (or a task alone)
@@ -402,7 +416,7 @@
       const alone = v.kind === "task";
       frame(v.kind + ":" + (alone ? "" : v.plan), () => {
         const p = page();
-        p.append(panel("head", "pl-head", null, "header"));
+        headRow(p, "head", true);
         if (!alone) p.append(panel("stages", "pl-stages", "Path to done"), panel("waves", "pl-panel", "Waves"));
         const body = el("div", "pl-body two" + (alone ? " alone" : "")), left = el("div", "pl-col"), right = el("div", "pl-col");
         if (!alone) left.append(panel("tasks", "pl-panel pl-table", "Tasks"));
@@ -448,7 +462,7 @@
       const g = okGraph(id);
       const bits = run ? [(run.kind === "plan" ? "Started " : "Created ") + (fmtWhen(run.created, now()) || "–"), run.kind === "plan" && run.owner ? "run by " + run.owner : "",
         run.open ? "" : statusWord(run) + (run.finished ? " " + fmtWhen(run.finished, now()) : "")].filter(Boolean).join(", ") : "";
-      const kids = [link("#/plans", "", "Plans"), deco("pl-sep", "/"), link(routeHash({ view: "repo", project: p, tab: "runs" }), "", p), deco("pl-sep", "/"),
+      const kids = [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(link(routeHash({ view: "repo", project: p, tab: "runs" }), "", p), run && run.repo ? shortHome(run.repo) : folder(p)), deco("pl-sep", "/"),
         tip(el("h1", "", run ? stripTitle(run.title) : g && g.title ? g.title : S.n ? "Not in the records" : "Loading…"), id)];
       if (run && run.ref) kids.push(mono(run.ref.replace(".", " · "), "pl-mu"));
       if (bits) kids.push(el("span", "pl-mu", bits));
@@ -768,7 +782,7 @@
       frame("list:" + (v.project || ""), () => {
         const p = page();
         const right = el("div", "pl-col"), left = el("div", "pl-col"), top = el("div", "pl-body");
-        p.append(panel("lhead", "pl-head", null, "header"));
+        headRow(p, "lhead", !!v.project);
         left.append(panel("open", "pl-panel pl-table", "Open plans"), panel("ended", "pl-panel pl-table", "Finished plans"));
         right.append(...[panel("needs", "pl-panel", "Needs you"), v.project ? null : panel("queued", "pl-panel", "Queued"), v.project ? null : panel("alerts", "pl-panel", "Token alerts"), v.project ? panel("eureka", "pl-panel", "Eureka") : null, panel("repos", "pl-panel", v.project ? "Repository" : "Repositories")].filter(Boolean));
         top.append(left, right);
@@ -776,7 +790,7 @@
         return p;
       });
       const n = S.n, sums = S.cache.get(PLANS);
-      paint("lhead", [v.project, S.errors], () => listHead(v));
+      paint("lhead", [v.project, S.errors, folder(v.project)], () => listHead(v));
       const f = find(S.panels.get("lhead").node, "filter");
       if (f && typed(f.value) !== S.text) f.value = S.text;           // the address changed (Back, a link)
       if (!n) { paint("open", [null], () => none("Loading…")); return; }
@@ -798,7 +812,7 @@
       const f = attr(el("input", "pl-find-in"), { type: "search", placeholder: "Filter by name  ( / )", "aria-label": "Filter plans and tasks by name", "data-k": "filter" });
       f.value = S.text;
       f.addEventListener("input", () => { S.text = typed(f.value); S.more.clear(); refilter(); });
-      return [v.project ? [link("#/plans", "", "Plans"), deco("pl-sep", "/"), el("h1", "", v.project)] : el("h1", "", "Plans"), el("span", "pl-gap"), f, trouble()];
+      return [v.project ? [link("#/plans", "", "Plans"), deco("pl-sep", "/"), tip(el("h1", "", v.project), folder(v.project))] : el("h1", "", "Plans"), el("span", "pl-gap"), f, trouble()];
     }
     function strip(sum) {
       const cells = deco("pl-cells");
@@ -965,6 +979,8 @@
       if (S.dlg) S.dlg.done();
       for (const f of S.off) f();
       S.host.replaceChildren();
+      const slot = headSlot();
+      if (slot) slot.replaceChildren();
       S = null;
     }
     return { mount, unmount, changed, search };

@@ -55,7 +55,7 @@
   const OPEN_CMD = "ccbridge term open";   // fallback; a 401's "open" names the serving checkout's bin/ccbridge
   const OPEN_RE = /^[^\x00-\x1f\x7f-\x9f]{1,400} term open$/;   // no control characters; non-ASCII paths pass (shown as text)
   const LOCKED = "The terminal is locked: only a browser holding the board's secret may use it. In a terminal on " +
-    "this Mac run the command below; it opens this page with the secret, which this browser then keeps as a " +
+    "this computer run the command below; it opens this page with the secret, which this browser then keeps as a " +
     "cookie (30 days, renewed while you use this tab).";
   /** A 401 body's text -> its "open" command (the path of the ccbridge serving this board, home as ~), or null. */
   function openCmdOf(text) {

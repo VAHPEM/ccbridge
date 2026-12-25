@@ -98,7 +98,11 @@
       if (res) {                                    // the 401 names the command that works in a fresh shell
         res.text().then((t) => {
           const c = openCmdOf(t);
-          if (c && c !== S.openCmd) { S.openCmd = c; if (S.shown && S.locked) A.sync(); }
+          if (c && c !== S.openCmd) {
+            S.openCmd = c;
+            if (S.shown && S.locked) A.sync();
+            if (S.locked && A.onOpenCmd) A.onOpenCmd();   // a second view draws its own locked note
+          }
         }).catch(() => {});
       }
       if (S.locked) return;
@@ -215,7 +219,16 @@
       if (cb && cb.writeText) Promise.resolve(cb.writeText(text)).then(() => { if (btn) btn.textContent = "Copied"; }, () => {});
     }
 
-    Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, WS,
+    /** The locked note's command (the serving checkout's, from the 401) with its Copy button. */
+    function lockedCmd() {
+      const open = S.openCmd || OPEN_CMD;
+      const copy = button("tcopy", "Copy", "copy the command", () => copyText(open, copy));
+      const row = el("div", "tcmdrow");
+      row.append(el("code", "tcmd", open), copy);
+      return row;
+    }
+
+    Object.assign(A, { S, doc, setDisabled, bNewRepo, api, el, button, main, list, mach, alive, paneBy, copyText, lockedCmd, WS,
       getToken, win, ensureAdapter, theme, font, RO, login, host, paintSide });
   });
 })();

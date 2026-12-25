@@ -8,7 +8,7 @@ import os
 import subprocess
 import time
 
-from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_reqtasks, review_need, stream, tasks, untrusted,
+from . import (ext, graphserver, jobs, ledgerio, mergeq, orch_incommit, orch_reqtasks, review_need, stream, tasks, untrusted,
                worktree)
 from .runner import beacon_env, notify
 from .orch_base import (
@@ -122,8 +122,7 @@ def teardown(cfg, t):
     return out + changes
 
 
-def has_mast(d):
-    """A task whose end needs the Mast plugin: --mast (its wiring, record) or --repo-test (stage, scratch)."""
+def has_mast(d):   # a task whose end needs the Mast plugin: --mast (its wiring, record) or --repo-test
     return bool(d.get("mast") or d.get("mast_wiring") or untrusted._repo_test(d))
 
 
@@ -144,7 +143,7 @@ def strip_mast(t):
     return ext.require_mast(f"task {t.id} runs with Mast").strip_task(t)
 
 
-def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=None):
+def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=None, into=None):
     """Every check that can refuse a finish, with no side effect (`merge enqueue` and the merge queue's runner run
     them too), before anything is touched: a refusal leaves the task as it was (wiring, links, uncommitted work).
     -> (refusal or None, `finish_error` to record with it or None, ledger state or None)."""
@@ -153,7 +152,7 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
         return f"task {t.id} is running; stop it or wait", None, None
     if st in tasks.FINAL:
         return f"task {t.id} is already {st}", None, None
-    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t)
+    why = orch_reqtasks.finish_refusal(t, commit) or mast_refusal(t) or orch_incommit.refusal(t, commit, into)
     if why:
         return why, None, None
     d = t.data
@@ -188,11 +187,11 @@ def finish_checks(t, cfg, commit=True, force=False, queued=False, no_queue_why=N
     return None, None, s
 
 
-def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None):
+def finish_task(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, into=None):
     """Teardown, commit as Ve, merge a worktree's branch into the checkout, close the task. The merge queue runs
     the same steps (`finish_prepare`, its own one fast-forward of every tested merge, `finish_close`)."""
     rn = review_need.warning(cfg, t, fresh=True) if commit else None      # printed, never a refusal
-    out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why)
+    out, res = finish_prepare(t, cfg, commit, message, trailers, force, no_queue_why, into=into)
     out[:0] = [f"WARNING (not blocking): {rn['line']}"] if rn else []
     d = t.data
     if commit and d.get("worktree") and d.get("base_branch"):
@@ -216,12 +215,12 @@ def merge_message(t, trailers):
     return f"Merge ccbridge task {t.id}: {t.data['title'][:60]}\n\n" + "\n".join(trailers)
 
 
-def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False):
+def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False, no_queue_why=None, queued=False, into=None):
     """A finish up to its merge: every refusal check first (a refusal changes nothing), then teardown and the
     finish commit (on a worktree's branch, or in the checkout). Run again on a prepared task, it commits nothing
     new. -> (output lines, {"commit", "merged": False, "trailers"})."""
     refuse_inside_worker()
-    why, record, s = finish_checks(t, cfg, commit, force, queued, no_queue_why)
+    why, record, s = finish_checks(t, cfg, commit, force, queued, no_queue_why, into)
     if why:
         if record:
             t.update(finish_error=record)
@@ -233,7 +232,7 @@ def finish_prepare(t, cfg, commit=True, message=None, trailers=None, force=False
     msg = with_trailers(message, trailers) if message else _default_message(t, s, trailers)
     out = teardown(cfg, t)
     wd, repo, ident = d["workdir"], d["repo"], identity(cfg)
-    res = {"commit": None, "merged": False, "trailers": trailers}
+    res = {"commit": None, "merged": False, "trailers": trailers, "merged_in": orch_incommit.find(t, into)[0]}
     if d.get("worktree") and not commit:
         # --no-commit never creates a commit (no merge commit either) and never discards work: the worktree
         # and its branch stay for Ve when they hold any, else they are removed (_kept_worktree). The symlinked links go, so a later `git add -A` there cannot sweep them in.
@@ -277,7 +276,9 @@ def finish_close(t, cfg, out, res, queued=False):
                 out.append(f"WARNING: merged, but worktree {wd} / branch {d['branch']} not removed: "
                            f"{stream.one_line(str(e), 300)}. Remove them by hand: "
                            f"`git worktree remove --force {wd}` and `git branch -d {d['branch']}`")
-    t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"])
+    t.update(status="done", finished=jobs.now_iso(), finish_error=None, commit=res["commit"], merged=res["merged"],
+             merged_in=res.get("merged_in"))
+    out += orch_incommit.lines(res)
     if not queued and (res["merged"] or (res["commit"] and not d.get("worktree"))):     # new commits
         out += restart_board(cfg, repo)
     t.note("finished:\n" + "\n".join(out))

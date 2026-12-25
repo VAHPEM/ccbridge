@@ -1,11 +1,17 @@
 /* ccbridge board, Machine page (machine.js). Every rule is under .mach; sizes in em, so a 4K screen scales the page by
    one font size. The page fills its window's height (--mach-top: what a shell puts above it): the charts take what is
    left over. No external resources. */
-.mach{--m-bg:#0a0d13;--m-card:#12161f;--m-bd:#1d2432;--m-line:#1a2130;--m-grid:#222b3a;--m-track:#1c2433;--m-free:#232c3b;
+/* while the page is shown (machine.js sets the class on the root) the shell is dark too: rail, header and its controls
+   take the page's own tokens, whatever the system asks for */
+html.mach-open{--p-bg:var(--m-bg);--p-rail:var(--m-card);--p-panel:var(--m-card);--p-line:var(--m-bd);--p-row:var(--m-line);--p-edge:#2a3446;--p-btn:#1c2535;
+--p-fg:var(--m-fg);--p-hi:var(--m-hi);--p-mu:var(--m-mu2);--p-mu2:var(--m-mu);--c-1:#4c8dff;--c-need:#a68cff;--t-need:#c4b3ff;
+--bg:var(--m-bg);--sub:var(--m-card);--inset:var(--m-bg);--bd:var(--m-bd);--bdm:var(--m-line);--fg:var(--m-fg);--mu:var(--m-mu2);--ac:var(--m-ac);
+--bad:var(--m-bad);--hover:var(--m-line);--on:#1c2535;--btn:#1c2535;color-scheme:dark}
+html.mach-open,.mach{--m-bg:#0a0d13;--m-card:#12161f;--m-bd:#1d2432;--m-line:#1a2130;--m-grid:#222b3a;--m-track:#1c2433;--m-free:#232c3b;
 --m-fg:#dbe2ee;--m-hi:#f2f5fa;--m-mu:#9fabbe;--m-mu2:#93a0b5;--m-soft:#b9c4d6;--m-bar:#5f7391;--m-ac:#7db0ff;
 --m-ok:#3fb950;--m-warn:#e0a526;--m-bad:#ff7b72;--m-off:#6b7890;
---m-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
-box-sizing:border-box;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:calc(100vh - var(--mach-top,0px));
+--m-mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace}
+.mach{box-sizing:border-box;display:flex;flex-direction:column;gap:12px;min-width:0;min-height:calc(100vh - var(--mach-top,0px));
 padding:0 20px 20px;background:var(--m-bg);color:var(--m-fg);color-scheme:dark;
 font:15px/1.4 "IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
 .mach *{box-sizing:border-box}
@@ -76,6 +82,8 @@ background:#1c2535;color:var(--m-hi);font:.87em/1.4 var(--m-mono);white-space:no
 .mach-act{display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px 12px;min-width:0}
 .mach-act code{font:.87em var(--m-mono);color:var(--m-soft);overflow-wrap:anywhere}
 .mach-msg{font-size:.93em;color:var(--m-warn)}
+/* a wide window: two columns, so that five services are seen without scrolling */
+@media (min-width:2200px){.mach-svc>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}}
 .mach-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media (prefers-reduced-motion:no-preference){.mach-parts span,.mach-track i{transition:width .3s}}
 @media (min-width:3000px) and (min-height:1700px){.mach{font-size:20px;gap:18px;padding:0 32px 32px}.mach-gpus,.mach-host,.mach-tables{gap:18px}}

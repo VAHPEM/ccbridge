@@ -144,7 +144,7 @@ ccbridge board                    # every task and job, and what needs the orche
   `.agents/`: Codex and multi-agent tools) are never staged by a finish commit, in either mode, and are
   named ("not committed (finish_exclude, ...)"); they are left where they are (a worktree holding only
   such files besides its committed work is still removed after the merge). A tracked file of the same
-  name, or a directory holding a tracked file, is committed as usual. `--no-commit` never creates a commit in either
+  name, or a directory holding a tracked file, is committed as usual. `--no-commit --in COMMIT` (a commit on the base branch) records that the content came there inside that commit, and the board says "merged with ..." instead of "closed without a change". `--no-commit` never creates a commit in either
   mode, not even a merge commit: in the checkout the changes stay uncommitted; a worktree task is not
   merged and its symlinked links are removed; when nothing is left to lose (no uncommitted change,
   tracked or untracked, no commit of the branch's own, as after a read-only review, and no backup in it,
@@ -998,7 +998,7 @@ a task; with `--allow-mac` the job holds `mac-desktop` and is refused while it i
 | `plan priority PLAN high\|normal\|low --ve-words W` | the plan's priority (Ve's words required): its tasks' order for slots, holds, merges |
 | `plan show PLAN` / `plan next PLAN "<text>"` / `plan adopt PLAN --why W` | a plan's owner, orphan state and next action / set the next action (300 chars) / take over an orphan plan of your repo |
 | `task list [--all]` / `task show [TASK]` | tasks / one task's dossier, jobs, questions, what it needs |
-| `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
+| `task continue TASK [--note] [--model M]` / `task finish TASK [--message\|--message-file] [--trailer] [--no-commit [--in COMMIT]] [--force]` / `task abandon TASK --why` / `task note TASK TEXT` | |
 | `questions [TASK]` / `answer TASK QID TEXT --why` / `verify TASK P --accept\|--reject R --why` / `pick` / `reopen` / `lead TASK PARENT TITLE` | the orchestrator in the ledger |
 | `problems [TASK]` / `ccbridge accept TASK P --why R` / `ccbridge reject TASK P --why R` | review the problems workers proposed (`reject`: R ≥ 8 characters) |
 | `problem add TASK TITLE --rationale R [--verify CMD] [--allow-passing] --why W` / `problem set-verify TASK P CMD [--allow-passing] --why W` | the orchestrator's own problems (a review round's findings) on a task or plan; CMD must fail on the current code |

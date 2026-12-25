@@ -104,6 +104,31 @@ class TestFinishKeepsBackup(TaskBase):
         self.assertEqual((wt / "CLAUDE.md.beacon-bak").read_text(), ORIGINAL)
 
 
+    def test_polish_in_commit_checks_the_commit_first(self):
+        """`--in`: only with --no-commit, only a commit on the base branch; a refusal changes nothing."""
+        t, env = self.run_task(None, "--worktree", "yes")
+        base = t.data["base_branch"]
+        git("checkout", "-q", "-b", "side", cwd=self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "not on the base", cwd=self.repo)
+        side = git("rev-parse", "HEAD", cwd=self.repo).strip()
+        git("checkout", "-q", base, cwd=self.repo)
+        git("commit", "-q", "--allow-empty", "-m", "The new board", cwd=self.repo)
+        sha = git("rev-parse", "HEAD", cwd=self.repo).strip()
+        for more, why in ((["--no-commit", "--in", side], "is not on the base branch"),
+                          (["--no-commit", "--in", "nonesuch"], "names no commit"),
+                          (["--no-commit", "--in=--all"], "names no commit"),
+                          (["--in", sha], "--in goes only with --no-commit")):
+            p = self.cc("task", "finish", t.id, *more, check=False, extra_env=env)
+            self.assertNotEqual(p.returncode, 0, more)
+            self.assertIn(why, p.stdout + p.stderr)
+            self.assertEqual(t.status(), "review")
+            self.assertTrue(t.data.get("wired"))        # not torn down
+        out = self.cc("task", "finish", t.id, "--no-commit", "--in", sha[:12], extra_env=env).stdout
+        self.assertIn(f"its content is in {sha[:10]}: The new board", out)
+        self.assertEqual(t.data["merged_in"], {"commit": sha, "title": "The new board"})
+        self.assertEqual((t.status(), t.data["merged"], t.data["commit"]), ("done", False, None))
+
+
 class TestKeptBackupWorktree(TaskBase):
     """R14 F1: no path that removes a worktree may delete a kept backup, ignored or not (`git status` hides ignored
     files; `git worktree remove`, with or without --force, deletes them)."""

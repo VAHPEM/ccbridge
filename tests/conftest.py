@@ -46,6 +46,9 @@ with open(_NO_LAUNCHCTL, "w") as _fh:
 os.chmod(_NO_LAUNCHCTL, 0o755)
 os.environ["CCBRIDGE_LAUNCHCTL"] = _NO_LAUNCHCTL
 atexit.register(shutil.rmtree, os.path.dirname(_NO_LAUNCHCTL), True)
+# never the real DNS: every board a test starts runs `recover --source boot`, which looks up the API's host and, while
+# that fails, looks again every 10 s for 10 minutes: one resolver hiccup left it running past the end of the tests
+os.environ["CCBRIDGE_NET_HOST"] = "127.0.0.1"
 # never the real ~/.mast/audit (the Log tab's standalone Mast source): a folder that does not exist, here and in
 # children (a test of that source removes the variable and sets HOME)
 os.environ["CCBRIDGE_MAST_AUDIT"] = os.path.join(os.path.dirname(_NO_LAUNCHCTL), "no-mast-audit")

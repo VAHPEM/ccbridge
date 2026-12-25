@@ -15,6 +15,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from ccbridge import health  # noqa: E402
+from ports import closed_port  # noqa: E402
 
 
 class Handler(http.server.BaseHTTPRequestHandler):
@@ -109,15 +110,8 @@ class TestNetwork(unittest.TestCase):
         self.assertIs(ok, False)
         self.assertIn("503", why)
 
-    def free_port(self):
-        s = socket.socket()
-        s.bind(("127.0.0.1", 0))
-        port = s.getsockname()[1]
-        s.close()
-        return port
-
     def test_hold_health_http_refused_down(self):
-        url = f"http://127.0.0.1:{self.free_port()}/api/tags"
+        url = f"http://127.0.0.1:{closed_port(self.addCleanup)}/api/tags"
         self.assertIs(health.check("ollama", {"hold_health": {"ollama": {"http": url}}})[0], False)
 
     def test_hold_health_tcp(self):
@@ -127,7 +121,7 @@ class TestNetwork(unittest.TestCase):
         self.addCleanup(s.close)
         ok, why = health.check("kali", {"hold_health": {"kali": {"tcp": f"127.0.0.1:{s.getsockname()[1]}"}}})
         self.assertIs(ok, True, why)
-        ok, _ = health.check("kali", {"hold_health": {"kali": {"tcp": f"127.0.0.1:{self.free_port()}"}}})
+        ok, _ = health.check("kali", {"hold_health": {"kali": {"tcp": f"127.0.0.1:{closed_port(self.addCleanup)}"}}})
         self.assertIs(ok, False)
 
 

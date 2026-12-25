@@ -17,6 +17,7 @@ from unittest import mock
 from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ports import closed_port  # noqa: E402
 from term_helpers import ServerBase  # noqa: E402
 from test_web_board import NODE, WEB, run_node  # noqa: E402
 
@@ -146,10 +147,8 @@ class Base(ServerBase):
         return st, json.loads(b)
 
 
-def dead_url():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return f"http://127.0.0.1:{s.getsockname()[1]}"
+def dead_url(test):
+    return f"http://127.0.0.1:{closed_port(test.addCleanup)}"
 
 
 class Api(Base):
@@ -210,7 +209,7 @@ class Api(Base):
         self.assertEqual(len(self.prom.asked), 2 * n)
 
     def test_web_machine_api_prometheus_away_one_sentence(self):
-        self.config(prometheus_url=dead_url())
+        self.config(prometheus_url=dead_url(self))
         st, d = self.machine()
         self.assertEqual((st, d["ok"], d["error"]), (200, False, webmachine.AWAY))
         self.assertEqual(set(map(len, d["series"].values())), {0})
@@ -394,7 +393,7 @@ class Sleep(Base):
         self.assertIn("HTTP 500", self.post(OP, {"op": "sleep"})[1]["error"])
         with webterm_machine._busy:
             self.assertEqual(self.post(OP, {"op": "sleep"})[0], 409)
-        self.config(prometheus_url="", support_model_url=dead_url())
+        self.config(prometheus_url="", support_model_url=dead_url(self))
         self.assertEqual(self.post(OP, {"op": "wake"}), (502, {"error": "the support model does not answer"}))
         r = self.row()
         self.assertEqual((r["state"], r["sleep"]), ("down", None))

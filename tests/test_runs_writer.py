@@ -45,10 +45,11 @@ class WriterBase(WebBase):
         webapi._runs.clear()
         self.hold_clock()                                  # before `counted`, which wraps the held build
         self.calls, real = [], webruns.runs_doc           # (thread name) of every runs_doc build
+        self.now = time.time()                            # the builds' clock: an open run's duration steps each whole minute
 
         def counted(root, now=None):
             self.calls.append(threading.current_thread().name)
-            return real(root, now)
+            return real(root, self.now if now is None else now)
         p = mock.patch.object(webruns, "runs_doc", counted)
         p.start()
         self.addCleanup(p.stop)
@@ -150,6 +151,24 @@ class TestWarm(WriterBase):
         self.assertNotIn("doc", d)
         self.assertEqual([r["id"] for r in d["runs"]], ["t-9"])
         self.assertEqual(apply({"version": v, "doc": first["doc"]}, d)["doc"]["runs"], self.runs_json()["runs"])
+
+    def test_writer_delta_when_an_open_run_passes_a_whole_minute(self):
+        """An open run's `duration_s` counts whole minutes: inside one no new version, the next one sends that run."""
+        self.task("t-2", title="ended", status="done", finished="2026-11-27T11:00:00+0100")
+        self.now = 1_700_000_010 + 86400 * 1000                     # t-1 (created_ts 1_700_000_010) is whole minutes old
+        w = self.warm_up()
+        first = json.loads(self.delta()[2])
+        v = first["version"]
+        self.now += 59
+        n = w.builds
+        self.assertTrue(wait_for(lambda: w.builds >= n + 2))        # the second one began after the clock moved
+        self.assertEqual(self.delta(v, headers={"If-None-Match": f'"{v}"'})[0], 304)
+        self.now += 1
+        self.assertTrue(wait_for(lambda: json.loads(self.delta(v)[2]).get("version") != v))
+        d = json.loads(self.delta(v)[2])
+        self.assertEqual([r["id"] for r in d["runs"]], ["t-1"])
+        [was] = [r for r in first["doc"]["runs"] if r["id"] == "t-1"]
+        self.assertEqual(d["runs"][0], dict(was, duration_s=was["duration_s"] + 60))
 
 
 class TestIdle(WriterBase):

@@ -6,13 +6,16 @@ import base64
 import hashlib
 import io
 import json
+import socket
 import struct
+import threading
 import time
 import unittest
+from unittest import mock
 
 from term_helpers import ServerBase, WSClient
 
-from ccbridge import termws
+from ccbridge import termsess, termws
 
 MiB = 1024 * 1024
 
@@ -120,6 +123,33 @@ class TestFrames(WSBase):
         _, ex3 = c3.read_until(lambda o: False)
         self.assertEqual(ex3, ex)
         self.assertEqual(c3.close_code(), 1000)
+
+    def test_exit_text_frame_when_the_host_ended_before_it_accepted(self):
+        """A viewer in the listen queue of a host that ends is reset by the kernel, not closed: its page still learns
+        that the pane ended (seen once in a whole-suite run on a busy machine)."""
+        path = str(self.tmp / "q.sock")
+        lsock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.addCleanup(lsock.close)
+        lsock.bind(path)
+        lsock.listen(1)
+
+        def queued(key, pane):
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(path)
+            waiting.set()
+            return conn
+        waiting = threading.Event()
+        p = mock.patch.object(termsess, "attach", queued)
+        p.start()
+        self.addCleanup(p.stop)
+        c = self.open()
+        self.assertTrue(waiting.wait(10))
+        self.post("/api/term/stop", {"repo": self.key, "pane": 0})
+        lsock.close()                                                # as `ptyhost.finish`, after state.json
+        _, ex = c.read_until(lambda o: False)
+        self.assertEqual((ex or {}).get("type"), "exit")
+        self.assertIsInstance(ex["code"], int)
+        self.assertEqual(c.close_code(), 1000)
 
 
 class TestProtocolErrors(WSBase):

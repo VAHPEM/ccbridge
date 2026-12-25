@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -20,16 +19,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from ccbridge import ext, graphserver, webapi, webread, webruns, webusage  # noqa: E402
+from ports import own_port  # noqa: E402
 
 CSP = ("default-src 'none'; script-src 'self'; style-src 'self'; style-src-elem 'self' 'unsafe-inline'; "
        "style-src-attr 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; manifest-src 'self'; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-
-
-def free_port():
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def graph(problems, questions=0):
@@ -53,7 +47,7 @@ class WebBase(unittest.TestCase):
                                          "CLAUDE_CONFIG_DIR": str(self.tmp / "claude")})
         p.start()
         self.addCleanup(p.stop)
-        self.port = free_port()
+        self.port = own_port(self.addCleanup)
         self.srv = graphserver.make_server(self.port, self.runs, web_dir=self.web)
         th = threading.Thread(target=self.srv.serve_forever, args=(0.05,), daemon=True)
         th.start()

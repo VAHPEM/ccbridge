@@ -216,6 +216,9 @@ def probe(home=None):
         return f"no {BWRAP}: a REQ background run runs only in its sandbox: {INSTALL}"
     hidden = [os.path.join(h, x) for h in reqbg_proc.homes(home) for x in ("term", reqbg_proc.GATE)]
     hidden += [os.path.join(u, ".ssh") for u in reqbg_proc._users()]
+    # looked at before `argv` covers what is there: another run's wrapper may make term/ or the gate right after it, which
+    # this trial cannot cover (a start makes them first, `create`). What is there now has to be covered
+    hidden = [p for p in hidden if os.path.lexists(p)]
     p = None
     try:
         p = popen([sys.executable, "-I", "-S", "-c", _LOOK, MARK, os.path.expanduser("~")] + hidden, home, "/", False,

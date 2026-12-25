@@ -215,7 +215,8 @@ class TestBootJson(Base):
 
 class TestNetAndSuite(Base):
     def test_bootinfo_net_ok_resolves(self):
-        with mock.patch.object(socket, "getaddrinfo", return_value=[("x",)]) as g:
+        with mock.patch.object(socket, "getaddrinfo", return_value=[("x",)]) as g, mock.patch.dict(os.environ):
+            os.environ.pop("CCBRIDGE_NET_HOST", None)           # the suite's stand-in for the real name
             self.assertTrue(bootinfo.net_ok())
         self.assertEqual(g.call_args[0], ("api.anthropic.com", 443))
 

@@ -234,6 +234,7 @@ class TestDelta(NeedBase):
         t = self.settled_task()
         self.change(t, 120)
         rev, _ = self.review_new(t)
+        self.settle_all()                             # the review's job too: a `tick` beside it exits 3 (still running)
         tree = t.p("reviews") / rev.id / "pre" / "TREE"
         self.assertTrue(tree.is_file())
         self.change(t, 10, "fix.py")                                         # a small fix round: no line

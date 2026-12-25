@@ -106,7 +106,9 @@ class TestPaneHostFixes(TermBase):
         self.assertIn("RuntimeError: boom", (d / "host.log").read_text())
 
     def test_dead_host_leftovers_killed_on_restart_f6(self):
-        start("orph", self.repo, 0, "trap '' HUP; exec /bin/sleep 120")
+        ready = self.tmp / "ready"
+        start("orph", self.repo, 0, f"trap '' HUP; touch '{ready}'; exec /bin/sleep 120")
+        self.assertTrue(wait_until(ready.exists, timeout=20))       # before its trap, the host's end would end it too
         d = termsess.pane_dir("orph", 0)
         st = termsess.read_state(d)
         os.kill(st["host_pid"], signal.SIGKILL)                     # dies unrecorded
@@ -201,6 +203,28 @@ class TestPaneHostFixes(TermBase):
         self.assertTrue(wait_until(lambda: termsess.read_state(d).get("state") == "stopped", timeout=10),
                         termsess.read_state(d))
         self.assertTrue(wait_until(lambda: not alive(st["child_pid"]), timeout=10))
+
+    # a pane's program that ran before state.json named its host was under no known pane: the Eureka gate let its
+    # `ccbridge` command through (seen once in a whole-suite run on a busy machine)
+    SLOW_PS = "import time\n_ps = ptyhost.proctree.ps_table\ndef slow(*a):\n    time.sleep(0.7)\n    %s\n" \
+              "    return _ps(*a)\nptyhost.proctree.ps_table = slow"
+
+    def test_pane_recorded_before_its_program_runs(self):
+        d, seen = termsess.pane_dir("first", 0), self.tmp / "seen"
+        run_patched_host(d, ["/bin/sh", "-c", f"cat '{d}/state.json' > '{seen}.t' 2>&1; mv '{seen}.t' '{seen}'; "
+                                              "exec /bin/sleep 60"], self.SLOW_PS % "pass")
+        self.assertTrue(wait_until(seen.exists, timeout=20))
+        self.assertIn('"state": "running"', seen.read_text())
+        self.assertEqual(json.loads(seen.read_text())["host_pid"], termsess.read_state(d)["host_pid"])
+
+    def test_host_dead_before_it_recorded_the_pane_starts_no_program(self):
+        d, seen = termsess.pane_dir("first", 1), self.tmp / "seen"
+        run_patched_host(d, ["/bin/sh", "-c", f"trap '' HUP; touch '{seen}'; exec /bin/sleep 60"],
+                         self.SLOW_PS % f"open({str(self.tmp / 'died')!r}, 'w').close(); import os; os._exit(9)")
+        self.assertTrue(wait_until((self.tmp / "died").exists, timeout=20))
+        time.sleep(0.5)
+        self.assertFalse(seen.exists())
+        self.assertEqual(termsess.read_state(d), {})
 
     def test_ending_host_never_unlinks_a_newer_socket_n2(self):
         start("sock", self.repo, 0, "exec /bin/sleep 60")

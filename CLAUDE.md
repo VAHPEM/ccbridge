@@ -47,7 +47,8 @@ Web pages (WebFetch, curl): save to a file under the run dir and `rg -n` it; nev
 ## Test
 
 Run the tests of what you touched, also with `/usr/bin/python3`, and name the targets you ran. The whole suite is
-`tests/run_suite.sh` (core and plugins), on Linux `tests/run_linux.sh`.
+`tests/run_suite.sh` (core and plugins), on Linux `tests/run_linux.sh`. Last step before your last candidate: run
+`python3 tests/premerge.py` (does it merge into main, do the repository-wide guards pass there?) and fix what it names.
 
 ## Git
 

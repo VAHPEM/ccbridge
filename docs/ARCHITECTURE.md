@@ -676,8 +676,9 @@ The orchestrator's independent review of a task in two commands. Owner orchestra
   a folder that breaks the contract (every error listed). Under IMPL's `review.lock`: `review/` (without `tree/`) is
   copied once to `~/.ccbridge/tasks/IMPL/reviews/REV/` (the copy every verify uses; a later apply reads that copy);
   each finding not yet in task.json `reviews.REV.findings` runs its demo copy with a throw-away rsync copy of IMPL's workdir as `$1` (`on_copy`: the
-  spec's excludes; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check`,
-  `DEMO_TIMEOUT` 600 s, its process group killed): `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
+  spec's excludes; a demo may write into `$1`, never into IMPL's tree) (`ledgerio.run_check` with
+  `env=child_env()`, so ccbridge's own checkout is off `PYTHONPATH`, `DEMO_TIMEOUT` 600 s, its process group killed):
+  `DEFECT` + exit 0 -> `add_problem` (title `F<n> (<severity>):
   <title>`, rationale from `F<n>.md`, verify `<demo copy> <rsync copy of "${BEACON_CANDIDATE:-$PWD}"> | grep -q '^FIXED'` then
   `-m pytest` of its named tests in the candidate, by its `.venv/bin/python`, else `venv/bin/python`, if that one can
   run pytest, else `python3` (chosen when the check runs); `add_problem`'s pre-run must see it fail now; logged in
